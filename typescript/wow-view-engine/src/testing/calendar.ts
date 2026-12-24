@@ -12,11 +12,13 @@
  */
 
 import {
+  AGGREGATION_LIMITS,
   AggregationDatePart,
   AggregationDateUnit,
   type DateHistogramAggregationGroup,
   type DatePartAggregationGroup,
 } from '@ahoo-wang/wow-client/dsl';
+import { tooManyGroups } from './refusal.js';
 import { mod } from './values.js';
 
 const HOUR_MS = 3_600_000;
@@ -268,8 +270,8 @@ export function parterOf(
   };
 }
 
-/** More buckets than any answer can show (Wow's limit is 10,000). */
-const MAX_DENSE_BUCKETS = 100_000;
+/** The most dense buckets Wow allows (`AggregationQuery.MAX_LIMIT`). */
+const MAX_DENSE_BUCKETS = AGGREGATION_LIMITS.MAX_LIMIT;
 
 /**
  * How far to look past a bucket's start for the next one, and how far to
@@ -309,9 +311,7 @@ export function denseKeys(
   for (let key = sorted[0]; ;) {
     answer.push(key);
     if (answer.length > MAX_DENSE_BUCKETS)
-      throw new Error(
-        `The memory source fills at most ${MAX_DENSE_BUCKETS} dense buckets.`,
-      );
+      throw tooManyGroups(MAX_DENSE_BUCKETS);
     if (key >= last) break;
     let probe = key + first;
     while (bucketOf(probe) <= key) probe += step;

@@ -12,7 +12,7 @@
  */
 
 import { issue } from '../filter/index.js';
-import type { Issue } from '../model/index.js';
+import type { Issue, ViewDefinition } from '../model/index.js';
 import { listenerSet } from './listeners.js';
 
 /**
@@ -76,4 +76,51 @@ export class ViewChanges {
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+const definitionFeeds = new WeakMap<
+  object,
+  { snapshot: readonly ViewDefinition[]; readonly listeners: Set<() => void> }
+>();
+
+/** Internal definition-change feed for `ViewEngine` and `useViewNavigation`. */
+export function initDefinitions(
+  engine: object,
+  definitions: ReadonlyMap<string, ViewDefinition>,
+): void {
+  definitionFeeds.set(engine, {
+    snapshot: [...definitions.values()],
+    listeners: new Set(),
+  });
+}
+
+export function notifyDefinitions(
+  engine: object,
+  definitions: ReadonlyMap<string, ViewDefinition>,
+): void {
+  const feed = definitionFeeds.get(engine);
+  if (!feed) return;
+  feed.snapshot = [...definitions.values()];
+  for (const listener of [...feed.listeners]) listener();
+}
+
+export function clearDefinitions(engine: object): void {
+  definitionFeeds.get(engine)?.listeners.clear();
+}
+
+export function subscribeDefinitions(engine: object, listener: () => void) {
+  const feed = definitionFeeds.get(engine);
+  if (!feed) return () => {};
+  feed.listeners.add(listener);
+  return () => {
+    feed.listeners.delete(listener);
+  };
+}
+
+export function registeredDefinitions(engine: {
+  readonly definitions: ReadonlyMap<string, ViewDefinition>;
+}): readonly ViewDefinition[] {
+  return (
+    definitionFeeds.get(engine)?.snapshot ?? [...engine.definitions.values()]
+  );
 }

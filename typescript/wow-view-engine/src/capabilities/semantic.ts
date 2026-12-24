@@ -21,13 +21,14 @@
 import type { QuerySemanticType } from '@ahoo-wang/wow-client/dsl';
 import {
   CURRENCY_CODE_PATTERN,
+  EPOCH_TIME_UNITS,
+  includesValue,
   isFieldName,
   MAX_NUMERIC_SCALE,
   temporalOf,
   TEMPORAL_FIELD_KIND_IDS,
   QuerySemanticTypes,
   TimeUnits,
-  type EpochTimeUnit,
   type FieldDefinition,
   type FieldDuration,
   type FieldNumeric,
@@ -148,9 +149,13 @@ export function numericOf(
 export function durationOf(
   semantic: QuerySemanticType | undefined,
 ): FieldDuration | undefined {
-  if (!semantic || semantic.type !== QuerySemanticTypes.DURATION)
+  if (
+    !semantic ||
+    semantic.type !== QuerySemanticTypes.DURATION ||
+    !includesValue(EPOCH_TIME_UNITS, semantic.timeUnit)
+  )
     return undefined;
-  return { timeUnit: semantic.timeUnit as EpochTimeUnit };
+  return { timeUnit: semantic.timeUnit };
 }
 
 /**
