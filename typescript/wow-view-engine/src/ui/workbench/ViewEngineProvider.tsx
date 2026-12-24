@@ -23,6 +23,7 @@ import {
 import type { ViewEngine, ViewNavigation } from '../../runtime/index.js';
 import type { AddressedDetail } from './address.js';
 import { EngineContext } from '../../react/engineContext.js';
+import { RolePresetContext } from '../../react/rolePresetContext.js';
 import {
   MessagesProvider,
   StartingWords,
@@ -233,13 +234,15 @@ export function ViewEngineProvider({
     return { ...outer.cellRenderers, ...cellRenderers };
   }, [outer.cellRenderers, cellRenderers]);
 
+  const effectiveRolePreset = rolePreset ?? outer.rolePreset;
+
   const value = useMemo<HostContext>(
     () => ({
       navigate: navigate ?? outer.navigate,
       bindings: bound,
       entities: boundEntities,
       cellRenderers: mergedRenderers,
-      rolePreset: rolePreset ?? outer.rolePreset,
+      rolePreset: effectiveRolePreset,
       height: height ?? outer.height,
       worded:
         own && !outer.worded.has(own)
@@ -258,8 +261,7 @@ export function ViewEngineProvider({
       bound,
       boundEntities,
       mergedRenderers,
-      rolePreset,
-      outer.rolePreset,
+      effectiveRolePreset,
       height,
       outer.height,
       outer.worded,
@@ -277,15 +279,17 @@ export function ViewEngineProvider({
   );
   return (
     <EngineContext.Provider value={engine}>
-      <Context.Provider value={value}>
-        <CharacterKeysContext.Provider value={characterKeys ?? outerKeys}>
-          <StartingWords engine={engine}>
-            <MessagesProvider messages={messages} locale={locale}>
-              {children}
-            </MessagesProvider>
-          </StartingWords>
-        </CharacterKeysContext.Provider>
-      </Context.Provider>
+      <RolePresetContext.Provider value={effectiveRolePreset}>
+        <Context.Provider value={value}>
+          <CharacterKeysContext.Provider value={characterKeys ?? outerKeys}>
+            <StartingWords engine={engine}>
+              <MessagesProvider messages={messages} locale={locale}>
+                {children}
+              </MessagesProvider>
+            </StartingWords>
+          </CharacterKeysContext.Provider>
+        </Context.Provider>
+      </RolePresetContext.Provider>
     </EngineContext.Provider>
   );
 }

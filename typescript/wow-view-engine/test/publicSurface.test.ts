@@ -129,7 +129,9 @@ describe('the public surface of each entry', () => {
     // 70 (#9770): `datasetReferenceActions` left with the dataset row actions.
     // 69 (#10458): `localSource` left: it answered some queries otherwise than
     // a Wow service.
-    expect(values).toHaveLength(69);
+    // 68 (#10471): `permissionsForRolePreset` left: `ViewHost.rolePreset`
+    // applies the bound internally and hosts do not need the helper.
+    expect(values).toHaveLength(68);
   });
 
   /**

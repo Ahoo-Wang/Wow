@@ -47,6 +47,7 @@ import type {
 } from '../../runtime/index.js';
 import { withFilterMode } from '../../runtime/navigation.js';
 import { scopeHandedOn } from '../../runtime/scopeHold.js';
+import { useBoundedPermissions } from '../rolePresetContext.js';
 import type { WorkbenchOptions } from '../useWorkbench.js';
 import { blankView } from './newView.js';
 
@@ -230,7 +231,8 @@ export function useHeldCommands({
 }: HeldCommandsInput) {
   // Decided once per render from what is true now, so the controls that
   // offer a new view and the command they call cannot disagree.
-  const permissions = engine.permissions(definitionId);
+  const permissionsOf = useBoundedPermissions(engine);
+  const permissions = permissionsOf(definitionId);
   const blanks = kinds.map(
     kind =>
       [

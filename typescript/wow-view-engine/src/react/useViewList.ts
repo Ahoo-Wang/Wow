@@ -22,6 +22,7 @@ import type { QueryStatus, ViewEngine } from '../runtime/index.js';
 import { orderSummaries } from '../runtime/preferences.js';
 import type { ViewPermissions } from '../store/ViewStore.js';
 import { toIssue } from '../runtime/failure/issues.js';
+import { useBoundedPermissions } from './rolePresetContext.js';
 
 /** What `useViewList` reads of the list beside the definition. */
 export interface UseViewListOptions {
@@ -257,13 +258,15 @@ export function useViewList(
     };
   }, [engine, definitionId, key, dropId]);
 
-  // Asked again at each answer, a failed one too: which store an app keeps
-  // its views in, and what its server allows, may be known only by then
-  // (`createWowViewApp`).
+  // Asked again at each answer, a failed one too, and whenever the host's
+  // `rolePreset` changes: which store an app keeps its views in, what its
+  // server allows, and the host preset bound may change while a view is open
+  // (`createWowViewApp`, #10471).
+  const permissionsOf = useBoundedPermissions(engine);
   const permissions = useMemo(
-    () => engine.permissions(definitionId),
+    () => permissionsOf(definitionId),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `list`: above
-    [engine, definitionId, list],
+    [permissionsOf, definitionId, list],
   );
   const reload = useCallback(
     (options?: ViewListRefreshOptions) =>

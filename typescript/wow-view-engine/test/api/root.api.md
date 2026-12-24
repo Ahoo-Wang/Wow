@@ -1765,10 +1765,6 @@ export type FieldNumeric = DecimalNumeric | FixedMoneyNumeric | RowMoneyNumeric;
 // @public
 export interface FieldOption {
     // (undocumented)
-    disabled?: boolean;
-    // (undocumented)
-    group?: string;
-    // (undocumented)
     label: string;
     tone?: FieldTone;
     // (undocumented)
@@ -2765,9 +2761,6 @@ export interface ParallelSpec {
     category: string;
     metrics: string[];
 }
-
-// @public
-export function permissionsForRolePreset(rolePreset: ViewRolePreset): ViewPermissions;
 
 // @public
 export type Picked = ChartType | 'table';

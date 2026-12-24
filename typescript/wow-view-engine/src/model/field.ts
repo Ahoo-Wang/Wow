@@ -194,8 +194,6 @@ export const FIELD_TONES: readonly FieldTone[] = [
 export interface FieldOption {
   value: string | number;
   label: string;
-  group?: string;
-  disabled?: boolean;
   /** How a badge for this choice reads; neutral when the option names none. */
   tone?: FieldTone;
 }

@@ -1457,10 +1457,6 @@ type FieldNumeric = DecimalNumeric | FixedMoneyNumeric | RowMoneyNumeric;
 // @public
 interface FieldOption {
     // (undocumented)
-    disabled?: boolean;
-    // (undocumented)
-    group?: string;
-    // (undocumented)
     label: string;
     tone?: FieldTone;
     // (undocumented)
