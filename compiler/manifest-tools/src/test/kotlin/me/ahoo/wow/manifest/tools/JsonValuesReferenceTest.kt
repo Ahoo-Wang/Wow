@@ -13,10 +13,13 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.schema.WireTypes
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.exc.InvalidDefinitionException
 import java.io.File
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -99,6 +102,87 @@ class JsonValuesReferenceTest {
             row.written.assert().describedAs("${row.page}: ${row.classes}").isEqualTo(written)
         }
     }
+
+    @Test
+    fun `the page should explain untyped Any and unannotated abstract members above the table in each language`() {
+        listOf("en", "zh").forEach { language ->
+            val page = "documentation/docs/$language/reference/json-values.md"
+            val bulletsAboveTable = File(root, page).readLines()
+                .takeWhile { !it.startsWith("| ") }
+                .filter { it.startsWith("- ") }
+            val untyped = bulletsAboveTable.filter { line ->
+                "`Any`" in line && "`Object`" in line && "`@JsonTypeInfo`" in line
+            }
+            untyped.assert().describedAs("$page bullet for Any / interface without type id").hasSize(1)
+        }
+    }
+
+    @Test
+    fun `WowJson round trip should match what the page states for Any and polymorphic members`() {
+        val objectJson = WowJson.mapper.writeValueAsString(AnyHolder(Payload("a", 1)))
+        objectJson.assert().isEqualTo("""{"value":{"name":"a","count":1}}""")
+        val objectRead = WowJson.mapper.readValue(objectJson, AnyHolder::class.java).value
+        (objectRead is Payload).assert().isFalse()
+        objectRead.assert().isEqualTo(mapOf("name" to "a", "count" to 1))
+
+        val listJson = WowJson.mapper.writeValueAsString(AnyHolder(listOf(Payload("a", 1))))
+        val listRead = WowJson.mapper.readValue(listJson, AnyHolder::class.java).value
+        listRead.assert().isEqualTo(listOf(mapOf("name" to "a", "count" to 1)))
+
+        listOf(
+            "text" to "text",
+            7 to 7,
+            BigDecimal("1.5") to BigDecimal("1.5"),
+            true to true,
+        ).forEach { (given, expected) ->
+            val json = WowJson.mapper.writeValueAsString(AnyHolder(given))
+            WowJson.mapper.readValue(json, AnyHolder::class.java).value.assert().isEqualTo(expected)
+        }
+
+        val untypedJson = WowJson.mapper.writeValueAsString(UntypedHolder(UntypedChoiceImpl("a")))
+        untypedJson.assert().isEqualTo("""{"choice":{"name":"a"}}""")
+        val failure = runCatching { WowJson.mapper.readValue(untypedJson, UntypedHolder::class.java) }.exceptionOrNull()
+        failure.assert().isInstanceOf(InvalidDefinitionException::class.java)
+
+        val abstractJson = WowJson.mapper.writeValueAsString(AbstractHolder(UntypedBaseImpl("a")))
+        abstractJson.assert().isEqualTo("""{"choice":{"name":"a"}}""")
+        val abstractFailure =
+            runCatching { WowJson.mapper.readValue(abstractJson, AbstractHolder::class.java) }.exceptionOrNull()
+        abstractFailure.assert().isInstanceOf(InvalidDefinitionException::class.java)
+
+        val typed = TypedHolder(TypedChoice.Named("a"))
+        val typedJson = WowJson.mapper.writeValueAsString(typed)
+        typedJson.assert().isEqualTo("""{"choice":{"type":"named","name":"a"}}""")
+        WowJson.mapper.readValue(typedJson, TypedHolder::class.java).assert().isEqualTo(typed)
+    }
+
+    private data class Payload(val name: String, val count: Int)
+
+    private data class AnyHolder(val value: Any)
+
+    private interface UntypedChoice {
+        val name: String
+    }
+
+    private data class UntypedChoiceImpl(override val name: String) : UntypedChoice
+
+    private data class UntypedHolder(val choice: UntypedChoice)
+
+    private abstract class UntypedBase {
+        abstract val name: String
+    }
+
+    private data class UntypedBaseImpl(override val name: String) : UntypedBase()
+
+    private data class AbstractHolder(val choice: UntypedBase)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+    @JsonSubTypes(JsonSubTypes.Type(value = TypedChoice.Named::class, name = "named"))
+    private sealed interface TypedChoice {
+        data class Named(val name: String) : TypedChoice
+    }
+
+    private data class TypedHolder(val choice: TypedChoice)
 
     private companion object {
         const val ROOT = "wow-test.repository.root"
