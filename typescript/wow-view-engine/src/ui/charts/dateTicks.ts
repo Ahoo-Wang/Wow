@@ -18,6 +18,7 @@ import type { AggregationDateUnitName } from '../../model/index.js';
 import { AggregationDateUnits } from '../../model/index.js';
 import type { DisplayContext } from '../../runtime/reading/display.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
+import { columnLookup } from './family.js';
 
 /**
  * The ticks of a time axis, written short: 「9月1日」 and `Sep 1` rather than
@@ -53,11 +54,9 @@ export function useDateTicks(
 ): DateTicks {
   const display = useSurfaceDisplay();
   return useMemo(() => {
-    const byAlias = new Map(
-      (columns ?? []).map(column => [column.alias, column]),
-    );
+    const columnOf = columnLookup(columns);
     return (alias, values) => {
-      const column = alias === undefined ? undefined : byAlias.get(alias);
+      const column = columnOf(alias);
       return column?.dateUnit === undefined
         ? undefined
         : shortDateTicks(values, column.dateUnit, {
