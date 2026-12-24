@@ -139,13 +139,15 @@ class PeerProblem(
      * The exception of this problem for [what] was asked: a [CommandRejectedException] for a command's rejection,
      * else a [WowProblemException] with its [violations], its code the service's ([serviceCode]), else the status alone
      * (`http.<status>`): a gateway's own [code] stays in the message, as whoever passes the exception on answers its
-     * code as one of its own (#10541). Either names [requestId], the one a command was sent with (#10682).
+     * code as one of its own (#10541). Either names [requestId], the one a command was sent with (#10682). The message
+     * of a failure the client met itself ([cause]) names no HTTP status: no peer answered with one.
      */
     fun exception(what: String, requestId: String? = null): RuntimeException {
         if (result?.status == CommandResult.Status.REJECTED) {
             return CommandRejectedException(result, requestId)
         }
-        val message = "$what was answered HTTP $status${code?.let { " $it" }.orEmpty()}" +
+        val how = if (cause == null) "was answered HTTP $status" else "ended as"
+        val message = "$what $how${code?.let { " $it" }.orEmpty()}" +
             detail?.let { ": $it" }.orEmpty()
         return WowProblemException(
             serviceCode ?: "http.$status",
@@ -215,8 +217,8 @@ class PeerProblem(
             return tells(code, FrameworkErrors.BY_CODE[code]?.retry ?: RetryAdvice.NONE, result)
         }
 
-        /** The problem of the catalog [code] the client met itself, said as [detail], from [cause] or in [result]. */
-        fun of(code: String, detail: String, cause: Throwable?, result: CommandResult? = null): PeerProblem {
+        /** The problem of the catalog [code] the client met itself, said as [detail], from [cause], [result] read. */
+        fun of(code: String, detail: String, cause: Throwable, result: CommandResult? = null): PeerProblem {
             val error = checkNotNull(FrameworkErrors.BY_CODE[code]) { "$code is no code of the error catalog." }
             val retryAfter = error.retryAfter?.seconds
             return PeerProblem(error.status, code, detail, result, error.retry, retryAfter, cause = cause)

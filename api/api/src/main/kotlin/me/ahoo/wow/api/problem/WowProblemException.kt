@@ -56,10 +56,13 @@ class WowProblemException @InternalWowApi constructor(
      * another, that of a command a saga derived.
      *
      * Null for a command that did not go over HTTP (in process, or through a peer's command topic), where the
-     * [result] tells the id only when it speaks of the command itself; and for a query or a saga's call.
+     * [result] tells the id only when it speaks of the command itself; and for a query or a saga's call. A command not
+     * sent, as the Manifest that describes its peer could not be read, has the one its request named, else null.
      *
      * One that starts with `wow:` is derived, for a command that a service route or a decide function sent without
-     * one. The peer refuses a request that names it (400): repeat the whole call or decision, which derives it again.
+     * one. The peer refuses a request that names it (400): repeat the whole call or decision under its own request
+     * id (`Wow-Request-Id`), which derives this one again. Under a new one it sends another command, and both may
+     * commit.
      */
     val requestId: String? = null,
 ) : RuntimeException(message, cause) {

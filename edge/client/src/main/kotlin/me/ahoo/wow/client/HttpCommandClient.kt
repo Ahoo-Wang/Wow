@@ -241,7 +241,7 @@ internal class HttpCommandClient(
                         FrameworkCodes.COMMAND_UNKNOWN,
                         "The result has a status this client does not know, so whether the command committed is " +
                             "unknown: the peer is newer than this client, so upgrade it.",
-                        cause = null,
+                        IOException("The result has a status this client does not know."),
                         result,
                     ),
                 )
@@ -276,7 +276,7 @@ internal class HttpCommandClient(
         val target = if (targeted) TargetScope(targetTenant, request.targetScope?.scope) else null
         val root = (transport.mode as? ClientMode.Service)?.let { rootOf(target, it.service) }
         val id = request.aggregateId
-        val declared = declaredOf(command, type, root)
+        val declared = declaredOf(request, type, root)
         // A command whose body names its aggregate goes to its route without an id, the body naming the request's.
         val byId = id != null && declared.idProperty == null
         val route = routeOf(declared.name, byId, declared.routes(byId))
@@ -396,18 +396,19 @@ internal class HttpCommandClient(
     private class Declared(val name: String, val idProperty: String?, val routes: (byId: Boolean) -> RouteManifest?)
 
     /**
-     * [command] to [type] as its contract declares it: a [NamedCommand], once the Manifest of its peer declares it; a
-     * command object, as the contract on the class path names it. A peer described by its Manifest takes named commands
-     * alone, and a named command goes only to such a peer.
+     * The command of [request] to [type] as its contract declares it: a [NamedCommand], once the Manifest of its peer
+     * declares it; a command object, as the contract on the class path names it. A peer described by its Manifest takes
+     * named commands alone, and a named command goes only to such a peer.
      */
-    private suspend fun declaredOf(command: Any, type: AggregateType, call: CallWire?): Declared {
+    private suspend fun declaredOf(request: CommandRequest<*>, type: AggregateType, call: CallWire?): Declared {
+        val command = request.command
         val manifestPeer = described?.describes(type.context) == true
         if (command is NamedCommand) {
             requireUse(manifestPeer) {
                 "${type.context} is not described by its Manifest: a named command goes only to a context of " +
                     "wow.peers with contract: manifest."
             }
-            val declared = described.commandOf(command, type, caller, call)
+            val declared = described.commandOf(command, type, caller, call, request.requestId)
             val name = "$type.${declared.name}"
             requireSendable(name, declared.internal, call)
             return Declared(name, declared.idProperty) { CommandRoutes.routeOf(declared.routes, it) }

@@ -42,7 +42,7 @@ fun interface CommandCalls {
          * A call that failed or reached no result, as the handler sees it: [result]'s error code, else
          * [FrameworkCodes.COMMAND_FAILED], or [FrameworkCodes.COMMAND_UNKNOWN] for a [result] of a status this node
          * does not know, with [status], the call's own whatever the code, retried with the same request id, so the
-         * target decides it once.
+         * target decides it once; it names [requestId], as a client's exception does the id it sent.
          */
         @JvmStatic
         @JvmOverloads
@@ -51,6 +51,7 @@ fun interface CommandCalls {
             cause: Throwable? = null,
             result: CommandResult? = null,
             status: Int = FAILED_STATUS,
+            requestId: String? = null,
         ): WowProblemException = WowProblemException(
             if (result?.status == CommandResult.Status.UNKNOWN) {
                 FrameworkCodes.COMMAND_UNKNOWN
@@ -63,6 +64,10 @@ fun interface CommandCalls {
             message,
             result,
             cause,
+            violations = emptyList(),
+            relayed = false,
+            challenges = emptyList(),
+            requestId = requestId,
         )
 
         /** No call client: every call fails, naming the configuration it lacks. */

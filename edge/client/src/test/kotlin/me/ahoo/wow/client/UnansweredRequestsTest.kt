@@ -288,19 +288,24 @@ class UnansweredRequestsTest {
         }
         val (_, open) = leavesOpen.map { it.first }
         val unread = Reply.problem(403, mapOf("code" to FrameworkCodes.AUTH_FORBIDDEN))
-        val later = WowJson.mapper.writeValueAsString(resultOf(ref)).replace("\"succeeded\"", "\"deferred\"")
+
+        /** A whole result whose [member] a later release writes as [later]. */
+        fun newer(member: String, later: String): Reply {
+            val result = WowJson.mapper.writeValueAsString(resultOf(ref))
+            result.assert().contains(member)
+            return Reply(200, mapOf("Content-Type" to "application/json"), result.replace(member, later).toByteArray())
+        }
         val answers = mapOf(
             "cut on every attempt" to listOf(cut),
             "left unknown by the attempt before" to listOf(open, unread),
             "no result" to listOf(Reply.json("none")),
-            "a result of a later format" to listOf(Reply.json(mapOf("format" to 9))),
+            "a result of a later format" to listOf(newer("\"format\":1", "\"format\":2")),
         )
         val results = mapOf(
             "a problem of a derived command" to listOf(Reply.problem(500, mapOf("result" to derived[0]))),
             "a derived command's rejection" to listOf(Reply.problem(422, mapOf("result" to derived[1]))),
             "a rejection answered 200" to listOf(Reply.json(derived[1])),
-            "a status of a later release" to
-                listOf(Reply(200, mapOf("Content-Type" to "application/json"), later.toByteArray())),
+            "a status of a later release" to listOf(newer("\"succeeded\"", "\"deferred\"")),
         )
         val accepted = eventOf(resultOf(ref, hop = Hop.accepted("mail")))
         val refused = resultOf(ref, CommandResult.Status.REJECTED, ErrorInfo("mail.no", "No."), Hop.accepted("mail"))

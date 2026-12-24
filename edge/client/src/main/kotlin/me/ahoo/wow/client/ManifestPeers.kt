@@ -64,24 +64,27 @@ internal class ManifestPeers(
     /**
      * The command [command] is, in the Manifest of the context of [type], the aggregate type it is sent to, read as
      * [caller] asserting [call] in service mode; an [IllegalArgumentException] when the Manifest does not declare it.
+     * The exception of a Manifest that cannot be read names [requestId], the one the command's request gave: nothing
+     * was sent, but an attempt before may have been, under it (#10682).
      */
     suspend fun commandOf(
         command: NamedCommand,
         type: AggregateType,
         caller: Caller,
         call: CallWire?,
+        requestId: String? = null,
     ): CommandManifest {
         requireUse(command.aggregateType == type.toString()) {
             "The named command ${command.type} is not one of $type, the aggregate it is sent to."
         }
         val context = type.context
         val fresh = reads[context]?.takeIf { it.at.elapsedNow() < ttl }
-        val read = fresh ?: fetch(context, caller, call)
+        val read = fresh ?: fetch(context, caller, call, requestId)
         declared(read.manifest, command, type)?.let { return it }
         // A Manifest kept from before may not know a command the peer was deployed with since: read it again at most
         // once per TTL window, sharing concurrent refreshes across callers (#7997).
         if (fresh != null && !fresh.missed) {
-            val refreshed = fetch(context, caller, call, replacing = fresh)
+            val refreshed = fetch(context, caller, call, requestId, replacing = fresh)
             declared(refreshed.manifest, command, type)?.let { return it }
             refreshed.missed = true
         } else {
@@ -99,6 +102,7 @@ internal class ManifestPeers(
         context: String,
         caller: Caller,
         call: CallWire?,
+        requestId: String? = null,
         replacing: Read? = null,
     ): Read {
         val lock = locks.computeIfAbsent(context) { Mutex() }
@@ -112,7 +116,7 @@ internal class ManifestPeers(
                 is Answer.Ok -> ManifestTree.read(ClientJson.mapper.readValue(answer.value, Map::class.java)) {
                     peersLogger.warn { "The Manifest of $context: $it" }
                 }
-                is Answer.Problem -> throw answer.problem.exception("The Manifest of $context")
+                is Answer.Problem -> throw answer.problem.exception("The Manifest of $context", requestId)
             }
             Read(manifest, time.markNow()).also { reads[context] = it }
         }
