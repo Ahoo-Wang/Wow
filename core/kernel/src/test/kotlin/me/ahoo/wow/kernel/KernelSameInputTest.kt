@@ -38,6 +38,9 @@ class KernelSameInputTest {
     data class Open(val name: String)
     data class Edit(val name: String)
     data class Guard(val name: String)
+
+    /** Mounted: the input the commands are made of, renamed from [FORMER]. */
+    data class Put(val name: String)
     data class Opened(val name: String)
     data class Edited(val name: String)
 
@@ -60,6 +63,9 @@ class KernelSameInputTest {
             Decision.events(Edited(body.name))
         }
         decide<Guard> { _, body -> Decision.reject("guarded", body.name, listOf(Edited(body.name))) }
+        mount<Put>()
+        alias<Put>("Store")
+        alias<Edit>("Change")
         evolve<Opened> { }
         evolve<Edited> { }
     }
@@ -147,6 +153,27 @@ class KernelSameInputTest {
         log.read(b).toList().size.assert().isEqualTo(1)
     }
 
+    /** An attempt of a node that knows the input by its former name, met at the request key by one that knows both. */
+    @Test
+    fun `the same input under its former name is the same, mounted or decided, and one of another type by its own alone`():
+        Unit = runBlocking {
+        opened(a, b)
+        val committed = listOf(FORMER, "same.account.Change", "other.thing.Former").mapIndexed { index, former ->
+            (send(a, Edit("x"), from(former), requestId = "r-$index") as CommandOutcome.Committed).stream
+        }
+
+        (send(b, Edit("x"), from(PUT), requestId = "r-0") as CommandOutcome.AlreadyCommitted).stream
+            .assert().isEqualTo(committed[0])
+        (send(b, Edit("x"), from("same.account.Edit"), requestId = "r-1") as CommandOutcome.AlreadyCommitted).stream
+            .assert().isEqualTo(committed[1])
+        // Another input's former name, or an input whose names this model does not know.
+        listOf("r-0" to "same.account.Edit", "r-1" to PUT, "r-2" to "other.thing.Put").forEach { (request, input) ->
+            send(b, Edit("x"), from(input), requestId = request).code()
+                .assert().describedAs(request).isEqualTo(FrameworkCodes.COMMAND_REQUEST_ID_REUSED)
+        }
+        log.read(b).toList().size.assert().isEqualTo(1)
+    }
+
     /** Who may be told of the commit is decided first, as for every retry. */
     @Test
     fun `the same input of a caller out of the scope of the aggregate that committed is told nothing of it`(): Unit =
@@ -198,7 +225,7 @@ class KernelSameInputTest {
     }
 
     private companion object {
-        /** The name the input had before: whether it is its own is admission's to know. */
+        /** The name [Put] had before. */
         const val FORMER = "same.account.Store"
         const val PUT = "same.account.Put"
         const val DROP = "same.account.Drop"

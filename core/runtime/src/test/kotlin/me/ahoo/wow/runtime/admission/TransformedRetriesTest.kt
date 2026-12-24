@@ -30,6 +30,7 @@ import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
@@ -220,6 +221,24 @@ class TransformedRetriesTest : TransformedRetryFixtures() {
         gateway.execute(request("r-moved", aggregateId = "other-name")).assertReused()
         gateway.execute(request("r-moved")).assertReused()
         log.versionOf(b).assert().isEqualTo(1)
+    }
+
+    /** Bodies are not compared, as for every command: a request that names its target in its body alone names none. */
+    @ParameterizedTest
+    @MethodSource("logs")
+    fun `two requests of one input that name two targets in their bodies under one request id are one request`(
+        log: EventLog,
+    ): Unit = runBlocking {
+        val gateway = gateway(log)
+        val b = beside("a", samePartition = false)
+        gateway.opened("a")
+        gateway.opened(b)
+        finding = { CommandTarget(edit, Edit("edited"), (it.body as Put).name, it.headers) }
+        val first = succeeded(gateway.execute(request(body = """{"name":"a"}""")))
+
+        gateway.execute(request(body = """{"name":"$b"}""")).assertDuplicateOf(first)
+        log.versionOf(b).assert().isEqualTo(1)
+        decided.assert().containsExactly("Edit")
     }
 
     @ParameterizedTest
@@ -512,6 +531,36 @@ class TransformedRetriesTest : TransformedRetryFixtures() {
             }
         }
 
+    /** The aggregate the retry goes to by now is not the request's: what is refused before it is, names the request's. */
+    @Test
+    fun `a retry refused by its lookup names the function and the aggregate it asked for, not the one it became`():
+        Unit = runBlocking {
+        val log = PartitionKeyedLog(PARTITIONS)
+        val reads = AdmissionReads(log)
+        val gateway = gateway(log, reads)
+        val broken = object : EventLog by log {
+            override suspend fun findByRequestId(
+                type: AggregateType,
+                tenantId: String,
+                requestId: String,
+            ): RequestLookup? = error("corrupt record")
+        }
+        finding = { CommandTarget(post, Post("savings"), "l-1", it.headers) }
+        fun CommandResult.assertRefusedAsAsked(code: String) {
+            error!!.code.assert().isEqualTo(code)
+            ref.type.assert().isEqualTo(account.type)
+            function.assert().isEqualTo(FunctionInfo(FunctionKind.COMMAND, CONTEXT, "account", "Put"))
+        }
+
+        reads.unavailable = true
+        gateway.execute(request()).assertRefusedAsAsked(FrameworkCodes.STORAGE_UNAVAILABLE)
+        reads.unavailable = false
+        gateway(log, broken).execute(request()).assertRefusedAsAsked(FrameworkCodes.COMMAND_UNKNOWN)
+        log.voidRequest(ledger.type.ref(TENANT, "l-1"), USED)
+        gateway.execute(request()).assertRefusedAsAsked(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+        decided.assert().isEmpty()
+    }
+
     private fun CommandResult.assertFailed(code: String) {
         status.assert().describedAs(toString()).isEqualTo(CommandResult.Status.FAILED)
         error!!.code.assert().isEqualTo(code)
@@ -587,5 +636,25 @@ class TransformedRetriesTest : TransformedRetryFixtures() {
             succeeded(retried)
             succeeded(first)
             first.ref.assert().isNotEqualTo(retried.ref)
+        }
+
+    /**
+     * The other limit [CommandTransformer] states: only the type the transformer sends the retry to is looked up, and a
+     * request key spans one type, so a commit on another type is not seen, on either log and in either direction.
+     */
+    @ParameterizedTest
+    @MethodSource("logs")
+    fun `a retry its transformer sends to an aggregate of another type commits a second time`(log: EventLog): Unit =
+        runBlocking {
+            val gateway = gateway(log)
+            gateway.opened("a")
+            val toPost: (CommandInput) -> CommandTarget = { CommandTarget(post, Post("savings"), "l-1", it.headers) }
+            listOf(toEdit("a") to toPost, toPost to toEdit("a")).forEachIndexed { index, (before, now) ->
+                finding = before
+                val first = succeeded(gateway.execute(request("r-$index")))
+                finding = now
+                succeeded(gateway.execute(request("r-$index"))).ref.type.assert().isNotEqualTo(first.ref.type)
+            }
+            decided.assert().containsExactly("Edit", "Post", "Post", "Edit")
         }
 }

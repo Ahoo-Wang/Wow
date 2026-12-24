@@ -94,12 +94,13 @@ internal class Transformations(
         val answer = asked.admittedTo(targetModel, policies, tenants)
         if (answer is CallerAdmission.Refused) return facts.refuse(answer.code, answer.message)
         val targetTenant = (answer as CallerAdmission).tenantId
-        facts.function = functionOf(targetType, result.type)
         val owner = if (targetModel.idSource == AggregateIdSource.OWNER) scope.ownerId else null
         // A creation that names no aggregate is authorized and validated as one: the gateway chooses its id last.
         val namedId = result.aggregateId ?: owner
         val ref = targetType.ref(targetTenant, namedId ?: UNADDRESSED)
-        retries.ofTarget(asked, targetModel, targetDecider, ref)?.let { return it }
+        retries.ofTarget(asked, targetModel, ref)?.let { return it }
+        // Changed only here, with the ref below: what the lookup refuses, or its failure, names the request's own.
+        facts.function = functionOf(targetType, result.type)
         if (namedId == null && !targetDecider.takesItsId(targetModel)) {
             facts.ref = ref
             return facts.refuse(
@@ -116,7 +117,8 @@ internal class Transformations(
             val action = CommandAction(result.type, ref, scope, targetDecider.creation, request.vouched)
             authorizer.refusalOf(asked.sender, action)?.let { return facts.refuse(it) }
         }
-        return Resolved(targetModel, result.type, result.body, asked.transformedHeaders(result.headers))
+        val headers = asked.transformedHeaders(result.headers, assigned = namedId == null)
+        return Resolved(targetModel, result.type, result.body, headers)
     }
 
     /** How [asked] ends, which its transformer [rejected]: by its commit, if it made one before, else rejected. */

@@ -38,6 +38,7 @@ import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.admission.CommandInput
@@ -51,6 +52,7 @@ import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.runtime.wait.WaitRegistry
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.store.Store
@@ -128,6 +130,10 @@ abstract class TransformedRetrySpec {
 
     protected val log: EventLog by lazy { log(context) }
 
+    /** What the authorizer answers a command. */
+    @Volatile
+    private var rule: (CommandAction) -> Authorization = { Authorization.Allowed }
+
     private val gateway by lazy {
         val origin = Origin(context, "node-1")
         val registry = WaitRegistry()
@@ -142,6 +148,7 @@ abstract class TransformedRetrySpec {
         CommandGateway(
             ModelRegistry(listOf(ledger, account)),
             mapOf(context to coordinator),
+            authorizer = { _, action -> rule(action) },
             transformers = listOf(transformer),
             committed = CommittedRequests.of(log),
             policies = WritePolicies.NONE,
@@ -236,6 +243,24 @@ abstract class TransformedRetrySpec {
             finding = toEdit(first.ref.id)
             gateway.execute(request()).assertDuplicateOf(first)
 
+            versionOf(first.ref.id).assert().isEqualTo(1)
+        }
+
+    /** That admission gave the id is on the stream the store gives back, so the retry is authorized as its first was. */
+    @Test
+    fun `a retry of a creation is authorized without the id admission gave it, now an edit of it or rejected`(): Unit =
+        runBlocking {
+            rule = { action ->
+                val named = action.creation != Creation.NONE && action.ref.id != CommandGateway.UNADDRESSED
+                if (named) Authorization.Denied("The service names its accounts.") else Authorization.Allowed
+            }
+            finding = toOpen
+            val first = succeeded(gateway.execute(request()))
+
+            listOf(toEdit(first.ref.id), rejecting).forEach {
+                finding = it
+                gateway.execute(request()).assertDuplicateOf(first)
+            }
             versionOf(first.ref.id).assert().isEqualTo(1)
         }
 

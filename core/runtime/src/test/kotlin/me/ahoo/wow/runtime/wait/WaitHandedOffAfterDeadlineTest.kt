@@ -17,6 +17,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
@@ -29,6 +30,7 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -185,6 +187,32 @@ class WaitHandedOffAfterDeadlineTest {
             answered.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
             streamOf("r-2b").assert().isNull()
             observed.assert().containsExactlyInAnyOrder("timed out at ACCEPTED", "refused ${ResultCodes.WAIT_TIMEOUT}")
+        }
+
+    /** Nothing of it was to start: its request committed before, so there is nothing to withdraw (#10876). */
+    @Test
+    fun `a command whose answer is known is answered by it, though its hand-off runs past its deadline`(): Unit =
+        runBlocking {
+            val committed = coordinator().execute(model, command("c-5", Add("first"), "r-5", WaitPlan.COMMITTED))
+            committed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            val manual = ManualDispatcher()
+            val coordinator = coordinator(context = manual)
+            val known = KnownAnswer(CommandOutcome.AlreadyCommitted(streamOf("r-5")!!), committed.function)
+            // The input's body, as admission answers with: no command of the model's.
+            val retry = command("c-6", "an input", "r-5", WaitPlan.COMMITTED.within(200.milliseconds))
+            val answer = async(start = CoroutineStart.UNDISPATCHED) { coordinator.answer(model, retry, known).toList() }
+
+            manual.runNext()
+            manual.pending.assert().isEqualTo(1)
+            clock.advance(200.milliseconds)
+            manual.runAll()
+            val answered = withTimeout(5.seconds) { answer.await() }.last()
+            coordinator.join()
+
+            answered.status.assert().describedAs(answered.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            answered.duplicate.assert().isTrue()
+            answered.function.assert().isEqualTo(committed.function)
+            observed.assert().isEmpty()
         }
 
     /** Control: the same hand-off, run while the wait has time left. */

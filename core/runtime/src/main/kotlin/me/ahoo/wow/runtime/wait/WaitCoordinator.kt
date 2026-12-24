@@ -515,7 +515,8 @@ class WaitCoordinator(
     /**
      * Routes and executes [command], or settles it as [known]; logs its outcome when its waiter has gone ([taken]
      * already set). The hand-off to [executions] is a suspension: past the wait's deadline the command is not started,
-     * but withdrawn ([notStarted]), as one still waiting in its lane at the deadline is.
+     * but withdrawn ([notStarted]), as one still waiting in its lane at the deadline is; a [known] one has nothing to
+     * start, nor to withdraw.
      */
     @Suppress("TooGenericExceptionCaught") // What the execution throws is the waiter's, or logged once it has gone.
     private suspend fun routeReporting(
@@ -526,10 +527,10 @@ class WaitCoordinator(
         known: KnownAnswer?,
     ): Settlement {
         val settlement = try {
-            if (wait.deadline <= clock.millis()) {
-                committedFastPath.notStarted(model, command)
-            } else if (known != null) {
+            if (known != null) {
                 local.settled(command, known.function, wait, known.outcome)
+            } else if (wait.deadline <= clock.millis()) {
+                committedFastPath.notStarted(model, command)
             } else {
                 router.route(model, command, wait) { executeHere(model, command, wait) }
             }

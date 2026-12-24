@@ -244,7 +244,11 @@ class CommandTransformerTest {
         val command = decided.single()
         command.body.assert().isEqualTo(Register("carol"))
         command.headers.assert().isEqualTo(
-            mapOf("Source" to "v9", CommandTransformer.TRANSFORMED_FROM to "$TYPE.Import")
+            mapOf(
+                "Source" to "v9",
+                CommandTransformer.TRANSFORMED_FROM to "$TYPE.Import",
+                "wow.transformed-assigned" to "true",
+            )
         )
         // The mounted input is authorized as no creation; the creation command it becomes as one.
         actions.map { it.type to it.creation }.assert().containsExactly(

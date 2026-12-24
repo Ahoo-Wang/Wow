@@ -95,7 +95,7 @@ import kotlin.time.Duration
  *      that names another tenant for it is [FrameworkCodes.COMMAND_MALFORMED];
  *    - the aggregate id is the request's; a command that may create the aggregate may name none: it is authorized,
  *      read, transformed and validated with the id [UNADDRESSED], and takes its id at step 7, so that a request
- *      admission refuses claims nothing for it, and one it refuses before step 6 reads nothing. A
+ *      admission refuses claims nothing for it, and one it refuses before step 5 reads nothing. A
  *      request of a type one of [transformers] takes, a mounted command among them, may name none: its transformer
  *      finds the aggregate. A command whose body names its aggregate
  *      ([AggregateId][me.ahoo.wow.api.annotation.AggregateId]) has its body decoded here, as step 4 says, and its
@@ -653,7 +653,7 @@ class CommandGateway @InternalWowApi constructor(
             }
         }
         // Committed on an aggregate the caller may not hear of: neither told of it nor committed again on this one.
-        if (facts.withheld) return facts.refuse(FrameworkCodes.AGGREGATE_NOT_FOUND, "${facts.ref} does not exist.")
+        if (facts.withheld) return facts.refuseWithheld()
         // 7. The command. Only now is a claim written, for the id of a creation that names none.
         if (job && !ScheduleJobs.isJobName(facts.ref.id)) {
             val unnamed = "A job command addresses a job by its name, not ${facts.ref.id}."

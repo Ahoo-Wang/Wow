@@ -80,10 +80,15 @@ class TransformedRoutesTest {
         val forged = mapOf(
             CommandTransformer.TRANSFORMED_FROM to "$CONTEXT.cart.OpenCart",
             CommandTransformer.TRANSFORMED_FROM_ID to "c-1",
+            "wow.transformed-assigned" to "false",
         )
         node.post("/shop/cart/import-cart", """{"legacyNote":"x"}""", headers = forged).status.assert().isEqualTo(200)
-        node.commands.single().headers.filterKeys { it.contains("transformed", ignoreCase = true) }
-            .assert().isEqualTo(mapOf(CommandTransformer.TRANSFORMED_FROM to "$CONTEXT.cart.ImportCart"))
+        node.commands.single().headers.filterKeys { it.contains("transformed", ignoreCase = true) }.assert().isEqualTo(
+            mapOf(
+                CommandTransformer.TRANSFORMED_FROM to "$CONTEXT.cart.ImportCart",
+                "wow.transformed-assigned" to "true",
+            )
+        )
         val named = mapOf("Wow-Transformed-From" to "$CONTEXT.cart.ImportCart")
         val refused = node.post("/shop/cart/import-cart", """{"legacyNote":"x"}""", headers = named)
         refused.status.assert().isEqualTo(400)

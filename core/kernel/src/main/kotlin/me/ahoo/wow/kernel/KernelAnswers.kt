@@ -125,27 +125,34 @@ internal fun duplicate(
     existing: EventStreamRecord,
     command: Command<*>,
     commandType: CommandType,
+    model: AggregateModel<*>,
     reach: CommandReach,
     replayed: CachedState?,
 ): CommandOutcome = when {
     // The stream's own check ([CommandReach.retries]) ran first, in [RequestCheck.duplicateOf], before any replay.
     replayed != null && !reach.reads(replayed) -> notFound(command)
-    existing.ref != command.ref && !command.assigned && !sameInput(existing, command) -> rejected(
+    existing.ref != command.ref && !command.assigned && !sameInput(existing, command, model) -> rejected(
         FrameworkCodes.COMMAND_REQUEST_ID_REUSED,
         "Request ${existing.requestId} was already used on another aggregate.",
     )
-    else -> settled(existing, command, commandType)
+    else -> settled(existing, command, commandType, model)
 }
 
 /**
  * Whether [existing] and [command], of one request id, were made of the same input: a transformer took each from a
- * command of the same name that named the same aggregate, or none ([EventStreamRecord.TRANSFORMED_FROM],
+ * command of the same type that named the same aggregate, or none ([EventStreamRecord.TRANSFORMED_FROM],
  * [EventStreamRecord.TRANSFORMED_FROM_ID]). They are then one request, whatever type and aggregate the transformer
  * chose each time: it runs anew for every attempt, on data an earlier one may have changed (#10876).
+ *
+ * The type is known by its former names (`@Alias`) too when [model] decides or mounts it. One of another aggregate
+ * type, whose names [model] does not have, is known by its present name alone: admission, which knows them, finds a
+ * commit under a former name, so only an attempt still in flight on a node that names it so is refused here as reused.
  */
-internal fun sameInput(existing: EventStreamRecord, command: Command<*>): Boolean {
+internal fun sameInput(existing: EventStreamRecord, command: Command<*>, model: AggregateModel<*>): Boolean {
     val input = command.headers[EventStreamRecord.TRANSFORMED_FROM] ?: return false
-    return existing.headers[EventStreamRecord.TRANSFORMED_FROM] == input &&
+    val recorded = existing.headers[EventStreamRecord.TRANSFORMED_FROM] ?: return false
+    val type = model.findCommandType(input) ?: model.findMountedCommandType(input)
+    return (recorded == input || type?.isNamed(recorded) == true) &&
         existing.headers[EventStreamRecord.TRANSFORMED_FROM_ID] == command.headers[EventStreamRecord.TRANSFORMED_FROM_ID]
 }
 
@@ -195,17 +202,21 @@ internal fun forbidden(command: Command<*>) =
  * A stream recorded under the command's name, or a former one (`@Alias`), is the same command's, and so is one made of
  * the same input ([sameInput]).
  */
-private fun settled(existing: EventStreamRecord, command: Command<*>, commandType: CommandType): CommandOutcome =
-    if (commandType.isNamed(existing.commandType) || sameInput(existing, command)) {
-        // A retry of a command rejected with events is answered with the same rejection.
-        existing.rejection?.let { CommandOutcome.Rejected(it, existing.version, duplicate = true, ref = existing.ref) }
-            ?: CommandOutcome.AlreadyCommitted(existing)
-    } else {
-        rejected(
-            FrameworkCodes.COMMAND_REQUEST_ID_REUSED,
-            "Request ${existing.requestId} was already used by another command.",
-        )
-    }
+private fun settled(
+    existing: EventStreamRecord,
+    command: Command<*>,
+    commandType: CommandType,
+    model: AggregateModel<*>,
+): CommandOutcome = if (commandType.isNamed(existing.commandType) || sameInput(existing, command, model)) {
+    // A retry of a command rejected with events is answered with the same rejection.
+    existing.rejection?.let { CommandOutcome.Rejected(it, existing.version, duplicate = true, ref = existing.ref) }
+        ?: CommandOutcome.AlreadyCommitted(existing)
+} else {
+    rejected(
+        FrameworkCodes.COMMAND_REQUEST_ID_REUSED,
+        "Request ${existing.requestId} was already used by another command.",
+    )
+}
 
 internal fun rejected(code: String, message: String) = CommandOutcome.Rejected(Rejection(code, message))
 

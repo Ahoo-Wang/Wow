@@ -202,7 +202,7 @@ internal class RequestCheck(
             val before = if (moved) scopeBefore(existing) else existing.scope
             if (!reach.retries(existing, before, codec)) return notFound(command)
             val replayed = if (moved && reach.governed) stateBefore(existing) else null
-            duplicate(existing, command, commandType, reach, replayed)
+            duplicate(existing, command, commandType, model, reach, replayed)
         }
     }
 

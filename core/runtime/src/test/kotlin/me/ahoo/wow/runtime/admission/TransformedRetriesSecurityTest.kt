@@ -23,6 +23,9 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.Stage
+import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.spi.auth.Authorization
@@ -39,9 +42,11 @@ import java.util.concurrent.CopyOnWriteArrayList
  * What a retry its [CommandTransformer] changed must not tell (#10876): that a request id a caller names has committed,
  * when the caller may not hear it. A request admission refuses before it transforms it is looked up nowhere. One whose
  * commit is found is told of it only once its caller is admitted to the commit's aggregate type, the authorizer allows
- * it the command that committed, on the aggregate it committed on, and the kernel would answer it there; otherwise it
- * gets what an unused request id gets, compared whole but for the ids and the time of its own request. That the
- * rightful sender is answered is [TransformedRetriesTest]'s.
+ * it the command that committed, on the aggregate it committed on, and the kernel would answer it there. Otherwise what
+ * the transformer, the authorizer, a validator or the aggregate that committed refuses it is what an unused request id
+ * gets, compared whole but for the ids and the time of its own request; where an unused one would be carried out, or go
+ * on to another aggregate, it is refused at admission as not found, and tells no more than that the id was used. That
+ * the rightful sender is answered is [TransformedRetriesTest]'s.
  */
 class TransformedRetriesSecurityTest : TransformedRetryFixtures() {
     private val elsewhere = beside("a", samePartition = false)
@@ -128,7 +133,13 @@ class TransformedRetriesSecurityTest : TransformedRetryFixtures() {
         val log = PartitionKeyedLog(PARTITIONS)
         committed(log)
         val reads = AdmissionReads(log)
-        listOf("wow.transformed-from", "Wow.Transformed-From", "wow.transformed-from-id").forEach { header ->
+        val names = listOf(
+            "wow.transformed-from",
+            "Wow.Transformed-From",
+            "wow.transformed-from-id",
+            "wow.transformed-assigned",
+        )
+        names.forEach { header ->
             gateway(log, reads).toldNothing { id ->
                 request(id, "Edit", elsewhere).copyWith(headers = mapOf(header to put.name))
             }.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
@@ -335,19 +346,169 @@ class TransformedRetriesSecurityTest : TransformedRetryFixtures() {
         )
     }
 
-    /** A creation without an id is authorized as one, whichever attempt: a rule on who names ids refuses no retry. */
+    /** A rule on who names the ids of new accounts: a creation is allowed only while it names none. */
+    private val serviceNames = CommandAuthorizer { _, action ->
+        val named = action.creation != Creation.NONE && action.ref.id != CommandGateway.UNADDRESSED
+        if (named) Authorization.Denied("The service names its accounts.") else Authorization.Allowed
+    }
+
+    private fun toOpen(id: String?): (CommandInput) -> CommandTarget =
+        { CommandTarget(open, Open("savings"), id, it.headers) }
+
+    /**
+     * A creation admission gave its id was authorized without one, and so is its retry, whatever its transformer makes of
+     * it by now: a rule on who names ids refuses no retry.
+     */
+    @ParameterizedTest
+    @MethodSource("logs")
+    fun `the retry of a creation admission named is authorized as its first was, still left to admission`(
+        log: EventLog,
+    ): Unit = runBlocking { assertAnsweredByCreation(log) { toOpen(null) } }
+
+    @ParameterizedTest
+    @MethodSource("logs")
+    fun `the retry of a creation admission named is authorized as its first was, now an upsert's edit of it`(
+        log: EventLog,
+    ): Unit = runBlocking { assertAnsweredByCreation(log, ::toEdit) }
+
+    @ParameterizedTest
+    @MethodSource("logs")
+    fun `the retry of a creation admission named is authorized as its first was, now rejected as its name is taken`(
+        log: EventLog,
+    ): Unit = runBlocking { assertAnsweredByCreation(log) { rejecting } }
+
+    private suspend fun assertAnsweredByCreation(log: EventLog, now: (String) -> (CommandInput) -> CommandTarget) {
+        val gateway = gateway(log, authorizer = serviceNames)
+        finding = toOpen(null)
+        val first = succeeded(gateway.execute(request()))
+        finding = now(first.ref.id)
+        val retried = gateway.execute(request())
+        retried.assertDuplicateOf(first)
+        retried.function.name.assert().isEqualTo("Open")
+        log.versionOf(first.ref.id).assert().isEqualTo(1)
+        decided.assert().containsExactly("Open")
+    }
+
+    /**
+     * An id the transformer named itself was authorized as named, and its retry is held to that: never asked about as
+     * one admission gave, though its transformer leaves the id to admission by now.
+     */
+    @ParameterizedTest
+    @MethodSource("logs")
+    fun `the retry of a creation its transformer named is authorized on that aggregate, whatever it becomes`(
+        log: EventLog,
+    ): Unit = runBlocking {
+        finding = toOpen("explicit-id")
+        succeeded(gateway(log).execute(request()))
+        decided.clear()
+
+        // The rule came later: who may name an account's id is no more this caller.
+        val gateway = gateway(log, authorizer = serviceNames)
+        finding = rejecting
+        gateway.toldNothing(::request).assert().isEqualTo("$CONTEXT.account.no-such-name")
+        listOf(toEdit("explicit-id"), toOpen(null)).forEach {
+            finding = it
+            val refused = gateway.execute(request())
+            refused.status.assert().describedAs(refused.toString()).isEqualTo(CommandResult.Status.REJECTED)
+            refused.error!!.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+            refused.duplicate.assert().isFalse()
+            refused.version.assert().isNull()
+        }
+        log.versionOf("explicit-id").assert().isEqualTo(1)
+        decided.assert().isEmpty()
+    }
+
+    /** A command that creates nothing by now was never authorized without an aggregate: it is asked about on its own. */
     @Test
-    fun `the retry of a creation its transformer still names no aggregate for is authorized as its first was`(): Unit =
+    fun `a commit recorded as named by admission is asked about on its aggregate once its command creates none`(): Unit =
         runBlocking {
             val log = PartitionKeyedLog(PARTITIONS)
-            val gateway = gateway(log, authorizer = { _, action ->
-                val named = action.creation != Creation.NONE && action.ref.id != CommandGateway.UNADDRESSED
-                if (named) Authorization.Denied("The service names its accounts.") else Authorization.Allowed
-            })
-            finding = { CommandTarget(open, Open("savings"), null, it.headers) }
-            val first = succeeded(gateway.execute(request()))
-            gateway.execute(request()).assertDuplicateOf(first)
+            committed(log)
+            val recorded = object : EventLog by log {
+                override suspend fun findByRequestId(
+                    type: AggregateType,
+                    tenantId: String,
+                    requestId: String,
+                ): RequestLookup? = (log.findByRequestId(type, tenantId, requestId) as? EventStreamRecord)
+                    ?.let { it.copyWith(headers = it.headers + ("wow.transformed-assigned" to "true")) }
+            }
+            finding = rejecting
+            gateway(log, recorded, authorizer = movedDesk).toldNothing(::request)
+                .assert().isEqualTo("$CONTEXT.account.no-such-name")
+            gateway(log, recorded).execute(request()).duplicate.assert().isTrue()
         }
+
+    /** As for every used request id, no transformer needed: the kernel says no more than that there is nothing. */
+    @ParameterizedTest
+    @MethodSource("logs")
+    fun `a creation on an aggregate out of the caller's reach is not found under a used request id, else forbidden`(
+        log: EventLog,
+    ): Unit = runBlocking {
+        finding = { CommandTarget(post, Post("savings"), "l-1", it.headers) }
+        succeeded(gateway(log).execute(request()))
+        decided.clear()
+        suspend fun code(requestId: String) = gateway(log).execute(request(requestId, caller = bob)).error!!.code
+        code(USED).assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+        code("r-unused").assert().isEqualTo(FrameworkCodes.AGGREGATE_FORBIDDEN)
+        decided.assert().isEmpty()
+    }
+
+    /** What the log holds of a creation: whether admission gave its id. The name is stored, so it is written out here. */
+    @Test
+    fun `a stream records that admission named its aggregate, and nothing when its transformer did`(): Unit =
+        runBlocking {
+            val log = PartitionKeyedLog(PARTITIONS)
+            val gateway = gateway(log)
+            suspend fun assigned(id: String?, requestId: String): String? {
+                finding = toOpen(id)
+                succeeded(gateway.execute(request(requestId)))
+                val stream = log.findByRequestId(account.type, TENANT, requestId) as EventStreamRecord
+                return stream.headers["wow.transformed-assigned"]
+            }
+            assigned(null, "r-assigned").assert().isEqualTo("true")
+            assigned("explicit-id", "r-named").assert().isNull()
+        }
+
+    /** A creation the transformer leaves to admission has no aggregate a refusal could name, nor names the placeholder. */
+    @ParameterizedTest
+    @MethodSource("logs")
+    fun `a commit withheld from a creation without an id is refused without an id, and creates nothing`(
+        log: EventLog,
+    ): Unit = runBlocking {
+        committed(log)
+        val reads = AdmissionReads(log)
+        finding = toOpen(null)
+        val refused = gateway(log, reads, authorizer = movedDesk).execute(request())
+        refused.status.assert().describedAs(refused.toString()).isEqualTo(CommandResult.Status.REJECTED)
+        refused.error!!.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+        refused.error!!.message.assert().isEqualTo("No $CONTEXT.account is found for Open.")
+        refused.duplicate.assert().isFalse()
+        decided.assert().isEmpty()
+        reads.claims.assert().isEmpty()
+    }
+
+    /**
+     * What tells a withheld commit from an unused request id, and why it stays: a refusal at admission settles nothing,
+     * so a sender whose own request it was keeps its id. At COMMITTED it would take a new one, and commit again on the
+     * aggregate its transformer finds now. A caller learns that the request id was used, as from any refusal of a used
+     * one on an aggregate it may change, and nothing of the commit.
+     */
+    @ParameterizedTest
+    @MethodSource("logs")
+    fun `a withheld commit is refused at admission, whatever its plan waits for, so its sender keeps the request id`(
+        log: EventLog,
+    ): Unit = runBlocking {
+        committed(log)
+        finding = toEdit(elsewhere)
+        listOf(WaitPlan.COMMITTED, WaitPlan.of(Hop.accepted())).forEach { plan ->
+            val refused = gateway(log, authorizer = movedDesk).execute(request(wait = plan))
+            refused.status.assert().describedAs(refused.toString()).isEqualTo(CommandResult.Status.REJECTED)
+            refused.error!!.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+            refused.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
+        }
+        log.versionOf(elsewhere).assert().isEqualTo(1)
+        decided.assert().isEmpty()
+    }
 
     /** The ledgers are the platform's: a caller of another tenant is not admitted to them, so they are not read. */
     @Test

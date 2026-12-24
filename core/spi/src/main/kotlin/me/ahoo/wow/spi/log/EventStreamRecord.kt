@@ -196,7 +196,7 @@ class EventStreamRecord @InternalWowApi constructor(
         /**
          * The full type name of the command its request named, on the stream of a command that admission transformed
          * from it. With [TRANSFORMED_FROM_ID] it says of two commands of one request id that they are one request
-         * (#10876). Only admission writes either: it refuses a request or a transformer that names them.
+         * (#10876). Only admission writes it and the two below: it refuses a request or a transformer that names one.
          */
         @InternalWowApi
         const val TRANSFORMED_FROM: String = "wow.transformed-from"
@@ -204,6 +204,14 @@ class EventStreamRecord @InternalWowApi constructor(
         /** The aggregate id that request named; absent when it named none ([TRANSFORMED_FROM]). */
         @InternalWowApi
         const val TRANSFORMED_FROM_ID: String = "wow.transformed-from-id"
+
+        /**
+         * `true` on the stream of a creation the transformer named no aggregate for, whose id admission gave it: it was
+         * authorized without one, and so is its retry. Absent, the transformer, or the owner whose aggregate it is,
+         * named the aggregate ([TRANSFORMED_FROM]), which every attempt is authorized on.
+         */
+        @InternalWowApi
+        const val TRANSFORMED_ASSIGNED: String = "wow.transformed-assigned"
 
         /** The headers that record [rejection] on the stream of its events. */
         @InternalWowApi

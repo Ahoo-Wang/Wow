@@ -105,12 +105,12 @@ class PeerProblem(
      * from where the command was handled does (#10749), a [result] past [Stage.ACCEPTED], a 403 too, as the request id is
      * looked up there; so does one of a command a saga derived from it, at whatever hop, as the commit it was derived
      * from stands. Admission refuses a command before that, at `ACCEPTED`: an authorizer without looking the request id
-     * up, a validator once no commit was found that the caller may hear of (#10852), which an attempt still running may
-     * yet make. An edge, a gateway or a route that threw answers without a result. Whatever its status, such an answer
-     * speaks of this attempt alone, but for
-     * [FrameworkCodes.COMMAND_REQUEST_VOIDED], which says that no attempt commits. A [retry] of the same request leaves
-     * the outcome open, as does a failure by a code, a status or a stage of a newer peer. The TypeScript client holds the
-     * same table of answers (`settled-commands.json`).
+     * up, a validator or a transformer once no commit was found that the caller may hear of (#10852, #10876), which an
+     * attempt still running may yet make. An edge, a gateway or a route that threw answers without a result. Whatever
+     * its status, such an answer speaks of this attempt alone, but for [FrameworkCodes.COMMAND_REQUEST_VOIDED], which
+     * says that no attempt commits. A [retry] of the same request leaves the outcome open, as does a failure by a code,
+     * a status or a stage of a newer peer. The TypeScript client holds the same table of answers
+     * (`settled-commands.json`).
      */
     internal val tellsOutcome: Boolean get() = tells(code, retry, result)
 

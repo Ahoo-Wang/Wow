@@ -14,14 +14,12 @@
 package me.ahoo.wow.runtime.admission
 
 import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.result.TransformedFrom
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.CallerAnswer
 import me.ahoo.wow.kernel.CommandType
-import me.ahoo.wow.kernel.DecideFunction
 import me.ahoo.wow.kernel.RetryCheckUnknownException
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.runtime.admission.CommandGateway.Companion.UNADDRESSED
@@ -52,8 +50,10 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  *   policy). It is answered by the stream alone ([Admission.Admitted.known]): nothing is validated, given an id,
  *   decided or routed. Any other is told nothing: what the transformer rejected stays rejected, word for word as under
  *   an unused request id; what it found a target for goes on there, to be refused at the latest as an aggregate that
- *   does not exist ([Facts.withheld]), since it may neither commit a second time nor name the first. Where the target
- *   is the aggregate that committed, the kernel's own refusal is that answer, the same as under an unused request id.
+ *   does not exist ([Facts.refuseWithheld]), since it may neither commit a second time nor name the first. Where the
+ *   target is the aggregate that committed, the kernel refuses it there as it does any used request id: as not found,
+ *   which is what an unused one is answered by a command that needs the aggregate, while one that may create it is
+ *   answered as forbidden under an unused one.
  *
  * A request that was voided is refused for good, as every attempt of it is ([CreationIds.voided]). A lookup or a check
  * that fails is thrown, never answered as a refusal: whether the request committed is not known ([findOrUnknown]).
@@ -67,26 +67,17 @@ internal class TransformedRetries(
     private val coordinators: Map<String, WaitCoordinator>,
 ) {
     /**
-     * How [asked], which its transformer now sends to [target] as a command [decider] of [model] decides, ends, when
-     * its request committed or was voided: null to follow the transformer. [target] is unassigned when it names none.
+     * How [asked], which its transformer now sends to [target], of [model], ends, when its request committed or was
+     * voided: null to follow the transformer. [target] is unassigned when it names none.
      */
-    suspend fun ofTarget(
-        asked: TransformerRequest,
-        model: AggregateModel<*>,
-        decider: DecideFunction<*>,
-        target: AggregateRef,
-    ): Transformed? {
+    suspend fun ofTarget(asked: TransformerRequest, model: AggregateModel<*>, target: AggregateRef): Transformed? {
         if (!asked.facts.sentBefore) {
             return null
         }
         return when (val held = find(asked, model, target.tenantId)) {
             null -> null
             RequestLookup.Voided -> voided(asked.facts)
-            is EventStreamRecord -> if (asked.madeOf(held)) {
-                answer(asked, model, held, target, assigns = !target.isAssigned && decider.takesItsId(model))
-            } else {
-                null
-            }
+            is EventStreamRecord -> if (asked.madeOf(held)) answer(asked, model, held, target) else null
         }
     }
 
@@ -117,12 +108,13 @@ internal class TransformedRetries(
      * [asked] answered by [stream], the commit of its request on an aggregate of [model]; null when its caller may not
      * be told of it. The request is then withheld ([Facts.withheld]) from [target], where it goes on (null after a
      * rejection), unless [stream] is on [target] and it is the kernel that would not tell: it refuses the request there
-     * itself, as it refuses an unused request id.
+     * itself.
      *
-     * The authorizer is asked about the aggregate that committed; about [UNADDRESSED] when the transformer still leaves
-     * the id to admission ([assigns]) and [stream] is the creation admission gave it to, as the first attempt was: a
-     * rule on who names the ids of new aggregates refuses no retry. It is not asked again what it allowed when the
-     * request came, whose ref [Facts.ref] still is here.
+     * The authorizer is asked what it was asked of the attempt that committed: about the aggregate that committed, or
+     * about [UNADDRESSED] when [stream] records that admission gave a creation its id
+     * ([EventStreamRecord.TRANSFORMED_ASSIGNED]), whatever its transformer makes of it now: a rule on who names the ids
+     * of new aggregates refuses no retry. An id the transformer named is asked about as named, though it names none by
+     * now. The authorizer is not asked again what it allowed when the request came, whose ref [Facts.ref] still is here.
      *
      * A command [model] decides no more cannot be authorized: whom the kernel would tell of it is told that the outcome
      * is unknown, and nobody else learns of it.
@@ -132,16 +124,15 @@ internal class TransformedRetries(
         model: AggregateModel<*>,
         stream: EventStreamRecord,
         target: AggregateRef? = null,
-        assigns: Boolean = false,
     ): Admission.Admitted? {
         val request = asked.request
         val scope = asked.origin.scope
         val type = model.findCommandType(stream.commandType)
         if (type != null) {
-            val creation = model.decider(type.type)!!.creation
-            val created = assigns && stream.version == 1 && creation != Creation.NONE
-            val ref = if (created) model.type.ref(stream.ref.tenantId, UNADDRESSED) else stream.ref
-            val action = CommandAction(type, ref, scope, creation, request.vouched)
+            val decider = model.decider(type.type)!!
+            val assigned = EventStreamRecord.TRANSFORMED_ASSIGNED in stream.headers && decider.takesItsId(model)
+            val ref = if (assigned) model.type.ref(stream.ref.tenantId, UNADDRESSED) else stream.ref
+            val action = CommandAction(type, ref, scope, decider.creation, request.vouched)
             val allowed = type == asked.input && ref == asked.facts.ref
             if (!allowed && authorizer.refusalOf(asked.sender, action) != null) {
                 asked.facts.withheld = true
@@ -191,12 +182,14 @@ internal class TransformerRequest(
 
     /**
      * [headers], a transformer's, as the command it made records them: with the input's, [CommandTransformer]'s
-     * [CommandTransformer.TRANSFORMED_FROM], and the request facts again, which no transformer sets (#7762).
+     * [CommandTransformer.TRANSFORMED_FROM], and the request facts again, which no transformer sets (#7762). [assigned]:
+     * the command creates an aggregate it does not name, whose id admission gives it.
      */
-    fun transformedHeaders(headers: Map<String, String>): Map<String, String> {
+    fun transformedHeaders(headers: Map<String, String>, assigned: Boolean = false): Map<String, String> {
         val provenance = buildMap {
             put(CommandTransformer.TRANSFORMED_FROM, input.name)
             request.aggregateId?.let { put(CommandTransformer.TRANSFORMED_FROM_ID, it) }
+            if (assigned) put(EventStreamRecord.TRANSFORMED_ASSIGNED, "true")
         }
         return AdmissionIdentity.headersOf(request, origin, headers + provenance)
     }
