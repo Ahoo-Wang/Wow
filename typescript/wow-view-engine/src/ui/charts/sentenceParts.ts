@@ -12,6 +12,7 @@
  */
 
 import {
+  candlestickCurrencyAt,
   cartesianCurrencyAt,
   scatterCurrencyAt,
 } from '../../analysis/chartCurrencies.js';
@@ -223,6 +224,46 @@ export function standing(
     parts.every((value): value is number => typeof value === 'number')
     ? parts.reduce((sum, value) => sum + value, 0)
     : null;
+}
+
+/** A candlestick: its span, where it opened and closed, its high and its low. */
+export function candlestickSentence(
+  data: Extract<ChartData, { type: 'candlestick' }>,
+  spec: ChartSpec | undefined,
+  ctx: ReadingContext,
+): string | undefined {
+  const candlestick = spec?.candlestick;
+  const first = data.candles[0];
+  const lastIndex = data.candles.length - 1;
+  const last = data.candles[lastIndex];
+  if (!first || !last) return undefined;
+  let highIndex = 0;
+  let lowIndex = 0;
+  for (let index = 1; index < data.candles.length; index += 1) {
+    if (data.candles[index].high > data.candles[highIndex].high)
+      highIndex = index;
+    if (data.candles[index].low < data.candles[lowIndex].low) lowIndex = index;
+  }
+  const value = (
+    slot: 'open' | 'high' | 'low' | 'close',
+    at: number,
+    index: number,
+  ) =>
+    ctx.label(
+      candlestick?.[slot],
+      at,
+      undefined,
+      candlestickCurrencyAt(data, index, slot),
+    );
+  return ctx.messages.label('label.chart.sentence.candlestick', {
+    count: data.candles.length,
+    first: ctx.label(candlestick?.x, first.x),
+    last: ctx.label(candlestick?.x, last.x),
+    open: value('open', first.open, 0),
+    close: value('close', last.close, lastIndex),
+    high: value('high', data.candles[highIndex].high, highIndex),
+    low: value('low', data.candles[lowIndex].low, lowIndex),
+  });
 }
 
 /** A scatter: how many points, and the span each axis's metric runs over. */

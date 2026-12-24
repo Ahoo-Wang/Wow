@@ -289,7 +289,11 @@ export function useFilledNote(
  * 「-18.0%」 reads as a second measure, where 「-14.4%」 read as another
  * version of the same number (R2-22).
  */
-type ChangeAmount = (alias: string | undefined, delta: number) => string;
+type ChangeAmount = (
+  alias: string | undefined,
+  delta: number,
+  currency?: string,
+) => string;
 
 export function useChangeAmount(
   columns: readonly AnalysisColumnView[] | undefined,
@@ -301,12 +305,12 @@ export function useChangeAmount(
     const byAlias = new Map(
       (columns ?? []).map(column => [column.alias, column]),
     );
-    return (alias, delta) => {
+    return (alias, delta, currency) => {
       const format =
         alias === undefined ? undefined : byAlias.get(alias)?.numberFormat;
       return format?.style === 'percent'
         ? pointsText(delta, format, locale, messages)
-        : `${delta > 0 ? '+' : ''}${label(alias, delta)}`;
+        : `${delta > 0 ? '+' : ''}${label(alias, delta, undefined, currency)}`;
     };
   }, [columns, label, locale, messages]);
 }

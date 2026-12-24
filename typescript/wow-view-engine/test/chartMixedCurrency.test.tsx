@@ -13,10 +13,7 @@
 
 import {
   AggregationDateUnit,
-  AggregationExpressionType,
-  AggregationFunction,
   AggregationGroupType,
-  AggregationMetricType,
   SortDirection,
 } from '@ahoo-wang/wow-client/dsl';
 import { cleanup, render, screen } from '@testing-library/react';
@@ -25,15 +22,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   projectAnalysis,
   text,
-  type AnalysisColumnView,
-  type AnalysisViewConfig,
   type BoxplotData,
   type CalendarData,
+  type CandlestickData,
   type CartesianData,
-  type ChartData,
-  type DataViewDefinition,
+  type FunnelData,
   type HeatmapData,
   type MapData,
+  type MetricCardData,
   type ParallelData,
   type RadarData,
   type RecordData,
@@ -43,12 +39,13 @@ import {
   cartesianStackCurrencyAt,
   hasMixedChartCurrencies,
 } from '../src/analysis/chartCurrencies.js';
-import { inCurrency } from '../src/model/currency.js';
 import { AnalysisChart } from '../src/ui/analysis/AnalysisChart.js';
 import { boxplotOption } from '../src/ui/charts/boxplotOption.js';
+import { candlestickOption } from '../src/ui/charts/candlestickOption.js';
 import { cartesianFit } from '../src/ui/charts/cartesianFit.js';
-import { cartesianOption, optionOf } from '../src/ui/charts/cartesianOption.js';
+import { optionOf } from '../src/ui/charts/cartesianOption.js';
 import { cartesianPlan } from '../src/ui/charts/cartesianPlan.js';
+import { drawnStages, funnelOption } from '../src/ui/charts/funnelOption.js';
 import {
   heatmapLabelsFit,
   heatmapOption,
@@ -57,310 +54,32 @@ import { mapOption } from '../src/ui/charts/mapOption.js';
 import { parallelOption, radarOption } from '../src/ui/charts/profileOption.js';
 import { readChart } from '../src/ui/charts/reading.js';
 import { scatterOption } from '../src/ui/charts/scatterOption.js';
-import { CHART_FALLBACK, type ChartTheme } from '../src/ui/charts/theme.js';
+import { sparklineOption } from '../src/ui/charts/sparklineOption.js';
+import { CHART_FALLBACK } from '../src/ui/charts/theme.js';
 import { calendarOption } from '../src/ui/charts/timeOption.js';
-import type { ValueLabel } from '../src/ui/charts/family.js';
-import { defaultMessages } from '../src/ui/kit/messages.js';
-import { compactFormat } from '../src/ui/kit/numbers.js';
-import { formatNumber } from '../src/runtime/reading/numbers.js';
-import { valueText } from '../src/ui/kit/display.js';
 import { ViewSurface, zhCN } from '../src/ui/index.js';
-import { analysisConfig, ordersDefinition } from './fixtures.js';
-import { formattersFor } from './fixtures/columns.js';
+import { analysisConfig } from './fixtures.js';
+import {
+  BOX_METRICS,
+  COUNT_ORDERS,
+  EN_NOTE,
+  OHLC_METRICS,
+  SUM_AMOUNT,
+  SUM_COST,
+  THEME,
+  ZH_NOTE,
+  boxRow,
+  candleRow,
+  cartesianCase,
+  columnFor,
+  en,
+  labelFor,
+  moneyDefinition,
+  tooltipFormatter,
+  type FamilyCase,
+} from './fixtures/chartMixedCurrency.js';
 
 afterEach(cleanup);
-
-const en = formattersFor(defaultMessages);
-const EN_NOTE = defaultMessages['label.chart.mixed-currencies'];
-const ZH_NOTE = zhCN['label.chart.mixed-currencies'];
-const THEME: ChartTheme = {
-  ...CHART_FALLBACK,
-  key: 'test',
-  resolve: color => color,
-};
-
-function moneyDefinition(): DataViewDefinition {
-  return ordersDefinition({
-    fields: [
-      { name: 'id', label: 'Order', kind: 'string', sortable: true },
-      { name: 'region', label: 'Region', kind: 'string' },
-      { name: 'channel', label: 'Channel', kind: 'string' },
-      { name: 'day', label: 'Day', kind: 'date' },
-      { name: 'currency', label: 'Currency', kind: 'string' },
-      {
-        name: 'amount',
-        label: 'Amount',
-        kind: 'number',
-        summary: [AggregationFunction.SUM],
-        numeric: { type: 'money', scale: 2, currencyField: 'currency' },
-      },
-      {
-        name: 'cost',
-        label: 'Cost',
-        kind: 'number',
-        summary: [AggregationFunction.SUM],
-        numeric: { type: 'money', scale: 2, currencyField: 'currency' },
-      },
-    ],
-    analysis: {
-      count: true,
-      fields: [
-        {
-          field: 'region',
-          groups: [AggregationGroupType.TERMS],
-          functions: [],
-        },
-        {
-          field: 'channel',
-          groups: [AggregationGroupType.TERMS],
-          functions: [],
-        },
-        {
-          field: 'day',
-          groups: [AggregationGroupType.DATE_HISTOGRAM],
-          functions: [],
-        },
-        {
-          field: 'currency',
-          groups: [AggregationGroupType.TERMS],
-          functions: [],
-          distinctCount: true,
-          any: true,
-        },
-        {
-          field: 'amount',
-          groups: [],
-          functions: [
-            AggregationFunction.SUM,
-            AggregationFunction.MIN,
-            AggregationFunction.MAX,
-          ],
-          percentile: true,
-          any: true,
-        },
-        {
-          field: 'cost',
-          groups: [],
-          functions: [AggregationFunction.SUM],
-          any: true,
-        },
-      ],
-    },
-  });
-}
-
-function labelFor(
-  columns: readonly AnalysisColumnView[],
-  locale = 'en-US',
-): ValueLabel {
-  const byAlias = new Map(columns.map(column => [column.alias, column]));
-  return (alias, value, compact, currency) => {
-    const column = alias === undefined ? undefined : byAlias.get(alias);
-    const format =
-      currency !== undefined
-        ? inCurrency(column?.numberFormat, currency)
-        : column?.numberFormat;
-    if (compact && typeof value === 'number') {
-      return formatNumber(value, compactFormat(format), locale);
-    }
-    return valueText(value, en, format, locale);
-  };
-}
-
-function columnFor(columns: readonly AnalysisColumnView[]) {
-  const byAlias = new Map(columns.map(column => [column.alias, column]));
-  return (alias: string | undefined) =>
-    alias === undefined ? undefined : (byAlias.get(alias)?.label ?? alias);
-}
-
-const SUM_AMOUNT = {
-  alias: 'total',
-  type: AggregationMetricType.NUMERIC,
-  function: AggregationFunction.SUM,
-  expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
-} as const;
-
-const SUM_COST = {
-  alias: 'cost',
-  type: AggregationMetricType.NUMERIC,
-  function: AggregationFunction.SUM,
-  expression: { type: AggregationExpressionType.FIELD, field: 'cost' },
-} as const;
-
-const COUNT_ORDERS = {
-  alias: 'orders',
-  type: AggregationMetricType.COUNT,
-} as const;
-
-const BOX_METRICS = [
-  {
-    alias: 'amount_min',
-    type: AggregationMetricType.NUMERIC,
-    function: AggregationFunction.MIN,
-    expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
-  },
-  {
-    alias: 'amount_p25',
-    type: AggregationMetricType.PERCENTILE,
-    percentile: 25,
-    expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
-  },
-  {
-    alias: 'amount_p50',
-    type: AggregationMetricType.PERCENTILE,
-    percentile: 50,
-    expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
-  },
-  {
-    alias: 'amount_p75',
-    type: AggregationMetricType.PERCENTILE,
-    percentile: 75,
-    expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
-  },
-  {
-    alias: 'amount_max',
-    type: AggregationMetricType.NUMERIC,
-    function: AggregationFunction.MAX,
-    expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
-  },
-] as const;
-
-function boxRow(
-  region: string,
-  values: readonly [number, number, number, number, number],
-  currency: string,
-): RecordData {
-  const row: RecordData = { region };
-  BOX_METRICS.forEach((metric, index) => {
-    row[metric.alias] = values[index];
-    row[`${metric.alias}__currencies`] = 1;
-    row[`${metric.alias}__currency`] = currency;
-  });
-  return row;
-}
-
-interface FamilyCase {
-  family: string;
-  config: AnalysisViewConfig;
-  mixedRows: RecordData[];
-  singleRows: RecordData[];
-  tooltips: (
-    chart: ChartData,
-    config: AnalysisViewConfig,
-    columns: readonly AnalysisColumnView[],
-  ) => string[];
-  labels?: (
-    chart: ChartData,
-    config: AnalysisViewConfig,
-    columns: readonly AnalysisColumnView[],
-  ) => string[];
-}
-
-function tooltipFormatter(option: Record<string, unknown>) {
-  return (option.tooltip as { formatter: (params: unknown) => string })
-    .formatter;
-}
-
-function cartesianCase(type: 'bar' | 'line' | 'area' | 'combo'): FamilyCase {
-  return {
-    family: `unstacked cartesian (${type})`,
-    config: analysisConfig({
-      groups: [
-        { alias: 'region', field: 'region', type: AggregationGroupType.TERMS },
-      ],
-      metrics: type === 'combo' ? [SUM_AMOUNT, COUNT_ORDERS] : [SUM_AMOUNT],
-      sort: [{ alias: 'total', direction: SortDirection.DESC }],
-      layout: 'chart',
-      chart: {
-        type,
-        labels: true,
-        cartesian: {
-          x: 'region',
-          series:
-            type === 'combo'
-              ? [
-                  { metric: 'total', type: 'bar' },
-                  { metric: 'orders', type: 'line', axis: 'right' },
-                ]
-              : [{ metric: 'total' }],
-        },
-      },
-    }),
-    mixedRows: [
-      {
-        region: 'US',
-        total: 1,
-        total__currencies: 1,
-        total__currency: 'USD',
-        orders: 5,
-      },
-      {
-        region: 'JP',
-        total: 200,
-        total__currencies: 1,
-        total__currency: 'JPY',
-        orders: 8,
-      },
-    ],
-    singleRows: [
-      {
-        region: 'US',
-        total: 1,
-        total__currencies: 1,
-        total__currency: 'USD',
-        orders: 5,
-      },
-      {
-        region: 'CA',
-        total: 200,
-        total__currencies: 1,
-        total__currency: 'USD',
-        orders: 8,
-      },
-    ],
-    tooltips(chart, config, columns) {
-      const option = cartesianOption(
-        chart as CartesianData,
-        {
-          spec: config.chart,
-          label: labelFor(columns),
-          column: columnFor(columns),
-          locale: 'en-US',
-          animate: false,
-          pickable: false,
-        },
-        THEME,
-      );
-      const format = tooltipFormatter(option);
-      return [format([{ dataIndex: 0 }]), format([{ dataIndex: 1 }])];
-    },
-    labels(chart, config, columns) {
-      const option = cartesianOption(
-        chart as CartesianData,
-        {
-          spec: config.chart,
-          label: labelFor(columns),
-          column: columnFor(columns),
-          locale: 'en-US',
-          animate: false,
-          pickable: false,
-        },
-        THEME,
-      );
-      const series = (
-        option.series as {
-          label: {
-            formatter: (p: { value: number; dataIndex: number }) => string;
-          };
-        }[]
-      )[0];
-      return [
-        series.label.formatter({ value: 1, dataIndex: 0 }),
-        series.label.formatter({ value: 200, dataIndex: 1 }),
-      ];
-    },
-  };
-}
 
 const CASES: FamilyCase[] = [
   cartesianCase('bar'),
@@ -856,6 +575,216 @@ const CASES: FamilyCase[] = [
       return [format({ dataIndex: 0 }), format({ dataIndex: 1 })];
     },
   },
+  {
+    family: 'candlestick',
+    config: analysisConfig({
+      groups: [
+        {
+          alias: 'day',
+          field: 'day',
+          type: AggregationGroupType.DATE_HISTOGRAM,
+          unit: AggregationDateUnit.DAY,
+          timeZone: 'UTC',
+        },
+      ],
+      metrics: [...OHLC_METRICS],
+      sort: [{ alias: 'day', direction: SortDirection.ASC }],
+      layout: 'chart',
+      chart: {
+        type: 'candlestick',
+        candlestick: {
+          x: 'day',
+          open: 'amount_open',
+          high: 'amount_high',
+          low: 'amount_low',
+          close: 'amount_close',
+        },
+      },
+    }),
+    mixedRows: [
+      candleRow('2026-09-01T00:00:00Z', [10, 50, 10, 40], 'USD'),
+      candleRow('2026-09-02T00:00:00Z', [100, 300, 5, 200], 'JPY'),
+    ],
+    singleRows: [
+      candleRow('2026-09-01T00:00:00Z', [10, 50, 10, 40], 'USD'),
+      candleRow('2026-09-02T00:00:00Z', [100, 300, 5, 200], 'USD'),
+    ],
+    tooltips(chart, config, columns) {
+      const option = candlestickOption(
+        chart as CandlestickData,
+        {
+          spec: config.chart,
+          label: labelFor(columns),
+          column: columnFor(columns),
+          animate: false,
+          pickable: false,
+          words: { rise: 'Rise', fall: 'Fall', flat: 'Flat' },
+        },
+        THEME,
+      );
+      const format = tooltipFormatter(option);
+      return [format({ dataIndex: 0 }), format({ dataIndex: 1 })];
+    },
+  },
+  {
+    family: 'funnel by group',
+    config: analysisConfig({
+      groups: [
+        { alias: 'region', field: 'region', type: AggregationGroupType.TERMS },
+      ],
+      metrics: [SUM_AMOUNT],
+      sort: [{ alias: 'total', direction: SortDirection.DESC }],
+      layout: 'chart',
+      chart: {
+        type: 'funnel',
+        funnel: {
+          stages: {
+            from: 'group',
+            category: 'region',
+            value: 'total',
+            order: ['East', 'West'],
+          },
+        },
+      },
+    }),
+    mixedRows: [
+      {
+        region: 'East',
+        total: 1,
+        total__currencies: 1,
+        total__currency: 'USD',
+      },
+      {
+        region: 'West',
+        total: 200,
+        total__currencies: 1,
+        total__currency: 'JPY',
+      },
+    ],
+    singleRows: [
+      {
+        region: 'East',
+        total: 1,
+        total__currencies: 1,
+        total__currency: 'USD',
+      },
+      {
+        region: 'West',
+        total: 200,
+        total__currencies: 1,
+        total__currency: 'USD',
+      },
+    ],
+    tooltips(chart, config, columns) {
+      const option = funnelOption(
+        chart as FunnelData,
+        {
+          spec: config.chart,
+          label: labelFor(columns),
+          column: columnFor(columns),
+          locale: 'en-US',
+          animate: false,
+          words: {
+            value: 'Value',
+            fromPrevious: 'From previous',
+            fromFirst: 'From first',
+            drop: 'Drop',
+            largest: 'Largest drop',
+          },
+        },
+        THEME,
+      );
+      const format = tooltipFormatter(option);
+      return [format({ dataIndex: 0 }), format({ dataIndex: 1 })];
+    },
+    labels(chart, config, columns) {
+      return drawnStages(chart as FunnelData, {
+        spec: config.chart,
+        label: labelFor(columns),
+        column: columnFor(columns),
+        locale: 'en-US',
+      }).map(stage => stage.text);
+    },
+  },
+  {
+    family: 'metric card with trend',
+    config: analysisConfig({
+      groups: [
+        {
+          alias: 'day',
+          field: 'day',
+          type: AggregationGroupType.DATE_HISTOGRAM,
+          unit: AggregationDateUnit.DAY,
+          timeZone: 'UTC',
+        },
+      ],
+      metrics: [SUM_AMOUNT],
+      sort: [{ alias: 'day', direction: SortDirection.ASC }],
+      layout: 'chart',
+      chart: {
+        type: 'metric',
+        metric: { metric: 'total', trend: { x: 'day' } },
+      },
+    }),
+    mixedRows: [
+      {
+        day: '2026-09-01T00:00:00Z',
+        total: 1,
+        total__currencies: 1,
+        total__currency: 'USD',
+      },
+      {
+        day: '2026-09-02T00:00:00Z',
+        total: 200,
+        total__currencies: 1,
+        total__currency: 'JPY',
+      },
+      {
+        day: '2026-09-03T00:00:00Z',
+        total: 300,
+        total__currencies: 1,
+        total__currency: 'JPY',
+      },
+    ],
+    singleRows: [
+      {
+        day: '2026-09-01T00:00:00Z',
+        total: 1,
+        total__currencies: 1,
+        total__currency: 'USD',
+      },
+      {
+        day: '2026-09-02T00:00:00Z',
+        total: 200,
+        total__currencies: 1,
+        total__currency: 'USD',
+      },
+      {
+        day: '2026-09-03T00:00:00Z',
+        total: 300,
+        total__currencies: 1,
+        total__currency: 'USD',
+      },
+    ],
+    tooltips(chart, config, columns) {
+      const data = chart as MetricCardData;
+      const option = sparklineOption(
+        data.trend!,
+        {
+          data,
+          spec: config.chart,
+          label: labelFor(columns),
+          x: 'day',
+          metric: 'total',
+          name: 'Trend',
+          animate: false,
+        },
+        THEME,
+      );
+      const format = tooltipFormatter(option);
+      return [format([{ dataIndex: 0 }]), format([{ dataIndex: 1 }])];
+    },
+  },
 ];
 
 describe('mixed-currency comparison charts (#8019)', () => {
@@ -1205,5 +1134,79 @@ describe('mixed-currency comparison charts (#8019)', () => {
       (projectedUnfinished.chart as CalendarData).unfinished,
     ).toBeDefined();
     expect(hasMixedChartCurrencies(projectedUnfinished.chart!)).toBe(true);
+  });
+
+  it('writes a metric card headline, change, target, and compare value in their currencies when the trend mixes currencies', () => {
+    const config = analysisConfig({
+      groups: [
+        {
+          alias: 'day',
+          field: 'day',
+          type: AggregationGroupType.DATE_HISTOGRAM,
+          unit: AggregationDateUnit.DAY,
+          timeZone: 'UTC',
+        },
+      ],
+      metrics: [SUM_AMOUNT, SUM_COST],
+      sort: [{ alias: 'day', direction: SortDirection.ASC }],
+      layout: 'chart',
+      chart: {
+        type: 'metric',
+        metric: {
+          metric: 'total',
+          target: 500,
+          compare: { metric: 'cost', mode: 'delta' },
+          trend: { x: 'day' },
+        },
+      },
+    });
+    const projected = projectAnalysis(moneyDefinition(), config, [
+      {
+        day: '2026-09-01T00:00:00Z',
+        total: 1,
+        total__currencies: 1,
+        total__currency: 'USD',
+        cost: 1,
+        cost__currencies: 1,
+        cost__currency: 'USD',
+      },
+      {
+        day: '2026-09-02T00:00:00Z',
+        total: 200,
+        total__currencies: 1,
+        total__currency: 'JPY',
+        cost: 50,
+        cost__currencies: 1,
+        cost__currency: 'EUR',
+      },
+      {
+        day: '2026-09-03T00:00:00Z',
+        total: 300,
+        total__currencies: 1,
+        total__currency: 'JPY',
+        cost: 80,
+        cost__currencies: 1,
+        cost__currency: 'EUR',
+      },
+    ]);
+    render(
+      <ViewSurface locale="en-US">
+        <AnalysisChart
+          data={projected.chart!}
+          spec={config.chart}
+          columns={projected.columns}
+        />
+      </ViewSurface>,
+    );
+    expect(
+      document.querySelector('[data-slot="metric-value"]')?.textContent,
+    ).toBe('¥300.00');
+    expect(
+      document.querySelector('[data-slot="metric-change"]')?.textContent,
+    ).toContain('+¥100.00');
+    expect(screen.getByText(EN_NOTE)).toBeTruthy();
+    const tableText = screen.getByRole('table').textContent ?? '';
+    expect(tableText).toContain('€80.00');
+    expect(tableText).toContain('¥500.00');
   });
 });
