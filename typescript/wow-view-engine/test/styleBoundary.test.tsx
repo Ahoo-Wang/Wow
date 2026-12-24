@@ -26,8 +26,24 @@ import { themesSource } from '../scripts/themes.mjs';
 import { CHART_TOKENS } from '../src/ui/charts/theme.js';
 import { TOKENS } from '../src/ui/theme/tokens.js';
 import { CHART_COLOR_SLOTS } from '../src/model/chart.js';
+import { Combobox, ComboboxInput } from '../src/ui/components/combobox.js';
 import { Dialog, DialogTitle } from '../src/ui/components/dialog.js';
-import { DialogContent } from '../src/ui/kit/popups.js';
+import {
+  DropdownMenu,
+  DropdownMenuItem,
+} from '../src/ui/components/dropdown-menu.js';
+import { Popover } from '../src/ui/components/popover.js';
+import { Select, SelectItem } from '../src/ui/components/select.js';
+import { Tooltip, TooltipProvider } from '../src/ui/components/tooltip.js';
+import {
+  ComboboxContent,
+  DialogContent,
+  DropdownMenuContent,
+  PopoverContent,
+  SelectContent,
+  SheetContent,
+  TooltipContent,
+} from '../src/ui/kit/popups.js';
 import {
   BUILTIN_PRESETS,
   ViewSurface,
@@ -726,13 +742,14 @@ describe('a preset reaches the surface and its popups', () => {
   it('writes the host’s tokens on the surface and on every popup it opens', async () => {
     // A popup is portalled out from under any wrapper a host could set a
     // variable on, so a surface's own values travel with it
-    // (theme-architecture.md 7, S2) — the backdrop too, whose dim is a token.
-    render(
-      withDialog({
-        preset: 'probe',
-        tokens: { '--fve-primary': 'rgb(9, 9, 9)', '--fve-radius': '0px' },
-      }),
-    );
+    // (theme-architecture.md 7, S2) — including the z-index layer of every
+    // popup positioner and backdrop (#10678).
+    const tokens = {
+      '--fve-primary': 'rgb(9, 9, 9)',
+      '--fve-radius': '0px',
+      '--fve-popup-z-index': '9000',
+    };
+    render(withDialog({ preset: 'probe', tokens }));
 
     const dialog = await screen.findByRole('dialog');
     const backdrop = document.querySelector('[data-slot="dialog-overlay"]');
@@ -740,6 +757,90 @@ describe('a preset reaches the surface and its popups', () => {
       const style = (element as HTMLElement).style;
       expect(style.getPropertyValue('--fve-primary')).toBe('rgb(9, 9, 9)');
       expect(style.getPropertyValue('--fve-radius')).toBe('0px');
+      expect(style.getPropertyValue('--fve-popup-z-index')).toBe('9000');
+    }
+    cleanup();
+
+    const popupCases: ReadonlyArray<
+      readonly [string, React.ReactNode, () => HTMLElement | null]
+    > = [
+      [
+        'sheet overlay',
+        <Dialog defaultOpen>
+          <SheetContent>
+            <DialogTitle>Sheet</DialogTitle>
+          </SheetContent>
+        </Dialog>,
+        () =>
+          document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]'),
+      ],
+      [
+        'combobox positioner',
+        <Combobox defaultOpen items={['a']}>
+          <ComboboxInput />
+          <ComboboxContent>Item</ComboboxContent>
+        </Combobox>,
+        () =>
+          document.querySelector<HTMLElement>('[data-slot="combobox-content"]')
+            ?.parentElement ?? null,
+      ],
+      [
+        'menu positioner',
+        <DropdownMenu defaultOpen>
+          <DropdownMenuContent>
+            <DropdownMenuItem>Action</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>,
+        () =>
+          document.querySelector<HTMLElement>(
+            '[data-slot="dropdown-menu-content"]',
+          )?.parentElement ?? null,
+      ],
+      [
+        'popover positioner',
+        <Popover defaultOpen>
+          <PopoverContent>Body</PopoverContent>
+        </Popover>,
+        () =>
+          document.querySelector<HTMLElement>('[data-slot="popover-content"]')
+            ?.parentElement ?? null,
+      ],
+      [
+        'select positioner',
+        <Select defaultOpen>
+          <SelectContent>
+            <SelectItem value="a">A</SelectItem>
+          </SelectContent>
+        </Select>,
+        () =>
+          document.querySelector<HTMLElement>('[data-slot="select-content"]')
+            ?.parentElement ?? null,
+      ],
+      [
+        'tooltip positioner',
+        <TooltipProvider>
+          <Tooltip defaultOpen>
+            <TooltipContent>Tip</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>,
+        () =>
+          document.querySelector<HTMLElement>('[data-slot="tooltip-content"]')
+            ?.parentElement ?? null,
+      ],
+    ];
+
+    for (const [kind, node, layeredNode] of popupCases) {
+      render(<ViewSurface tokens={tokens}>{node}</ViewSurface>);
+      const layer = await waitFor(() => {
+        const found = layeredNode();
+        expect(found, `${kind} should mount`).not.toBeNull();
+        return found!;
+      });
+      expect(
+        layer.style.getPropertyValue('--fve-popup-z-index'),
+        `${kind} should receive --fve-popup-z-index`,
+      ).toBe('9000');
+      cleanup();
     }
   });
 
