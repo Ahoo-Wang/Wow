@@ -1758,10 +1758,159 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
     expect(second.items.map(view => view.id)).toEqual(['configured-c']);
     expect(second.nextCursor).toBeNull();
     // A system cursor this store did not issue is refused as any is.
-    const forged = btoa(JSON.stringify({ audience: 'system', cursor: '-1' }));
+    for (const forged of [
+      btoa(JSON.stringify({ audience: 'system', cursor: '-1' })),
+      btoa(JSON.stringify({ audience: 'system', after: '' })),
+      btoa(JSON.stringify({ audience: 'system', after: 1 })),
+      btoa(JSON.stringify({ audience: 'shared', cursor: 1 })),
+      btoa('\xff'),
+    ]) {
+      await expect(
+        store.list('orders', { cursor: forged }),
+      ).rejects.toMatchObject({ code: 'INVALID' });
+    }
+  });
+
+  it('hides no system view when another is unpublished between two pages, and restarts when the cursor’s own view is gone (#10789)', async () => {
+    installFake();
+    const store = new WowViewStore({
+      fetcher: actingAs(ALICE),
+      pageSize: 2,
+    });
+    const created = [];
+    for (const title of ['s1', 's2', 's3', 's4']) {
+      created.push(
+        await store.create(
+          { definitionId: 'orders', title, scope: 'system', config },
+          write(),
+        ),
+      );
+    }
+    const [s1, s2, s3, s4] = created;
+    const ids = (page: { items: readonly { id: string }[] }) =>
+      page.items.map(view => view.id);
+
+    // Unpublishing an earlier view between pages must not shift the next page past s3.
+    const first = await store.list('orders');
+    expect(ids(first)).toEqual([s1!.id, s2!.id]);
+    await store.delete(s1!.id, s1!.revision, write());
+    const second = await store.list('orders', { cursor: first.nextCursor });
+    expect(ids(second)).toEqual([s3!.id, s4!.id]);
+    const third = await store.list('orders', { cursor: second.nextCursor });
+    expect(ids(third)).toEqual([]);
+    expect(third.nextCursor).toBeNull();
+
+    // Unpublishing the cursor's own view restarts system views so no view is lost;
+    // the engine's storedSummaries drops ids it already saw.
+    const s5 = await store.create(
+      { definitionId: 'orders', title: 's5', scope: 'system', config },
+      write(),
+    );
+    const page1 = await store.list('orders');
+    expect(ids(page1)).toEqual([s2!.id, s3!.id]);
+    await store.delete(s3!.id, s3!.revision, write());
+    const page2 = await store.list('orders', { cursor: page1.nextCursor });
+    expect(ids(page2)).toEqual([s2!.id, s4!.id]);
+    const page3 = await store.list('orders', { cursor: page2.nextCursor });
+    expect(ids(page3)).toEqual([s5.id]);
+    expect(page3.nextCursor).toBeNull();
+
+    // Verify end-to-end with ViewEngine deduplicating a restart mid-list.
+    const s6 = await store.create(
+      { definitionId: 'orders', title: 's6', scope: 'system', config },
+      write(),
+    );
+    let pagesRead = 0;
+    const realList = store.list.bind(store);
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition: {
+            id: 'orders',
+            title: 'Orders',
+            fields: [{ name: 'id', type: 'string' }],
+          },
+        } as unknown as ViewResource,
+      ],
+      store: Object.assign(Object.create(Object.getPrototypeOf(store)), store, {
+        async list(
+          definitionId: string,
+          options?: { cursor?: string | null; signal?: AbortSignal },
+        ) {
+          const page = await realList(definitionId, options);
+          if (++pagesRead === 1) {
+            await store.delete(s4!.id, s4!.revision, write());
+          }
+          return page;
+        },
+      }),
+    });
+    const listed = await engine.list('orders');
+    expect(listed.items.map(view => view.id)).toEqual([
+      s2!.id,
+      s4!.id,
+      s5.id,
+      s6.id,
+    ]);
+  });
+
+  it('pages system views whose ids lie outside Latin-1 (#10789)', async () => {
+    installFake({
+      systemViews: ['系统-1', '订单-📊-2', '系统-3'].map(id => ({
+        id,
+        definitionId: 'orders',
+        title: id,
+        config: { kind: 'record' },
+      })),
+    });
+    const store = new WowViewStore({
+      fetcher: actingAs(ALICE),
+      pageSize: 2,
+    });
+    const first = await store.list('orders');
+    expect(first.items.map(view => view.id)).toEqual(['系统-1', '订单-📊-2']);
+    expect(first.nextCursor).not.toBeNull();
+    const second = await store.list('orders', { cursor: first.nextCursor });
+    expect(second.items.map(view => view.id)).toEqual(['系统-3']);
+    expect(second.nextCursor).toBeNull();
+  });
+
+  it('aborts with UNAVAILABLE if a system cursor does not advance (#10789, #9889)', async () => {
+    const fake = installFake();
+    const real = fake.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).includes('/view-store/system-views')) {
+          return new Response(
+            JSON.stringify({
+              views: ['dup', 'dup', 'dup', 'tail'].map(id => ({
+                id,
+                definitionId: 'orders',
+                title: id,
+                scope: 'system',
+                source: 'configured',
+                version: '1',
+                config: { kind: 'record' },
+              })),
+            }),
+            { headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return real(input, init);
+      }),
+    );
+    const store = new WowViewStore({
+      fetcher: actingAs(ALICE),
+      pageSize: 2,
+    });
+    const first = await store.list('orders');
     await expect(
-      store.list('orders', { cursor: forged }),
-    ).rejects.toMatchObject({ code: 'INVALID' });
+      store.list('orders', { cursor: first.nextCursor }),
+    ).rejects.toMatchObject({
+      name: 'ViewStoreError',
+      code: 'UNAVAILABLE',
+    });
   });
 
   it('lists the views of a service whose page limit is below 100 by a pageSize within it, and is refused without one (#10451)', async () => {
