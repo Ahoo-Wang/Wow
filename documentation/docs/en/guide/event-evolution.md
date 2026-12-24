@@ -59,7 +59,7 @@ It holds the other way round. Where a newer release dropped a field from an even
 
 Only a field is told. An older node also reads some values otherwise without a word, so a change that relies on one of these raises the revision too:
 
-- a new enum constant or subtype that an older class reads as its default (`@JsonEnumDefaultValue`, `defaultImpl`);
+- a new enum constant or subtype that an older class reads as its default (`@JsonEnumDefaultValue`, `defaultImpl`), though a newer node does not go on from the older node's snapshot where the state itself holds that enum or polymorphic type, whose shape then differs;
 - a new field of a class that Jackson does not read plainly: one that has a member under `@JsonUnwrapped`, lists the fields it reads (`@JsonIncludeProperties`), takes any field (`@JsonAnySetter`), or is read by a reader, a converter or a builder of its own, on the class or on the property that holds it;
 - a field the older class has a property for that it does not read: a computed one, or one under `@JsonIgnore` or `@JsonProperty(access = READ_ONLY)`.
 
