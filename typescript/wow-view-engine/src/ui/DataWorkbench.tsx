@@ -425,7 +425,7 @@ function DataWorkbenchSurface({
   const hostRolePreset = useHostRolePreset();
   const effectiveFeatures = useMemo<WorkbenchFeatures | undefined>(() => {
     if (hostRolePreset !== 'viewer') return features;
-    return { manage: false, ...features };
+    return { ...features, manage: false };
   }, [hostRolePreset, features]);
   const record = useBoundRecord(definitionId, given, engine);
   const lastSavedIdRef = useRef<string | null>(null);

@@ -472,7 +472,6 @@ Every name `@ahoo-wang/wow-view-engine` exports, with its kind and the first sen
 | `listDatasetsCached` | function | Lists dataset directory entries through a fetcher-scoped cache so sibling `<QuickAnalysis />` / `<QuickTable />` instances share one `/wow/dataset` lookup. | — |
 | `localStorageSnapshot` | function | A `MemoryViewStore` snapshot kept in `localStorage` under `key`: the whole store as one JSON document, `{ instances, preferences }`. | [Persistence Port](./store#api-localStorageSnapshot) |
 | `localViewStore` | function | Creates a Tier 1 `localStorage`-backed `LocalViewStore` scoped to `namespace`, seeding initial views only when storage is empty and offering portable JSON `exportBundle()` / `importBundle()`. | — |
-| `permissionsForRolePreset` | function | Maps a high-level `ViewRolePreset` (`'viewer' \| 'analyst' \| 'admin'`) onto `ViewPermissions` when no remote capabilities override them. | — |
 | `probeRemoteViewStoreCapabilities` | function | Probes `GET ${basePath ?? ''}/view-store/capabilities` with `fetcher`, returning `{ available: false, ... }` cleanly on `404` or `501` so hosts can fall back to local or ephemeral storage. | — |
 | `projectAnalysis` | function | Turns aggregation rows into table columns plus whatever the chart family needs. | — |
 | `projectRecord` | function | Turns a page of rows into what a table or a card list renders. | — |

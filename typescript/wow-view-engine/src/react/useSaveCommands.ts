@@ -24,10 +24,11 @@ import type {
   ViewRuntime,
   WriteState,
 } from '../runtime/index.js';
-import type { ReadOptions } from '../store/ViewStore.js';
+import type { ReadOptions, ViewPermissions } from '../store/ViewStore.js';
 import type { SaveAsInput } from '../runtime/viewRuntimeTypes.js';
 import { stopsSave } from '../runtime/dashboard/panels.js';
 import { instanceAbilities, mayCreate } from '../runtime/permissions.js';
+import { useBoundedPermissions } from './rolePresetContext.js';
 import { useViewRuntime } from './useViewRuntime.js';
 import { usePendingWrites } from './pendingWrites.js';
 import { toIssue } from '../runtime/failure/issues.js';
@@ -338,12 +339,10 @@ export function useOwnSaveCommands(
 
   const own = progress.runtime === runtime ? progress : IDLE;
 
+  const permissionsOf = useBoundedPermissions(engine);
   const instanceId = state?.saved?.id ?? null;
-  // Asked for only when a view is open: the store owns the answer, and an
-  // unknown definition is not a question worth putting to it.
-  const permissions = runtime
-    ? engine.permissions(runtime.definition.id)
-    : null;
+  // Store permissions for the open view, bounded by `ViewHost.rolePreset` (#10471).
+  const permissions = runtime ? permissionsOf(runtime.definition.id) : null;
   // Asked of `instanceAbilities`, the one reading the engine's guard refuses
   // by (D4): a system view is read-only unless the store keeps it and the
   // host grants `editSystem` (D81).
@@ -488,8 +487,8 @@ export function useOwnSaveCommands(
     [...engine.definitions.values()].some(
       one =>
         one.kind === 'dashboard' &&
-        (engine.permissions(one.id).createPersonal ||
-          engine.permissions(one.id).createShared),
+        (permissionsOf(one.id).createPersonal ||
+          permissionsOf(one.id).createShared),
     )
       ? { dashboards, addToDashboard }
       : {}),
@@ -582,6 +581,7 @@ function useInstanceWrites(
   instanceId: string | null,
   run: Run,
 ) {
+  const permissionsOf = useBoundedPermissions(engine);
   const rename = useCallback(
     (title: string) =>
       instanceId
@@ -636,18 +636,16 @@ function useInstanceWrites(
     [engine, instanceId, run],
   );
   const dashboards = useCallback(
-    (options?: ReadOptions) => boardsOf(engine, options),
-    [engine],
+    (options?: ReadOptions) => boardsOf(engine, permissionsOf, options),
+    [engine, permissionsOf],
   );
   return { rename, changeAudience, remove, addToDashboard, dashboards };
 }
 
-/**
- * Every saved board this reader may save in place, definition by definition,
- * beside the failure of any definition whose list could not be read.
- */
+/** Every saved board this reader may save in place, beside any failed list. */
 async function boardsOf(
   engine: ViewEngine,
+  permissionsOf: (definitionId: string) => ViewPermissions,
   options?: ReadOptions,
 ): Promise<DashboardListing> {
   const items: DashboardChoice[] = [];
@@ -655,7 +653,7 @@ async function boardsOf(
   for (const definition of engine.definitions.values()) {
     if (definition.kind !== 'dashboard') continue;
     try {
-      const permissions = engine.permissions(definition.id);
+      const permissions = permissionsOf(definition.id);
       const listing = await engine.list(definition.id, options);
       if (listing.failed) failed.push(listing.failed);
       for (const item of listing.items)

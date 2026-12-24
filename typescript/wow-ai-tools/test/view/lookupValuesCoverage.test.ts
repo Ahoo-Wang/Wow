@@ -277,8 +277,8 @@ describe('field_lookup_values coverage', () => {
             {
               value: 'c1',
               label: `Acme ${query} ${cursor ?? ''}`.trim(),
-              group: 'VIP',
-              disabled: false,
+              // Untyped runtime extras must not be forwarded by remote_options (#10472)
+              ...({ group: 'VIP', disabled: false } as Record<string, unknown>),
             },
           ],
           nextCursor: cursor ? null : 'page-2',
@@ -417,7 +417,7 @@ describe('field_lookup_values coverage', () => {
     expect(pagedRemote.mode).toBe('remote_options');
     expect(pagedRemote.nextCursor).toBeNull();
     expect(pagedRemote.items).toEqual([
-      { value: 'c1', label: 'Acme ac c-next', group: 'VIP', disabled: false },
+      { value: 'c1', label: 'Acme ac c-next' },
     ]);
 
     // 5. remote_options on non-remote field WITHOUT options -> unsupported
