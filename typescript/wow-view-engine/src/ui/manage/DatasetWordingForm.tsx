@@ -14,7 +14,7 @@
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { ArrowDownIcon, ArrowUpIcon } from 'lucide-react';
 import { isPlainObject } from '../../filter/index.js';
-import { without } from '../../model/index.js';
+import { isViewStoreError, without } from '../../model/index.js';
 import type { DatasetOverrides } from '../../runtime/datasetResources.js';
 import {
   wordedInOrder,
@@ -323,7 +323,7 @@ export function DatasetWordingForm({ wording }: { wording: ManagedWording }) {
         </Button>
         <span role="status" className="fve:text-sm">
           {wording.error !== undefined
-            ? messages.label('label.wording.failed')
+            ? messages.label(failedKey(wording.error))
             : saved
               ? messages.label('label.wording.saved')
               : null}
@@ -331,6 +331,14 @@ export function DatasetWordingForm({ wording }: { wording: ManagedWording }) {
       </div>
     </form>
   );
+}
+
+function failedKey(error: unknown) {
+  if (isViewStoreError(error)) {
+    if (error.code === 'UNAVAILABLE') return 'label.wording.failed.unavailable';
+    if (error.code === 'CONFLICT') return 'label.wording.failed.conflict';
+  }
+  return 'label.wording.failed';
 }
 
 /**

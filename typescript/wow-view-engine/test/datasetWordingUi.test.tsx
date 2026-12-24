@@ -43,6 +43,7 @@ import {
   type StoredDatasetWording,
   text,
   ViewEngine,
+  ViewStoreError,
   type ViewPermissions,
 } from '../src/index.js';
 import { DataWorkbench } from '../src/ui/index.js';
@@ -207,6 +208,35 @@ describe('the wording tab of the view manager (D91)', () => {
     await waitFor(() =>
       expect(within(manager).getByRole('status').textContent).toBe(
         'The wording could not be saved. Try again.',
+      ),
+    );
+  });
+
+  it('distinguishes UNAVAILABLE and CONFLICT store failures by error code (#9920)', async () => {
+    const { set } = await setup(true);
+    set.mockRejectedValueOnce(new ViewStoreError('UNAVAILABLE', 'lost'));
+    set.mockRejectedValueOnce(new ViewStoreError('CONFLICT', 'moved'));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Manage views' }),
+    );
+    const manager = await screen.findByRole('dialog');
+    fireEvent.click(within(manager).getByRole('tab', { name: 'Wording' }));
+
+    fireEvent.click(
+      within(manager).getByRole('button', { name: 'Save wording' }),
+    );
+    await waitFor(() =>
+      expect(within(manager).getByRole('status').textContent).toBe(
+        'The wording may have been saved, but no answer came back. Save again to retry the same request.',
+      ),
+    );
+
+    fireEvent.click(
+      within(manager).getByRole('button', { name: 'Save wording' }),
+    );
+    await waitFor(() =>
+      expect(within(manager).getByRole('status').textContent).toBe(
+        'Somebody saved newer wording first. Reload to read it before saving again.',
       ),
     );
   });

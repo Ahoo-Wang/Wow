@@ -2164,6 +2164,8 @@ label.view.warnings-count
 label.view.warnings-count-one
 label.wording.description
 label.wording.failed
+label.wording.failed.conflict
+label.wording.failed.unavailable
 label.wording.field.down
 label.wording.field.label
 label.wording.field.shown
