@@ -19,6 +19,7 @@ import { Button } from '../../components/button.js';
 import {
   Field,
   FieldDescription,
+  FieldError,
   FieldGroup,
   FieldLabel,
 } from '../../components/field.js';
@@ -36,6 +37,7 @@ import {
   clampSegment,
   hourIsComplete,
   parseTime,
+  segmentOutOfRange,
   writeTime,
   type TimeSegments,
 } from './timeOfDay.js';
@@ -210,9 +212,11 @@ function TimeField({
 }) {
   const messages = useViewMessages();
   const id = useId();
+  const errorId = `${id}-error`;
   const [segments, setSegments] = useState<TimeSegments>(() =>
     parseTime(value),
   );
+  const [refused, setRefused] = useState<'hour' | 'minute' | null>(null);
   const [seen, setSeen] = useState(value);
   if (value !== seen) {
     setSeen(value);
@@ -232,6 +236,7 @@ function TimeField({
   }, [segments, hour]);
 
   const put = (next: TimeSegments) => {
+    setRefused(null);
     setSegments(next);
     onChange(writeTime(next));
   };
@@ -247,9 +252,17 @@ function TimeField({
         <Segment
           inputRef={hour}
           label={messages.label('label.date.time-hour', { time: label })}
+          segment="hour"
           value={segments.hour}
           max={23}
           disabled={disabled}
+          invalid={refused === 'hour'}
+          errorId={errorId}
+          onRefused={bad =>
+            setRefused(current =>
+              bad ? 'hour' : current === 'hour' ? null : current,
+            )
+          }
           onValue={next =>
             put({ ...segments, hour: clampSegment(next, 'hour') })
           }
@@ -266,9 +279,17 @@ function TimeField({
         <Segment
           inputRef={minute}
           label={messages.label('label.date.time-minute', { time: label })}
+          segment="minute"
           value={segments.minute}
           max={59}
           disabled={disabled}
+          invalid={refused === 'minute'}
+          errorId={errorId}
+          onRefused={bad =>
+            setRefused(current =>
+              bad ? 'minute' : current === 'minute' ? null : current,
+            )
+          }
           onValue={next =>
             put({ ...segments, minute: clampSegment(next, 'minute') })
           }
@@ -294,6 +315,14 @@ function TimeField({
           )}
         </InputGroupAddon>
       </InputGroup>
+      {refused !== null && (
+        <FieldError id={errorId}>
+          {messages.label('label.date.time-range', {
+            part: messages.label(`label.date.time-${refused}`, { time: label }),
+            max: refused === 'hour' ? '23' : '59',
+          })}
+        </FieldError>
+      )}
     </Field>
   );
 }
@@ -302,17 +331,25 @@ function TimeField({
 function Segment({
   inputRef,
   label,
+  segment,
   value,
   max,
   disabled,
+  invalid,
+  errorId,
+  onRefused,
   onValue,
   onText,
 }: {
   inputRef: RefObject<HTMLInputElement | null>;
   label: string;
+  segment: 'hour' | 'minute';
   value: number | null;
   max: number;
   disabled: boolean;
+  invalid: boolean;
+  errorId: string;
+  onRefused(bad: boolean): void;
   onValue(value: number | null): void;
   onText?(text: string): void;
 }) {
@@ -325,15 +362,32 @@ function Segment({
       step={1}
       format={{ minimumIntegerDigits: 2, useGrouping: false }}
       disabled={disabled}
-      onValueChange={next => onValue(next)}
+      onValueChange={(next, details) => {
+        const text = typedSegmentText(details.reason, details.event);
+        if (text !== undefined && segmentOutOfRange(text, segment)) {
+          details.cancel();
+          if (details.reason !== 'input-blur') onRefused(true);
+          return;
+        }
+        onRefused(false);
+        onValue(next);
+      }}
       className="fve:contents"
     >
       <NumberFieldPrimitive.Input
         ref={inputRef}
         aria-label={label}
         aria-roledescription={messages.label('label.filter.number-field')}
+        aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? errorId : undefined}
         placeholder="--"
         maxLength={2}
+        onChange={event => {
+          const text = event.currentTarget.value;
+          if (text.trim() === '') onRefused(false);
+          else if (segmentOutOfRange(text, segment)) onRefused(true);
+        }}
+        onBlur={() => onRefused(false)}
         // On the key's way up, once the field has taken the digit: moving
         // the focus while the input event is still being handled blurs the
         // box before the primitive has read it, and it never shows its
@@ -350,4 +404,22 @@ function Segment({
       />
     </NumberFieldPrimitive.Root>
   );
+}
+
+/** The text a typed or pasted segment change came from (`number.tsx` #9960). */
+function typedSegmentText(
+  reason: string,
+  event: Event | undefined,
+): string | undefined {
+  if (!['input-change', 'input-paste', 'input-blur'].includes(reason))
+    return undefined;
+  const box = event?.target;
+  if (!(box instanceof HTMLInputElement)) return undefined;
+  const text = box.value;
+  if (event?.type !== 'paste') return text;
+  const pasted =
+    (event as ClipboardEvent).clipboardData?.getData('text/plain') ?? '';
+  const start = box.selectionStart ?? text.length;
+  const end = box.selectionEnd ?? text.length;
+  return text.slice(0, start) + pasted + text.slice(end);
 }

@@ -1358,6 +1358,7 @@ label.date.time-from
 label.date.time-hint
 label.date.time-hour
 label.date.time-minute
+label.date.time-range
 label.date.time-remove
 label.date.time-removed
 label.date.time-to

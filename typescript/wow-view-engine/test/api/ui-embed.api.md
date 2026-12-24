@@ -3409,6 +3409,7 @@ const enCatalogue: {
     'label.date.time-cleared': string;
     'label.date.time-hour': string;
     'label.date.time-minute': string;
+    'label.date.time-range': string;
     'label.date.time-hint': string;
     'label.date.calendar-previous': string;
     'label.date.calendar-next': string;
