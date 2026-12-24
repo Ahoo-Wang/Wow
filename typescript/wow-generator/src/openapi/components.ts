@@ -34,16 +34,6 @@ export const COMPONENTS_RESPONSES_REF = `${COMPONENTS_PREFIX}responses/`;
 export const COMPONENTS_SCHEMAS_REF = `${COMPONENTS_PREFIX}schemas/`;
 
 /**
- * Represents a schema with its key identifier.
- */
-export interface KeySchema<T extends Schema | Reference = Schema> {
-  /** The schema key */
-  key: string;
-  /** The schema definition */
-  schema: T;
-}
-
-/**
  * Extracts the component key from an OpenAPI reference.
  * @param reference - The OpenAPI reference object
  * @returns The component key (last part of the reference path, unescaped)
@@ -209,21 +199,4 @@ export function extractParameter(
     COMPONENTS_PARAMETERS_REF,
     'parameter',
   );
-}
-
-/**
- * Creates a KeySchema object from a reference and components.
- * @param reference - The reference to the schema
- * @param components - The OpenAPI components object
- * @returns A KeySchema containing the key and resolved schema
- */
-export function keySchema(
-  reference: Reference,
-  components: Components,
-): KeySchema {
-  const componentKey = extractComponentKey(reference);
-  return {
-    key: componentKey,
-    schema: extractSchema(reference, components)!,
-  };
 }

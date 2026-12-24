@@ -59,7 +59,7 @@ export function finalizeSourceFiles(
     );
     sourceFile.formatText(FORMAT_SETTINGS);
   });
-  applyTypeOnlyImports(sourceFiles, { pruneUnused: true, sort: true });
+  applyTypeOnlyImports(sourceFiles);
   verifyGeneratedCode(sourceFiles);
   for (const sourceFile of sourceFiles) {
     sourceFile.insertText(0, GENERATED_FILE_HEADER);

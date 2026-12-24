@@ -15,7 +15,6 @@ import type {
   ClassDeclarationStructure,
   CodeBlockWriter,
   EnumDeclarationStructure,
-  EnumMemberStructure,
   ImportDeclarationStructure,
   InterfaceDeclarationStructure,
   OptionalKind,
@@ -159,22 +158,6 @@ function blankLineBetween(
     default:
       return true;
   }
-}
-
-/**
- * Enum members printed as adding them one at a time to an enum leaves them:
- * each one followed by a comma, the last one too. The printer separates
- * members with commas only where a member does not already end with one.
- *
- * @param members - The members, each with a string initializer
- */
-export function membersWithTrailingComma(
-  members: readonly OptionalKind<EnumMemberStructure>[],
-): OptionalKind<EnumMemberStructure>[] {
-  return members.map(member => ({
-    ...member,
-    initializer: `${member.initializer as string},`,
-  }));
 }
 
 /**

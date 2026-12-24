@@ -24,7 +24,6 @@ import { ImportRegistry } from '../../src/emit/importRegistry';
 import type { ModuleStatement } from '../../src/emit/moduleBuilder';
 import {
   indexSignatureMember,
-  membersWithTrailingComma,
   ModuleBuilder,
   ModuleSet,
 } from '../../src/emit/moduleBuilder';
@@ -144,26 +143,6 @@ describe('ModuleBuilder', () => {
     const file = project().createSourceFile('/empty.ts', '');
 
     expect(new ModuleBuilder(file).build().getFullText()).toBe('');
-  });
-
-  it('keeps an enum member comma after each member, as addMember leaves it', () => {
-    const files = project();
-    const oneByOne = files.createSourceFile('/one-by-one.ts', '');
-    const members = [
-      { name: 'A', initializer: "'a'" },
-      { name: 'B', initializer: "'b'" },
-    ];
-    const declaration = oneByOne.addEnum({ name: 'E', isExported: true });
-    members.forEach(member => declaration.addMember(member));
-    const built = new ModuleBuilder(files.createSourceFile('/built.ts', ''));
-    built.add({
-      kind: StructureKind.Enum,
-      name: 'E',
-      isExported: true,
-      members: membersWithTrailingComma(members),
-    });
-
-    expect(built.build().getFullText()).toBe(oneByOne.getFullText());
   });
 
   it('prints an index signature after the properties, where adding it puts it', () => {

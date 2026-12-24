@@ -14,7 +14,6 @@
 import { describe, expect, it } from 'vitest';
 import { Schema } from '@ahoo-wang/fetcher-openapi';
 import {
-  isPrimitive,
   isArray,
   isEnum,
   isAnyOf,
@@ -22,33 +21,12 @@ import {
   isAllOf,
   isComposition,
   toArrayType,
-  isEmptyObject,
   resolveOptionalFields,
   resolvePrimitiveType,
 } from '../../src/openapi/schemas';
 import { quoteStringLiteral } from '../../src/naming/naming';
 
 describe('schemas', () => {
-  describe('isPrimitive', () => {
-    it('should return true for primitive types', () => {
-      expect(isPrimitive('string')).toBe(true);
-      expect(isPrimitive('number')).toBe(true);
-      expect(isPrimitive('integer')).toBe(true);
-      expect(isPrimitive('boolean')).toBe(true);
-      expect(isPrimitive('null')).toBe(true);
-    });
-
-    it('should return true for array of types', () => {
-      expect(isPrimitive(['string', 'number'])).toBe(true);
-      expect(isPrimitive(['boolean'])).toBe(true);
-    });
-
-    it('should return false for non-primitive types', () => {
-      expect(isPrimitive('object')).toBe(false);
-      expect(isPrimitive('array')).toBe(false);
-    });
-  });
-
   describe('isArray', () => {
     it('should return true for array schemas', () => {
       const schema: Schema = { type: 'array', items: { type: 'string' } };
@@ -178,36 +156,6 @@ describe('schemas', () => {
       expect(toArrayType('string')).toBe('string[]');
       expect(toArrayType('number')).toBe('number[]');
       expect(toArrayType('MyType')).toBe('MyType[]');
-    });
-  });
-
-  describe('isEmptyObject', () => {
-    it('should return true for object schemas without properties', () => {
-      const schema: Schema = { type: 'object' };
-      expect(isEmptyObject(schema)).toBe(true);
-    });
-
-    it('should return true for object schemas with empty properties', () => {
-      const schema: Schema = { type: 'object', properties: {} };
-      expect(isEmptyObject(schema)).toBe(true);
-    });
-
-    it('should return false for object schemas with properties', () => {
-      const schema: Schema = {
-        type: 'object',
-        properties: { name: { type: 'string' } },
-      };
-      expect(isEmptyObject(schema)).toBe(false);
-    });
-
-    it('should return false for non-object schemas', () => {
-      const schema: Schema = { type: 'string' };
-      expect(isEmptyObject(schema)).toBe(false);
-    });
-
-    it('should return false for schemas without type', () => {
-      const schema: Schema = {};
-      expect(isEmptyObject(schema)).toBe(false);
     });
   });
 

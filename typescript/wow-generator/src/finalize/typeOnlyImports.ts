@@ -11,12 +11,7 @@
  * limitations under the License.
  */
 
-import type {
-  ImportDeclaration,
-  ImportSpecifier,
-  SourceFile,
-  ts,
-} from 'ts-morph';
+import type { ImportSpecifier, SourceFile, ts } from 'ts-morph';
 import { Node, SyntaxKind } from 'ts-morph';
 
 /**
@@ -56,18 +51,6 @@ function isTypePosition(identifier: Node): boolean {
     return Node.isTypeNode(parent);
   }
   return false;
-}
-
-/** Options for {@link applyTypeOnlyImports}. */
-export interface TypeOnlyImportOptions {
-  /** Remove named import specifiers never referenced in the file (default: false). */
-  readonly pruneUnused?: boolean;
-  /**
-   * Sort import declarations and named specifiers deterministically (external
-   * before relative, code-unit order for named specifiers) and sort barrel
-   * re-exports by module specifier (default: false).
-   */
-  readonly sort?: boolean;
 }
 
 /** Case-insensitive code-unit comparison for module specifiers. */
@@ -119,24 +102,25 @@ function formatPlannedImport(planned: PlannedImport): string {
 }
 
 /**
- * Plans the type-only form (and optional unused pruning / deterministic sort)
- * of every named import in a source file. Planning reads the type checker;
- * applying only edits text, so every file can be planned against one program
- * before any file changes.
+ * Plans the type-only form, unused-specifier pruning, and deterministic sort
+ * of every named import and barrel re-export in a source file. Planning reads
+ * the type checker; applying only edits text, so every file can be planned
+ * against one program before any file changes.
  */
-function planTypeOnlyImports(
-  sourceFile: SourceFile,
-  pruneUnused: boolean,
-  sort: boolean,
-): (() => void)[] {
+function planTypeOnlyImports(sourceFile: SourceFile): (() => void)[] {
   const plans: (() => void)[] = [];
-  const allImports = sourceFile.getImportDeclarations();
-  const declarations = allImports.filter(
-    declaration =>
-      !declaration.getDefaultImport() &&
-      !declaration.getNamespaceImport() &&
-      declaration.getNamedImports().length > 0,
-  );
+  const declarations = sourceFile.getImportDeclarations();
+  for (const declaration of declarations) {
+    if (
+      declaration.getDefaultImport() ||
+      declaration.getNamespaceImport() ||
+      declaration.getNamedImports().length === 0
+    ) {
+      throw new Error(
+        `Expected only named imports in ${sourceFile.getFilePath()}, found: ${declaration.getText()}`,
+      );
+    }
+  }
 
   if (declarations.length > 0) {
     const localNames = new Set(
@@ -176,125 +160,84 @@ function planTypeOnlyImports(
       return !!symbol && !valueSymbols.has(symbol.compilerSymbol);
     };
 
-    if (sort && declarations.length === allImports.length) {
-      const firstStart = declarations[0].getStart();
-      const lastEnd = declarations[declarations.length - 1].getEnd();
-      const planned: PlannedImport[] = [];
-      for (const declaration of declarations) {
-        const specifiers = declaration
-          .getNamedImports()
-          .filter(specifier => !pruneUnused || isReferenced(specifier))
-          .map((specifier): PlannedSpecifier => ({
-            name: specifier.getName(),
-            alias: specifier.getAliasNode()?.getText(),
-            typeOnly: isTypeOnly(specifier),
-          }))
-          .sort((a, b) => {
-            const byName = compareCodeUnits(a.name, b.name);
-            return byName !== 0
-              ? byName
-              : compareCodeUnits(a.alias ?? '', b.alias ?? '');
-          });
-        if (specifiers.length === 0) continue;
-        planned.push({
-          moduleSpecifier: declaration.getModuleSpecifierValue(),
-          specifiers,
-          allTypeOnly: specifiers.every(spec => spec.typeOnly),
+    const firstStart = declarations[0].getStart();
+    const lastEnd = declarations[declarations.length - 1].getEnd();
+    const planned: PlannedImport[] = [];
+    for (const declaration of declarations) {
+      const specifiers = declaration
+        .getNamedImports()
+        .filter(isReferenced)
+        .map((specifier): PlannedSpecifier => ({
+          name: specifier.getName(),
+          alias: specifier.getAliasNode()?.getText(),
+          typeOnly: isTypeOnly(specifier),
+        }))
+        .sort((a, b) => {
+          const byName = compareCodeUnits(a.name, b.name);
+          return byName !== 0
+            ? byName
+            : compareCodeUnits(a.alias ?? '', b.alias ?? '');
         });
+      if (specifiers.length === 0) continue;
+      planned.push({
+        moduleSpecifier: declaration.getModuleSpecifierValue(),
+        specifiers,
+        allTypeOnly: specifiers.every(spec => spec.typeOnly),
+      });
+    }
+    planned.sort((a, b) =>
+      compareModuleSpecifiers(a.moduleSpecifier, b.moduleSpecifier),
+    );
+    plans.push(() => {
+      const text = sourceFile.getFullText();
+      if (planned.length === 0) {
+        let end = lastEnd;
+        while (
+          end < text.length &&
+          (text[end] === '\n' || text[end] === '\r')
+        ) {
+          end++;
+        }
+        sourceFile.replaceWithText(text.slice(0, firstStart) + text.slice(end));
+        return;
       }
-      planned.sort((a, b) =>
-        compareModuleSpecifiers(a.moduleSpecifier, b.moduleSpecifier),
+      const replacement = planned.map(formatPlannedImport).join('\n');
+      sourceFile.replaceWithText(
+        text.slice(0, firstStart) + replacement + text.slice(lastEnd),
       );
+    });
+  }
+
+  const exports = sourceFile
+    .getExportDeclarations()
+    .filter(declaration => declaration.hasModuleSpecifier());
+  if (exports.length > 1) {
+    const firstStart = exports[0].getStart();
+    const lastEnd = exports[exports.length - 1].getEnd();
+    const items = exports.map(declaration => ({
+      specifier: declaration.getModuleSpecifierValue()!,
+      text: declaration.getText(),
+    }));
+    const sorted = [...items].sort((a, b) =>
+      compareModuleSpecifiers(a.specifier, b.specifier),
+    );
+    if (sorted.some((item, index) => item.text !== items[index].text)) {
+      const replacement = sorted.map(item => item.text).join('\n');
       plans.push(() => {
         const text = sourceFile.getFullText();
-        if (planned.length === 0) {
-          let end = lastEnd;
-          while (
-            end < text.length &&
-            (text[end] === '\n' || text[end] === '\r')
-          ) {
-            end++;
-          }
-          sourceFile.replaceWithText(
-            text.slice(0, firstStart) + text.slice(end),
-          );
-          return;
-        }
-        const replacement = planned.map(formatPlannedImport).join('\n');
         sourceFile.replaceWithText(
           text.slice(0, firstStart) + replacement + text.slice(lastEnd),
         );
       });
-    } else {
-      for (const declaration of declarations) {
-        plans.push(
-          planDeclaration(declaration, pruneUnused, isReferenced, isTypeOnly),
-        );
-      }
-    }
-  }
-
-  if (sort) {
-    const exports = sourceFile
-      .getExportDeclarations()
-      .filter(declaration => declaration.hasModuleSpecifier());
-    if (exports.length > 1) {
-      const firstStart = exports[0].getStart();
-      const lastEnd = exports[exports.length - 1].getEnd();
-      const items = exports.map(declaration => ({
-        specifier: declaration.getModuleSpecifierValue()!,
-        text: declaration.getText(),
-      }));
-      const sorted = [...items].sort((a, b) =>
-        compareModuleSpecifiers(a.specifier, b.specifier),
-      );
-      if (sorted.some((item, index) => item.text !== items[index].text)) {
-        const replacement = sorted.map(item => item.text).join('\n');
-        plans.push(() => {
-          const text = sourceFile.getFullText();
-          sourceFile.replaceWithText(
-            text.slice(0, firstStart) + replacement + text.slice(lastEnd),
-          );
-        });
-      }
     }
   }
 
   return plans;
 }
 
-function planDeclaration(
-  declaration: ImportDeclaration,
-  pruneUnused: boolean,
-  isReferenced: (specifier: ImportSpecifier) => boolean,
-  isTypeOnly: (specifier: ImportSpecifier) => boolean,
-): () => void {
-  const specifiers = declaration.getNamedImports();
-  const kept = pruneUnused
-    ? specifiers.map(isReferenced)
-    : specifiers.map(() => true);
-  const remaining = specifiers.filter((_, index) => kept[index]);
-  if (remaining.length === 0) {
-    return () => declaration.remove();
-  }
-  const typeOnly = remaining.map(isTypeOnly);
-  const allTypeOnly = typeOnly.every(Boolean);
-  return () => {
-    specifiers.forEach((specifier, index) => {
-      if (!kept[index]) specifier.remove();
-    });
-    remaining.forEach((specifier, index) => {
-      const inline = !allTypeOnly && typeOnly[index];
-      if (specifier.isTypeOnly() !== inline) specifier.setIsTypeOnly(inline);
-    });
-    if (declaration.isTypeOnly() !== allTypeOnly) {
-      declaration.setIsTypeOnly(allTypeOnly);
-    }
-  };
-}
-
 /**
- * Rewrites named imports by how each file uses them, as
+ * Rewrites, prunes unused specifiers from, and deterministically sorts named
+ * imports (and barrel re-exports) by how each file uses them, as
  * `@typescript-eslint/consistent-type-imports` expects:
  *
  * - every specifier used only as a type: `import type { A, B } from '…'`;
@@ -302,16 +245,9 @@ function planDeclaration(
  * - values only: `import { a, b } from '…'`.
  *
  * Usage alone decides, so an existing `type` modifier that a value use
- * contradicts is removed. Default and namespace imports are left as they are.
+ * contradicts is removed. Any non-named import fails immediately.
  */
-export function applyTypeOnlyImports(
-  sourceFiles: readonly SourceFile[],
-  options: TypeOnlyImportOptions = {},
-): void {
-  const pruneUnused = options.pruneUnused ?? false;
-  const sort = options.sort ?? false;
-  const plans = sourceFiles.flatMap(file =>
-    planTypeOnlyImports(file, pruneUnused, sort),
-  );
+export function applyTypeOnlyImports(sourceFiles: readonly SourceFile[]): void {
+  const plans = sourceFiles.flatMap(planTypeOnlyImports);
   for (const apply of plans) apply();
 }

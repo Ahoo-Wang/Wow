@@ -11,108 +11,14 @@
  * limitations under the License.
  */
 
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   inPathOrder,
-  resolvePathParameterType,
   operationEndpointComparator,
   OperationEndpoint,
 } from '../../src/openapi/operations';
-import { Parameter } from '@ahoo-wang/fetcher-openapi';
-import { isReference } from '../../src/openapi/references';
-import { isPrimitive, resolvePrimitiveType } from '../../src/openapi/schemas';
-
-// Mock the dependencies
-vi.mock('../../src/openapi/references', () => ({
-  isReference: vi.fn(),
-}));
-
-vi.mock('../../src/openapi/schemas', () => ({
-  isPrimitive: vi.fn(),
-  resolvePrimitiveType: vi.fn(),
-}));
 
 describe('operations', () => {
-  describe('resolvePathParameterType', () => {
-    it('should return default type when parameter has no schema', () => {
-      const parameter: Parameter = {
-        name: 'id',
-        in: 'path',
-      };
-
-      const result = resolvePathParameterType(parameter);
-      expect(result).toBe('string');
-    });
-
-    it('should return default type when parameter schema is a reference', () => {
-      const parameter: Parameter = {
-        name: 'id',
-        in: 'path',
-        schema: {
-          $ref: '#/components/schemas/UserId',
-        },
-      };
-
-      vi.mocked(isReference).mockReturnValue(true);
-
-      const result = resolvePathParameterType(parameter);
-      expect(isReference).toHaveBeenCalledWith(parameter.schema);
-      expect(result).toBe('string');
-    });
-
-    it('should return default type when parameter schema has no type', () => {
-      const parameter: Parameter = {
-        name: 'id',
-        in: 'path',
-        schema: {},
-      };
-
-      vi.mocked(isReference).mockReturnValue(false);
-
-      const result = resolvePathParameterType(parameter);
-      expect(isReference).toHaveBeenCalledWith(parameter.schema);
-      expect(result).toBe('string');
-    });
-
-    it('should return default type when parameter schema type is not primitive', () => {
-      const parameter: Parameter = {
-        name: 'id',
-        in: 'path',
-        schema: {
-          type: 'object',
-        },
-      };
-
-      vi.mocked(isReference).mockReturnValue(false);
-      vi.mocked(isPrimitive).mockReturnValue(false);
-
-      const result = resolvePathParameterType(parameter);
-      expect(isReference).toHaveBeenCalledWith(parameter.schema);
-      expect(isPrimitive).toHaveBeenCalledWith('object');
-      expect(result).toBe('string');
-    });
-
-    it('should resolve primitive type when all conditions are met', () => {
-      const parameter: Parameter = {
-        name: 'id',
-        in: 'path',
-        schema: {
-          type: 'integer',
-        },
-      };
-
-      vi.mocked(isReference).mockReturnValue(false);
-      vi.mocked(isPrimitive).mockReturnValue(true);
-      vi.mocked(resolvePrimitiveType).mockReturnValue('number');
-
-      const result = resolvePathParameterType(parameter);
-      expect(isReference).toHaveBeenCalledWith(parameter.schema);
-      expect(isPrimitive).toHaveBeenCalledWith('integer');
-      expect(resolvePrimitiveType).toHaveBeenCalledWith('integer');
-      expect(result).toBe('number');
-    });
-  });
-
   describe('operationEndpointComparator', () => {
     it('should return 0 when both operations have no operationId, path, or method', () => {
       const left: OperationEndpoint = {

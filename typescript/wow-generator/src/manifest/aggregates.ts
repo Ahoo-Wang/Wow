@@ -322,7 +322,6 @@ export function aggregateModel(
         name,
         member: upperSnakeCase(simple),
         method,
-        routes: routesOf(command),
         ...(own ? { ownMethod: `${method}Own` } : {}),
         ...(LIFECYCLE_BODIES[name] ? { bodyType: LIFECYCLE_BODIES[name] } : {}),
         ...(typeof description === 'string' ? { description } : {}),
@@ -357,7 +356,6 @@ export function aggregateModel(
       name: command.name,
       aliases: aliasesOf(command),
       method,
-      routes: routesOf(command),
       ...(byId ? { byIdPath: { path: byId.path } } : {}),
       ...(unaddressed ? { unaddressedPath: { path: unaddressed.path } } : {}),
       ...(ownMethod === undefined ? {} : { ownMethod }),
@@ -459,7 +457,6 @@ export function aggregateModel(
         name: event.name,
         wireName,
         formerWireNames,
-        revision: event.revision ?? 1,
         type: typeOfRef(types, event.schema, `${where}.${event.name}`, 'read'),
         references: referencesOfRef(types, event.schema, 'read'),
       };

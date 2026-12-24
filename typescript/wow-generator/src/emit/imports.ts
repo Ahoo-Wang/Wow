@@ -36,24 +36,6 @@ export function addImport(
 }
 
 /**
- * Adds an import for a referenced model.
- * @param module - The module to modify
- * @param outputDir - The output directory
- * @param refModelInfo - The referenced model information
- */
-export function addImportRefModel(
-  module: ModuleBuilder,
-  outputDir: string,
-  refModelInfo: ModelInfo,
-): readonly NamedImport[] {
-  return addImport(
-    module,
-    modelModuleSpecifier(module, outputDir, refModelInfo),
-    [refModelInfo.name],
-  );
-}
-
-/**
  * The specifier a module imports a model by: the package of a model imported
  * from one (a path starting with `@`), else the relative path of the
  * `types.ts` that declares it.
