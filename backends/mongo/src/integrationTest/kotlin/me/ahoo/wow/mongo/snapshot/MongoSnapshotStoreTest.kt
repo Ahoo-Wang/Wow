@@ -503,6 +503,30 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
         }
 
     @Test
+    fun `a stored snapshot whose next state makes it exceed 16 MiB is refused by the server with code 17419 as a value`(): Unit =
+        runBlocking {
+            // The update of a document that is there, which a growing state meets: not the upsert's code (17420).
+            val context = MongoLogFixture.newContext()
+            val store = store(context)
+            val longId = "b".repeat(1000)
+            val saved = snapshot(longId, 1).copyWith(ref = AggregateType(context, "aggregate").ref("tenant", longId))
+            store.save(saved).assert().isTrue()
+            val grown = saved.copyWith(version = 2, state = UPSERT_OVER_LIMIT)
+
+            val refusals = listOf(
+                assertThrownBy<StorageRefusedException> { runBlocking { store.save(grown) } }.actual(),
+                assertThrownBy<StorageRefusedException> { runBlocking { store.rewrite(grown) } }.actual(),
+                (store.saveAll(listOf(grown)).single() as SnapshotSaveOutcome.Failed).cause as StorageRefusedException,
+            )
+
+            refusals.forEach { refusal ->
+                causesOf(refusal).filterIsInstance<MongoException>().single()
+                    .code.assert().isEqualTo(UPDATE_TOO_LARGE)
+            }
+            store.load(saved.ref)?.version.assert().isEqualTo(1)
+        }
+
+    @Test
     fun `a batch's snapshot beyond the document size limit fails alone, as a value`(): Unit = runBlocking {
         val context = MongoLogFixture.newContext()
         val store = store(context)
@@ -645,5 +669,8 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
          */
         val UPSERT_OVER_LIMIT: String = """{"blob":"${"x".repeat(16 * 1024 * 1024 - 1_500)}"}"""
         const val BATCH = 20
+
+        /** The server's code of an update whose document would be beyond the size limit. */
+        const val UPDATE_TOO_LARGE = 17419
     }
 }

@@ -295,6 +295,8 @@ internal class MongoLogGroupAppender(
             // went: a member that landed is committed, the others are appended alone, so it fails alone.
             return landedOf(collection, members, gaps, deadline, thrown = null)
         } catch (failure: MongoException) {
+            // The server's refusal of the whole insert for a document's size names none: as the driver's, above.
+            if (MongoFailures.isTooLarge(failure)) return landedOf(collection, members, gaps, deadline, thrown = null)
             if (MongoFailures.isWriteUnknown(failure)) return members.map { it to unknown(it, failure, gaps) }
             return failedCall(collection, members, gaps, deadline, failure)
         } catch (
@@ -453,27 +455,27 @@ internal class MongoLogGroupAppender(
         }
     }
 
-    /** The outcome of [stream], which its insert refused with [error], looked up when a key refused it. */
+    /**
+     * The outcome of [stream], which its insert refused with [error]: refused for good when its document is beyond the
+     * size limit ([MongoLogAppender.refused]), looked up when a key refused it.
+     */
     private fun refusedOutcome(
         collection: AggregateCollection,
         stream: EventStreamRecord,
         error: WriteError,
         deadline: AppendDeadline,
-    ) =
-        when {
-            error.code == MongoFailures.BSON_OBJECT_TOO_LARGE -> AppendOutcome.Rejected(
-                MongoException(error.code, error.message)
-            )
-            error.category != ErrorCategory.DUPLICATE_KEY -> AppendOutcome.Unknown(
-                MongoException(error.code, error.message)
-            )
+    ): AppendOutcome {
+        val failure = MongoException(error.code, error.message)
+        return single.refused(stream, failure) ?: when {
+            error.category != ErrorCategory.DUPLICATE_KEY -> AppendOutcome.Unknown(failure)
             isRequestKey(error.message) ->
                 lookups.requestIn(collection, stream.ref, stream.requestId, deadline)
                     ?.let(::heldBy)
-                    ?: AppendOutcome.Unknown(MongoException(error.code, error.message))
+                    ?: AppendOutcome.Unknown(failure)
 
-            else -> single.versionRefused(collection, stream, MongoException(error.code, error.message), deadline)
+            else -> single.versionRefused(collection, stream, failure, deadline)
         }
+    }
 
     /** The indexes of [members] whose streams are at their positions, read with one `find`. */
     private fun landed(collection: AggregateCollection, members: List<Member>, deadline: AppendDeadline): Set<Int> {

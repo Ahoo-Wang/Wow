@@ -133,6 +133,10 @@ class MongoFailuresTest {
         MongoFailures.isTooLarge(
             MongoException(UPSERT_TOO_LARGE, "Document to upsert is larger than 16777216"),
         ).assert().isTrue()
+        // #10878: an update whose resulting document exceeds 16 MiB fails with code 17419.
+        MongoFailures.isTooLarge(
+            MongoException(UPDATE_TOO_LARGE, "Resulting document after update is larger than 16777216"),
+        ).assert().isTrue()
         MongoFailures.isTooLarge(MongoException(DUPLICATE_KEY, "E11000 duplicate key error")).assert().isFalse()
     }
 
@@ -195,6 +199,22 @@ class MongoFailuresTest {
             .assert().isSameAs(other)
         MongoFailures.refusing("the snapshot") { 1 }.assert().isEqualTo(1)
     }
+
+    @Test
+    fun `a bulk write one of whose documents the store can never take should be refused, though its own code is none`() {
+        // #10878: the driver gives a bulk write's failure the code -3, the server's codes in its write errors.
+        val duplicate = BulkWriteError(DUPLICATE_KEY, "E11000 duplicate key error", BsonDocument(), 0)
+        listOf(BSON_OBJECT_TOO_LARGE, UPSERT_TOO_LARGE, UPDATE_TOO_LARGE).forEach { code ->
+            val refused = bulkFailure(duplicate, BulkWriteError(code, "too large", BsonDocument(), 1))
+            MongoFailures.refusalOf("the stamps", refused)!!.cause.assert().isSameAs(refused)
+            // Its other documents may be written: never taken as a write that applied nothing.
+            MongoFailures.wroteNothing(refused).assert().isFalse()
+        }
+        MongoFailures.refusalOf("the stamps", bulkFailure(duplicate)).assert().isNull()
+    }
+
+    private fun bulkFailure(vararg errors: BulkWriteError) =
+        MongoBulkWriteException(BulkWriteResult.unacknowledged(), errors.toList(), null, address, emptySet())
 
     @Test
     fun `the request id lookup on an unreachable server should throw the retryable error (C1 F2)`() {
@@ -430,6 +450,7 @@ class MongoFailuresTest {
         const val DUPLICATE_KEY = 11000
         const val BSON_OBJECT_TOO_LARGE = 10334
         const val UPSERT_TOO_LARGE = 17420
+        const val UPDATE_TOO_LARGE = 17419
     }
 
     @Test

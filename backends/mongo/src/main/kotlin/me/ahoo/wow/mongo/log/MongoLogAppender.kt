@@ -29,12 +29,12 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REQUEST_INDEX
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SEQUENCE
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.positionId
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.store.StoreCallMarks
-import org.bson.BsonMaximumSizeExceededException
 import org.bson.Document
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.minutes
@@ -171,9 +171,6 @@ internal class MongoLogAppender(
             sequencer.settle(partition, sequence)
             lastSequences[stream.ref] = LastSequence(stream.version, sequence)
             return AppendOutcome.Committed(LogPosition(partition, sequence))
-        } catch (tooLarge: BsonMaximumSizeExceededException) {
-            // The driver refused the document before sending it.
-            AppendOutcome.Rejected(tooLarge)
         } catch (failure: MongoException) {
             if (failure.isDuplicateKey() && isPositionTaken(failure.message.orEmpty())) {
                 taken()
@@ -187,7 +184,7 @@ internal class MongoLogAppender(
             @Suppress("TooGenericExceptionCaught") // Any other failure out of the insert call, or after it (#8079).
             failure: RuntimeException,
         ) {
-            unwrittenOrUnknown(collection, failure)
+            unwrittenOrUnknown(collection, stream, failure)
         }
         // A failure that wrote nothing says nothing against what this log saw last of the aggregate.
         if (outcome !is AppendOutcome.Unwritable) lastSequences.remove(stream.ref)
@@ -218,8 +215,7 @@ internal class MongoLogAppender(
 
     /**
      * The outcome of [stream]'s insert that failed with [failure]. A duplicate key is a conflict, a duplicate request
-     * or unknown ([keyRefused]); a document beyond the size limit is refused; any other failure is
-     * [unwrittenOrUnknown]'s.
+     * or unknown ([keyRefused]); any other failure is [unwrittenOrUnknown]'s.
      */
     private fun outcomeOf(
         failure: MongoException,
@@ -227,24 +223,40 @@ internal class MongoLogAppender(
         stream: EventStreamRecord,
         deadline: AppendDeadline,
     ) =
-        when {
-            MongoFailures.isTooLarge(failure) -> AppendOutcome.Rejected(failure)
-            !failure.isDuplicateKey() -> unwrittenOrUnknown(collection, failure)
-            else -> keyRefused(failure, collection, stream, deadline)
+        if (failure.isDuplicateKey()) {
+            keyRefused(failure, collection, stream, deadline)
+        } else {
+            unwrittenOrUnknown(collection, stream, failure)
         }
 
     /**
-     * The outcome of an insert into [collection] that failed with [failure]: [AppendOutcome.Unwritable] when it surely
-     * applied nothing ([MongoFailures.wroteNothing]), so the command is answered with the storage error and
-     * compensated; else unknown, since a retry's refusal may hide an attempt that was applied (#8079): the kernel
-     * answers it by what the log holds at the stream's version.
+     * The outcome of [stream]'s insert into [collection] that failed with [failure]. When it surely applied nothing
+     * ([MongoFailures.wroteNothing]), it is [refused] for a document beyond the size limit, whether the driver refused
+     * it before sending it or the server did, else [AppendOutcome.Unwritable], so the command is answered with the
+     * storage error and compensated. Any other is unknown, since a retry's refusal may hide an attempt that was applied
+     * (#8079): the kernel answers it by what the log holds at the stream's version.
      */
-    private fun unwrittenOrUnknown(collection: AggregateCollection, failure: RuntimeException): AppendOutcome =
+    private fun unwrittenOrUnknown(
+        collection: AggregateCollection,
+        stream: EventStreamRecord,
+        failure: RuntimeException,
+    ): AppendOutcome =
         if (MongoFailures.wroteNothing(failure)) {
-            AppendOutcome.Unwritable(MongoFailures.translate(failure))
+            refused(stream, failure) ?: AppendOutcome.Unwritable(MongoFailures.translate(failure))
         } else {
             unknown(collection, failure)
         }
+
+    /**
+     * [stream] refused for good when [failure] says that MongoDB can never take its document, else null: its cause is
+     * the SPI's refusal ([MongoFailures.refusalOf]), never the driver's own exception, so that a subscription whose
+     * command appended it parks its aggregate at once (#10878).
+     */
+    fun refused(stream: EventStreamRecord, failure: RuntimeException): AppendOutcome.Rejected? =
+        refusalOf(stream, failure)?.let { AppendOutcome.Rejected(it) }
+
+    private fun refusalOf(stream: EventStreamRecord, failure: RuntimeException): StorageRefusedException? =
+        MongoFailures.refusalOf("the stream of ${stream.ref} at version ${stream.version}", failure)
 
     /**
      * The outcome of [stream]'s insert that a key refused ([failure]): the request's committed stream when the request
@@ -317,13 +329,14 @@ internal class MongoLogAppender(
 
     /**
      * [stream]'s document in [partition], its sequence still to be set: encoded before it is written, so a stream
-     * MongoDB cannot store ([ExactBson]'s [IllegalArgumentException]) is refused alone. A document
-     * beyond MongoDB's size limit is only known when the driver writes it, and [insert] refuses it then.
+     * MongoDB cannot store ([ExactBson]'s [IllegalArgumentException]) is refused alone, the failure its
+     * [StorageRefusedException]. A document beyond MongoDB's size limit is only known when the driver writes it, and
+     * [insert] refuses it then.
      */
     fun encode(partition: Int, stream: EventStreamRecord, transport: ByteArray?): Result<Document> = try {
         Result.success(documents.documentOf(partition, stream, transport))
     } catch (refused: IllegalArgumentException) {
-        Result.failure(refused)
+        Result.failure(checkNotNull(refusalOf(stream, refused)))
     }
 
     /**

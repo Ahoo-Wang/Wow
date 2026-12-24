@@ -31,6 +31,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.CountedMongo
 import me.ahoo.wow.mongo.unwritten
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -38,6 +39,7 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
 import org.bson.BsonDocument
+import org.bson.BsonMaximumSizeExceededException
 import org.bson.Document
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
@@ -244,15 +246,25 @@ class MongoLogAppenderTest : MongoLogFixtures() {
                 EventRecord("x.aggregate.Priced", 1, """{"amount":1.2345678901234567890123456789012345}""")
             ),
         )
-        (log.append(tooPrecise) as AppendOutcome.Rejected).cause
-            .assert().isInstanceOf(IllegalArgumentException::class.java)
+        log.append(tooPrecise).refusal().cause.assert().isInstanceOf(IllegalArgumentException::class.java)
         log.head(0).assert().isNull()
         log.read(tooPrecise.ref).toList().assert().isEmpty()
         // An integer of 35 digits has no exact Decimal128 of scale 0 either.
         val tooLarge = tooPrecise.copyWith(
             events = listOf(EventRecord("x.aggregate.Priced", 1, """{"amount":12345678901234567890123456789012345}""")),
         )
-        log.append(tooLarge).assert().isInstanceOf(AppendOutcome.Rejected::class.java)
+        log.append(tooLarge).refusal()
+        // In a group it fails alone, and its aggregate's next stream behind it.
+        val outcomes = log.appendAll(
+            listOf(
+                Append.of(tooPrecise),
+                Append.of(stream("a", 2)),
+                Append.of(stream("b", 1)),
+            ),
+        )
+        outcomes[0].refusal()
+        outcomes[1].assert().isEqualTo(AppendOutcome.Conflict(0))
+        outcomes[2].assert().isInstanceOf(AppendOutcome.Committed::class.java)
         log.append(valid).assert().isInstanceOf(AppendOutcome.Committed::class.java)
     }
 
@@ -303,7 +315,7 @@ class MongoLogAppenderTest : MongoLogFixtures() {
         val big = oversized(stream("big", 1, aggregate = type))
         // Finding R2.2-2: the driver's size check escaped as an exception rather than a refusal. Its sequence holds a
         // placeholder, which is no stream (decision D271).
-        log.append(big).assert().isInstanceOf(AppendOutcome.Rejected::class.java)
+        log.append(big).refusal().cause.assert().isInstanceOf(BsonMaximumSizeExceededException::class.java)
         log.head(0).assert().isNull()
         val outcomes = log.appendAll(
             listOf(
@@ -313,12 +325,37 @@ class MongoLogAppenderTest : MongoLogFixtures() {
             ),
         )
         outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
-        outcomes[1].assert().isInstanceOf(AppendOutcome.Rejected::class.java)
+        outcomes[1].refusal().cause.assert().isInstanceOf(BsonMaximumSizeExceededException::class.java)
         outcomes[2].assert().isInstanceOf(AppendOutcome.Committed::class.java)
         log.read(big.ref).toList().assert().isEmpty()
         withTimeout(TAIL_TIMEOUT_MS) { log.tail(0).take(2).toList() }.map { it.stream.ref.id }
             .assert().containsExactlyInAnyOrder("before", "after")
     }
+
+    @Test
+    fun `a group whose whole insert is refused for a document's size is appended alone, so that one fails alone`(): Unit =
+        runBlocking {
+            // A refusal of the command rather than of one of its documents names none: which one it is, each tells alone.
+            val context = MongoLogFixture.newContext()
+            val refused = MongoException(TOO_LARGE, "BSONObj size is invalid")
+            val client = faulty(
+                many = { documents, insert ->
+                    if (documents.none { it.containsKey(MongoEventLog.GAP) }) throw refused
+                    insert(documents)
+                },
+            ) { document: Document, insert: () -> Unit ->
+                if (document.getString(MongoEventLog.AGGREGATE_ID) == "b") throw refused
+                insert()
+            }
+            val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
+
+            val outcomes = log.appendAll(group(context, "a", "b", "c"))
+
+            outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            outcomes[1].refusal().cause.assert().isSameAs(refused)
+            outcomes[2].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            tailed(log, 2).map { it.stream.ref.id }.assert().containsExactly("a", "c")
+        }
 
     @Test
     fun `a conflicting append leaves a placeholder the tail steps over and no read by aggregate sees`(): Unit =
@@ -445,6 +482,7 @@ class MongoLogAppenderTest : MongoLogFixtures() {
                 val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
                 val outcomes = log.appendAll(group(context, "a", "b"))
                 outcomes[0].assert().isInstanceOf(expected)
+                if (code == TOO_LARGE) outcomes[0].refusal()
                 outcomes[1].assert().isInstanceOf(AppendOutcome.Committed::class.java)
                 tailed(log, 1).single().stream.ref.id.assert().isEqualTo("b")
             }
@@ -683,6 +721,14 @@ class MongoLogAppenderTest : MongoLogFixtures() {
     private fun oversized(stream: EventStreamRecord): EventStreamRecord = stream.copyWith(
         events = listOf(EventRecord("x.aggregate.Imported", 1, """{"blob":"${"x".repeat(OVERSIZED_BYTES)}"}""")),
     )
+
+    /** The refusal this outcome rejects its stream with: the SPI's, on which a subscription parks at once (#10878). */
+    private fun AppendOutcome.refusal(): StorageRefusedException {
+        assert().isInstanceOf(AppendOutcome.Rejected::class.java)
+        val cause = (this as AppendOutcome.Rejected).cause
+        cause.assert().isInstanceOf(StorageRefusedException::class.java)
+        return cause as StorageRefusedException
+    }
 
     private fun bulk(documents: List<Document>, error: BulkWriteError?, concern: WriteConcernError?) =
         MongoBulkWriteException(

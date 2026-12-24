@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 
 /**
@@ -91,8 +92,12 @@ sealed interface AppendOutcome {
     /**
      * The backend refuses the stream as it is, for good, and nothing was committed: a value it cannot store (a decimal
      * MongoDB cannot keep exactly, a `\u0000` PostgreSQL's `jsonb` does not take), an identifier too long for its
-     * index. Appending it again is refused the same way, so it is neither retried nor read back; [cause] says why. In
-     * a group ([EventLog.appendAll]) it fails that stream alone.
+     * index. Appending it again is refused the same way, so it is neither retried nor read back. In a group
+     * ([EventLog.appendAll]) it fails that stream alone.
+     *
+     * [cause] says why, and is a [StorageRefusedException] with the driver's exception as its own cause, never the
+     * driver's exception itself: the command fails with it, and a subscription whose handler sent the command on the
+     * same node then parks its aggregate at once, where it would spend its retries on a failure it does not know.
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */
