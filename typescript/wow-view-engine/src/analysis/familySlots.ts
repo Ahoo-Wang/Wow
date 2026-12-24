@@ -443,7 +443,7 @@ export function cardSlots(
   // A moment is written out as it is: nothing compares to it, nothing is a
   // target for it, and a number format does not print it.
   const quantity = shape.quantities.includes(metric);
-  const compare =
+  const rawCompare =
     quantity &&
     spec?.compare !== undefined &&
     shape.quantities.includes(spec.compare.metric)
@@ -452,8 +452,16 @@ export function cardSlots(
   const trending =
     shape.groups.length === 1 &&
     shape.dateGroups.length === 1 &&
-    shape.trendable.has(metric) &&
-    (compare === undefined || shape.trendable.has(compare.metric));
+    shape.trendable.has(metric);
+  // A sparkline reads both headline and comparison off sums (`readsOffSums`):
+  // when a date dimension arrives over an untrendable comparison (such as an
+  // average), keep the sparkline and drop the comparison so the card stays
+  // valid as `drawableType` and `chartFamilies` offer it (#10775).
+  const compare =
+    rawCompare !== undefined &&
+    (!trending || shape.trendable.has(rawCompare.metric))
+      ? rawCompare
+      : undefined;
   return overlaid(spec ?? ({} as MetricCardSpec), {
     metric,
     compare,

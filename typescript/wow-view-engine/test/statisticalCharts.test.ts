@@ -678,6 +678,8 @@ describe('the radar and parallel axes', () => {
       category: 'warehouse',
       metrics: ['orders', 'total', 'average'],
     });
+    // Surviving axes stay in the spec's order (once each), topped up to three
+    // from the remaining metrics so the chart stays valid (#10775).
     expect(
       fitChartSlots(
         {
@@ -690,7 +692,10 @@ describe('the radar and parallel axes', () => {
         [WAREHOUSE],
         three,
       ).parallel,
-    ).toEqual({ category: 'warehouse', metrics: ['average', 'orders'] });
+    ).toEqual({
+      category: 'warehouse',
+      metrics: ['average', 'orders', 'total'],
+    });
     const radar: ChartSpec = {
       type: 'radar',
       radar: { category: 'warehouse', metrics: ['total', 'average', 'orders'] },
