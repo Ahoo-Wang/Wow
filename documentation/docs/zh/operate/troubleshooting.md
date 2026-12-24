@@ -87,6 +87,8 @@ outline: deep
 
 健康项列在 `failing` 下的分区完全没有在读：原因见订阅的日志，某次读取成功后它自行继续。带 `remedy` 的分区在等你动手，例如比日志的恢复活得更久的状态视图缓存，它的键必须删除（[恢复之后](../guide/extensions/cocache#after-a-restore)）。
 
+健康项列在 `waiting` 下的日志分区已落后于日志头部且无在途条目满一分钟：尾读停在缺失的序号，或未记入 `wow_log_aggregate` 的日志表或集合上。查看节点写明分区与序号的警告（[尾随停在没有块持有的序号上](./mongodb#a-tail-that-waits-at-a-sequence-no-block-holds)、[管理 schema](./postgresql#manage-the-schema)）。
+
 ## 分区没有属主 {#a-partition-has-no-owner}
 
 ownership 健康组件为 `DOWN`，或者在某个节点离开期间，某些聚合的命令变慢了。宕掉的节点的租约在 `wow.cluster.lease-ttl`（10 秒）后过期，然后分区会移动。如果没有移动：

@@ -104,6 +104,8 @@ A missing sequence that no open block holds can occur if a log collection holdin
 The tail of partition 3 of shop has waited at sequence 1041, which no open block holds, for 10 graces: …
 ```
 
+After a minute of waiting, once a later stream has committed in the partition, the node's `subscriptions` health also reports the subscription `DEGRADED`, naming the partition under `waiting` ([Health](./observability#health)).
+
 Nobody writes a placeholder into the log to get past it: where a stream belongs at that position, every tail would step over it for good. Compare the database's `wow_log__<context>__…` collections with the documents of `wow_log_aggregate`, which tells which of two it is:
 
 - **A log collection the registry does not list.** A node records it at its first use of the aggregate type, such as the next command of that type, once the store's account has `insert` on `wow_log_aggregate` ([The collections](#the-collections)). The tails then read its entries, and go on.

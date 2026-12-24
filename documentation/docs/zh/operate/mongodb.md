@@ -104,6 +104,8 @@ MongoDB 是 Wow 服务的默认存储（[选择存储](./choosing-storage)）。
 The tail of partition 3 of shop has waited at sequence 1041, which no open block holds, for 10 graces: …
 ```
 
+等待满一分钟后，只要该分区已有更晚的流提交，节点的 `subscriptions` 健康检查也会将该订阅报告为 `DEGRADED`，并在 `waiting` 下列出该分区（[健康](./observability#health)）。
+
 谁也不要往日志里写占位来越过它：如果那个位置本该有一条流，所有尾随就会永远略过它。拿数据库里的 `wow_log__<context>__…` 集合与 `wow_log_aggregate` 的文档对照，就知道是下面哪一种：
 
 - **登记表没有列出某个日志集合。** 只要存储的账号对 `wow_log_aggregate` 有 `insert` 权限，节点第一次用到它的聚合类型时（例如该类型的下一条命令）就会把它记下来（[集合](#the-collections)）。尾随随后读到它的记录，继续前进。
