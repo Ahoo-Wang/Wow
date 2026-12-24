@@ -179,7 +179,7 @@ describe('view_query refuses record.page index/cursor under a kanban (#10505)', 
     runtime.dispose();
   });
 
-  it('refuses page index 2 when reset restores a kanban layout without hanging', async () => {
+  it('refuses page index 2 when reset would restore a kanban layout without reverting or querying', async () => {
     const rows = [
       { id: 'n-1', warehouse: 'CN', status: 'NEW', amount: 10 },
       { id: 'p-1', warehouse: 'CN', status: 'PAID', amount: 20 },
@@ -187,6 +187,7 @@ describe('view_query refuses record.page index/cursor under a kanban (#10505)', 
       { id: 'p-3', warehouse: 'CN', status: 'PAID', amount: 40 },
     ];
     const source = memorySource(rows);
+    const pagedSpy = vi.spyOn(source, 'paged');
     const def = twoLaneDef();
     const instance: ViewInstance = {
       id: 'kanban-reset',
@@ -224,6 +225,7 @@ describe('view_query refuses record.page index/cursor under a kanban (#10505)', 
       runtime,
     });
     const tool = createViewQueryTool({ registry });
+    const callsBefore = pagedSpy.mock.calls.length;
 
     const out = await runQuery(tool, {
       targetId: 'embed-kanban',
@@ -234,6 +236,48 @@ describe('view_query refuses record.page index/cursor under a kanban (#10505)', 
     expect(out.ok).toBe(false);
     expect(out.code).toBe('invalid_arguments');
     expect(String(out.message)).toContain('record.kanban.loadMoreLaneId');
+    expect(runtime.getSnapshot().applied.layout).toBe('table');
+    expect(pagedSpy.mock.calls.length).toBe(callsBefore);
+    runtime.dispose();
+  });
+
+  it('refuses page index 2 when applied layout is kanban even if an unapplied draft switched to table', async () => {
+    const { tool, runtime, pagedSpy } = await openTwoLaneKanban();
+    runtime.edit({ layout: 'table' });
+    expect(runtime.getSnapshot().draft.layout).toBe('table');
+    expect(runtime.getSnapshot().applied.layout).toBe('kanban');
+    const callsBefore = pagedSpy.mock.calls.length;
+
+    const plain = await runQuery(tool, {
+      targetId: 'rec-kanban',
+      record: { page: { index: 2 } },
+    });
+    expect(plain.ok).toBe(false);
+    expect(plain.code).toBe('invalid_arguments');
+    expect(String(plain.message)).toContain('record.kanban.loadMoreLaneId');
+    expect(pagedSpy.mock.calls.length).toBe(callsBefore);
+
+    const withRefresh = await runQuery(tool, {
+      targetId: 'rec-kanban',
+      refresh: true,
+      record: { page: { index: 2 } },
+    });
+    expect(withRefresh.ok).toBe(false);
+    expect(withRefresh.code).toBe('invalid_arguments');
+    expect(String(withRefresh.message)).toContain(
+      'record.kanban.loadMoreLaneId',
+    );
+    expect(pagedSpy.mock.calls.length).toBe(callsBefore);
+    expect(runtime.getSnapshot().applied.layout).toBe('kanban');
+    expect(runtime.getSnapshot().selection).toEqual(['p-3']);
+
+    // Explicitly passing record.layout: "table" applies the switch and pages.
+    const explicitSwitch = await runQuery(tool, {
+      targetId: 'rec-kanban',
+      record: { layout: 'table', page: { index: 2 } },
+    });
+    expect(explicitSwitch.ok, JSON.stringify(explicitSwitch)).toBe(true);
+    expect(runtime.getSnapshot().applied.layout).toBe('table');
     runtime.dispose();
   });
 

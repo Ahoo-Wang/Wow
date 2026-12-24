@@ -25,10 +25,11 @@ import {
   isSimpleTree,
   operatorsOf,
   searchFieldOf,
+  validateDataConfig,
   withRootSearch,
 } from '@ahoo-wang/wow-view-engine/spi';
-import { validateDataConfig } from '@ahoo-wang/wow-view-engine/spi';
 import { isSensitiveKanban } from './inspectRecord.js';
+import { kanbanPageRefusal } from './readArguments.js';
 import type { RecordSurfaceBinding } from './types.js';
 import {
   buildNextFilterWithWarnings,
@@ -114,6 +115,7 @@ function applyRecordArgPatch(
   recordArg: Record<string, unknown>,
   validFields: ReadonlySet<string>,
   savedSummaries: boolean,
+  appliedLayout: RecordLayout,
 ): {
   readonly config: RecordViewConfig;
   readonly configChanged: boolean;
@@ -160,7 +162,12 @@ function applyRecordArgPatch(
     const nextLayout = recordArg.layout as RecordLayout;
     nextConfig = { ...nextConfig, layout: nextLayout };
     configChanged = true;
-    if (nextLayout === 'kanban' || prevLayout === 'kanban') needsApply = true;
+    if (
+      nextLayout === 'kanban' ||
+      prevLayout === 'kanban' ||
+      appliedLayout === 'kanban'
+    )
+      needsApply = true;
   }
 
   if (isRecordObject(recordArg.columns)) {
@@ -428,6 +435,7 @@ export async function handleRecordQuery(
       recordArg,
       validFields,
       saved?.kind === 'record' && saved.summaries !== undefined,
+      snap.applied.layout,
     );
     nextConfig = patched.config;
     configChanged = configChanged || patched.configChanged;
@@ -445,19 +453,12 @@ export async function handleRecordQuery(
   );
   if (kanbanRefused) return kanbanRefused;
 
-  // A kanban's lanes page on their own (`loadLane`), so `runtime.page()` is a
-  // no-op under a kanban (#10505). Refuse any non-first page target (e.g. when
-  // `reset` restored a kanban layout) and never wait on `runtime.page()` here.
-  if (pageTarget && nextConfig.layout === 'kanban') {
-    if (!('index' in pageTarget && pageTarget.index === 1)) {
-      return toolError(
-        'invalid_arguments',
-        'record.page cannot page a kanban view; a kanban has no pages, so load more cards of one lane by record.kanban.loadMoreLaneId. Nothing was changed.',
-        {
-          hint: 'Use record.kanban.loadMoreLaneId to load more cards of one lane, or switch record.layout to "table" or "card".',
-        },
-      );
-    }
+  // A kanban has no pages (`loadLane` pages each lane); never wait on
+  // `runtime.page()` under the effective layout (#10505).
+  const effectiveLayout = needsApply ? nextConfig.layout : snap.applied.layout;
+  if (pageTarget && effectiveLayout === 'kanban') {
+    if (!('index' in pageTarget && pageTarget.index === 1))
+      return kanbanPageRefusal(args);
     pageTarget = null;
   }
 
