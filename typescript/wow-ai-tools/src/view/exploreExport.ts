@@ -173,6 +173,83 @@ export function exportPreviewResult(
   });
 }
 
+function resolveExportRuntime(
+  entry: SurfaceRegistrationEntry,
+  panelId: string | undefined,
+): ViewRuntime<DataViewConfig> | null {
+  if (entry.binding.kind === 'record' || entry.binding.kind === 'analysis') {
+    return entry.binding.runtime;
+  }
+  if (entry.binding.kind === 'dashboard' && panelId) {
+    const child = entry.binding.runtime.panelRuntime(panelId);
+    if (child?.kind === 'record' || child?.kind === 'analysis') return child;
+  }
+  return null;
+}
+
+function staleResultError(
+  snap: {
+    readonly applied: DataViewConfig;
+    readonly query: {
+      readonly status: 'idle' | 'loading' | 'success' | 'error';
+      readonly error?: { readonly code: string } | null;
+    };
+    readonly result: { readonly own?: DataViewConfig } | null;
+  },
+  noun: 'analysis' | 'record',
+): ToolJsonObject | null {
+  if (snap.query.status === 'loading') {
+    return toolError(
+      'conflict',
+      `The ${noun} query is still loading; the rows on hand belong to an earlier question and cannot be exported yet.`,
+      {
+        hint: `Wait for the ${noun} query to finish before exporting.`,
+      },
+    );
+  }
+  if (snap.query.status === 'error') {
+    return toolError(
+      'failed',
+      `The latest ${noun} query failed (${snap.query.error?.code ?? 'error'}); the rows on hand belong to an earlier question and are not exported under the current filter.`,
+      {
+        hint: 'Inspect the query error with view_inspect and fix or re-run the query with view_query before exporting.',
+      },
+    );
+  }
+  if (
+    snap.query.status !== 'success' ||
+    (snap.result?.own !== undefined && snap.result.own !== snap.applied)
+  ) {
+    return toolError(
+      'conflict',
+      `The ${noun} result on hand does not match the current applied query and cannot be exported.`,
+      {
+        hint: 'Re-run the query with view_query before exporting.',
+      },
+    );
+  }
+  return null;
+}
+
+/**
+ * Returns a refusal error when an export would read cached rows (`analysis`,
+ * or `record` with `scope: "selected"`) while the runtime's current query has
+ * not settled on the result in hand.
+ */
+export function staleExportError(
+  entry: SurfaceRegistrationEntry,
+  panelId: string | undefined,
+  scope: 'all' | 'selected',
+): ToolJsonObject | null {
+  const dataRuntime = resolveExportRuntime(entry, panelId);
+  if (!dataRuntime || (dataRuntime.kind === 'record' && scope !== 'selected')) {
+    return null;
+  }
+  const snap = dataRuntime.getSnapshot();
+  if (!snap.result) return null;
+  return staleResultError(snap, dataRuntime.kind);
+}
+
 /**
  * Builds a formula-neutralized, redacted CSV of a record or analysis
  * surface (or a dashboard's data panel) within its row limits; an error
@@ -201,14 +278,7 @@ export async function buildCsvExport(
   }
   const scope = rawScope === 'selected' ? 'selected' : 'all';
 
-  let dataRuntime: ViewRuntime<DataViewConfig> | null = null;
-  if (entry.binding.kind === 'record' || entry.binding.kind === 'analysis') {
-    dataRuntime = entry.binding.runtime;
-  } else if (entry.binding.kind === 'dashboard' && panelId) {
-    const child = entry.binding.runtime.panelRuntime(panelId);
-    if (child?.kind === 'record' || child?.kind === 'analysis')
-      dataRuntime = child;
-  }
+  const dataRuntime = resolveExportRuntime(entry, panelId);
   if (!dataRuntime) {
     const dashBinding =
       entry.binding.kind === 'dashboard' ? entry.binding : null;
@@ -249,7 +319,13 @@ export async function buildCsvExport(
     }
     let rows: readonly RecordData[];
     let truncated = false;
+    let staleWarning: string | null = null;
     if (scope === 'selected') {
+      const stale = staleResultError(snap, 'record');
+      if (stale) {
+        if (reader === 'user') return stale;
+        staleWarning = String(stale.message);
+      }
       const selectedSet = new Set(snap.selection);
       rows = view.rows
         .filter(row => selectedSet.has(row.key))
@@ -306,6 +382,7 @@ export async function buildCsvExport(
       ({ field }, at) => ({ field, label: titles[at] }),
     );
     const baseWarnings: string[] = [
+      ...(staleWarning ? [staleWarning] : []),
       ...(truncated
         ? [
             `CSV export was capped at ${recordRuntime.limits.maxExportRows} rows; narrow filters to export all matching records.`,
@@ -333,6 +410,9 @@ export async function buildCsvExport(
               recordRuntime.scopeFilter,
             )
           : undefined,
+        scope === 'selected'
+          ? (snap.result?.own ?? snap.applied)
+          : snap.applied,
       ),
       filename: exportFilename(
         exportArg?.filename,
@@ -360,6 +440,9 @@ export async function buildCsvExport(
       },
     );
   }
+  const stale = staleResultError(snap, 'analysis');
+  if (stale && reader === 'user') return stale;
+  const staleWarning = stale ? String(stale.message) : null;
   const { withholdsAlias, hidesCurrency, unsaid } =
     withheldInAnswer(analysisRuntime);
   const redactedRows = view.rows.map(
@@ -411,6 +494,7 @@ export async function buildCsvExport(
     ({ alias }, at) => ({ field: alias, label: titles[at] }),
   );
   const baseWarnings = [
+    ...(staleWarning ? [staleWarning] : []),
     ...(view.truncated
       ? [
           'Analysis result is truncated at the group limit; narrow filters or adjust limit to export all groups.',
@@ -432,6 +516,7 @@ export async function buildCsvExport(
             analysisRuntime.scopeFilter,
           )
         : undefined,
+      snap.result?.own ?? snap.applied,
     ),
     filename: exportFilename(
       exportArg?.filename,
