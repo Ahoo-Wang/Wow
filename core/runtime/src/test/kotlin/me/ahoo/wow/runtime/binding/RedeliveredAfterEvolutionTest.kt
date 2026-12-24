@@ -362,14 +362,41 @@ class RedeliveredAfterEvolutionTest {
     }
 
     @Test
-    fun `ContextCommandTypes resolves local model first alias and falls back to peer contracts`() {
+    fun `ContextCommandTypes resolves local model first alias and falls back to peer contracts with aliases`() {
+        val peerType = AggregateType("inventory", "stock")
+        val peerManifest = Manifest(
+            service = ServiceInfo("inventory-service"),
+            contexts = listOf(
+                ContextManifest(
+                    name = "inventory",
+                    aggregates = listOf(
+                        AggregateManifest(
+                            name = "stock",
+                            state = StateManifest("#/\$defs/CartState"),
+                            commands = listOf(
+                                CommandManifest(
+                                    name = "NewCommand",
+                                    aliases = listOf("OldReserve", "MidReserve"),
+                                    schema = "#/\$defs/NewCommand",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            defs = mapOf(
+                "CartState" to mapOf("type" to "object", "x-wow-class" to CartState::class.java.name),
+                "NewCommand" to mapOf("type" to "object", "x-wow-class" to NewCommand::class.java.name),
+            ),
+        )
         val types = ContextCommandTypes(
             listOf(cartModel(renamed = true, decided = CopyOnWriteArrayList())),
-            ContractDirectory.of(manifest(renamed = true, retired = false)),
+            ContractDirectory.of(peerManifest),
         )
         types.derivedNameOf(CART, NewCommand::class.java).assert().isEqualTo("$SHOP.cart.OldCommand")
         types.derivedNameOf(CART, Place::class.java).assert().isNull()
-        types.derivedNameOf(ORDER, Place::class.java).assert().isEqualTo("$SHOP.order.Place")
+        types.nameOf(peerType, NewCommand::class.java).assert().isEqualTo("inventory.stock.NewCommand")
+        types.derivedNameOf(peerType, NewCommand::class.java).assert().isEqualTo("inventory.stock.OldReserve")
     }
 
     private companion object {

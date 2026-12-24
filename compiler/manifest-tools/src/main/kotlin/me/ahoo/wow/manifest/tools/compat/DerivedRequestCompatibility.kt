@@ -26,6 +26,9 @@ internal const val DERIVED_NAME_CHANGED = "derived request name changed from"
 internal fun derivedCommandName(scope: String, command: CommandManifest): String =
     storedName(scope, command.aliases.firstOrNull() ?: command.name)
 
+private val CommandManifest.isDecidedDomain: Boolean
+    get() = !mounted && !system
+
 /**
  * Guards derived request id stability across command renames (#10334): a saga derives request ids from the command's
  * first `@Alias` (or its current wire name when it has none), so appending later former names keeps derived ids
@@ -33,9 +36,6 @@ internal fun derivedCommandName(scope: String, command: CommandManifest): String
  * changes every derived request id for it. Checked on every decided domain command of [scope] so the owner's gate
  * protects peer sagas as well as local ones.
  */
-private val CommandManifest.isDecidedDomain: Boolean
-    get() = !mounted && !system
-
 internal fun Changes.compareDerivedCommandName(
     path: String,
     scope: String,
@@ -61,8 +61,9 @@ internal fun Changes.compareDerivedCommandName(
 
 /**
  * When a decided domain command [old] is removed beside one or more newly added decided domain commands in [current],
- * it may be a rename that forgot `@Alias`: names the candidate(s), the `@Alias` to add, and the duplicate-commit
- * consequence for redelivered sagas. Empty when no new domain command was added, or for mounted/system commands.
+ * it may be a rename that forgot `@Alias`: names the candidate(s), the `@Alias` values to keep in order (preserving
+ * any existing aliases ahead of [old]'s current name), and the duplicate-commit consequence for redelivered sagas.
+ * Empty when no new domain command was added, or for mounted/system commands.
  */
 internal fun removedCommandHint(
     old: CommandManifest,
@@ -79,7 +80,8 @@ internal fun removedCommandHint(
     }.map { it.name }
     if (added.isEmpty()) return ""
     val candidates = added.joinToString(" or ")
-    return ": if $candidates is ${old.name} renamed, annotate it @Alias(\"${old.name}\") so clients and redelivered " +
+    val aliases = (old.aliases + old.name).joinToString(", ") { "\"$it\"" }
+    return ": if $candidates is ${old.name} renamed, annotate it @Alias($aliases) so clients and redelivered " +
         "sagas keep the same command name and derived request ids (without it, redelivered commits derive new ids " +
         "and may commit twice)"
 }

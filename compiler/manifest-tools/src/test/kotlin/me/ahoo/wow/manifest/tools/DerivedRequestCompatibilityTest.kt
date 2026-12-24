@@ -127,6 +127,26 @@ class DerivedRequestCompatibilityTest {
         }
         compare(twoCmds, oneRenamedOneRemoved).changes.single { it.path == "$CART.commands[AddItem]" }.description
             .assert().isEqualTo("command removed")
+        // Removing an already-aliased command beside a new one preserves existing aliases first in the @Alias hint.
+        val v2 = BASELINE.addItem { it.copyWith(name = "PutItem", aliases = listOf("AddItem")) }
+        val v3ForgotAlias = v2.cart {
+            it.copyWith(
+                commands = it.commands.filterNot { c -> c.name == "PutItem" } +
+                    ADD_ITEM.copyWith(name = "InsertItem"),
+            )
+        }
+        compare(v2, v3ForgotAlias).changes.single { it.path == "$CART.commands[PutItem]" }.description
+            .assert().contains("if InsertItem is PutItem renamed", "@Alias(\"AddItem\", \"PutItem\")")
+    }
+
+    @Test
+    fun `mounted and system commands are skipped by derived request name check`() {
+        val mountedBefore = BASELINE.addItem { it.copyWith(mounted = true) }
+        val mountedAfter = mountedBefore.addItem { it.copyWith(aliases = listOf("OldMounted")) }
+        compare(mountedBefore, mountedAfter).changes.filter { it.kind == ChangeKind.BREAKING }.assert().isEmpty()
+        val systemBefore = BASELINE.addItem { it.copyWith(system = true) }
+        val systemAfter = systemBefore.addItem { it.copyWith(aliases = listOf("OldSystem")) }
+        compare(systemBefore, systemAfter).changes.filter { it.kind == ChangeKind.BREAKING }.assert().isEmpty()
     }
 
     @Test

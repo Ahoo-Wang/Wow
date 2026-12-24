@@ -21,14 +21,21 @@ import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.api.subscribe.ExecutionId
+import me.ahoo.wow.api.subscribe.SagaContext
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Dependencies
+import me.ahoo.wow.kernel.ExecutionSagaContext
 import me.ahoo.wow.kernel.ModelProvider
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.kernel.eachEvent
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.net.URLClassLoader
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.time.Duration.Companion.days
 
 /** The provider of the fixture `commands/local`, whose fragment names the order's commands. */
@@ -302,47 +309,101 @@ class ClassPathCommandTypesTest {
     }
 
     @Test
+    fun `ClassPathCommandTypes read should populate derivedNameOf from peer contract aliases`(@TempDir dir: Path) {
+        val contract = dir.resolve(ClassPathCommandTypes.CONTRACT)
+        Files.createDirectories(contract.parent)
+        Files.writeString(
+            contract,
+            """
+            {
+              "contexts": [{
+                "name": "inventory",
+                "aggregates": [{
+                  "name": "stock",
+                  "commands": [{
+                    "name": "Reserve",
+                    "aliases": ["OldReserve", "MidReserve"],
+                    "schema": "#/${'$'}defs/Reserve"
+                  }]
+                }]
+              }],
+              "${'$'}defs": {
+                "Reserve": {"type": "object", "x-wow-class": "${Reserve::class.java.name}"}
+              }
+            }
+            """.trimIndent(),
+        )
+        val types = ClassPathCommandTypes.of(URLClassLoader(arrayOf(dir.toUri().toURL()), javaClass.classLoader))
+        types.nameOf(stock, Reserve::class.java).assert().isEqualTo("inventory.stock.Reserve")
+        types.derivedNameOf(stock, Reserve::class.java).assert().isEqualTo("inventory.stock.OldReserve")
+    }
+
+    @Test
     fun `a saga spec should resolve the commands whose ref a handler leaves out from the test's class path`() {
-        val previous = Thread.currentThread().contextClassLoader
-        Thread.currentThread().contextClassLoader = loaderOf("local", "peer")
-        try {
+        within(loaderOf("local", "peer")) {
             val saga = ProcessorBinding.saga<String>(
                 "OrderSaga",
                 "onPlaced",
                 String::class.java,
                 derives = listOf(Reserve::class.java, Place::class.java, Restock::class.java),
-            ) { event, context ->
+            ) { event, _ ->
                 listOf(
                     CommandRequest.of(Reserve(event.ref.id), "product-1"),
                     CommandRequest.of(Place("next")),
                     CommandRequest.of(Restock("mug")),
                 )
             }
-            val placed = StateEvent(
-                order.ref("acme", "o-1"),
-                1,
-                "c-1",
-                "r-1",
-                "shop.order.Place",
-                1L,
-                listOf("p"),
-                "s",
-                positions = listOf(1),
-            )
+            val placed = StateEvent(order.ref("acme", "o-1"), 1, "c-1", "r-1", "shop.order.Place", 1L, listOf("p"), "s")
             sagaSpec(listOf(saga)) {
                 whenEvent(placed) {
-                    commands.map { it.ref }.assert()
-                        .containsExactly(
-                            stock.ref("acme", "product-1"),
-                            order.unassigned("acme"),
-                            stock.ref("acme", "mug"),
-                        )
+                    commands.map { it.ref }.assert().containsExactly(
+                        stock.ref("acme", "product-1"),
+                        order.unassigned("acme"),
+                        stock.ref("acme", "mug"),
+                    )
                     expectCommands(Reserve("o-1"), Place("next"), Restock("mug"))
                     expectDeterministic()
                 }
             }
-        } finally {
-            Thread.currentThread().contextClassLoader = previous
+        }
+    }
+
+    @Test
+    fun `a saga spec preserves stored event positions across ownCopy for invocationKey and derived ids`() {
+        within(loaderOf("local", "peer")) {
+            val keys = mutableListOf<String>()
+            val saga = ProcessorBinding.saga<String>(
+                "OrderSaga",
+                "onPlaced",
+                String::class.java,
+                derives = listOf(Reserve::class.java),
+                eventType = String::class.java,
+            ) { event, context ->
+                eachEvent<String, String, SagaContext, CommandRequest<*>>(
+                    event,
+                    String::class.java,
+                    context
+                ) { _, ctx ->
+                    keys += ctx.invocationKey
+                    CommandRequest.of(Reserve(event.ref.id), "product-1")
+                }
+            }
+            val ref = order.ref("acme", "o-1")
+            val placed =
+                StateEvent(ref, 1, "c-1", "r-1", "shop.order.Place", 1L, listOf("p"), "s", positions = listOf(1))
+            val execution = ExecutionId("shop", "OrderSaga.onPlaced", ref, 1)
+            val expectedId = ExecutionSagaContext.derivedId(
+                execution,
+                stock.ref("acme", "product-1"),
+                Reserve::class.java,
+                eventIndex = 1,
+            )
+            sagaSpec(listOf(saga)) {
+                whenEvent(placed) {
+                    keys.assert().containsExactly("$execution:1")
+                    commands.single().requestId.assert().isEqualTo(expectedId)
+                }
+            }
         }
     }
 }

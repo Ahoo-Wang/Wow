@@ -49,7 +49,7 @@ class DerivedRequestIdsGoldenTest {
 
     object MovedPackage {
         @Name("OldCommand")
-        class OldCommand
+        class MovedCommand
     }
 
     class IssueInvoice
@@ -75,7 +75,7 @@ class DerivedRequestIdsGoldenTest {
             .assert().isEqualTo(expected)
         ExecutionSagaContext.derivedId(execution, target, ChainedRenamedCommand::class.java)
             .assert().isEqualTo(expected)
-        ExecutionSagaContext.derivedId(execution, target, MovedPackage.OldCommand::class.java)
+        ExecutionSagaContext.derivedId(execution, target, MovedPackage.MovedCommand::class.java)
             .assert().isEqualTo(expected)
         ExecutionSagaContext.derivedId(execution, target, DottedAliasCommand::class.java)
             .assert().isEqualTo(expected)

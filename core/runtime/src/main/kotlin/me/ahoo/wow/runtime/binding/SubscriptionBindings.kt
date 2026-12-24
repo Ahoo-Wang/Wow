@@ -612,18 +612,18 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
             val positions = entry.events.takeIf { it.size != stream.events.size }
                 ?.let { context.codec.positionsOf(model, stream.events) }
             return StateEvent.deferred(
-                stream.ref,
-                stream.version,
-                stream.commandId,
-                stream.requestId,
-                stream.commandType,
-                stream.commitTime,
-                entry.events,
-                stream.scope,
-                stream.causation,
-                headers,
-                stream.operator,
-                positions,
+                ref = stream.ref,
+                version = stream.version,
+                commandId = stream.commandId,
+                requestId = stream.requestId,
+                commandType = stream.commandType,
+                commitTime = stream.commitTime,
+                events = entry.events,
+                scope = stream.scope,
+                causation = stream.causation,
+                headers = headers,
+                operator = stream.operator,
+                positions = positions,
             ) { context.codec.decodeState(model, view.state) }
         }
     }

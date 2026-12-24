@@ -174,9 +174,10 @@ class ExecutionSagaContext @InternalWowApi constructor(
          * of the same commit by the same subscription, whatever else the handler derives:
          * - [requestId], the business key the request gives ([CommandRequest.requestId]), or `null` for the only
          *   command of its type to its target;
-         * - [eventIndex], for a command of a handler of each event, the index in the stream of the event its call was
-         *   for, as its [me.ahoo.wow.api.subscribe.StateTypedEvent.eventIndex] gives it; `null` for a handler of the
-         *   whole stream, a receipt's or a job's. Never negative.
+         * - [eventIndex], for a command of a handler of each event, the 0-based stored position in the commit of the
+         *   event its call was for (counting earlier retired events on own-context logs; equal to
+         *   [me.ahoo.wow.api.subscribe.StateTypedEvent.eventIndex] when none were retired); `null` for a handler of
+         *   the whole stream, a receipt's or a job's. Never negative.
          */
         @JvmStatic
         @JvmOverloads
