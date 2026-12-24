@@ -50,11 +50,9 @@ import { TermTip } from './TermTip.js';
 export function RangeSlot({
   filter,
   optionsFor,
-  disabled,
 }: {
   filter: FilterEditorController;
   optionsFor?(remote: string): FieldOption[] | undefined;
-  disabled?: boolean;
 }) {
   const messages = useViewMessages();
   const display = useSurfaceDisplay();
@@ -88,12 +86,7 @@ export function RangeSlot({
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
-              <Button
-                variant="ghost"
-                size="xs"
-                disabled={disabled}
-                data-slot="conditions-mode"
-              />
+              <Button variant="ghost" size="xs" data-slot="conditions-mode" />
             }
           >
             {messages.label('label.analysis.conditions-mode', { mode })}
@@ -126,7 +119,6 @@ export function RangeSlot({
       <FilterPanel
         filter={filter}
         optionsFor={optionsFor}
-        disabled={disabled}
         modes={false}
         submit={false}
       />

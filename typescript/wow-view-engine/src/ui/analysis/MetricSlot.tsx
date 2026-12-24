@@ -69,13 +69,11 @@ import { TermTip } from './TermTip.js';
  */
 export function MetricSlot({
   analysis,
-  disabled,
   optionsFor,
   conditioning,
   setConditioning,
 }: {
   analysis: AnalysisEditorController;
-  disabled?: boolean;
   optionsFor?(remote: string): FieldOption[] | undefined;
   /**
    * Which card has its conditions open, by the alias that names it. Held
@@ -201,7 +199,6 @@ export function MetricSlot({
                           index={index}
                           total={metrics.length}
                           dragging={handle.dragging}
-                          disabled={disabled}
                           axis="horizontal"
                           onMove={move =>
                             moveTo(
@@ -213,7 +210,6 @@ export function MetricSlot({
                       ) : undefined
                     }
                     focus={focus}
-                    disabled={disabled}
                     optionsFor={optionsFor}
                     conditioning={conditioning === metric.alias}
                     onConditioning={open => {
@@ -230,7 +226,7 @@ export function MetricSlot({
             ))}
           </ol>
         </DragDropProvider>
-        <AddMetric analysis={analysis} disabled={disabled} />
+        <AddMetric analysis={analysis} />
       </div>
       {stopped && (
         <p
@@ -296,13 +292,7 @@ function SortableMetricRow({ alias, index, children }: MetricRowProps) {
  * 「+ 添加」: the record count, a field, or a metric written rather than
  * picked, in the menu's three groups.
  */
-function AddMetric({
-  analysis,
-  disabled,
-}: {
-  analysis: AnalysisEditorController;
-  disabled?: boolean;
-}) {
+function AddMetric({ analysis }: { analysis: AnalysisEditorController }) {
   const messages = useViewMessages();
   const measurable = analysis.fields.filter(
     field => summaryChoices(field).length > 0,
@@ -321,9 +311,7 @@ function AddMetric({
       <DropdownMenuTrigger
         render={
           <AddButton
-            disabled={
-              disabled || (measurable.length === 0 && !analysis.countable)
-            }
+            disabled={measurable.length === 0 && !analysis.countable}
             data-slot="add-metric"
             // The row's term says what is added; the name says it too,
             // for a reader who arrives at the button alone.

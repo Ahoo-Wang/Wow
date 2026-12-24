@@ -24,7 +24,6 @@ import { NumberInput } from '../filter/FilterValueEditor.js';
 export function BoundedNumberInput({
   label,
   className,
-  disabled,
   value: committed,
   placeholder,
   valid,
@@ -33,7 +32,6 @@ export function BoundedNumberInput({
 }: {
   label: string;
   className?: string;
-  disabled?: boolean;
   value: number | undefined;
   placeholder?: string;
   valid(value: number | null): boolean;
@@ -55,7 +53,6 @@ export function BoundedNumberInput({
         label={label}
         chrome="box"
         className={className}
-        disabled={disabled}
         invalid={invalid}
         describedBy={invalid ? errorId : undefined}
         value={shown ?? undefined}
@@ -85,13 +82,11 @@ export function BoundedNumberInput({
 export function CurrencyCodeInput({
   label,
   placeholder,
-  disabled,
   value: currency,
   onCommit,
 }: {
   label: string;
   placeholder: string;
-  disabled?: boolean;
   value: string | undefined;
   onCommit(code: string | undefined): void;
 }) {
@@ -107,7 +102,6 @@ export function CurrencyCodeInput({
       placeholder={placeholder}
       className="fve:h-7 fve:w-24 fve:uppercase"
       maxLength={3}
-      disabled={disabled}
       value={shown}
       onChange={event =>
         setTyped({ value: event.currentTarget.value, over: committed })

@@ -37,7 +37,6 @@ export function CompactSelect<V extends string>({
   id,
   items,
   value,
-  disabled,
   onChange,
 }: (
   | {
@@ -53,7 +52,6 @@ export function CompactSelect<V extends string>({
 ) & {
   items: readonly { value: V; label: string }[];
   value: V;
-  disabled?: boolean;
   onChange(value: V): void;
 }) {
   // Its choices may be a definition's words: said where they are shown.
@@ -66,7 +64,6 @@ export function CompactSelect<V extends string>({
     <Select
       items={shown}
       value={value}
-      disabled={disabled}
       onValueChange={next => {
         if (typeof next === 'string') onChange(next);
       }}

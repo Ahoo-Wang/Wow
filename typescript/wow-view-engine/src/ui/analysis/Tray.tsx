@@ -41,7 +41,6 @@ interface TrayProps {
   filter: FilterEditorController;
   analysis: AnalysisEditorController;
   optionsFor?(remote: string): FieldOption[] | undefined;
-  disabled?: boolean;
   /**
    * Auto-run: the preference, the way to change it (`WorkbenchController`),
    * whether a press is out, and the last press's failure, said under the
@@ -85,13 +84,7 @@ interface TrayProps {
  * a button the analyst has to go looking for. The notice of what an edit
  * took out stands just above it for the same reason (`DroppedNotice`).
  */
-export function Tray({
-  filter,
-  analysis,
-  optionsFor,
-  disabled,
-  autoRun,
-}: TrayProps) {
+export function Tray({ filter, analysis, optionsFor, autoRun }: TrayProps) {
   const messages = useViewMessages();
   const autoRunId = useId();
   const autoRunHintId = useId();
@@ -140,28 +133,19 @@ export function Tray({
         {/* What one counted thing is; absent where nothing can be
             expanded. */}
         {analysis.expansible && (
-          <ElementsSlot
-            analysis={analysis}
-            disabled={disabled}
-            optionsFor={optionsFor}
-          />
+          <ElementsSlot analysis={analysis} optionsFor={optionsFor} />
         )}
         <MetricSlot
           analysis={analysis}
-          disabled={disabled}
           optionsFor={optionsFor}
           conditioning={conditioning}
           setConditioning={setConditioning}
         />
-        <DimensionSlot analysis={analysis} disabled={disabled} />
+        <DimensionSlot analysis={analysis} />
         {/* About the answer's groups, so after what names them: which are
             kept, in what order, how many (2026-09-23 audit). */}
-        <ResultSlot analysis={analysis} disabled={disabled} />
-        <RangeSlot
-          filter={filter}
-          optionsFor={optionsFor}
-          disabled={disabled}
-        />
+        <ResultSlot analysis={analysis} />
+        <RangeSlot filter={filter} optionsFor={optionsFor} />
       </div>
       <DroppedNotice analysis={analysis} />
       {/* The footer, once for everything above: auto-run's switch at its
@@ -193,7 +177,6 @@ export function Tray({
             <Checkbox
               id={autoRunId}
               checked={autoRun.on}
-              disabled={disabled}
               // Still in the tab order while a press is out, not disabled:
               // the keyboard stays where it pressed.
               readOnly={autoRun.busy === true}
@@ -245,7 +228,6 @@ export function Tray({
         )}
         <FilterActions
           filter={filter}
-          disabled={disabled}
           overBudget={false}
           pending={waiting}
           // Primary only while something waits for it: with auto-run on and

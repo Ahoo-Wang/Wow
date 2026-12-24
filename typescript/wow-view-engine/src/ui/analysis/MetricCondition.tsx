@@ -53,7 +53,6 @@ export function ConditionButton({
   label,
   open,
   held,
-  disabled,
   onToggle,
 }: {
   /** The button's name: whose conditions it opens. */
@@ -61,7 +60,6 @@ export function ConditionButton({
   open: boolean;
   /** Whether the metric carries a condition already. */
   held: boolean;
-  disabled?: boolean;
   onToggle(): void;
 }) {
   return (
@@ -72,7 +70,6 @@ export function ConditionButton({
       data-slot="metric-condition-toggle"
       data-held={held || undefined}
       aria-pressed={open}
-      disabled={disabled}
       onClick={onToggle}
     >
       <FunnelIcon />
@@ -92,11 +89,9 @@ export function ConditionButton({
 export function ConditionLine({
   items,
   onName,
-  disabled,
 }: {
   items: FilterSummaryItem[];
   onName?(): void;
-  disabled?: boolean;
 }) {
   const messages = useViewMessages();
   const display = useSurfaceDisplay();
@@ -125,7 +120,6 @@ export function ConditionLine({
         variant="link"
         size="xs"
         data-slot="metric-name-it"
-        disabled={disabled}
         onClick={onName}
       >
         {messages.label('label.analysis.name-it')}
@@ -171,7 +165,6 @@ export function ConditionsBlock({
   issues,
   at,
   analysis,
-  disabled,
   optionsFor,
   onChange,
   onClear,
@@ -192,7 +185,6 @@ export function ConditionsBlock({
   issues: readonly Issue[];
   at: IssuePath;
   analysis: AnalysisEditorController;
-  disabled?: boolean;
   optionsFor?(remote: string): FieldOption[] | undefined;
   /** Writes the tree into the draft; `undefined` leaves no condition. */
   onChange(tree: FilterTree | undefined): void;
@@ -264,7 +256,6 @@ export function ConditionsBlock({
           variant="ghost"
           size="xs"
           className="fve:ml-auto"
-          disabled={disabled}
           onClick={onClear}
         >
           {messages.label('label.analysis.condition-remove')}
@@ -282,7 +273,6 @@ export function ConditionsBlock({
         filter={filter}
         group={filter.tree}
         path={[]}
-        disabled={disabled}
         optionsFor={optionsFor}
         scope={name}
       />
@@ -296,7 +286,6 @@ export function ConditionBlock({
   metric,
   index,
   name,
-  disabled,
   optionsFor,
   onClose,
 }: {
@@ -304,7 +293,6 @@ export function ConditionBlock({
   metric: AnalysisMetric;
   index: number;
   name: string;
-  disabled?: boolean;
   optionsFor?(remote: string): FieldOption[] | undefined;
   onClose(): void;
 }) {
@@ -321,7 +309,6 @@ export function ConditionBlock({
       issues={analysis.issues}
       at={['metrics', index, 'filter']}
       analysis={analysis}
-      disabled={disabled}
       optionsFor={optionsFor}
       onChange={next => analysis.setMetricFilter(index, next)}
       onClear={() => {
