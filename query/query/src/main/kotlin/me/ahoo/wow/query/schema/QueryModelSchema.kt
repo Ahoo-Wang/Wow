@@ -212,6 +212,8 @@ class QueryModelSchema(
     val provisional: Boolean = false,
     /** The record layout of [model]: a built-in model's, a dataset's own, or `null` for another custom model. */
     val profile: QueryModelProfile? = QueryModelProfile.of(model),
+    /** Compiled from [QueryStorageFacts.rebuilding] facts: cold-start table missing while the log holds commits. */
+    val rebuilding: Boolean = false,
 ) {
     val approximateMetrics: Set<String> = Collections.unmodifiableSet(LinkedHashSet(approximateMetrics))
     val capabilities: Set<QueryCapability> = Collections.unmodifiableSet(LinkedHashSet(capabilities))

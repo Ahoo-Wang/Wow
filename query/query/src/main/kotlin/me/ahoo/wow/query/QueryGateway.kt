@@ -37,6 +37,7 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.admission.QueryOperation
 import me.ahoo.wow.query.admission.maskRecord
+import me.ahoo.wow.query.admission.unwrapRebuilding
 import me.ahoo.wow.query.backend.PositionedRecord
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.aggregate
@@ -200,6 +201,12 @@ interface QueryGateway {
      */
     suspend fun recordSchema(): QueryModelSchema? = null
 
+    /** Whether the model's last query answered from a cold-start missing table while the log already holds commits. */
+    fun isRebuilding(): Boolean = false
+
+    /** Refreshes whether the model's cold-start table is currently missing while the log already holds commits. */
+    suspend fun checkRebuilding(): Boolean = isRebuilding()
+
     @InternalWowApi
     companion object {
         /** The records a [stream] reads per chunk by default. */
@@ -334,6 +341,14 @@ class DefaultQueryGateway(
         schemaProvider.schema().maskRecord(record, caller.revealsDisplay, drops)
 
     override suspend fun recordSchema(): QueryModelSchema = schemaProvider.schema()
+
+    override fun isRebuilding(): Boolean = backend.unwrapRebuilding()?.isRebuilding() == true
+
+    override suspend fun checkRebuilding(): Boolean {
+        val schema = schemaProvider.schema()
+        val aware = backend.unwrapRebuilding() ?: return schema.rebuilding
+        return if (schema.provisional) aware.checkRebuilding() else false
+    }
 
     override suspend fun describe(entry: QueryEntry, caller: QueryCaller, defaultListSize: Int?): QueryModelDescriptor {
         admission.authorizeDescribe(caller)

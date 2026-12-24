@@ -76,8 +76,12 @@ class ClickHouseDatasetSources(
      * The tables and views the Sink creates for each aggregate of [manifest] in [database], under their current names:
      * used as provisional schema facts on cold start before the Sink creates them.
      */
-    private val provisionalTables: Map<String, ClickHouseTable> = sinkTables.types
-        .flatMap { provisionalTablesOf(sinkTables.schemaOf(it)) }
+    private val provisionalTables: Map<String, ProvisionalSinkTable> = sinkTables.types
+        .flatMap { type ->
+            provisionalTablesOf(sinkTables.schemaOf(type)).map { (name, table) ->
+                name to ProvisionalSinkTable(table, type)
+            }
+        }
         .groupBy({ it.first }, { it.second })
         .filterValues { it.size == 1 }
         .mapValues { it.value.single() }
@@ -88,10 +92,10 @@ class ClickHouseDatasetSources(
     }
 
     /**
-     * The ClickHouse table or view the Sink creates for [storage], or `null` when [storage] does not name a current
-     * Sink table of [manifest] in [database].
+     * The ClickHouse table or view the Sink creates for [storage] together with its aggregate type, or `null` when
+     * [storage] does not name a current Sink table of [manifest] in [database].
      */
-    internal fun provisionalTable(storage: ClickHouseDatasetStorage): ClickHouseTable? =
+    internal fun provisionalTable(storage: ClickHouseDatasetStorage): ProvisionalSinkTable? =
         if (storage.database == database) provisionalTables[storage.table] else null
 
     private fun provisionalTablesOf(schema: ClickHouseSinkSchema): List<Pair<String, ClickHouseTable>> {
@@ -230,3 +234,6 @@ class ClickHouseDatasetSources(
             }
     }
 }
+
+/** A cold-start Sink [table] paired with the [aggregate] whose event log populates it. */
+internal data class ProvisionalSinkTable(val table: ClickHouseTable, val aggregate: AggregateType)

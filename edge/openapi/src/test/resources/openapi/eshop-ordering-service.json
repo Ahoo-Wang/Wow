@@ -197,6 +197,11 @@
         "responses" : {
           "200" : {
             "description" : "The query's answer, by its kind.",
+            "headers" : {
+              "Wow-Rebuilding" : {
+                "$ref" : "#/components/headers/Wow-Rebuilding"
+              }
+            },
             "content" : {
               "application/json" : {
                 "schema" : {
@@ -338,6 +343,9 @@
               },
               "Cache-Control" : {
                 "$ref" : "#/components/headers/Cache-Control"
+              },
+              "Wow-Rebuilding" : {
+                "$ref" : "#/components/headers/Wow-Rebuilding"
               }
             },
             "content" : {
@@ -356,6 +364,9 @@
               },
               "Cache-Control" : {
                 "$ref" : "#/components/headers/Cache-Control"
+              },
+              "Wow-Rebuilding" : {
+                "$ref" : "#/components/headers/Wow-Rebuilding"
               }
             }
           },
@@ -8275,7 +8286,7 @@
         }
       },
       "Wow-Rebuilding" : {
-        "description" : "`true` while the aggregate type's snapshots are being rebuilt or backfilled: the answer reads them as they are, some not yet rewritten. Absent otherwise.",
+        "description" : "`true` while the aggregate type's snapshots are being rebuilt or backfilled, or while a dataset's Sink table is cold-starting after commits exist in the event log: the answer reads what is available now. Absent otherwise.",
         "schema" : {
           "type" : "string",
           "enum" : [ "true" ]

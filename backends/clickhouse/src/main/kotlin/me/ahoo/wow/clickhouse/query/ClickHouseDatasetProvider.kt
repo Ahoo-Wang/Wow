@@ -18,6 +18,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.backend.QueryBindings
+import me.ahoo.wow.query.dataset.AggregateLogPresence
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetConfig
 import me.ahoo.wow.query.dataset.QueryDatasetProvider
@@ -72,7 +73,12 @@ internal class ClickHouseDatasetProvider : QueryDatasetProvider {
         val client = clientOf()
         return Closing.onFailure(listOf(client)) {
             val options = optionsOf(config)
-            val bindings = ClickHouseDatasetBindings(client.client, options, sourcesOf(config, options))
+            val bindings = ClickHouseDatasetBindings(
+                client.client,
+                options,
+                sourcesOf(config, options),
+                logsOf(config),
+            )
             if (client.owned) OwnedClientBindings(bindings, client) else bindings
         }
     }
@@ -92,6 +98,13 @@ internal class ClickHouseDatasetProvider : QueryDatasetProvider {
                     "its table, and any other is unavailable."
             }
             QueryDatasetSources.NONE
+        }
+
+    private fun logsOf(config: QueryDatasetConfig): AggregateLogPresence =
+        if (config.resources.has(AggregateLogPresence::class.java)) {
+            config.resources.resource(AggregateLogPresence::class.java, null, config.key)
+        } else {
+            AggregateLogPresence.NONE
         }
 
     /** The dataset options [config] gives: its database, metadata TTL, offset window bound and statements' settings. */

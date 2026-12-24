@@ -15,13 +15,18 @@ package me.ahoo.wow.spring.boot.query
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.http.read.CommittedStateReads
+import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.backend.QueryBindings
+import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.events.UnpinnedEvents
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.read.InProcessQueryApi
+import me.ahoo.wow.query.read.ReadModels
 import me.ahoo.wow.query.store.EventStoreQueries
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.store.QueryStores
@@ -29,6 +34,7 @@ import me.ahoo.wow.query.store.SnapshotStoreQueries
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.state.StateReads
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.store.Store
@@ -318,3 +324,24 @@ class HostQueryNode(private val nodes: ObjectProvider<ServiceNode>) : SmartIniti
         node = nodes.ifAvailable
     }
 }
+
+/** The node's own in-process queries, bounded by [properties]' in-process list size and stream chunks. */
+internal fun inProcessQueryApi(
+    engine: QueryEngine,
+    models: List<AggregateModel<*>>,
+    reads: ObjectProvider<StateReads>,
+    properties: QueryProperties,
+    statusOverrides: Map<String, Int>,
+): InProcessQueryApi = InProcessQueryApi(
+    engine,
+    ReadModels(
+        models.map { model ->
+            ReadModels.Model(model.type, model.stateType) { name -> model.findEventType(name)?.type }
+        },
+    ),
+    // The public port's bridge, so that a read of a minimum version answers in process as over HTTP.
+    latest = CommittedStateReads { reads.ifAvailable ?: StateReads.NONE },
+    defaultListSize = properties.budgets.inProcess.defaultListSize,
+    chunkSize = properties.stream.chunkSize,
+    statusOverrides = statusOverrides,
+)
