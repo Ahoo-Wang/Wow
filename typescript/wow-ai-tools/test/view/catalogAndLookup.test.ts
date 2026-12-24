@@ -26,6 +26,10 @@ import {
 } from '@ahoo-wang/wow-view-engine';
 import { memorySource } from '@ahoo-wang/wow-view-engine/testing';
 import {
+  DEFAULT_MAX_OUTPUT_BYTES,
+  jsonByteLength,
+} from '../../src/core/budget.js';
+import {
   createViewEngineTools,
   createViewToolRegistry,
 } from '../../src/view/index.js';
@@ -411,6 +415,58 @@ describe('catalog_discover and field_lookup_values', () => {
     expect(formLookup.ok).toBe(true);
     expect(formLookup.source).toBe('form');
     expect((formLookup.items as unknown[]).length).toBe(1);
+
+    engine.dispose();
+  });
+
+  it('shrinks protocol lists first so catalog_discover fits the byte budget while keeping view definitions whole (#10681)', async () => {
+    const definitions = Array.from({ length: 6 }, (_, i) =>
+      ordersDefinition({ id: `orders-${i}`, title: `Orders ${i}` }),
+    );
+    const engine = new ViewEngine({
+      resources: definitions.map(definition => ({
+        definition,
+        source: memorySource([]),
+      })),
+      store: new MemoryViewStore(),
+    });
+    const registry = createViewToolRegistry();
+    registry.setHostContext({ engine });
+    const hugeCommands = Array.from({ length: 200 }, (_, i) => ({
+      service: 'shop',
+      context: 'ordering',
+      aggregate: 'order',
+      name: `ordering.CommandNumber${i}`,
+      description: `Detailed command description payload ${'x'.repeat(100)} #${i}`,
+    }));
+    const catalogProvider: WowCatalogProvider = {
+      listCatalog: async () => ({
+        ok: true,
+        commands: hugeCommands,
+        outputTruncated: false,
+      }),
+      describeModel: async () => ({ ok: true }),
+      describeCommand: async () => ({ ok: true }),
+      listRoutes: async () => ({ ok: true, routes: [] }),
+    };
+    const discover = createViewEngineTools({
+      registry,
+      catalogProvider,
+    }).find(t => t.name === 'catalog_discover')!;
+
+    const out = (await discover.execute(
+      { action: 'list', scope: 'all' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(out.ok).toBe(true);
+    expect(jsonByteLength(out)).toBeLessThanOrEqual(DEFAULT_MAX_OUTPUT_BYTES);
+    expect(out.outputTruncated).toBe(true);
+    expect((out.definitions as unknown[]).length).toBe(6);
+    const protocol = out.protocol as ToolJsonObject;
+    expect(protocol.outputTruncated).toBe(true);
+    expect((protocol.commands as unknown[]).length).toBeLessThan(
+      hugeCommands.length,
+    );
 
     engine.dispose();
   });
