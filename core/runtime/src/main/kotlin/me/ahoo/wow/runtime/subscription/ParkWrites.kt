@@ -30,9 +30,10 @@ import java.time.Clock
 /**
  * What a [SubscriptionWorker] writes to the ledger: the park of an aggregate whose handler failed ([park]), and, when a
  * retry of a parked aggregate ends, where the aggregate is parked now and why, when it did not handle all of it, else
- * its resolution. A park and a repark wait for the partition to run again ([PartitionPause]) and are retried until they
- * are stored. So are the resolution ([resolve]), that the worker holds an entry back ([holds]), and, from the partition's
- * lanes, a parking put back that went from the ledger behind the worker ([putBack]), which wait for no pause to end.
+ * its resolution. A park and a repark wait for the partition to run again, a wait that ends a pause past its bound once
+ * nothing holds it any more ([PartitionPause.awaitRunning]), and are retried until they are stored. So are the
+ * resolution ([resolve]), that the worker holds an entry back ([holds]), and, from the partition's lanes, a parking put
+ * back that went from the ledger behind the worker ([putBack]), which wait for no pause to end.
  *
  * Each is fenced by the partition the retry read the entry in ([FailureLedger.repark], [FailureLedger.resolve]): an
  * entry re-homed meanwhile to the partition its aggregate's key maps to now is no longer this retry's, and nothing of
@@ -112,7 +113,8 @@ internal class ParkWrites(
                 "Subscription $subscription parks ${stream.ref} from version $fromVersion after $after."
             }
         }
-        // The ledger may sit on what paused the partition: it is written once the partition runs again.
+        // The ledger may sit on what paused the partition: it is written once the partition runs again. With no lane
+        // left to end the pause, this wait does, at its bound (#10762); the write is then retried until it is stored.
         pause.awaitRunning()
         replaceEarlierIncarnation(stream.ref)
         var changed: Boolean
