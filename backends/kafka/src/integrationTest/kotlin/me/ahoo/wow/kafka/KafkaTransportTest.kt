@@ -79,14 +79,18 @@ class KafkaTransportTest : TopicTransportSpec() {
         }
 
     companion object {
+        private val admin by lazy { KafkaTopicAdmin.create(KafkaFixture.options) }
         private val producer by lazy { KafkaTopicProducer.create(KafkaFixture.options) }
-        private val source by lazy { KafkaPartitionedSource.create(KafkaFixture.options) }
+        private val source by lazy {
+            KafkaPartitionedSource.create(KafkaFixture.options, OffsetGapPolicy.FAIL, admin = admin)
+        }
 
         @JvmStatic
         @AfterAll
         fun close() {
             producer.close()
             source.close()
+            admin.close()
         }
     }
 }
