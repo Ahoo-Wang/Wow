@@ -18,6 +18,7 @@ import type {
   FieldOption,
 } from '../../model/index.js';
 import type { ViewRuntime } from '../../runtime/index.js';
+import type { OptionsTab } from '../../analysis/index.js';
 import { CURRENCY_ISSUE_CODES } from '../../analysis/currency.js';
 import { CUT_SHORT_CODES, drawnResultIssues } from '../../runtime/execute.js';
 import { CurrencyStrip } from '../analysis/CurrencyStrip.js';
@@ -176,6 +177,8 @@ export function AnalysisParts({
   // The visualization panel (D20 屏 I／J) and follow-up pick (D20 追问) are
   // tied to `runtimeId`, as `fold` is, so switching views clears them (#9952).
   const [panel, setLevel] = useViewScoped<VisualizationLevel>(runtimeId);
+  const [requestedTab, setRequestedTab] =
+    useViewScoped<RequestedTab>(runtimeId);
   const level = shown.visualization ? panel : null;
   const focus = useVisualizationFocus(level);
   const [activePick, setPick] = useViewScoped<Pressed>(runtimeId);
@@ -296,7 +299,15 @@ export function AnalysisParts({
           <Button
             variant="outline"
             size="xs"
-            onClick={() => setLevel(question ? 'options' : 'picker')}
+            onClick={() =>
+              openChartOptions(
+                Boolean(question),
+                filter.unmarked,
+                requestedTab,
+                setRequestedTab,
+                setLevel,
+              )
+            }
           >
             {messages.label('label.analysis.open-chart-options')}
           </Button>
@@ -359,6 +370,7 @@ export function AnalysisParts({
       ...(visualizationBack === undefined
         ? {}
         : { backLabel: visualizationBack }),
+      ...(requestedTab ? { requestedTab } : {}),
     }),
     // Dismissed as a drawer on a narrow screen: the panel's own way back.
     onPanelClose: () => setLevel(null),
@@ -492,6 +504,28 @@ const BESIDE_RESULT: readonly string[] = [
 
 /** No sort has run yet: the order before any result. */
 const NO_SORT: readonly AnalysisSort[] = [];
+
+type RequestedTab = { tab: OptionsTab; token: number };
+
+/** Opens the chart panel from the status strip, landing on Axes for axis refusals. */
+function openChartOptions(
+  hasQuestion: boolean,
+  issues: readonly { code: string }[],
+  requestedTab: RequestedTab | null,
+  setRequestedTab: (next: RequestedTab | null) => void,
+  setLevel: (level: VisualizationLevel) => void,
+) {
+  if (!hasQuestion) {
+    setLevel('picker');
+    return;
+  }
+  if (
+    issues.length > 0 &&
+    issues.every(found => found.code.startsWith('chart.axis.'))
+  )
+    setRequestedTab({ tab: 'axes', token: (requestedTab?.token ?? 0) + 1 });
+  setLevel('options');
+}
 
 /** The smallest time the footer says; anything under it is 「<0.01 秒」. */
 const MIN_SHOWN_SECONDS = 0.01;

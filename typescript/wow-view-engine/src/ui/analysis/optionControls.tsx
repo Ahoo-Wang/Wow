@@ -320,6 +320,8 @@ export function NumberField({
   value,
   min,
   max,
+  invalid,
+  describedBy,
   onChange,
 }: {
   label: string;
@@ -329,16 +331,22 @@ export function NumberField({
   min?: number;
   /** Above this, likewise. */
   max?: number;
+  /** Whether the current number is refused by admission. */
+  invalid?: boolean;
+  /** Id of the message explaining why the number is refused. */
+  describedBy?: string;
   onChange(value: number | undefined): void;
 }) {
   return (
-    <Field>
+    <Field {...(invalid ? { 'data-invalid': true } : {})}>
       <FieldLabel>{label}</FieldLabel>
       <NumberInput
         label={label}
         chrome="box"
         className="fve:w-28"
         value={value}
+        {...(invalid ? { invalid: true } : {})}
+        {...(describedBy ? { describedBy } : {})}
         onNumber={next => {
           if (next === null) onChange(undefined);
           else if (
