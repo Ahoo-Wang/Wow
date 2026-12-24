@@ -242,7 +242,7 @@ nodes * pool + rolling + admin <= max_connections
 
 例如，4 节点服务、单节点 `maximum-pool-size: 32` 且滚动余量为 1 个节点时，至少需要 `4 * 32 + 32 + 20 = 180` 个连接，因此应将 PostgreSQL 的 `max_connections` 设为 `200` 或更高。
 
-存储借出的每个连接等待回应最多 `wow.postgres.operation-timeout`（默认 30 秒，单个存储的 `operation-timeout`（`wow.stores.<name>.operation-timeout`）可覆盖），建表类语句最多 5 分钟：在故障切换中或代理之后丢失的回应会让调用以暂时性错误失败并换掉这个连接，而不是一直挂住。连接池的驱动已设了更短的 `socketTimeout` 时保留它。服务器按同一个超时为 Wow 的每个事务设上限（[服务端设置](#server-settings)）。超时为零或负数，或超过约 24.8 天（JDBC 的网络超时是以毫秒计的 `int`），会拒绝启动并指出该键。
+存储借出的每个连接以及查询的 schema 读取等待回应最多 `wow.postgres.operation-timeout`（默认 30 秒，单个存储的 `operation-timeout`（`wow.stores.<name>.operation-timeout`）可覆盖），建表类语句最多 5 分钟：在故障切换中或代理之后丢失的回应会让调用以暂时性错误失败并换掉这个连接，而不是一直挂住。查询在自己的数据源上保留各自的超时预算（`statement_timeout`），并在到达预算或调用方取消时中断底层套接字、关闭并替换其连接，同时在后台取消服务端语句，不会因回应丢失而一直等待。连接池的驱动已设了更短的 `socketTimeout` 时保留它。服务器按同一个超时为 Wow 的每个事务设上限（[服务端设置](#server-settings)）。超时为零或负数，或超过约 24.8 天（JDBC 的网络超时是以毫秒计的 `int`），会拒绝启动并指出该键。
 
 ## 空闲节点读取什么 {#what-an-idle-node-reads}
 

@@ -32,6 +32,7 @@ import me.ahoo.wow.postgres.timer.PostgresTimerStore
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -194,14 +195,14 @@ class PostgresFailuresTest {
         val unavailable = StorageUnavailableException("translated while interrupted")
         assertThrows<CancellationException> {
             runBlocking {
-                Dispatchers.IO.jdbcRead {
+                VirtualThreads.dispatcher.jdbcRead {
                     Thread.currentThread().interrupt()
                     throw unavailable
                 }
             }
         }
         assertThrows<StorageUnavailableException> {
-            runBlocking { Dispatchers.IO.jdbcRead { throw unavailable } }
+            runBlocking { VirtualThreads.dispatcher.jdbcRead { throw unavailable } }
         }.causes().assert().contains(unavailable)
     }
 

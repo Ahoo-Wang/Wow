@@ -61,6 +61,7 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -233,8 +234,9 @@ class MongoSnapshotQueryBackend internal constructor(
     /**
      * Streams rows from a MongoDB cursor opened by [open], interrupting each network read ([mongoRead]) on timeout or
      * cancellation while letting buffered rows (`available() > 0`) flow without per-row interrupt setup. Closing runs
-     * outside the read under [NonCancellable] with a short bound so healthy servers receive `killCursors` while a
-     * paused server cannot hold the caller or its connection in `close()`.
+     * under [NonCancellable] with a short bound when the consumer stops between reads (so healthy servers receive
+     * `killCursors`), and off the caller's path on a bounded virtual thread when a read itself was interrupted (so a
+     * paused server never delays returning the timeout/cancellation or releasing the query permit).
      */
     private fun rows(
         timeout: Duration?,
@@ -242,22 +244,43 @@ class MongoSnapshotQueryBackend internal constructor(
         map: (Document) -> ObjectNode,
     ): Flow<ObjectNode> = flow {
         var cursor: MongoCursor<Document>? = null
+        var readInterrupted = false
         try {
-            val opened = dispatcher.mongoRead {
-                timed(timeout) {
-                    before()
-                    open().also { cursor = it }
+            val opened = try {
+                dispatcher.mongoRead {
+                    timed(timeout) {
+                        before()
+                        open().also { cursor = it }
+                    }
                 }
+            } catch (cancelled: CancellationException) {
+                readInterrupted = true
+                throw cancelled
             }
-            while (opened.available() > 0 || dispatcher.mongoRead { timed(timeout) { opened.hasNext() } }) {
+            while (opened.available() > 0 || hasNext(opened, timeout) { readInterrupted = true }) {
                 emit(map(opened.next()))
             }
         } finally {
-            cursor?.let { closeCursor(it) }
+            cursor?.let { closeCursor(it, readInterrupted) }
         }
     }
 
-    private suspend fun closeCursor(cursor: MongoCursor<Document>) {
+    private suspend fun hasNext(
+        cursor: MongoCursor<Document>,
+        timeout: Duration?,
+        onInterrupted: () -> Unit,
+    ): Boolean = try {
+        dispatcher.mongoRead { timed(timeout) { cursor.hasNext() } }
+    } catch (cancelled: CancellationException) {
+        onInterrupted()
+        throw cancelled
+    }
+
+    private suspend fun closeCursor(cursor: MongoCursor<Document>, readInterrupted: Boolean) {
+        if (readInterrupted) {
+            closeInBackground(cursor)
+            return
+        }
         withContext(NonCancellable) {
             withTimeoutOrNull(CURSOR_CLOSE_TIMEOUT) {
                 try {
@@ -267,6 +290,28 @@ class MongoSnapshotQueryBackend internal constructor(
                 } catch (@Suppress("TooGenericExceptionCaught") ignored: Exception) {
                     // Best-effort server cursor cleanup; the query's own outcome stands.
                 }
+            }
+        }
+    }
+
+    /** Closes [cursor] off the caller's path with a bounded wait so a dead server cannot delay returning or leak threads. */
+    private fun closeInBackground(cursor: MongoCursor<Document>) {
+        if (!closePermits.tryAcquire()) return
+        val closer = Thread.ofVirtual().name("wow-mongo-cursor-close").start {
+            try {
+                cursor.close()
+            } catch (@Suppress("TooGenericExceptionCaught") ignored: Exception) {
+                // Best-effort server cursor cleanup; the caller has already returned.
+            } finally {
+                closePermits.release()
+            }
+        }
+        Thread.ofVirtual().name("wow-mongo-cursor-close-timer").start {
+            try {
+                closer.join(CURSOR_CLOSE_TIMEOUT.inWholeMilliseconds)
+                if (closer.isAlive) closer.interrupt()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             }
         }
     }
@@ -338,6 +383,9 @@ class MongoSnapshotQueryBackend internal constructor(
 
         /** How long a closing cursor waits for `killCursors` before interrupting it on an unresponsive server. */
         private val CURSOR_CLOSE_TIMEOUT = 500.milliseconds
+
+        /** Bounds concurrent fire-and-forget cursor closes after interrupted reads so dead servers cannot stack threads. */
+        private val closePermits = Semaphore(16)
 
         private val nodes: JsonNodeFactory = JsonNodeFactory.instance
 

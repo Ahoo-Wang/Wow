@@ -51,6 +51,7 @@ import me.ahoo.wow.mongo.subscription.MongoLeaseStore
 import me.ahoo.wow.mongo.timer.MongoTimerStore
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
@@ -450,14 +451,14 @@ class MongoFailuresTest {
         val unavailable = StorageUnavailableException("translated while interrupted")
         assertThrows<CancellationException> {
             runBlocking {
-                Dispatchers.IO.mongoRead {
+                VirtualThreads.dispatcher.mongoRead {
                     Thread.currentThread().interrupt()
                     throw unavailable
                 }
             }
         }
         assertThrows<StorageUnavailableException> {
-            runBlocking { Dispatchers.IO.mongoRead { throw unavailable } }
+            runBlocking { VirtualThreads.dispatcher.mongoRead { throw unavailable } }
         }.causes().assert().contains(unavailable)
     }
 }

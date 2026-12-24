@@ -67,11 +67,21 @@ class PostgresDatasetProviderTest {
                     "dataset.metadata-ttl" to "30s",
                     "dataset.max-offset-window" to "5000",
                     "dataset.fetch-size" to "128",
+                    "operation-timeout" to "5s",
                 ),
                 resources,
             ),
         )
         opened.assert().isInstanceOf(PostgresDatasetBindings::class.java)
+        assertThrows<WowConfigurationException> {
+            provider.open(
+                QueryDatasetConfig.of(
+                    "postgres",
+                    mapOf("dataset.enabled" to "true", "operation-timeout" to "0s"),
+                    resources,
+                ),
+            )
+        }
 
         val unbounded = provider.optionsOf(
             QueryDatasetConfig.of("postgres", mapOf("dataset.max-offset-window" to "0"), resources),

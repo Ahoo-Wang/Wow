@@ -17,8 +17,10 @@ import com.mongodb.MongoException
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.Filters
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.WindowFunction
+import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.mongo.mongoRead
 import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.LogicalQuerySchema
@@ -39,6 +41,7 @@ import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.storageFamilies
 import org.bson.Document
+import kotlin.time.Duration
 
 /**
  * The storage adapter of one aggregate type's snapshot collection, the 9.x adapter: it reads the
@@ -50,22 +53,32 @@ internal class MongoQuerySchemaAdapter internal constructor(
     private val database: MongoDatabase,
     private val collection: String,
     private val dispatcher: CoroutineDispatcher,
+    private val operationTimeout: Duration = MongoTimeouts.OPERATION,
 ) : QueryStorageAdapter {
-    override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts = dispatcher.mongoRead {
-        val (info, indexes) = try {
-            val info = database.listCollections().filter(Filters.eq("name", collection)).first()
-            val indexes = if (info == null) {
-                emptyList()
-            } else {
-                database.getCollection(
-                    collection
-                ).listIndexes().into(ArrayList())
+    override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts {
+        val (info, indexes) = withTimeoutOrNull(operationTimeout) {
+            dispatcher.mongoRead {
+                try {
+                    val info = database.listCollections().filter(Filters.eq("name", collection)).first()
+                    val indexes = if (info == null) {
+                        emptyList()
+                    } else {
+                        database.getCollection(
+                            collection
+                        ).listIndexes().into(ArrayList())
+                    }
+                    info to indexes
+                } catch (error: MongoException) {
+                    throw QuerySchemaUnavailableException(
+                        "Failed to read the MongoDB snapshot collection $collection.",
+                        error,
+                    )
+                }
             }
-            info to indexes
-        } catch (error: MongoException) {
-            throw QuerySchemaUnavailableException("Failed to read the MongoDB snapshot collection $collection.", error)
-        }
-        facts(logicalSchema, indexes, info?.validatorSchema(), provisional = info == null)
+        } ?: throw QuerySchemaUnavailableException(
+            "Timed out reading the MongoDB snapshot collection $collection after $operationTimeout.",
+        )
+        return facts(logicalSchema, indexes, info?.validatorSchema(), provisional = info == null)
     }
 
     companion object {

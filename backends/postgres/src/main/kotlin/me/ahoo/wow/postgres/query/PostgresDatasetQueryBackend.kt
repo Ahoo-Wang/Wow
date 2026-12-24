@@ -30,7 +30,7 @@ import me.ahoo.wow.postgres.CommitCheck
 import me.ahoo.wow.postgres.PostgresServerVersion
 import me.ahoo.wow.postgres.PostgresTimeouts
 import me.ahoo.wow.postgres.autoCommitted
-import me.ahoo.wow.postgres.inTransaction
+import me.ahoo.wow.postgres.inReadTransaction
 import me.ahoo.wow.postgres.jdbcRead
 import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.FALSE
 import me.ahoo.wow.query.admission.AdmittedQuery
@@ -45,9 +45,9 @@ import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.query.error.QueryExecutionException
-import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.StorageTimeoutException
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
@@ -81,8 +81,16 @@ class PostgresDatasetBindings @JvmOverloads constructor(
     private val sources: QueryDatasetSources = QueryDatasetSources.NONE,
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
 ) : CachedQueryBindings<QueryDataset>(QueryDataset::name), QueryDatasetSources by sources {
+    private var operationTimeout: kotlin.time.Duration = PostgresTimeouts.OPERATION
+
+    internal fun withOperationTimeout(timeout: kotlin.time.Duration): PostgresDatasetBindings = apply {
+        operationTimeout = timeout
+    }
+
     private val versionChecked = AtomicBoolean(false)
-    private val metadataSource = PostgresTimeouts.timed(dataSource, PostgresTimeouts.OPERATION, CommitCheck.REFUSING)
+    private val metadataSource: DataSource by lazy {
+        PostgresTimeouts.timed(dataSource, operationTimeout, CommitCheck.REFUSING)
+    }
 
     private fun checkServerVersionOnce() {
         PostgresServerVersion.checkOnce(versionChecked, metadataSource, "postgres-dataset")
@@ -91,12 +99,13 @@ class PostgresDatasetBindings @JvmOverloads constructor(
     override fun createBinding(key: QueryDataset): QueryBackendBinding<QueryBackend> {
         val storage = PostgresDatasetStorage.of(key, options.schema)
         val metadata = PostgresDatasetTableMetadata(options.metadataTtl) {
-            withTimeoutOrNull(PostgresTimeouts.OPERATION) {
+            withTimeoutOrNull(operationTimeout) {
                 dispatcher.jdbcRead {
+                    // Load metadata first: checkServerVersionOnce swallows errors, so running it first would wait twice on a dead server.
                     loadTable(storage).also { checkServerVersionOnce() }
                 }
-            } ?: throw QuerySchemaUnavailableException(
-                "Timed out reading PostgreSQL dataset [${key.name}] metadata after ${PostgresTimeouts.OPERATION}.",
+            } ?: throw StorageUnavailableException(
+                "Timed out reading PostgreSQL dataset [${key.name}] metadata after $operationTimeout.",
             )
         }
         return QueryBackendBinding(
@@ -107,7 +116,7 @@ class PostgresDatasetBindings @JvmOverloads constructor(
 
     private fun loadTable(storage: PostgresDatasetStorage): PostgresDatasetTable =
         metadataSource.autoCommitted(readCommitted = false) { connection ->
-            inTransaction(connection, readOnly = true) { bound ->
+            inReadTransaction(connection, statementMillis = null) { bound ->
                 bound.prepareStatement(CATALOG_SQL).use { statement ->
                     statement.setString(1, storage.schema)
                     statement.setString(2, storage.table)
@@ -302,11 +311,7 @@ internal class PostgresDatasetQueryBackend(
         return dispatcher.jdbcRead {
             try {
                 dataSource.autoCommitted(readCommitted = false) { connection ->
-                    inTransaction(
-                        connection,
-                        timeout?.let(PostgresQueryBackend::statementTimeout),
-                        readOnly = true,
-                    ) { bound ->
+                    inReadTransaction(connection, timeout?.let(PostgresQueryBackend::statementTimeout)) { bound ->
                         block(bound)
                     }
                 }

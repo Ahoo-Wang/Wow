@@ -25,7 +25,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.autoCommitted
-import me.ahoo.wow.postgres.inTransaction
+import me.ahoo.wow.postgres.inReadTransaction
 import me.ahoo.wow.postgres.jdbcRead
 import me.ahoo.wow.postgres.snapshot.PostgresOperators
 import me.ahoo.wow.query.admission.AdmittedQuery
@@ -205,7 +205,7 @@ class PostgresQueryBackend internal constructor(
         dispatcher.jdbcRead {
             try {
                 dataSource.autoCommitted(readCommitted = false) { connection ->
-                    inTransaction(connection, timeout?.let(::statementTimeout), readOnly = true) { bound ->
+                    inReadTransaction(connection, timeout?.let(::statementTimeout)) { bound ->
                         block(bound)
                     }
                 }

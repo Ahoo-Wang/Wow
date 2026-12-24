@@ -78,7 +78,7 @@ import kotlin.time.toJavaDuration
 
 /**
  * Queries and schema reads on MongoDB end at their budget or when their caller leaves even when the server stops
- * answering, returning their connection to the pool (#10642).
+ * answering, closing and returning their connection to the pool (#10642).
  */
 class MongoQueryCancelTest {
     @Test
@@ -110,24 +110,22 @@ class MongoQueryCancelTest {
                     ).binding(type),
                 )
                 val eventSchema = eventSchema(type, eventBinding.storage)
+                val admin = client.getDatabase("admin")
 
                 // Healthy server: cancelling a multi-batch stream sends killCursors and leaves no open server cursor.
-                val admin = client.getDatabase("admin")
                 val cursorsBefore = openCursors(admin)
                 snapshotBinding.backend.list(
                     QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), snapshotSchema),
                 ).first()
-                eventually { openCursors(admin) <= cursorsBefore }
-                eventually { inUse.get() == 0 }
+                eventually("killCursors") { openCursors(admin) <= cursorsBefore }
+                eventually("pool idle") { inUse.get() == 0 }
 
-                whilePaused(mongo) {
-                    assertAllShapes(snapshotBinding.backend, snapshotSchema, inUse, "snapshot")
-                    assertAllShapes(eventBinding.backend, eventSchema, inUse, "events")
-                    assertSchemaReadEnds(type, snapshotBinding.storage, inUse)
-                }
+                // Each paused row warms a live connection first and asserts that a connection is checked out in flight.
+                assertAllShapes(mongo, admin, snapshotBinding.backend, snapshotSchema, inUse, "snapshot")
+                assertAllShapes(mongo, admin, eventBinding.backend, eventSchema, inUse, "events")
+                assertSchemaReadEnds(mongo, admin, type, snapshotBinding.storage, inUse)
 
-                // Mid-stream pause: after the first batch is delivered, pausing before the next batch still ends on
-                // budget and on caller cancel without blocking in cursor.close().
+                // Mid-stream pause: after batch 1, pausing before batch 2 ends on budget and cancel without blocking.
                 assertMidStreamPause(mongo, snapshotBinding.backend, snapshotSchema, inUse, byBudget = true)
                 assertMidStreamPause(mongo, snapshotBinding.backend, snapshotSchema, inUse, byBudget = false)
 
@@ -209,6 +207,8 @@ class MongoQueryCancelTest {
     }
 
     private suspend fun assertAllShapes(
+        mongo: MongoDBContainer,
+        admin: MongoDatabase,
         backend: QueryBackend,
         schema: QueryModelSchema,
         inUse: AtomicInteger,
@@ -246,44 +246,63 @@ class MongoQueryCancelTest {
         )
         val budget = BUDGET.toJavaDuration()
         for ((shape, run) in shapes) {
-            val started = TimeSource.Monotonic.markNow()
-            val error = runCatching { run(budget) }.exceptionOrNull()
-            started.elapsedNow().assert().describedAs("$label $shape budget").isLessThan(MAX_WAIT)
-            (error is QueryTimeoutException).assert().describedAs("$label $shape budget: $error").isTrue()
-            (error as QueryTimeoutException).timeout.assert().isEqualTo(budget)
-            eventually("$label $shape budget connection") { inUse.get() == 0 }
+            whilePausedAfterWarm(mongo, admin, inUse) {
+                val started = TimeSource.Monotonic.markNow()
+                val call = CoroutineScope(Dispatchers.Default).async { run(budget) }
+                eventually("$label $shape budget checked out") { inUse.get() >= 1 }
+                val error = runCatching { call.await() }.exceptionOrNull()
+                started.elapsedNow().assert().describedAs("$label $shape budget").isLessThan(MAX_WAIT)
+                (error is QueryTimeoutException).assert().describedAs("$label $shape budget: $error").isTrue()
+                (error as QueryTimeoutException).timeout.assert().isEqualTo(budget)
+                eventually("$label $shape budget connection") { inUse.get() == 0 }
+            }
 
             // Budget 0 (null timeout) ends at once when the caller cancels.
-            val cancelStarted = TimeSource.Monotonic.markNow()
-            val call = CoroutineScope(Dispatchers.Default).async { run(null) }
-            delay(GIVE_UP)
-            call.cancel()
-            val cancelError = runCatching { call.await() }.exceptionOrNull()
-            cancelStarted.elapsedNow().assert().describedAs("$label $shape cancel").isLessThan(MAX_WAIT)
-            (cancelError is CancellationException).assert().describedAs("$label $shape cancel: $cancelError").isTrue()
-            eventually("$label $shape cancel connection") { inUse.get() == 0 }
+            whilePausedAfterWarm(mongo, admin, inUse) {
+                val cancelStarted = TimeSource.Monotonic.markNow()
+                val call = CoroutineScope(Dispatchers.Default).async { run(null) }
+                eventually("$label $shape cancel checked out") { inUse.get() >= 1 }
+                delay(GIVE_UP)
+                call.cancel()
+                val cancelError = runCatching { call.await() }.exceptionOrNull()
+                cancelStarted.elapsedNow().assert().describedAs("$label $shape cancel").isLessThan(MAX_WAIT)
+                (cancelError is CancellationException)
+                    .assert()
+                    .describedAs("$label $shape cancel: $cancelError")
+                    .isTrue()
+                eventually("$label $shape cancel connection") { inUse.get() == 0 }
+            }
         }
     }
 
     private suspend fun assertSchemaReadEnds(
+        mongo: MongoDBContainer,
+        admin: MongoDatabase,
         type: AggregateType,
         adapter: QueryStorageAdapter,
         inUse: AtomicInteger,
     ) {
-        val started = TimeSource.Monotonic.markNow()
-        val error = runCatching { QueryFixtures.schema(type, adapter) }.exceptionOrNull()
-        started.elapsedNow().assert().describedAs("schema operation-timeout").isLessThan(MAX_WAIT)
-        (error is QuerySchemaUnavailableException).assert().describedAs("schema timeout: $error").isTrue()
-        eventually("schema timeout connection") { inUse.get() == 0 }
+        whilePausedAfterWarm(mongo, admin, inUse) {
+            val started = TimeSource.Monotonic.markNow()
+            val call = CoroutineScope(Dispatchers.Default).async { QueryFixtures.schema(type, adapter) }
+            eventually("schema timeout checked out") { inUse.get() >= 1 }
+            val error = runCatching { call.await() }.exceptionOrNull()
+            started.elapsedNow().assert().describedAs("schema operation-timeout").isLessThan(MAX_WAIT)
+            (error is QuerySchemaUnavailableException).assert().describedAs("schema timeout: $error").isTrue()
+            eventually("schema timeout connection") { inUse.get() == 0 }
+        }
 
-        val cancelStarted = TimeSource.Monotonic.markNow()
-        val call = CoroutineScope(Dispatchers.Default).async { QueryFixtures.schema(type, adapter) }
-        delay(CANCEL_BEFORE_TIMEOUT)
-        call.cancel()
-        val cancelError = runCatching { call.await() }.exceptionOrNull()
-        cancelStarted.elapsedNow().assert().describedAs("schema cancel").isLessThan(MAX_WAIT)
-        (cancelError is CancellationException).assert().describedAs("schema cancel: $cancelError").isTrue()
-        eventually("schema cancel connection") { inUse.get() == 0 }
+        whilePausedAfterWarm(mongo, admin, inUse) {
+            val cancelStarted = TimeSource.Monotonic.markNow()
+            val call = CoroutineScope(Dispatchers.Default).async { QueryFixtures.schema(type, adapter) }
+            eventually("schema cancel checked out") { inUse.get() >= 1 }
+            delay(CANCEL_BEFORE_TIMEOUT)
+            call.cancel()
+            val cancelError = runCatching { call.await() }.exceptionOrNull()
+            cancelStarted.elapsedNow().assert().describedAs("schema cancel").isLessThan(MAX_WAIT)
+            (cancelError is CancellationException).assert().describedAs("schema cancel: $cancelError").isTrue()
+            eventually("schema cancel connection") { inUse.get() == 0 }
+        }
     }
 
     private suspend fun assertMidStreamPause(
@@ -332,10 +351,14 @@ class MongoQueryCancelTest {
         }
     }
 
-    private suspend fun whilePaused(
+    private suspend fun whilePausedAfterWarm(
         mongo: MongoDBContainer,
+        admin: MongoDatabase,
+        inUse: AtomicInteger,
         block: suspend () -> Unit,
     ) {
+        admin.runCommand(Document("ping", 1))
+        eventually("warm connection idle") { inUse.get() == 0 }
         mongo.dockerClient.pauseContainerCmd(mongo.containerId).exec()
         val watchdog = CoroutineScope(Dispatchers.IO).launch {
             delay(WATCHDOG)
@@ -373,10 +396,10 @@ class MongoQueryCancelTest {
         const val FETCH_SIZE = 2
         val BUDGET = 500.milliseconds
         val OPERATION_TIMEOUT = 500.milliseconds
-        val GIVE_UP = 300.milliseconds
+        val GIVE_UP = 200.milliseconds
         val CANCEL_BEFORE_TIMEOUT = 150.milliseconds
         val MAX_WAIT = 2.seconds
-        val WATCHDOG = 30.seconds
-        const val POLL_MILLIS = 50L
+        val WATCHDOG = 10.seconds
+        const val POLL_MILLIS = 20L
     }
 }

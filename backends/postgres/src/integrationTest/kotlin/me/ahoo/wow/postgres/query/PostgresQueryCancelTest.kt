@@ -50,6 +50,7 @@ import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.paged
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.error.QueryTimeoutException
 import me.ahoo.wow.query.schema.EventsQuerySchemas
 import me.ahoo.wow.query.schema.QueryModel
@@ -75,7 +76,8 @@ import kotlin.time.toJavaDuration
 
 /**
  * Snapshot, event, dataset and schema reads on PostgreSQL end at their budget or when their caller leaves even when
- * the server stops answering, giving their connection back to the pool (#10642).
+ * the server stops answering, closing and replacing their connection in the pool and cancelling the statement on a
+ * healthy server (#10642).
  */
 class PostgresQueryCancelTest {
     @Test
@@ -94,7 +96,7 @@ class PostgresQueryCancelTest {
                 val eventBinding = checkNotNull(PostgresEventQueryStorage(pool, CONTEXT).binding(type))
                 val eventSchema = eventSchema(type, eventBinding.storage)
 
-                val dataset = cancelDataset()
+                val dataset = cancelDataset("cancel_dataset")
                 val datasets = QueryDatasets(listOf(dataset))
                 val datasetBindings = PostgresDatasetBindings(
                     pool,
@@ -107,17 +109,21 @@ class PostgresQueryCancelTest {
                     PostgresDatasetBindings(
                         pool,
                         PostgresDatasetOptions(schema = "public", metadataTtl = Duration.ZERO),
-                    ),
+                    ).withOperationTimeout(OPERATION_TIMEOUT),
                 )
 
-                eventually("pool idle before pause") { pool.hikariPoolMXBean.activeConnections == 0 }
+                // Healthy server: cancelling an unbounded query also cancels the running statement in pg_stat_activity.
+                assertServerStatementCancelled(pool)
 
-                whilePaused(postgres) {
-                    assertAllShapes(snapshotBinding.backend, snapshotSchema, pool, "snapshot")
-                    assertAllShapes(eventBinding.backend, eventSchema, pool, "events")
-                    assertAllShapes(datasetBackend, datasetSchema, pool, "dataset")
-                    assertSchemaReadEnds(type, snapshotBinding.storage, pool)
-                    assertDatasetSchemaCancelEnds(dataset.name, coldCatalog, pool)
+                // Each paused row warms an idle connection first and asserts it is actually checked out in flight.
+                assertAllShapes(postgres, snapshotBinding.backend, snapshotSchema, pool, "snapshot")
+                assertAllShapes(postgres, eventBinding.backend, eventSchema, pool, "events")
+                assertAllShapes(postgres, datasetBackend, datasetSchema, pool, "dataset")
+                assertSchemaReadEnds(postgres, "snapshot schema", pool, QuerySchemaUnavailableException::class.java) {
+                    QueryFixtures.schema(type, snapshotBinding.storage)
+                }
+                assertSchemaReadEnds(postgres, "dataset schema", pool, QueryStorageUnavailableException::class.java) {
+                    coldCatalog.schema(dataset.name, QueryModel.DATASET)
                 }
 
                 // Back online, every backend and schema read works again.
@@ -184,6 +190,45 @@ class PostgresQueryCancelTest {
                         "INSERT INTO public.cancel_dataset (id, tenant_id, amount) VALUES ('d-$index', 'tenant', $index)",
                     )
                 }
+                statement.execute(
+                    "CREATE VIEW public.slow_cancel_view AS " +
+                        "SELECT 'd-0'::text AS id, 'tenant'::text AS tenant_id, 1::bigint AS amount FROM pg_sleep(60)",
+                )
+            }
+        }
+    }
+
+    private suspend fun assertServerStatementCancelled(pool: HikariDataSource) {
+        val slow = cancelDataset("slow_cancel_view")
+        val datasets = QueryDatasets(listOf(slow))
+        val bindings = PostgresDatasetBindings(
+            pool,
+            PostgresDatasetOptions(schema = "public", metadataTtl = Duration.ofMinutes(5)),
+        )
+        val schema = datasetCatalog(datasets, bindings).schema(slow.name, QueryModel.DATASET)
+        val backend = checkNotNull(bindings.binding(slow)).backend
+
+        val call = CoroutineScope(Dispatchers.Default).async {
+            backend.countBounded(QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), schema).withTimeout(null))
+        }
+        eventually("pg_sleep running on server") { activeSleepQueries(pool) >= 1 }
+        val started = TimeSource.Monotonic.markNow()
+        call.cancel()
+        val error = runCatching { call.await() }.exceptionOrNull()
+        started.elapsedNow().assert().describedAs("healthy server cancel").isLessThan(MAX_WAIT)
+        (error is CancellationException).assert().describedAs("healthy server cancel: $error").isTrue()
+        eventually("healthy server connection returned") { pool.hikariPoolMXBean.activeConnections == 0 }
+        eventually("pg_stat_activity cleared") { activeSleepQueries(pool) == 0 }
+    }
+
+    private fun activeSleepQueries(pool: HikariDataSource): Int = pool.connection.use { connection ->
+        connection.createStatement().use { statement ->
+            statement.executeQuery(
+                "SELECT count(*) FROM pg_stat_activity WHERE state = 'active' AND query LIKE '%slow_cancel_view%' " +
+                    "AND pid <> pg_backend_pid()",
+            ).use { rows ->
+                rows.next()
+                rows.getInt(1)
             }
         }
     }
@@ -205,10 +250,10 @@ class PostgresQueryCancelTest {
             .schema()
     }
 
-    private fun cancelDataset(): QueryDataset = QueryDataset.of(AggregateType(CONTEXT, "cancel_dataset")) {
+    private fun cancelDataset(table: String): QueryDataset = QueryDataset.of(AggregateType(CONTEXT, table)) {
         tenant("tenant_id")
         identity("id")
-        storage(WowJson.mapper.createObjectNode().put("table", "public.cancel_dataset"))
+        storage(WowJson.mapper.createObjectNode().put("table", "public.$table"))
         field("id") { types(QueryValueType.STRING) }
         field("tenant_id") { types(QueryValueType.STRING) }
         field("amount") { types(QueryValueType.INTEGER) }
@@ -222,6 +267,7 @@ class PostgresQueryCancelTest {
         )
 
     private suspend fun assertAllShapes(
+        postgres: PostgreSQLContainer,
         backend: QueryBackend,
         schema: QueryModelSchema,
         pool: HikariDataSource,
@@ -259,65 +305,76 @@ class PostgresQueryCancelTest {
         )
         val budget = BUDGET.toJavaDuration()
         for ((shape, run) in shapes) {
-            val started = TimeSource.Monotonic.markNow()
-            val error = runCatching { run(budget) }.exceptionOrNull()
-            started.elapsedNow().assert().describedAs("$label $shape budget").isLessThan(MAX_WAIT)
-            (error is QueryTimeoutException).assert().describedAs("$label $shape budget: $error").isTrue()
-            (error as QueryTimeoutException).timeout.assert().isEqualTo(budget)
-            eventually("$label $shape budget connection") { pool.hikariPoolMXBean.activeConnections == 0 }
+            whilePausedAfterWarm(postgres, pool) {
+                val started = TimeSource.Monotonic.markNow()
+                val call = CoroutineScope(Dispatchers.Default).async { run(budget) }
+                eventually("$label $shape budget active") { pool.hikariPoolMXBean.activeConnections >= 1 }
+                val error = runCatching { call.await() }.exceptionOrNull()
+                started.elapsedNow().assert().describedAs("$label $shape budget").isLessThan(MAX_WAIT)
+                (error is QueryTimeoutException).assert().describedAs("$label $shape budget: $error").isTrue()
+                (error as QueryTimeoutException).timeout.assert().isEqualTo(budget)
+                eventually("$label $shape budget connection") { pool.hikariPoolMXBean.activeConnections == 0 }
+            }
 
             // Budget 0 (null timeout) ends at once when the caller cancels.
-            val cancelStarted = TimeSource.Monotonic.markNow()
-            val call = CoroutineScope(Dispatchers.Default).async { run(null) }
-            delay(GIVE_UP)
-            call.cancel()
-            val cancelError = runCatching { call.await() }.exceptionOrNull()
-            cancelStarted.elapsedNow().assert().describedAs("$label $shape cancel").isLessThan(MAX_WAIT)
-            (cancelError is CancellationException).assert().describedAs("$label $shape cancel: $cancelError").isTrue()
-            eventually("$label $shape cancel connection") { pool.hikariPoolMXBean.activeConnections == 0 }
+            whilePausedAfterWarm(postgres, pool) {
+                val cancelStarted = TimeSource.Monotonic.markNow()
+                val call = CoroutineScope(Dispatchers.Default).async { run(null) }
+                eventually("$label $shape cancel active") { pool.hikariPoolMXBean.activeConnections >= 1 }
+                delay(GIVE_UP)
+                call.cancel()
+                val cancelError = runCatching { call.await() }.exceptionOrNull()
+                cancelStarted.elapsedNow().assert().describedAs("$label $shape cancel").isLessThan(MAX_WAIT)
+                (cancelError is CancellationException)
+                    .assert()
+                    .describedAs("$label $shape cancel: $cancelError")
+                    .isTrue()
+                eventually("$label $shape cancel connection") { pool.hikariPoolMXBean.activeConnections == 0 }
+            }
         }
     }
 
     private suspend fun assertSchemaReadEnds(
-        type: AggregateType,
-        adapter: QueryStorageAdapter,
-        pool: HikariDataSource,
-    ) {
-        val started = TimeSource.Monotonic.markNow()
-        val error = runCatching { QueryFixtures.schema(type, adapter) }.exceptionOrNull()
-        started.elapsedNow().assert().describedAs("schema operation-timeout").isLessThan(MAX_WAIT)
-        (error is QuerySchemaUnavailableException).assert().describedAs("schema timeout: $error").isTrue()
-        eventually("schema timeout connection") { pool.hikariPoolMXBean.activeConnections == 0 }
-
-        val cancelStarted = TimeSource.Monotonic.markNow()
-        val call = CoroutineScope(Dispatchers.Default).async { QueryFixtures.schema(type, adapter) }
-        delay(CANCEL_BEFORE_TIMEOUT)
-        call.cancel()
-        val cancelError = runCatching { call.await() }.exceptionOrNull()
-        cancelStarted.elapsedNow().assert().describedAs("schema cancel").isLessThan(MAX_WAIT)
-        (cancelError is CancellationException).assert().describedAs("schema cancel: $cancelError").isTrue()
-        eventually("schema cancel connection") { pool.hikariPoolMXBean.activeConnections == 0 }
-    }
-
-    private suspend fun assertDatasetSchemaCancelEnds(
-        datasetName: AggregateType,
-        catalog: QuerySchemaCatalog,
-        pool: HikariDataSource,
-    ) {
-        val cancelStarted = TimeSource.Monotonic.markNow()
-        val call = CoroutineScope(Dispatchers.Default).async { catalog.schema(datasetName, QueryModel.DATASET) }
-        delay(CANCEL_BEFORE_TIMEOUT)
-        call.cancel()
-        val cancelError = runCatching { call.await() }.exceptionOrNull()
-        cancelStarted.elapsedNow().assert().describedAs("dataset schema cancel").isLessThan(MAX_WAIT)
-        (cancelError is CancellationException).assert().describedAs("dataset schema cancel: $cancelError").isTrue()
-        eventually("dataset schema cancel connection") { pool.hikariPoolMXBean.activeConnections == 0 }
-    }
-
-    private suspend fun whilePaused(
         postgres: PostgreSQLContainer,
+        label: String,
+        pool: HikariDataSource,
+        expectedTimeout: Class<out Throwable>,
+        read: suspend () -> QueryModelSchema,
+    ) {
+        whilePausedAfterWarm(postgres, pool) {
+            val started = TimeSource.Monotonic.markNow()
+            val call = CoroutineScope(Dispatchers.Default).async { read() }
+            eventually("$label timeout active") { pool.hikariPoolMXBean.activeConnections >= 1 }
+            val error = runCatching { call.await() }.exceptionOrNull()
+            started.elapsedNow().assert().describedAs("$label operation-timeout").isLessThan(MAX_WAIT)
+            expectedTimeout.isInstance(error).assert().describedAs("$label timeout: $error").isTrue()
+            eventually("$label timeout connection") { pool.hikariPoolMXBean.activeConnections == 0 }
+        }
+
+        whilePausedAfterWarm(postgres, pool) {
+            val cancelStarted = TimeSource.Monotonic.markNow()
+            val call = CoroutineScope(Dispatchers.Default).async { read() }
+            eventually("$label cancel active") { pool.hikariPoolMXBean.activeConnections >= 1 }
+            delay(CANCEL_BEFORE_TIMEOUT)
+            call.cancel()
+            val cancelError = runCatching { call.await() }.exceptionOrNull()
+            cancelStarted.elapsedNow().assert().describedAs("$label cancel").isLessThan(MAX_WAIT)
+            (cancelError is CancellationException).assert().describedAs("$label cancel: $cancelError").isTrue()
+            eventually("$label cancel connection") { pool.hikariPoolMXBean.activeConnections == 0 }
+        }
+    }
+
+    private suspend fun whilePausedAfterWarm(
+        postgres: PostgreSQLContainer,
+        pool: HikariDataSource,
         block: suspend () -> Unit,
     ) {
+        pool.connection.use { connection ->
+            connection.createStatement().use { it.executeQuery("SELECT 1").use { rs -> rs.next() } }
+        }
+        eventually("warm pool idle") {
+            pool.hikariPoolMXBean.activeConnections == 0 && pool.hikariPoolMXBean.idleConnections >= 1
+        }
         postgres.dockerClient.pauseContainerCmd(postgres.containerId).exec()
         val watchdog = CoroutineScope(Dispatchers.IO).launch {
             delay(WATCHDOG)
@@ -345,10 +402,10 @@ class PostgresQueryCancelTest {
         const val ROWS = 5
         val BUDGET = 500.milliseconds
         val OPERATION_TIMEOUT = 500.milliseconds
-        val GIVE_UP = 300.milliseconds
+        val GIVE_UP = 200.milliseconds
         val CANCEL_BEFORE_TIMEOUT = 150.milliseconds
         val MAX_WAIT = 2.seconds
-        val WATCHDOG = 30.seconds
-        const val POLL_MILLIS = 50L
+        val WATCHDOG = 10.seconds
+        const val POLL_MILLIS = 20L
     }
 }
