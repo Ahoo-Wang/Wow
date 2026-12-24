@@ -190,7 +190,7 @@ class CommandIntakeTest : CommandIntakeFixtures() {
         val group = CheckpointGroup.of(sales.topicSubscriptions.getValue(RECEIPTS).group)
         eventually {
             (0 until 2).sumOf {
-                salesBackends.backends(SALES).checkpoints.load(group, Receipts.nameOf(SALES), it) ?: 0L
+                salesBackends.backends(SALES).checkpoints.loadCheckpoint(group, Receipts.nameOf(SALES), it)?.position ?: 0L
             } == 2L
         }
         rejections.size.assert().isEqualTo(1)

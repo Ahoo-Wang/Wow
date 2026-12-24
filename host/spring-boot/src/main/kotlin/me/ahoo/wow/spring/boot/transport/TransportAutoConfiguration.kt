@@ -19,6 +19,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.runtime.node.TopicRequirement
 import me.ahoo.wow.runtime.sink.PublicationMasks
 import me.ahoo.wow.runtime.sink.PublishedSinks
 import me.ahoo.wow.spi.Ddl
@@ -68,8 +69,9 @@ import kotlin.time.Duration
  *   transport's `command-intake.enabled`, `ddl` and `topics.partition-refresh-interval` ([TopicTransportOptions], which every
  *   topic transport has): the subscriptions of other contexts' streams read through it, and a saga's commands to
  *   other contexts go through it.
- * - **Warnings**: once the application is ready, what the transport warns about the node's command topics
- *   ([TopicTransport.warnings]), such as one that does not survive the loss of a broker.
+ * - **Warnings**: once the application is ready, what the transport warns about the node's owned topics (command,
+ *   receipts and published state topics, [TopicTransport.warnings]), such as one that does not survive the loss of a
+ *   broker.
  * - **Offset gaps**: the transport is opened with the node's observers ([TransportConfig.observer]), which it tells of
  *   every read that started past its partition's retention; wow-observability counts them.
  */
@@ -185,16 +187,25 @@ class TransportAutoConfiguration {
             selected.partitionRefreshInterval,
         )
 
-        /** Logs, once the application is ready, what the transport warns about the node's command topics. */
+        /** Logs, once the application is ready, what the transport warns about the node's owned topics. */
         @Bean
         internal fun wowTransportWarnings(
             transport: TopicTransport,
             node: ObjectProvider<ServiceNode>,
             topics: ObjectProvider<SourceTopics>,
         ): ApplicationListener<ApplicationReadyEvent> = ApplicationListener {
-            val names = node.ifAvailable?.contexts?.keys.orEmpty()
-                .mapNotNull { context -> topics.ifAvailable?.commandsOf(context) }.toSet()
-            runBlocking { transport.warnings(names) }.forEach { logger.warn { it } }
+            val owned = node.ifAvailable?.let { serviceNode ->
+                topics.ifAvailable?.let { sourceTopics ->
+                    OwnedTopics.of(serviceNode.contexts.keys, serviceNode.topicRequirements, sourceTopics)
+                }
+            } ?: OwnedTopics.NONE
+            runBlocking {
+                transport.warnings(
+                    commandTopics = owned.commands,
+                    receiptsTopics = owned.receipts,
+                    publishedTopics = owned.published,
+                )
+            }.forEach { logger.warn { it } }
         }
     }
 
@@ -238,4 +249,35 @@ internal class SelectedTransport(val provider: TransportProvider, val config: Tr
 
     /** The transport's `ddl`, null when it sets none. */
     val ddl: Ddl? get() = config.settings.option(TopicTransportOptions.DDL)
+}
+
+/**
+ * The topics the node's contexts own, partitioned by kind for [TopicTransport.warnings]: [commands], [receipts] (read
+ * by the node's own contexts) and [published] (streams they publish). A peer's command topic (present in
+ * [ServiceNode.topicRequirements] under `validate`) belongs to none.
+ */
+internal class OwnedTopics(
+    val commands: Set<String>,
+    val receipts: Set<String>,
+    val published: Set<String>,
+) {
+    companion object {
+        val NONE: OwnedTopics = OwnedTopics(emptySet(), emptySet(), emptySet())
+
+        fun of(
+            contexts: Set<String>,
+            requirements: List<TopicRequirement>,
+            topics: SourceTopics,
+        ): OwnedTopics {
+            val commands = contexts.mapTo(LinkedHashSet(), topics::commandsOf)
+            val receiptsNames = contexts.mapTo(HashSet(), topics::receiptsOf)
+            val (receipts, rest) = requirements.filter { it.topic !in commands }.partition { it.topic in receiptsNames }
+            return OwnedTopics(
+                commands = commands,
+                receipts = receipts.mapTo(LinkedHashSet()) { it.topic },
+                published = rest.filter { it.count == TopicRequirement.Count.AT_LEAST }
+                    .mapTo(LinkedHashSet()) { it.topic },
+            )
+        }
+    }
 }

@@ -150,6 +150,7 @@ class MongoIterablesTest {
             every { withWriteConcern(any()) } returns this
             every { withReadPreference(any()) } returns this
             every { withTimeout(any(), any()) } returns this
+            every { getCollection(MongoFormat.COLLECTION) } returns recordedFormats("wow_timer__shop__order")
             every { getCollection(MongoTimerStore.REGISTRY) } returns registry
             every { getCollection("wow_timer__shop__order") } returns timers
         }

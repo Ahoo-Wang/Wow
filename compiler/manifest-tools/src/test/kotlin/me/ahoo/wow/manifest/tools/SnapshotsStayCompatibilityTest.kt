@@ -38,8 +38,9 @@ import java.io.File
 
 /**
  * A state gains a field while its state revision stays: the stored snapshots stay without it, and a query takes it as
- * null there, until their aggregates commit again. The check says so of a field that is never null, whether the schema
- * requires it or not, and of a computed one; a nullable field nobody has set is null (#10332).
+ * null there, until their aggregates commit again or are loaded past the cache. The check says so of a field that is
+ * never null, whether the schema requires it or not, and of a computed one; a nullable field nobody has set is null
+ * (#10332).
  */
 class SnapshotsStayCompatibilityTest {
     private val nullable = mapOf("type" to listOf("string", "null"))
@@ -69,15 +70,16 @@ class SnapshotsStayCompatibilityTest {
 
     private fun stays(path: String, revision: Int = 2): String =
         "ADDITIVE $CART.state.$path: optional field added: stored snapshots stay without it until their aggregates " +
-            "commit again, and a query takes it as null there: one by its value misses them; write " +
-            "@AggregateRoot(stateRevision = $revision) to have them written again"
+            "commit again or are loaded past the cache, and a query takes it as null there: one by its value misses " +
+            "them; write @AggregateRoot(stateRevision = $revision) to have them written again"
 
     /** A field the schema requires: a break at any state revision, whose snapshots lack it all the same. */
     private fun breaks(path: String): String =
         "BREAKING $CART.state.$path: required field added: stored snapshots stay without it until their aggregates " +
-            "commit again, and a query takes it as null there: one by its value misses them; write " +
-            "@AggregateRoot(stateRevision = 2) to have them written again; the change stays breaking, as the state " +
-            "read's clients and the snapshot query's clients and the subscribers of its published stream read the state"
+            "commit again or are loaded past the cache, and a query takes it as null there: one by its value misses " +
+            "them; write @AggregateRoot(stateRevision = 2) to have them written again; the change stays breaking, as " +
+            "the state read's clients and the snapshot query's clients and the subscribers of its published stream " +
+            "read the state"
 
     private fun refused(path: String): String =
         "BREAKING $CART.state.$path: alternative no longer accepted: the state read's clients and the snapshot query's " +

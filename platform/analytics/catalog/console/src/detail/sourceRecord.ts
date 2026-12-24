@@ -16,6 +16,7 @@ import type {
   SourceReference,
   SourceState,
 } from "@/generated/index.ts";
+import { translate, type Locale } from "@/i18n.tsx";
 
 /** A source's state as the detail reads it: the whole record's `state`. */
 export function sourceOf(data: Record<string, unknown>): SourceState {
@@ -29,6 +30,55 @@ export function sourceOf(data: Record<string, unknown>): SourceState {
  */
 export function keyOf({ path, event, revision }: FieldSensitivity): string {
   return event ? `${path}@${event}#${revision ?? 0}` : path;
+}
+
+/**
+ * A sensitivity's protection in words: none, confidential, display with the
+ * characters kept, or the service's own strategy name in place of the counts.
+ */
+export function protectionWords(
+  field: FieldSensitivity | undefined,
+  locale: Locale,
+): string {
+  if (!field?.level) return translate(locale, "protectionNone");
+  if (field.level === "confidential")
+    return translate(locale, "protectionConfidential");
+  const strategy = field.strategy?.trim();
+  if (strategy)
+    return translate(locale, "protectionDisplayStrategy", { strategy });
+  return translate(locale, "protectionDisplayCounts", {
+    prefix: field.keepPrefix ?? 0,
+    suffix: field.keepSuffix ?? 0,
+  });
+}
+
+/**
+ * Each pending key with both protections: what is in force now and what the
+ * `wow_catalog` row claims it becomes (`key: current → claimed`). A pending
+ * key that `state.claimed` does not name becomes none.
+ */
+export function pendingLines(
+  state: Pick<SourceState, "pending" | "sensitivity" | "claimed">,
+  locale: Locale,
+): string[] {
+  const pending = Array.isArray(state.pending) ? state.pending : [];
+  if (pending.length === 0) return [];
+  const current = new Map(
+    (Array.isArray(state.sensitivity) ? state.sensitivity : []).map((field) => [
+      keyOf(field),
+      field,
+    ]),
+  );
+  const claimed = new Map(
+    (Array.isArray(state.claimed) ? state.claimed : []).map((field) => [
+      keyOf(field),
+      field,
+    ]),
+  );
+  return pending.map(
+    (key) =>
+      `${key}: ${protectionWords(current.get(key), locale)} → ${protectionWords(claimed.get(key), locale)}`,
+  );
 }
 
 /** References as the form writes them: one `column=context.aggregate` a line. */

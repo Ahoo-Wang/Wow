@@ -283,10 +283,32 @@ test("the codec reads suite times the dataset's queries with its _state under LZ
 });
 
 test('the access-dataset suite times each dataset query of both arms, ABBA, and judges them by the A/A band', () => {
-  assert.deepEqual(suitesOf('access-dataset'), ['access-dataset-ch']);
+  assert.deepEqual(suitesOf('access-dataset'), [
+    'access-dataset-ch',
+    'access-dataset-ch-inlined',
+  ]);
   assert.deepEqual(
     SUITES['access-dataset-ch'].arms.map(arm => arm.props),
     [{ 'benchmark.access': 'claims' }, { 'benchmark.access': 'dataset' }],
+  );
+  assert.deepEqual(
+    SUITES['access-dataset-ch-inlined'].arms.map(arm => [
+      arm.id,
+      arm.props,
+      arm.args,
+    ]),
+    [
+      [
+        'semi-join',
+        { 'benchmark.access': 'dataset' },
+        ['--dataset=account_rows_joined'],
+      ],
+      [
+        'inlined',
+        { 'benchmark.access': 'dataset-inlined' },
+        ['--dataset=account_rows_inlined'],
+      ],
+    ],
   );
   const dir = mkdtempSync(join(tmpdir(), 'bench-'));
   const benchPath = fakeMeasureBench(dir);

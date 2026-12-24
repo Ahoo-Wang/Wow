@@ -128,14 +128,7 @@ internal class EntryHandling(
     suspend fun attemptRun(first: SourcedEntry, slot: AttemptSlot, block: suspend () -> RunHandled): RunHandled {
         val probing = if (pause.tryAdmitFast() && throttle.tryAcquireFast()) false else enter(first.stream.ref)
         val handled = try {
-            val watch = watch
-            if (watch == null) {
-                AttemptWatch.unwatched(slot) { block() }
-            } else if (slot is AggregateLanes.Lane<*>) {
-                slot.runWatched(watch, block) ?: RunHandled(0, timeoutOf(first))
-            } else {
-                watch.run(slot) { block() } ?: RunHandled(0, timeoutOf(first))
-            }
+            timed(slot) { block() } ?: RunHandled(0, timeoutOf(first))
         } catch (failure: Throwable) {
             if (NodeFatals.isFatal(failure)) {
                 throw failure
@@ -286,21 +279,23 @@ internal class EntryHandling(
             }
         } ?: failure.javaClass.name
 
-    /** One attempt of the handler, recorded in [slot], within the budget's timeout when it has one. */
+    /** One attempt of the handler, or of [work] in its place, within the budget's timeout when it has one. */
     private suspend fun attempt(
         sourced: SourcedEntry,
         slot: AttemptSlot,
         parkedRetry: Boolean,
         work: (suspend (AggregateRef) -> Unit)?,
-    ): HandledEntry {
-        val watch = watch
-        if (watch == null) {
-            return AttemptWatch.unwatched(slot) { decodeAndHandle(sourced, parkedRetry, work) }
-        }
-        if (slot is AggregateLanes.Lane<*>) {
-            return slot.runWatched(watch) { decodeAndHandle(sourced, parkedRetry, work) } ?: throw timeoutOf(sourced)
-        }
-        return watch.run(slot) { decodeAndHandle(sourced, parkedRetry, work) } ?: throw timeoutOf(sourced)
+    ): HandledEntry = timed(slot) { decodeAndHandle(sourced, parkedRetry, work) } ?: throw timeoutOf(sourced)
+
+    /**
+     * Runs [block] as one attempt recorded in [slot], in a scope of its own whether the budget has a timeout or not: a
+     * coroutine the handler launched on its context that fails fails the attempt, never the lane (#10761). Null once
+     * the [watch], which sweeps [slot], timed it out; that null is the attempt's end, never a reason to run [block]
+     * again. With no watch nothing times it out.
+     */
+    private suspend inline fun <T : Any> timed(slot: AttemptSlot, crossinline block: suspend () -> T): T? {
+        val watch = watch ?: return AttemptWatch.watched(slot) { block() }
+        return watch.run(slot) { block() }
     }
 
     private fun timeoutOf(sourced: SourcedEntry) =

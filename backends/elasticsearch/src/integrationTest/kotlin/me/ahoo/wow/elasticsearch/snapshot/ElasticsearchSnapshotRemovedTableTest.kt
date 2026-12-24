@@ -27,7 +27,7 @@ import org.junit.jupiter.api.Test
 
 /**
  * When an Elasticsearch snapshot store may record a table removed under its record, which is for good: never a table
- * that is only not made yet. A store that does not manage its indices (`none`) cannot tell; a first claim running
+ * that is only not made yet. A store that does not manage its indices (`none`) does not ask; a first claim running
  * meanwhile on another node is told from a removal by reading the record before the index; a page of the pending
  * snapshots that misses the index finds it removed, as a write does; a node's caches of its indices follow a miss,
  * a renewal and a round in each order.
@@ -95,7 +95,7 @@ class ElasticsearchSnapshotRemovedTableTest {
             claimer.claim(type, 1, SnapshotFill.SUBSCRIPTION)
             ElasticsearchSnapshotTables.removedUnder(client, names, context, type.name)
         }
-        served.assert().isTrue()
+        served.assert().isEqualTo(ElasticsearchIndices.Ensured.PRESENT)
         checkNotNull(claimer.table(type)).removed.assert().isFalse()
         store().save(snapshot("a", 1)).assert().isTrue()
     }

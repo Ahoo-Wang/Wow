@@ -39,16 +39,22 @@ export function structure(text) {
   const body = text.replace(/^---\n[\s\S]*?\n---\n/, '');
   const headings = [];
   const languages = [];
-  let fence;
+  let fenceChar = null;
+  let fenceLen = 0;
   for (const line of body.split('\n')) {
-    if (fence) {
-      if (line.startsWith(fence) && line.trim() === fence) fence = undefined;
+    if (fenceChar !== null) {
+      const close = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (close && close[1][0] === fenceChar && close[1].length >= fenceLen) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
       continue;
     }
-    const open = /^(`{3,})([\w-]*)/.exec(line);
-    if (open) {
-      fence = open[1];
-      languages.push(open[2] || 'text');
+    const open = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (open && !(open[1][0] === '`' && open[2].includes('`'))) {
+      fenceChar = open[1][0];
+      fenceLen = open[1].length;
+      languages.push(/^([\w-]*)/.exec(open[2].trim())?.[1] || 'text');
       continue;
     }
     const heading = /^(#{1,6}) /.exec(line);
@@ -266,6 +272,7 @@ export function sidebarLinks(source) {
  * either the English or Chinese VitePress sidebar.
  */
 export function sidebarSymbolProblems(files, sidebars) {
+  if (sidebars.length === 0) return ['missing VitePress sidebar files'];
   const symbolPages = files
     .map(file => {
       const match = SYMBOL_PAGE.exec(file);
@@ -274,6 +281,10 @@ export function sidebarSymbolProblems(files, sidebars) {
     .filter(Boolean);
   const problems = [];
   for (const { locale, file: sidebarFile, text } of sidebars) {
+    if (typeof text !== 'string') {
+      problems.push(`${sidebarFile}: missing sidebar file`);
+      continue;
+    }
     const links = sidebarLinks(text);
     for (const { file, pkg, stem } of symbolPages) {
       const enTarget = `/reference/typescript/${pkg}/${stem}`;
@@ -312,15 +323,21 @@ export function pageAnchors(text) {
   const body = text.replace(/^---\n[\s\S]*?\n---\n/, '');
   const anchors = new Set();
   const seen = new Map();
-  let fence;
+  let fenceChar = null;
+  let fenceLen = 0;
   for (const line of body.split('\n')) {
-    if (fence) {
-      if (line.startsWith(fence) && line.trim() === fence) fence = undefined;
+    if (fenceChar !== null) {
+      const close = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (close && close[1][0] === fenceChar && close[1].length >= fenceLen) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
       continue;
     }
-    const open = /^(`{3,})/.exec(line);
-    if (open) {
-      fence = open[1];
+    const open = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (open && !(open[1][0] === '`' && open[2].includes('`'))) {
+      fenceChar = open[1][0];
+      fenceLen = open[1].length;
       continue;
     }
     const heading = /^#{1,6}\s+(.+)$/.exec(line);
@@ -390,7 +407,10 @@ export function glossaryProblems(pages) {
   const byPath = new Map(pages);
   const enPath = `${SITE}en/reference/glossary.md`;
   const zhPath = `${SITE}zh/reference/glossary.md`;
-  if (!byPath.has(enPath) || !byPath.has(zhPath)) return [];
+  const missing = [enPath, zhPath]
+    .filter(path => !byPath.has(path))
+    .map(path => `${path}: missing glossary file`);
+  if (missing.length > 0) return missing;
 
   const enRows = glossaryRows(byPath.get(enPath));
   const zhRows = glossaryRows(byPath.get(zhPath));
@@ -493,9 +513,10 @@ if (
   const site = files.filter(
     path => path.startsWith(SITE) && path.endsWith('.md'),
   );
-  const sidebars = SIDEBARS.filter(({ file }) => files.includes(file)).map(
-    entry => ({ ...entry, text: read(entry.file) }),
-  );
+  const sidebars = SIDEBARS.map(entry => ({
+    ...entry,
+    text: files.includes(entry.file) ? read(entry.file) : null,
+  }));
   const sitePages = site.map(path => [path, read(path)]);
   const problems = [
     ...localeProblems(sitePages),

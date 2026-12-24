@@ -407,8 +407,7 @@ class KernelRecentRequestsTest {
     }
 
     @Test
-    fun `an append the log refuses by throwing is compensated, and its failure propagates`(): Unit = runTest {
-        // A backend throws only what surely wrote nothing: the store unreachable before the append was sent.
+    fun `an append the store was not reached for is compensated, and its failure propagates`(): Unit = runTest {
         val compensated = mutableListOf<String>()
         val model = aggregate<CartState>("example", "cart") {
             initial { CartState(it.id) }
@@ -420,7 +419,7 @@ class KernelRecentRequestsTest {
         }
         val failing = object : EventLog by log {
             override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
-                throw IOException("The store is unreachable.")
+                AppendOutcome.Unwritable.of(IOException("The store is unreachable."))
         }
         val outcome = runCatching { Kernel(failing).execute(model, command(CreateCart("ahoo"))) }
         outcome.exceptionOrNull().assert().isInstanceOf(IOException::class.java)

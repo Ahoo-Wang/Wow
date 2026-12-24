@@ -23,6 +23,7 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.sink.Sink
+import me.ahoo.wow.spi.sink.SinkCheckpoints
 import me.ahoo.wow.spi.sink.SinkConfig
 import me.ahoo.wow.spi.sink.SinkProvider
 import me.ahoo.wow.spi.sink.StreamSinks
@@ -78,15 +79,25 @@ class ClickHouseSinkProvider : SinkProvider {
             // Which aggregates an access policy governs, as the host's query engine says: recorded in wow_catalog.
             val governed = GovernedAggregates::class.java.takeIf(config.resources::has)
                 ?.let { config.resources.resource(it, null, config.key) }
+            val sinkCheckpoints = SinkCheckpoints::class.java.takeIf(config.resources::has)
+                ?.let { config.resources.resource(it, null, config.key) }
             val processor = processorOf(config)
-            val sinks = ClickHouseSinks(ClientStatements(client.client), manifest, options(config), governed)
+            val sinks = ClickHouseSinks(
+                ClientStatements(client.client),
+                manifest,
+                options(config),
+                governed,
+                processor = processor,
+                sinkCheckpoints = sinkCheckpoints,
+            )
+            sinks.startCatalogRefresh()
             object : StreamSinks {
                 override val processor: String = processor
 
                 override fun sinkOf(context: String, aggregate: String): Sink = sinks.sinkOf(context, aggregate)
 
                 override fun close() {
-                    client.close()
+                    Closing.inReverse(listOf(client, sinks))
                 }
 
                 override fun toString(): String = "ClickHouseSinks(${options(config).database})"
@@ -105,7 +116,8 @@ class ClickHouseSinkProvider : SinkProvider {
             "how the Sink manages its tables: auto creates what is missing, _state's computed columns included, " +
                 "then validates; validate creates nothing and refuses a table that is missing, is not of the Sink's " +
                 "format (its comment's wow-sink-format:1), has other columns or lacks a computed column; none " +
-                "creates and checks nothing. wow.ddl when not set.",
+                "creates nothing and checks only that no table or view says another format than wow-sink-format:1. " +
+                "wow.ddl when not set.",
             Ddl::class.java,
         )
 

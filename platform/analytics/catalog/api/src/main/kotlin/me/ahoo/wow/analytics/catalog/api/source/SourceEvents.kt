@@ -96,18 +96,26 @@ data class WowEnrichmentAdopted(
     val created: Boolean = false,
     val fromAnalyst: Boolean = false,
     val declaredPaths: List<String> = emptyList(),
+    val describedColumns: List<SourceColumn> = emptyList(),
+    val supersededFingerprints: List<String> = emptyList(),
 )
 
 /**
  * The table's `wow_catalog` rows were not adopted, for [reasons]: an untrusted writer, another
- * table's uuid, other columns than the table has. Recorded for the audit when the reasons change. Of an analyst's
+ * table's uuid, or columns that do not match the table. Recorded for the audit when the reasons change. Of an analyst's
  * source, [reasons] are the rows that say an access policy decides the table's rows, empty once none does: the refusal ended.
  *
- * Of a Wow source that its own row says the default rule reads, [governedBy] are the rows that say a policy decides them:
- * no dataset reads it while there is one. Empty once none does, and in an event stored before the field existed.
+ * Of a Wow source, [governedBy] are the rows that say an access policy decides the table's rows when the adopted row
+ * says the default rule, or trusted rows of the table whose access policy differs from the adopted row: no dataset
+ * reads it while there is one. [tightened] are sensitivity marks from newer trusted rows that tighten the source even
+ * while those rows are not adopted. Empty once none applies, and in an event stored before the field existed.
  */
 @Summary("A table's wow_catalog rows were refused")
-data class WowEnrichmentRefused(val reasons: List<String>, val governedBy: List<String> = emptyList())
+data class WowEnrichmentRefused(
+    val reasons: List<String>,
+    val governedBy: List<String> = emptyList(),
+    val tightened: List<FieldSensitivity> = emptyList(),
+)
 
 /**
  * The Wow source's trusted `wow_catalog` row is gone: each value keeps its protection, and the keys it gave are

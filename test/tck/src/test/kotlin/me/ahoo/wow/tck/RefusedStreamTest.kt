@@ -53,6 +53,8 @@ class RefusedStreamTest {
 
         override fun refused(stream: EventStreamRecord): EventStreamRecord? = null
 
+        override fun laterFormat(port: StorePort, type: AggregateType): LaterFormat? = null
+
         fun replaced(stream: EventStreamRecord) = stream.withEvents(refusedEvents)
     }
 

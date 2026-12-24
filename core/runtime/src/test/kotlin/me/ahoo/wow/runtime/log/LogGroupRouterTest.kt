@@ -27,6 +27,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.snapshot.SnapshotStoreRouter
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CreationClaim
@@ -265,8 +266,43 @@ class LogGroupRouterTest {
             third.read(receipts.ref("t", "r-1")).toList().size.assert().isEqualTo(1)
         }
 
+    @Test
+    fun `a group whose store is out of reach leaves the groups after it surely not appended`(): Unit = runBlocking {
+        val outage = StorageUnavailableException("The store is out of reach.")
+        val third = InMemoryEventLog(PARTITIONS)
+        val router = LogGroupRouter(default, mapOf(invoices to failing(outage), receipts to third))
+        val receipt = receipts.ref("t", "r-7")
+        val streams = listOf(
+            stream(orders.ref("t", "o-7")),
+            stream(invoices.ref("t", "i-7")),
+            stream(receipt, version = 1),
+            stream(receipt, version = 2),
+        )
+        val outcomes = router.appendAll(streams.map { Append.of(it) })
+        outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        // Its log was called and threw, which says nothing of its stream.
+        (outcomes[1] as AppendOutcome.Unknown).cause.assert().isSameAs(outage)
+        outcomes.drop(2).forEach { (it as AppendOutcome.Unwritable).cause.assert().isSameAs(outage) }
+        third.read(receipt).toList().assert().isEmpty()
+    }
+
+    @Test
+    fun `an error of a group's log after another share committed is unknown, and one fatal to the JVM is thrown`(): Unit =
+        runBlocking {
+            fun streams(id: String) =
+                listOf(orders, invoices).map { Append.of(stream(it.ref("t", id))) }
+            val error = NoClassDefFoundError("A driver's class.")
+            val outcomes = LogGroupRouter(default, mapOf(invoices to failing(error))).appendAll(streams("8"))
+            outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            (outcomes[1] as AppendOutcome.Unknown).cause.assert().isSameAs(error)
+
+            val fatal = OutOfMemoryError("not really")
+            val router = LogGroupRouter(default, mapOf(invoices to failing(fatal)))
+            runCatching { router.appendAll(streams("9")) }.exceptionOrNull().assert().isSameAs(fatal)
+        }
+
     /** A group's log whose every group commit throws [failure]. */
-    private fun failing(failure: Exception): EventLog = object : EventLog by grouped {
+    private fun failing(failure: Throwable): EventLog = object : EventLog by grouped {
         override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> =
             throw failure
     }

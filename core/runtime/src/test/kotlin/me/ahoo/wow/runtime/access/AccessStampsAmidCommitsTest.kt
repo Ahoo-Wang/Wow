@@ -62,6 +62,7 @@ import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -301,11 +302,9 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
                 reading(Meanwhile().also { it += meanwhile }),
                 InMemoryCheckpointStore().also {
                     if (from > 1) {
-                        it.save(
+                        it.saveAll(
                             testGroup("office"),
-                            subscription.name,
-                            0,
-                            entry(id, from - 1).position.sequence
+                            listOf(Checkpoint.of(subscription.name, 0, entry(id, from - 1).position.sequence)),
                         )
                     }
                 },

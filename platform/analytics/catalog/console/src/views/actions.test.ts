@@ -64,6 +64,8 @@ const SOURCES = [
     status: "ADOPTED",
     approved: true,
     missing: false,
+    sensitivity: [{ path: "phone", level: "confidential" }],
+    claimed: [],
     pending: ["phone"],
   }),
   row("wow-settled", {
@@ -150,23 +152,81 @@ describe("the actions on a source", () => {
     });
   });
 
-  it("name the values whose lower protection is approved, the ones sent (#9966)", () => {
-    const harness = actionHarness(sourceActions(commandsStub(), ALL), [
-      ...SOURCES,
-      row("wow-2", {
-        kind: "WOW",
-        status: "ADOPTED",
-        pending: ["OrderCreated/phone", "OrderCreated/email"],
-      }),
-    ]);
+  it("name the values whose lower protection is approved, with both protections, while sending bare keys (#9966, #10662)", async () => {
+    const wow2 = row("wow-2", {
+      kind: "WOW",
+      status: "ADOPTED",
+      sensitivity: [
+        {
+          event: "OrderCreated",
+          revision: 1,
+          path: "phone",
+          level: "confidential",
+        },
+        {
+          event: "OrderCreated",
+          revision: 1,
+          path: "email",
+          level: "confidential",
+        },
+        {
+          event: "OrderCreated",
+          revision: 1,
+          path: "token",
+          level: "display",
+          strategy: "maskToken",
+        },
+      ],
+      claimed: [
+        {
+          event: "OrderCreated",
+          revision: 1,
+          path: "email",
+          level: "display",
+          keepPrefix: 3,
+          keepSuffix: 4,
+        },
+        {
+          event: "OrderCreated",
+          revision: 1,
+          path: "token",
+          level: "display",
+          keepPrefix: 0,
+          keepSuffix: 4,
+        },
+      ],
+      pending: [
+        "phone@OrderCreated#1",
+        "email@OrderCreated#1",
+        "token@OrderCreated#1",
+      ],
+    });
+    const sent = commandsStub();
+    const harness = actionHarness(sourceActions(sent, ALL), [...SOURCES, wow2]);
     const asked = (place: "row" | "bulk", keys: string[]) =>
       harness.asks("approveLower", place, {}, keys).confirm?.values;
     expect(asked("row", ["wow-2"])).toEqual({
-      pending: "OrderCreated/phone, OrderCreated/email",
+      pending:
+        "phone@OrderCreated#1: confidential → none, email@OrderCreated#1: confidential → display (keep first 3, last 4), token@OrderCreated#1: display (strategy maskToken) → display (keep first 0, last 4)",
     });
     expect(asked("bulk", ["wow", "wow-2", "draft"])).toEqual({
-      pending: "wow: phone; wow-2: OrderCreated/phone, OrderCreated/email",
+      pending:
+        "wow: phone: confidential → none; wow-2: phone@OrderCreated#1: confidential → none, email@OrderCreated#1: confidential → display (keep first 3, last 4), token@OrderCreated#1: display (strategy maskToken) → display (keep first 0, last 4)",
     });
+    const zh = actionHarness(sourceActions(sent, ALL, "zh-CN"), [wow2]);
+    expect(zh.asks("approveLower", "row", {}, ["wow-2"]).confirm?.values).toEqual(
+      {
+        pending:
+          "phone@OrderCreated#1: 机密 → 无, email@OrderCreated#1: 机密 → 脱敏显示（保留前 3 位、后 4 位）, token@OrderCreated#1: 脱敏显示（策略 maskToken） → 脱敏显示（保留前 0 位、后 4 位）",
+      },
+    );
+    // `run` still sends only the bare keys, never the worded transitions.
+    await harness.run("approveLower", "wow-2", {});
+    expect(sent.approveSensitivityChange).toHaveBeenCalledWith(
+      "wow-2",
+      ["phone@OrderCreated#1", "email@OrderCreated#1", "token@OrderCreated#1"],
+      SEEN,
+    );
     for (const words of Object.values(SOURCE_ACTION_WORDS))
       expect(words.approveLowerBody).toContain("{pending}");
   });

@@ -66,5 +66,8 @@ describe("the catalog's views", () => {
     expect(ids(true)).toContain("unapproved");
     expect(ids(false)).not.toContain("unapproved");
     expect(ids(false)).toContain("drafts");
+    expect(sources.record?.rowFields).toEqual(
+      expect.arrayContaining(["state.sensitivity", "state.claimed"]),
+    );
   });
 });

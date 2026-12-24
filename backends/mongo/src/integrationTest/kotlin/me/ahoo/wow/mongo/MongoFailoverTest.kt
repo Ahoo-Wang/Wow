@@ -350,14 +350,12 @@ class MongoFailoverTest {
                 async(Dispatchers.Default) {
                     repeat(APPENDS) { n ->
                         val id = "w$writer-$n"
-                        try {
-                            when (val outcome = log.append(stream(type, id))) {
-                                is AppendOutcome.Committed -> committed += id
-                                is AppendOutcome.Unknown -> unknown += id
-                                else -> throw AssertionError("$id: neither committed nor unknown, $outcome")
-                            }
-                        } catch (_: StorageUnavailableException) {
-                            failed += id
+                        val outcome = log.append(stream(type, id))
+                        when {
+                            outcome is AppendOutcome.Committed -> committed += id
+                            outcome is AppendOutcome.Unknown -> unknown += id
+                            unavailable(outcome) -> failed += id
+                            else -> throw AssertionError("$id: neither committed nor unknown, $outcome")
                         }
                         appended.incrementAndGet()
                     }
@@ -428,11 +426,17 @@ class MongoFailoverTest {
         }
     }
 
+    /** Whether [answer] is an append's that wrote nothing, the store being out of reach. */
+    private fun unavailable(answer: Any?): Boolean =
+        answer is AppendOutcome.Unwritable && answer.cause is StorageUnavailableException
+
     /** [block] again while the set has no primary yet, as a caller retries an unavailable store. */
     private suspend fun <T> retrying(block: suspend () -> T): T = withTimeout(ELECTION_TIMEOUT) {
         while (true) {
             try {
-                return@withTimeout block()
+                val answer = block()
+                if (!unavailable(answer)) return@withTimeout answer
+                delay(POLL_MS)
             } catch (_: MongoException) {
                 delay(POLL_MS)
             } catch (_: StorageUnavailableException) {

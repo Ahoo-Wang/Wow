@@ -365,6 +365,10 @@ class HttpNode(
     @Volatile
     var appendGate: CompletableDeferred<Unit>? = null
 
+    /** While set, every append answers [AppendOutcome.Unwritable] with it before touching [log]. */
+    @Volatile
+    var unwritable: Throwable? = null
+
     /** While set, completed once the next append is in [log]. */
     @Volatile
     var appended: CompletableDeferred<Unit>? = null
@@ -391,6 +395,9 @@ class HttpNode(
         override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String) =
             ensureAvailable().let { log.findByRequestId(type, tenantId, requestId) }
 
+        override suspend fun findByRequestId(ref: AggregateRef, requestId: String) =
+            ensureAvailable().let { log.findByRequestId(ref, requestId) }
+
         // The events model in memory scans the log by its partitions' heads.
         override suspend fun head(partition: Int): Long? = ensureAvailable().let { log.head(partition) }
 
@@ -398,6 +405,7 @@ class HttpNode(
             ensureAvailable().let { log.heads(partitions) }
 
         override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+            unwritable?.let { return AppendOutcome.Unwritable(it) }
             appendGate?.await()
             return log.append(stream, transport).also { appended?.complete(Unit) }
         }

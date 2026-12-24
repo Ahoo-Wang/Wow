@@ -13,11 +13,16 @@
 
 package me.ahoo.wow.elasticsearch
 
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StorePool
+import me.ahoo.wow.tck.LaterFormat
+import me.ahoo.wow.tck.StorePort
 import me.ahoo.wow.tck.StoreTck
+import java.io.StringReader
 
 /**
  * The whole Elasticsearch store, opened through its provider as the host opens it: it holds snapshots only, so it runs
@@ -31,4 +36,18 @@ class ElasticsearchStoreTck : StoreTck() {
 
     /** It holds no log, so no stream to refuse. */
     override fun refused(stream: EventStreamRecord): EventStreamRecord? = null
+
+    /** The format the index of [type]'s snapshots records in its mapping's `_meta`; it holds no other port. */
+    override fun laterFormat(port: StorePort, type: AggregateType): LaterFormat? {
+        if (port != StorePort.SNAPSHOTS) return null
+        val index = ElasticsearchFixture.names.snapshots(type.context, type.name)
+        recordFormat(index, ElasticsearchSnapshotIndex.FORMAT + 1)
+        return LaterFormat.of(index) { recordFormat(index, ElasticsearchSnapshotIndex.FORMAT) }
+    }
+
+    /** Records [format] in the `_meta` of [index]'s mapping, which a mapping update replaces whole. */
+    private fun recordFormat(index: String, format: Int) {
+        val meta = """{"_meta":{"wow_index":"${ElasticsearchSnapshotIndex.KIND}","wow_format":$format}}"""
+        ElasticsearchFixture.client.indices().putMapping { it.index(index).withJson(StringReader(meta)) }.join()
+    }
 }

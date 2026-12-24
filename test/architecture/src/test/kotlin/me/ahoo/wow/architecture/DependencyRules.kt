@@ -157,6 +157,8 @@ object DependencyRules {
         "QueryGateway", "QueryModule", "CrossTenantAudit",
         // Which aggregates the engine's access policies govern, a resource the host gives the Sinks it opens.
         "policy.GovernedAggregates",
+        // Whether an aggregate's log holds commits, a resource the host gives dataset backends on cold start.
+        "dataset.AggregateLogPresence",
         // The application's ports the engine is built of.
         "policy.ReadAuthorizer", "policy.DatasetPolicyResolver", "policy.DatasetAccessSourceResolver",
         "policy.SourceAccessDecision", "dataset.QueryDatasetAccessSource", "filter.QueryType",

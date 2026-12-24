@@ -77,11 +77,11 @@ object SourceTokenRules {
     )
 
     /**
-     * A backend decides what a `wow.ddl` mode does through `Ddl.ensure` or `Ddl.apply` (and `Ddl.creates`,
-     * `Ddl.checks`), so each mode means the same in every store: its code names no mode, but for a parameter's default.
+     * A backend decides what a `wow.ddl` mode does through `Ddl.creates` and `Ddl.checks`, so each mode means the same
+     * in every store: its code names no mode, but for a parameter's default.
      */
     val BACKENDS_BRANCH_NO_DDL_MODE = SourceTokenRule(
-        name = "the backends name no ddl mode outside Ddl.ensure and Ddl.apply",
+        name = "the backends name no ddl mode outside Ddl.creates and Ddl.checks",
         modules = listOf(
             ArchitectureRules.POSTGRES.dir,
             ArchitectureRules.MONGO.dir,

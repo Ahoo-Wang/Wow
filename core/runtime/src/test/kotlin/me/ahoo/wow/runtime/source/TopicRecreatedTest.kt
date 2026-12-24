@@ -34,6 +34,7 @@ import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.SourceMessage
@@ -156,7 +157,7 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
             eventually { checkpoints.list(groupOf(first, A)).sumOf { it.position } == 3L }
             first.stop()
             // A checkpoint a pre-release, or a source that told no incarnation, saved under no incarnation.
-            checkpoints.save(CheckpointGroup.of(first.group), BOARD, 0, 9)
+            checkpoints.saveAll(CheckpointGroup.of(first.group), listOf(Checkpoint.of(BOARD, 0, 9)))
             source.recreate(B)
             write(*(10 until 30).map { "o-$it" }.toTypedArray())
             val warnings = warningsOf<TopicSubscriptions>()
@@ -367,16 +368,16 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
     fun `a node that cannot read the earlier incarnations' checkpoints reads the topic once it can judge them, and says so`(): Unit =
         runBlocking {
             val warnings = warningsOf<TopicSubscriptions>()
-            val base = CheckpointGroup.of(reading().group)
+            val base = reading().group
             // The lease group's checkpoints cannot be read at first: the join waits until it can tell none of them is
             // unadopted (#8064), then the report of the earlier incarnations fails, and the topic is read all the same.
             val reads = AtomicInteger()
             val failing = object : CheckpointStore by checkpoints {
-                override suspend fun list(group: CheckpointGroup): List<Checkpoint> =
+                override suspend fun listByIncarnation(group: LeaseGroup): Map<String, List<Checkpoint>> =
                     if (group == base && reads.incrementAndGet() in setOf(1, 2, 4)) {
                         throw IllegalStateException("The store is down.")
                     } else {
-                        checkpoints.list(group)
+                        checkpoints.listByIncarnation(group)
                     }
             }
             reading(checkpoints = failing).also {
@@ -414,7 +415,7 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
     }
 
     @Test
-    fun `a source that tells no incarnation keeps its checkpoints under none, and records none`(): Unit =
+    fun `a source that tells no incarnation keeps its checkpoints under none`(): Unit =
         runBlocking {
             val subscriptions = start("node-1")
             topics.publish(orderRecord("o-1", 1))
@@ -422,7 +423,7 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
             eventually { checkpoints.list(CheckpointGroup.of(subscriptions.group)).isNotEmpty() }
             val names = checkpoints.list(CheckpointGroup.of(subscriptions.group)).map { it.subscription }
             names.distinct().assert().containsExactly(BOARD)
-            checkpoints.incarnations(subscriptions.group).assert().isEmpty()
+            checkpoints.listByIncarnation(subscriptions.group).keys.assert().containsExactly("")
             TopicIncarnations(
                 ORDER_TOPIC,
                 testLeaseGroup("g"),

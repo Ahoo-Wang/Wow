@@ -219,13 +219,16 @@ internal class TopicAssembly(private val wiring: NodeWiring, private val manifes
         val requirements = ArrayList<TopicRequirement>()
         contexts.forEach { context ->
             val partitions = context.backends.log.partitions
-            if (context.intake != null) {
-                // A node that takes the ledger's commands alone creates the topic, and runs without them on another
-                // count: it did not need the topic before it published its ledger.
+            val takes = takesCommands(context.context)
+            val optional = !takes && sources.ddl == Ddl.VALIDATE && options.ledger?.automatic == true
+            if (context.intake != null && !optional) {
+                // A node that takes the ledger's commands alone creates the topic under auto, requires it under
+                // validate when ledger publishing is explicit, and leaves it to ledgerTopicReady under auto publishing
+                // (#10655); on another partition count it warns and runs without ledger commands.
                 requirements += TopicRequirement(
                     sources.commandsOf(context.context),
                     partitions,
-                    if (takesCommands(context.context)) TopicRequirement.Count.EXACT else TopicRequirement.Count.ANY,
+                    if (takes) TopicRequirement.Count.EXACT else TopicRequirement.Count.ANY,
                     "the command topic of context ${context.context}, with as many partitions as its log",
                 )
             }

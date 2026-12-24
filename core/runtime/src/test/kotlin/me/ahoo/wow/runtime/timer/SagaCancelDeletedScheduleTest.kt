@@ -199,7 +199,7 @@ class SagaCancelDeletedScheduleTest {
     private suspend fun ServiceNode.checkpoint(subscription: String, ref: AggregateRef): Long {
         val context = context(SHOP)
         val partition = Partitioner.partitionOf(ref, context.backends.log.partitions)
-        return context.backends.checkpoints.load(CheckpointGroup.of(context.group), subscription, partition) ?: 0L
+        return context.backends.checkpoints.loadCheckpoint(CheckpointGroup.of(context.group), subscription, partition)?.position ?: 0L
     }
 
     @Test
@@ -345,7 +345,7 @@ class SagaCancelDeletedScheduleTest {
             val stockPartition = Partitioner.partitionOf(targetItem, STOCK_PARTITIONS)
             eventually {
                 val intake = CheckpointGroup.of(intakeGroup(stockCtx.group.service, stockCtx.group.name))
-                (stockCtx.backends.checkpoints.load(intake, "wow.commands", stockPartition) ?: 0L) >= 1L
+                (stockCtx.backends.checkpoints.loadCheckpoint(intake, "wow.commands", stockPartition)?.position ?: 0L) >= 1L
             }
 
             topics.messages(SHOP_RECEIPTS).assert().isEmpty()

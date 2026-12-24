@@ -86,16 +86,25 @@ class QueryAggregationBudgetTest {
     }
 
     @Test
-    fun `an aggregation that names no limit is held to the list size by its default`() {
-        val query = AggregationQuery(
+    fun `an aggregation that names no limit takes the smaller of 100 and maxListSize, and ungrouped skips size check`() {
+        val grouped = AggregationQuery(
             groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
             metrics = listOf(AggregationMetric.Count("count")),
         )
-        expectAllowed(QueryType.AGGREGATION, query, budget(maxListSize = AggregationQuery.DEFAULT_LIMIT))
-        expectAllowed(QueryType.AGGREGATION, query, budget(maxListSize = 0))
-        assertThrows<QueryRequestException> { budget(maxListSize = AggregationQuery.DEFAULT_LIMIT - 1).check(query) }
+        val summary = AggregationQuery(metrics = listOf(AggregationMetric.Count("count")))
+
+        expectAllowed(QueryType.AGGREGATION, grouped, budget(maxListSize = AggregationQuery.DEFAULT_LIMIT))
+        expectAllowed(QueryType.AGGREGATION, grouped, budget(maxListSize = 50))
+        expectAllowed(QueryType.AGGREGATION, grouped, budget(maxListSize = 0))
+        expectAllowed(QueryType.AGGREGATION, grouped.copy(limit = 50), budget(maxListSize = 50))
+        assertThrows<QueryRequestException> { budget(maxListSize = 50).check(grouped.copy(limit = 51)) }
             .violation.assert()
-            .isEqualTo(QueryViolation.SizeOutOfRange("HTTP", "aggregation query limit", 100, 1, 99, "limit"))
+            .isEqualTo(QueryViolation.SizeOutOfRange("HTTP", "aggregation query limit", 51, 1, 50, "limit"))
+
+        // Without groupBy the answer is always one row, so no size check applies even below 100 or with a large limit.
+        expectAllowed(QueryType.AGGREGATION, summary, budget(maxListSize = 50))
+        expectAllowed(QueryType.AGGREGATION, summary, budget(maxListSize = 1))
+        expectAllowed(QueryType.AGGREGATION, summary.copy(limit = 1001), budget(maxListSize = 50))
     }
 
     @Test
@@ -135,7 +144,11 @@ class QueryAggregationBudgetTest {
         )
         expectRejected(
             QueryType.AGGREGATION,
-            AggregationQuery(metrics = listOf(AggregationMetric.Count("count")), limit = 1001),
+            AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
+                metrics = listOf(AggregationMetric.Count("count")),
+                limit = 1001,
+            ),
         )
     }
 

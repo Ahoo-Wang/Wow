@@ -16,6 +16,7 @@ package me.ahoo.wow.migrate
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -246,6 +247,86 @@ class EventStreamExporterTest {
     fun `a log V10 has not written to since the import should be rolled back by switching back`(): Unit = runTest {
         exporter().scan(NineXExample.CONTEXT).verdict.assert()
             .isEqualTo("VERDICT example: roll back by switching back: 9.x holds every stream V10 holds")
+    }
+
+    @Test
+    fun `a log holding the context schedule aggregate passes the scan, exports the others and counts none of the job`(): Unit =
+        runTest {
+            val scheduleType = ScheduleJobs.typeOf(NineXExample.CONTEXT)
+            val job1 = lastOrder.copyWith(
+                ref = scheduleType.ref("(0)", "nightly"),
+                version = 1,
+                commandId = "v10-enable-1",
+                requestId = "v10-enable-1",
+                commandType = ScheduleJobs.ENABLE_JOB,
+                events = listOf(EventRecord(ScheduleJobs.JOB_ENABLED, 1, """{"job":"nightly"}""")),
+            )
+            val job2 = job1.copyWith(
+                version = 2,
+                commandId = "v10-tick-1",
+                requestId = "v10-tick-1",
+                commandType = ScheduleJobs.TICK_JOB,
+                events = listOf(EventRecord(ScheduleJobs.JOB_TICKED, 1, """{"timer":"tick","slot":1}""")),
+            )
+            log.append(job1).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            log.append(job2).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+
+            // With only the schedule aggregate written by V10, 9.x already holds every stream that goes back.
+            val beforeDomain = exporter().scan(NineXExample.CONTEXT)
+            beforeDomain.passed.assert().isTrue()
+            beforeDomain.missing.assert().isEqualTo(0)
+            beforeDomain.streams[scheduleType].assert().isEqualTo(2L)
+            beforeDomain.render().assert().contains("example.schedule: 2 streams (stay in V10)")
+            beforeDomain.verdict.assert()
+                .isEqualTo("VERDICT example: roll back by switching back: 9.x holds every stream V10 holds")
+            exporter().export(beforeDomain).also {
+                it.exported.assert().isEqualTo(0)
+                it.already.assert().isEqualTo(8)
+            }
+
+            // Beside V10's own domain streams, the schedule streams stay in V10 and are counted in neither exported nor already.
+            val written = writtenByV10()
+            val scan = exporter(ExportOptions(pageSize = 2, restart = true)).scan(NineXExample.CONTEXT)
+            scan.passed.assert().isTrue()
+            scan.missing.assert().isEqualTo(3)
+            scan.streams.assert().isEqualTo(mapOf(cartType to 6L, orderType to 5L, scheduleType to 2L))
+            scan.render().assert()
+                .contains("example.schedule: 2 streams (stay in V10)")
+                .contains("3 not in 9.x")
+                .contains("VERDICT example: roll back by export: 3 streams go back to 9.x")
+            scan.closedAt.assert().isNull()
+
+            val progress = exporter(ExportOptions(pageSize = 2, restart = true)).export(scan)
+            progress.exported.assert().isEqualTo(3)
+            progress.already.assert().isEqualTo(8)
+            checkpoints.load().exportOf(NineXExample.CONTEXT)!!.already.assert().isEqualTo(8)
+            target.written.map { converter.convert(it) }.toSet().assert().isEqualTo(written.toSet())
+            exporter().verify(scan).all { it.passed }.assert().isTrue()
+
+            exporter(ExportOptions(pageSize = 2, restart = true)).export(exporter().scan(NineXExample.CONTEXT)).also {
+                it.exported.assert().isEqualTo(0)
+                it.already.assert().isEqualTo(11)
+            }
+        }
+
+    @Test
+    fun `a type of the service without a 9x aggregate still refuses the export`(): Unit = runTest {
+        val invoice = lastOrder.copyWith(
+            ref = AggregateType(NineXExample.CONTEXT, "invoice").ref(lastOrder.ref.tenantId, "inv-1"),
+            version = 1,
+            commandId = "v10-invoice",
+            requestId = "v10-invoice",
+            commandType = "example.invoice.IssueInvoice",
+            events = listOf(EventRecord("example.invoice.InvoiceIssued", 1, "{}")),
+        )
+        log.append(invoice).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        val scan = exporter().scan(NineXExample.CONTEXT)
+        scan.passed.assert().isFalse()
+        scan.problems.assert().isEqualTo(
+            mapOf("the V10 aggregate example.invoice has no 9.x aggregate in the map" to 1L),
+        )
+        assertThrows<IllegalStateException> { exporter().export(scan) }
+        target.written.assert().isEmpty()
     }
 
     @Test

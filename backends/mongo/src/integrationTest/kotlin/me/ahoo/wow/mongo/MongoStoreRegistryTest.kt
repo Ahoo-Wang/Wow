@@ -141,21 +141,14 @@ class MongoStoreRegistryTest {
     }
 
     @Test
-    fun `a record the store's connection fails to write is thrown as transient, to be retried`(): Unit = runBlocking {
+    fun `a record the store's connection fails to write fails as transient, to be retried`(): Unit = runBlocking {
         val context = MongoLogFixture.newContext("registry")
         withoutItsRecord(context)
         val lost =
             faulty(record = { throw MongoSocketReadTimeoutException("no reply", ServerAddress(), IOException("lost")) })
 
-        assertThrownBy<StorageUnavailableException> {
-            runBlocking {
-                log(
-                    context,
-                    Ddl.VALIDATE,
-                    lost
-                ).append(stream(AggregateType(context, ORDER).ref("tenant", "a")))
-            }
-        }
+        log(context, Ddl.VALIDATE, lost).append(stream(AggregateType(context, ORDER).ref("tenant", "a")))
+            .unwritten<StorageUnavailableException>()
 
         val ref = AggregateType(context, ORDER).ref("t", "o-1")
         val auto = MongoTimerStore(client, database, context, PARTITIONS).also { it.createSchema() }

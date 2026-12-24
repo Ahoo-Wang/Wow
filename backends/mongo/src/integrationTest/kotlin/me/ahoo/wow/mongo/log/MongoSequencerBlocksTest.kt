@@ -24,6 +24,7 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.mongo.unwritten
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.ExecutionLease
 import org.bson.Document
@@ -185,9 +186,9 @@ class MongoSequencerBlocksTest : MongoLogFixtures() {
         val near = MongoEventLog.MAX_SEQUENCE - MongoEventLog.BLOCK + 1
         counters(context).updateOne(Filters.eq("_id", 0), Updates.set(MongoEventLog.SEQUENCE, near))
 
-        assertThrownBy<IllegalStateException> {
-            runBlocking { log.append(stream("a", 1, aggregate = AggregateType(context, "order"))) }
-        }.hasMessageContaining("fewer than ${MongoEventLog.BLOCK} sequences left")
+        log.append(stream("a", 1, aggregate = AggregateType(context, "order")))
+            .unwritten<IllegalStateException>().assert()
+            .hasMessageContaining("fewer than ${MongoEventLog.BLOCK} sequences left")
 
         counter(context).getLong(MongoEventLog.SEQUENCE).assert().isEqualTo(near)
         MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(collection(context, "order"))

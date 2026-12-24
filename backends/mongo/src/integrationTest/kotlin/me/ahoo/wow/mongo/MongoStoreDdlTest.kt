@@ -220,7 +220,7 @@ class MongoStoreDdlTest {
     private fun logCollection(context: String) = MongoNames.of("wow_log", context, "order")
 
     @Test
-    fun `none creates and checks nothing`() {
+    fun `none creates nothing, and passes over what does not exist`() {
         val context = MongoLogFixture.newContext("ddl")
         val timers = MongoTimerStore(client, database, context, 4, ddl = Ddl.NONE)
         timers.createSchema()

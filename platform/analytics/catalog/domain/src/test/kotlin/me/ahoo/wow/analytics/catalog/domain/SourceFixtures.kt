@@ -135,6 +135,7 @@ object SourceFixtures {
         eventRevisions = mapOf("order_placed" to 1),
         fingerprint = fingerprint,
         columnsHash = CatalogTrust.columnsHash(table.columns),
+        columns = table.columns,
         writtenAt = writtenAt,
         writer = writer,
         access = access,

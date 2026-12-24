@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
 import java.time.Instant
@@ -46,9 +47,9 @@ internal data class ExportOptions(
 
 /**
  * What the scan of a V10 [context]'s log found, up to the [heads] of its partitions when it started: the [streams]
- * of each mapped aggregate type, how many of them 9.x does not hold yet ([missing]), and why some of those cannot go
- * back ([problems], each with the number of streams it stops, and the earliest commit time among them in
- * [firstRefused]; [conflicts], streams 9.x holds otherwise).
+ * of each aggregate type in the log (including `<context>.schedule`, which stays in V10), how many of them 9.x does
+ * not hold yet ([missing]), and why some of those cannot go back ([problems], each with the number of streams it
+ * stops, and the earliest commit time among them in [firstRefused]; [conflicts], streams 9.x holds otherwise).
  */
 internal data class ExportScan(
     val context: String,
@@ -82,8 +83,12 @@ internal data class ExportScan(
         }
 
     fun render(): String = buildString {
+        val schedule = ScheduleJobs.typeOf(context)
         append("$context: ${streams.values.sum()} streams up to the heads, $missing not in 9.x")
-        streams.forEach { (type, count) -> append("\n  $type: $count streams") }
+        streams.forEach { (type, count) ->
+            append("\n  $type: $count streams")
+            if (type == schedule) append(" (stay in V10)")
+        }
         problems.forEach { (problem, count) ->
             val first = firstRefused[problem]?.let { ", the first committed at ${Instant.ofEpochMilli(it)}" }.orEmpty()
             append("\n  REFUSED $problem ($count streams$first)")
@@ -131,8 +136,9 @@ internal data class ExportCount(
  * - **Scan** ([scan]): every partition of the context's log, up to the head each had when the scan started, is read
  *   and each stream looked up in 9.x by its instance and version: one 9.x holds is skipped; one it holds otherwise (a
  *   different command or tenant) is a conflict; one it lacks must go back, and a V10-only type in it (an aggregate no
- *   9.x aggregate maps to, an event at a revision or name the map does not reach) refuses the export. Nothing is
- *   written; the scan also counts each type's streams for [verify].
+ *   9.x aggregate maps to, other than `<context>.schedule` which holds no fact of 9.x and stays in V10, or an event at
+ *   a revision or name the map does not reach) refuses the export. Nothing is written; the scan also counts each type's
+ *   streams for [verify].
  * - **Export** ([export]): the partitions again, from each one's checkpoint up to the scan's heads, the streams 9.x
  *   lacks written to it a page at a time. It is idempotent: a stream 9.x already holds is skipped, so a stopped run
  *   resumes, and a run again writes nothing.
@@ -170,7 +176,7 @@ internal class EventStreamExporter(
         val conflicts = ConcurrentHashMap.newKeySet<String>()
         forEachPartition(heads) { partition, head ->
             walk(log, partition, null, head) { page ->
-                val missingOf = missingOf(page) { conflicts += it }
+                val missingOf = missingOf(context, page) { conflicts += it }
                 page.forEach { streams.computeIfAbsent(it.stream.ref.type) { AtomicLong() }.incrementAndGet() }
                 missingOf.forEach { entry ->
                     missing.incrementAndGet()
@@ -216,8 +222,11 @@ internal class EventStreamExporter(
         )
         forEachPartition(scan.heads) { partition, head ->
             walk(log, partition, start.partitions[partition], head) { page ->
-                val missing = missingOf(page) { throw MigrationException("$it: 9.x was written since the scan.") }
-                already.addAndGet((page.size - missing.size).toLong())
+                val considered = page.filterNot { staysInV10(context, it) }
+                val missing = missingOf(context, considered) {
+                    throw MigrationException("$it: 9.x was written since the scan.")
+                }
+                already.addAndGet((considered.size - missing.size).toLong())
                 val written = write(missing)
                 exported.addAndGet(written.toLong())
                 already.addAndGet((missing.size - written).toLong())
@@ -225,7 +234,7 @@ internal class EventStreamExporter(
                     checkpoint.copy(
                         partitions = checkpoint.partitions + (partition to page.last().position.sequence),
                         exported = checkpoint.exported + written,
-                        already = checkpoint.already + page.size - written,
+                        already = checkpoint.already + considered.size - written,
                     )
                 }
                 progress(report(done = false))
@@ -277,11 +286,17 @@ internal class EventStreamExporter(
         }
 
     /**
-     * The entries of [page] whose streams 9.x does not hold; [conflict] gets each 9.x holds otherwise. An entry of a
-     * type no single 9.x aggregate maps to is missing: it has no 9.x form to be found in.
+     * The entries of [page] whose streams 9.x does not hold; [conflict] gets each 9.x holds otherwise. Entries of
+     * [ScheduleJobs.typeOf] hold no fact of 9.x and stay in V10, so they are passed over. Any other entry of a type no
+     * single 9.x aggregate maps to is missing: it has no 9.x form to be found in.
      */
-    private suspend fun missingOf(page: List<LogEntry>, conflict: (String) -> Unit): List<LogEntry> =
-        page.groupBy { reverter.aggregateOf(it.stream.ref.type) }.flatMap { (aggregate, entries) ->
+    private suspend fun missingOf(
+        context: String,
+        page: List<LogEntry>,
+        conflict: (String) -> Unit,
+    ): List<LogEntry> = page.filterNot { staysInV10(context, it) }
+        .groupBy { reverter.aggregateOf(it.stream.ref.type) }
+        .flatMap { (aggregate, entries) ->
             if (aggregate == null) {
                 return@flatMap entries
             }
@@ -294,6 +309,10 @@ internal class EventStreamExporter(
                 false
             }
         }
+
+    /** Whether [entry] belongs to [context]'s built-in schedule aggregate, which holds no fact of 9.x and stays in V10. */
+    private fun staysInV10(context: String, entry: LogEntry): Boolean =
+        entry.stream.ref.type == ScheduleJobs.typeOf(context)
 
     private fun conflictOf(entry: LogEntry, held: NineXStoredStream?): String? {
         val stream = entry.stream

@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.observation.ObservedEvent.AccessStamped.Cause
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -161,7 +162,10 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
             val group = LeaseGroup.of("service", "office")
             val checkpoints = InMemoryCheckpointStore()
             suspend fun passes() =
-                checkpoints.save(CheckpointGroup.of(group), AccessStamping.NAME, 0, checkNotNull(log.head(0)))
+                checkpoints.saveAll(
+                    CheckpointGroup.of(group),
+                    listOf(Checkpoint.of(AccessStamping.NAME, 0, checkNotNull(log.head(0)))),
+                )
             // A run walks a page of one aggregate, then its deadline passed.
             val paged = object : EventLog by log, AccessWalks by log {
                 override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =

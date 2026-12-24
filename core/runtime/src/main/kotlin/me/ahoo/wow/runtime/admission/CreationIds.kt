@@ -38,7 +38,8 @@ import kotlin.time.Duration
 
 /**
  * The streams already committed for a request, and the claims of creations not committed yet: what admission reads
- * before it gives a creation command without an id one. None of its members has a default and it is no `fun
+ * before it gives a creation command without an id one, and before it refuses a command its validators find invalid
+ * ([RefusedRetries]). None of its members has a default and it is no `fun
  * interface`, so that a lambda cannot stand for it: one that looked requests up and kept its claims to itself left
  * the node's own gateway drawing a new id for every attempt (#6518). Build one with [of].
  */
@@ -179,20 +180,40 @@ class CreationIds(
         ownership: Ownership = Ownership.OWNER,
     ): String? {
         val caller = ownership.scopeOf(scope)
-        val partitions = committed.partitions(type)
-        val aimed = aim(type, tenantId, Partitioner.slotOfRequest(type, tenantId, requestId), partitions)
+        val aimed = aimedAt(type, tenantId, requestId)
+        return when (val held = held(type, tenantId, requestId, aimed)) {
+            is EventStreamRecord -> if (admits(held.scope, caller)) held.ref.id else besides(held.ref)
+            RequestLookup.Voided -> null
+            null -> aimed ?: claimed(type, tenantId, requestId, scope, caller)
+        }
+    }
+
+    /**
+     * What holds [requestId]'s key where a command to [ref] meets it, if anything: in [ref]'s partition, or, when it names
+     * no aggregate, where [idOf] looks before it gives a creation its id. Nothing is claimed ([RefusedRetries]).
+     */
+    internal suspend fun find(ref: AggregateRef, requestId: String): RequestLookup? = if (ref.isAssigned) {
+        committed.find(ref, requestId)
+    } else {
+        held(ref.type, ref.tenantId, requestId, aimedAt(ref.type, ref.tenantId, requestId))
+    }
+
+    /** What holds [requestId]'s key: in the partition of [aimed], the id aimed at it, or across [type] without one. */
+    private suspend fun held(type: AggregateType, tenantId: String, requestId: String, aimed: String?): RequestLookup? =
         if (aimed != null) {
-            return when (val found = committed.find(type.ref(tenantId, aimed), requestId)) {
-                is EventStreamRecord -> if (admits(found.scope, caller)) found.ref.id else besides(found.ref)
-                RequestLookup.Voided -> null
-                null -> aimed
-            }
+            committed.find(type.ref(tenantId, aimed), requestId)
+        } else {
+            committed.find(type, tenantId, requestId)
         }
-        when (val found = committed.find(type, tenantId, requestId)) {
-            is EventStreamRecord -> return if (admits(found.scope, caller)) found.ref.id else besides(found.ref)
-            RequestLookup.Voided -> return null
-            null -> Unit
-        }
+
+    /** A new id for [requestId]'s aggregate of [type] in [scope], drawn and claimed: the request's first claim holds. */
+    private suspend fun claimed(
+        type: AggregateType,
+        tenantId: String,
+        requestId: String,
+        scope: Scope,
+        caller: Scope,
+    ): String {
         val drawn = generated(type, ids.aggregates.next(type))
         val claim = committed.claim(type, tenantId, requestId, CreationClaim(drawn, scope))
         return when {
@@ -201,6 +222,10 @@ class CreationIds(
             else -> besides(type.ref(tenantId, claim.aggregateId))
         }
     }
+
+    /** An id aimed at [requestId]'s slot, and so in the partition its key is looked up in; null when none can be aimed. */
+    private fun aimedAt(type: AggregateType, tenantId: String, requestId: String): String? =
+        aim(type, tenantId, Partitioner.slotOfRequest(type, tenantId, requestId), committed.partitions(type))
 
     /**
      * An id of [type] in [tenantId] aimed at [slot] across [Partitioner.SLOTS], falling back to `slot % partitions` of

@@ -82,9 +82,8 @@ class NodeSubscriptionsTest {
     fun `a running node shows each subscription in the partitions it runs, behind, parking or paused, and the orphans`(): Unit =
         runBlocking {
             val stores = backends.backends(BANK)
-            stores.checkpoints.save(RUNS_IN, "Old.onDeposit", 0, 5)
-            stores.checkpoints.save(RUNS_IN, "Old.onDeposit", 3, 2)
-            stores.checkpoints.save(RUNS_IN, "wow.transport-sink.account", 0, 7)
+            val old = listOf(Checkpoint.of("Old.onDeposit", 0, 5), Checkpoint.of("Old.onDeposit", 3, 2))
+            stores.checkpoints.saveAll(RUNS_IN, old + Checkpoint.of("wow.transport-sink.account", 0, 7))
             val type = AggregateType(BANK, "account")
             repeat(3) {
                 stores.ledger.park(
@@ -148,9 +147,9 @@ class NodeSubscriptionsTest {
     fun `a node not running yet shows where the checkpoints stand, and neither counts nor tells orphans`(): Unit =
         runBlocking {
             val checkpoints = backends.backends(BANK).checkpoints
-            checkpoints.save(RUNS_IN, "wow.snapshot", 2, 7)
+            checkpoints.saveAll(RUNS_IN, listOf(Checkpoint.of("wow.snapshot", 2, 7)))
             // The application's subscriptions are registered as the node starts: until then, none is an orphan.
-            checkpoints.save(RUNS_IN, FAILING, 1, 3)
+            checkpoints.saveAll(RUNS_IN, listOf(Checkpoint.of(FAILING, 1, 3)))
 
             val view = node.subscriptionsView(NodeSample.EMPTY, maxParked = 10)
 

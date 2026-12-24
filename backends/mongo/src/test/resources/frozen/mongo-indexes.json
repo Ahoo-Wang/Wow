@@ -134,15 +134,6 @@
       "name" : "checkpoint_key",
       "unique" : true
     } ],
-    "topic_incarnations" : [ {
-      "key" : {
-        "service" : 1,
-        "lease_group" : 1,
-        "incarnation" : 1
-      },
-      "name" : "topic_incarnation_key",
-      "unique" : true
-    } ],
     "leases" : [ {
       "key" : {
         "service" : 1,

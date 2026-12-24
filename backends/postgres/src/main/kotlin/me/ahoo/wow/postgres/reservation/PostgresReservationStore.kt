@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.postgres.PostgresEnsuredTables
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.inTransaction
@@ -33,7 +34,6 @@ import me.ahoo.wow.spi.reservation.ReservationLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
-import me.ahoo.wow.spi.schema.EnsuredOnce
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.sql.Connection
@@ -67,7 +67,7 @@ class PostgresReservationStore(
     /** How the store's tables are managed: created when missing by default. */
     private val ddl: Ddl = Ddl.AUTO,
 ) : ReservationStore {
-    private val created = EnsuredOnce<String, PostgresReservationTables>()
+    private val created = PostgresEnsuredTables<String, PostgresReservationTables>()
 
     /**
      * Nothing to create up front: each aggregate type's table is created on its first use, since the store does not
@@ -77,19 +77,15 @@ class PostgresReservationStore(
 
     /**
      * The table of [type]'s reservations, created on [connection] when this store has not yet made sure of it;
-     * refuses one recorded in another format, or one without a record ([PostgresFormat]).
+     * refuses one recorded in another format, or one without a record ([PostgresFormat]). Under `ddl: none` a table
+     * that does not exist yet is not remembered, so its format is checked once it does.
      */
     private fun tablesOf(connection: Connection, type: AggregateType): PostgresReservationTables =
-        created.get(type.toString()) {
-            PostgresReservationTables(type.context, type.name).also { tables ->
-                PostgresFormat.schema(
-                    connection,
-                    ddl,
-                    listOf(tables.name to PostgresReservationTables.FORMAT),
-                    tables.ddl,
-                )
-            }
-        }
+        created.getIfPresent(type.toString()) {
+            val tables = PostgresReservationTables(type.context, type.name)
+            val formats = listOf(tables.name to PostgresReservationTables.FORMAT)
+            tables.takeIf { PostgresFormat.schema(connection, ddl, formats, tables.ddl) }
+        } ?: PostgresReservationTables(type.context, type.name)
 
     override suspend fun reserve(
         scope: ReservationScope,

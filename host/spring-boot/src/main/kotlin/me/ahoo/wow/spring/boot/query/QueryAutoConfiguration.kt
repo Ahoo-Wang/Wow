@@ -27,14 +27,13 @@ import me.ahoo.wow.client.RoutedQueryApi
 import me.ahoo.wow.client.UserCredential
 import me.ahoo.wow.http.ops.QueryIndexDrops
 import me.ahoo.wow.http.query.HttpQueries
-import me.ahoo.wow.http.read.CommittedStateReads
-import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.ContextQueries
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.admission.AdaptiveLimitOptions
 import me.ahoo.wow.query.admission.AdaptiveQueryLimits
 import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.cache.QueryCountCache
+import me.ahoo.wow.query.dataset.AggregateLogPresence
 import me.ahoo.wow.query.dataset.DatasetQueryGateways
 import me.ahoo.wow.query.dataset.DatasetVisibility
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -49,8 +48,6 @@ import me.ahoo.wow.query.policy.DatasetPolicyResolver
 import me.ahoo.wow.query.policy.GovernedAggregates
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.ReadAuthorizer
-import me.ahoo.wow.query.read.InProcessQueryApi
-import me.ahoo.wow.query.read.ReadModels
 import me.ahoo.wow.query.schema.MaskStrategyResolver
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
@@ -256,6 +253,13 @@ class QueryAutoConfiguration {
         @InternalWowApi
         fun wowGovernedAggregates(engine: ObjectProvider<QueryEngine>): GovernedAggregates =
             GovernedAggregates.deferred { engine.getObject().access.governedAggregates() }
+
+        /** Cold-start per-aggregate log commit probe for dataset backends whose Sink table does not exist yet. */
+        @Bean
+        @ConditionalOnMissingBean
+        @InternalWowApi
+        fun wowAggregateLogPresence(node: ObjectProvider<ServiceNode>): AggregateLogPresence =
+            HostDatasets.logPresence(node)
 
         /**
          * Layer 2 remote partial-evaluation client calling each owning context's internal
@@ -598,27 +602,6 @@ class QueryAutoConfiguration {
                 RoutedQueryApi(local, peers, models.mapTo(HashSet()) { it.stateType })
             }
         }
-
-        /** The node's own queries, bounded by [properties]' in-process list size and stream chunks. */
-        private fun inProcessQueryApi(
-            engine: QueryEngine,
-            models: List<AggregateModel<*>>,
-            reads: ObjectProvider<StateReads>,
-            properties: QueryProperties,
-            statusOverrides: Map<String, Int>,
-        ): InProcessQueryApi = InProcessQueryApi(
-            engine,
-            ReadModels(
-                models.map { model ->
-                    ReadModels.Model(model.type, model.stateType) { name -> model.findEventType(name)?.type }
-                },
-            ),
-            // The public port's bridge, so that a read of a minimum version answers in process as over HTTP.
-            latest = CommittedStateReads { reads.ifAvailable ?: StateReads.NONE },
-            defaultListSize = properties.budgets.inProcess.defaultListSize,
-            chunkSize = properties.stream.chunkSize,
-            statusOverrides = statusOverrides,
-        )
 
         /**
          * The queries of the subscription handlers ([ContextQueries.of]): the node's [NodeQueryApi] pinned to the tenant

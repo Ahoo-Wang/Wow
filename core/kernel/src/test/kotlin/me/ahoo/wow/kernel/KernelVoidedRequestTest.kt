@@ -172,14 +172,14 @@ class KernelVoidedRequestTest {
             kernel.execute(cartModel, Command("add-c", "refused", cart, AddItem("c", 1)))
                 .code().assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
 
-            // An append that throws, having written nothing, is answered as the request's lookup answers it.
-            val throwing = object : EventLog by memory {
+            // An append that wrote nothing is answered as the request's lookup answers it.
+            val unreachable = object : EventLog by memory {
                 override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
                     memory.voidRequest(stream.ref, stream.requestId)
-                    throw IllegalStateException("The store was not reached.")
+                    return AppendOutcome.Unwritable.of(IllegalStateException("The store was not reached."))
                 }
             }
-            Kernel(throwing, options = KernelOptions(recentRequests = 256))
+            Kernel(unreachable, options = KernelOptions(recentRequests = 256))
                 .execute(cartModel, Command("add-d", "failed", cart, AddItem("a", 1)))
                 .code().assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
         }

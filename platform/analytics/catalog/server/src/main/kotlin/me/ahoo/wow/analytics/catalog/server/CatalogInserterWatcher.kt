@@ -40,10 +40,12 @@ import java.time.Duration
  * Warns of each of [databases] where an account that is none of the [trusted] writers may insert into `wow_catalog`.
  *
  * A row's `writer` is whom the server takes the inserting account for, so who may insert into the table at all is what
- * the trust in its rows rests on: `INSERT` on it belongs to the accounts of the Sinks alone. Every [interval] it reads
- * the server's grants (`system.grants`, `system.role_grants`) and warns once of each set of accounts, not refusing the
- * database. Without `SELECT` on those two tables it checks nothing, and says so once. It reads the server the catalog is
- * connected to, not a cluster's others; with no trusted writer no row is adopted, and there is nothing to check.
+ * the trust in its rows rests on: `INSERT` on it belongs to the accounts of the Sinks alone. Every [interval] it checks
+ * which configured databases have a `wow_catalog` table and, once at least one does, reads the server's grants
+ * (`system.grants`, `system.role_grants`) and warns once of each set of accounts, not refusing the database. Without
+ * `SELECT` on those two tables it checks nothing, and says so once (once a `wow_catalog` table exists). It reads the
+ * server the catalog is connected to, not a cluster's others; with no trusted writer no row is adopted, and there is
+ * nothing to check.
  */
 @OptIn(InternalWowApi::class)
 class CatalogInserterWatcher(
@@ -90,6 +92,12 @@ class CatalogInserterWatcher(
 
     /** By database that has a `wow_catalog`, the accounts that may insert into it and are no trusted writers. */
     private suspend fun others(): Map<String, Map<String, InsertGrants.Access>> {
+        if (databases.isEmpty()) return emptyMap()
+        val catalogDatabases = rows(
+            ClickHouseCatalogProtocol.CATALOG_DATABASES_SQL,
+            mapOf("databases" to databases),
+        ).mapNotNull { it.name("database") }
+        if (catalogDatabases.isEmpty()) return emptyMap()
         val grants = InsertGrants(
             rows(ClickHouseCatalogProtocol.INSERT_GRANTS_SQL).map {
                 InsertGrants.Grant(
@@ -109,10 +117,7 @@ class CatalogInserterWatcher(
                 )
             },
         )
-        return rows(
-            ClickHouseCatalogProtocol.CATALOG_DATABASES_SQL,
-            mapOf("databases" to databases),
-        ).mapNotNull { it.name("database") }.associateWith { grants.accounts(it, TABLE) - trusted }
+        return catalogDatabases.associateWith { grants.accounts(it, TABLE) - trusted }
     }
 
     /** Whether the server refused [failure]'s read for want of a privilege. */

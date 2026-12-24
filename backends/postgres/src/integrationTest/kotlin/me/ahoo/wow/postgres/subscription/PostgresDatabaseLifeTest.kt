@@ -84,12 +84,12 @@ class PostgresDatabaseLifeTest {
             val next = covering.life()
             next.assert().isNotEqualTo(life)
             covering.saveAll(life, GROUP, listOf(at(0, 9), at(1, 4))).assert().isFalse()
-            store.checkpoints.load(GROUP, SUBSCRIPTION, 0).assert().isEqualTo(3)
-            store.checkpoints.load(GROUP, SUBSCRIPTION, 1).assert().isNull()
+            store.checkpoints.loadCheckpoint(GROUP, SUBSCRIPTION, 0)?.position.assert().isEqualTo(3)
+            store.checkpoints.loadCheckpoint(GROUP, SUBSCRIPTION, 1).assert().isNull()
 
             covering.saveAll(next, GROUP, listOf(at(0, 9), at(1, 4))).assert().isTrue()
-            store.checkpoints.load(GROUP, SUBSCRIPTION, 0).assert().isEqualTo(9)
-            store.checkpoints.load(GROUP, SUBSCRIPTION, 1).assert().isEqualTo(4)
+            store.checkpoints.loadCheckpoint(GROUP, SUBSCRIPTION, 0)?.position.assert().isEqualTo(9)
+            store.checkpoints.loadCheckpoint(GROUP, SUBSCRIPTION, 1)?.position.assert().isEqualTo(4)
         }
     }
 
@@ -164,7 +164,7 @@ class PostgresDatabaseLifeTest {
                     assertThrows<AsynchronousCommitException> { covering.life() }
                     assertThrows<AsynchronousCommitException> { covering.saveAll(life, GROUP, listOf(at(0, 3))) }
                 }
-                ready.checkpoints.load(GROUP, SUBSCRIPTION, 0).assert().isNull()
+                ready.checkpoints.loadCheckpoint(GROUP, SUBSCRIPTION, 0).assert().isNull()
                 // The life is no fact of its own: the connections that wait find it as it was, and save in it.
                 ready.covering("shop").saveAll(life, GROUP, listOf(at(0, 3))).assert().isTrue()
             }

@@ -85,6 +85,9 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
  *   writing a type once it is no longer [active] for it.
  * - **State revisions**: the snapshot carries the model's state revision; the store never lets it
  *   replace one of a higher revision, and marks that one stale instead, for the rebuild.
+ * - **Incomplete snapshots**: one computed without fields of its events, which this node's classes do not know, is
+ *   written as it is and stale at once, and its table marked rebuilding ([SnapshotTableMarks]): a node that knows the
+ *   fields rewrites it from the log.
  *
  * [codec] must be the kernel's, so the views and the fingerprints are what the kernel reads back. [views] are the
  * context's, where this subscription is the reader [name] of the snapshotted types; by default its own, bounded by
@@ -216,6 +219,8 @@ class SnapshotSubscription(
         val stored = loads.load(ref)
         // A retried entry is saved even then: the row it reads may not be durable, and nothing covers it.
         if (stored != null && stored.version >= version && !entry.retried) {
+            // The node that wrote it may have ended before it marked the table: marked before the entry is passed.
+            writes.tableMarks.passing(stored)
             // Save is version-guarded (no-op while stored.version >= version); remember stored.version to skip
             // reloading on later entries up to it.
             remember(ref, firstOf(stored, stream) ?: known, stored.version, generation)

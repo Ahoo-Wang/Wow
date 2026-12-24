@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.Closing
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
@@ -69,6 +70,9 @@ import java.util.concurrent.CopyOnWriteArrayList
  *   [ReservationStoreSpec] (with [ReservationHoldsSpec]). A store that holds no log must refuse each of those ports,
  *   and its log, with an error that says so ([UnsupportedOperationException]).
  *
+ * Beside the ports' specs it holds what a [Store] promises of all of them ([Durability]) and what no port's spec can
+ * reach, a structure in a format this version does not read ([Formats], [laterFormat]).
+ *
  * A spec that does not apply to the store skips with the reason. Each test opens one store from [config], as the host
  * does, and creates its schema as its ports open; a store in memory keeps its data in that instance, so the test's
  * ports share it. The specs keep their tests apart by their own contexts, groups and names. Where a spec moves the
@@ -118,6 +122,14 @@ abstract class StoreTck {
      */
     protected open val requestKeySpansType: Boolean = true
 
+    /**
+     * Records the structure that holds [port]'s data for [type] in a later format than this version reads, as a later
+     * version of Wow would have left it; the kit wrote there through a store of [config], and restores it once the case
+     * ran ([LaterFormat.restore]). Null for a store that records no format, which skips the cases of [port]; it
+     * is not asked for a port the store does not hold, nor of a store that is not [durable][Store.durable].
+     */
+    protected abstract fun laterFormat(port: StorePort, type: AggregateType): LaterFormat?
+
     /** The stores the test opened, which it closes once it ran, as the host closes the stores it opened. */
     private val opened = CopyOnWriteArrayList<Store>()
 
@@ -126,13 +138,16 @@ abstract class StoreTck {
         Closing.inReverse(opened)
     }
 
-    /** A new store from [config], its time from [clock], as the host opens one; the test closes it once it ran. */
-    protected fun openStore(clock: Clock = Clock.systemUTC()): Store {
+    /**
+     * A new store from [config], its time from [clock] and its schema managed as [ddl] says, as the host opens one; the
+     * test closes it once it ran.
+     */
+    protected fun openStore(clock: Clock = Clock.systemUTC(), ddl: Ddl = config().ddl): Store {
         val config = config()
         val timed = StoreConfig.of(
             config.name,
             config.type,
-            config.ddl,
+            ddl,
             config.settings.values,
             config.polling,
             config.service,
@@ -254,6 +269,8 @@ abstract class StoreTck {
         override fun unwritableType(context: String, partitions: Int, unwritable: AggregateType): EventLog? = null
 
         override fun failingReadAfterWrite(context: String, partitions: Int): EventLog? = null
+
+        override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog? = null
     }
 
     @Nested
@@ -330,6 +347,198 @@ abstract class StoreTck {
         fun holdsLogs() = assumeHolds(Store::holdsLogs, NO_LOG)
 
         override fun createStore(clock: Clock): ReservationStore = logPort(openStore(clock)) { it.reservations }
+    }
+
+    /**
+     * The sample of [port], in [context], the test's own; skips the test when the store does not hold the port, and
+     * when it is not [durable][Store.durable]: it keeps nothing for another store to read.
+     */
+    private fun sample(
+        port: StorePort,
+        context: String = "tck_" + UUID.randomUUID().toString().replace("-", "").take(CONTEXT_SUFFIX),
+        name: String = "kept",
+    ): StoreSample {
+        // A log whose request key is narrower than the type must claim a creation (EventLog.claimCreation).
+        val sample = sampleOf(port, AggregateType(context, name), claims = !requestKeySpansType)
+        assumeTrue(sample.heldBy(store)) { "Skipped: the ${store.type} store holds no $port." }
+        assumeTrue(store.durable) { "Skipped: the ${store.type} store is not durable." }
+        return sample
+    }
+
+    /**
+     * The first rule of a [Store]: what a call wrote is there once it returned, whatever becomes of the instance that
+     * wrote it. Each case writes through one store and reads through another over the same storage, first while the
+     * writer is still open, so that a store that writes only as it closes fails, and again, through a third, once both
+     * are closed. A store that is not [durable][Store.durable] is exempt.
+     */
+    @Nested
+    inner class Durability {
+        @Test
+        fun `a log keeps its streams, voids and creation claims for another store, its own open or closed`() =
+            kept(StorePort.LOG)
+
+        @Test
+        fun `snapshots are kept for another store, their own open or closed`() = kept(StorePort.SNAPSHOTS)
+
+        @Test
+        fun `timers are kept for another store, their own open or closed`() = kept(StorePort.TIMERS)
+
+        @Test
+        fun `checkpoints are kept for another store, their own open or closed`() = kept(StorePort.CHECKPOINTS)
+
+        @Test
+        fun `leases are kept for another store, their own open or closed`() = kept(StorePort.LEASES)
+
+        @Test
+        fun `parked aggregates are kept for another store, their own open or closed`() = kept(StorePort.LEDGER)
+
+        @Test
+        fun `reservations are kept for another store, their own open or closed`() = kept(StorePort.RESERVATIONS)
+
+        private fun kept(port: StorePort): Unit = runBlocking {
+            val sample = sample(port)
+            openStore().use { writer ->
+                sample.start(writer)
+                sample.write(writer)
+                readByAnother(sample)
+            }
+            readByAnother(sample)
+        }
+
+        private suspend fun readByAnother(sample: StoreSample) = openStore().use { reader ->
+            sample.start(reader)
+            sample.assertKept(reader)
+        }
+    }
+
+    /**
+     * A structure in a format this version does not read is refused, naming it, under every [Ddl], as the store starts
+     * or at whatever first reaches it: read on, it would be read wrong. A store under `ddl: none` creates and validates
+     * nothing, and still reads no format it does not know. A store that is not [durable][Store.durable] holds nothing
+     * another version wrote, and is exempt.
+     */
+    @Nested
+    inner class Formats {
+        @Test
+        fun `a log in a later format is refused under every ddl`() = refused(StorePort.LOG)
+
+        @Test
+        fun `snapshots in a later format are refused under every ddl`() = refused(StorePort.SNAPSHOTS)
+
+        @Test
+        fun `timers in a later format are refused under every ddl`() = refused(StorePort.TIMERS)
+
+        @Test
+        fun `checkpoints in a later format are refused under every ddl`() = refused(StorePort.CHECKPOINTS)
+
+        @Test
+        fun `leases in a later format are refused under every ddl`() = refused(StorePort.LEASES)
+
+        @Test
+        fun `a ledger in a later format is refused under every ddl`() = refused(StorePort.LEDGER)
+
+        @Test
+        fun `reservations in a later format are refused under every ddl`() = refused(StorePort.RESERVATIONS)
+
+        @Test
+        fun `a partition is not read on over a type's log another node made in a later format since the start`() =
+            refusedSinceStart(StorePort.LOG)
+
+        @Test
+        fun `the due and parked reads refuse a type's timers another node made in a later format since the start`() =
+            refusedSinceStart(StorePort.TIMERS)
+
+        /** Each use of [port], the first of a store of its own, is refused, unless the store's start already is. */
+        private fun refused(port: StorePort): Unit = runBlocking {
+            val sample = sample(port)
+            openStore(ddl = Ddl.AUTO).use {
+                sample.start(it)
+                sample.write(it)
+            }
+            // In its own format every use answers, under every ddl: what is refused below is refused for the format.
+            Ddl.entries.forEach { ddl ->
+                openStore(ddl = ddl).use { store ->
+                    sample.start(store)
+                    sample.uses.forEach { it.call(store) }
+                }
+            }
+            inLaterFormat(sample) { later ->
+                for (ddl in Ddl.entries) {
+                    for (use in sample.uses) {
+                        openStore(ddl = ddl).use { store ->
+                            val atStart = failureOf { sample.start(store) }
+                            if (atStart == null) {
+                                later.assertRefuses(use, store, ddl)
+                            } else {
+                                later.assertNamedBy(atStart, "The start under ddl $ddl")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        /** Each read of a partition by a store that has read it before the type was there is refused. */
+        private fun refusedSinceStart(port: StorePort): Unit = runBlocking {
+            val sample = sample(port)
+            val earlier = sample(port, sample.type.context, "earlier")
+            val writer = openStore(ddl = Ddl.AUTO)
+            earlier.start(writer)
+            earlier.write(writer)
+            val started = Ddl.entries.associateWith { ddl ->
+                openStore(ddl = ddl).also { store ->
+                    earlier.start(store)
+                    earlier.uses.filter { it.reach != StoreUse.Reach.TYPE }.forEach { it.call(store) }
+                }
+            }
+            sample.write(writer)
+            inLaterFormat(sample) { later ->
+                started.forEach { (ddl, store) ->
+                    sample.uses.filter { it.reach != StoreUse.Reach.TYPE }
+                        .forEach { later.assertRefuses(it, store, ddl) }
+                }
+            }
+        }
+
+        /** Runs [block] while the structure [sample] is written to is recorded in a later format. */
+        private suspend fun inLaterFormat(sample: StoreSample, block: suspend (LaterFormat) -> Unit) {
+            val later = laterFormat(sample.port, sample.type)
+            assumeTrue(later != null) {
+                "Skipped: laterFormat is null: the ${store.type} store records no format of its ${sample.port}."
+            }
+            try {
+                block(checkNotNull(later))
+            } finally {
+                later?.restore()
+            }
+        }
+
+        /**
+         * Asserts that [store] refuses [use], and again when it is asked once more: a refusal leaves nothing behind that
+         * lets the next call through. A position the store keeps apart is answered instead, and right.
+         */
+        private suspend fun LaterFormat.assertRefuses(use: StoreUse, store: Store, ddl: Ddl) = repeat(2) {
+            if (use.reach == StoreUse.Reach.POSITION && positionsApart) {
+                use.call(store)
+            } else {
+                assertNamedBy(failureOf { use.call(store) }, "${use.name} under ddl $ddl")
+            }
+        }
+
+        private fun LaterFormat.assertNamedBy(failure: Throwable?, what: String) {
+            failure.assert().describedAs("$what refuses $structure").isInstanceOf(IllegalStateException::class.java)
+                .hasMessageContaining(structure)
+        }
+
+        private suspend fun failureOf(block: suspend () -> Unit): Throwable? = try {
+            block()
+            null
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Whatever it is, the case asserts what it says.
+            failure: Exception,
+        ) {
+            failure
+        }
     }
 
     /** Names each port's tests after the backend's class and the port: `PostgresStoreTck > EventLog`. */

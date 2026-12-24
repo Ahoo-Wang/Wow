@@ -39,8 +39,10 @@ internal class SnapshotAssembly(
     private val log: EventLog,
     private val codec: EventCodec,
     private val observer: Observer = Observer.NONE,
-    /** How the backfills' rebuilds replay the log ([SnapshotMaintenance]). */
+    /** How the backfills' rebuilds and the [refreshes] replay the log ([SnapshotMaintenance]). */
     private val gate: ReplayGate = ReplayGate.OPEN,
+    /** The aggregates [kernel] offers, whose snapshots the maintenance writes again. */
+    private val refreshes: SnapshotRefreshes = SnapshotRefreshes(context),
 ) {
     /** The aggregate types each target store keeps, own or copied. */
     private val stores: Map<String, Set<AggregateType>> = targets?.storesOf(snapshotted.map { it.type }).orEmpty()
@@ -90,7 +92,7 @@ internal class SnapshotAssembly(
     ): SnapshotMaintenance? = targets?.takeIf { snapshotted.isNotEmpty() }?.let {
         SnapshotMaintenance(
             context, group, node, snapshotted, it, kernel, codec, log, leases, progress, options, address, observer,
-            gate, skips,
+            gate, skips, refreshes = refreshes,
         )
     }
 }

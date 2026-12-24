@@ -17,8 +17,8 @@ import com.mongodb.MongoException
 import com.mongodb.client.MongoClient
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.mongo.unwritten
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -41,10 +41,13 @@ class MongoLogAppenderSettlingTest : MongoLogFixtures() {
     private fun logOf(client: MongoClient) =
         MongoEventLog(client, MongoLogFixture.DATABASE, logContext, 1).also { it.createSchema() }
 
-    /** A first stream of `order`, then [failing] thrown, then a first stream of `cart`: this log's tail reads both. */
-    private fun throwsThenGoesOn(log: EventLog, failing: suspend () -> Unit) = runBlocking {
+    /**
+     * A first stream of `order`, then [failing], none of its streams written, then a first stream of `cart`: this log's
+     * tail reads both.
+     */
+    private fun failsThenGoesOn(log: EventLog, failing: suspend () -> List<AppendOutcome>) = runBlocking {
         log.append(stream("before", 1, aggregate = order)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
-        assertThrownBy<MongoException> { runBlocking { failing() } }
+        failing().assert().hasSize(2).allSatisfy { it.unwritten<MongoException>() }
         log.append(stream("after", 1, aggregate = cart)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
         tailed(log, 2).map { it.stream.ref.id }.assert().containsExactly("before", "after")
     }
@@ -98,7 +101,7 @@ class MongoLogAppenderSettlingTest : MongoLogFixtures() {
                 }
             },
         )
-        throwsThenGoesOn(log) {
+        failsThenGoesOn(log) {
             armed = true
             log.appendAll(orderThenCart())
         }
@@ -127,13 +130,9 @@ class MongoLogAppenderSettlingTest : MongoLogFixtures() {
             }),
         )
         armed = true
-        assertThrownBy<MongoException> {
-            runBlocking {
-                log.appendAll(
-                    listOf(Append.of(stream("a", 1, aggregate = order)), Append.of(stream("x", 2, aggregate = order))),
-                )
-            }
-        }
+        log.appendAll(
+            listOf(Append.of(stream("a", 1, aggregate = order)), Append.of(stream("x", 2, aggregate = order))),
+        ).assert().hasSize(2).allSatisfy { it.unwritten<MongoException>() }
         armed.assert().isFalse()
         log.append(stream("after", 1, aggregate = cart)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
         // The other node's block is sealed after the grace; a's sequence, in this node's, was filled.

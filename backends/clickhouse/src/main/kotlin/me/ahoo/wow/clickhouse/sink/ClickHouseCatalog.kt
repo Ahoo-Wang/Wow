@@ -36,6 +36,10 @@ data class CatalogReference(val path: String, val context: String, val aggregate
 @InternalWowApi
 data class CatalogAccessAttribute(val name: String, val type: String, val multiple: Boolean = false)
 
+/** A column a `wow_catalog` row describes: its [name] and its ClickHouse [type]. */
+@InternalWowApi
+data class CatalogColumn(val name: String, val type: String)
+
 /**
  * What the Sink adds to the warehouse's own metadata of one of its tables, one row of `wow_catalog`
  * ([ClickHouseCatalog]): who the table is of, by the Manifest and never by its name.
@@ -49,6 +53,7 @@ data class CatalogAccessAttribute(val name: String, val type: String, val multip
  * - [references]: each value that refers to an aggregate, by path.
  * - [eventRevisions]: the revision of each event of the aggregate.
  * - [columnsHash]: [ClickHouseCatalog.columnsHash] of the columns the Sink expects the table to have.
+ * - [columns]: each column's name and ClickHouse type that the Sink expects the table to have.
  * - [access]: whether the aggregate's rows are read by an access policy of its own ([ClickHouseCatalog.ACCESS_POLICY])
  *   or by the default rule, its scope's columns ([ClickHouseCatalog.ACCESS_DEFAULT]), as the service that has the
  *   policies decides; empty when the Sink was told neither, which a reader takes as a policy's.
@@ -77,6 +82,7 @@ data class CatalogEntry(
     val accessPolicyMode: String = "",
     val accessPolicyDigest: String = "",
     val accessPolicyRule: String = "",
+    val columns: List<CatalogColumn> = emptyList(),
 ) {
     val fingerprint: String by lazy {
         ClickHouseCatalog.sha256(
@@ -87,6 +93,7 @@ data class CatalogEntry(
                     references.map { listOf(it.path, it.context, it.aggregate) },
                     eventRevisions.toSortedMap(),
                     columnsHash,
+                    columns.map { listOf(it.name, it.type) },
                     access,
                     declaredPaths,
                     accessAttributes.map { listOf(it.name, it.type, it.multiple) },
@@ -109,11 +116,10 @@ data class CatalogEntry(
  *
  * `writer` is `MATERIALIZED currentUser()`: the account that inserted the row, and which the catalog trusts or not
  * (`wow.analytics.catalog.trusted-writers`). [WRITER_CONSTRAINT] refuses an insert that states
- * another; the Sink adds it to an existing table ([addWriterConstraint]). The table does not guarantee the writer: the
+ * another. The table does not guarantee the writer: the
  * INSERT privilege on it is the boundary, the Sinks' accounts' alone, and an account that holds it is as trusted as
  * every writer the catalog trusts. The writer is in the key, so no account's row takes the
- * place of another's. ClickHouse does not add an existing column to a table's key: one created before keeps the key
- * without it and is written as before, and the Sink says once what guards it meanwhile ([keyWarningOf]).
+ * place of another's.
  *
  * `table_uuid` is the table's `system.tables.uuid` when the row was written, so a table dropped and created again is not
  * described by its predecessor's row.
@@ -140,6 +146,9 @@ object ClickHouseCatalog {
      * reader takes for ungoverned: any other, unknown or misspelled, reads as a policy's.
      */
     const val ACCESS_DEFAULT: String = "default"
+
+    /** The column listing each column name and ClickHouse type the Sink expects the table to have. */
+    const val TABLE_COLUMNS: String = "columns"
 
     /** The column of declared schema sub-paths inside JSON document columns (#7829). */
     const val DECLARED_PATHS: String = "declared_paths"
@@ -169,13 +178,7 @@ object ClickHouseCatalog {
         "CONSTRAINT $WRITER_CONSTRAINT CHECK $WRITER = ${ClickHouseCatalogProtocol.WRITER_EXPRESSION}"
 
     /** Additive columns introduced within format 1 that [ddl] creates and upgrades add with `ADD COLUMN IF NOT EXISTS`. */
-    val ADDITIVE_COLUMNS: List<ClickHouseColumn> = listOf(
-        ClickHouseColumn(DECLARED_PATHS, "Array(String)"),
-        ClickHouseColumn(ACCESS_ATTRIBUTES, "Array(Tuple(name String, type String, multiple Bool))"),
-        ClickHouseColumn(ACCESS_POLICY_MODE, "LowCardinality(String)"),
-        ClickHouseColumn(ACCESS_POLICY_DIGEST, "String"),
-        ClickHouseColumn(ACCESS_POLICY_RULE, "String"),
-    )
+    val ADDITIVE_COLUMNS: List<ClickHouseColumn> = emptyList()
 
     /** The columns of `wow_catalog`, in order, with their ClickHouse types. */
     val COLUMNS: List<ClickHouseColumn> = listOf(
@@ -199,7 +202,13 @@ object ClickHouseCatalog {
         ClickHouseColumn("event_revisions", "Map(String, UInt32)"),
         ClickHouseColumn("fingerprint", "String"),
         ClickHouseColumn("columns_hash", "String"),
+        ClickHouseColumn(TABLE_COLUMNS, "Array(Tuple(name String, type String))"),
         ClickHouseColumn("access", "LowCardinality(String)"),
+        ClickHouseColumn(DECLARED_PATHS, "Array(String)"),
+        ClickHouseColumn(ACCESS_ATTRIBUTES, "Array(Tuple(name String, type String, multiple Bool))"),
+        ClickHouseColumn(ACCESS_POLICY_MODE, "LowCardinality(String)"),
+        ClickHouseColumn(ACCESS_POLICY_DIGEST, "String"),
+        ClickHouseColumn(ACCESS_POLICY_RULE, "String"),
     ) + ADDITIVE_COLUMNS + listOf(
         ClickHouseColumn("written_at", "DateTime64(3, 'UTC') DEFAULT now64(3)"),
         ClickHouseColumn(WRITER, WRITER_COLUMN),
@@ -211,43 +220,16 @@ object ClickHouseCatalog {
             COLUMNS.joinToString(",\n") { "    ${identifier(it.name)} ${it.type}" } +
             ",\n    $WRITER_CHECK\n)\nENGINE = ReplacingMergeTree(written_at)\nORDER BY (`database`, `table`, fingerprint, $WRITER)"
 
-    /**
-     * Whether a table defined by [definition] is a Sink's `wow_catalog`, the one the Sink looks after: an operator's own
-     * table of that name, or one whose `writer` is a plain column, is left as it is.
-     */
-    fun isCatalog(definition: String): Boolean =
-        listOf("`format` UInt32", "`fingerprint` String", "`$WRITER` $WRITER_COLUMN").all { it in definition }
-
-    /** Whether a table defined by [definition] checks that a row's writer is the account that inserts it. */
-    fun checksWriter(definition: String): Boolean = WRITER_CHECK in definition
-
-    /**
-     * What to do about [database]'s `wow_catalog` when [engine] orders it without its `writer`, as a Sink before
-     * 10.0.0 created it; null when its key has it.
-     */
-    fun keyWarningOf(database: String, engine: ClickHouseEngine): String? {
-        if (engine.engine != "ReplacingMergeTree") return null
-        if (engine.sortingKey.split(',').any { it.trim().removeSurrounding("`") == WRITER }) return null
-        return "$database.$TABLE is ordered by (${engine.sortingKey}), where this Sink orders a new one by its $WRITER " +
-            "too: until it is, a row another account inserts may replace a service's. ClickHouse does not change the " +
-            "key in place: let the services' accounts alone insert into it. A new database gets a table with the " +
-            "key, as the ClickHouse page of the documentation says."
-    }
-
-    /**
-     * The statement that adds [WRITER_CONSTRAINT] to [database]'s `wow_catalog` in place; to the local table of a
-     * `Distributed` one, on its cluster, as [engine] says. The rows it holds already are not checked.
-     */
-    fun addWriterConstraint(database: String, engine: ClickHouseEngine): String {
-        val table = engine.table ?: "${identifier(database)}.${identifier(TABLE)}"
-        val cluster = engine.cluster?.let { " ON CLUSTER $it" }.orEmpty()
-        return "ALTER TABLE $table$cluster ADD ${WRITER_CHECK.replaceFirst("CONSTRAINT", "CONSTRAINT IF NOT EXISTS")}"
-    }
-
     /** The additive columns of format 1 that [actual] lacks, in canonical order. */
     fun lacking(actual: List<ClickHouseColumn>): List<ClickHouseColumn> {
         val present = actual.mapTo(HashSet(actual.size)) { it.name }
         return ADDITIVE_COLUMNS.filter { it.name !in present }
+    }
+
+    /** The columns of [COLUMNS] that [actual] lacks, in canonical order. */
+    fun missingColumns(actual: List<ClickHouseColumn>): List<ClickHouseColumn> {
+        val present = actual.mapTo(HashSet(actual.size)) { it.name }
+        return COLUMNS.filter { it.name !in present }
     }
 
     /**
@@ -314,6 +296,11 @@ object ClickHouseCatalog {
             ).apply { entry.eventRevisions.forEach { (name, revision) -> put(name, revision) } }
             put("fingerprint", entry.fingerprint)
             put("columns_hash", entry.columnsHash)
+            putArray(TABLE_COLUMNS).apply {
+                entry.columns.forEach {
+                    addObject().put("name", it.name).put("type", it.type)
+                }
+            }
             put("access", entry.access)
             putArray(DECLARED_PATHS).apply { entry.declaredPaths.forEach(::add) }
             putArray(ACCESS_ATTRIBUTES).apply {

@@ -19,7 +19,7 @@ description: 部署分析目录的控制台，让数据负责人登录，并用�
 [`deploy/analytics-catalog`](https://github.com/Ahoo-Wang/Wow/tree/main/deploy/analytics-catalog) 里是它用于 Wow chart 的 values，两个节点，基于 MongoDB（或用 `values-postgres.yaml` 改用 PostgreSQL），沿用与 eShop 服务相同的选择（[Kubernetes](./kubernetes)）：
 
 1. 先构建控制台，再构建服务端的发行包（它会把控制台的构建复制进 `ui/` 文件夹），然后构建镜像。
-2. 提供 MongoDB，以及各服务的 Sink 写入的 ClickHouse 仓库。目录不在 ClickHouse 中建表；它的账户需要在数据集的库 `wow_datasets` 上拥有 `CREATE DATABASE`、`CREATE VIEW` 与 `DROP VIEW` 权限，以及对视图读取的源表的 `SELECT` 权限。在它读取的每个库中，能建表或改表的账户可以造一张 `wow_catalog`，让其中的行写上任何写入者：目录会拒绝 `writer` 不是 `MATERIALIZED currentUser()`、引擎不是 `ReplacingMergeTree` 的 `wow_catalog`，但一次 `ALTER` 可以把普通的 `writer` 改成物化列，而已插入的行保持原值。只把这些库上的 `CREATE TABLE` 和 `ALTER` 权限授予你当作写入者信任的账户（`wow.analytics.catalog.trusted-writers`）。`wow_catalog` 上的 `INSERT` 权限同样意味着信任，只属于各 Sink 的账户。目录在启动时以及此后每五分钟读取一次服务器的授权，若有 `trusted-writers` 之外的账户持有这张表的 `INSERT` 权限（经由角色持有的也算），就在日志中警告并列出这些账户；它不会因此拒绝任何东西，设置 `wow.analytics.catalog.watch.enabled: false` 时也照常查看。管理员账户的这项权限也应收回：`REVOKE INSERT ON <db>.wow_catalog FROM <account>`。为此它的账户需要 `system.grants` 与 `system.role_grants` 的 `SELECT` 权限（`GRANT SELECT ON system.grants TO <account>` 与 `GRANT SELECT ON system.role_grants TO <account>`）：没有这些权限时**什么都不检查**，日志会说明一次。若授权或收回所用的名字是这张表或其所在库名字的开头部分，它可能是通配授权，而服务器的列表看不出来：这样的账户会单独列出。在集群上只读取目录所连接的那台服务器；没有受信任的写入者时，没有什么需要检查。
+2. 提供 MongoDB，以及各服务的 Sink 写入的 ClickHouse 仓库。目录不在 ClickHouse 中建表；它的账户需要在数据集的库 `wow_datasets` 上拥有 `CREATE DATABASE`、`CREATE VIEW` 与 `DROP VIEW` 权限，以及对视图读取的源表的 `SELECT` 权限。在它读取的每个库中，能建表或改表的账户可以造一张 `wow_catalog`，让其中的行写上任何写入者：目录会拒绝 `writer` 不是 `MATERIALIZED currentUser()`、引擎不是 `ReplacingMergeTree` 的 `wow_catalog`，但一次 `ALTER` 可以把普通的 `writer` 改成物化列，而已插入的行保持原值。只把这些库上的 `CREATE TABLE` 和 `ALTER` 权限授予你当作写入者信任的账户（`wow.analytics.catalog.trusted-writers`）。`wow_catalog` 上的 `INSERT` 权限同样意味着信任，只属于各 Sink 的账户。目录在启动时以及此后每五分钟检查哪些配置的库已有 `wow_catalog` 表；一旦至少有一个库建出了该表，就读取服务器的授权，若有 `trusted-writers` 之外的账户持有这张表的 `INSERT` 权限（经由角色持有的也算），就在日志中警告并列出这些账户；它不会因此拒绝任何东西，设置 `wow.analytics.catalog.watch.enabled: false` 时也照常查看。管理员账户的这项权限也应收回：`REVOKE INSERT ON <db>.wow_catalog FROM <account>`。为此它的账户需要 `system.grants` 与 `system.role_grants` 的 `SELECT` 权限（`GRANT SELECT ON system.grants TO <account>` 与 `GRANT SELECT ON system.role_grants TO <account>`）：没有这些权限时**什么都不检查**，日志会在已有 `wow_catalog` 表后说明一次。若授权或收回所用的名字是这张表或其所在库名字的开头部分，它可能是通配授权，而服务器的列表看不出来：这样的账户会单独列出。在集群上只读取目录所连接的那台服务器；没有受信任的写入者时，没有什么需要检查。
 3. 以 `cosec` profile 运行节点，放在 CoSec 网关之后：网关验证每个数据负责人的访问令牌，并转发它验证过的身份（`CoSec-Identity`），服务读取这个身份，自己不持有任何密钥。服务信任这个请求头，所以只有网关能到达它的 HTTP 端口；清单中的网络策略就是这样设置的（[保护部署](./security#put-the-gateway-in-front)）。
 
 控制台使用 hash 路由（`/#/sources`、`/#/datasets`），所以服务端不需要为它的页面设置回退。
@@ -37,7 +37,7 @@ description: 部署分析目录的控制台，让数据负责人登录，并用�
 
 - **查看目录**需要这四个角色之一。四个都没有的调用者什么也读不到：它对数据源与数据集的查询以 403 `wow.auth.forbidden` 拒绝，控制台会说明。这保护的是控制面，即定义、列、保护与血缘，而不是数据集的行。
 - **这四个是平台角色。** 它们只对平台租户 `(platform)` 的主体有效：别的租户的主体持有其中一个时，它的每个请求都答 403 `wow.auth.forbidden`，并说明这条规则（[平台角色](./security#platform-roles)）。在 `(platform)` 中签发目录的账号。
-- **目录自己的命令是内部命令**（[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)）：同步数据源（`SyncSource`）、重新编译数据集（`RecompileDataset`）、删除已下线数据集的视图（`DropDatasetViews`）。它们由目录的监视器、数据源变化后的重新编译和下线时安排的定时发送，公开端口对它们的路由答 `404`，对管理员也一样。监视器每隔 `wow.analytics.catalog.refresh-interval`（30 秒）同步清单有变化的每张表，节点启动时同步每张表，也同步目录持有数据源、而仓库已不再列出的每张表（目录停机期间被删除的表此时标记为缺失），所以要手动同步整个目录，就重启一个节点。
+- **目录自己的命令是内部命令**（[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)）：同步数据源（`SyncSource`）、重新编译数据集（`RecompileDataset`）、删除已下线数据集的视图（`DropDatasetViews`）。它们由目录的监视器、数据源变化或数据集发布后的重新编译和下线时安排的定时发送，公开端口对它们的路由答 `404`，对管理员也一样。监视器每隔 `wow.analytics.catalog.refresh-interval`（30 秒）同步清单有变化的每张表，节点启动时同步每张表，也同步目录持有数据源、而仓库已不再列出的每张表（目录停机期间被删除的表此时标记为缺失），所以要手动同步整个目录，就重启一个节点。
 - **审批只属于审批者。** 管理员不能审批降低的保护、数据源或发布：这些是特权审查，与管理目录的人分开。
 - **由 CoSec 决定时**（`wow.cosec.authorizer.enabled: true`），它的策略决定每条命令，目录的角色什么也不决定。控制台无法预先读取策略，所以仍按上表的角色提供操作：调用者的令牌没有写明所需角色时，操作以禁用状态提供，并写明该角色。策略允许的人也要授予文档所列的角色，或者通过 API 发送命令。策略拒绝的命令以服务的回答 `wow.auth.forbidden` 返回。
 
@@ -81,7 +81,7 @@ description: 部署分析目录的控制台，让数据负责人登录，并用�
 
 ## 使用控制台 {#work-with-the-console}
 
-- **数据源**（首页）。仓库中的表与视图：「全部」、「待审查」（草稿）、「待审批」（仅当数据源需要审批时）、「Wow 表」、「分析师的表」、「表已不在」与「按状态统计」。数据源的详情显示它的连接、表、状态与作用域、Wow 表的 `wow_catalog` 行、待审批的降低保护，以及被拒绝的目录行。对分析师的表，它编辑作用域（租户、所有者与空间列，或共享维度）与引用（`列=上下文.聚合`）；对每个数据源，它编辑各列的保护。它的操作：标记已审查、审批供数据集使用、审批降低的保护。
+- **数据源**（首页）。仓库中的表与视图：「全部」、「待审查」（草稿）、「待审批」（仅当数据源需要审批时）、「Wow 表」、「分析师的表」、「表已不在」与「按状态统计」。数据源的详情显示它的连接、表、状态与作用域、Wow 表的 `wow_catalog` 行、待审批的降低保护（同时列出当前生效的保护与降低后的保护），以及被拒绝的目录行。对分析师的表，它编辑作用域（租户、所有者与空间列，或共享维度）与引用（`列=上下文.聚合`）；对每个数据源，它编辑各列的保护。它的操作：标记已审查、审批供数据集使用、审批降低的保护。
 - **数据集。** 「全部」、「需要修订」（并显示每个是否仍在提供它已发布的版本）、「待审批」、「已发布」、「草稿」、「已下线」与「按状态统计」。数据集的详情说明它为什么需要修订或审批，编辑它的定义（JSON，错误按行与列指出）与标题，并列出已发布的版本，正在提供的排在最前，每个都带有它的视图、数据源、字段与 DDL。它的操作：发布、批准或拒绝发布、回滚到更早的版本（不能是正在提供的版本，也不能是从未发布的版本）、下线。
 - **数据行。** 一个已提供数据集的行，与它的任何读取者读到的一样。引用字段提供它所存 ID 的聚合的命令，每个都带有其请求体的表单；请求体的计算属性由它的服务计算、从不读取，表单中没有它的字段。整数 ID 按其数字文本读取和发送，所以超过 2^53 的 ID 也会到达它自己的聚合；行中这样的 ID 若已是被舍入的数字，则不提供操作，并说明原因。没有数据集查询后端的节点（例如以内存后端本地运行时）不提供数据集，页面会说明。
 - **仪表盘。** 由面板并排组成，每个面板是任一已提供数据集的视图。默认情况下（`wow.console.view-store.enabled: false`），保存的视图与仪表盘只留在这个浏览器里：别人看不到。在目录服务上开启 `wow.console.view-store.enabled: true`，即可改为在 `view-store-service` 中保存视图、偏好与数据集措辞（见下文）。

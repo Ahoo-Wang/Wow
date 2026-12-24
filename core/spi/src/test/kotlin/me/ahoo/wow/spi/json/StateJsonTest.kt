@@ -13,9 +13,12 @@
 
 package me.ahoo.wow.spi.json
 
+import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
+import java.math.BigDecimal
 import java.security.MessageDigest
+import java.time.Instant
 
 /** The shape of a state's JSON and its fingerprint (finding R5.A-19: the kernel and the Manifest's generator share it). */
 class StateJsonTest {
@@ -24,6 +27,12 @@ class StateJsonTest {
     enum class Tag { VIP, FROZEN }
 
     data class Renamed(val holder: String, val balance: Long, val tags: Set<Tag>)
+
+    data class Money(@get:JsonValue val cents: Long)
+
+    data class Box(val count: Int, val nullableCount: Int?, val label: String)
+
+    data class Recursive(val name: String, val next: Recursive?, val children: List<Recursive>)
 
     @Test
     fun `a state's shape is its serialized properties, sorted, each described`() {
@@ -35,6 +44,29 @@ class StateJsonTest {
             .isEqualTo(sha256.joinToString("") { "%02x".format(it) }.take(16))
             .isEqualTo(StateJson.fingerprint(Account::class.java, StateJson.mapper))
         StateJson.fingerprint(Renamed::class.java).assert().isNotEqualTo(StateJson.fingerprint(Account::class.java))
+    }
+
+    @Test
+    fun `pinned canonical shape of every non-polymorphic node kind`() {
+        // Object, primitives vs boxed Int?, platform types.
+        StateJson.shape(Box::class.java).assert()
+            .isEqualTo("{count:int,label:java.lang.String,nullableCount:java.lang.Integer}")
+        // Enum.
+        StateJson.shape(Tag::class.java).assert().isEqualTo("enum(FROZEN,VIP)")
+        // Container (List, Map).
+        data class Holder(val tags: List<Tag>, val scores: Map<String, BigDecimal>, val codes: Array<String>)
+        StateJson.shape(Holder::class.java).assert()
+            .isEqualTo(
+                "{codes:java.lang.String[],scores:java.util.Map<java.lang.String,java.math.BigDecimal>," +
+                    "tags:java.util.List<enum(FROZEN,VIP)>}",
+            )
+        // Platform type without type arguments.
+        StateJson.shape(Instant::class.java).assert().isEqualTo("java.time.Instant")
+        // Scalar (@JsonValue) keeps its class name.
+        StateJson.shape(Money::class.java).assert().isEqualTo(Money::class.java.name)
+        // Back-reference (^n).
+        StateJson.shape(Recursive::class.java).assert()
+            .isEqualTo("{children:java.util.List<^2>,name:java.lang.String,next:^1}")
     }
 
     @Test

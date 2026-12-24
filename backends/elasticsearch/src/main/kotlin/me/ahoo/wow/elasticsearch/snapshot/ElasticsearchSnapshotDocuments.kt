@@ -98,6 +98,17 @@ internal object ElasticsearchSnapshotDocuments {
     fun logical(path: QueryPathTemplate): QueryPathTemplate =
         renamePath(path, LOGICAL, PHYSICAL_OPERATORS, ElasticsearchOperators.LOGICAL)
 
+    /**
+     * The document a write of [snapshot] leaves in place of [stored], or as a new one: a stale mark of a version above
+     * [snapshot]'s stays, else an incomplete snapshot ([SnapshotRecord.incomplete]) is marked stale at its own version,
+     * and a complete one is not marked.
+     */
+    fun written(snapshot: SnapshotRecord, stored: ObjectNode? = null): ObjectNode = document(
+        snapshot,
+        stored?.let(::staleVersionOf)?.takeIf { it > snapshot.version }
+            ?: snapshot.version.takeIf { snapshot.incomplete },
+    )
+
     /** The document of [snapshot], marked stale at [staleVersion] when it is given. */
     fun document(snapshot: SnapshotRecord, staleVersion: Int? = null): ObjectNode = nodes.objectNode().apply {
         put(TENANT_ID, snapshot.ref.tenantId)

@@ -71,7 +71,7 @@ class PostgresReadCommittedIsolationTest {
                 async(Dispatchers.IO) { store.saveAll(group, listOf(Checkpoint.of("sub", 0, step.toLong()))) }
             }.awaitAll()
         }
-        store.load(group, "sub", 0).assert().isEqualTo(8L)
+        store.loadCheckpoint(group, "sub", 0)?.position.assert().isEqualTo(8L)
     }
 
     /** First checkpoints of the same keys side by side: one wins, and every one is answered its rows. */

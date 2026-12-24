@@ -40,7 +40,7 @@ internal class PostgresTailReads(
      * it reads the registry and, when that finds new tables, reads again at once.
      */
     fun readTail(connection: Connection, partition: Int, last: Long): TailBatch {
-        val known = catalog.registered ?: catalog.register(connection)
+        val known = catalog.known(connection)
         val (head, entries) = connection.prepareStatement(tables.tail(known)).use { query ->
             var index = 1
             query.setInt(index++, partition)

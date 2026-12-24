@@ -25,7 +25,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.source.SyncSource
+import me.ahoo.wow.analytics.catalog.domain.warehouse.DatabaseWatchSnapshot
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
+import me.ahoo.wow.analytics.catalog.domain.warehouse.watchSnapshot
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandClient
@@ -87,28 +89,44 @@ class CatalogWatcher(
 
     /** Looks at the warehouse once: the tables whose listing changed since the last look are synced. */
     suspend fun look(): Int {
-        var synced = 0
-        catalog.databases.forEach { database ->
-            if (database !in reconciled) {
-                sources.present(catalog.connection, database).forEach { seen.putIfAbsent(keyOf(database, it), HELD) }
-                reconciled += database
-            }
-            val prefix = "$database\u0000"
-            val changes = catalog.catalogChanges(database)
-            val now = catalog.tables(database).associate { table ->
-                keyOf(database, table.name) to
-                    "${table.uuid}|${table.modifiedAt}|${table.columns}|${changes[table.name].orEmpty()}"
-            }
-            backoffs.keys.removeIf { it.startsWith(prefix) && it !in now && it !in seen }
-            val gone = seen.keys.filter { it.startsWith(prefix) && it !in now }
-            val changed = now.filter { (key, listing) -> seen[key] != listing }.keys + gone
-            changed.forEach { key ->
-                if (syncIfDue(database, key, now[key])) {
-                    synced++
-                }
-            }
+        if (catalog.databases.isEmpty()) {
+            return 0
         }
+        val snapshots = catalog.watchSnapshot()
+        var synced = 0
+        var firstFailure: Exception? = null
+        catalog.databases.forEach { database ->
+            val snapshot = snapshots[database] ?: DatabaseWatchSnapshot(emptyList(), emptyMap())
+            val failure = snapshot.failure
+            if (failure != null) {
+                if (firstFailure == null) {
+                    firstFailure = failure
+                } else if (failure !== firstFailure) {
+                    firstFailure.addSuppressed(failure)
+                }
+                return@forEach
+            }
+            synced += syncDatabase(database, snapshot)
+        }
+        firstFailure?.let { throw it }
         return synced
+    }
+
+    private suspend fun syncDatabase(database: String, snapshot: DatabaseWatchSnapshot): Int {
+        if (database !in reconciled) {
+            sources.present(catalog.connection, database).forEach { seen.putIfAbsent(keyOf(database, it), HELD) }
+            reconciled += database
+        }
+        val prefix = "$database\u0000"
+        val changes = snapshot.changes
+        val now = snapshot.tables.associate { table ->
+            keyOf(database, table.name) to
+                "${table.uuid}|${table.modifiedAt}|${table.columns}|${changes[table.name].orEmpty()}"
+        }
+        backoffs.keys.removeIf { it.startsWith(prefix) && it !in now && it !in seen }
+        val gone = seen.keys.filter { it.startsWith(prefix) && it !in now }
+        val changed = now.filter { (key, listing) -> seen[key] != listing }.keys + gone
+        return changed.count { key -> syncIfDue(database, key, now[key]) }
     }
 
     private suspend fun syncIfDue(database: String, key: String, listing: String?): Boolean {

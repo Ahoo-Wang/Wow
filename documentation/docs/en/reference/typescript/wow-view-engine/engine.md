@@ -87,6 +87,7 @@ export interface ViewResource {
 - Each read takes `options.signal` (`SourceOptions`, `{ readonly signal?: AbortSignal }`), aborted when a newer read takes this one's place or the view that asked is disposed. A source written by hand hands it on to its request.
 - Rows are `object`: a client's record type is an interface, and the engine reads every value through a field's path and kind rather than trusting a row type.
 - `describe` is optional: the source's capability descriptor. The engine reads it once per source before the first view over it runs, narrows each definition to what it admits and takes its limits, and checks it again on its own schedule; asked with the version already held, an unchanged one answers `notModified`. A wow-client query client's own `describe` is it. Left out, a view runs on the definition and the default limits alone.
+- `readsNumberExactly` is optional: whether the source reads a field's numbers exactly; a wow-client query client answers it, and a wrapper hands it on as it does `describe`.
 
 ```ts
 export interface ViewSource {
@@ -103,6 +104,7 @@ export interface ViewSource {
     options?: SourceOptions,
   ): Promise<DescriptorResult>;
   paged(query: PagedQuery, options?: SourceOptions): Promise<PagedList<object>>;
+  readsNumberExactly?(path: string): boolean;
 }
 ```
 

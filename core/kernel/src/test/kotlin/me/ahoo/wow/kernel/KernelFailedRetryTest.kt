@@ -122,7 +122,7 @@ class KernelFailedRetryTest {
         /** What the kernel asked the log, and what the test's compensations did, in order. */
         val trail = mutableListOf<String>()
 
-        /** What an append answers instead of appending (or throws); null appends. */
+        /** What an append answers instead of appending, or throws; null appends. */
         var appending: (() -> AppendOutcome)? = null
 
         /** What [read] throws instead of reading; null delegates. */
@@ -158,7 +158,6 @@ class KernelFailedRetryTest {
 
     /** How an append writes nothing of the retry's stream. */
     enum class NotWritten(val outcome: (Exception) -> AppendOutcome) {
-        THROWN({ throw it }),
         REJECTED({ AppendOutcome.Rejected(it) }),
         UNWRITABLE({ AppendOutcome.Unwritable.of(it) }),
     }
@@ -224,11 +223,27 @@ class KernelFailedRetryTest {
     fun `a failed append of a request not committed fails with its own failure`(): Unit = runTest {
         val kernel = kernel()
         retried(kernel)
-        log.appending = { throw IOException("The store is unreachable.") }
+        log.appending = { AppendOutcome.Unwritable.of(IOException("The store is unreachable.")) }
         val failure = kernel.failure(command(Add(1), requestId = "never"))
         failure.assert().isInstanceOf(IOException::class.java)
         failure?.message.assert().isEqualTo("The store is unreachable.")
         log.lookups.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a retry whose append throws is unknown, not failed, and is answered when it is sent again`(): Unit = runTest {
+        val kernel = kernel()
+        val first = retried(kernel)
+        val failure = IOException("The connection is gone.")
+        log.appending = { throw failure }
+        val unknown = kernel.execute(model, command(Add(1), requestId = "retry")) as CommandOutcome.Unknown
+        unknown.cause.assert().isSameAs(failure)
+        log.lookups.assert().describedAs("a throw says nothing of the request").isZero()
+        // The state it evolved is not cached again, so the next attempt meets the original commit.
+        states.states[ref].assert().isNull()
+        log.appending = null
+        kernel.execute(model, command(Add(1), requestId = "retry"))
+            .assert().isEqualTo(CommandOutcome.AlreadyCommitted(first.stream))
     }
 
     @Test

@@ -423,7 +423,7 @@
   }, {
     "name" : "wow.clickhouse.ddl",
     "type" : "me.ahoo.wow.spi.Ddl",
-    "description" : "How the Sink manages its tables: auto creates what is missing, _state's computed columns included, then validates; validate creates nothing and refuses a table that is missing, is not of the Sink's format (its comment's wow-sink-format:1), has other columns or lacks a computed column; none creates and checks nothing. wow.ddl when not set.",
+    "description" : "How the Sink manages its tables: auto creates what is missing, _state's computed columns included, then validates; validate creates nothing and refuses a table that is missing, is not of the Sink's format (its comment's wow-sink-format:1), has other columns or lacks a computed column; none creates nothing and checks only that no table or view says another format than wow-sink-format:1. wow.ddl when not set.",
     "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider"
   }, {
     "name" : "wow.clickhouse.endpoint",
@@ -624,7 +624,7 @@
   }, {
     "name" : "wow.ddl",
     "type" : "me.ahoo.wow.spi.Ddl",
-    "description" : "How the stores manage the framework's tables, collections and indexes: `auto` creates what is missing (the default), `validate` creates nothing and refuses a store whose schema is missing or in another format, `none` creates nothing and checks nothing but the format of what is recorded and, on PostgreSQL, the table `wow_database_life` that covered snapshots need; `wow.stores.<name>.ddl` overrides it for one store.",
+    "description" : "How the stores manage the framework's tables, collections and indexes: `auto` creates what is missing (the default), `validate` creates nothing and refuses a store whose schema is missing or in another format, `none` creates nothing and checks only the recorded format of what exists, a type found while the node runs included, and, on PostgreSQL, the table `wow_database_life` that covered snapshots need; `wow.stores.<name>.ddl` overrides it for one store.",
     "sourceType" : "me.ahoo.wow.spring.boot.WowProperties",
     "defaultValue" : "auto"
   }, {
@@ -840,7 +840,7 @@
   }, {
     "name" : "wow.kafka.ddl",
     "type" : "me.ahoo.wow.spi.Ddl",
-    "description" : "How the node manages the topics its contexts own at its start: auto creates the missing ones, then validates them; validate creates none and refuses the start when one is missing, or when the command topic of a context that takes commands from it has another number of partitions than that context's log (a peer's command topic is only checked to exist); none creates and checks nothing. wow.ddl when not set.",
+    "description" : "How the node manages the topics its contexts own at its start: auto creates the missing ones, then validates them; validate creates none and refuses the start when one is missing, or when the command topic of a context that takes commands from it has another number of partitions than that context's log (a peer's command topic is only checked to exist, and a ledger-only context's command topic is left out while wow.ops.publish.enabled is auto); none creates and checks nothing. wow.ddl when not set.",
     "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider"
   }, {
     "name" : "wow.kafka.offset-gap",
@@ -862,7 +862,7 @@
   }, {
     "name" : "wow.kafka.topics.allow-single-replica",
     "type" : "java.lang.Boolean",
-    "description" : "Whether a node outside development may start when topics.replication-factor, topics.min-insync-replicas or an existing command topic is below 2 (which loses accepted commands with one broker): false by default, so startup refuses non-durable configurations outside wow.dev-profiles; set to true to warn instead on a deliberate single-replica deployment.",
+    "description" : "Whether a node outside development may start when topics.replication-factor, topics.min-insync-replicas or an existing command topic is below 2 (which loses acknowledged records with one broker): false by default, so startup refuses non-durable configurations and command topics outside wow.dev-profiles; set to true to warn instead on a deliberate single-replica deployment. Outside development, existing receipts and published state topics below 2 warn without refusing startup even when this is true.",
     "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider",
     "defaultValue" : false
   }, {
@@ -890,7 +890,7 @@
   }, {
     "name" : "wow.kafka.topics.replication-factor",
     "type" : "java.lang.Integer",
-    "description" : "The replication factor auto creates a topic with; the broker's default when not set. A command accepted on a command topic is durable only when it and the minimum in-sync replicas are both at least 2; below 2 refuses startup outside development unless topics.allow-single-replica is true.",
+    "description" : "The replication factor auto creates a topic with; the broker's default when not set. Records acknowledged on a topic survive one broker only when it and the minimum in-sync replicas are both at least 2; below 2 refuses startup outside development unless topics.allow-single-replica is true.",
     "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider"
   }, {
     "name" : "wow.log.max-poll-interval",

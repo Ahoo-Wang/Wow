@@ -61,10 +61,10 @@ object MongoLogFixture {
         client.getDatabase(DATABASE).createCollection(collection)
     }
 
-    /** Moves the recorded format version of [structure] one ahead, as a newer Wow would have written it. */
-    fun bumpFormat(structure: String) {
+    /** Moves the recorded format version of [structure] [by] ahead, as a newer Wow would have written it. */
+    fun bumpFormat(structure: String, by: Int = 1) {
         val updated = client.getDatabase(DATABASE).getCollection(MongoFormat.COLLECTION)
-            .updateOne(Filters.eq("_id", structure), Updates.inc("version", 1))
+            .updateOne(Filters.eq("_id", structure), Updates.inc("version", by))
         check(updated.matchedCount == 1L) { "$structure has no recorded format." }
     }
 

@@ -84,7 +84,7 @@ A command that succeeded answers `200` with its result (`202` when its wait ends
 
 | `retry` | Do |
 | --- | --- |
-| `none` | Do not send it again as it is: fix the request, or tell the user |
+| `none` | Do not send it again as it is. Fix the request or tell the user only once you know the command was refused before it ran: `wow.subscription.parked` carries `none` too, at the default wait, and the command has already committed (at `HANDLED`) or is held behind an earlier command and may still run (at `COMMITTED`); sending a fixed copy under a new id carries it out twice ([what failed came after the command](./calling-services#when-what-failed-came-after-the-command)) |
 | `same-request` | Send it again with the same `Wow-Request-Id`, after `Retry-After` |
 | `new-request` | Send it again as a new request, after `Retry-After` |
 

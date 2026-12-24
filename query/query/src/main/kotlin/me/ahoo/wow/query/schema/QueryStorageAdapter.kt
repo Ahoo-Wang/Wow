@@ -70,6 +70,12 @@ class QueryStorageFacts @InternalWowApi constructor(
      * schema follows the storage as soon as it exists.
      */
     val provisional: Boolean = false,
+    /**
+     * Whether the provisional facts describe a cold-start table that has not been created yet while the backing
+     * aggregate's log already holds commits: answers are marked rebuilding and counts are not exact.
+     */
+    @property:InternalWowApi
+    val rebuilding: Boolean = false,
 ) {
     /**
      * Compiles these facts about [logicalSchema] into the [model]'s schema. The storage-independent capability rules
@@ -99,6 +105,7 @@ class QueryStorageFacts @InternalWowApi constructor(
         approximateMetrics = approximateMetrics,
         storage = storage,
         provisional = provisional,
+        rebuilding = rebuilding,
         profile = profile,
     )
 

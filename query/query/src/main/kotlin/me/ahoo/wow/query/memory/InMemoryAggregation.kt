@@ -67,9 +67,12 @@ internal class InMemoryAggregation(
     fun run(records: List<ObjectNode>, window: GroupWindow, filter: FilterExpression): List<ObjectNode> {
         val scopes = records.map(::RecordScope).filter { filters.matches(filter, it) }.flatMap(::expand)
         // Each group under the exact values of its keys, so `1` and `1L` are one group, as are two texts of one instant
-        // for a date; it shows its first record's keys.
+        // for a date; it shows its first record's keys. Rows lacking a required date-group instant drop before reading
+        // any sibling group keys or metrics, matching SQL's inner `IS NOT NULL` filter (#10747).
+        val dateGroups = query.groupBy.filter { it is AggregationGroup.DateHistogram || it is AggregationGroup.DatePart }
         val groups = LinkedHashMap<List<Any?>, Pair<List<JsonNode?>, MutableList<RecordScope>>>()
         scopes.forEach { scope ->
+            if (dateGroups.any { key(it, scope) == UNGROUPED }) return@forEach
             // A record joins the group of each combination of its keys: a terms field gives one key per value.
             val combinations = query.groupBy.fold(listOf(emptyList<JsonNode?>())) { prefixes, group ->
                 val keys = keys(group, scope)
@@ -109,8 +112,12 @@ internal class InMemoryAggregation(
      */
     private fun keys(group: AggregationGroup, scope: RecordScope): List<JsonNode?> {
         if (group !is AggregationGroup.Terms || group.expression != null) return listOf(key(group, scope))
-        val values = groupScope(group, scope).values(admitted.field(checkNotNull(group.field))).flattened()
-            .filterNot { it.isNull }.distinctBy { it.valueKey(readings[group.alias]) }
+        val raw = groupScope(group, scope).values(admitted.field(checkNotNull(group.field))).flattened()
+            .filterNot { it.isNull }
+        if (raw.any(JsonNode::isNonFiniteNumber)) {
+            throw QueryExecutionException(groupNonFiniteMessage(group.alias))
+        }
+        val values = raw.distinctBy { it.valueKey(readings[group.alias]) }
         return values.ifEmpty { listOf(group.missingKey?.let(nodes::stringNode) ?: nodes.nullNode()) }
     }
 
@@ -118,21 +125,28 @@ internal class InMemoryAggregation(
     @Suppress("CyclomaticComplexMethod") // One exhaustive table: a branch per kind of group.
     private fun key(group: AggregationGroup, scope: RecordScope): JsonNode? {
         val at = groupScope(group, scope)
+        val groupNonFinite: (String) -> String = { groupNonFiniteMessage(group.alias) }
         return when (group) {
             is AggregationGroup.Terms ->
-                filters.expression(checkNotNull(group.expression), at)?.let(nodes::numberNode) ?: nodes.nullNode()
+                filters.expression(checkNotNull(group.expression), at, groupNonFinite)?.let(nodes::numberNode)
+                    ?: nodes.nullNode()
             is AggregationGroup.Histogram -> {
                 // The group reads its expression or its field, whichever it names; either may hold no value. A plain
                 // field is bucketed in its stored decimals, as PostgreSQL's `numeric`, MongoDB's `Decimal128` and a
                 // ClickHouse `Decimal` bucket it (#7586): 10.50 at 0.07 is 10.50, not 10.43; a computed value in
-                // doubles, as every store computes it.
+                // doubles, as every store computes it. Stored non-finite floats are refused, while finite values whose
+                // bucket computation overflows still collapse to null (#9312, #10747).
                 val expression = group.expression
                 if (expression != null) {
-                    filters.expression(expression, at)
+                    filters.expression(expression, at, groupNonFinite)
                         ?.let { (floor(it / group.interval) * group.interval).takeIf(Double::isFinite) }
                         ?.let { nodes.numberNode(it.canonicalZero()) } ?: nodes.nullNode()
                 } else {
-                    at.values(admitted.field(checkNotNull(group.field))).singleOrNull()?.finiteDecimalOrNull()
+                    val value = at.values(admitted.field(checkNotNull(group.field))).singleOrNull()
+                    if (value != null && value.hasNonFiniteNumber()) {
+                        throw QueryExecutionException(groupNonFiniteMessage(group.alias))
+                    }
+                    value?.finiteDecimalOrNull()
                         ?.let { nodes.numberNode(decimalBucket(it, group.interval)) } ?: nodes.nullNode()
                 }
             }
@@ -163,10 +177,11 @@ internal class InMemoryAggregation(
         query.groupBy.forEachIndexed { index, group -> row.set(group.alias, keys[index] ?: nodes.nullNode()) }
         val values = LinkedHashMap<String, Double?>()
         query.metrics.forEach { metric ->
+            val metricNonFinite: (String) -> String = { metricNonFiniteMessage(metric.alias) }
             val selected = if (metric.filter === MatchAllFilter) {
                 members
             } else {
-                members.filter { filters.matches(metric.filter, it) }
+                members.filter { filters.matches(metric.filter, it, metricNonFinite) }
             }
             val value = metric(metric, selected, values)
             row.set(metric.alias, value)
@@ -176,17 +191,19 @@ internal class InMemoryAggregation(
     }
 
     @Suppress("CyclomaticComplexMethod")
-    private fun metric(metric: AggregationMetric, members: List<RecordScope>, values: Map<String, Double?>): JsonNode =
-        when (metric) {
+    private fun metric(metric: AggregationMetric, members: List<RecordScope>, values: Map<String, Double?>): JsonNode {
+        val metricNonFinite: (String) -> String = { metricNonFiniteMessage(metric.alias) }
+        return when (metric) {
             is AggregationMetric.Count -> nodes.numberNode(members.size.toLong())
             is AggregationMetric.Numeric -> exact(metric, members) ?: numeric(
+                metric.alias,
                 metric.function,
-                members.mapNotNull { filters.expression(metric.expression, it) }
+                members.mapNotNull { filters.expression(metric.expression, it, metricNonFinite) },
             )
             is AggregationMetric.Any -> any(metric, members)
             is AggregationMetric.DistinctCount -> nodes.numberNode(distinct(metric, members).toLong())
             is AggregationMetric.Percentile -> {
-                val sorted = members.mapNotNull { filters.expression(metric.expression, it) }.sorted()
+                val sorted = members.mapNotNull { filters.expression(metric.expression, it, metricNonFinite) }.sorted()
                 if (sorted.isEmpty()) {
                     nodes.nullNode()
                 } else {
@@ -198,15 +215,21 @@ internal class InMemoryAggregation(
             is AggregationMetric.Derived -> derived(metric.expression, values)?.let(nodes::numberNode) ?: nodes.nullNode()
             is AggregationMetric.Edge -> edge(metric, members)
         }
+    }
 
     private fun distinct(metric: AggregationMetric.DistinctCount, members: List<RecordScope>): Int {
         val expression = metric.expression
         if (expression !is me.ahoo.wow.api.query.AggregationExpression.Field) {
-            return members.mapNotNull { filters.expression(expression, it)?.canonicalZero() }.distinct().size
+            val metricNonFinite: (String) -> String = { metricNonFiniteMessage(metric.alias) }
+            return members.mapNotNull { filters.expression(expression, it, metricNonFinite)?.canonicalZero() }
+                .distinct().size
         }
         val field = admitted.field(expression.field)
-        return members.flatMap { it.values(field).flattened() }
-            .filterNot { it.isNull }.distinctBy { it.valueKey(field.temporal) }.size
+        val raw = members.flatMap { it.values(field).flattened() }.filterNot { it.isNull }
+        if (raw.any(JsonNode::isNonFiniteNumber)) {
+            throw QueryExecutionException(metricNonFiniteMessage(metric.alias))
+        }
+        return raw.distinctBy { it.valueKey(field.temporal) }.size
     }
 
     /**
@@ -220,7 +243,13 @@ internal class InMemoryAggregation(
         val expression = metric.expression
         if (expression !is AggregationExpression.Field || metric.function !in EXACT) return null
         val field = admitted.field(expression.field)
-        val values = members.mapNotNull { it.values(field).singleOrNull()?.decimalOrNull() }
+        val values = members.mapNotNull { scope ->
+            val value = scope.values(field).singleOrNull() ?: return@mapNotNull null
+            if (value.hasNonFiniteNumber()) {
+                throw QueryExecutionException(metricNonFiniteMessage(metric.alias))
+            }
+            value.decimalOrNull()
+        }
         if (values.isEmpty()) return nodes.nullNode()
         val result = when (metric.function) {
             AggregationFunction.SUM -> values.reduce(BigDecimal::add)
@@ -231,7 +260,7 @@ internal class InMemoryAggregation(
         return nodes.numberNode(result)
     }
 
-    private fun numeric(function: AggregationFunction, values: List<Double>): JsonNode {
+    private fun numeric(alias: String, function: AggregationFunction, values: List<Double>): JsonNode {
         if (values.isEmpty()) return nodes.nullNode()
         val result = when (function) {
             AggregationFunction.SUM -> values.sum()
@@ -241,6 +270,7 @@ internal class InMemoryAggregation(
             AggregationFunction.VARIANCE -> spread(values, mean(values), stddev = false)
             AggregationFunction.STDDEV -> spread(values, mean(values), stddev = true)
         }
+        if (!result.isFinite()) throw QueryExecutionException(metricNonFiniteMessage(alias))
         return nodes.numberNode(result)
     }
 
@@ -305,7 +335,9 @@ internal class InMemoryAggregation(
     private fun any(metric: AggregationMetric.Any, members: List<RecordScope>): JsonNode {
         val field = admitted.field(metric.field)
         val candidates = members.mapNotNull { scope ->
-            scope.values(field).firstOrNull()?.takeUnless(JsonNode::isNull)?.let { scope to it }
+            scope.values(field).firstOrNull()?.takeUnless(JsonNode::isNull)?.also { value ->
+                if (value.isNonFiniteNumber()) throw QueryExecutionException(metricNonFiniteMessage(metric.alias))
+            }?.let { scope to it }
         }
         return candidates.minWithOrNull { left, right -> tieOrder(left.first, right.first) }?.second ?: nodes.nullNode()
     }
@@ -324,7 +356,14 @@ internal class InMemoryAggregation(
         val candidates = members.mapNotNull { scope ->
             val position = scope.values(orderBy).singleOrNull()?.takeUnless(JsonNode::isNull)
             val value = scope.values(field).singleOrNull()?.takeUnless(JsonNode::isNull)
-            if (position == null || value == null) null else Triple(scope, position, value)
+            if (position == null || value == null) {
+                null
+            } else {
+                if (position.isNonFiniteNumber() || value.isNonFiniteNumber()) {
+                    throw QueryExecutionException(metricNonFiniteMessage(metric.alias))
+                }
+                Triple(scope, position, value)
+            }
         }
         val order = Comparator<Triple<RecordScope, JsonNode, JsonNode>> { left, right ->
             orderOf(left.second, right.second, orderBy.temporal).takeIf { it != 0 } ?: tieOrder(left.first, right.first)
@@ -364,6 +403,10 @@ internal class InMemoryAggregation(
 
         /** The key of a scope that joins no group: a date group of a record without the instant. */
         val UNGROUPED: JsonNode = nodes.missingNode()
+
+        fun metricNonFiniteMessage(alias: String): String = "Aggregation metric [$alias] must be finite."
+
+        fun groupNonFiniteMessage(alias: String): String = "Aggregation group [$alias] must be finite."
 
         /**
          * The bucket of [value] at [interval], exactly: the greatest multiple of the interval's decimal (its shortest

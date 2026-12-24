@@ -240,8 +240,9 @@ internal object OpenApiParameters {
             "schema" to type("integer"),
         ),
         Http.REBUILDING_HEADER to obj(
-            "description" to "`true` while the aggregate type's snapshots are being rebuilt or backfilled: the " +
-                "answer reads them as they are, some not yet rewritten. Absent otherwise.",
+            "description" to "`true` while the aggregate type's snapshots are being rebuilt or backfilled, or while " +
+                "a dataset's Sink table is cold-starting after commits exist in the event log: the answer reads what " +
+                "is available now. Absent otherwise.",
             "schema" to obj("type" to "string", "enum" to listOf("true")),
         ),
     )

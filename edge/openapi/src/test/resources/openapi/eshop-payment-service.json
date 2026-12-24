@@ -2193,6 +2193,9 @@
           "408" : {
             "$ref" : "#/components/responses/wow.query.408"
           },
+          "409" : {
+            "$ref" : "#/components/responses/wow.query.409"
+          },
           "413" : {
             "$ref" : "#/components/responses/wow.query.413"
           },
@@ -6702,7 +6705,7 @@
         }
       },
       "wow.query.409" : {
-        "description" : "`wow.query.dataset-unavailable`: The dataset is served but cannot be queried now, for the reason the problem names: it needs revision, or its snapshots were removed from their store.",
+        "description" : "`wow.query.dataset-unavailable`: The dataset or model is served but cannot be queried now, for the reason the problem names: it needs revision, its snapshots, events index or sink tables were removed from their store, or the store's query-data-source does not see its table.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -7130,7 +7133,7 @@
         }
       },
       "Wow-Rebuilding" : {
-        "description" : "`true` while the aggregate type's snapshots are being rebuilt or backfilled: the answer reads them as they are, some not yet rewritten. Absent otherwise.",
+        "description" : "`true` while the aggregate type's snapshots are being rebuilt or backfilled, or while a dataset's Sink table is cold-starting after commits exist in the event log: the answer reads what is available now. Absent otherwise.",
         "schema" : {
           "type" : "string",
           "enum" : [ "true" ]

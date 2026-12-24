@@ -28,6 +28,7 @@ import me.ahoo.wow.clickhouse.sink.SinkFixtures
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.countBounded
 import me.ahoo.wow.query.backend.list
+import me.ahoo.wow.query.dataset.AggregateLogPresence
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.schema.QueryModel
@@ -109,6 +110,69 @@ class ClickHouseColdStartProvisionalIntegrationTest {
             row["aggregate_id"].asString().assert().isEqualTo("order-1")
             row["status"].asString().assert().isEqualTo("CREATED")
         }
+
+    @Test
+    fun `known Sink flat view with committed log should mark rebuilding until the Sink creates it`(): Unit =
+        runBlocking {
+            val dataset = orderFlatDataset()
+            val bindings = ClickHouseDatasetBindings(
+                ClickHouseContainers.client,
+                ClickHouseDatasetOptions(database = database, metadataTtl = Duration.ZERO),
+                ClickHouseDatasetSources(SinkFixtures.MANIFEST, database),
+                logs = AggregateLogPresence { true },
+            )
+            val datasets = QueryDatasets(listOf(dataset))
+            val binding = checkNotNull(bindings.binding(dataset))
+            suspend fun compile() = QueryModelCompiler.of(datasets = datasets)
+                .compile(QuerySchemaContext(dataset.name, QueryModel.DATASET), binding.storage)
+                .schema()
+
+            val provisional = compile()
+            provisional.provisional.assert().isTrue()
+            provisional.rebuilding.assert().isTrue()
+            val listQuery = QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), provisional)
+            binding.backend.list(listQuery).toList().assert().isEmpty()
+            listQuery.rebuilding.assert().isTrue()
+            val countQuery = QueryAdmission.Trusted.count(CountQuery(MatchAllFilter, 5), provisional)
+            binding.backend.countBounded(countQuery).assert().isEqualTo(CountResult(0, exact = false))
+            countQuery.rebuilding.assert().isTrue()
+
+            val sink = ClickHouseSinks(
+                ClientStatements(ClickHouseContainers.client),
+                SinkFixtures.MANIFEST,
+                ClickHouseSinkOptions(database = database),
+            ).sinkOf("shop", "order")
+            sink.write(listOf(SinkFixtures.recordOf(id = "order-1", version = 1)))
+
+            val established = compile()
+            established.provisional.assert().isFalse()
+            established.rebuilding.assert().isFalse()
+            val liveCount = QueryAdmission.Trusted.count(CountQuery(MatchAllFilter, 5), established)
+            binding.backend.countBounded(liveCount).assert().isEqualTo(CountResult(1, exact = true))
+            liveCount.rebuilding.assert().isFalse()
+        }
+
+    private fun orderFlatDataset(): QueryDataset = QueryDataset.of(AggregateType("shop", "order_flat")) {
+        tenant("tenant_id")
+        identity("aggregate_id")
+        eventTime("commit_time")
+        storage(WowJson.mapper.createObjectNode().put("table", "shop__order__state_flat"))
+        listOf("aggregate_id", "tenant_id", "status").forEach {
+            field(it) {
+                types(QueryValueType.STRING)
+                nullable(false)
+            }
+        }
+        field("commit_time") {
+            types(QueryValueType.STRING)
+            nullable(false)
+            semantic(Temporal.Date)
+        }
+        field("total") {
+            types(QueryValueType.DECIMAL)
+            nullable(false)
+        }
+    }
 
     private companion object {
         val databases = AtomicInteger(0)

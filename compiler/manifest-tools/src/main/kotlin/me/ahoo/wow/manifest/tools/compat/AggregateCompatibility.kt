@@ -112,7 +112,7 @@ private fun Changes.compareAccess(path: String, baseline: AccessAttributeManifes
  * snapshots from the log, not what the readers were built against. A lowered revision breaks. A constraint counts
  * for the readers alone, as no stored snapshot is checked against one. No state change leaves history unreadable: a
  * snapshot is a cache, and one that no longer reads is dropped and the state replayed from the log (#8431), so what
- * the comparison of stored records finds unreadable is breaking here. Only a raised revision has the snapshots written
+ * the comparison of stored records finds unreadable is breaking here. Only a raised revision has every snapshot written
  * again, so a field added without one says that they stay without it, where that shows ([snapshotsStay], #10332).
  */
 private fun Changes.compareState(
@@ -177,8 +177,9 @@ internal const val SNAPSHOTS_STAY = "stored snapshots stay without it"
  * computed: for how long, what a query makes of it, and the [stateRevision] to write to have the snapshots written again.
  */
 internal fun snapshotsStay(stateRevision: Int): String =
-    "$SNAPSHOTS_STAY until their aggregates commit again, and a query takes it as null there: one by its value misses " +
-        "them; write @AggregateRoot(stateRevision = $stateRevision) to have them written again"
+    "$SNAPSHOTS_STAY until their aggregates commit again or are loaded past the cache, and a query takes it as null " +
+        "there: one by its value misses them; write @AggregateRoot(stateRevision = $stateRevision) to have them written " +
+        "again"
 
 /** Whether this path is [ancestor] or within it: a field, an item or a value of it. */
 internal fun String.isUnder(ancestor: String): Boolean =

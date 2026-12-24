@@ -15,28 +15,16 @@ package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.job
 import kotlinx.coroutines.suspendCancellableCoroutine
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.AttemptSlot
 import me.ahoo.wow.kernel.AttemptWatch
-import me.ahoo.wow.kernel.TimedOutAttempt
-import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.health.launchWorker
-import java.util.concurrent.atomic.AtomicLong
 import java.util.function.LongSupplier
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.intrinsics.intercepted
-import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
-import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 import kotlin.coroutines.resume
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -51,10 +39,9 @@ import kotlin.time.Duration.Companion.seconds
  * it, until a restart reads the partition again from its checkpoint. Every section runs under [monitor], the worker's.
  *
  * A pool of warm worker coroutines (up to [CORE_IDLE_WORKERS] steady-state, bursting up to [MAX_IDLE_WORKERS] with
- * [DEFAULT_IDLE_TTL] idle expiry) is reused across lanes without spawning a new coroutine per entry, and each worker
- * reuses one child attempt [Job] across watched attempts (completed cleanly on normal worker exit and replaced only
- * when timed out), avoiding per-event `coroutineScope` / `ChildHandleNode` allocation and exit cancellation storms
- * while keeping exact timeout cancellation.
+ * [DEFAULT_IDLE_TTL] idle expiry) is reused across lanes without spawning a new coroutine per entry. No attempt runs on
+ * its worker's own job: each has a scope of its own ([AttemptWatch.watched]), so a coroutine a handler launched that
+ * fails ends that attempt, not the worker and the lanes it would drain next (#10761).
  *
  * Each lane is its running attempt's record ([AttemptSlot]): with a [watch], a loop of [scope] sweeps the lanes
  * ([attempts]) every [AttemptWatch.period], timing out an attempt that ran past its timeout and trimming expired
@@ -105,13 +92,9 @@ internal class AggregateLanes<I : Any>(
 
     init {
         watch?.let { watched ->
-            val timeoutNanos = watched.timeout.inWholeNanoseconds
             scope.launchWorker("attempt watch of $name") {
                 delay(watched.period)
-                val now = watched.nanos.asLong
-                for (lane in attempts()) {
-                    lane.sweep(now, timeoutNanos)
-                }
+                watched.sweep(attempts())
                 trimIdle(idleNanos.asLong)
                 true
             }
@@ -122,84 +105,7 @@ internal class AggregateLanes<I : Any>(
     class Lane<I>(
         val ref: AggregateRef,
         val items: ArrayDeque<I>,
-    ) : AttemptSlot() {
-
-        /** The pooled worker currently draining this lane; null outside [drainLane]. */
-        internal var activeWorker: WorkerState? = null
-
-        /** Monotonic token for fast watched attempts on this lane (0 = idle, >0 = active, -1 = timed out). */
-        private val fastState = AtomicLong(IDLE)
-        private var nextFastToken = 0L
-
-        /** Start reading from the attempt watch's own [AttemptWatch.nanos] clock; published by [fastState]. */
-        private var fastStartedAt = 0L
-
-        /** The reusable attempt job for the active fast attempt; published by [fastState]. */
-        @Volatile
-        private var fastJob: CompletableJob? = null
-
-        /** Sweeps this lane at [now] ([AttemptWatch.nanos]) against [timeoutNanos], cancelling an overdue attempt. */
-        internal fun sweep(now: Long, timeoutNanos: Long) {
-            val token = fastState.get()
-            if (token > 0L) {
-                val started = fastStartedAt
-                val job = fastJob
-                if (fastState.get() == token && now - started >= timeoutNanos) {
-                    if (fastState.compareAndSet(token, TIMED_OUT)) {
-                        job?.cancel(TimedOutAttempt())
-                    }
-                }
-                return
-            }
-            overdue(now, timeoutNanos)?.cancel(TimedOutAttempt())
-        }
-
-        /**
-         * Runs [block] as a watched attempt using the lane worker's reusable child [Job], avoiding per-event
-         * `coroutineScope` / `ChildHandleNode` allocation while preserving exact timeout and cancellation semantics.
-         */
-        @Suppress("TooGenericExceptionCaught")
-        internal suspend fun <T : Any> runWatched(watch: AttemptWatch, block: suspend () -> T): T? {
-            val worker = activeWorker ?: return watch.run(this) { block() }
-            val job = worker.ensureAttemptJob()
-            val attemptContext = worker.contextFor(currentCoroutineContext(), job)
-            val token = ++nextFastToken
-            var timedOut = false
-            var threw: Throwable? = null
-            val result: T? = AttemptWatch.unwatched(this) {
-                fastStartedAt = watch.nanos.asLong
-                fastJob = job
-                fastState.set(token)
-                try {
-                    runInContext(attemptContext, block)
-                } catch (failure: Throwable) {
-                    threw = failure
-                    null
-                } finally {
-                    val clean = fastState.compareAndSet(token, IDLE)
-                    if (!clean || job.isCancelled) {
-                        timedOut = true
-                        worker.clearAttemptJob()
-                        fastState.set(IDLE)
-                    }
-                    fastJob = null
-                }
-            }
-            val failure = threw
-            if (failure != null) {
-                currentCoroutineContext().ensureActive()
-                if (timedOut && !NodeFatals.isFatal(failure)) {
-                    return null
-                }
-                throw failure
-            }
-            if (timedOut) {
-                currentCoroutineContext().ensureActive()
-                return null
-            }
-            return result
-        }
-    }
+    ) : AttemptSlot()
 
     /**
      * Called under [monitor]: queues [item] on [ref]'s lane, [first] or last, opening the lane when it has none.
@@ -319,10 +225,9 @@ internal class AggregateLanes<I : Any>(
 
     @Suppress("TooGenericExceptionCaught")
     private suspend fun workerLoop() {
-        val worker = WorkerState(currentCoroutineContext())
+        val worker = WorkerState<I>()
         val waiter = WorkerWaiter<I>()
         var failed = false
-        var abnormal = false
         try {
             var lane = pollReady() ?: parkWorker(waiter)
             while (lane != null) {
@@ -337,19 +242,15 @@ internal class AggregateLanes<I : Any>(
                             }
                         }
                     }
-                    abnormal = true
                     null
                 }
             }
         } catch (cancelled: CancellationException) {
-            abnormal = true
             throw cancelled
         } catch (failure: Throwable) {
             failed = true
-            abnormal = true
             throw failure
         } finally {
-            worker.close(cancel = abnormal)
             var spawnReplacement = false
             synchronized(monitor) {
                 workers--
@@ -439,36 +340,30 @@ internal class AggregateLanes<I : Any>(
      * ready lane (if any) from the same critical section to avoid a second lock acquisition.
      */
     @Suppress("TooGenericExceptionCaught") // Whatever escaped the item ends the worker, its action answered first.
-    private suspend fun drainLane(lane: Lane<I>, worker: WorkerState): Lane<I>? {
-        lane.activeWorker = worker
+    private suspend fun drainLane(lane: Lane<I>, worker: WorkerState<I>): Lane<I>? {
         worker.nextLane = null
-        try {
-            var item = pollItem(lane, worker, takeNextLane = false)
-            while (item != null) {
-                try {
-                    handle(lane.ref, lane, item)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (failure: Throwable) {
-                    stopped(lane.ref, item, failure)
-                    throw failure
-                }
-                item = if (currentCoroutineContext().isActive) {
-                    pollItem(lane, worker, takeNextLane = true)
-                } else {
-                    null
-                }
+        var item = pollItem(lane, worker, takeNextLane = false)
+        while (item != null) {
+            try {
+                handle(lane.ref, lane, item)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Throwable) {
+                stopped(lane.ref, item, failure)
+                throw failure
             }
-        } finally {
-            lane.activeWorker = null
+            item = if (currentCoroutineContext().isActive) {
+                pollItem(lane, worker, takeNextLane = true)
+            } else {
+                null
+            }
         }
-        @Suppress("UNCHECKED_CAST")
-        val next = worker.nextLane as Lane<I>?
+        val next = worker.nextLane
         worker.nextLane = null
         return next
     }
 
-    private fun pollItem(lane: Lane<I>, worker: WorkerState, takeNextLane: Boolean): I? = synchronized(monitor) {
+    private fun pollItem(lane: Lane<I>, worker: WorkerState<I>, takeNextLane: Boolean): I? = synchronized(monitor) {
         val popped = lane.items.removeFirstOrNull()
         if (popped != null) {
             onPopLocked?.invoke(lane, popped)
@@ -486,41 +381,9 @@ internal class AggregateLanes<I : Any>(
         }
     }
 
-    internal class WorkerState(val baseContext: CoroutineContext) {
-        private val parentJob: Job = baseContext.job
-        private var attemptJob: CompletableJob? = null
-        private var cachedContext: CoroutineContext? = null
-        internal var nextLane: Lane<*>? = null
-
-        fun ensureAttemptJob(): CompletableJob =
-            attemptJob?.takeIf { it.isActive } ?: Job(parentJob).also {
-                attemptJob = it
-                cachedContext = baseContext + it
-            }
-
-        fun contextFor(callerContext: CoroutineContext, job: CompletableJob): CoroutineContext =
-            if (callerContext === baseContext) {
-                cachedContext ?: (baseContext + job).also { cachedContext = it }
-            } else {
-                callerContext + job
-            }
-
-        fun clearAttemptJob() {
-            attemptJob?.cancel()
-            attemptJob = null
-            cachedContext = null
-        }
-
-        fun close(cancel: Boolean = false) {
-            val job = attemptJob ?: return
-            attemptJob = null
-            cachedContext = null
-            if (cancel) {
-                job.cancel()
-            } else {
-                job.complete()
-            }
-        }
+    /** What [pollItem] hands a worker beside the item: the lane it drains next, taken as its last one emptied. */
+    private class WorkerState<I> {
+        var nextLane: Lane<I>? = null
     }
 
     private class WorkerWaiter<I> {
@@ -530,29 +393,13 @@ internal class AggregateLanes<I : Any>(
         var parkedAtNanos: Long = 0L
     }
 
-    private class AttemptContinuation<T>(
-        private val outer: Continuation<T>,
-        override val context: CoroutineContext,
-    ) : Continuation<T> {
-        override fun resumeWith(result: Result<T>) {
-            outer.intercepted().resumeWith(result)
-        }
-    }
-
     private companion object {
         const val INITIAL_LANE_CAPACITY = 2
         const val MAX_POOLED_QUEUES = 256
         const val CORE_IDLE_WORKERS = 64
         const val MAX_IDLE_WORKERS = 256
         val DEFAULT_IDLE_TTL: Duration = 30.seconds
-        const val IDLE = 0L
-        const val TIMED_OUT = -1L
         val SPAWN_WORKER = Any()
         val RETIRE_WORKER = Any()
-
-        suspend fun <T : Any> runInContext(context: CoroutineContext, block: suspend () -> T): T =
-            suspendCoroutineUninterceptedOrReturn { outer ->
-                block.startCoroutineUninterceptedOrReturn(AttemptContinuation(outer, context))
-            }
     }
 }

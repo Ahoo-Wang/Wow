@@ -99,8 +99,7 @@ class PreReleaseCheckpointsTest : TopicSubscriptionsFixtures() {
                 CheckpointGroup.of(base, INCARNATION)
             ).associate { it.partition to it.position }
             stamped.forEach { after.getValue(it.partition).assert().isGreaterThanOrEqualTo(it.position) }
-            checkpoints.list(CheckpointGroup.of(base)).assert().isEmpty()
-            checkpoints.incarnations(base).map { it.incarnation }.assert().containsExactly(INCARNATION)
+            checkpoints.listByIncarnation(base).keys.assert().containsExactly(INCARNATION)
             warnings.messages.none { "earlier incarnations" in it }.assert().isTrue()
         }
 

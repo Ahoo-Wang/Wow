@@ -93,7 +93,9 @@ object FrameworkCodes {
     const val QUERY_MIN_VERSION_NOT_REACHED: String = "wow.query.min-version-not-reached"
 
     /**
-     * A served dataset (or a snapshot model whose snapshots were removed from their store) cannot be queried now.
+     * A served dataset cannot be queried now; nor can a snapshot model whose snapshots were removed from their store,
+     * an `events` model whose events index was removed, a dataset whose sink tables were removed or are unreadable, or
+     * a snapshot or `events` model whose table the store's `query-data-source` does not see.
      */
     const val QUERY_DATASET_UNAVAILABLE: String = "wow.query.dataset-unavailable"
     const val QUERY_NOT_FOUND: String = "wow.query.not-found"

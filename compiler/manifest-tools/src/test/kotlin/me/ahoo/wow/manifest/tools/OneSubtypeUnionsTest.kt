@@ -15,13 +15,22 @@ package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.CLASS_KEYWORD
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.ServiceInfo
+import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.BASELINE
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.CART
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.STRING
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
 import me.ahoo.wow.manifest.tools.OneSubtypeFixtures.Build
 import me.ahoo.wow.manifest.tools.OneSubtypeFixtures.Member
 import me.ahoo.wow.manifest.tools.OneSubtypeFixtures.UNREADABLE
+import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import me.ahoo.wow.manifest.tools.compat.TombstoneAlternatives
 import me.ahoo.wow.manifest.tools.compat.asNullableAgainst
 import me.ahoo.wow.manifest.tools.compat.asUnionAgainst
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
@@ -84,14 +93,56 @@ class OneSubtypeUnionsTest {
         build.fields(member).assert().isEmpty()
     }
 
-    @Test
-    fun `a nullable one-subtype type that gains a second passes, as it did`(@TempDir directory: File) {
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("nullableGrown")
+    fun `a nullable one-subtype type that gains a second compares as its non-null form with null beside it`(
+        @Suppress("UNUSED_PARAMETER") row: String,
+        before: Manifest,
+        after: Manifest,
+        path: String,
+        breaksOnAddedAlternative: Boolean,
+        @TempDir directory: File,
+    ) {
+        val kind = if (breaksOnAddedAlternative) ChangeKind.BREAKING else ChangeKind.ADDITIVE
+        val changes = ManifestCompatibility.compare(before, after).changes
+        changes.assert().hasSize(1)
+        changes.single().kind.assert().isEqualTo(kind)
+        changes.single().path.assert().isEqualTo("$path.payment.anyOf[1]")
+        changes.single().description.assert().startsWith("alternative added")
         val build = Build(directory)
-        build.write(Member.COMMAND.manifest(GrowNullableOneHolder::class.java, "10.1.0"))
+        build.write(before)
         build.record()
-        build.write(Member.COMMAND.manifest(GrowNullableTwoHolder::class.java, "11.0.0"))
+        build.write(after)
+        if (breaksOnAddedAlternative) {
+            val message = assertThrows<IllegalStateException> {
+                ManifestTools.recordBaseline(
+                    build.current,
+                    build.baseline,
+                    allowBreaking = false,
+                    build.recordReport,
+                    "project ':shop-server'",
+                )
+            }.message
+            message.assert()
+                .contains("refuses to record 1 breaking change(s)")
+                .contains("- $path.payment.anyOf[1]: alternative added")
+                .doesNotContain("payment{}", "no value accepted any more", UNREADABLE)
+        } else {
+            ManifestTools.recordBaseline(
+                build.current,
+                build.baseline,
+                allowBreaking = false,
+                build.recordReport,
+                "project ':shop-server'",
+            )
+            build.recordReport.readText().assert()
+                .contains("ADDITIVE $path.payment.anyOf[1]: alternative added")
+                .doesNotContain("BREAKING", "UNREADABLE", "payment{}", "no value accepted any more")
+            build.check().assert().isZero()
+        }
         build.record()
-        build.recordReport.readText().assert().doesNotContain("UNREADABLE", "field removed", "type widened")
+        build.recordReport.readText().assert()
+            .doesNotContain("UNREADABLE", "payment{}", "no value accepted any more", "field removed", "type widened")
     }
 
     @ParameterizedTest(name = "{0}")
@@ -120,12 +171,25 @@ class OneSubtypeUnionsTest {
         to: Class<*>,
         @TempDir directory: File,
     ) {
+        val before = Member.COMMAND.manifest(GrowPropertyOneHolder::class.java, "10.1.0")
+        val after = Member.COMMAND.manifest(to, "10.2.0")
+        val changes = ManifestCompatibility.compare(before, after).changes
+        changes.map { it.kind }.assert().doesNotContain(ChangeKind.BREAKING, ChangeKind.UNREADABLE)
+        changes.map { it.toString() }.joinToString("\n").assert()
+            .doesNotContain("payment{}", "values accepted", "field removed", "type widened")
         val build = Build(directory)
-        build.write(Member.COMMAND.manifest(GrowPropertyOneHolder::class.java, "10.1.0"))
+        build.write(before)
         build.record()
-        build.write(Member.COMMAND.manifest(to, "11.0.0"))
-        build.record()
-        build.recordReport.readText().assert().doesNotContain("UNREADABLE", "field removed", "type widened")
+        build.write(after)
+        ManifestTools.recordBaseline(
+            build.current,
+            build.baseline,
+            allowBreaking = false,
+            build.recordReport,
+            "project ':shop-server'",
+        )
+        build.recordReport.readText().assert()
+            .doesNotContain("BREAKING", "UNREADABLE", "payment{}", "values accepted", "field removed", "type widened")
     }
 
     @Test
@@ -170,6 +234,45 @@ class OneSubtypeUnionsTest {
         asUnionAgainst(annotated, union).assert()
             .isEqualTo(mapOf("anyOf" to listOf(card), "title" to "Payment", CLASS_KEYWORD to "shop.Payment"))
         asUnionAgainst(annotated, card).assert().isSameAs(annotated)
+
+        val defs = mapOf("One" to annotated, "Plain" to card)
+        val nullableOne = mapOf(
+            "anyOf" to listOf(SchemaShapes.NULL_SCHEMA, mapOf("\$ref" to "#/\$defs/One")),
+            "title" to "Pay",
+        )
+        val oneOfUnion = mapOf("oneOf" to listOf(SchemaShapes.NULL_SCHEMA, card, mapOf("type" to "object")))
+        asUnionAgainst(nullableOne, union, defs).assert().isEqualTo(
+            mapOf("anyOf" to listOf(SchemaShapes.NULL_SCHEMA, card), "title" to "Pay", CLASS_KEYWORD to "shop.Payment"),
+        )
+        asUnionAgainst(nullableOne, oneOfUnion, defs).assert().isEqualTo(
+            mapOf("oneOf" to listOf(SchemaShapes.NULL_SCHEMA, card), "title" to "Pay", CLASS_KEYWORD to "shop.Payment"),
+        )
+        asUnionAgainst(nullableOne, annotated, defs).assert().isEqualTo(
+            mapOf("anyOf" to listOf(SchemaShapes.NULL_SCHEMA, card), "title" to "Pay", CLASS_KEYWORD to "shop.Payment"),
+        )
+        val nullableOneOf = mapOf(
+            "oneOf" to listOf(SchemaShapes.NULL_SCHEMA, mapOf("\$ref" to "#/\$defs/One")),
+            "title" to "Pay",
+        )
+        asUnionAgainst(nullableOneOf, annotated, defs).assert().isEqualTo(
+            mapOf("oneOf" to listOf(SchemaShapes.NULL_SCHEMA, card), "title" to "Pay", CLASS_KEYWORD to "shop.Payment"),
+        )
+        asUnionAgainst(annotated, nullableOneOf, defs).assert().isEqualTo(
+            mapOf("oneOf" to listOf(card), "title" to "Payment", CLASS_KEYWORD to "shop.Payment"),
+        )
+        asUnionAgainst(nullableOne, card, defs).assert().isSameAs(nullableOne)
+        val nullablePlain = mapOf("anyOf" to listOf(SchemaShapes.NULL_SCHEMA, mapOf("\$ref" to "#/\$defs/Plain")))
+        asUnionAgainst(nullablePlain, union, defs).assert().isSameAs(nullablePlain)
+        val classUnion = union + (CLASS_KEYWORD to "shop.Payment")
+        SchemaShapes.additionalPairOf(union, classUnion, defs, defs).assert().isNull()
+        SchemaShapes.additionalPairOf(classUnion, union, defs, defs).assert().isNull()
+        SchemaShapes.additionalPairOf(oneOfUnion, classUnion, defs, defs).assert().isNull()
+        val typedUnion = classUnion + ("type" to "object")
+        SchemaShapes.additionalPairOf(mapOf("type" to "object"), typedUnion, defs, defs).assert().isNotNull()
+        val propsUnion = union + ("properties" to mapOf("id" to STRING))
+        SchemaShapes.additionalPairOf(mapOf("type" to "object"), propsUnion, defs, defs).assert().isNotNull()
+        val allOfUnion = classUnion + ("allOf" to listOf(card))
+        SchemaShapes.additionalPairOf(mapOf("type" to "object"), allOfUnion, defs, defs).assert().isNotNull()
     }
 
     @Test
@@ -310,6 +413,59 @@ class OneSubtypeUnionsTest {
 
         @JvmStatic
         fun grown(): List<Arguments> = FORMS.flatMap { form -> Member.entries.map { Arguments.of(form, it) } }
+
+        @JvmStatic
+        fun nullableGrown(): List<Arguments> = listOf(
+            Arguments.of(
+                "command (PROPERTY)",
+                Member.COMMAND.manifest(GrowNullableOneHolder::class.java, "10.1.0"),
+                Member.COMMAND.manifest(GrowNullableTwoHolder::class.java, "10.2.0"),
+                "${Member.COMMAND.path}.schema",
+                false,
+            ),
+            Arguments.of(
+                "command (WRAPPER_OBJECT)",
+                Member.COMMAND.manifest(GrowNullableObjectOneHolder::class.java, "10.1.0"),
+                Member.COMMAND.manifest(GrowNullableObjectTwoHolder::class.java, "10.2.0"),
+                "${Member.COMMAND.path}.schema",
+                false,
+            ),
+            Arguments.of(
+                "command (WRAPPER_ARRAY)",
+                Member.COMMAND.manifest(GrowNullableArrayOneHolder::class.java, "10.1.0"),
+                Member.COMMAND.manifest(GrowNullableArrayTwoHolder::class.java, "10.2.0"),
+                "${Member.COMMAND.path}.schema",
+                false,
+            ),
+            Arguments.of(
+                "event",
+                Member.EVENT.manifest(GrowNullableOneHolder::class.java, "10.1.0"),
+                Member.EVENT.manifest(GrowNullableTwoHolder::class.java, "10.2.0"),
+                "${Member.EVENT.path}.schema",
+                true,
+            ),
+            Arguments.of(
+                "state",
+                stateManifest(GrowNullableOneHolder::class.java, "10.1.0"),
+                stateManifest(GrowNullableTwoHolder::class.java, "10.2.0"),
+                "$CART.state",
+                true,
+            ),
+        )
+
+        private fun stateManifest(holder: Class<*>, version: String): Manifest {
+            val loader = OneSubtypeUnionsTest::class.java.classLoader
+            val defs = SchemaIntrospector(loader).complete(stateFragment(holder)).defs
+            val state = defs.values.map { it as Map<*, *> }.single { it[CLASS_KEYWORD] == holder.name }
+            val payment = (state["properties"] as Map<*, *>)["payment"]
+            val body = schema("productId" to STRING, "payment" to payment, required = listOf("productId")) +
+                (CLASS_KEYWORD to "shop.CartState")
+            @Suppress("UNCHECKED_CAST")
+            return defs.filterValues { it !== state }.entries
+                .fold(BASELINE.def("shop.CartState", body)) { acc, (key, schema) ->
+                    acc.def(key, schema as Map<String, Any?>)
+                }.copyWith(service = ServiceInfo("shop-service", version))
+        }
 
         @JvmStatic
         fun nullable(): List<Arguments> = listOf(

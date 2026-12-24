@@ -107,15 +107,19 @@ class PostgresFormatGuardTest {
         }.hasMessageContaining("$table is stored in format 2", "reads format 1")
 
         val matching = connectionOf(setOf(PostgresFormat.TABLE, table), mapOf(table to 1))
-        PostgresFormat.schema(matching, Ddl.NONE, listOf(table to 1), emptyList())
+        PostgresFormat.schema(matching, Ddl.NONE, listOf(table to 1), emptyList()).assert().isTrue()
 
         val absentRecord = connectionOf(setOf(PostgresFormat.TABLE, table), emptyMap())
-        PostgresFormat.schema(absentRecord, Ddl.NONE, listOf(table to 1), emptyList())
+        PostgresFormat.schema(absentRecord, Ddl.NONE, listOf(table to 1), emptyList()).assert().isTrue()
 
         val noFormatTable = connectionOf(setOf(table), emptyMap())
-        PostgresFormat.schema(noFormatTable, Ddl.NONE, listOf(table to 1), emptyList())
+        PostgresFormat.schema(noFormatTable, Ddl.NONE, listOf(table to 1), emptyList()).assert().isTrue()
 
-        PostgresFormat.checkRecorded(matching, emptyList()).assert().isEmpty()
+        // A table that does not exist yet is not checked for good: it may be made in another format.
+        val missing = connectionOf(setOf(PostgresFormat.TABLE), emptyMap())
+        PostgresFormat.schema(missing, Ddl.NONE, listOf(table to 1), emptyList()).assert().isFalse()
+        PostgresFormat.validateRegistered(missing, Ddl.NONE, listOf(table to 1)).assert().isEmpty()
+        PostgresFormat.validateRegistered(matching, Ddl.NONE, emptyList()).assert().isEmpty()
     }
 
     @Test

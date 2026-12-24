@@ -91,7 +91,7 @@ A state event is a commit together with the aggregate's state after it. Handlers
 
 Events are upgraded to their current revision before they are published. A schedule's command (`command` of `wow.schedule.ScheduleSet`) is published with what its command type's schema declares, and as `null` when the node holds no schema of that type or the type is one of Wow's own (`wow.schedule.SetSchedule`, `wow.lifecycle.*`): an events query and a trace answer it alike ([Queries](../guide/queries#describe-what-types-cannot)). A published stream's `headers` leave out the client's address and user agent (`remote_ip`, `user_agent`), which stay with the service the request reached; `app_id` and the host's request facts go on.
 
-A published stream has a record for every commit of the aggregate type, so an aggregate's versions on its topic run on without a gap from its first record. A commit whose events the aggregate all retired is published with `events` empty: a Wow subscription passes over it and calls no handler, as for the same commit in the context's own log. A commit that only sets or cancels schedules is published with its `wow.schedule.*` events, as they are in any commit. A version is missing from a topic only where the publishing service's operator skipped a commit its transport sink could not write, or where the sink was set to start after the aggregate's first commits. A state topic written by a 10.0 pre-release is created again, as every pre-release store is, before a 10.0 release publishes to it.
+A published stream has a record for every commit of the aggregate type, so an aggregate's versions on its topic run on without a gap from its first record. A commit whose events the aggregate all retired is published with `events` empty: a Wow subscription passes over it and calls no handler, as for the same commit in the context's own log. A commit that only sets or cancels schedules is published with its `wow.schedule.*` events, as they are in any commit. A version is missing from a topic only where the publishing service's operator skipped a commit its transport sink could not write, where the sink was set to start after the aggregate's first commits, or where the topic's retention removed the aggregate's first versions. A state topic written by a 10.0 pre-release is created again, as every pre-release store is, before a 10.0 release publishes to it.
 
 ## Kafka envelope
 
@@ -185,7 +185,7 @@ A command sent to a context's command topic, and a command forwarded between the
 | --- | --- |
 | `type` | The command type; the receiver decodes `body` by it, from its Manifest. |
 | `id`, `requestId` | The command's id and idempotency key. A saga's command has a request id derived from the commit it handled. |
-| `ref` | The aggregate it addresses. |
+| `ref` | The aggregate it addresses. A producer that wants the order of an aggregate whose id is its owner's writes the owner's id in `ref`, because a command without an id is ordered with no other. |
 | `body` | The command's business data, read as a request's body is: a property its command type does not have is refused (`wow.command.malformed`, `unknown-property`). A property given twice is not: the envelope is read whole first, which keeps the last value, and the topic's writers are trusted to write none, as Wow's never do. |
 | `expectedVersion` | The version the sender expects the aggregate to be at, or null. |
 | `scope`, `operator`, `headers`, `causation` | As admission established them for the root command; a saga's command inherits them. |
@@ -434,7 +434,7 @@ A hop that completes sends a signal straight to the internal port of the node th
 }
 ```
 
-A node may send several signals to one node as a JSON array of them. The receiving node deduplicates a signal by its wait id, its hop, its command and the function that produced its result (its context and subscription). A rejection at `ACCEPTED`, which a command topic's reader gives a command it refuses before it looks the request id up, is no copy of the `ACCEPTED` the wait reached: it ends the wait. The node answers 400 to a body that is not signals, or holds a signal of a format it does not read, and 413 to one larger than its internal port takes (`spring.http.codecs.max-in-memory-size`): the sender sends a batch refused as malformed again one signal a request, and one refused as too large by halves, so that a signal the node cannot take costs only itself.
+A node may send several signals to one node as a JSON array of them. The receiving node deduplicates a signal by its wait id, its hop, its command and the function that produced its result (its context and subscription). A rejection at `ACCEPTED`, which a command topic's reader gives a command it refuses before any aggregate decides it, is no copy of the `ACCEPTED` the wait reached: it ends the wait. The node answers 400 to a body that is not signals, or holds a signal of a format it does not read, and 413 to one larger than its internal port takes (`spring.http.codecs.max-in-memory-size`): the sender sends a batch refused as malformed again one signal a request, and one refused as too large by halves, so that a signal the node cannot take costs only itself.
 
 ## Cluster channel
 

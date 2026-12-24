@@ -36,20 +36,37 @@ import java.util.concurrent.ConcurrentHashMap
  * these classes tell it: found once an event, without reading one.
  */
 internal class ReadFields(private val mapper: JsonMapper) {
-    private val byEvent = ConcurrentHashMap<Class<*>, Optional<Set<String>>>()
+    private val byEvent = ConcurrentHashMap<Class<*>, Optional<EventFields>>()
 
     /**
      * Whether nothing [event] is read into reads a field called [field], in any case; false where that is not told
      * ([FieldWalk]). Which class would lack the field does not matter, and must not: a class may stand at two places of
      * an event, one of which is read into another class by now, which has the field.
      */
-    fun leavesOut(event: Class<*>, field: String): Boolean {
+    fun leavesOut(event: Class<*>, field: String): Boolean = fieldsOf(event)?.let { field !in it.read } == true
+
+    /**
+     * Whether the class called [owner] gives [field] up by its name (`@JsonIgnoreProperties`), so that this node leaves
+     * it out of [event] without a word; false where that is not told. The class is one [event] is read into: another
+     * one, still there from an earlier release, says nothing of what is read now. `ignoreUnknown` names no field, and
+     * neither does a property that holds the class.
+     */
+    fun givesUp(event: Class<*>, owner: String, field: String): Boolean =
+        fieldsOf(event)?.givenUp?.get(owner)?.contains(field) == true
+
+    private fun fieldsOf(event: Class<*>): EventFields? {
         val fields = byEvent[event] ?: byEvent.computeIfAbsent(event) {
             Optional.ofNullable(FieldWalk(mapper).fieldsOf(mapper.constructType(it)))
         }
-        return fields.isPresent && field !in fields.get()
+        return fields.orElse(null)
     }
 }
+
+/**
+ * The names of the fields an event is [read] by, former ones among them, and those each class it is read into gives up
+ * ([givenUp], by the class's full name).
+ */
+private class EventFields(val read: Set<String>, val givenUp: Map<String, Set<String>>)
 
 /**
  * One walk over the types an event is read into. It ends with no answer at a value whose reader takes any field (a map,
@@ -58,11 +75,12 @@ internal class ReadFields(private val mapper: JsonMapper) {
 private class FieldWalk(private val mapper: JsonMapper) {
     private val reading = mapper._deserializationContext()
     private val fields = TreeSet(String.CASE_INSENSITIVE_ORDER)
+    private val givenUp = HashMap<String, Set<String>>()
     private val met = HashSet<JavaType>()
     private val open = ArrayDeque<JavaType>()
 
-    /** The names of the fields [event] is read by, former ones among them; null without an answer. */
-    fun fieldsOf(event: JavaType): Set<String>? {
+    /** What [event] is read by; null without an answer. */
+    fun fieldsOf(event: JavaType): EventFields? {
         meet(event)
         try {
             while (open.isNotEmpty()) {
@@ -72,7 +90,7 @@ private class FieldWalk(private val mapper: JsonMapper) {
             // Jackson has no reader of one of the types: the event does not read either.
             return null
         }
-        return fields
+        return EventFields(fields, givenUp)
     }
 
     private fun meet(type: JavaType?) {
@@ -108,10 +126,15 @@ private class FieldWalk(private val mapper: JsonMapper) {
     private fun followBean(reader: BeanDeserializer): Boolean {
         if (reader.hasAnySetter()) return false
         reader.collectAllPropertyNamesTo(fields)
+        val type = reader.valueType
+        // As Jackson's reader of the class takes them: none of names that `allowSetters` has read.
+        reading.config.getDefaultPropertyIgnorals(type.rawClass, reading.introspectClassAnnotations(type))
+            ?.findIgnoredForDeserialization()?.takeIf { it.isNotEmpty() }
+            ?.let { givenUp[type.rawClass.name] = it }
         // A class read from one value of another type, by a delegating creator.
         meet(reader.valueInstantiator.getDelegateType(reading.config))
         meet(reader.valueInstantiator.getArrayDelegateType(reading.config))
-        return reading.introspectBeanDescription(reader.valueType).findProperties()
+        return reading.introspectBeanDescription(type).findProperties()
             .filter { it.hasConstructorParameter() || it.hasSetter() || it.hasField() }
             .all(::followProperty)
     }

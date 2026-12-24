@@ -76,11 +76,12 @@ class PostgresNonAutoCommitTest {
         val checkpoints = PostgresCheckpointStore(dataSource).also { it.createSchema() }
         val group = PostgresFixture.newContext("non-autocommit")
         val saved = CheckpointGroup.of(LeaseGroup.of("svc", group))
-        checkpoints.save(saved, "subscription", 0, 42)
-        PostgresCheckpointStore(PostgresFixture.dataSource).load(saved, "subscription", 0).assert().isEqualTo(42L)
+        checkpoints.saveAll(saved, listOf(Checkpoint.of("subscription", 0, 42)))
+        val elsewhere = PostgresCheckpointStore(PostgresFixture.dataSource)
+        elsewhere.loadCheckpoint(saved, "subscription", 0)?.position.assert().isEqualTo(42L)
         val first = Checkpoint.of("subscription", 1, 7)
         checkpoints.begin(saved, listOf(first)).assert().containsExactly(first)
-        PostgresCheckpointStore(PostgresFixture.dataSource).list(saved).assert().contains(first)
+        elsewhere.list(saved).assert().contains(first)
 
         val leases = PostgresLeaseStore(dataSource).also { it.createSchema() }
         leases.acquire(saved.group, 0, "node-a", 30.seconds).assert().isNotNull()
@@ -129,6 +130,9 @@ class PostgresNonAutoCommitTest {
         override fun unwritableType(context: String, partitions: Int, unwritable: AggregateType): EventLog? = null
 
         override fun failingReadAfterWrite(context: String, partitions: Int): EventLog? = null
+
+        /** `PostgresEventLogTest` loses the answer; what the pool lends says nothing of it. */
+        override fun losingAnswer(context: String, partitions: Int, lost: () -> Unit): EventLog? = null
 
         @AfterEach
         fun restored() = returned.assertRestored()

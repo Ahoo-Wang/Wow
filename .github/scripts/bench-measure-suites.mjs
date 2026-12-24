@@ -20,6 +20,8 @@ export function measureSuites({
   BASE_MONGO,
   ACCESS_CLAIMS_PG,
   ACCESS_DATASET_PG,
+  ACCESS_DATASET_JOINED_PG,
+  ACCESS_DATASET_INLINED_PG,
 }) {
   return {
     'access-dataset-ch': {
@@ -29,6 +31,14 @@ export function measureSuites({
       arms: [ACCESS_CLAIMS_PG, ACCESS_DATASET_PG],
       answers:
         "What an access policy costs a dataset query (D390 C4): one node's list page, count and aggregation of a dataset of 1,000,000 rows over 100,000 accounts on ClickHouse, without a policy of the account and with one whose predicate compares each account's current owner with an analyst's claims (a tenth of them), read by a semi-join on the Sink's `_state`.",
+    },
+    'access-dataset-ch-inlined': {
+      group: 'access-dataset',
+      kind: 'measure',
+      measure: 'dataset-access',
+      arms: [ACCESS_DATASET_JOINED_PG, ACCESS_DATASET_INLINED_PG],
+      answers:
+        "What inlined hidden `__access_*` columns on a catalog wide-table view save against a second `_state FINAL` semi-join (#10382): access-dataset-ch's list page, count and aggregation under the same account-owner policy, over `account_rows_joined` (same join + outer semi-join) against `account_rows_inlined` (same join + hidden `__access_a_*` columns), two rounds ABBA on one runner.",
     },
     'access-walk-share-pg': {
       group: 'access-walk',

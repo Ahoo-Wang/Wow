@@ -470,7 +470,7 @@ class PostgresKeysValidateTest {
         refusal(context, Ddl.VALIDATE).assert().contains(table.base, "tenant_id, request_id", table.requestKey)
     }
 
-    /** Read-only `wow_format` check queries prepared under `ddl: none` by [PostgresFormat.checkRecorded]. */
+    /** Read-only `wow_format` check queries prepared under `ddl: none` by [PostgresFormat.validateRegistered]. */
     private fun isFormatCheck(sql: String): Boolean =
         sql.startsWith("SELECT c.relkind::text FROM pg_class ") ||
             sql.startsWith("SELECT version FROM ${PostgresFormat.TABLE} WHERE ") ||

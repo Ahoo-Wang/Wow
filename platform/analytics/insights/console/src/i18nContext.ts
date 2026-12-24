@@ -36,6 +36,12 @@ export interface PortalMessages {
     readonly dark: string;
     readonly toggleLabel: string;
   };
+  readonly error: {
+    readonly title: string;
+    readonly description: string;
+    readonly retry: string;
+    readonly home: string;
+  };
   readonly plaza: {
     readonly heading: string;
     readonly subtitle: string;

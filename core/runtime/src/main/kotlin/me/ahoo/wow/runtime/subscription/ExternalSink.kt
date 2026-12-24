@@ -13,7 +13,37 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.runtime.sink.SinkHistory
+import me.ahoo.wow.spi.sink.PreparableSink
+
+/**
+ * Per-node preparation gate of a [PreparableSink]: serializes [PreparableSink.prepare] across partitions on this node
+ * and remembers once it has succeeded so the sink's subscriptions never take an entry or save a checkpoint above 0
+ * before its tables or index exist.
+ */
+internal class SinkPreparation(private val sink: PreparableSink) {
+    private val lock = Mutex()
+
+    /** Whether [PreparableSink.prepare] has succeeded on this node. */
+    @Volatile
+    var done: Boolean = false
+        private set
+
+    suspend fun ensure() {
+        if (done) {
+            return
+        }
+        lock.withLock {
+            if (done) {
+                return
+            }
+            sink.prepare()
+            done = true
+        }
+    }
+}
 
 /**
  * What a subscription that writes to an external sink has beside the others (transport, ClickHouse, Elasticsearch,
@@ -23,6 +53,14 @@ import me.ahoo.wow.runtime.sink.SinkHistory
  *
  * [history] checks what the sink wrote against the log it was written from, before the node starts or, where that could
  * not tell, before the sink takes an entry of the partition ([PartitionRunner]); null for a sink whose destination
- * names no commit.
+ * names no commit. [preparation] gates a [PreparableSink]'s subscriptions until [PreparableSink.prepare] succeeds on
+ * this node; null for a sink that does not prepare tables or indices.
  */
-internal class ExternalSink(val history: SinkHistory? = null)
+internal class ExternalSink(
+    val history: SinkHistory? = null,
+    val preparation: SinkPreparation? = null,
+)
+
+/** Whether this subscription writes to a [PreparableSink] whose [PreparableSink.prepare] has not succeeded here yet. */
+internal val Subscription.needsPreparation: Boolean
+    get() = externalSink?.preparation?.done == false

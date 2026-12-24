@@ -391,6 +391,18 @@ internal object SchemaShapes {
     /** Keywords absorbed when flattening an object's `allOf` parts into its own properties and required names. */
     private val MERGED_OBJECT_KEYS: Set<String> = setOf(REF, TYPE, PROPERTIES, REQUIRED, ALL_OF) + IGNORED
 
+    /** Already-resolved [schema] followed by every resolved `allOf` member, without re-flattening a union in [schema]. */
+    fun ownParts(
+        schema: Map<String, Any?>,
+        defs: Map<String, Any?>,
+        source: String,
+        path: String,
+    ): List<Map<String, Any?>> {
+        val members = requireList(schema, ALL_OF, source, path).orEmpty()
+            .flatMap { resolvedParts(it, defs, source = source, path = path) }
+        return listOf(schema) + members
+    }
+
     /**
      * The effective JSON types of [schema]: its own `type` when declared, else `setOf("object")` when any merged
      * `allOf` object part declares `type: "object"` (without folding non-object types from residual `allOf` members).
@@ -402,7 +414,7 @@ internal object SchemaShapes {
         path: String = "",
     ): Set<String>? {
         types(schema)?.let { return it }
-        val objectPart = resolvedParts(schema, defs, source = source, path = path).drop(1)
+        val objectPart = ownParts(schema, defs, source, path).drop(1)
             .any { types(it) == setOf(OBJECT) }
         return if (objectPart) setOf(OBJECT) else null
     }
@@ -415,47 +427,15 @@ internal object SchemaShapes {
         path: String = "",
     ): Boolean = effectiveTypes(schema, defs, source, path)?.let { OBJECT in it } != false
 
-    /**
-     * The effective `additionalProperties` of [schema]: its written value when present, else a single unwrapped
-     * `allOf` object part's value when present, else `false` when [schema] admits an object and any merged part closes
-     * its properties by Wow's rule ([SensitiveSchemas.closes]), else `true`.
-     */
+    /** Effective `additionalProperties` of [schema]; see [SchemaAdditionalProperties.of]. */
     fun additionalPropertiesOf(
         schema: Map<String, Any?>,
         defs: Map<String, Any?>,
         source: String = "",
         path: String = "",
-    ): Any = schema[ADDITIONAL_PROPERTIES]
-        ?: unwrappedAdditionalOf(schema, defs, source, path)
-        ?: !(
-            admitsObject(schema, defs, source, path) &&
-                resolvedParts(schema, defs, source = source, path = path).any(SensitiveSchemas::closes)
-            )
+    ): Any = SchemaAdditionalProperties.of(schema, defs, source, path)
 
-    private fun unwrappedAdditionals(
-        schema: Map<String, Any?>,
-        defs: Map<String, Any?>,
-        source: String,
-        path: String,
-    ): List<Any> = resolvedParts(schema, defs, source = source, path = path).drop(1).mapNotNull { part ->
-        if (isObjectPart(part)) part[ADDITIONAL_PROPERTIES] else null
-    }
-
-    private fun unwrappedAdditionalOf(
-        schema: Map<String, Any?>,
-        defs: Map<String, Any?>,
-        source: String,
-        path: String,
-    ): Any? = unwrappedAdditionals(schema, defs, source, path).singleOrNull()
-
-    private fun isObjectPart(part: Map<String, Any?>): Boolean =
-        PROPERTIES in part || part[WireTypes.CLASS_KEYWORD] is String || types(part) == setOf(OBJECT)
-
-    /**
-     * The effective `additionalProperties` pair of [old] and [new] to compare, or `null` when neither writes the
-     * keyword (nor inherits one from an unwrapped `allOf` part) and either admits no object, or both resolve to the
-     * same boolean (`true` or `false`).
-     */
+    /** Effective `additionalProperties` pair of [old] and [new]; see [SchemaAdditionalProperties.pairOf]. */
     fun additionalPairOf(
         old: Map<String, Any?>,
         new: Map<String, Any?>,
@@ -464,17 +444,7 @@ internal object SchemaShapes {
         oldSource: String = "",
         newSource: String = "",
         path: String = "",
-    ): Pair<Any, Any>? {
-        val explicit = ADDITIONAL_PROPERTIES in old || ADDITIONAL_PROPERTIES in new ||
-            unwrappedAdditionalOf(old, oldDefs, oldSource, path) != null ||
-            unwrappedAdditionalOf(new, newDefs, newSource, path) != null
-        if (!explicit && (!admitsObject(old, oldDefs, oldSource, path) || !admitsObject(new, newDefs, newSource, path))) {
-            return null
-        }
-        val oldAdditional = additionalPropertiesOf(old, oldDefs, oldSource, path)
-        val newAdditional = additionalPropertiesOf(new, newDefs, newSource, path)
-        return if (oldAdditional is Boolean && oldAdditional == newAdditional) null else oldAdditional to newAdditional
-    }
+    ): Pair<Any, Any>? = SchemaAdditionalProperties.pairOf(old, new, oldDefs, newDefs, oldSource, newSource, path)
 
     /**
      * The effective properties of [schema] across itself and its resolved `allOf` parts: when two parts declare the
@@ -487,7 +457,7 @@ internal object SchemaShapes {
         path: String = "",
     ): Map<String, Any?> {
         val merged = linkedMapOf<String, Any?>()
-        resolvedParts(schema, defs, source = source, path = path).forEach { part ->
+        ownParts(schema, defs, source, path).forEach { part ->
             properties(part, source, path).forEach { (name, prop) ->
                 merged[name] = if (name in merged) mapOf(ALL_OF to listOf(merged[name], prop)) else prop
             }
@@ -501,7 +471,7 @@ internal object SchemaShapes {
         defs: Map<String, Any?>,
         source: String = "",
         path: String = "",
-    ): Set<String> = resolvedParts(schema, defs, source = source, path = path)
+    ): Set<String> = ownParts(schema, defs, source, path)
         .flatMapTo(linkedSetOf()) { required(it, source, path) }
 
     /** Whether [schema] (directly, through `$ref`, or in any `allOf` part) marks a property `readOnly`. */
@@ -539,7 +509,8 @@ internal object SchemaShapes {
             val nextSeen = if (key != null) seen + key else seen
             val resolved = resolve(member, defs, source = source, path = path)
             if (ownObject) {
-                resolved !== FALSE && resolvedParts(resolved, defs, nextSeen, source, path).any(::isObjectPart)
+                resolved !== FALSE && resolvedParts(resolved, defs, nextSeen, source, path)
+                    .any(SchemaAdditionalProperties::isObjectPart)
             } else {
                 hasUnwrappedMember(resolved, defs, nextSeen, source, path)
             }
@@ -557,7 +528,8 @@ internal object SchemaShapes {
         path: String = "",
     ): List<Any?> {
         val members = requireList(schema, ALL_OF, source, path) ?: return emptyList()
-        val dropAdditional = ADDITIONAL_PROPERTIES !in schema && unwrappedAdditionals(schema, defs, source, path).size == 1
+        val dropAdditional = ADDITIONAL_PROPERTIES !in schema &&
+            SchemaAdditionalProperties.unwrapped(schema, defs, source, path).size == 1
         return members.mapNotNull { residualMember(it, defs, dropAdditional, emptySet(), source, path) }
     }
 
@@ -578,7 +550,7 @@ internal object SchemaShapes {
         if (memberTypes != null && memberTypes != setOf(OBJECT)) return resolved
         val nested = requireList(resolved, ALL_OF, source, path).orEmpty()
             .mapNotNull { residualMember(it, defs, dropAdditional, nextSeen, source, path) }
-        val stripAdditional = dropAdditional && isObjectPart(resolved)
+        val stripAdditional = dropAdditional && SchemaAdditionalProperties.isObjectPart(resolved)
         val extra = resolved.filterKeys {
             it !in MERGED_OBJECT_KEYS && !(stripAdditional && it == ADDITIONAL_PROPERTIES)
         }

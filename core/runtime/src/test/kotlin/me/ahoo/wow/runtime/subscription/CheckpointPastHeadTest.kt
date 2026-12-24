@@ -26,6 +26,7 @@ import me.ahoo.wow.runtime.command.MessageEntries
 import me.ahoo.wow.runtime.source.TopicEntries
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.transport.PartitionOffsets
@@ -48,8 +49,7 @@ class CheckpointPastHeadTest {
         val appender = Appender(log)
         val checkpoints = InMemoryCheckpointStore()
         // Empty log (head = 0): checkpoint 0 and an unregistered orphan past head are allowed without reading heads.
-        checkpoints.save(GROUP, "sub", 0, 0L)
-        checkpoints.save(GROUP, "orphan", 0, 99L)
+        checkpoints.saveAll(GROUP, listOf(Checkpoint.of("sub", 0, 0L), Checkpoint.of("orphan", 0, 99L)))
         val emptyLogs = LoggedEvents.of<SubscriptionRuntime>()
         val emptyRuntime = logRuntime(log, checkpoints, listOf(Subscription("sub", SubscriptionFilter("shop")) {}))
         try {
@@ -65,8 +65,7 @@ class CheckpointPastHeadTest {
         // Log with 5 entries (head = 5): checkpoint 5 (at head) and 3 (behind head) are allowed.
         repeat(5) { appender.append("a-$it") }
         val nonEmptyCheckpoints = InMemoryCheckpointStore()
-        nonEmptyCheckpoints.save(GROUP, "at-head", 0, 5L)
-        nonEmptyCheckpoints.save(GROUP, "behind", 0, 3L)
+        nonEmptyCheckpoints.saveAll(GROUP, listOf(Checkpoint.of("at-head", 0, 5L), Checkpoint.of("behind", 0, 3L)))
         val atHead = Handled()
         val behind = Handled()
         val logs = LoggedEvents.of<SubscriptionRuntime>()
@@ -100,7 +99,7 @@ class CheckpointPastHeadTest {
         // Empty log (head = 0) with saved = 1.
         val emptyLog = InMemoryEventLog(partitions = 1)
         val emptyCheckpoints = InMemoryCheckpointStore()
-        emptyCheckpoints.save(GROUP, "sub", 0, 1L)
+        emptyCheckpoints.saveAll(GROUP, listOf(Checkpoint.of("sub", 0, 1L)))
         val emptyLogs = LoggedEvents.of<SubscriptionRuntime>()
         val emptyRuntime = logRuntime(
             emptyLog,
@@ -122,14 +121,14 @@ class CheckpointPastHeadTest {
         val appender = Appender(log)
         repeat(5) { appender.append("a-$it") }
         val checkpoints = InMemoryCheckpointStore()
-        checkpoints.save(GROUP, "sub", 0, 6L)
+        checkpoints.saveAll(GROUP, listOf(Checkpoint.of("sub", 0, 6L)))
         val runtime = logRuntime(log, checkpoints, listOf(Subscription("sub", SubscriptionFilter("shop")) {}))
         assertThrownBy<CheckpointPastHeadException> { runBlocking { runtime.start(setOf(0)) } }
             .hasMessageContaining("sub partition 0 at 6 (head 5)")
 
         // Checkpoint in a partition the log does not have (partition 4 on a 1-partition log), alone.
         val invalidOnly = InMemoryCheckpointStore()
-        invalidOnly.save(GROUP, "sub", 4, 2L)
+        invalidOnly.saveAll(GROUP, listOf(Checkpoint.of("sub", 4, 2L)))
         LogSource(log).verifiedHeads(listOf(-1, 4)).assert().isEmpty()
         val invalidRuntime = logRuntime(log, invalidOnly, listOf(Subscription("sub", SubscriptionFilter("shop")) {}))
         assertThrownBy<CheckpointPastHeadException> { runBlocking { invalidRuntime.start() } }
@@ -153,7 +152,7 @@ class CheckpointPastHeadTest {
             )
             // Start with empty checkpoints so start() succeeds, then seed a stale checkpoint before startPartition.
             runtime.start()
-            checkpoints.save(GROUP, "stale", 0, 4L)
+            checkpoints.saveAll(GROUP, listOf(Checkpoint.of("stale", 0, 4L)))
             checkpoints.batches.clear()
             val logs = LoggedEvents.of<SubscriptionRuntime>()
             try {
@@ -161,7 +160,7 @@ class CheckpointPastHeadTest {
                     .hasMessageContaining("stale partition 0 at 4 (head 3)")
                 runtime.partitions.assert().isEmpty()
                 // Refused before saveAll: the sibling "fresh" subscription saved no first checkpoint.
-                checkpoints.load(GROUP, "fresh", 0).assert().isNull()
+                checkpoints.loadCheckpoint(GROUP, "fresh", 0).assert().isNull()
                 logs.events.filter { it.level == Level.ERROR }.assert().hasSize(1)
             } finally {
                 logs.close()
@@ -182,8 +181,7 @@ class CheckpointPastHeadTest {
                 ),
             )
             validRuntime.start()
-            validCheckpoints.save(GROUP, "one", 0, 2L)
-            validCheckpoints.save(GROUP, "two", 0, 4L)
+            validCheckpoints.saveAll(GROUP, listOf(Checkpoint.of("one", 0, 2L), Checkpoint.of("two", 0, 4L)))
             validLog.reset()
             try {
                 validRuntime.startPartition(0)
@@ -205,8 +203,7 @@ class CheckpointPastHeadTest {
                 repeat(2) { appender.append(id) }
             }
             val checkpoints = InMemoryCheckpointStore().also {
-                it.save(GROUP, "sub", 0, 2L)
-                it.save(GROUP, "sub", 1, 2L)
+                it.saveAll(GROUP, listOf(Checkpoint.of("sub", 0, 2L), Checkpoint.of("sub", 1, 2L)))
             }
             val runtime = logRuntime(log, checkpoints, listOf(Subscription("sub", SubscriptionFilter("shop")) {}))
             try {
@@ -234,12 +231,12 @@ class CheckpointPastHeadTest {
             val log = HeadCountingLog(InMemoryEventLog(partitions = 1))
             val appender = Appender(log)
             repeat(2) { appender.append("a-$it") }
-            val checkpoints = InMemoryCheckpointStore().also { it.save(GROUP, "sub", 0, 2L) }
+            val checkpoints = InMemoryCheckpointStore().also { it.saveAll(GROUP, listOf(Checkpoint.of("sub", 0, 2L))) }
             val runtime = logRuntime(log, checkpoints, listOf(Subscription("sub", SubscriptionFilter("shop")) {}))
             runtime.checkCheckpoints()
             log.headsCalls.get().assert().isEqualTo(1)
             appender.append("a-after-check")
-            checkpoints.save(GROUP, "sub", 0, 3L)
+            checkpoints.saveAll(GROUP, listOf(Checkpoint.of("sub", 0, 3L)))
             try {
                 runtime.start(setOf(0))
                 log.headsCalls.get().assert().isEqualTo(2)
@@ -247,25 +244,29 @@ class CheckpointPastHeadTest {
                 runtime.stop()
             }
 
-            // Case 2: checkpoint advances between list() and load() inside start(setOf(0)).
+            // Case 2: checkpoint advances between list() and loadCheckpoint() inside start(setOf(0)).
             val racyLog = HeadCountingLog(InMemoryEventLog(partitions = 1))
             val racyAppender = Appender(racyLog)
             repeat(2) { racyAppender.append("b-$it") }
-            val inner = InMemoryCheckpointStore().also { it.save(GROUP, "sub", 0, 2L) }
+            val inner = InMemoryCheckpointStore().also { it.saveAll(GROUP, listOf(Checkpoint.of("sub", 0, 2L))) }
             val advanced = AtomicBoolean(false)
             val racy = object : CheckpointStore by inner {
-                override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? {
+                override suspend fun loadCheckpoint(
+                    group: CheckpointGroup,
+                    subscription: String,
+                    partition: Int,
+                ): Checkpoint? {
                     if (advanced.compareAndSet(false, true)) {
                         racyAppender.append("b-concurrent")
-                        inner.save(group, subscription, partition, 3L)
+                        inner.saveAll(group, listOf(Checkpoint.of(subscription, partition, 3L)))
                     }
-                    return inner.load(group, subscription, partition)
+                    return inner.loadCheckpoint(group, subscription, partition)
                 }
             }
             val racyRuntime = logRuntime(racyLog, racy, listOf(Subscription("sub", SubscriptionFilter("shop")) {}))
             try {
                 racyRuntime.start(setOf(0))
-                // 1 call in requireWithinHead (head=2) + 1 re-read in checkLoadedIn when load() saw 3.
+                // 1 call in requireWithinHead (head=2) + 1 re-read in checkLoadedIn when loadCheckpoint() saw 3.
                 racyLog.headsCalls.get().assert().isEqualTo(2)
             } finally {
                 racyRuntime.stop()
@@ -282,7 +283,7 @@ class CheckpointPastHeadTest {
         runtime.start(setOf(0))
         try {
             // Checkpoint past head -> refused, unregistered, and error logged.
-            checkpoints.save(GROUP, "late-bad", 0, 3L)
+            checkpoints.saveAll(GROUP, listOf(Checkpoint.of("late-bad", 0, 3L)))
             val logs = LoggedEvents.of<SubscriptionRuntime>()
             try {
                 assertThrownBy<CheckpointPastHeadException> {
@@ -295,8 +296,7 @@ class CheckpointPastHeadTest {
             }
 
             // Checkpoint at head -> allowed and receives new entries; checkpoint at 0 -> allowed and replays from 1.
-            checkpoints.save(GROUP, "late-ok", 0, 2L)
-            checkpoints.save(GROUP, "late-zero", 0, 0L)
+            checkpoints.saveAll(GROUP, listOf(Checkpoint.of("late-ok", 0, 2L), Checkpoint.of("late-zero", 0, 0L)))
             val handled = Handled()
             val replayed = Handled()
             runtime.add(Subscription("late-ok", SubscriptionFilter("shop")) { handled.record(it) })
@@ -313,7 +313,7 @@ class CheckpointPastHeadTest {
     @Test
     fun `refusal exception and error log report the shown checkpoint group`(): Unit = runBlocking {
         val log = InMemoryEventLog(partitions = 1)
-        val checkpoints = InMemoryCheckpointStore().also { it.save(GROUP, "sub", 0, 5L) }
+        val checkpoints = InMemoryCheckpointStore().also { it.saveAll(GROUP, listOf(Checkpoint.of("sub", 0, 5L))) }
         val shownGroup = testGroup("shown-group")
         val runtime = SubscriptionRuntime(
             group = GROUP,
@@ -353,8 +353,7 @@ class CheckpointPastHeadTest {
             // (Kafka topics guard offsets per partition via OffsetGaps, D500 ⑧).
             for (source in listOf(stateEntries, commandEntries)) {
                 val checkpoints = InMemoryCheckpointStore().also {
-                    it.save(GROUP, "proj", 0, 9L)
-                    it.save(GROUP, "late", 0, 9L)
+                    it.saveAll(GROUP, listOf(Checkpoint.of("proj", 0, 9L), Checkpoint.of("late", 0, 9L)))
                 }
                 val runtime = SubscriptionRuntime(
                     GROUP,

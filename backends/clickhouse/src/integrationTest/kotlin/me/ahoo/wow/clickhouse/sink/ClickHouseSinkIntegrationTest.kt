@@ -239,9 +239,19 @@ class ClickHouseSinkIntegrationTest {
         statements.columns(database, "shop__order__state").assert().isEqualTo(columns)
         statements.comment(database, "shop__order__state").assert().isEmpty()
         count("shop__order__state_events").assert().isEqualTo(0)
-        // With ddl=none nothing is checked: the write goes through.
-        sinks(ClickHouseSinkOptions(database = database, ddl = Ddl.NONE)).sinkOf("shop", "order")
-            .write(listOf(recordOf()))
+        // With ddl=none a table of another format is still refused (only the one saying another format, not the
+        // uncommented one); once its comment says format 1, the write goes through even though _state has no format.
+        val noneSink = sinks(ClickHouseSinkOptions(database = database, ddl = Ddl.NONE)).sinkOf("shop", "order")
+        val noneError = runCatching { noneSink.write(listOf(recordOf())) }.exceptionOrNull()
+        noneError?.message.assert()
+            .contains("shop__order__events")
+            .contains("format 2")
+            .contains("format 1")
+            .doesNotContain("shop__order__state")
+            .doesNotContain("drop them")
+        count("shop__order__state_events").assert().isEqualTo(0)
+        execute("ALTER TABLE $database.shop__order__events MODIFY COMMENT 'wow-sink-format:1'")
+        noneSink.write(listOf(recordOf()))
         count("shop__order__state_events").assert().isEqualTo(1)
     }
 

@@ -63,6 +63,7 @@ internal class ClickHouseAggregationCompiler(
     private val dataset: QueryDataset? = null,
 ) {
     private val parameters = SqlParameters()
+    private val query = admitted.query
     private val plan = ClickHouseAccessPlan.of(
         dataset,
         admitted,
@@ -70,7 +71,9 @@ internal class ClickHouseAggregationCompiler(
         source,
         parameters,
         access,
-        admitted.query.filter
+        admitted.query.filter,
+        postConditions = { compiler -> ClickHouseFloatGuards.datePresenceConditions(query, compiler) },
+        postFloatGuards = { _, compiler -> ClickHouseFloatGuards.groupGuards(query, compiler) },
     )
     private val filters = ClickHouseFilterCompiler(
         admitted,
@@ -79,7 +82,6 @@ internal class ClickHouseAggregationCompiler(
         access,
         allowInlinedAccess = !plan.hasMaskedColumns,
     )
-    private val query = admitted.query
     private val aliases: Set<String> = (query.groupBy.map { it.alias } + query.metrics.map { it.alias }).toSet()
     private val groupNames: List<String> = query.groupBy.indices.map { plan.effectiveTable.ownName("__g$it", aliases) }
     private val metricNames: List<String> = query.metrics.indices.map { plan.effectiveTable.ownName("__m$it", aliases) }
@@ -112,10 +114,11 @@ internal class ClickHouseAggregationCompiler(
                 add("$value AS ${quoteIdentifier(metric.alias)}")
             }
         }
+        val innerHaving = ClickHouseFloatGuards.metricHavingGuards(query, metricNames, filters)
         val conditions = query.groupBy.withIndex()
             .filter { (_, group) -> group.dropsMissingKeys() }
             .map { "isNotNull(${groupNames[it.index]})" } +
-            listOfNotNull(query.having?.let(::having), finite(), bounded())
+            listOfNotNull(query.having?.let(::having), bounded())
         val sql = buildString {
             append("SELECT ").append(outer.joinToString(", "))
             append(" FROM (SELECT ").append(inner.joinToString(", "))
@@ -123,6 +126,9 @@ internal class ClickHouseAggregationCompiler(
             append(" WHERE ").append(plan.where)
             if (query.groupBy.isNotEmpty()) {
                 append(" GROUP BY ").append(groupNames.joinToString(", "))
+            }
+            if (innerHaving.isNotEmpty()) {
+                append(" HAVING ").append(innerHaving.joinToString(" AND "))
             }
             append(")")
             if (conditions.isNotEmpty()) append(" WHERE ").append(conditions.joinToString(" AND "))
@@ -376,23 +382,6 @@ internal class ClickHouseAggregationCompiler(
      */
     private fun bounded(): String? = rowsName?.let {
         "throwIf($it > $NARROW_ROWS, 'A group holds more rows than its integer sum is exact for.') = 0"
-    }
-
-    /**
-     * The guard of the metrics computed in floating point, a Float column's or an expression's, which can leave the
-     * double range: a group the query keeps whose metric is not finite fails the statement (`throwIf`), since the
-     * output format writes it as text, which the core would pass. Last of the conditions, it reads only the groups the
-     * others kept.
-     */
-    private fun finite(): String? {
-        val floating = query.metrics.withIndex().filter { (_, metric) ->
-            metric is AggregationMetric.Numeric && metric.expression.let {
-                it !is AggregationExpression.Field || filters.columnOf(it.field).family == ClickHouseTypeFamily.FLOAT
-            }
-        }
-        if (floating.isEmpty()) return null
-        val finite = floating.joinToString(" AND ") { "isFinite(ifNull(${metricNames[it.index]}, 0))" }
-        return "throwIf(NOT ($finite), 'An aggregation metric is not a finite number.') = 0"
     }
 
     /**

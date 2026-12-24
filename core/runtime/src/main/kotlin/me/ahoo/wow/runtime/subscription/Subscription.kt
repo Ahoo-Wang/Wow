@@ -321,29 +321,17 @@ class Subscription private constructor(
             context: String = filter.context,
             retry: HandlerRetry? = null,
             takesEventless: Boolean = false,
+            externalSink: ExternalSink = ExternalSink(),
             retried: (suspend (AggregateRef) -> Unit)? = null,
             runHandler: RunHandler,
             handler: suspend (SubscribedEntry) -> Unit,
         ): Subscription {
             require(maxRun >= 1) { "A run holds at least one entry, not $maxRun." }
             return Subscription(
-                name,
-                filter,
-                startFrom,
-                decoder,
-                models,
-                FunctionKind.SYSTEM,
-                handler = null,
-                unitHandler = handler,
-                maxRun = maxRun,
-                runHandler = runHandler,
-                minRunInterval = minRunInterval,
-                paced = paced,
-                context = context,
-                retry = retry,
-                takesEventless = takesEventless,
-                externalSink = ExternalSink(),
-                retried = retried,
+                name, filter, startFrom, decoder, models, FunctionKind.SYSTEM,
+                handler = null, unitHandler = handler, maxRun = maxRun, runHandler = runHandler,
+                minRunInterval = minRunInterval, paced = paced, context = context, retry = retry,
+                takesEventless = takesEventless, externalSink = externalSink, retried = retried,
             )
         }
 

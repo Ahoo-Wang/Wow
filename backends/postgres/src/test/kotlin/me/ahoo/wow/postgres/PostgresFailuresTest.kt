@@ -147,7 +147,7 @@ class PostgresFailuresTest {
         val down = failing(refused)
         val calls: List<suspend () -> Any?> = listOf(
             { PostgresLeaseStore(down, dispatcher = Dispatchers.IO).owners(LeaseGroup.of("", "shop")) },
-            { PostgresCheckpointStore(down, Dispatchers.IO).load(SHOP, "projection", 0) },
+            { PostgresCheckpointStore(down, Dispatchers.IO).loadCheckpoint(SHOP, "projection", 0) },
             {
                 PostgresFailureLedger(
                     down,

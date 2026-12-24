@@ -84,7 +84,7 @@ curl -X POST https://gateway.example.com/bank/account/alice/deposit \
 
 | `retry` | 怎么做 |
 | --- | --- |
-| `none` | 不要原样再发：修正请求，或告诉用户 |
+| `none` | 不要原样再发。只有确知命令在执行前就被拒绝时，才修正请求或告诉用户：默认等待下 `wow.subscription.parked` 也带 `none`，此时命令已经提交（在 `HANDLED`），或被挡在更早的命令之后、仍可能执行（在 `COMMITTED`）；修正后换新 ID 再发会执行两次（[失败的是命令之后的一步](./calling-services#when-what-failed-came-after-the-command)） |
 | `same-request` | 在 `Retry-After` 之后，用同一个 `Wow-Request-Id` 再发 |
 | `new-request` | 在 `Retry-After` 之后，作为新请求再发 |
 

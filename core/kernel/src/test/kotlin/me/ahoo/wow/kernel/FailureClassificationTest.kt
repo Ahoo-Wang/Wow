@@ -31,6 +31,7 @@ import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.id.IdGenerators
+import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.test.rejectedResult
@@ -52,6 +53,8 @@ class FailureClassificationTest {
     @Test
     fun `the built-in rules know a downstream that is down, one that pushes back and a value refused for good`() {
         classification.classify(StorageUnavailableException("down"), null).assert().isEqualTo(FailureClass.SYSTEMIC)
+        classification.classify(SinkDestinationRemovedException("removed"), null).assert()
+            .isEqualTo(FailureClass.SYSTEMIC)
         classification.classify(IllegalStateException("wrapped", StorageUnavailableException("down")), null).assert()
             .isEqualTo(FailureClass.SYSTEMIC)
         classification.classify(StorageBusyException("busy"), null).assert().isEqualTo(FailureClass.BACKPRESSURE)
@@ -101,6 +104,9 @@ class FailureClassificationTest {
         val cart = AggregateType("shop", "cart").ref("tenant", "c-1")
         val late = HandlerTimeoutException("shop.saga", cart, 3, 5.seconds)
         classification.classify(late, parkAll).assert().isEqualTo(FailureClass.RECOVERABLE)
+        val nonContiguous = NonContiguousHistoryException(cart, expected = 2, actual = 4)
+        nonContiguous.assert().isInstanceOf(AggregateOwnFailure::class.java)
+        classification.classify(nonContiguous, parkAll).assert().isEqualTo(FailureClass.RECOVERABLE)
         // Its aggregate's own (#8467), taken for systemic by neither a list nor an application's classifier.
         late.assert().isInstanceOf(AggregateOwnFailure::class.java)
         val systemicAll = FailureClassification.of(listOf(FailureClassifier { FailureClass.SYSTEMIC }))
@@ -111,7 +117,7 @@ class FailureClassificationTest {
     }
 
     @Test
-    fun `the application's classifiers come before the modules', the modules' before the caller's own and the built-in`() {
+    fun `wow's own classifiers come before the handler's lists and the application's, then modules and built-in`() {
         val down = StorageUnavailableException("down")
         val module = FailureClassifier {
             when (it) {
@@ -122,14 +128,20 @@ class FailureClassificationTest {
         }
         val own = FailureClassifier { FailureClass.BACKPRESSURE.takeIf { _ -> it is IllegalArgumentException } }
         val modules = FailureClassification.of(own = listOf(own), modules = listOf(module))
-        // A module's rule overrides the built-in one, and the caller's own.
+        // A module's rule overrides the built-in one; Wow's own comes before handler lists, application and modules.
         modules.classify(down, null).assert().isEqualTo(FailureClass.RECOVERABLE)
-        modules.classify(IllegalArgumentException("bad"), null).assert().isEqualTo(FailureClass.SYSTEMIC)
-        // The application's overrides a module's.
+        modules.classify(
+            IllegalArgumentException("bad"),
+            HandlerRetry(unrecoverable = listOf(IllegalArgumentException::class.java)),
+        ).assert().isEqualTo(FailureClass.BACKPRESSURE)
+        // For failures Wow's own does not claim, the application's overrides a module's.
         val application =
             FailureClassifier { FailureClass.UNRECOVERABLE.takeIf { _ -> it is IllegalArgumentException } }
-        FailureClassification.of(listOf(application), listOf(own), listOf(module))
+        FailureClassification.of(listOf(application), modules = listOf(module))
             .classify(IllegalArgumentException("bad"), null).assert().isEqualTo(FailureClass.UNRECOVERABLE)
+        // And Wow's own still comes before the application's.
+        FailureClassification.of(listOf(application), listOf(own), listOf(module))
+            .classify(IllegalArgumentException("bad"), null).assert().isEqualTo(FailureClass.BACKPRESSURE)
     }
 
     @Test

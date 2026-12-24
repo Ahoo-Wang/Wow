@@ -30,7 +30,7 @@ import me.ahoo.wow.api.schedule.ScheduleRule
  *   node that wrote it do not know, their names follow it: `0123456789abcdef without
  *   OrderPlaced:com.shop.OrderPlaced.discount, ...`, sorted, or `without *` for more than 128. A character the form
  *   itself uses is percent-escaped in a name. Only a reader that leaves out every one of them too goes on from such a
- *   snapshot;
+ *   snapshot, which is [incomplete];
  * - [stateRevision] is the revision of the state's structure the snapshot was written at
  *   (`@AggregateRoot(stateRevision)`): a reader of another revision does not read it back, and a store never lets a
  *   snapshot of a lower revision replace one of a higher revision;
@@ -72,6 +72,12 @@ class SnapshotRecord @InternalWowApi constructor(
         require(firstEventTime <= lastEventTime) { "The first event is not committed after the last one." }
         require(access.keys.none { it.isBlank() }) { "An access attribute needs a name." }
     }
+
+    /**
+     * Whether the state was computed without fields of its events, as the [schemaFingerprint] says. A store marks such
+     * a snapshot stale as it writes it ([SnapshotStore.save]), so a node that knows the fields rebuilds it from the log.
+     */
+    val incomplete: Boolean get() = WITHOUT in schemaFingerprint
 
     /** This SnapshotRecord with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
@@ -118,6 +124,10 @@ class SnapshotRecord @InternalWowApi constructor(
             "stateRevision=$stateRevision)"
 
     companion object {
+        /** What stands between the fingerprint of an [incomplete] snapshot's state and the names of its missing fields. */
+        @InternalWowApi
+        const val WITHOUT: String = " without "
+
         /** A SnapshotRecord of the given fields; parameters added later come last, with a default. */
         @JvmStatic
         @JvmOverloads

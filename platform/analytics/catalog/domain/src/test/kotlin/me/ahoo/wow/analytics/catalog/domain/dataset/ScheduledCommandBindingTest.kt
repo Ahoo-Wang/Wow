@@ -73,6 +73,7 @@ class ScheduledCommandBindingTest {
                     ),
                 ),
                 declaredPaths = listOf("body.command", "body.sku"),
+                describedColumns = COLUMNS.map { SourceColumn(it, "String") },
             ),
         )
     }

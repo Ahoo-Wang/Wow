@@ -47,9 +47,9 @@ class MongoDroppedKeyedCollectionsTest {
     fun `a checkpoint save after a drop keeps one checkpoint a key`(): Unit = runBlocking {
         val store = MongoCheckpointStore(client, database).also { it.createSchema() }
         val checkpoints = CheckpointGroup.of(group)
-        holds("wow_checkpoint", "checkpoint_key", { store.save(checkpoints, "s", 0, 7) }) {
-            store.save(checkpoints, "s", 0, 7)
-            store.save(checkpoints, "s", 0, 3)
+        holds("wow_checkpoint", "checkpoint_key", { store.saveAll(checkpoints, listOf(Checkpoint.of("s", 0, 7))) }) {
+            store.saveAll(checkpoints, listOf(Checkpoint.of("s", 0, 7)))
+            store.saveAll(checkpoints, listOf(Checkpoint.of("s", 0, 3)))
         }
     }
 
@@ -70,14 +70,6 @@ class MongoDroppedKeyedCollectionsTest {
         holds("wow_checkpoint", "checkpoint_key", { store.begin(checkpoints, listOf(Checkpoint.of("s", 0, 7))) }) {
             store.begin(checkpoints, listOf(Checkpoint.of("s", 0, 7)))
             store.begin(checkpoints, listOf(Checkpoint.of("s", 0, 3)))
-        }
-    }
-
-    @Test
-    fun `a topic incarnation recorded after a drop stands on its key again`(): Unit = runBlocking {
-        val store = MongoCheckpointStore(client, database).also { it.createSchema() }
-        holds("wow_topic_incarnation", "topic_incarnation_key", { store.recordIncarnation(group, "i", 1) }) {
-            store.recordIncarnation(group, "i", 2)
         }
     }
 
@@ -125,11 +117,11 @@ class MongoDroppedKeyedCollectionsTest {
                 MongoCheckpointStore(client, database).createSchema()
                 val store = MongoCheckpointStore(client, database, ddl = ddl)
                 val checkpoints = CheckpointGroup.of(group)
-                store.save(checkpoints, "s", 0, 7)
+                store.saveAll(checkpoints, listOf(Checkpoint.of("s", 0, 7)))
                 val saved = client.getDatabase(database).getCollection("wow_checkpoint")
                 saved.drop()
                 repeat(2) {
-                    runCatching { store.save(checkpoints, "s", 0, 8) }.exceptionOrNull()
+                    runCatching { store.saveAll(checkpoints, listOf(Checkpoint.of("s", 0, 8))) }.exceptionOrNull()
                         .assert().describedAs("$ddl").isInstanceOf(IllegalStateException::class.java)
                         .hasMessageContaining("checkpoint_key")
                 }
@@ -139,8 +131,8 @@ class MongoDroppedKeyedCollectionsTest {
                     Indexes.ascending("service", "lease_group", "incarnation", "subscription", "partition"),
                     IndexOptions().unique(true).name("checkpoint_key"),
                 )
-                store.save(checkpoints, "s", 0, 8)
-                store.save(checkpoints, "s", 0, 3)
+                store.saveAll(checkpoints, listOf(Checkpoint.of("s", 0, 8)))
+                store.saveAll(checkpoints, listOf(Checkpoint.of("s", 0, 3)))
                 saved.countDocuments().assert().describedAs("$ddl").isEqualTo(1L)
             }
         }

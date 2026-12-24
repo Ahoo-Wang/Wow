@@ -35,6 +35,7 @@ import me.ahoo.wow.spi.call.DecidingCommand
 import org.junit.jupiter.api.Test
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration.Companion.milliseconds
@@ -217,6 +218,25 @@ class DecideTimeoutTest {
             failure.assert().isNotNull().isNotInstanceOf(DecideTimeoutException::class.java)
             failure!!.message.assert().contains("cancelled by a cancellation of its own")
         }
+
+    @Test
+    fun `a decision bounded by a slot should time out by that slot's clock`(): Unit = runBlocking {
+        val now = AtomicLong(0L)
+        val slot = DecideSlot(300.milliseconds) { now.get() }
+        val call = async(Dispatchers.Default) {
+            runCatching { kernel.execute(model, command(Block("x")), bound = DecideBound { slot }) }
+        }
+        withTimeout(WITHIN) { entered.await() }
+        now.addAndGet(200.milliseconds.inWholeNanoseconds)
+        slot.sweep()
+        call.isActive.assert().isTrue()
+        now.addAndGet(100.milliseconds.inWholeNanoseconds)
+        slot.sweep()
+        val failure = withTimeout(WITHIN) { call.await() }.exceptionOrNull()
+        failure.assert().isInstanceOf(DecideTimeoutException::class.java)
+        (failure as DecideTimeoutException).bounded.assert().isTrue()
+        interrupted.get().assert().isTrue()
+    }
 
     private companion object {
         val WITHIN = 10.seconds

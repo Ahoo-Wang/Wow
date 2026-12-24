@@ -30,16 +30,18 @@ import kotlin.time.Duration.Companion.seconds
  * Where a subscription without a checkpoint starts when it reads [topic], of messages of [kind], from its beginning: at
  * the first offset the partition still retains (#10336). What was deleted before that was never the subscription's to
  * read, so it is no offset gap, and the transport's policy for one is not asked. It is told, once a partition: a
- * warning, and a [TrimmedStart] to [observer]. The warning is given again when the offset moved on before it was saved.
+ * warning, and a [TrimmedStart] to [observer]. The warning is given again when the offset moved on before the
+ * partition opened.
  *
- * The caller saves that offset as the subscription's checkpoint before it reads. From then on a deleted record is one
- * the subscription lost, a gap for the transport to stop at, whether it had handled any or not: only a partition
- * without a checkpoint is asked for here, and a checkpoint of 0 is one like any other.
+ * The caller saves that offset as the subscription's checkpoint before it reads, and asks once more after any wait
+ * before the partition opens (#10855). Once the partition starts reading, or after a restart, a deleted record is one
+ * the subscription lost, a gap for the transport to stop at: only a partition without a checkpoint is asked for here,
+ * and a checkpoint of 0 is one like any other.
  *
  * So an offset the broker does not tell within [READ_WITHIN], for want of a leader say, is never taken for 0: once the
  * first records are deleted, that would be a gap for good, though nothing was lost. It is a
  * [TransportUnavailableException], on which the partition starts all the same, and asks again until it is told before
- * it reads anything ([me.ahoo.wow.runtime.subscription.WorkerStarts.placing]).
+ * it reads anything ([me.ahoo.wow.runtime.subscription.WorkerStarts.opening]).
  */
 internal class TopicBeginnings(
     private val topic: String,

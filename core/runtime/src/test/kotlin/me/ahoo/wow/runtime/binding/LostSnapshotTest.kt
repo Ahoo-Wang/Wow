@@ -255,7 +255,7 @@ class LostSnapshotTest {
             try {
                 // Version 1 is committed and its checkpoint saved durably.
                 node.add("apple")
-                eventually { db.checkpoints.load(node.context(SHOP).subscriptions.group, "wow.snapshot", 0) == 1L }
+                eventually { db.checkpoints.loadCheckpoint(node.context(SHOP).subscriptions.group, "wow.snapshot", 0)?.position == 1L }
                 // Hold the next checkpoint save, commit version 2 (its snapshot is unflushed), then crash.
                 val gate = CompletableDeferred<Unit>()
                 db.checkpointSaveGate = gate
@@ -285,7 +285,7 @@ class LostSnapshotTest {
             node.start()
             try {
                 node.add("apple")
-                eventually { db.checkpoints.load(node.context(SHOP).subscriptions.group, "wow.snapshot", 0) == 1L }
+                eventually { db.checkpoints.loadCheckpoint(node.context(SHOP).subscriptions.group, "wow.snapshot", 0)?.position == 1L }
                 val gate = CompletableDeferred<Unit>()
                 db.checkpointSaveGate = gate
                 node.add("pear")
@@ -322,7 +322,7 @@ class LostSnapshotTest {
         try {
             node.add("apple")
             val group = node.context(SHOP).subscriptions.group
-            eventually { db.checkpoints.load(group, "wow.snapshot", 0) == 1L }
+            eventually { db.checkpoints.loadCheckpoint(group, "wow.snapshot", 0)?.position == 1L }
             val lives = db.livesRead.get()
             val gate = CompletableDeferred<Unit>()
             db.checkpointSaveGate = gate
@@ -332,7 +332,7 @@ class LostSnapshotTest {
             db.checkpointSaveGate = null
             gate.complete(Unit)
             // The checkpoint past version 2 is saved in the life the partition started in: nothing was refused.
-            eventually { db.checkpoints.load(group, "wow.snapshot", 0) == 2L }
+            eventually { db.checkpoints.loadCheckpoint(group, "wow.snapshot", 0)?.position == 2L }
             db.livesRead.get().assert().isEqualTo(lives)
             // A crash now loses nothing either: the checkpoint's own flush carried the snapshot.
             db.crash()
@@ -349,7 +349,7 @@ class LostSnapshotTest {
         val first = node(db, "node-1")
         first.start()
         first.add("apple")
-        eventually { db.checkpoints.load(first.context(SHOP).subscriptions.group, "wow.snapshot", 0) == 1L }
+        eventually { db.checkpoints.loadCheckpoint(first.context(SHOP).subscriptions.group, "wow.snapshot", 0)?.position == 1L }
         val gate = CompletableDeferred<Unit>()
         db.checkpointSaveGate = gate
         first.add("pear")
@@ -358,12 +358,12 @@ class LostSnapshotTest {
         // What the crash left on disk, copied while the first node's checkpoint save is still held, so that nothing it
         // does later is in it: the log up to 2, the snapshot at 1 and the checkpoint at 1.
         val group = first.context(SHOP).subscriptions.group
-        val checkpoint = db.checkpoints.load(group, "wow.snapshot", 0)!!
+        val checkpoint = db.checkpoints.loadCheckpoint(group, "wow.snapshot", 0)?.position!!
         checkpoint.assert().isEqualTo(1L)
         val secondDb = CoveredDatabase()
         db.log.read(cart, 1, 2).toList().forEach { secondDb.log.append(it) }
         secondDb.snapshots.save(db.snapshots.load(cart)!!)
-        secondDb.checkpoints.save(group, "wow.snapshot", 0, checkpoint)
+        secondDb.checkpoints.saveAll(group, listOf(Checkpoint.of("wow.snapshot", 0, checkpoint)))
         db.checkpointSaveGate = null
         gate.complete(Unit)
         first.stop()

@@ -37,15 +37,20 @@ class CatalogTrustTest {
             listOf(
                 stateRow(writer = "other"),
                 stateRow(tableUuid = "uuid-x", fingerprint = "f2"),
-                stateRow(table = STATE_TABLE.copy(columns = listOf(SourceColumn("id", "String"))), fingerprint = "f3"),
+                stateRow(
+                    table = STATE_TABLE.copy(columns = listOf(SourceColumn("missing", "String"))),
+                    fingerprint = "f3",
+                ),
+                stateRow(fingerprint = "f4").copy(columns = emptyList()),
             ),
             writers,
         ) as CatalogTrust.Verdict.Refused
-        refused.reasons.assert().hasSize(3)
+        refused.reasons.assert().hasSize(4)
         refused.reasons.joinToString().assert()
             .contains("other is not trusted for shop")
             .contains("uuid-x")
             .contains("other columns")
+            .contains("lists no columns")
         // A trusted writer of another context is not trusted for this one.
         CatalogTrust.evaluate(
             STATE_TABLE,
@@ -62,8 +67,50 @@ class CatalogTrustTest {
         val old = stateRow(fingerprint = "old", writtenAt = "2026-10-19 09:00:00.000")
         val new = stateRow(fingerprint = "new", writtenAt = "2026-10-19 10:00:00.000")
         val mismatched = stateRow(fingerprint = "newest", writtenAt = "2026-10-19 11:00:00.000", tableUuid = "uuid-x")
-        CatalogTrust.evaluate(STATE_TABLE, listOf(new, mismatched, old), writers).assert()
-            .isEqualTo(CatalogTrust.Verdict.Trusted(new))
+        val verdict = CatalogTrust.evaluate(STATE_TABLE, listOf(new, mismatched, old), writers)
+            as CatalogTrust.Verdict.Trusted
+        verdict.row.assert().isEqualTo(new)
+        verdict.trusted.assert().containsExactlyInAnyOrder(new, old)
+    }
+
+    @Test
+    fun `a row should be adopted when every listed column matches by name and type in any order, even with extra table columns`() {
+        val tableWithExtras = STATE_TABLE.copy(
+            columns = STATE_TABLE.columns.reversed() + listOf(
+                SourceColumn("removed_prop", "Nullable(String)"),
+                SourceColumn("operator_col", "UInt64"),
+            ),
+        )
+        val row = stateRow(table = STATE_TABLE)
+        val verdict = CatalogTrust.evaluate(tableWithExtras, listOf(row), writers) as CatalogTrust.Verdict.Trusted
+        verdict.row.assert().isEqualTo(row)
+
+        // A type mismatch on any listed column is refused.
+        val retyped = STATE_TABLE.copy(
+            columns = STATE_TABLE.columns.map { if (it.name == "state") it.copy(type = "JSON") else it },
+        )
+        val refused = CatalogTrust.evaluate(retyped, listOf(row), writers) as CatalogTrust.Verdict.Refused
+        refused.reasons.single().assert().contains("other columns")
+        refused.refusedTrusted.single().row.assert().isEqualTo(row)
+
+        // A row without a column list is refused.
+        val noColumns = row.copy(columns = emptyList())
+        val refusedEmpty = CatalogTrust.evaluate(STATE_TABLE, listOf(noColumns), writers)
+            as CatalogTrust.Verdict.Refused
+        refusedEmpty.reasons.single().assert().contains("lists no columns")
+
+        // Equal writtenAt tie-breaks deterministically: policy beats default, explicit access beats empty, then fingerprint.
+        val sameTime = "2026-10-19 10:00:00.000"
+        val defaultRow = stateRow(fingerprint = "fp-b", writtenAt = sameTime, access = "default")
+        val emptyAccessRow = stateRow(fingerprint = "fp-a", writtenAt = sameTime, access = "")
+        val policyRowA = stateRow(fingerprint = "fp-a", writtenAt = sameTime, access = "policy")
+        val policyRowB = stateRow(fingerprint = "fp-b", writtenAt = sameTime, access = "policy")
+        val tiedPolicy = CatalogTrust.evaluate(
+            STATE_TABLE,
+            listOf(defaultRow, emptyAccessRow, policyRowA, policyRowB),
+            writers,
+        ) as CatalogTrust.Verdict.Trusted
+        tiedPolicy.row.assert().isEqualTo(policyRowB)
     }
 
     @Test

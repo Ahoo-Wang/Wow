@@ -53,6 +53,7 @@ import me.ahoo.wow.spi.log.TransportCodec
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.sink.StateSink
 import me.ahoo.wow.spi.state.StateEventRecord
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.ImportCutover
 import me.ahoo.wow.spi.subscription.LeaseGroup
@@ -121,11 +122,9 @@ class PublishedSinksTest {
         val stores = backends.opened.getValue(SHOP)
         (0 until stores.log.partitions).forEach { partition ->
             stores.log.head(partition)?.let {
-                stores.checkpoints.save(
+                stores.checkpoints.saveAll(
                     CheckpointGroup.of(ImportCutover.groupOf(SHOP)),
-                    ImportCutover.SUBSCRIPTION,
-                    partition,
-                    it
+                    listOf(Checkpoint.of(ImportCutover.SUBSCRIPTION, partition, it)),
                 )
             }
         }
@@ -154,9 +153,8 @@ class PublishedSinksTest {
         topics.messages(topic).map { EnvelopeCodec.stateEventOf(it.value) }
 
     private suspend fun checkpoint(subscription: String, partition: Int): Long? =
-        backends.opened.getValue(
-            SHOP
-        ).checkpoints.load(CheckpointGroup.of(LeaseGroup(SHOP_SERVICE, SHOP)), subscription, partition)
+        backends.opened.getValue(SHOP).checkpoints
+            .loadCheckpoint(CheckpointGroup.of(LeaseGroup(SHOP_SERVICE, SHOP)), subscription, partition)?.position
 
     @Test
     fun `each published stream should reach its topic, with its state as the stream says`(): Unit = runBlocking {

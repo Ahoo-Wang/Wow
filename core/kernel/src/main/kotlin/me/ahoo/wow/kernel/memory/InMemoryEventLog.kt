@@ -37,19 +37,18 @@ import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.RequestLookup
-import me.ahoo.wow.spi.log.requireChains
 
 /**
  * An [EventLog] in memory, for tests and samples. Appends are serialized by one lock, so the sequence within a
- * partition is trivially the order commits became visible. As the durable backends, it keeps the request key per
- * aggregate type. It keeps each stream's stamp, stamps the access attributes over a history and records each type's
- * walk ([AccessWalks]) as the durable logs do; its aggregates are ordered by id, then tenant: an aggregate is one once
- * its first stream committed.
+ * partition is trivially the order commits became visible. Its request key spans the aggregate type, as PostgreSQL's
+ * does and MongoDB's does not. It keeps each stream's stamp, stamps the access attributes over a history and records
+ * each type's walk ([AccessWalks]) as the durable logs do; its aggregates are ordered by id, then tenant: an aggregate
+ * is one once its first stream committed.
  *
- * It refuses what the durable logs refuse, before it writes anything, with an [IllegalArgumentException]: given its
- * [context], a stream of another bounded context; and in [appendAll], a group of more than one context, or whose
- * streams of one aggregate skip a version ([requireChains]). Without a context it takes streams of any context, one
- * append at a time, as a test that keeps several contexts in one log does.
+ * Given its [context], it refuses a stream of another bounded context before it writes anything, with an
+ * [IllegalArgumentException], as the durable logs do. Without one it takes streams of any context, one append at a
+ * time, as a test that keeps several contexts in one log does: a group is of one context on every log
+ * ([EventLog.appendAll]).
  */
 @InternalWowApi
 class InMemoryEventLog(
@@ -92,15 +91,10 @@ class InMemoryEventLog(
         return lock.withLock { appendLocked(stream, transport) }
     }
 
-    /**
-     * The streams appended one at a time, as [EventLog.appendAll] does, once the group is one context's (the log's,
-     * when it has one) and each aggregate's streams in it come in consecutive versions.
-     */
+    /** The streams appended one at a time, as [EventLog.appendAll] does, once the group is the log's [context]'s. */
     override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
-        if (streams.size > 1) {
-            val of = context ?: streams.first().stream.ref.type.context
+        context?.let { of ->
             require(streams.all { it.stream.ref.type.context == of }) { "A group commit appends streams of $of." }
-            requireChains(streams)
         }
         return super.appendAll(streams)
     }

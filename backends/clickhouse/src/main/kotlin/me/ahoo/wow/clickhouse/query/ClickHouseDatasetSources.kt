@@ -51,12 +51,8 @@ import java.util.concurrent.ConcurrentHashMap
  * `state_numbers` when the state protects a top-level value. Each of these tables holds one aggregate's rows, its id in
  * `aggregate_id`, and each row's tenant in `tenant_id` ([QueryDatasetSource.aggregate], [QueryDatasetSource.tenant]),
  * as the Sink writes them ([ClickHouseSinkSchema]), and says whether the Manifest's aggregate declares access
- * attributes ([QueryDatasetSource.declaresAccess]). A table under the name a release candidate's Sink gave it
- * (`<ctx>_<agg>_<suffix>`, [ClickHouseSinkSchema.formerNamesOf]) is known as the one of the name it has now, since it
- * holds the same values until it is dropped, unless that name is an aggregate's name now, which wins: two valid
- * declarations never make one aggregate's former name another's name now, since a name now holds two runs of `__`
- * and a former one at most one, but a Manifest built in code may. Another table, or a table of another database, is
- * unknown (null), as is a table name two aggregates of the Manifest share, a former one among them.
+ * attributes ([QueryDatasetSource.declaresAccess]). Another table, or a table of another database, is
+ * unknown (null), as is a table name two aggregates of the Manifest share.
  */
 @InternalWowApi
 class ClickHouseDatasetSources(
@@ -70,11 +66,8 @@ class ClickHouseDatasetSources(
 
     private val sinkTables: SinkTables = SinkTables(manifest, ClickHouseSinkOptions(database))
 
-    private val tables: Map<String, QueryDatasetSource> = sinkTables
-        .let { sink ->
-            val current = sink.types.flatMapTo(HashSet()) { ClickHouseSinkSchema.namesOf(it) }
-            sink.types.flatMap { sourcesOf(sink, it, current) }
-        }
+    private val tables: Map<String, QueryDatasetSource> = sinkTables.types
+        .flatMap { sourcesOf(sinkTables, it) }
         .groupBy({ it.first }, { it.second })
         .filterValues { it.size == 1 }
         .mapValues { it.value.single() }
@@ -83,8 +76,22 @@ class ClickHouseDatasetSources(
      * The tables and views the Sink creates for each aggregate of [manifest] in [database], under their current names:
      * used as provisional schema facts on cold start before the Sink creates them.
      */
-    private val provisionalTables: Map<String, ClickHouseTable> = sinkTables.types
-        .flatMap { provisionalTablesOf(sinkTables.schemaOf(it)) }
+    private val provisionalTables: Map<String, ProvisionalSinkTable> = sinkTables.types
+        .flatMap { type ->
+            provisionalTablesOf(sinkTables.schemaOf(type)).map { (name, table) ->
+                name to ProvisionalSinkTable(table, type)
+            }
+        }
+        .groupBy({ it.first }, { it.second })
+        .filterValues { it.size == 1 }
+        .mapValues { it.value.single() }
+
+    /**
+     * For each unambiguous Sink table or view of [manifest] in [database], its owning aggregate type and the backing
+     * tables or materialized views that feed it.
+     */
+    private val lineages: Map<String, SinkTableLineage> = sinkTables.types
+        .flatMap { lineageOf(sinkTables.schemaOf(it)) }
         .groupBy({ it.first }, { it.second })
         .filterValues { it.size == 1 }
         .mapValues { it.value.single() }
@@ -95,11 +102,50 @@ class ClickHouseDatasetSources(
     }
 
     /**
-     * The ClickHouse table or view the Sink creates for [storage], or `null` when [storage] does not name a current
-     * Sink table of [manifest] in [database].
+     * The ClickHouse table or view the Sink creates for [storage] together with its aggregate type, or `null` when
+     * [storage] does not name a current Sink table of [manifest] in [database].
      */
-    internal fun provisionalTable(storage: ClickHouseDatasetStorage): ClickHouseTable? =
+    internal fun provisionalTable(storage: ClickHouseDatasetStorage): ProvisionalSinkTable? =
         if (storage.database == database) provisionalTables[storage.table] else null
+
+    /**
+     * The owning aggregate type and backing Sink objects of [storage], or `null` when [storage] is not a Sink table of
+     * [manifest] in [database].
+     */
+    internal fun lineage(storage: ClickHouseDatasetStorage): SinkTableLineage? =
+        if (storage.database == database) lineages[storage.table] else null
+
+    private fun lineageOf(schema: ClickHouseSinkSchema): List<Pair<String, SinkTableLineage>> {
+        val type = schema.type
+        return listOf(
+            schema.stateFlat to SinkTableLineage(
+                type,
+                alwaysBacking = listOf(schema.state),
+                historyBacking = listOf(schema.stateEvents, schema.stateView),
+            ),
+            schema.state to SinkTableLineage(
+                type,
+                alwaysBacking = emptyList(),
+                historyBacking = listOf(schema.stateEvents, schema.stateView),
+            ),
+            schema.stateEvents to SinkTableLineage(type, alwaysBacking = emptyList(), historyBacking = emptyList()),
+            schema.events to SinkTableLineage(
+                type,
+                alwaysBacking = listOf(schema.stateEvents, schema.eventsView),
+                historyBacking = emptyList(),
+            ),
+            schema.stateView to SinkTableLineage(
+                type,
+                alwaysBacking = listOf(schema.stateEvents, schema.state),
+                historyBacking = emptyList(),
+            ),
+            schema.eventsView to SinkTableLineage(
+                type,
+                alwaysBacking = listOf(schema.stateEvents, schema.events),
+                historyBacking = emptyList(),
+            ),
+        )
+    }
 
     private fun provisionalTablesOf(schema: ClickHouseSinkSchema): List<Pair<String, ClickHouseTable>> {
         val stateColumns =
@@ -132,14 +178,10 @@ class ClickHouseDatasetSources(
         )
     }
 
-    /**
-     * The sources of [type]'s tables, under their names and their former ones; a former name that is any aggregate's
-     * [current] name is left out, so that a table the Sink writes is never made unknown by another's former name.
-     */
+    /** The sources of [type]'s tables. */
     private fun sourcesOf(
         sink: SinkTables,
         type: AggregateType,
-        current: Set<String>,
     ): List<Pair<String, QueryDatasetSource>> {
         val schema = sink.schemaOf(type)
         val entries = sink.catalogOf(schema).associateBy { it.role }
@@ -168,11 +210,7 @@ class ClickHouseDatasetSources(
             events?.let { schema.events to it },
             events?.let { schema.eventsView to it },
         )
-        // A table a release candidate's Sink left under its former name holds the same values, unmasked, until it is
-        // dropped: a dataset over it is held to them as over the table of the name it has now.
-        val former = ClickHouseSinkSchema.formerNamesOf(type).entries.associate { (old, now) -> now to old }
-        return columns.map { (table, of) -> source(table, of) } +
-            columns.mapNotNull { (table, of) -> former.getValue(table).takeIf { it !in current }?.let { source(it, of) } }
+        return columns.map { (table, of) -> source(table, of) }
     }
 
     /**
@@ -210,6 +248,12 @@ class ClickHouseDatasetSources(
 
     override fun toString(): String = "ClickHouseDatasetSources($database, ${tables.keys})"
 
+    internal data class SinkTableLineage(
+        val type: AggregateType,
+        val alwaysBacking: List<String>,
+        val historyBacking: List<String>,
+    )
+
     internal companion object {
         const val STATE = "state"
         const val STATE_NUMBERS = "state_numbers"
@@ -245,3 +289,6 @@ class ClickHouseDatasetSources(
             }
     }
 }
+
+/** A cold-start Sink [table] paired with the [aggregate] whose event log populates it. */
+internal data class ProvisionalSinkTable(val table: ClickHouseTable, val aggregate: AggregateType)

@@ -124,7 +124,7 @@ class ObserverTest {
             event.toString().assert().isEqualTo(same.toString()).startsWith(event.javaClass.simpleName + "(")
         }
         ObservedEvent.SnapshotLoaded.Outcome.entries.map { it.value }.assert()
-            .containsExactly("hit", "miss", "timed-out", "skipped", "failed")
+            .containsExactly("hit", "discarded", "miss", "timed-out", "skipped", "failed")
     }
 
     @Test

@@ -39,13 +39,19 @@ internal class PostgresLogAppender(
     private val typeRefusals: PostgresTypeRefusals,
 ) {
     /**
-     * [stream], of [partition], in one autocommitted statement; [marks] when the call is clocked. A table the store, as
-     * it now stands, cannot make sure of ([PostgresLogCatalog.tableOf]'s [IllegalStateException]) is thrown, or, when
-     * [grouped] (a group of this one stream, [PostgresEventLog.appendAll]), answered [AppendOutcome.Unwritable] with
-     * it; so is a table gone under the statement (`42P01`) that the store then cannot make sure of again or that still
-     * does not exist ([PostgresTypeRefusals.missingRefusal]), and a table the store's account may not insert into or
-     * read, once PostgreSQL refused the statement for a privilege (`42501`) and ran nothing
-     * ([PostgresTypeRefusals.ungrantedRefusal]).
+     * [stream], of [partition], in one autocommitted statement; [marks] when the call is clocked. It is
+     * [AppendOutcome.Unwritable], with what says so, when nothing of it was written:
+     * - its table is one the store, as it now stands, cannot make sure of ([PostgresLogCatalog.tableOf]'s
+     *   [IllegalStateException]), one gone under the statement (`42P01`) that the store then cannot make sure of again
+     *   or that still does not exist ([PostgresTypeRefusals.missingRefusal]), or one the store's account may not insert
+     *   into or read, once PostgreSQL refused the statement for a privilege (`42501`) and ran nothing
+     *   ([PostgresTypeRefusals.ungrantedRefusal]);
+     * - its statement was never sent, whatever failed before it, or the one sent ran nothing (`42P01`, `42501`) and
+     *   the store failed before it sent another ([unsentOrOutcome]);
+     * - the server cancelled it at its bound, and it was the append's first ([PostgresAppendDeadline.cancelledFirst]):
+     *   it rolled back.
+     *
+     * A failure once it was sent is its outcome ([outcomeOf]). Nothing is thrown but an [Error].
      */
     fun append(
         partition: Int,
@@ -53,7 +59,6 @@ internal class PostgresLogAppender(
         transport: ByteArray?,
         marks: StoreCallMarks?,
         deadline: PostgresAppendDeadline,
-        grouped: Boolean = false,
     ): AppendOutcome {
         var sent = false
         return try {
@@ -61,34 +66,38 @@ internal class PostgresLogAppender(
                 marks?.acquired()
                 deadline.within(connection) {
                     val type = stream.ref.type
-                    typeRefusals.refusalOf(connection, type)?.let { return@autoCommitted refused(it, grouped) }
-                    sent = true
+                    typeRefusals.refusalOf(connection, type)?.let { return@autoCommitted AppendOutcome.Unwritable(it) }
                     val table = catalog.tableOf(connection, type)
                     try {
-                        appendIn(connection, table, partition, stream, transport, marks, deadline)
+                        appendIn(connection, table, partition, stream, transport, marks, deadline) { sent = true }
                     } catch (failure: PSQLException) {
-                        appendAgain(
-                            connection,
-                            table,
-                            AppendOne(partition, stream, transport, marks, grouped, deadline),
-                            failure,
-                        )
+                        // It ran nothing: until it is sent again, nothing of the stream was.
+                        if (isRefusedUnrun(failure)) sent = false
+                        val one = AppendOne(partition, stream, transport, marks, deadline)
+                        appendAgain(connection, table, one, failure) { sent = true }
                     }
                 }
             }
         } catch (failure: SQLException) {
-            if (deadline.cancelledFirst(failure)) throw deadline.expired(failure)
-            unsentOrOutcome(failure, sent)
+            if (deadline.cancelledFirst(failure)) {
+                AppendOutcome.Unwritable(PostgresFailures.translate(deadline.expired(failure)))
+            } else {
+                unsentOrOutcome(failure, sent)
+            }
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Once sent, whatever failed, the statement may have committed.
+            failure: Exception,
+        ) {
+            if (sent) AppendOutcome.Unknown(failure) else AppendOutcome.Unwritable(failure)
         }
     }
 
-    /** One stream's [append]: its partition, transport and clock, and whether a group of one carries it. */
+    /** One stream's [append]: its partition, transport, clock and bound. */
     private class AppendOne(
         val partition: Int,
         val stream: EventStreamRecord,
         val transport: ByteArray?,
         val marks: StoreCallMarks?,
-        val grouped: Boolean,
         val deadline: PostgresAppendDeadline,
     )
 
@@ -99,13 +108,14 @@ internal class PostgresLogAppender(
      * - a privilege refused (`42501`): refused when the type's table lacks it
      *   ([PostgresTypeRefusals.ungrantedRefusal]), else unknown.
      *
-     * Any other failure is thrown, for [append] to answer.
+     * Any other failure is thrown, for [append] to answer; [sending] told when a statement is sent again.
      */
     private fun appendAgain(
         connection: Connection,
         table: AggregateLogTable,
         one: AppendOne,
         failure: PSQLException,
+        sending: () -> Unit,
     ): AppendOutcome {
         val type = one.stream.ref.type
         return when (failure.sqlState) {
@@ -116,30 +126,39 @@ internal class PostgresLogAppender(
                         ?: typeRefusals.missingRefusal(connection, type)
                         ?: typeRefusals.countersMissingRefusal(connection)
                     )
-                    ?.let { refused(it, one.grouped) }
+                    ?.let { AppendOutcome.Unwritable(it) }
                     ?: try {
                         val again = catalog.tableOf(connection, type)
-                        appendIn(connection, again, one.partition, one.stream, one.transport, one.marks, one.deadline)
+                        appendIn(
+                            connection,
+                            again,
+                            one.partition,
+                            one.stream,
+                            one.transport,
+                            one.marks,
+                            one.deadline,
+                            sending,
+                        )
                     } catch (denied: PSQLException) {
                         if (denied.sqlState != INSUFFICIENT_PRIVILEGE) throw denied
-                        ungrantedOrUnknown(connection, type, denied, one.grouped)
+                        ungrantedOrUnknown(connection, type, denied)
                     }
             }
 
-            INSUFFICIENT_PRIVILEGE -> ungrantedOrUnknown(connection, type, failure, one.grouped)
+            INSUFFICIENT_PRIVILEGE -> ungrantedOrUnknown(connection, type, failure)
             else -> throw failure
         }
     }
 
     /** [type] refused for the privilege its table lacks, after [denied] (`42501`); else [denied]'s outcome. */
-    private fun ungrantedOrUnknown(
-        connection: Connection,
-        type: AggregateType,
-        denied: PSQLException,
-        grouped: Boolean,
-    ): AppendOutcome =
-        typeRefusals.ungrantedRefusal(connection, type)?.let { refused(it, grouped) } ?: outcomeOf(denied)
+    private fun ungrantedOrUnknown(connection: Connection, type: AggregateType, denied: PSQLException): AppendOutcome =
+        typeRefusals.ungrantedRefusal(connection, type)?.let { AppendOutcome.Unwritable(it) } ?: outcomeOf(denied)
 
+    /**
+     * [stream]'s statement on [table], [sending] told as it is sent. A failure that ran nothing ([ranNothing]) is thrown
+     * for the caller to answer; any other is the stream's outcome.
+     */
+    @Suppress("LongParameterList")
     fun appendIn(
         connection: Connection,
         table: AggregateLogTable,
@@ -148,7 +167,9 @@ internal class PostgresLogAppender(
         transport: ByteArray?,
         marks: StoreCallMarks?,
         deadline: PostgresAppendDeadline,
+        sending: () -> Unit = {},
     ): AppendOutcome {
+        var sent = false
         val sequence = try {
             connection.prepareStatement(deadline.prefixed(table.append)).use { append ->
                 append.setString(1, stream.ref.id)
@@ -157,15 +178,14 @@ internal class PostgresLogAppender(
                 append.setInt(4, stream.version - 1)
                 append.setInt(5, partition)
                 logRows.bindStream(append, 6, stream, transport)
+                sent = true
+                sending()
                 marks?.sent()
-                PostgresAppendDeadline.query(append).use { rows -> if (rows.next()) rows.getLong(1) else null }
+                deadline.query(append).use { rows -> if (rows.next()) rows.getLong(1) else null }
                     .also { marks?.read() }
             }
         } catch (failure: PSQLException) {
-            // The table is gone, or a privilege is missing: the statement ran nothing, and the caller tells which. The
-            // server cancelled it at the append's bound: it rolled back, and the caller tells whether that is definite.
-            if (failure.sqlState == UNDEFINED_TABLE || failure.sqlState == INSUFFICIENT_PRIVILEGE) throw failure
-            if (PostgresAppendDeadline.isCancelled(failure)) throw failure
+            if (ranNothing(failure, sent)) throw failure
             return lookedUp {
                 when (uniqueKeyOf(connection, table, failure)) {
                     LogUniqueKey.VERSION -> conflictOf(connection, table, stream)
@@ -184,6 +204,19 @@ internal class PostgresLogAppender(
             AppendOutcome.Committed(LogPosition(partition, sequence))
         }
     }
+
+    /**
+     * Whether a stream's statement that failed with [failure] ran nothing, for the caller to tell why: the table is gone
+     * or a privilege is missing; the server cancelled it at the append's bound, and it rolled back (the caller tells
+     * whether that is definite); or it was not [sent], and not for a value of the stream.
+     */
+    private fun ranNothing(failure: PSQLException, sent: Boolean): Boolean =
+        isRefusedUnrun(failure) || PostgresAppendDeadline.isCancelled(failure) ||
+            !sent && !PostgresFailures.isRefused(failure)
+
+    /** Whether PostgreSQL refused a statement for a table it does not have or a privilege: it ran nothing of it. */
+    fun isRefusedUnrun(failure: SQLException): Boolean =
+        failure.sqlState == UNDEFINED_TABLE || failure.sqlState == INSUFFICIENT_PRIVILEGE
 
     private fun uniqueKeyOf(connection: Connection, table: AggregateLogTable, failure: PSQLException): LogUniqueKey {
         if (failure.sqlState != UNIQUE_VIOLATION) return LogUniqueKey.OTHER
@@ -204,21 +237,14 @@ internal class PostgresLogAppender(
         outcomeOf(failure)
     }
 
-    /** [refusal] thrown, as an append alone throws it, or, when [grouped], answered [AppendOutcome.Unwritable]. */
-    private fun refused(refusal: IllegalStateException, grouped: Boolean): AppendOutcome =
-        if (grouped) AppendOutcome.Unwritable(refusal) else throw refusal
-
     /**
      * The outcome of an append that failed with [failure]; [sent] says whether its statement may have reached the
      * server. One that surely did not, failing to get a connection or the table, wrote nothing, whatever the failure:
-     * it is thrown, translated as every failure of the log is (a transient one is the retryable storage error), never
-     * an unknown outcome, which is kept for what may have reached the store. Its callers throw the server's cancel of
-     * the append's first insert at its bound so too ([PostgresAppendDeadline.cancelledFirst]): it rolled back, and
-     * nothing ran before it. In a group,
-     * [PostgresLogGroupAppender.appendAll] decides whether a later chunk may still throw.
+     * it is [AppendOutcome.Unwritable] with it, translated as every failure of the log is (a transient one is the
+     * retryable storage error), never an unknown outcome, which is kept for what may have reached the store.
      */
     fun unsentOrOutcome(failure: SQLException, sent: Boolean): AppendOutcome =
-        if (!sent) throw failure else outcomeOf(failure)
+        if (!sent) AppendOutcome.Unwritable(PostgresFailures.translate(failure)) else outcomeOf(failure)
 
     /**
      * The outcome of an append that failed with [failure]: [AppendOutcome.Rejected] when PostgreSQL refused a value of

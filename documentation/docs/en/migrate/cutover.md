@@ -151,7 +151,7 @@ An end-to-end rehearsal on an isolated target, on production-sized data, leaves:
 Rehearse each service as [What the rehearsal must leave](#what-the-rehearsal-must-leave) says, then the estate as a whole: on isolated targets and an isolated broker, with copies of every service's production data taken at the same moment.
 
 1. The window end to end, in the order above, every service's `migrate-data` runs side by side, timed: the estate's stop, and each step's share of it.
-2. No saga or reactor acts on the imported history: between the activation and the first request, the only commands sent are the scheduled jobs'.
+2. No saga or reactor acts on the imported history: between the activation and the first request, the only commands sent are the scheduled jobs' and those of the retried parked entries, the 9.x executions the import brought.
 3. The flows that cross services: a new order is paid and its stock reserved, each service answering the others through their topics and calls.
 4. The estate's rollback, both paths, with every service's `export --dry-run` verdict.
 
@@ -161,6 +161,8 @@ Rolling back after V10 has written needs every stream V10 wrote to have a 9.x fo
 
 - **An event past its map's `toRevision`.** A V10 class upgraded beyond the shape 9.x stored, often at the migration itself: a 9.x `OrderCreated` imported as revision 1 that V10 writes as revision 2. Every new order V10 creates blocks the rollback.
 - **An event or an aggregate V10 added**, which no 9.x name maps to.
+- **`wow.schedule.ScheduleSet` and `wow.schedule.ScheduleCancelled` in an aggregate's stream.** No Manifest lists Wow's own events; check each aggregate's Manifest entry for `schedules` (streams of `<context>.schedule` for `@OnSchedule` jobs stay in V10 and do not block `export`).
+- **A deletion or restore the map has no entry for**, when 9.x stored none so `draft-map` had nothing to map. Map `default_aggregate_deleted` and `default_aggregate_recovered` before the import anyway; `check` only warns.
 
 The first such write in production ends the rollback window. Either accept that the cut-over is one-way from that write, or keep those shapes and types out of the first V10 release until the window has closed. The rehearsal's own refusal shows it: once V10 created orders and views at revision 2, `export --dry-run` refused both types.
 
@@ -182,7 +184,7 @@ The estate shares one write stop: every 9.x service stops, every service's data 
 6. **Move the external consumers** of every service's 9.x topics to the V10 published streams.
 7. **Activate every node of every service** with `POST /wow/node/activate`, as [the online switch](#the-online-switch) does. Jobs and sagas start at the activation, and a node on standby refuses commands, a synchronous call among them: activate a service before the services that call it synchronously (`SagaContext.call`, the `CommandClient` and `QueryApi` over `wow.peers`) where those calls have no cycle. A command sent on a command topic waits there until its context is activated.
 8. **Let V10 catch up and verify it.** Each node's subscriptions catch up on the imported history, and each transport sink publishes it: wait until [every subscription has finished](#let-every-subscription-finish). Check the reads and queries, the subscriptions and the parked entries of every service. A command sent to check is a write of V10's.
-9. **Decide: go on, or go back to 9.x.** Decide now, before the traffic opens. Until then V10 has written nothing but its scheduled jobs' commands and any probe's: go back by restarting 9.x if it wrote nothing, or by `export` if it did ([Roll back](#roll-back)). Once the traffic opens, V10 writes what 9.x has no form for, and the way back closes at the first such write ([The point of no easy return](#the-point-of-no-easy-return)).
+9. **Decide: go on, or go back to 9.x.** Decide now, before the traffic opens. Until then V10 has written nothing but its scheduled jobs' commands, any probe's, and those of the retried parked entries (the 9.x executions the import brought, which `compare` shows as `V10 (none)`, and which restarting 9.x alone would run twice): go back by restarting 9.x if it wrote nothing, or by `export` if it did ([Roll back](#roll-back)). Once the traffic opens, V10 writes what 9.x has no form for, and the way back closes at the first such write ([The point of no easy return](#the-point-of-no-easy-return)).
 10. **Release the front ends, then open the traffic** once every node of every service is active: gateways and external command producers with it, then scale out. Keep every 9.x service stopped.
 11. **Observe** every service, and the flows that cross them: an order paid, its stock reserved.
 
@@ -254,6 +256,8 @@ Only event streams go back: the keys V10 reserved, the entries it parked and its
 2. Look each digest up by `key_digest` in the type's `wow_reservation__…`. A row without an expiry names the aggregate that holds the key now. When there is none, nobody holds it.
 3. Find each key's text. For a key that is held, read it from the exported events or the aggregate's state, and normalize it as the service's decision does: a brand named "Contoso" may be reserved as "contoso". For one nobody holds, look among the keys 9.x still has. Compute the digest of the text ([What is stored of a key](../guide/unique-keys#what-is-stored-of-a-key)): only the digest you look for proves the text. A held key whose text stands nowhere is lost to the rollback ([The point of no easy return](#the-point-of-no-easy-return)).
 4. In 9.x's `prepare_<name>` collection, prepare each key that is held for the aggregate V10 names, in place of any other owner there, and remove each key nobody holds.
+
+Before the 9.x compensation service starts, settle in 9.x every imported execution of a saga or an event processor that is no longer parked in V10, and leave those of the projections: 9.x has to run them (`export` prints no list of them).
 
 The external command producers go back with the traffic, to the 9.x topics and the 9.x record: keep each one's 9.x build or configuration until the cut-over is final. 9.x's snapshots show the state before the exported streams until 9.x writes the instance again or regenerates them. Redeploying 9.x is not a rollback once V10 has written.
 

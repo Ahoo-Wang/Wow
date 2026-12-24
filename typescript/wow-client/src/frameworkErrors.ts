@@ -107,7 +107,7 @@ export const FrameworkErrorCodes = {
   QUERY_MIN_VERSION_NOT_REACHED: 'wow.query.min-version-not-reached',
   /** 429 Query busy: The query was not run: its store has as many queries running as it allows; retry later. */
   QUERY_BUSY: 'wow.query.busy',
-  /** 409 Dataset unavailable: The dataset is served but cannot be queried now, for the reason the problem names: it needs revision, or its snapshots were removed from their store. */
+  /** 409 Dataset unavailable: The dataset or model is served but cannot be queried now, for the reason the problem names: it needs revision, its snapshots, events index or sink tables were removed from their store, or the store's query-data-source does not see its table. */
   QUERY_DATASET_UNAVAILABLE: 'wow.query.dataset-unavailable',
   /** 409 Query indexes unsettled: The calling node's planned query indexes do not all stand yet: the problem names what is missing, invalid or building; drop the unplanned ones once they stand. */
   QUERY_INDEXES_UNSETTLED: 'wow.query.indexes-unsettled',

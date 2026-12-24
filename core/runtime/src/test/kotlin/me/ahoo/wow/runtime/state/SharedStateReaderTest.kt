@@ -46,6 +46,8 @@ import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
@@ -320,6 +322,40 @@ class SharedStateReaderTest {
             log.streamsRead.assert().isEqualTo(2)
             logReads.assert().isEqualTo(1)
         }
+
+    @Test
+    fun `a load of a snapshot this node does not go on from should count as discarded`(): Unit = runBlocking {
+        val outcomes = ArrayList<ObservedEvent.SnapshotLoaded.Outcome>()
+        val observing = Kernel(
+            log,
+            codec = codec,
+            snapshots = snapshots,
+            observer = object : Observer {
+                override fun observed(event: ObservedEvent) {
+                    if (event is ObservedEvent.SnapshotLoaded) outcomes += event.outcome
+                }
+            },
+        )
+        val elsewhere = Executor(kernel)
+        val first = add("apple", executor = elsewhere).stream
+        add("pear", executor = elsewhere)
+        val state = ListCart().apply { items = listOf("apple") }
+        val fitting = codec.snapshotOf(cart, ref, state, 1, first.scope, first.commitTime, first.commitTime)
+        listOf(
+            fitting.copyWith(schemaFingerprint = "another schema"),
+            fitting,
+        ).forEach { stored ->
+            val store = InMemorySnapshotStore().apply { save(stored) }
+            // Its views hold nothing, so it loads the snapshot.
+            val alone = SharedStates(codec, emptyMap())
+            SharedStateReader(PROJECTION, models, observing, codec, alone, store)
+                .read(stream(2)).items().assert().containsExactly("apple", "pear")
+        }
+        outcomes.assert().containsExactly(
+            ObservedEvent.SnapshotLoaded.Outcome.DISCARDED,
+            ObservedEvent.SnapshotLoaded.Outcome.HIT,
+        )
+    }
 
     @Test
     fun `a reader behind the snapshot should replay once, then evolve what it read`(): Unit = runBlocking {

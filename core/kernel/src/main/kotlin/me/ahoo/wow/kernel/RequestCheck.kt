@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.firstOrNull
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AggregateTail
@@ -39,8 +40,9 @@ import me.ahoo.wow.spi.log.RequestLookup
  *   only writer (another node commits without it, [StateCache]), so only the log tells that the request is not
  *   committed.
  * - An outcome that appends nothing (an admission refusal, a rejection, an unchanged one, a failure: a load or a
- *   decision that threw, a late slot wait refused, an append that wrote nothing) never meets the request key, so the request id is looked up before it
- *   is answered: a retry is answered as a duplicate, as before ([failed]), and a voided request ([voided]) as voided.
+ *   decision that threw, a late slot wait refused, an append the log said wrote nothing) never meets the request key,
+ *   so the request id is looked up before it is answered: a retry is answered as a duplicate, as before ([failed]),
+ *   and a voided request ([voided]) as voided.
  * - A lookup speaks for the states loaded before it, never for one loaded after it: another node may commit the
  *   request in between, and the state then loaded holds it (#8507). Each load is checked anew ([beforeDeciding]),
  *   whatever was looked up before it: before a scheduled command waited for its slot, by a refusal on a state since
@@ -109,7 +111,7 @@ internal class RequestCheck(
             throw cancelled
         } catch (unavailable: StorageUnavailableException) {
             if (suppress != null) {
-                unavailable.addSuppressed(suppress)
+                unavailable.suppress(suppress)
                 logger.warn(unavailable) { "Looking up the request of $ref's command ${command.id} failed." }
             }
             throw unavailable
@@ -140,7 +142,7 @@ internal class RequestCheck(
         if (isFatal(failure)) {
             throw failure
         }
-        suppress?.let(failure::addSuppressed)
+        suppress?.let(failure::suppress)
         logger.warn(failure) { what }
         return CommandOutcome.Unknown(failure)
     }
@@ -213,7 +215,7 @@ internal class RequestCheck(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (unavailable: StorageUnavailableException) {
-        suppress?.let(unavailable::addSuppressed)
+        suppress?.let(unavailable::suppress)
         throw unavailable
     } catch (
         @Suppress("TooGenericExceptionCaught") // Whatever stops the check, the request did commit.
@@ -319,8 +321,9 @@ internal class RequestCheck(
 
     /**
      * [failure], which this execution's command failed with, its attempt compensated and nothing of it appended (its
-     * decision threw, its late slot wait was refused, or its append wrote nothing): thrown, or the duplicate answer instead when the request is
-     * committed, or the voided answer when it was voided ([failedDuplicate]).
+     * decision threw, its late slot wait was refused, or the log said its append wrote nothing): thrown, or the
+     * duplicate answer instead when the request is committed, or the voided answer when it was voided
+     * ([failedDuplicate]).
      */
     suspend fun failed(failure: Throwable): CommandOutcome = failedDuplicate(failure) ?: throw failure
 
@@ -399,5 +402,39 @@ internal class RequestChecks(
         options.maxReplay,
     )
 }
+
+/**
+ * Whether this kernel would answer [admitted], a command of [model], as the duplicate of [existing], the stream that
+ * committed its request: its commit, or the rejection it committed ([RequestCheck.duplicateOf], what [Kernel.execute]
+ * answers a retry by). False when it would refuse it instead: its caller is out of the scope [existing]'s aggregate had,
+ * or of what its access policy lets that caller read, or the request id is another command's or another aggregate's.
+ *
+ * Admission asks before it lets a command its validators refuse by now go on to be answered (#10852): only a true answer
+ * may tell its sender that the request committed. Nothing is decided, loaded or appended for the command, and it says
+ * nothing of one whose request committed nothing.
+ *
+ * What cannot be told, as a store that fails or a history the log lost a part of, is thrown, never false: the request
+ * did commit, so no refusal may say that it did not.
+ */
+@InternalWowApi
+suspend fun Kernel.retries(model: AggregateModel<*>, admitted: Command<*>, existing: EventStreamRecord): Boolean {
+    val command = admitted.narrowedTo(model)
+    val decider = model.decider(command.body.javaClass) ?: return false
+    val check = checks.of(model, decider, command, model.commandType(command.body.javaClass), lease = null)
+    return when (val answer = check.duplicateOf(existing)) {
+        is CommandOutcome.AlreadyCommitted -> true
+        is CommandOutcome.Rejected -> answer.duplicate
+        is CommandOutcome.Unknown -> throw RetryCheckUnknownException(answer.cause)
+        else -> false
+    }
+}
+
+/**
+ * [Kernel.retries] or admission's request lookup could not determine whether a committed stream answers a refused
+ * command as its duplicate (for example, a non-transient lookup error or lost aggregate history): the request may have
+ * committed, so admission must never answer a refusal. Uses a fixed value-free message (#6796).
+ */
+@InternalWowApi
+class RetryCheckUnknownException(cause: Throwable) : RuntimeException("The retry check could not be decided.", cause)
 
 private val logger = KotlinLogging.logger(Kernel::class.java.name)

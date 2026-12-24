@@ -103,37 +103,11 @@ class PostgresTimerStore(
             )
             if (ddl.checks) {
                 val listed = register(connection)
-                checkUnregistered(connection)
+                tables.checkUnregistered(connection)
                 listed.forEach { table ->
                     ensured.getIfPresent(table.aggregate) { ensure(connection, table) }
                 }
             }
-        }
-    }
-
-    /**
-     * Refuses startup when any timer table of [ownerContext] exists in the current schema without a record in
-     * `wow_timer_aggregate`, naming every such table (#8748): without its record, `due` and `parked` would never read
-     * it.
-     */
-    private fun checkUnregistered(connection: Connection) {
-        val missing = connection.prepareStatement(tables.unregistered).use { query ->
-            query.setString(1, tables.scanPrefix)
-            query.executeQuery().use { rows ->
-                buildList {
-                    while (rows.next()) {
-                        val name = rows.getString(1)
-                        if (tables.matchesContext(name)) {
-                            add(name)
-                        }
-                    }
-                }
-            }
-        }
-        check(missing.isEmpty()) {
-            "The timer store of $ownerContext found timer table(s) not listed in ${PostgresTimerTables.REGISTRY}: " +
-                "${missing.joinToString(", ")}. Their timers would not be read as due or parked. Restore a complete " +
-                "backup, which holds ${PostgresTimerTables.REGISTRY} with its tables, or drop unused table(s)."
         }
     }
 
@@ -151,10 +125,9 @@ class PostgresTimerStore(
      * there. Returns `null` when [ddl] creates nothing and [table] does not exist, so [ensured] never caches it.
      */
     private fun ensure(connection: Connection, table: AggregateTimerTable): AggregateTimerTable? {
-        PostgresFormat.schema(connection, ddl, listOf(table.base to PostgresTimerTables.FORMAT), table.ddl()) {
-            record(connection, table)
-        }
-        return if (!ddl.creates && !ensureRecord(connection, table)) null else table
+        val formats = listOf(table.base to PostgresTimerTables.FORMAT)
+        val checked = PostgresFormat.schema(connection, ddl, formats, table.ddl()) { record(connection, table) }
+        return table.takeIf { checked && (ddl.creates || ensureRecord(connection, table)) }
     }
 
     /**
@@ -187,7 +160,7 @@ class PostgresTimerStore(
     /**
      * Under a [ddl] that creates nothing, the registry record of [table], which the due read reads to find it: written
      * when missing, since a record is data an account without DDL rights may still insert, as `auto` writes it when it
-     * creates the table. A table that does not exist (`none` checks nothing) is not recorded: its first use fails on
+     * creates the table. A table that does not exist, which `none` lets pass, is not recorded: its first use fails on
      * it, where a record would fail every due read of the context. A record that cannot be written is refused, naming
      * it, rather than leaving the table's timers to no due read; a transient failure is thrown as it is.
      */
@@ -438,9 +411,15 @@ class PostgresTimerStore(
         }
     }
 
-    /** The tables this store knows: the registry as last read, and the ones it made sure of since. */
-    private fun known(connection: Connection): List<AggregateTimerTable> =
-        ((registered.get() ?: register(connection)) + ensured.values).distinctBy { it.base }
+    /**
+     * The tables this store knows: the registry as last read, and the ones it made sure of since. It is read again
+     * while the format of one it lists is not checked for good: a table that did not exist then may be made in a format
+     * this version does not read.
+     */
+    private fun known(connection: Connection): List<AggregateTimerTable> {
+        val listed = registered.get()?.takeIf { read -> read.all { it.base in formatVerified } }
+        return ((listed ?: register(connection)) + ensured.values).distinctBy { it.base }
+    }
 
     private fun read(
         connection: Connection,

@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS `default`.`wow_catalog`
     `event_revisions` Map(String, UInt32),
     `fingerprint` String,
     `columns_hash` String,
+    `columns` Array(Tuple(name String, type String)),
     `access` LowCardinality(String),
     `declared_paths` Array(String),
     `access_attributes` Array(Tuple(name String, type String, multiple Bool)),

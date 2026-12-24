@@ -93,9 +93,9 @@ internal class ErrorResponses(
 
     /**
      * [register] of [response] as [name], or, when [name] holds another list, under a name of its own content,
-     * `<name>.<digest>`: two routes of one kind list different codes (the state read and the trace, the snapshot and
-     * the events query), which never meet at one status with the tables' statuses, and do once a host moves one of
-     * those codes to a status the other route lists (#9829). The document of the tables' statuses keeps its names.
+     * `<name>.<digest>`: two routes of one kind list different codes (the state read and the trace), which never meet
+     * at one status with the tables' statuses, and do once a host moves one of those codes to a status the other route
+     * lists (#9829). The document of the tables' statuses keeps its names.
      * Under such an override the plain name is the list registered first, so which route's list it names follows the
      * routes a document holds and their order; each name still refers to one content, and the others' are digests.
      */
@@ -283,12 +283,6 @@ internal class ErrorResponses(
             FrameworkCodes.STORAGE_UNAVAILABLE,
         )
 
-        /** The query codes only a dataset's routes answer: one not served, and one not queryable now. */
-        private val DATASET_ONLY = setOf(
-            FrameworkCodes.QUERY_DATASET_UNAVAILABLE,
-            FrameworkCodes.QUERY_DATASET_NOT_FOUND,
-        )
-
         /** The query codes only an operator's route answers, which no public document lists: the drop's. */
         private val OPS_ONLY = setOf(FrameworkCodes.QUERY_INDEXES_UNSETTLED)
 
@@ -298,12 +292,14 @@ internal class ErrorResponses(
         val STATE_READ: List<String> = STATE + FrameworkCodes.QUERY_MIN_VERSION_NOT_REACHED
 
         /**
-         * The codes a query answers: the query codes but a dataset's and a state read's,
-         * `wow.query.not-found` a `single` one that matches nothing among them.
+         * The codes a query answers: the query codes but a dataset's own and a state read's,
+         * `wow.query.not-found` a `single` one that matches nothing among them, and `wow.query.dataset-unavailable`
+         * a model's too: its snapshot table or events index removed (the snapshot gateway's `unavailable`, #7317;
+         * #10433), or its snapshot or log table one the store's `query-data-source` does not see (#10345).
          */
         val QUERY: List<String> = listOf(FrameworkCodes.AUTH_UNAUTHENTICATED, FrameworkCodes.AUTH_FORBIDDEN) +
             FrameworkErrors.ALL.map { it.code }.filter {
-                it.startsWith(QUERY_PREFIX) && it !in DATASET_ONLY && it !in OPS_ONLY &&
+                it.startsWith(QUERY_PREFIX) && it != FrameworkCodes.QUERY_DATASET_NOT_FOUND && it !in OPS_ONLY &&
                     it != FrameworkCodes.QUERY_MIN_VERSION_NOT_REACHED
             } +
             FrameworkCodes.STORAGE_UNAVAILABLE +
@@ -311,17 +307,11 @@ internal class ErrorResponses(
             FrameworkCodes.NODE_CLOSING
 
         /**
-         * The codes a snapshot model's query answers: a query's, and `wow.query.dataset-unavailable` while its
-         * snapshot table is removed (the snapshot gateway's `unavailable`, #7317).
-         */
-        val SNAPSHOT_QUERY: List<String> = QUERY + FrameworkCodes.QUERY_DATASET_UNAVAILABLE
-
-        /**
          * The codes a dataset query answers: a query's, `wow.query.busy` among them (the host runs a dataset's queries
-         * under the datasets' bulkhead, as a model's under its store's); and `wow.query.dataset-unavailable`, a dataset
+         * under the datasets' bulkhead, as a model's under its store's) and `wow.query.dataset-unavailable`, a dataset
          * served but not queryable now; and `wow.query.dataset-not-found`, one not served to the caller.
          */
-        val DATASET_QUERY: List<String> = QUERY + DATASET_ONLY
+        val DATASET_QUERY: List<String> = QUERY + FrameworkCodes.QUERY_DATASET_NOT_FOUND
 
         /**
          * The codes a query model's capability descriptor answers: `wow.auth.forbidden` among them, a caller the read
@@ -340,7 +330,8 @@ internal class ErrorResponses(
          * served but not queryable now. A `Wow-Scope` that does not parse is the public port's
          * `wow.request.malformed`, as on every route ([PUBLIC]).
          */
-        val DATASET_DESCRIPTOR: List<String> = DESCRIPTOR + DATASET_ONLY
+        val DATASET_DESCRIPTOR: List<String> = DESCRIPTOR + FrameworkCodes.QUERY_DATASET_UNAVAILABLE +
+            FrameworkCodes.QUERY_DATASET_NOT_FOUND
 
         /**
          * The codes the dataset list answers: a `Wow-Scope` that does not parse among the public port's ([PUBLIC]), and

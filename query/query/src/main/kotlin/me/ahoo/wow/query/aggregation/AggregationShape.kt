@@ -116,6 +116,7 @@ internal class AggregationPlan private constructor(
     val windows: GroupWindows? = null,
     /** How each output column reads ([outputReadings]), for the residual top-N's comparisons. */
     private val readings: Map<String, Temporal> = emptyMap(),
+    private val limit: Int = query.groupLimit,
 ) {
     val adjusted: Boolean
         get() = native !== query
@@ -127,30 +128,47 @@ internal class AggregationPlan private constructor(
     val checksTruncation: Boolean
         get() = query.checksTruncation
 
-    fun rowsLimit(): Int = query.groupLimit
+    fun rowsLimit(): Int = limit
 
     fun applyHaving(row: ObjectNode): Boolean = !having || row.matchesHaving(checkNotNull(query.having))
 
     /** Top-N over the effective sort, keeping the backend's group order for group fields. */
     fun topRows(): BoundedTopRows = BoundedTopRows(
         query.effectiveSort(),
-        query.groupLimit,
+        limit,
         native.effectiveSort().map { it.field.path },
         readings,
     )
 
     companion object {
-        /** The plan of [query] over [support], each output column compared as [readings] says it reads. */
-        fun of(query: AggregationQuery, support: AggregationSupport, readings: Map<String, Temporal>): AggregationPlan {
-            query.denseDatePart?.let { return datePart(query, it, readings) }
+        /**
+         * The plan of [query] over [support], each output column compared as [readings] says it reads, returning at
+         * most [limit] groups (the query's own, else the entry's effective default).
+         */
+        fun of(
+            query: AggregationQuery,
+            support: AggregationSupport,
+            readings: Map<String, Temporal>,
+            limit: Int = query.groupLimit,
+        ): AggregationPlan {
+            query.denseDatePart?.let { return datePart(query, it, readings, limit) }
             val residual = Residual.of(query, support)
+            val firstGroups = if (query.checksTruncation) limit + 1 else limit
             if (!residual.any) {
-                return AggregationPlan(query, query, GroupWindow.First(query.firstGroups), null, false, false)
+                return AggregationPlan(
+                    query,
+                    query,
+                    GroupWindow.First(firstGroups),
+                    null,
+                    false,
+                    false,
+                    limit = limit,
+                )
             }
             val dense = query.denseGroup?.takeIf { residual.dense }
             val windowed = if (residual.windows) windowedMetrics(query) else emptySet()
             val native = query.native(dense, residual.having, residual.topN, windowed)
-            val window = if (residual.allGroups) GroupWindow.All else GroupWindow.First(query.firstGroups)
+            val window = if (residual.allGroups) GroupWindow.All else GroupWindow.First(firstGroups)
             return AggregationPlan(
                 query,
                 native,
@@ -160,6 +178,7 @@ internal class AggregationPlan private constructor(
                 residual.topN,
                 windowed.takeIf { it.isNotEmpty() }?.let { GroupWindows(query, it, readings) },
                 readings,
+                limit,
             )
         }
 
@@ -171,6 +190,7 @@ internal class AggregationPlan private constructor(
             query: AggregationQuery,
             group: AggregationGroup.DatePart,
             readings: Map<String, Temporal>,
+            limit: Int,
         ): AggregationPlan {
             val direction = query.effectiveSort().first { it.field.path == group.alias }.direction
             val windowed = windowedMetrics(query)
@@ -189,6 +209,7 @@ internal class AggregationPlan private constructor(
                 query.metricSorted,
                 windowed.takeIf { it.isNotEmpty() }?.let { GroupWindows(query, it, readings) },
                 readings,
+                limit,
             )
         }
 
@@ -248,12 +269,8 @@ internal val AggregationQuery.groupLimit: Int
     get() = limit ?: AggregationQuery.DEFAULT_LIMIT
 
 /**
- * Whether more groups than its [groupLimit] fail this query: it groups, and does not name both the sort and the limit of
+ * Whether more groups than its limit fail this query: it groups, and does not name both the sort and the limit of
  * a top-N, so the groups past the limit would be a cut no one asked for.
  */
 internal val AggregationQuery.checksTruncation: Boolean
     get() = groupBy.isNotEmpty() && (sort.isEmpty() || limit == null)
-
-/** The groups the storage is asked for: one more than the limit when [checksTruncation], to tell there are more. */
-private val AggregationQuery.firstGroups: Int
-    get() = if (checksTruncation) groupLimit + 1 else groupLimit

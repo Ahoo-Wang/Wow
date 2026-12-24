@@ -22,6 +22,7 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.subscription.ReadFailures.Companion.READS_ON
+import me.ahoo.wow.spi.subscription.Checkpoint
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
 
@@ -125,7 +126,7 @@ class ReadFailuresTest {
         val appender = Appender(log)
         repeat(3) { appender.append("a") }
         // One has read the partition; the other's next entries are gone, as retention leaves a topic's.
-        checkpoints.save(testGroup("group"), AHEAD, 0, 3)
+        checkpoints.saveAll(testGroup("group"), listOf(Checkpoint.of(AHEAD, 0, 3)))
         val source = Gapped().also { it.gone = true }
         reading(source) { runtime ->
             eventually { runtime.failingNames() == listOf(BEHIND) }

@@ -32,12 +32,11 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 
 /**
  * #7622: a group whose one aggregate type's log collection the store refuses (missing under `ddl: none`) answers each
- * stream of that type [AppendOutcome.Unwritable], carrying what its append alone throws, and commits the other
- * types'; a group of refused streams alone is answered so too. MongoDB out of reach still fails the whole call.
+ * stream of that type [AppendOutcome.Unwritable], with the cause its append alone answers, and commits the other
+ * types'; a group of refused streams alone is answered so too. MongoDB out of reach is every stream's failure.
  */
 class MongoAppendAllRefusedTypeTest {
     @Test
@@ -49,9 +48,7 @@ class MongoAppendAllRefusedTypeTest {
         // A migration made order's collection and forgot refund's.
         log(database, context, Ddl.AUTO, listOf(ORDER))
         val log = log(database, context, Ddl.NONE)
-        val alone = assertThrows<IllegalStateException> {
-            runBlocking { log.append(stream(forgotten.ref("t", "z"))) }
-        }
+        val alone = log.append(stream(forgotten.ref("t", "z"))).unwritten<IllegalStateException>()
 
         // Two aggregates of the refused type, one with a later stream: each answered by the refusal, none appended.
         val x = forgotten.ref("t", "x")
@@ -79,9 +76,7 @@ class MongoAppendAllRefusedTypeTest {
         val context = MongoLogFixture.newContext("refused")
         val forgotten = AggregateType(context, REFUND)
         val log = log(database, context, Ddl.NONE)
-        val alone = assertThrows<IllegalStateException> {
-            runBlocking { log.append(stream(forgotten.ref("t", "z"))) }
-        }
+        val alone = log.append(stream(forgotten.ref("t", "z"))).unwritten<IllegalStateException>()
 
         val x = forgotten.ref("t", "x")
         log.appendAll(listOf(stream(x), later(x), stream(forgotten.ref("t", "y"))).map { Append.of(it) })
@@ -109,20 +104,20 @@ class MongoAppendAllRefusedTypeTest {
     }
 
     @Test
-    fun `a group on a closed client still fails the whole call as unavailable`(): Unit = runBlocking {
+    fun `a group on a closed client is unwritable as unavailable, each stream`(): Unit = runBlocking {
         val context = MongoLogFixture.newContext("refused")
         val closing = MongoClients.create(WowContainers.mongoUrl)
         val log = log(newDatabase(), context, Ddl.NONE, on = closing)
         closing.close()
         val streams = listOf(AggregateType(context, ORDER).ref("t", "a"), AggregateType(context, REFUND).ref("t", "b"))
             .map { Append.of(stream(it)) }
-        assertThrows<StorageUnavailableException> { runBlocking { log.appendAll(streams) } }
+        val outcomes = log.appendAll(streams)
+        outcomes.assert().hasSize(streams.size)
+        outcomes.forEach { it.unwritten<StorageUnavailableException>() }
     }
 
     private fun AppendOutcome.assertRefusedAs(alone: IllegalStateException) {
-        val cause = (this as AppendOutcome.Unwritable).cause
-        cause.assert().isInstanceOf(IllegalStateException::class.java)
-        cause.message.assert().isEqualTo(alone.message)
+        unwritten<IllegalStateException>().message.assert().isEqualTo(alone.message)
     }
 
     /** [ref]'s second stream, after [stream]'s first. */

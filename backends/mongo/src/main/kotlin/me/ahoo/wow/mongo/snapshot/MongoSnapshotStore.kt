@@ -63,6 +63,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.schema.EnsuredOnce
+import me.ahoo.wow.spi.snapshot.PendingSnapshots
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -182,6 +183,7 @@ class MongoSnapshotStore(
                 ensure(aggregate)
             }
         }
+        tables.formats.check(collection.namespace.collectionName)
         return collection.takeIf { aggregate !in removed }
     }
 
@@ -234,16 +236,16 @@ class MongoSnapshotStore(
     /**
      * Saves [snapshots]: in the rounds [SnapshotSaveOutcome.rounds] gives, each round's snapshots of one aggregate type
      * with one unordered `bulkWrite` of conditional upserts ([MongoSnapshotWrites]), each the save's own modifier
-     * `$set`, guarded as [save] guards one and over a document without a stale mark. Each operation either applied (it
-     * matched and wrote the snapshot, or found no document and inserted it: written) or met the key with its insert
-     * (the document exists and the filter did not match it: the guard refused the version, the document carries a stale
-     * mark, or a concurrent insert won the key). Such a snapshot is saved again alone, as [save] would
-     * ([conditionalUpsert]), which tells the three apart: it writes over a stale mark and clears one of a version up to
-     * its own, and marks a higher state revision stale. So a batch that all lands is one round trip; a marked document,
-     * during a rebuild, costs its save alone; one the server refused with another error, or whose state cannot be BSON,
-     * is [SnapshotSaveOutcome.Failed] alone. A type whose collection cannot be made sure of (missing under
-     * `ddl: validate`, a format or an index the store does not hold) fails its own snapshots, each as its [save] would;
-     * MongoDB unavailable, or this node's client closed, is thrown for the whole call.
+     * `$set`, guarded as [save] guards one and over a document without a stale mark (any, for an incomplete one). Each
+     * operation either applied (it matched and wrote the snapshot, or found no document and inserted it: written) or
+     * met the key with its insert (the document exists and the filter did not match it: the guard refused the version,
+     * the document carries a stale mark, or a concurrent insert won the key). Such a snapshot is saved again alone, as
+     * [save] would ([conditionalUpsert]), which tells the three apart: it writes over a stale mark and clears one of a
+     * version up to its own, and marks a higher state revision stale. So a batch that all lands is one round trip; a
+     * marked document, during a rebuild, costs its save alone; one the server refused with another error, or whose
+     * state cannot be BSON, is [SnapshotSaveOutcome.Failed] alone. A type whose collection cannot be made sure of
+     * (missing under `ddl: validate`, a format or an index the store does not hold) fails its own snapshots, each as
+     * its [save] would; MongoDB unavailable, or this node's client closed, is thrown for the whole call.
      *
      * A write the snapshot subscription clocks ([StoreCallMarks] in its context) is marked from its entry to its work
      * done: sent at its first `bulkWrite`, its documents built, and read after its last round. The driver checks a
@@ -363,10 +365,10 @@ class MongoSnapshotStore(
 
     /**
      * Writes [snapshot] over the document [guarded] matches, or inserts it when there is none; then clears a stale
-     * mark of a version up to its own. Whether it was written.
+     * mark of a version up to its own, unless it is incomplete. Whether it was written.
      *
-     * The write returns the prior stale mark, so the clearing write runs only when a mark at or below [snapshot]'s
-     * version existed (one round trip otherwise), unsetting any `stale_version <= snapshot.version`.
+     * The write returns the prior stale mark, so the clearing write runs only when there was one to clear (one round
+     * trip otherwise), and only over [snapshot] itself ([MongoSnapshotWrites.clearGuardOf]).
      */
     private fun upsert(snapshots: MongoCollection<Document>, guarded: Bson, snapshot: SnapshotRecord): Boolean {
         val update = MongoSnapshotWrites.updateOf(snapshot)
@@ -383,11 +385,10 @@ class MongoSnapshotStore(
             // With upsert, no document before means it inserted one; without, that it matched none.
             before != null || upsert
         }
-        if (written && marked.let { it != null && it.toLong() <= snapshot.version }) {
-            snapshots.updateOne(
-                Filters.and(keyFilter(snapshot.ref), Filters.lte(STALE_VERSION, snapshot.version)),
-                Updates.unset(STALE_VERSION),
-            )
+        if (written) {
+            MongoSnapshotWrites.clearGuardOf(snapshot, marked)?.let {
+                snapshots.updateOne(it, Updates.unset(STALE_VERSION))
+            }
         }
         return written
     }
@@ -402,25 +403,24 @@ class MongoSnapshotStore(
         ).matchedCount > 0
     }
 
+    /** Each step a dispatcher call and one `find` along `_id`, in one batch: a node that stops waits for one step only. */
     override suspend fun pending(
         type: AggregateType,
         revision: Int,
         after: AggregateRef?,
         limit: Int,
-    ): List<AggregateRef> = dispatcher.mongo {
-        require(type.context == context) { "$type is not in context $context." }
-        require(limit >= 1) { "A page holds at least one ref." }
-        val pending = Filters.or(Filters.ne(STATE_REVISION, revision), Filters.exists(STALE_VERSION))
-        val filter = if (after == null) {
-            pending
-        } else {
-            Filters.and(pending, Filters.gt(ID, keyOf(after)))
+    ): List<AggregateRef> = PendingSnapshots.scan(after, limit) { last, keys ->
+        dispatcher.mongo {
+            require(type.context == context) { "$type is not in context $context." }
+            val snapshots = collectionOf(type.name) ?: return@mongo null
+            snapshots.find(last?.let { Filters.gt(ID, keyOf(it)) } ?: Filters.empty())
+                .projection(PENDING_PROJECTION)
+                .sort(Sorts.ascending(ID))
+                .limit(keys).batchSize(keys).mapClosing {
+                    val ref = type.ref(it.getString(TENANT_ID), it.getString(AGGREGATE_ID))
+                    PendingSnapshots.Key(ref, it[STATE_REVISION] != revision || it[STALE_VERSION] != null)
+                }
         }
-        val snapshots = collectionOf(type.name) ?: return@mongo emptyList()
-        snapshots.find(filter)
-            .projection(PENDING_PROJECTION)
-            .sort(Sorts.ascending(ID))
-            .limit(limit).mapClosing { type.ref(it.getString(TENANT_ID), it.getString(AGGREGATE_ID)) }
     }
 
     override suspend fun table(type: AggregateType): SnapshotTable? = dispatcher.mongo {
@@ -655,9 +655,9 @@ class MongoSnapshotStore(
 
         private val UPSERT: UpdateOptions = UpdateOptions().upsert(true)
 
-        /** What a rebuild scan reads of each pending snapshot: tenant and aggregate id without redundant `_id`. */
+        /** What a rebuild scan reads of each snapshot: its key without the redundant `_id`, and what makes it pending. */
         private val PENDING_PROJECTION: Bson = Projections.fields(
-            Projections.include(TENANT_ID, AGGREGATE_ID),
+            Projections.include(TENANT_ID, AGGREGATE_ID, STATE_REVISION, STALE_VERSION),
             Projections.excludeId(),
         )
 

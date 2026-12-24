@@ -45,6 +45,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -62,7 +63,7 @@ class DecideBoundTest {
     data class Slow(val millis: Long)
     data class Add(val amount: Int)
     data class Push(val amount: Int)
-    data class Pause(val millis: Long)
+    data class Pause(val name: String)
     data class Added(val amount: Int)
 
     class Counter(val id: String) {
@@ -71,6 +72,8 @@ class DecideBoundTest {
 
     private val entered = CompletableDeferred<Unit>()
     private val interrupted = AtomicBoolean()
+    private val attemptEntered = List(2) { CompletableDeferred<Unit>() }
+    private val attemptRelease = List(2) { CompletableDeferred<Unit>() }
 
     private val model = aggregate<Counter>("test", "counter") {
         initial { Counter(it.id) }
@@ -101,9 +104,10 @@ class DecideBoundTest {
         }
         decideSuspending<Add>(Creation.ALLOWED) { _, body -> Decision.events(Added(body.amount)) }
         decide<Push>(Creation.ALLOWED) { _, body -> Decision.events(Added(body.amount)) }
-        decideSuspending<Pause>(Creation.ALLOWED) { _, body ->
-            paused.incrementAndGet()
-            delay(body.millis)
+        decideSuspending<Pause>(Creation.ALLOWED) { _, _ ->
+            val attempt = paused.getAndIncrement()
+            attemptEntered[attempt].complete(Unit)
+            attemptRelease[attempt].await()
             Decision.events(Added(0))
         }
         evolve<Added> { total += it.amount }
@@ -249,12 +253,25 @@ class DecideBoundTest {
                     return log.append(stream, transport)
                 }
             }
-            val executor = bounded(racing)
-            // Each attempt decides in two thirds of the bound: the two together run past it, each alone does not.
-            val decided = withTimeout(WITHIN) {
-                executor.execute(model, command("c", Pause(BOUND.inWholeMilliseconds * 2 / 3)))
+            // Controlled monotonic clock + manual sweeps: each attempt runs two thirds of BOUND in clock time (four
+            // thirds together, past BOUND), with no dependence on wall-clock scheduling.
+            val now = AtomicLong(0L)
+            val executor = Executor(Kernel(racing), decideTimeout = { BOUND }, decideNanos = { now.get() })
+            val decided = async(Dispatchers.Default) {
+                executor.execute(model, command("c", Pause("c")))
             }
-            decided.assert().isInstanceOf(CommandOutcome.Committed::class.java)
+
+            withTimeout(WITHIN) { attemptEntered[0].await() }
+            now.addAndGet((BOUND * 2 / 3).inWholeNanoseconds)
+            executor.sweep()
+            attemptRelease[0].complete(Unit)
+
+            withTimeout(WITHIN) { attemptEntered[1].await() }
+            now.addAndGet((BOUND * 2 / 3).inWholeNanoseconds)
+            executor.sweep()
+            attemptRelease[1].complete(Unit)
+
+            withTimeout(WITHIN) { decided.await() }.assert().isInstanceOf(CommandOutcome.Committed::class.java)
             paused.get().assert().isEqualTo(2)
         }
 

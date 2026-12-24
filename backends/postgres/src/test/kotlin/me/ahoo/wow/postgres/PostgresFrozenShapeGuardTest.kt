@@ -97,7 +97,7 @@ class PostgresFrozenShapeGuardTest {
             "timer_aggregate" to aggregateTimer.ddl(),
             "reservation_aggregate" to reservationTables.ddl,
             "failure_ledger" to ledgerTables.ddls,
-            "checkpoint_and_incarnation" to PostgresCheckpointStore.DDL,
+            "checkpoint" to PostgresCheckpointStore.DDL,
             "lease_and_member" to PostgresLeaseStore.DDL,
             "database_life" to listOf(PostgresDatabaseLife.DDL),
         )

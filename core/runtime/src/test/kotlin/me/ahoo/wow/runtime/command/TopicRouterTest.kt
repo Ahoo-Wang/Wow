@@ -23,7 +23,6 @@ import me.ahoo.wow.api.annotation.InternalCommand
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.CommandResult
-import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.Violation
@@ -258,12 +257,12 @@ class TopicRouterTest {
     }
 
     /**
-     * #10749: a command committed and its answer was lost; while its retry waits on the topic, a date it names passes.
-     * The intake refuses it before the kernel looks the request id up, so at ACCEPTED, which tells the client nothing
-     * of the first attempt: at COMMITTED it would take a new id, and carry the command out twice.
+     * #10749, #10852: a command committed and its answer was lost; while its retry waits on the topic, a date it names
+     * passes. The intake's validators refuse it by then, and it is answered by its commit all the same: told that it was
+     * refused, its client would take a new id, and carry the command out twice.
      */
     @Test
-    fun `a retry the intake refuses, of a command that committed, should end its wait at once at ACCEPTED`(): Unit =
+    fun `a retry the intake's validators refuse, of a command that committed, should be answered as its duplicate`(): Unit =
         runBlocking {
             val stock = StockItems().apply { broken = false }
             // The gateway and the intake check the first attempt, then the gateway the retry; the intake comes too late.
@@ -279,9 +278,9 @@ class TopicRouterTest {
 
             val retried = node.gateway.execute(reserve("i-7", wait = wait, requestId = "r-7"))
 
-            retried.error?.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
-            retried.status.assert().isEqualTo(CommandResult.Status.REJECTED)
-            retried.hop.assert().isEqualTo(Hop.accepted(STOCK))
+            retried.status.assert().describedAs(retried.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            retried.hop.assert().isEqualTo(Hop.committed(STOCK))
+            retried.duplicate.assert().isTrue()
             stock.decided.assert().hasSize(1)
         }
 

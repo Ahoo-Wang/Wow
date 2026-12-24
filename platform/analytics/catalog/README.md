@@ -23,7 +23,7 @@ has an access policy is read under that policy, by its access columns, which the
 carries those of every row a group adds up, and shows what the group comes to only to a caller who may read each. A definition that
 reads one whose `wow_catalog` row lists no access attributes, whose columns lack them, or whose row does not say whether
 a policy decides its rows, is refused and a published one stops serving. So does one
-whose adopted row says it has none, while a row written no earlier says a policy decides the rows, whoever wrote it, or,
+whose adopted row says it has none, while a row within the liveness window of the adopted row's latest write says a policy decides the rows, whoever wrote it, or,
 once no trusted row describes the table, does not say. A column whose source
 declares it a reference (or a Wow table's `aggregate_id`) is declared `REFERENCE` to that aggregate, so a row's action
 goes to the service that owns it. A retired dataset's views are
@@ -61,7 +61,7 @@ earlier release candidate published, is served to no one.
 | `RetireDataset` | editor, admin | Stops the queries; the views are dropped after the retention (`DropDatasetViews`, scheduled, internal) |
 | `ApproveDatasetPublication`, `RefuseDatasetPublication` | approver | Decides a publication that takes an approver: every one with `require-publication-approval`, and any that computes from, filters, joins or groups a rollup by sensitive values, expands an array protected as a whole, joins a source with `REFERENCE_ONLY`, or lowers a protection |
 | `ApproveSource` | approver | With `require-source-approval`, lets the datasets read a reviewed or adopted source; ends what a sync recorded of a Wow table's policy row once no row says so |
-| `RecompileDataset` | the catalog (internal) | Compiles a published dataset again after a source changed, and moves a channel or an application pinned to a version its sources protect more now, or whose source columns have other types now, to the version served |
+| `RecompileDataset` | the catalog (internal) | Compiles a published dataset again after a source changed (or once after publication to catch a concurrent source change), and moves a channel or an application pinned to a version its sources protect more now, or whose source columns have other types now, to the version served |
 
 The internal commands (`@InternalCommand`) are the catalog's own: its watcher, its recompilation saga and a retirement's schedule send them in process, and the public port answers their routes `404`. The watcher syncs each changed table every `refresh-interval` and every table when the node starts, including each table the catalog holds a source of that the warehouse no longer lists, so a table dropped while the catalog was down is marked missing.
 

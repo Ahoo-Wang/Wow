@@ -94,7 +94,11 @@ class DatasetBffAutoConfiguration {
         val fetcher = DatasetDirectoryFetcher { upstream, _, request, tag ->
             val headers = forwardedHeadersOf(request, withheld)
             withContext(ForwardedHeaders(headers)) {
-                wowDatasetBffClient.datasetsOf(upstream, Caller.ANONYMOUS).list(tag).datasets.map { entry ->
+                val listed = wowDatasetBffClient.datasetsOf(upstream, Caller.ANONYMOUS).list(tag)
+                check(listed.missing.isEmpty()) {
+                    "Upstream '$upstream' listing is incomplete: missing ${listed.missing}."
+                }
+                listed.datasets.map { entry ->
                     BffDatasetEntry(
                         name = entry.name,
                         context = entry.context,

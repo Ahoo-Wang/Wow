@@ -330,10 +330,8 @@ class PartitionAppendQueueBurstTest {
         }
         val queue = PartitionAppendQueue(log, AppendQueueOptions(maxBatch = 1, mergers = 1, mergeMax = 4))
         try {
-            val thrown = assertThrows<IllegalStateException> {
-                queue.append(stream(type.ref("tenant", "unwritable")))
-            }
-            thrown.assert().isSameAs(cause)
+            val refused = queue.append(stream(type.ref("tenant", "unwritable"))) as AppendOutcome.Unwritable
+            refused.cause.assert().isSameAs(cause)
 
             val first = async(Dispatchers.Default) { queue.append(stream(refIn(0))) }
             withTimeout(5.seconds) { log.entered.await() }

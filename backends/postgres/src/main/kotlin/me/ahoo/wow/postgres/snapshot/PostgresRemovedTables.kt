@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.postgres.snapshot
 
+import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNDEFINED_TABLE
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.spi.Ddl
@@ -25,7 +26,8 @@ import javax.sql.DataSource
  * The tables of a [PostgresSnapshotStore] removed under their records (`SnapshotRebuildStore`'s **A table removed under
  * its record**), by aggregate name: served no more. One is found so at the store's first use of it, by its record read
  * ([found]), or under a running node by the statement that misses it ([missed]: `42P01`, which ran nothing), so a table
- * dropped then fails no write and no load. A store under `ddl: none` cannot tell, and finds none.
+ * dropped then fails no write and no load. A store under `ddl: none` holds none so: only its queries ask, each time and
+ * read only ([missed]), and its writes and loads of a table that is missing fail.
  */
 internal class PostgresRemovedTables(
     private val dataSource: DataSource,
@@ -51,18 +53,27 @@ internal class PostgresRemovedTables(
     }
 
     /**
-     * Whether [aggregateName]'s table, which a statement missed, was removed under its record: its record says so from
-     * now on. One with no record is not, and its statement's failure stands. A query that missed the table may come
-     * before this node's first use of it, so the registry the check reads is made sure of first.
+     * Whether [aggregateName]'s table, which a query missed, was removed under its record: its record says so from now
+     * on, unless the store is under `ddl: none`, which reads the record alike and writes nothing to it. One with no
+     * record is not: it does not exist yet. The query may come before this node's first use of the table, so the
+     * registry the check reads is made sure of first. A database that cannot be asked fails the query, as unavailable
+     * when it is transient ([PostgresFailures.translate]): what was not read is no answer.
      */
-    fun missed(aggregateName: String): Boolean = dataSource.autoCommitted { connection ->
-        PostgresSnapshotTables(context, aggregateName).registry(connection, ddl)
-        missed(connection, aggregateName)
+    fun missed(aggregateName: String): Boolean = try {
+        dataSource.autoCommitted { connection ->
+            val tables = PostgresSnapshotTables(context, aggregateName)
+            tables.registry(connection, ddl)
+            if (ddl.checks) missed(connection, aggregateName) else tables.missingUnder(connection)
+        }
+    } catch (failure: SQLException) {
+        throw PostgresFailures.translate(failure)
     }
 
     /**
-     * [missed] on [connection], which a failed transaction or statement left usable. It creates nothing: a type with no
-     * record, its table not made yet, is not removed, and nothing is made for it here.
+     * Whether [aggregateName]'s table, which a write or a load missed, was removed under its record, asked on
+     * [connection], which a failed transaction or statement left usable: its record says so from now on. It creates
+     * nothing: a type with no record, its table not made yet, is not removed, and nothing is made for it here. Under
+     * `ddl: none` it is not asked, and the statement's failure stands.
      */
     fun missed(connection: Connection, aggregateName: String): Boolean =
         (ddl.checks && PostgresSnapshotTables(context, aggregateName).removedUnder(connection, store))

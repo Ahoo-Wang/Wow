@@ -51,6 +51,12 @@ internal class Facts(
 ) {
     val type = AggregateType(request.context, request.aggregate)
     val requestId: String = request.requestId?.takeIf { it.isNotBlank() } ?: commandId
+
+    /**
+     * Whether the request may have been sent before: under the request id it names, or as the call it is, whose id its
+     * saga derived. Any other is new, under the id admission just gave it.
+     */
+    val sentBefore: Boolean get() = !request.requestId.isNullOrBlank() || request.call != null
     var ref: AggregateRef = type.ref(
         tenants.tenantOf(type, null, request.caller.tenantId),
         request.aggregateId?.takeIf { it.isNotBlank() } ?: UNADDRESSED,

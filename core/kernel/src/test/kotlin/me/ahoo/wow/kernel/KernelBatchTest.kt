@@ -195,20 +195,23 @@ class KernelBatchTest {
     }
 
     @Test
-    fun `an append that throws fails every command of the batch and drops the state`() = runTest {
+    fun `an append that throws leaves every command of the batch unknown and drops the state`() = runTest {
         create()
-        log.failure = IOException("unreachable")
+        val failure = IOException("unreachable")
+        log.failure = failure
         val outcomes = batch(queued(AddItem("a", 1)), queued(AddItem("b", 1)))
-        outcomes.forEach { (it as BatchOutcome.Failed).failure.message.assert().isEqualTo("unreachable") }
+        outcomes.forEach {
+            ((it as BatchOutcome.Done).outcome as CommandOutcome.Unknown).cause.assert().isSameAs(failure)
+        }
         states.states[ref].assert().isNull()
         log.failure = null
         batch(queued(AddItem("a", 1)))[0].version().assert().isEqualTo(2)
     }
 
     @Test
-    fun `a stream the store cannot take fails every command of the batch and drops the state, as a throw does`() =
+    fun `a stream the store cannot take fails every command of the batch and drops the state`() =
         runTest {
-            // #7622: every member Unwritable (one aggregate, one type) settles as the thrown refusal, the state included.
+            // #7622: every member is Unwritable (one aggregate, one type).
             create()
             val cause = IllegalStateException("The collection does not exist.")
             log.unwritable = cause

@@ -24,6 +24,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
@@ -44,45 +45,69 @@ class ClickHouseHistogramEdgesTest {
     private val amount = QueryField("amount")
 
     @Test
-    fun `Float64 histogram buckets in doubles (known difference at 0_3 interval 0_1) and maps non-finite to null (#8001)`():
+    fun `Float64 histogram buckets in doubles (known difference at 0_3 interval 0_1) and refuses stored non-finite values (#8001, #10747)`():
         Unit = runBlocking {
-        val target = table(
+        val finiteTarget = table(
             table = "hist_float64_edges",
             native = "Nullable(Float64)",
             type = QueryValueType.DECIMAL,
             nullable = true,
-            values = listOf("0.3", "nan", "inf", "-inf", "NULL"),
+            values = listOf("0.3", "NULL"),
         )
-        val reference = memoryTarget(
-            target,
+        val finiteReference = memoryTarget(
+            finiteTarget,
             "hist_float64_edges",
             listOf(
                 row("0", BigDecimal("0.3")),
-                row("1", Double.NaN),
-                row("2", Double.POSITIVE_INFINITY),
-                row("3", Double.NEGATIVE_INFINITY),
-                row("4", null),
+                row("1", null),
             ),
         )
         val query = AggregationQuery(
             groupBy = listOf(AggregationGroup.Histogram(field = amount, alias = "bucket", interval = 0.1)),
             metrics = listOf(AggregationMetric.Count("count")),
         )
-        val admitted = QueryAdmission.Trusted.aggregate(query, target.schema())
-        val chRows = target.backend.aggregate(admitted).toList()
-        val refRows = reference.backend.aggregate(admitted).toList()
+        val admitted = QueryAdmission.Trusted.aggregate(query, finiteTarget.schema())
+        val chRows = finiteTarget.backend.aggregate(admitted).toList()
+        val refRows = finiteReference.backend.aggregate(admitted).toList()
 
-        // Both collapse NULL, NaN, +inf, -inf into the single null group (count = 4).
+        // NULL forms its own null group on both backends.
         chRows.size.assert().isEqualTo(2)
         chRows[0].path("bucket").isNull.assert().isTrue()
-        chRows[0].path("count").longValue().assert().isEqualTo(4L)
+        chRows[0].path("count").longValue().assert().isEqualTo(1L)
         refRows[0].path("bucket").isNull.assert().isTrue()
-        refRows[0].path("count").longValue().assert().isEqualTo(4L)
+        refRows[0].path("count").longValue().assert().isEqualTo(1L)
 
         // Documented ClickHouse float-column difference: floor(0.3 / 0.1) * 0.1 = 0.2 in IEEE-754 doubles,
         // whereas the exact-decimal reference computes 0.3.
         chRows[1].path("bucket").doubleValue().assert().isEqualTo(0.2)
         refRows[1].path("bucket").decimalValue().assert().isEqualByComparingTo(BigDecimal("0.3"))
+
+        // Stored NaN, +inf and -inf are consistently refused on both ClickHouse and the reference (#10747).
+        listOf(
+            "nan" to Double.NaN,
+            "inf" to Double.POSITIVE_INFINITY,
+            "-inf" to Double.NEGATIVE_INFINITY,
+        ).forEachIndexed { index, (literal, value) ->
+            val badTarget = table(
+                table = "hist_float64_bad_$index",
+                native = "Nullable(Float64)",
+                type = QueryValueType.DECIMAL,
+                nullable = true,
+                values = listOf("0.3", literal, "NULL"),
+            )
+            val badReference = memoryTarget(
+                badTarget,
+                "hist_float64_bad_$index",
+                listOf(row("0", BigDecimal("0.3")), row("1", value), row("2", null)),
+            )
+            val badAdmitted = QueryAdmission.Trusted.aggregate(query, badTarget.schema())
+            assertThrows<QueryExecutionException> {
+                badTarget.backend.aggregate(badAdmitted).toList()
+            }.message.assert().isEqualTo("Aggregation group [bucket] must be finite.")
+            assertThrows<QueryExecutionException> {
+                badReference.backend.aggregate(badAdmitted).toList()
+            }.message.assert().isEqualTo("Aggregation group [bucket] must be finite.")
+        }
     }
 
     @Test
