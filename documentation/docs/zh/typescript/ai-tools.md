@@ -23,10 +23,9 @@ description: 通过 @ahoo-wang/wow-ai-tools，让应用内 AI 助手和 MCP 服�
 | **提示词注入与越权泄露** — 备注或工单正文藏有恶意指令，诱导模型切租户、插外链或套取脱敏字段 | 协议工具的入参不接收任何租户、作用域或认证请求头；仪表盘链接默认只允许同源应用路径（外链须显式配置 `allowedContentOrigins`）；敏感字段由 `isWithheldField` 隐去，并由服务端强制执行权限边界 |
 
 ```mermaid
-flowchart LR
+flowchart TB
     Manifest["Manifest 与<br>查询能力描述符"] --> ClientTools["/client<br>协议工具"]
-    Engine["ViewEngine 与<br>宿主表单"] --> Registry["/registry<br>ViewToolRegistry"]
-    Registry --> ViewTools["/view<br>视图引擎工具"]
+    Engine["ViewEngine 与<br>宿主表单"] --> Registry["/registry<br>ViewToolRegistry"] --> ViewTools["/view<br>视图引擎工具"]
     ClientTools --> Compose["composeWowTools()"]
     ViewTools --> Compose
     Compose --> Approval["runWowToolWithApproval()<br>预检 → 冻结 → 确认"]

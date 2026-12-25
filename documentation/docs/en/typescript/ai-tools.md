@@ -23,10 +23,9 @@ Bolting an LLM onto a traditional web app usually fails in five predictable ways
 | **Prompt injection & data leaks** — malicious text in notes or tickets tricks the model into switching tenants, exfiltrating links or reading masked fields | Protocol tools accept no tenant, scope or auth headers from model arguments; dashboard links are restricted to same-origin paths (plus explicit `allowedContentOrigins`); sensitive fields are withheld via `isWithheldField` and enforced again on the server |
 
 ```mermaid
-flowchart LR
+flowchart TB
     Manifest["Manifest &<br>Query Descriptors"] --> ClientTools["/client<br>Protocol Tools"]
-    Engine["ViewEngine &<br>Host Forms"] --> Registry["/registry<br>ViewToolRegistry"]
-    Registry --> ViewTools["/view<br>View Engine Tools"]
+    Engine["ViewEngine &<br>Host Forms"] --> Registry["/registry<br>ViewToolRegistry"] --> ViewTools["/view<br>View Engine Tools"]
     ClientTools --> Compose["composeWowTools()"]
     ViewTools --> Compose
     Compose --> Approval["runWowToolWithApproval()<br>Precheck → Freeze → Confirm"]

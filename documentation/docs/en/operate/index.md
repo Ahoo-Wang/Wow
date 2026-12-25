@@ -19,12 +19,16 @@ Wow removes the heaviest moving parts of a typical event-driven production stack
 ## Zero to production
 
 ```mermaid
-flowchart LR
-    S1["1. Choose Stores<br/>PG / Mongo · +ES · +CH"] --> S2["2. Configure<br/>wow.* & DDL validate"]
-    S2 --> S3["3. Deploy<br/>Helm / Kustomize / K8s"]
-    S3 --> S4["4. Secure<br/>CoSec Gateway & NetPol"]
-    S4 --> S5["5. Observe & Size<br/>OTel · Probes · Capacity"]
-    S5 --> S6["6. Day-2 Ops<br/>Upgrades · Backup · Ops Console"]
+flowchart TB
+    subgraph Provision["Build & Deploy"]
+        direction LR
+        S1["1. Choose Stores<br/>PG / Mongo · +ES · +CH"] --> S2["2. Configure<br/>wow.* & DDL validate"] --> S3["3. Deploy<br/>Helm / Kustomize / K8s"]
+    end
+    subgraph Operate["Harden & Run"]
+        direction LR
+        S4["4. Secure<br/>CoSec Gateway & NetPol"] --> S5["5. Observe & Size<br/>OTel · Probes · Capacity"] --> S6["6. Day-2 Ops<br/>Upgrades · Backup · Ops Console"]
+    end
+    Provision --> Operate
 ```
 
 ## Operations map

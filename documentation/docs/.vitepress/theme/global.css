@@ -109,6 +109,14 @@
     max-width: 960px !important;
 }
 
+/* Keep the sticky top navbar opaque on scroll in both light and dark modes. */
+.VPNavBar:not(.home.top),
+.VPNavBar:not(.home.top) .content-body,
+.VPNavBar.has-sidebar .content-body,
+.VPNavBar.fill {
+    background-color: var(--vp-c-bg);
+}
+
 /**
  * Component: Algolia
  * -------------------------------------------------------------------------- */
