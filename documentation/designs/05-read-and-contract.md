@@ -18,7 +18,7 @@
 - **给对端的契约**：别的服务要发这个上下文的命令，或读它发布的状态与事件，只依赖它的 api 模块。`META-INF/wow/contract.json` 是从片段里挑出来的那一部分，和由它生成的代码装在 api 模块自己的契约 jar 里，不在类型 jar 里。对端的节点从类路径上找到它，拿来校验要发的命令、跨上下文的等待计划，并解码收到的事件；不需要配置，也不必去问对方的服务。
 - **给命令加字段**：只能可空、默认 null。滚动升级时，新节点转发来的命令带着它，旧节点不认识，值又不是 null，就拒收（#7534）；兼容检查拦下它。
 
-**`$defs` 与服务路由内联 schema 的方言**是一套封闭的关键字，由 `:manifest` 的 `SchemaDialect` 统一定义、校验与发布到 `manifest.schema.json`（含 OpenAPI 的 `wow.Manifest.Schema`，公开文档里剥离 `WOW_CLASS`），各读者从同一张表取（#10490）。声明的 `schemaOverrides`（含 api jar）、补全后的片段、构建合并与节点启动四处均拒绝方言外普通关键字、非法取值与未知 `x-wow-*`；对端契约与拉取的 Manifest 遇到未知 `x-wow-*` 时告警并跳过，普通关键字与非法值照样拒绝；已提交基线不拦（以便更新修复）。有一处与 JSON Schema 的默认相反：对象写明了类或列了属性，又没写 `additionalProperties`，就是封闭的，脱敏读取与兼容检查都这样读。映射的键写在 `propertyNames`，总是字符串的 schema：枚举列出常量名，数字与布尔写明由哪个类解析，兼容检查按值的规则比较它。同一种形状，从构建、启动、读取到 TypeScript 生成器读法一致，守 `SchemaDialectEnforcementTest` `SchemaDialectTest` `ShapeMatrixTest`。
+**`$defs` 与服务路由内联 schema 的方言**是一套封闭的关键字，由 `:manifest` 的 `SchemaDialect` 统一定义、校验与发布到 `manifest.schema.json`（含 OpenAPI 的 `wow.Manifest.Schema`，公开文档里剥离 `WOW_CLASS`），各读者从同一张表取（#10490）。声明的 `schemaOverrides`（含 api jar）、补全后的片段、构建合并与节点启动四处均拒绝方言外普通关键字、非法取值与未知 `x-wow-*`；对端契约与拉取的 Manifest 遇到未知 `x-wow-*` 关键字、枚举值或成员时告警并跳过，普通关键字与错误类型照样拒绝；已提交基线不拦（以便更新修复）。有一处与 JSON Schema 的默认相反：对象写明了类或列了属性，又没写 `additionalProperties`，就是封闭的，脱敏读取与兼容检查都这样读。映射的键写在 `propertyNames`，总是字符串的 schema：枚举列出常量名，数字与布尔写明由哪个类解析，兼容检查按值的规则比较它。同一种形状，从构建、启动、读取到 TypeScript 生成器读法一致，守 `SchemaDialectEnforcementTest` `SchemaDialectTest` `ShapeMatrixTest`。
 
 ### Manifest 只有一份格式
 

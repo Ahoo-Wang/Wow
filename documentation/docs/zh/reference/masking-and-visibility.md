@@ -19,7 +19,7 @@ outline: deep
 | `DISPLAY` | 是（保留配置的前后缀） | 默认禁止；开启 `wow.query.sensitivity.display-comparable: true` 后允许过滤与排序 | 必须显式调用 `trusted().revealed()`、`context.queries.revealed()`，或在发布流上声明 `@AggregateRoot(revealsDisplay = true)`（`wow.query.sensitivity.display-shared: false` 时仍强制脱敏） |
 | `CONFIDENTIAL` | 是（全保密数组/Map 折叠为 `[]` / `{}`；混合容器保留结构并脱敏保密叶节点） | 永不允许 | 查询与发布流永不提供明文；仅决策函数内存中的状态和订阅收到的 `StateEvent` 持有原值 |
 
-- **未知的未来 10.x 级别**：在其他服务目录行中遇到不认识的敏感级别时，按 `CONFIDENTIAL` 降级保护（默认拒绝）。Manifest 的 `x-wow-sensitive` 中遇到未知级别会在读取 Manifest（含节点启动）时直接拒绝，与任何方言外取值一致。
+- **未知的未来 10.x 级别**：在其他服务目录行中遇到不认识的敏感级别时，按 `CONFIDENTIAL` 降级保护（默认拒绝）。在节点自身 Manifest 片段（`x-wow-sensitive`）中遇到未知级别会在构建和启动时拒绝；在对端契约或拉取的 Manifest 中遇到时告警放行以兼容更高 10.x 对端，带此类 schema 的定时命令返回 `null`。
 - **服务需要读回的机密**：若业务代码需通过查询读回第三方 API 密钥等机密，切勿放在 `@Sensitive(CONFIDENTIAL)` 状态字段中。请在状态里仅保存引用键（实际密钥存放在配置或密钥库），或以密文保存在非 `@Sensitive` 字段中。
 - **禁止全模型搜索**：包含不可比较敏感字段或 `writeOnly` 字段的查询模型会拒绝全模型 `search`（`model-search-unsupported`），以防底层全文索引泄露原始值。
 

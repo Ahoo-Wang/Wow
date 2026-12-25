@@ -38,6 +38,7 @@ import org.junit.jupiter.api.io.TempDir
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.io.File
 import java.net.URLClassLoader
+import java.util.function.Consumer
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 
@@ -207,7 +208,7 @@ class SchemaDialectEnforcementTest {
             }.message.assert().describedAs("jar override: ${row.name}").contains(jar.name, reason)
         }
 
-        // Door 2: completed fragment.
+        // Door 2 (override entry): completeFragment fails via override validation; post-completion check is tested below.
         assertThrows<IllegalArgumentException> {
             ManifestTools.completeFragment(skeleton, completedOut, overrides)
         }.message.assert().describedAs("completeFragment: ${row.name}").contains(reason)
@@ -232,7 +233,10 @@ class SchemaDialectEnforcementTest {
     }
 
     @Test
-    fun `completeFragment's post-completion dialect check refuses out-of-dialect schemas directly`() {
+    fun `completeFragment's post-completion dialect check refuses out-of-dialect schemas before writing`(
+        @TempDir dir: File,
+    ) {
+        val skeleton = skeletonFragment(dir, "post-check")
         listOf(
             "leave the property out" to mapOf(
                 "type" to "object",
@@ -245,10 +249,14 @@ class SchemaDialectEnforcementTest {
             "requird" to mapOf("type" to "object", "requird" to listOf("id")),
             "type" to mapOf("type" to "text"),
             "x-wow-later" to mapOf("type" to "string", "x-wow-later" to true),
-        ).forEach { (needle, badSchema) ->
+        ).forEachIndexed { index, (needle, badSchema) ->
+            val out = File(dir, "out-$index.json")
             assertThrows<IllegalStateException> {
-                ManifestTools.checkCompletedFragment(manifestWith(badSchema), "shop-domain.json")
-            }.message.assert().describedAs(needle).contains("The completed fragment shop-domain.json", needle)
+                ManifestTools.completeFragment(skeleton, out, emptyMap(), Consumer {}) { _, _ ->
+                    manifestWith(badSchema)
+                }
+            }.message.assert().describedAs(needle).contains("The completed fragment ${skeleton.name}", needle)
+            out.exists().assert().describedAs("must not write rejected fragment").isFalse()
         }
     }
 
@@ -263,7 +271,7 @@ class SchemaDialectEnforcementTest {
     }
 
     @Test
-    fun `peer contract with an unknown x-wow keyword is read with a warning, while a plain unknown keyword is refused`(
+    fun `peer contract warns on future x-wow extensions while refusing plain unknown keywords and wrong types`(
         @TempDir dir: File,
     ) {
         val peerDir = File(dir, "peer-api")
@@ -271,7 +279,14 @@ class SchemaDialectEnforcementTest {
         val withLaterWow = manifestWith(
             mapOf(
                 "type" to "object",
-                "properties" to mapOf("id" to mapOf("type" to "string")),
+                "properties" to mapOf(
+                    "id" to mapOf(
+                        "type" to "string",
+                        "x-wow-sensitive" to mapOf("level" to "later", "note" to "v10.1"),
+                        "x-wow-mask" to mapOf("tokenize" to "v2"),
+                        "x-wow-reference" to mapOf("aggregate" to "order", "futureFlag" to true),
+                    ),
+                ),
                 "x-wow-future-hint" to mapOf("nested" to true),
             ),
         )
@@ -280,8 +295,9 @@ class SchemaDialectEnforcementTest {
         val warnings = mutableListOf<String>()
         val loaded = ManifestJson.contract(peerDir, warnings::add)
         loaded.assert().isNotNull()
-        warnings.assert().hasSize(1)
-        warnings.single().assert().contains("x-wow-future-hint")
+        warnings.assert().hasSize(5)
+        warnings.joinToString("\n").assert()
+            .contains("x-wow-future-hint", "later", "note", "unrecognized shape", "futureFlag")
 
         val withPlainUnknown = manifestWith(
             mapOf("type" to "object", "patternProperties" to mapOf("^x-" to mapOf("type" to "string"))),
@@ -290,6 +306,14 @@ class SchemaDialectEnforcementTest {
         assertThrows<IllegalArgumentException> {
             ManifestJson.contract(peerDir) {}
         }.message.assert().contains("contract ", PeerContracts.RESOURCE, "patternProperties")
+
+        val withWrongPrimitive = manifestWith(
+            mapOf("type" to "string", "x-wow-sensitive" to mapOf("level" to 42)),
+        )
+        ManifestJson.write(withWrongPrimitive, contractFile)
+        assertThrows<IllegalArgumentException> {
+            ManifestJson.contract(peerDir) {}
+        }.message.assert().contains("contract ", PeerContracts.RESOURCE, "x-wow-sensitive.level")
     }
 
     @Test
@@ -397,7 +421,11 @@ class SchemaDialectEnforcementTest {
                 """{"type":"string","x-wow-sensitive":{"level":"secret"}}""",
                 "x-wow-sensitive.level",
             ),
-            Row("invalid x-wow-mask shape", """{"type":"string","x-wow-mask":{"keepPrefix":2}}""", "x-wow-mask"),
+            Row(
+                "invalid x-wow-mask shape",
+                """{"type":"string","x-wow-mask":{"redact":false}}""",
+                "{keepPrefix, keepSuffix}, {redact: true}, or {strategy}",
+            ),
             Row(
                 "invalid x-wow-money both currencies",
                 """{"type":"object","x-wow-money":{"currency":"USD","currencyField":"cur"}}""",
@@ -452,6 +480,11 @@ class SchemaDialectEnforcementTest {
                     """"additionalProperties":{"type":"integer","format":"int32"}}""",
             ),
             Row("accepted: valid x-wow keywords", ALL_WOW_KEYWORDS_SCHEMA),
+            Row(
+                "accepted: x-wow-mask partial keep and redact",
+                """{"type":"object","properties":{"a":{"type":"string","x-wow-mask":{"keepPrefix":2}},""" +
+                    """"b":{"type":"string","x-wow-mask":{"redact":true}}}}""",
+            ),
         )
     }
 }

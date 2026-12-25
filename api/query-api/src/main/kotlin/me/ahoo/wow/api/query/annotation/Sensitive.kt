@@ -27,8 +27,9 @@ import kotlin.reflect.KClass
  * no more than masking: one that protects more than [CONFIDENTIAL] is not added before a major version, since every node
  * would have to read it first. So a reader of `wow_catalog` rows that meets a level it does not know reads it as
  * [CONFIDENTIAL], the strongest it enforces, masked and never compared, and never protects it less than the level asks.
- * A reader of a Manifest (`ManifestTree.read`) refuses an unknown `x-wow-sensitive` level at build time and node
- * startup, as any value outside the closed schema dialect.
+ * A node's reader of its own Manifest fragment (`ManifestTree.read` with `REFUSE`) refuses an unknown `x-wow-sensitive`
+ * level at build time and startup; a peer contract or fetched Manifest warns on an unknown level so a peer on a later
+ * 10.x minor still reads, and a scheduled command of such a schema is answered `null`.
  */
 enum class SensitivityLevel {
     /**

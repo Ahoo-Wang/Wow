@@ -530,6 +530,12 @@ class ManifestLoaderTest {
                     "type" to "object",
                     CLASS_KEYWORD to "billing.Issue",
                     "x-wow-later" to true,
+                    "properties" to mapOf(
+                        "secret" to mapOf(
+                            "type" to "string",
+                            "x-wow-sensitive" to mapOf("level" to "later", "extra" to true),
+                        ),
+                    ),
                 ),
             ),
         )

@@ -76,26 +76,29 @@ object ManifestTools {
         output: File,
         schemaOverrides: Map<String, String>,
         warn: Consumer<String> = Consumer {},
+    ) = completeFragment(fragment, output, schemaOverrides, warn) { introspector, read -> introspector.complete(read) }
+
+    internal fun completeFragment(
+        fragment: File,
+        output: File,
+        schemaOverrides: Map<String, String>,
+        warn: Consumer<String>,
+        complete: (SchemaIntrospector, Manifest) -> Manifest,
     ) {
         // One run: its checks share one walk of each payload's model, which the run drops at its end.
         val models = WrittenModels()
         val introspector =
             SchemaIntrospector(ManifestTools::class.java.classLoader, schemaOverrides, models, warn::accept)
-        val completed = introspector.complete(ManifestJson.read(fragment))
-        checkCompletedFragment(completed, fragment.name)
+        val completed = complete(introspector, ManifestJson.read(fragment))
+        val dialectProblems = SchemaDialect.problems(completed)
+        check(dialectProblems.isEmpty()) {
+            "The completed fragment ${fragment.name} holds schemas outside Wow's schema dialect:\n" +
+                dialectProblems.joinToString("\n") { "- $it" }
+        }
         SchemaReferences.check(completed, "The completed fragment ${fragment.name}")
         val unqueryable = StateQueryFields.problems(completed, ManifestTools::class.java.classLoader)
         check(unqueryable.isEmpty()) { StateQueryFields.problem(unqueryable) }
         ManifestJson.write(completed, output)
-    }
-
-    /** Fails when [completed] holds any schema outside [SchemaDialect], naming [name]. */
-    internal fun checkCompletedFragment(completed: Manifest, name: String) {
-        val dialectProblems = SchemaDialect.problems(completed)
-        check(dialectProblems.isEmpty()) {
-            "The completed fragment $name holds schemas outside Wow's schema dialect:\n" +
-                dialectProblems.joinToString("\n") { "- $it" }
-        }
     }
 
     /**

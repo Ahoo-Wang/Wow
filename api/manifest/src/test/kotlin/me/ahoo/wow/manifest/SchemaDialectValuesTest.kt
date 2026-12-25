@@ -13,14 +13,25 @@
 
 package me.ahoo.wow.manifest
 
+import com.networknt.schema.InputFormat
+import com.networknt.schema.SchemaRegistry
+import com.networknt.schema.SpecificationVersion
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.math.BigInteger
 
-/** Direct coverage of every value shape, error branch, and numeric type in [SchemaDialect] / [SchemaDialectValues]. */
+/**
+ * Direct coverage of every value shape, error branch, forward-compatible peer warning, and published-schema parity
+ * in [SchemaDialect] / [SchemaDialectValues].
+ */
 class SchemaDialectValuesTest {
+    private val mapper = jacksonObjectMapper()
+    private val published = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
+        .getSchema(mapper.writeValueAsString(ManifestSchema.schema), InputFormat.JSON)
+
     @Test
-    fun `every keyword value shape refuses wrong types and malformed entries`() {
+    fun `every keyword value shape refuses wrong types and malformed entries, matching manifest schema`() {
         val cases = listOf(
             "title" to mapOf("title" to 123),
             "x-wow-class" to mapOf(CLASS_KEYWORD to ""),
@@ -42,6 +53,11 @@ class SchemaDialectValuesTest {
             "x-wow-sensitive" to mapOf("x-wow-sensitive" to "display"),
             "unknown property \"extra\"" to mapOf("x-wow-sensitive" to mapOf("level" to "display", "extra" to 1)),
             "x-wow-mask" to mapOf("x-wow-mask" to "full"),
+            "{keepPrefix, keepSuffix}, {redact: true}, or {strategy}" to mapOf("x-wow-mask" to emptyMap<String, Any>()),
+            "{keepPrefix, keepSuffix}, {redact: true}, or {strategy}" to mapOf("x-wow-mask" to mapOf("redact" to false)),
+            "{keepPrefix, keepSuffix}, {redact: true}, or {strategy}" to
+                mapOf("x-wow-mask" to mapOf("redact" to true, "keepPrefix" to 1)),
+            "{unit} or {pattern}" to mapOf("x-wow-temporal" to mapOf("unit" to "days", "pattern" to "yyyy")),
             "x-wow-index" to mapOf("x-wow-index" to "bad"),
             "properties" to mapOf("properties" to emptyList<Any>()),
             "propertyNames" to mapOf("propertyNames" to false),
@@ -54,6 +70,65 @@ class SchemaDialectValuesTest {
             val problems = SchemaDialect.problems(schema)
             problems.assert().describedAs("$needle in $schema").isNotEmpty()
             problems.joinToString("\n").assert().describedAs("$needle in $schema").contains(needle)
+            val tree = ManifestTree.write(Manifest(defs = mapOf("s.D" to schema)))
+            published.validate(mapper.writeValueAsString(tree), InputFormat.JSON).assert()
+                .describedAs("published schema must also refuse $schema").isNotEmpty()
+        }
+    }
+
+    @Test
+    fun `x-wow-mask accepts partial keep, redact true, and strategy in both code and published schema`() {
+        listOf(
+            mapOf("keepPrefix" to 1),
+            mapOf("keepSuffix" to 4),
+            mapOf("keepPrefix" to 2, "keepSuffix" to 4),
+            mapOf("redact" to true),
+            mapOf("strategy" to "custom"),
+        ).forEach { mask ->
+            val schema = mapOf("type" to "string", "x-wow-mask" to mask)
+            SchemaDialect.problems(schema).assert().describedAs("$mask").isEmpty()
+            val tree = ManifestTree.write(Manifest(defs = mapOf("s.D" to schema)))
+            published.validate(mapper.writeValueAsString(tree), InputFormat.JSON).assert()
+                .describedAs("published schema must accept $mask").isEmpty()
+        }
+    }
+
+    @Test
+    fun `lenient mode warns on future 10x x-wow values and members while still refusing wrong primitive types`() {
+        val warnings = mutableListOf<String>()
+        val futurePeerSchema = mapOf(
+            "type" to "string",
+            "x-wow-sensitive" to mapOf("level" to "later", "futureNote" to "v10.1"),
+            "x-wow-mask" to mapOf("tokenize" to "hmac"),
+            "x-wow-temporal" to mapOf("unit" to "weeks", "zone" to "UTC"),
+            "x-wow-text" to mapOf("analyzer" to "en"),
+            "x-wow-reference" to mapOf("aggregate" to "order", "futureFlag" to true),
+        )
+        SchemaDialect.problems(futurePeerSchema, later = warnings::add).assert().isEmpty()
+        warnings.assert().hasSize(7)
+        warnings.joinToString("\n").assert().contains(
+            "later",
+            "futureNote",
+            "unrecognized shape",
+            "weeks",
+            "zone",
+            "analyzer",
+            "futureFlag",
+        )
+
+        // Strict mode refuses every single one of those future extensions.
+        SchemaDialect.problems(futurePeerSchema).assert().isNotEmpty()
+
+        // Lenient mode still refuses wrong primitive types and mixed mutually-exclusive branches.
+        listOf(
+            mapOf("type" to "string", "x-wow-sensitive" to "display"),
+            mapOf("type" to "string", "x-wow-sensitive" to mapOf("level" to 42)),
+            mapOf("type" to "string", "x-wow-mask" to mapOf("keepPrefix" to "two")),
+            mapOf("type" to "string", "x-wow-mask" to mapOf("redact" to true, "keepPrefix" to 1)),
+            mapOf("type" to "string", "x-wow-mask" to emptyMap<String, Any>()),
+            mapOf("type" to "string", "x-wow-text" to true),
+        ).forEach { bad ->
+            SchemaDialect.problems(bad, later = {}).assert().describedAs("$bad").isNotEmpty()
         }
     }
 

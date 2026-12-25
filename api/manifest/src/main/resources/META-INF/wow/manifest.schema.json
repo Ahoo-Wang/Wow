@@ -964,7 +964,16 @@
                 "minimum" : 0
               }
             },
-            "required" : [ "keepPrefix", "keepSuffix" ],
+            "minProperties" : 1,
+            "additionalProperties" : false
+          }, {
+            "type" : "object",
+            "properties" : {
+              "redact" : {
+                "const" : true
+              }
+            },
+            "required" : [ "redact" ],
             "additionalProperties" : false
           }, {
             "type" : "object",

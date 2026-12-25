@@ -19,7 +19,6 @@ import java.math.BigDecimal
  * Value-shape rules shared by [SchemaDialectCheck] for runtime validation and JSON Schema generation (#10490).
  */
 internal object SchemaDialectValues {
-    private const val DOC_REF = "see reference/schema-and-serialization.html#declaring-schemaoverrides"
     private const val SCHEMA_REF = "#/\$defs/${ManifestSchema.SCHEMA}"
     private val TYPE_NAMES = listOf("null", "boolean", "object", "array", "number", "integer", "string")
     private val TYPE_NAME_SET = TYPE_NAMES.toSet()
@@ -81,6 +80,13 @@ internal object SchemaDialectValues {
         }
     }
 
+    data object ConstTrue : Value {
+        override fun toSchema(): Map<String, Any?> = linkedMapOf("const" to true)
+        override fun check(value: Any?, place: String, later: ((String) -> Unit)?, out: MutableList<String>) {
+            if (value != true) out += "$place must be true, got ${describe(value)}"
+        }
+    }
+
     data object AnyNumber : Value {
         override fun toSchema(): Map<String, Any?> = linkedMapOf("type" to "number")
         override fun check(value: Any?, place: String, later: ((String) -> Unit)?, out: MutableList<String>) {
@@ -119,8 +125,12 @@ internal object SchemaDialectValues {
         private val set = allowed.toSet()
         override fun toSchema(): Map<String, Any?> = linkedMapOf("enum" to allowed)
         override fun check(value: Any?, place: String, later: ((String) -> Unit)?, out: MutableList<String>) {
-            if (value !is String || value !in set) {
-                out += "$place must be one of ${allowed.joinToString(", ")}, got ${describe(value)}"
+            when {
+                value !is String -> out += "$place must be one of ${allowed.joinToString(", ")}, got ${describe(value)}"
+                value !in set && later != null -> later(
+                    "$place: unknown value \"$value\" (known: ${allowed.joinToString(", ")})",
+                )
+                value !in set -> out += "$place must be one of ${allowed.joinToString(", ")}, got \"$value\""
             }
         }
     }
@@ -235,16 +245,21 @@ internal object SchemaDialectValues {
     data object EmptyObject : Value {
         override fun toSchema(): Map<String, Any?> = linkedMapOf("type" to "object", "maxProperties" to 0)
         override fun check(value: Any?, place: String, later: ((String) -> Unit)?, out: MutableList<String>) {
-            if (value !is Map<*, *> || value.isNotEmpty()) {
-                out += "$place must be an empty object {}, got ${describe(value)}"
+            when {
+                value !is Map<*, *> -> out += "$place must be an empty object {}, got ${describe(value)}"
+                value.isNotEmpty() && later != null -> later(
+                    "$place: unknown properties ${value.keys.joinToString(", ")}",
+                )
+                value.isNotEmpty() -> out += "$place must be an empty object {}, got ${describe(value)}"
             }
         }
     }
 
     class ClosedObject(
-        private val properties: Map<String, Value>,
+        internal val properties: Map<String, Value>,
         private val required: List<String> = emptyList(),
         private val oneOfRequired: List<String> = emptyList(),
+        private val minProperties: Int = 0,
     ) : Value {
         override fun toSchema(): Map<String, Any?> = linkedMapOf<String, Any?>(
             "type" to "object",
@@ -254,6 +269,7 @@ internal object SchemaDialectValues {
             if (oneOfRequired.isNotEmpty()) {
                 put("oneOf", oneOfRequired.map { linkedMapOf("required" to listOf(it)) })
             }
+            if (minProperties > 0) put("minProperties", minProperties)
             put("additionalProperties", false)
         }
 
@@ -262,6 +278,9 @@ internal object SchemaDialectValues {
                 out += "$place must be an object, got ${typeOf(value)}"
                 return
             }
+            if (minProperties > 0 && value.keys.count { it.toString() in properties } < minProperties) {
+                out += "$place must set at least $minProperties property(s) of ${properties.keys.joinToString(", ")}"
+            }
             required.filter { it !in value }.forEach { out += "$place is missing required property \"$it\"" }
             if (oneOfRequired.isNotEmpty() && oneOfRequired.count { it in value } != 1) {
                 out += "$place must set exactly one of ${oneOfRequired.joinToString(", ")}"
@@ -269,26 +288,53 @@ internal object SchemaDialectValues {
             value.forEach { (k, v) ->
                 val name = k.toString()
                 val spec = properties[name]
-                if (spec == null) {
-                    out += "$place has unknown property \"$name\""
-                } else {
-                    spec.check(v, "$place.$name", later, out)
+                when {
+                    spec != null -> spec.check(v, "$place.$name", later, out)
+                    later != null -> later("$place: unknown property \"$name\"")
+                    else -> out += "$place has unknown property \"$name\""
                 }
             }
         }
     }
 
-    class OneOfObjects(private val branches: List<ClosedObject>) : Value {
+    class OneOfObjects(
+        private val branches: List<ClosedObject>,
+        private val shapesDescription: String,
+    ) : Value {
         override fun toSchema(): Map<String, Any?> = linkedMapOf("oneOf" to branches.map { it.toSchema() })
         override fun check(value: Any?, place: String, later: ((String) -> Unit)?, out: MutableList<String>) {
             if (value !is Map<*, *>) {
                 out += "$place must be an object, got ${typeOf(value)}"
                 return
             }
-            val matches = branches.count { branch ->
-                mutableListOf<String>().also { branch.check(value, place, later, it) }.isEmpty()
+            val matched = branches.mapNotNull { branch ->
+                val branchWarnings = mutableListOf<String>()
+                val branchErrors = mutableListOf<String>()
+                branch.check(value, place, later?.let { { msg -> branchWarnings += msg } }, branchErrors)
+                branchWarnings.takeIf { branchErrors.isEmpty() }
             }
-            if (matches != 1) out += "$place does not match any allowed shape for this keyword"
+            if (matched.size == 1) {
+                matched.single().forEach { later?.invoke(it) }
+                return
+            }
+            if (matched.isEmpty() && later != null && isFutureVariant(value, place, later)) {
+                later("$place: unrecognized shape (known: $shapesDescription)")
+                return
+            }
+            out += "$place must match one of $shapesDescription"
+        }
+
+        private fun isFutureVariant(value: Map<*, *>, place: String, later: (String) -> Unit): Boolean =
+            value.isNotEmpty() && knownKeysValid(value, place, later)
+
+        private fun knownKeysValid(value: Map<*, *>, place: String, later: (String) -> Unit): Boolean {
+            val allKnown = branches.flatMap { it.properties.entries }.associate { it.key to it.value }
+            return value.entries.all { (k, v) ->
+                val spec = allKnown[k.toString()] ?: return@all true
+                val errs = mutableListOf<String>()
+                spec.check(v, "$place.$k", later, errs)
+                errs.isEmpty()
+            }
         }
     }
 
@@ -380,7 +426,7 @@ internal object SchemaDialectValues {
     data object DocumentOnly : Value {
         override fun toSchema(): Map<String, Any?> = error("Document keywords do not belong in a definition schema")
         override fun check(value: Any?, place: String, later: ((String) -> Unit)?, out: MutableList<String>) {
-            out += "$place is a document keyword, not allowed inside a definition ($DOC_REF)"
+            out += "$place is a document keyword, not allowed inside a definition (${SchemaDialectCheck.DOC_REF})"
         }
     }
 

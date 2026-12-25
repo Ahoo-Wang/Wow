@@ -353,11 +353,26 @@ class NamedCommandTest {
     }
 
     @Test
-    fun `a peer's Manifest accepts unknown x-wow keywords and refuses plain keywords naming the context (#10490)`(): Unit =
+    fun `a peer's Manifest accepts future x-wow extensions and refuses plain keywords naming the context (#10490)`(): Unit =
         runBlocking {
             val withLaterWow = Manifest(
                 contexts = MANIFEST.contexts,
-                defs = mapOf("mail.BoxState" to mapOf("type" to "object", "x-wow-later" to true)),
+                defs = mapOf(
+                    "mail.BoxState" to mapOf(
+                        "type" to "object",
+                        "x-wow-later" to true,
+                        "properties" to mapOf(
+                            "secret" to mapOf(
+                                "type" to "string",
+                                "x-wow-sensitive" to mapOf("level" to "later", "futureNote" to true),
+                            ),
+                            "ref" to mapOf(
+                                "type" to "string",
+                                "x-wow-reference" to mapOf("aggregate" to "order", "futureFlag" to true),
+                            ),
+                        ),
+                    ),
+                ),
             )
             peer.reply(Reply.json(ManifestTree.write(withLaterWow)))
             val client = WowClient.openService(

@@ -22,6 +22,7 @@ import me.ahoo.wow.manifest.SchemaDialectValues.AnyString
 import me.ahoo.wow.manifest.SchemaDialectValues.Anything
 import me.ahoo.wow.manifest.SchemaDialectValues.ArrayOf
 import me.ahoo.wow.manifest.SchemaDialectValues.ClosedObject
+import me.ahoo.wow.manifest.SchemaDialectValues.ConstTrue
 import me.ahoo.wow.manifest.SchemaDialectValues.Count
 import me.ahoo.wow.manifest.SchemaDialectValues.DocumentOnly
 import me.ahoo.wow.manifest.SchemaDialectValues.EmptyObject
@@ -47,7 +48,7 @@ import me.ahoo.wow.manifest.SchemaDialectValues.Value
  * code and the published schema cannot drift.
  */
 internal object SchemaDialectCheck {
-    private const val DOC_REF = "see reference/schema-and-serialization.html#declaring-schemaoverrides"
+    internal const val DOC_REF = "see https://wow.ahoo.me/reference/schema-and-serialization#declaring-schemaoverrides"
     private const val WOW_PREFIX = "x-wow-"
     private val REF_PATTERN = Regex("^#/\\\$defs/")
     private val TIME_UNITS = listOf(
@@ -120,10 +121,12 @@ internal object SchemaDialectCheck {
                 listOf(
                     ClosedObject(
                         mapOf("keepPrefix" to Count, "keepSuffix" to Count),
-                        required = listOf("keepPrefix", "keepSuffix"),
+                        minProperties = 1,
                     ),
+                    ClosedObject(mapOf("redact" to ConstTrue), required = listOf("redact")),
                     ClosedObject(mapOf("strategy" to NonEmptyString), required = listOf("strategy")),
                 ),
+                shapesDescription = "{keepPrefix, keepSuffix}, {redact: true}, or {strategy}",
             ),
         ),
         "x-wow-temporal" to Keyword(
@@ -133,6 +136,7 @@ internal object SchemaDialectCheck {
                     ClosedObject(mapOf("unit" to StringEnum(TIME_UNITS)), required = listOf("unit")),
                     ClosedObject(mapOf("pattern" to NonEmptyString), required = listOf("pattern")),
                 ),
+                shapesDescription = "{unit} or {pattern}",
             ),
         ),
         "x-wow-decimal" to Keyword(
@@ -234,7 +238,7 @@ internal object SchemaDialectCheck {
             out += "${prefix(place)}is ${SchemaDialectValues.describe(schema)}, where a schema object belongs"
             return
         }
-        if (isNotEmpty(schema)) {
+        if (isNegatedEmptySchema(schema)) {
             out += "${prefix(place)}uses {\"not\": {}}, which is outside the Manifest's schema dialect: " +
                 noValueRemedy(position)
             return
@@ -255,7 +259,7 @@ internal object SchemaDialectCheck {
         }
     }
 
-    private fun isNotEmpty(schema: Map<*, *>): Boolean =
+    private fun isNegatedEmptySchema(schema: Map<*, *>): Boolean =
         schema.size == 1 && schema["not"].let { it is Map<*, *> && it.isEmpty() }
 
     private fun noValueRemedy(position: Position): String = when (position) {

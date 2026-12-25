@@ -298,7 +298,6 @@ object ManifestSchema {
     )
 
     /** The `$defs` name of a payload schema in Wow's closed JSON Schema dialect (#10490). */
-    /** The `$defs` name of a payload schema in Wow's closed dialect. */
     @InternalWowApi
     const val SCHEMA: String = "Schema"
 
