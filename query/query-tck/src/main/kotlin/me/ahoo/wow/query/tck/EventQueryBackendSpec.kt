@@ -70,10 +70,12 @@ import me.ahoo.wow.query.schema.EventsQuerySchemas
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.SupportMode
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
+import java.math.BigInteger
 import java.time.Duration
 
 /**
@@ -468,8 +470,9 @@ abstract class EventQueryBackendSpec : EventMatrixCases() {
 
     @Test
     fun `a commit's numbers read as committed, whatever the projection keeps beside its events`() = blocking {
-        // A trailing zero, and more digits than a double holds.
-        val body = """{"total":2.50,"weight":12345678901234567890.123456789}"""
+        // A trailing zero, more digits than a double holds, and whole numbers past 64 bits (#10813).
+        val body = """{"total":2.50,"weight":12345678901234567890.123456789,""" +
+            """"wei":10000000000000000002,"debt":-9223372036854775809}"""
         val fixture = given(listOf(stream("n1", 1, T0, listOf(event("OrderCreated", body)))))
         listOf(
             Projection(),
@@ -481,6 +484,10 @@ abstract class EventQueryBackendSpec : EventMatrixCases() {
             listOf(stored.path("total"), stored.path("weight")).map { it.decimalValue() }
                 .assert().describedAs("$projection")
                 .containsExactly(BigDecimal("2.50"), BigDecimal("12345678901234567890.123456789"))
+            listOf(stored.path("wei"), stored.path("debt"))
+                .map { WowJson.mapper.treeToValue(it, BigInteger::class.java) }
+                .assert().describedAs("$projection")
+                .containsExactly(BigInteger("10000000000000000002"), BigInteger("-9223372036854775809"))
         }
         Unit
     }

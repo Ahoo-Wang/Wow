@@ -31,6 +31,7 @@ import tools.jackson.core.exc.StreamReadException
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.BigIntegerNode
 import tools.jackson.databind.node.BooleanNode
 import tools.jackson.databind.node.DecimalNode
 import tools.jackson.databind.node.DoubleNode
@@ -47,8 +48,8 @@ import java.math.BigDecimal
  *
  * - A decimal is a `Decimal128`, which keeps its digits and its scale: `2.50` reads back as `2.50`. One with more
  *   than 34 significant digits, or an exponent `Decimal128` cannot hold, is refused, never rounded.
- * - An integer is an int32 or an int64 as it fits; beyond int64 it is a `Decimal128` of scale 0, refused like a
- *   decimal beyond 34 digits.
+ * - An integer is an int32 or an int64 as it fits; beyond int64 it is stored as a `Decimal128` of scale 0 (refused like
+ *   a decimal beyond 34 digits) and read back as a whole-number node (`BigIntegerNode`).
  * - Strings, booleans, nulls, objects and arrays are their BSON counterparts; field order is kept.
  *
  * Reading accepts what a JSON document turns into, a BSON double included (which MongoDB aggregation stages such as
@@ -204,6 +205,12 @@ internal object ExactBson {
         }
         // `BigDecimal` has no negative zero, which `bigDecimalValue` refuses: `-0.00` reads as its text, `0.00`.
         val decimal = if (value.isNegative) BigDecimal(value.toString()) else value.bigDecimalValue()
-        return DecimalNode.valueOf(decimal)
+        // The inverse of [integerOf]: within 64 bits it stores an int32/int64, so a Decimal128 there stays a decimal.
+        val whole = decimal.takeIf { it.scale() == 0 }?.unscaledValue()
+        return if (whole != null && whole.bitLength() >= Long.SIZE_BITS) {
+            BigIntegerNode.valueOf(whole)
+        } else {
+            DecimalNode.valueOf(decimal)
+        }
     }
 }

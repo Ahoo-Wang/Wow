@@ -15,6 +15,7 @@ package me.ahoo.wow.mongo
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.mongo.query.MongoSnapshotDocuments
+import me.ahoo.wow.spi.json.WowJson
 import org.bson.BsonDocument
 import org.bson.Document
 import org.bson.RawBsonDocument
@@ -26,6 +27,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import tools.jackson.core.JacksonException
 import java.math.BigDecimal
+import java.math.BigInteger
 
 class ExactBsonTest {
     /** The bytes the driver writes for [document]. */
@@ -181,5 +183,50 @@ class ExactBsonTest {
         )
         aggregationRow.path("avg").decimalValue().assert().isEqualTo(BigDecimal("0E-6176"))
         aggregationRow.path("band").decimalValue().assert().isEqualTo(BigDecimal("0.0"))
+    }
+
+    @Test
+    fun `node returns BigIntegerNode for Decimal128 of scale 0 outside 64 bits and reads into typed BigInteger (#10813)`() {
+        val values = listOf(
+            "9223372036854775808",
+            "-9223372036854775809",
+            "10000000000000000000",
+            "10000000000000000002",
+            "9".repeat(34),
+            "-" + "9".repeat(34),
+        )
+        val mapper = WowJson.mapper
+        values.forEach { text ->
+            val json = """{"wei":$text}"""
+            val document = ExactBson.document(json)
+            val node = ExactBson.node(document)
+            node.assert().describedAs("tree parity for $text").isEqualTo(mapper.readTree(json))
+            val field = node.path("wei")
+            field.isBigInteger.assert().describedAs("BigIntegerNode for $text").isTrue()
+            mapper.treeToValue(field, BigInteger::class.java).assert().isEqualTo(BigInteger(text))
+            mapper.treeToValue(field, BigDecimal::class.java).assert().isEqualTo(BigDecimal(text))
+            mapper.treeToValue(field, Double::class.java).assert().isEqualTo(text.toDouble())
+            ExactBson.json(document).assert().isEqualTo(json)
+        }
+    }
+
+    @Test
+    fun `node keeps Decimal128 within 64 bits or with non-zero scale as DecimalNode (#10813)`() {
+        val decimals = listOf(
+            Decimal128.parse("9223372036854775807") to BigDecimal("9223372036854775807"),
+            Decimal128.parse("-9223372036854775808") to BigDecimal("-9223372036854775808"),
+            Decimal128.POSITIVE_ZERO to BigDecimal.ZERO,
+            Decimal128.NEGATIVE_ZERO to BigDecimal.ZERO,
+            Decimal128.parse("10000000000000000002.0") to BigDecimal("10000000000000000002.0"),
+            Decimal128.parse("1E+20") to BigDecimal("1E+20"),
+            Decimal128.parse("2.000000000000000000000000000000000E+34") to
+                BigDecimal("2.000000000000000000000000000000000E+34"),
+            Decimal128.parse("-0E+6111") to BigDecimal("0E+6111"),
+        )
+        decimals.forEach { (bson, expected) ->
+            val node = ExactBson.node(bson)
+            node.isBigDecimal.assert().describedAs("DecimalNode for $bson").isTrue()
+            node.decimalValue().assert().describedAs("exact value and scale for $bson").isEqualTo(expected)
+        }
     }
 }
