@@ -33,7 +33,7 @@ export interface ParsedRef {
  * only its last segment, the class's simple name, is read.
  */
 export function parseFullRef(fullName: string | null | undefined): ParsedRef {
-  if (!fullName) {
+  if (typeof fullName !== "string" || !fullName) {
     return { context: null, aggregate: null, name: "" };
   }
   if (fullName.startsWith(DEFS_PREFIX)) {

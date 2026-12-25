@@ -1105,9 +1105,14 @@ describe("topologyGraph", () => {
   });
 
   it("emits L1 and L2 links for cross-context and #/$defs aggregate schedules, and ignores null/empty command refs (#10660)", () => {
-    // Null/empty command references must not crash parseFullRef or link building.
+    // Null/empty/non-string command references must not crash parseFullRef or link building.
     expect(parseFullRef(null)).toEqual({ context: null, aggregate: null, name: "" });
     expect(parseFullRef(undefined)).toEqual({ context: null, aggregate: null, name: "" });
+    expect(parseFullRef(123 as unknown as string)).toEqual({
+      context: null,
+      aggregate: null,
+      name: "",
+    });
 
     const records: TopologyRecord[] = [
       {
@@ -1129,6 +1134,7 @@ describe("topologyGraph", () => {
               "#/$defs/a.SharedTimer",
               "a.order.SelfTick",
               null as unknown as string,
+              123 as unknown as string,
             ],
             ownership: "owner",
           },

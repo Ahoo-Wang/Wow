@@ -712,7 +712,7 @@ describe("TopologyL1Canvas and TopologyL2Canvas", () => {
             description: null,
             events: [],
             queries: [],
-            schedules: [],
+            schedules: ["ord.order.Expire"],
             ownership: "owner",
             commands: ["Reserve", "Release"].map((name) => ({
               name,
@@ -794,6 +794,8 @@ describe("TopologyL1Canvas and TopologyL2Canvas", () => {
     // Routed along the bottom bus (not a straight bezier "C" crossing processors).
     expect(drawn("--chart-2").filter((d) => !d.includes("C"))).toHaveLength(1);
     expect(drawn("--destructive").filter((d) => !d.includes("C"))).toHaveLength(2);
+    // Aggregate-origin outbound schedule also routes along the bottom bus.
+    expect(drawn("--chart-5").filter((d) => !d.includes("C"))).toHaveLength(1);
   });
 
   it.each(["en", "zh-CN"] as const)(
@@ -871,10 +873,8 @@ describe("TopologyL1Canvas and TopologyL2Canvas", () => {
         />,
       );
       expect(screen.getAllByText(own)).toHaveLength(2);
-      expect(screen.getByText(words.placeholderContext)).toHaveAttribute(
-        "title",
-        words.placeholderContext,
-      );
+      expect(screen.getByText(words.placeholderContext)).toBeVisible();
+      expect(screen.getByText("ext")).toHaveAttribute("title", "ext");
     },
   );
 });

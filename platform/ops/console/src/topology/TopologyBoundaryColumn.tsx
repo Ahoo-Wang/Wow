@@ -116,7 +116,10 @@ export function TopologyBoundaryColumn({
               className={`topo-tint-external cursor-pointer space-y-2 rounded-xl border border-dashed p-2.5 transition-all hover:border-primary ${clsFor(grp.id)}`}
             >
               <div className="flex items-center justify-between gap-2 border-b border-border pb-1.5">
-                <span className="truncate font-mono text-xs font-bold">
+                <span
+                  title={grp.peerContext}
+                  className="truncate font-mono text-xs font-bold"
+                >
                   {grp.peerContext}
                 </span>
                 {knownContexts.has(grp.peerContext) ? (
