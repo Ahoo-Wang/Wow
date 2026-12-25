@@ -14,21 +14,17 @@
 package me.ahoo.wow.runtime.command
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
-import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.ledger.Ledger
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
-import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.CommandType
@@ -36,6 +32,7 @@ import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.runtime.InFlightLimit
 import me.ahoo.wow.runtime.admission.AuthorizerFailedException
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
+import me.ahoo.wow.runtime.admission.UnreadRetry
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.WireCommand
@@ -54,16 +51,11 @@ import me.ahoo.wow.runtime.wait.toError
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
-import me.ahoo.wow.spi.observation.trace
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.TopicAdmin
-import me.ahoo.wow.spi.transport.TopicMessage
-import me.ahoo.wow.spi.transport.TopicProducer
-import me.ahoo.wow.spi.transport.TransportUnavailableException
 import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -78,7 +70,7 @@ import kotlin.time.Duration.Companion.seconds
  * Before a command runs, in this order, the first step that refuses answering it as 2 says below, before any aggregate
  * decides it and with nothing appended:
  *
- * - its aggregate type and its command type, resolved from the record ([unhandled]); a caller's request a relaying
+ * - its aggregate type and its command type, resolved from the record; a caller's request a relaying
  *   node marked as one ([CommandWire.relayed]) for an internal command (`@InternalCommand`) is a command type the
  *   context does not have (#7676);
  * - a service acting as itself, malformed if marked a relayed caller's request; another service, held to `wow.callers`
@@ -127,7 +119,7 @@ import kotlin.time.Duration.Companion.seconds
  *    then parks the aggregate in the context's failure ledger under [NAME], at the command's offset
  *    ([me.ahoo.wow.spi.ledger.ParkedAggregate.fromPosition]); its later commands wait until it is retried or skipped.
  *    The wait of the command it parked, and of each command held behind it, ends FAILED parked ([parked], [held]).
- *    A receipt the broker does not acknowledge is told apart by whether the broker answers the node ([sendReceipt]):
+ *    A receipt the broker does not acknowledge is told apart by whether the broker answers the node ([IntakeReceipts]):
  *    when it does not, the node's transport is out, and the partition pauses until it is back, parking nothing; when
  *    it does, the receipts topic the record names is missing, refuses the node's writes or has a partition that takes
  *    none, which only the commands that reply there meet: that command is retried, then parked as above, with a reason
@@ -136,15 +128,16 @@ import kotlin.time.Duration.Companion.seconds
  *    takes the receipt, handles the command again: a rejection is decided again, on the state its aggregate's later
  *    commands of the topic were held from unless a commit reached it another way (then it may commit, and sends a
  *    receipt only when the record asked for a commit's), and a commit, which the log holds, is answered as a
- *    duplicate, sending its receipt, also when the node's validators refuse the command by now (#10852), unless a
- *    non-validator admission check (caller admission, a call permit, an authorizer, or an unreadable body) refuses the
- *    record before validation.
+ *    duplicate, sending its receipt, also when the node's validators refuse the command by now (#10852), or, for one
+ *    the server itself made, when the node no longer reads it (#11059); one another check refuses (caller admission, a
+ *    call permit, an authorizer, or the form of a command that carries a caller) is refused, its commit untold.
  *    A skip drops the receipt: the sender's saga never hears of the command.
  *
  * An aggregate type or command type the context does not know is the sender's mistake, or a contract the sender has
  * and this service does not yet: it is not this aggregate's failure, and parking it would hold its
- * later commands for an operator. Such a command is rejected as [FrameworkCodes.COMMAND_UNHANDLED], with its receipt as in 2
- * ([unhandled]). So is a caller's request a relaying node marked as one ([CommandWire.relayed]) for an internal command
+ * later commands for an operator. Such a command is rejected as [FrameworkCodes.COMMAND_UNHANDLED], with its receipt
+ * as in 2 (unless a server-owned command of an aggregate type served here already committed, #11059). So is a caller's
+ * request a relaying node marked as one ([CommandWire.relayed]) for an internal command
  * (`@InternalCommand`), decided from its command type before anything else (#7676). A marked one is then held to the
  * service's platform roles (#7786), a command that carries a caller admitted by this node's tenant policy and reserved
  * targets, as its port admits that caller, and a marked one authorized by this node's authorizer
@@ -152,7 +145,8 @@ import kotlin.time.Duration.Companion.seconds
  * its own code and words, before the body is read. An authorizer that fails gives no answer
  * ([AuthorizerFailedException]), a technical failure as in 3: the command is retried, then parked, never settled. A
  * command whose body is not of its command type, a property the type does not have among them, is
- * rejected as [FrameworkCodes.COMMAND_MALFORMED], its violation naming the property, the same way: the body is read as a
+ * rejected as [FrameworkCodes.COMMAND_MALFORMED], its violation naming the property, the same way (unless a server-owned
+ * command already committed, #11059): the body is read as a
  * port reads one, but for a property the type lacks that holds `null`, which is absent ([ClusterCodec.command]), never
  * committed without what it gave. So is one whose fields the command or its caller refuse, a negative expected
  * version or a caller with a blank tenant among them, with that type's own message (#8089); one whose id is blank,
@@ -160,7 +154,7 @@ import kotlin.time.Duration.Companion.seconds
  * node's validators (the gateway's) find violations in is rejected as
  * [FrameworkCodes.COMMAND_INVALID], listing them, the same way and before any aggregate decides it ([ServiceCommandAdmission]), as the
  * gateway refuses an admitted one, unless its request committed, or may commit still: that commit answers it, a duplicate (#10852, #11058). So is a command that names no aggregate and cannot be given one, as
- * [FrameworkCodes.COMMAND_MALFORMED]: one that does not create its aggregate ("`<command type>` needs an aggregate
+ * [FrameworkCodes.COMMAND_MALFORMED] (again unless a server-owned command already committed, #11059): one that does not create its aggregate ("`<command type>` needs an aggregate
  * id.", as the gateway refuses its request), or one to an aggregate whose id is its owner's that has no owner.
  *
  * A command the node refuses as busy is backpressure, not a failure: the intake
@@ -202,7 +196,7 @@ class CommandIntake internal constructor(
     private val observer: Observer = Observer.NONE,
 ) {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
-    private val producer: TopicProducer = requireNotNull(topics.producer) { "An intake sends receipts." }
+    private val receipts = IntakeReceipts(context, topics)
     private val passedOver: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** The intake's subscription, of every message of the command topic. */
@@ -231,11 +225,11 @@ class CommandIntake internal constructor(
         }
         if (ledgerOnly) return passOver(wire)
         val model = models[wire.ref.type]
-            ?: return unhandled(wire, wait, at, "Context $context has no aggregate ${wire.ref.type}.")
+            ?: return refuse(wire, wait, at, unhandled("Context $context has no aggregate ${wire.ref.type}."))
         // A caller's request a relaying node marked as one, for an internal command, is one this context does not have
         // (#7676): decided from its command type first, so that no later answer says the command exists.
         val type = model.findCommandType(wire.type)?.takeUnless { wire.relayed && admission.internal(it) }
-            ?: return unhandled(wire, wait, at, "${wire.ref.type} has no command type ${wire.type}.")
+            ?: return unread(model, null, wire, wait, at, unhandled("${wire.ref.type} has no command type ${wire.type}."))
         // A caller's request is admitted as this node's port admits it, by its own policy (#7676), and one a relaying
         // node marked is authorized by this node's authorizer (#7739): before its body is read.
         refusedCaller(model, type, wire, wait, at)?.let { return it }
@@ -243,7 +237,7 @@ class CommandIntake internal constructor(
             is WireCommand.Of -> sanitizeDecidedAt(wire, read.command)
             // The body is the sender's mistake, refused as a port refuses it: never committed without what it gave. So
             // is a field the command or its caller refuses (#8089): never thrown to be retried and then parked.
-            is WireCommand.Malformed -> return refuse(wire, wait, at, read.error)
+            is WireCommand.Malformed -> return unread(model, type, wire, wait, at, read.error)
         }
         val relayed = admission.asItsCallers(model, received, wire.target, wire.actingTenant)
         // For the tenant its sender sent it for: without one, the tenant its ref names counts.
@@ -252,10 +246,20 @@ class CommandIntake internal constructor(
         }
         awaitDue(command)
         val settlement = limit.intakes.withPermit { coordinator.forward(model, command, wait) }
+        return settled(wire, command, settlement, wait)
+    }
+
+    /** Answers [settlement], how [command], [wire]'s, ended: its receipt is sent, or its technical failure thrown (3). */
+    private suspend fun settled(
+        wire: CommandWire,
+        command: Command<*>,
+        settlement: Settlement,
+        wait: WaitContext?,
+    ): HandledEntry {
         // A receipt carries the rest of the command's chain on, past its commit.
         val next = wait?.afterCommitted()?.takeIf { it.remaining.isNotEmpty() }
         settlement.rejection?.let { rejection ->
-            reply(wire.copyWith(ref = command.ref), rejection.toError(), next, settlement.committed.version)
+            receipts.rejected(wire, rejection.toError(), next, settlement.committed.version, command.ref)
             return handledOf(settlement)
         }
         // A busy node is backpressure: the subscription retries without spending its budget.
@@ -263,8 +267,28 @@ class CommandIntake internal constructor(
         if (settlement.failed) {
             throw intakeFailureOf(wire.id, wire.ref, settlement)
         }
-        replyCommitted(wire, settlement.committed, next)
+        receipts.committed(wire, settlement.committed, next)
         return handledOf(settlement)
+    }
+
+    /**
+     * Refuses [wire], which this node does not read as a command of [type] of [model] (null when it has none of the
+     * name), with [error], unless the server itself made it and its request committed: that commit then answers it, a
+     * duplicate, and nothing runs ([ServiceCommandAdmission.unreadRetryOf], #11059).
+     */
+    private suspend fun unread(
+        model: AggregateModel<*>,
+        type: CommandType?,
+        wire: CommandWire,
+        wait: WaitContext?,
+        at: LogPosition?,
+        error: ErrorInfo,
+    ): HandledEntry = when (val retry = admission.unreadRetryOf(model, type, wire, coordinator)) {
+        null -> refuse(wire, wait, at, error)
+        is UnreadRetry.Voided -> refuse(wire, wait, at, retry.error)
+        is UnreadRetry.Answered -> {
+            settled(wire, retry.command, coordinator.answered(model, retry.command, wait, retry.known), wait)
+        }
     }
 
     /**
@@ -309,7 +333,7 @@ class CommandIntake internal constructor(
 
     /** Runs the `wow.ledger.*` record [wire]: its refusal is settled as any other's ([settleRefused], #8133). */
     private suspend fun executeLedger(wire: CommandWire, at: LogPosition?) {
-        ledger.execute(wire)?.let { settleRefused(wire, at, it) { reply(wire, it, null) } }
+        ledger.execute(wire)?.let { settleRefused(wire, at, it) { receipts.rejected(wire, it, null) } }
     }
 
     /**
@@ -326,28 +350,20 @@ class CommandIntake internal constructor(
     }
 
     /**
-     * Refuses [wire], of an aggregate type or a command type this context does not know, as
-     * [FrameworkCodes.COMMAND_UNHANDLED]: a sender's mistake, or a contract the sender has and this service does
-     * not yet, which no retry here mends. It is the sender's rejection, not a failure of the aggregate it names, so
-     * the command is settled and that aggregate's later commands go on, once the checkpoint is stored past it. No aggregate decided it, so the wait ends
-     * here: the node waiting on [wait], unless the wait has expired, is signalled the rejection at the context's
-     * ACCEPTED, as the gateway answers its own refusals: the request id was not looked up, so it says nothing of an
-     * earlier attempt under it (#10749). The receipt goes where [wire] says,
-     * but unlike a decide function's rejection it carries neither the rest of the wait chain nor a version; the
-     * sender's saga takes it in its `@OnRejected` handler, or parks there without one.
+     * The refusal, saying [message], of an aggregate type or a command type this context does not know: a sender's
+     * mistake, or a contract the sender has and this service does not yet, which no retry here mends.
      */
-    private suspend fun unhandled(
-        wire: CommandWire,
-        wait: WaitContext?,
-        at: LogPosition?,
-        message: String,
-    ): HandledEntry =
-        refuse(wire, wait, at, ErrorInfo(FrameworkCodes.COMMAND_UNHANDLED, message))
+    private fun unhandled(message: String) = ErrorInfo(FrameworkCodes.COMMAND_UNHANDLED, message)
 
     /**
-     * Refuses [wire] with [error] before any aggregate decides it, as [unhandled] says: the waiting node is signalled
-     * the rejection while the wait lasts, and the receipt goes where [wire] says ([settleRefused]). Nothing holds the
-     * refusal: a handling of [wire] again decides it again ([HandledEntry.UNRECORDED]).
+     * Refuses [wire] with [error] before any aggregate decides it: the sender's rejection, not a failure of the
+     * aggregate it names, so the command is settled and that aggregate's later commands go on, once the checkpoint is
+     * stored past it. The node waiting on [wait], while the wait lasts, is signalled the rejection at the context's
+     * ACCEPTED, as the gateway answers its own refusals: it says nothing of an earlier attempt under the request id,
+     * looked up for the server's own commands alone (#10749, #11059). The receipt goes where [wire] says
+     * ([settleRefused]), with neither the rest of the wait chain nor a version, as a decide function's rejection has;
+     * the sender's saga takes it in its `@OnRejected` handler, or parks there without one. Nothing holds the refusal: a
+     * handling of [wire] again decides it again ([HandledEntry.UNRECORDED]).
      */
     private suspend fun refuse(
         wire: CommandWire,
@@ -359,7 +375,7 @@ class CommandIntake internal constructor(
         logger.warn { "Command ${wire.id} (${wire.type}) on ${wire.ref} is refused: ${error.code} ${error.message}" }
         wait?.takeUnless { it.expiredAt(clock.millis()) }
             ?.let { coordinator.signal(it, wire.refused(error, clock.millis())) }
-        reply(wire, error, null)
+        receipts.rejected(wire, error, null)
     }
 
     /**
@@ -459,105 +475,6 @@ class CommandIntake internal constructor(
         val remaining = due - now
         // Guard against Long subtraction overflow if `now` is negative and `due` is near Long.MAX_VALUE.
         delay(if (remaining < 0) maxScheduleWait else minOf(remaining.milliseconds, maxScheduleWait))
-    }
-
-    /**
-     * Sends the success receipt of [wire], committed with [result], to where it says when it asks for one,
-     * and waits for the broker.
-     */
-    private suspend fun replyCommitted(wire: CommandWire, result: CommandResult, wait: WaitContext?) {
-        val replyTo = wire.replyTo?.takeIf { it.committed } ?: return
-        val committed = CommandReceipt.Committed<Any>(
-            commandId = wire.id,
-            commandType = wire.type,
-            ref = result.ref,
-            version = checkNotNull(result.version) { "A committed command's result carries its version." },
-            result = result,
-            causation = wire.causation ?: Causation(wire.id, wire.id),
-            executionId = replyTo.executionId(),
-            operator = wire.operator,
-            scope = wire.scope,
-            headers = RequestFacts.propagatedOf(wire.headers),
-        )
-        // The receipt goes on in the trace the command was executed in.
-        sendReceipt(wire, replyTo.context, CommandMessages.receipt(committed, currentCoroutineContext().trace, wait))
-    }
-
-    /** Sends the receipt of [wire]'s rejection with [error] to where it says, and waits for the broker. */
-    private suspend fun reply(wire: CommandWire, error: ErrorInfo, wait: WaitContext?, version: Int? = null) {
-        val replyTo = wire.replyTo
-        if (replyTo == null) {
-            // A business rejection is an outcome, not an incident: no INFO line per command.
-            logger.debug { "Command ${wire.id} on ${wire.ref} was rejected: ${error.code} ${error.message}" }
-            return
-        }
-        val rejected = CommandReceipt.Rejected<Any>(
-            commandId = wire.id,
-            commandType = wire.type,
-            ref = wire.ref,
-            error = error,
-            causation = wire.causation ?: Causation(wire.id, wire.id),
-            executionId = replyTo.executionId(),
-            operator = wire.operator,
-            scope = wire.scope,
-            headers = RequestFacts.propagatedOf(wire.headers),
-            version = version,
-        )
-        // The receipt goes on in the trace the command was executed in.
-        sendReceipt(wire, replyTo.context, CommandMessages.receipt(rejected, currentCoroutineContext().trace, wait))
-    }
-
-    /**
-     * Sends [receipt], of [wire]'s command, to the receipts topic of [replyTo], the context the command's record names,
-     * and waits for the broker. A send the transport could not have acknowledged
-     * ([TransportUnavailableException]) is told apart by whether the broker answers the node ([undeliverable]):
-     *
-     * - when it does not, the node's transport is out, which every command would meet: the failure is thrown as it is,
-     *   and the partition pauses until the broker is back, parking nothing;
-     * - when it does, the topic is missing, refuses the node's writes, or has a partition that takes no writes (no
-     *   leader, too few replicas in sync, a write that timed out), which only the commands that reply there meet
-     *   (#7804): an [UndeliverableReceiptException], that command's own failure, retried and then parked with a reason
-     *   naming the topic, while the partition's other aggregates go on, however many of them fail so.
-     *
-     * A receipt the transport refuses for good (a record past the broker's size, a topic name it does not take) parks
-     * the command at once, as any [me.ahoo.wow.spi.transport.TransportRefusedException] does.
-     */
-    private suspend fun sendReceipt(wire: CommandWire, replyTo: String, receipt: TopicMessage) {
-        val topic = topics.receiptsOf(replyTo)
-        try {
-            producer.send(topic, receipt)
-        } catch (unavailable: TransportUnavailableException) {
-            throw undeliverable(wire, topic, unavailable)
-        }
-    }
-
-    /**
-     * What the failed send of [wire]'s receipt to [topic] ([unavailable]) is, by asking the node's admin
-     * ([SourceTopics.admin]): the send's failure as it is, an outage, when the admin does not describe the intake's own
-     * command topic, which the node reads, or the node has none; else an [UndeliverableReceiptException], [topic]
-     * [missing][UndeliverableReceiptException.missing] when the admin describes it as absent.
-     */
-    private suspend fun undeliverable(
-        wire: CommandWire,
-        topic: String,
-        unavailable: TransportUnavailableException,
-    ): Exception {
-        val admin = topics.admin ?: return unavailable
-        described(admin, topics.commandsOf(context)) ?: return unavailable
-        val missing = described(admin, topic)?.containsKey(topic) == false
-        return UndeliverableReceiptException(topic, wire.id, missing, unavailable)
-    }
-
-    /**
-     * What [admin] describes of [topic]: its partitions when it exists, an empty map when it does not, null when the
-     * admin fails, whatever its failure. Its own cancellation, the attempt's timeout among them, goes on.
-     */
-    private suspend fun described(admin: TopicAdmin, topic: String): Map<String, Int>? = try {
-        admin.partitions(setOf(topic))
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (@Suppress("TooGenericExceptionCaught") _: Exception) {
-        null
     }
 
     @InternalWowApi

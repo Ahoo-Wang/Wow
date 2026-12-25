@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.timer
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.Kernel
@@ -40,6 +41,7 @@ import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.runtime.wait.WaitRegistry
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.id.IdGenerators
+import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.wait.Origin
@@ -156,6 +158,26 @@ class TimerCommandValidationTest {
         firer.fire(stale).assert().isEqualTo(TimerOutcomes.COMMITTED)
         log.read(CART.ref(TENANT, "alice")).toList().map { it.commandId }.assert().containsExactly("wow:t-stale#1")
     }
+
+    @Test
+    fun `a timer's committed command refused for its tenant by now should be a duplicate, not rejected (#11059)`(): Unit =
+        runBlocking {
+            val slot = timer("t-tenant", """["apple"]""").copyWith(
+                target = CART.ref("other", "alice"),
+                causation = Causation("root", "${CART.ref(TENANT, "owner")}@1"),
+            )
+            firer.fire(slot).assert().isEqualTo(TimerOutcomes.COMMITTED)
+            val fixed = ContextTimerFirer(
+                listOf(cart),
+                coordinator,
+                admissionOf(
+                    CreationIds(IdGenerators.DEFAULT, CommittedRequests.of(reads)),
+                    tenants = TenantPolicy.fixed(mapOf(CART to "one")),
+                ),
+            )
+            fixed.fire(slot).assert().isEqualTo(TimerOutcomes.DUPLICATE)
+            fixed.fire(slot.copyWith(id = "t-tenant-new")).assert().isEqualTo(TimerOutcomes.REJECTED)
+        }
 
     @Test
     fun `a timer of a command type its target's model no longer has fails its firing, naming the type`() {

@@ -35,6 +35,8 @@ import me.ahoo.wow.runtime.admission.AdmissionIdentity.unaddressed
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.wait.WaitCoordinator
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
@@ -65,6 +67,10 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  *    ([AdmissionIdentity.unaddressed]).
  * 5. It is sent in that tenant, and a creation that names no aggregate takes the id its request created, or a new
  *    one, from [creations].
+ *
+ * A server-owned command ([isTheServersOwn], carrying no caller) refused by 1, 2 or 4 is looked up in [creations]
+ * first: one that committed goes on to be answered as its duplicate, as in 3 ([RefusedRetries.ofForm], #11059). So is
+ * one whose command type or body the intake no longer reads ([unreadRetryOf]).
  *
  * All of it is one step ([admit]), whose refusal is answered by the caller before any aggregate decides the command, as
  * its path answers one: a saga's rejected command, a timer's rejected command, or the intake's rejection receipt.
@@ -134,19 +140,65 @@ internal class ServiceCommandAdmission(
         coordinator: WaitCoordinator,
         onRefused: (ErrorInfo) -> Nothing,
     ): Command<C> {
-        malformed(command, acting)?.let(onRefused)
+        malformed(command, acting)?.let { malformed ->
+            val sent = command.copyWith(ref = targetOf(command, acting) ?: command.ref)
+            return refusedRetries.ofForm(model, sent, coordinator).orRefuse(malformed, onRefused)
+        }
         val ref = refOf(command, acting)
         val sent = if (ref === command.ref) command else command.copyWith(ref = ref)
         invalid(model, sent)?.let { invalid ->
-            return when (val retry = refusedRetries.of(model, sent, coordinator)) {
-                null -> onRefused(invalid)
-                is RefusedRetry.Voided -> onRefused(retry.error)
-                is RefusedRetry.Admitted -> retry.command
-            }
+            return refusedRetries.of(model, sent, coordinator).orRefuse(invalid, onRefused)
         }
         // One that names none and cannot be given one (no owner to take it from, or no creation) is the sender's mistake.
-        unaddressed(model, sent)?.let(onRefused)
+        unaddressed(model, sent)?.let {
+            return refusedRetries.ofForm(model, sent, coordinator).orRefuse(it, onRefused)
+        }
         return creations.assign(model, sent) ?: onRefused(CreationIds.voided(sent.requestId))
+    }
+
+    /** The command this retry admits, for its commit to answer; else refused with [refusal], or as a voided request. */
+    private inline fun <C : Any> RefusedRetry<C>?.orRefuse(
+        refusal: ErrorInfo,
+        onRefused: (ErrorInfo) -> Nothing,
+    ): Command<C> = when (this) {
+        null -> onRefused(refusal)
+        is RefusedRetry.Voided -> onRefused(error)
+        is RefusedRetry.Admitted -> command
+    }
+
+    /**
+     * What the command [wire] holds, of [type] of [model] (null when it has none of the name), is a retry of, though
+     * this node does not read it: its request's commit, or its void. Null when the refusal stands: its request is not
+     * used, is another command's, or [wire] is not the server's own ([isTheServersOwn]): one a relaying node marked, or
+     * one that carries a caller, is looked up nowhere (#11059). A lookup that fails is thrown ([findOrUnknown]).
+     */
+    suspend fun unreadRetryOf(
+        model: AggregateModel<*>,
+        type: CommandType?,
+        wire: CommandWire,
+        coordinator: WaitCoordinator,
+    ): UnreadRetry? {
+        val own = !wire.relayed && wire.caller == null && wire.causation != null
+        if (!own || wire.id.isBlank() || wire.requestId.isBlank()) return null
+        // Without what a command's build may refuse, headers and expected version, and what no answer reads.
+        val unread = Command(
+            id = wire.id,
+            requestId = wire.requestId,
+            ref = wire.ref,
+            body = Unit,
+            scope = wire.scope,
+            causation = wire.causation,
+            operator = wire.operator,
+            assigned = wire.assigned,
+        )
+        val ref = model.keyRefOf(targetOf(unread, wire.actingTenant) ?: wire.ref, wire.scope)
+        if (!findable(ref, wire.requestId)) return null
+        return when (val held = findOrUnknown { creations.find(ref, wire.requestId) }) {
+            null -> null
+            RequestLookup.Voided -> UnreadRetry.Voided(CreationIds.voided(wire.requestId))
+            is EventStreamRecord ->
+                coordinator.unreadRetryOf(model, type, setOf(wire.type), unread.copyWith(ref = ref), held)
+        }
     }
 
     /** Why [command], sent for the [acting] tenant, is malformed (1 and 2); null when it is not. */

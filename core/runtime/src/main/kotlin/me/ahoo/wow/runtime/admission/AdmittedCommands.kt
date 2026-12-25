@@ -24,9 +24,6 @@ import me.ahoo.wow.runtime.wait.WaitOptions
  * The command [request] becomes: [resolved], with the ids and the ref admission decided ([facts]), in [scope], recording
  * [operator] and [caller]. A creation that names no aggregate names none yet: the gateway gives it its id last, or finds
  * the one its request created ([RefusedRetries]).
- *
- * Its wait is the request's plan, or the default one, within [options]. A synchronous call waits for COMMITTED, within what its
- * caller states, which waits that long and a grace for the answer (#7787).
  */
 internal fun commandOf(
     request: ServerCommandRequest,
@@ -37,12 +34,6 @@ internal fun commandOf(
     caller: Caller?,
     options: WaitOptions,
 ): Command<*> {
-    val call = request.call
-    val plan = if (call != null) {
-        WaitPlan.COMMITTED.within(request.wait?.timeout ?: options.defaultTimeout)
-    } else {
-        request.wait ?: WaitPlan.DEFAULT.within(options.defaultTimeout)
-    }
     return Command(
         id = facts.commandId,
         requestId = facts.requestId,
@@ -51,9 +42,22 @@ internal fun commandOf(
         expectedVersion = request.expectedVersion,
         scope = scope,
         headers = resolved.headers,
-        causation = call?.causation,
+        causation = request.call?.causation,
         operator = operator,
-        wait = plan.within(minOf(plan.timeout, options.maxTimeout)),
+        wait = planOf(request, options),
         caller = caller,
     )
+}
+
+/**
+ * The wait of [request]'s command: the request's plan, or the default one, within [options]. A synchronous call waits
+ * for COMMITTED, within what its caller states, which waits that long and a grace for the answer (#7787).
+ */
+internal fun planOf(request: ServerCommandRequest, options: WaitOptions): WaitPlan {
+    val plan = if (request.call != null) {
+        WaitPlan.COMMITTED.within(request.wait?.timeout ?: options.defaultTimeout)
+    } else {
+        request.wait ?: WaitPlan.DEFAULT.within(options.defaultTimeout)
+    }
+    return plan.within(minOf(plan.timeout, options.maxTimeout))
 }

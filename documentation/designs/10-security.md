@@ -77,11 +77,11 @@ Wow 不认证终端用户。登录、令牌、限流、CORS 与对外的 TLS 归
 
 ### 准入拒绝时不凭请求 ID 泄露提交
 
-请求 ID 可能猜得出，调用方也可能已够不到聚合。所以请求本身被授权器、许可、平台角色或租户拒绝的，从不查，答复与没用过的一字不差。只有[校验不过的](02-write-path.md#校验不过先查这个请求提交过没有)与[转换过的](02-write-path.md#转换换了结果先查这个输入提交过没有)才查，内核会当重复答才告诉；转换过的先问授权器。不准就照原来的拒绝答；有去处的照那里答，至多准入答“不存在”，不提交，不了结。例外与内核一致：已作废答 `wow.command.request-voided`（不带作用域、说明未提交），判不出答 `wow.command.unknown`。
+请求 ID 可能猜得出，调用方也可能已够不到聚合。调用方被授权器、许可、平台角色或租户拒绝的，从不查，答复与没用过的一样；格式不对的，只查[服务自己发的](02-write-path.md#自己发的命令读不懂先查提交过没有)。[校验不过的](02-write-path.md#校验不过先查这个请求提交过没有)与[转换过的](02-write-path.md#转换换了结果先查这个输入提交过没有)，内核会当重复答才告诉；转换过的先问授权器。不准就照原来的拒绝答，有去处的至多准入答“不存在”，不提交。已作废答 `wow.command.request-voided`，判不出答 `wow.command.unknown`。
 
 - 没取：授权拒绝也查，会泄露提交；查到直接送内核，“不存在”与“无效”之差说出同一件事
-- 守住：`RefusedRetriesSecurityTest` `TransformedRetriesSecurityTest` `KernelRetriesTest`
-- 来历：#10852 #10876
+- 守住：`RefusedRetriesSecurityTest` `TransformedRetriesSecurityTest` `CallRetriesTest`
+- 来历：#10852 #10876 #11059
 
 ### 结果未定的命令只认原发送方
 

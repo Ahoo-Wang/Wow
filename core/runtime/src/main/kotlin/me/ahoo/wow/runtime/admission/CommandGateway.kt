@@ -44,7 +44,6 @@ import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CallerAdmission
-import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.RejectionLog
 import me.ahoo.wow.kernel.RetryCheckUnknownException
 import me.ahoo.wow.kernel.WritePolicies
@@ -152,6 +151,9 @@ import kotlin.time.Duration
  *    [default timeout][me.ahoo.wow.runtime.wait.WaitOptions.defaultTimeout] ([defaultWaitTimeout]) when it names none;
  *    its timeout capped by the coordinator's [maximum][me.ahoo.wow.runtime.wait.WaitOptions.maxTimeout].
  *
+ * A service's own call (a saga's `context.call`) that its form refuses, in steps 1, 2 and 4, is looked up in [committed]
+ * once it is authorized: one that committed is answered by that commit ([CallRetries], #11059). A caller's is not.
+ *
  * The coordinator then checks the plan, routes the command and waits for it; deduplication by request id and the
  * check that an existing aggregate belongs to the command's scope are the kernel's.
  *
@@ -237,14 +239,15 @@ class CommandGateway @InternalWowApi constructor(
     private val peerAdmission: PeerAdmission?
 
     /** Step 5: the transformers, and the command each makes of the one a request names. */
-    private val transformations = Transformations(
-        registry,
-        transformers,
-        tenants,
-        this.authorizer,
-        policies,
-        TransformedRetries(registry, tenants, this.authorizer, policies, committed, this.coordinators),
-    )
+    private val transformedRetries =
+        TransformedRetries(registry, tenants, this.authorizer, policies, committed, this.coordinators)
+    private val transformations =
+        Transformations(registry, transformers, tenants, this.authorizer, policies, transformedRetries)
+
+    /** What a service's own call refused for its form is, when its request was used before. */
+    private val callRetries = transformations.transformers.keys.let {
+        CallRetries(registry, it, tenants, this.authorizer, policies, committed, this.coordinators, transformedRetries)
+    }
 
     /** Whether the node admits commands now, by its state; the node's lifecycle opens it once the node can join. */
     internal val gate = NodeGate(started)
@@ -520,7 +523,7 @@ class CommandGateway @InternalWowApi constructor(
             clock,
         )
         return try {
-            val admission = admit(request, facts)
+            val admission = admit(request, facts).let { callRetries.of(request, facts, it) ?: it }
             // Admitted once the close stopped waiting for it (its plugins outlived the bound): refused as one after the
             // close, so that nothing is launched on the cancelled scope nor sent, and no caller is told ACCEPTED.
             if (!detached.isActive && admission !is Admission.Refused) gate.closing(facts) else admission
@@ -540,21 +543,20 @@ class CommandGateway @InternalWowApi constructor(
         val model = registry.find(facts.type) ?: return peerAdmission?.admitPeer(request, facts)
             ?: facts.refuse(FrameworkCodes.COMMAND_UNHANDLED, "No aggregate ${facts.type} is served here.")
         val unhandled = "${facts.type} has no command ${request.command}."
-        val commandType = model.resolve(facts.type, request.command)
-            ?: return facts.refuse(FrameworkCodes.COMMAND_UNHANDLED, unhandled)
+        val commandType = model.commandNamed(request.command)
+            ?: return facts.form(facts.refuse(FrameworkCodes.COMMAND_UNHANDLED, unhandled))
         val transformer = transformations.transformers[commandType.name]
         val decider = model.decider(commandType.type)
         if (decider == null && transformer == null) {
-            return facts.refuse(FrameworkCodes.COMMAND_UNHANDLED, unhandled)
+            return facts.form(facts.refuse(FrameworkCodes.COMMAND_UNHANDLED, unhandled))
         }
         facts.function = functionOf(facts.type, commandType)
         // 2. The identity.
         val creation = decider?.creation ?: Creation.NONE
         val owned = model.idSource == AggregateIdSource.OWNER
         val fromBody = decider != null && model.idFromBody(commandType.type)
-        identityConflict(request, creation, transformed = transformer != null || owned || fromBody)?.let {
-            return facts.refuse(FrameworkCodes.COMMAND_MALFORMED, it)
-        }
+        identityConflict(request, creation, transformed = transformer != null || owned || fromBody)
+            ?.let { return facts.malformed(it) }
         val call = request.call
         callProblem(request)?.let { (code, message) -> return facts.refuse(code, message) }
         val root = call?.request
@@ -583,11 +585,12 @@ class CommandGateway @InternalWowApi constructor(
         val scope = origin.scope
         // Before any store is read for the request, the creation lookup by its request id included.
         AggregateIds.oversized(facts.requestId, request.aggregateId, tenantId, scope)
-            ?.let { return facts.refuse(FrameworkCodes.COMMAND_MALFORMED, it) }
+            ?.let { return facts.malformed(it) }
         // A command whose body names its aggregate is read now, so that its authorization names that aggregate.
         val early = if (fromBody) {
-            bodies.bodyProblem(request.body)?.let { return facts.refuse(FrameworkCodes.COMMAND_MALFORMED, it) }
-            bodies.decode(request.body, commandType.type).orElse { return facts.undecodable(it, commandType.name) }
+            bodies.bodyProblem(request.body)?.let { return facts.malformed(it) }
+            bodies.decode(request.body, commandType.type)
+                .orElse { return facts.form(facts.undecodable(it, commandType.name)) }
         } else {
             null
         }
@@ -605,7 +608,7 @@ class CommandGateway @InternalWowApi constructor(
             when (named) {
                 is BodyId.Refused -> {
                     facts.ref = facts.type.ref(tenantId, request.aggregateId ?: UNADDRESSED)
-                    return facts.refuse(FrameworkCodes.COMMAND_MALFORMED, named.message)
+                    return facts.malformed(named.message)
                 }
 
                 is BodyId.Of -> named.id
@@ -618,12 +621,14 @@ class CommandGateway @InternalWowApi constructor(
         // 3. Action-level authorization.
         authorizer.refusalOf(sender, CommandAction(commandType, facts.ref, scope, creation, request.vouched))
             ?.let { return facts.refuse(it) }
+        facts.authorized = facts.ref
         // 4. The body, unless it was read for its aggregate.
         val decoded = early ?: run {
-            bodies.bodyProblem(request.body)?.let { return facts.refuse(FrameworkCodes.COMMAND_MALFORMED, it) }
-            bodies.decode(request.body, commandType.type).orElse { return facts.undecodable(it, commandType.name) }
+            bodies.bodyProblem(request.body)?.let { return facts.malformed(it) }
+            bodies.decode(request.body, commandType.type)
+                .orElse { return facts.form(facts.undecodable(it, commandType.name)) }
         }
-        AggregateIds.oversizedBody(decoded.value)?.let { return facts.refuse(FrameworkCodes.COMMAND_MALFORMED, it) }
+        AggregateIds.oversizedBody(decoded.value)?.let { return facts.malformed(it) }
         // 5. The transformation.
         val headers = headersOf(request, origin)
         var command = Resolved(model, commandType, decoded.value, headers)
@@ -687,12 +692,5 @@ class CommandGateway @InternalWowApi constructor(
         private const val RETRY_UNKNOWN: String = "The outcome of this request is not known."
 
         private val logger = KotlinLogging.logger {}
-
-        /** The command [command] of [type] names: decided by the model or mounted under it. */
-        private fun AggregateModel<*>.resolve(type: AggregateType, command: String): CommandType? =
-            findCommandType(command)
-                ?: findCommandType("$type.$command")
-                ?: findMountedCommandType(command)
-                ?: findMountedCommandType("$type.$command")
     }
 }
