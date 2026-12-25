@@ -30,7 +30,6 @@ import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
 import me.ahoo.wow.spi.sink.SinkRefusedException
 import me.ahoo.wow.spi.sink.StateSink
 import me.ahoo.wow.spi.state.StateEventRecord
-import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -114,13 +113,20 @@ class ClickHouseSink internal constructor(
     @Volatile
     private var checkedAt: Long? = null
 
-    /** With `ddl=none`, whether the tables' comments were checked once without finding another format. */
+    /** With `ddl=none`, whether the tables' comments were checked without finding another format. */
     @Volatile
     private var formatChecked = false
 
     /** With `ddl=none`, whether the `wow_catalog` rows were described without failing; a failure is tried again. */
     @Volatile
     private var catalogTried = false
+
+    /**
+     * With `ddl=none`, set when a table operation fails with `UNKNOWN_TABLE` (60) or `UNKNOWN_DATABASE` (81) so format
+     * comments and `wow_catalog` UUIDs are re-checked on subsequent writes until an insert succeeds.
+     */
+    @Volatile
+    private var recheckOnWrite = false
 
     init {
         require(batchSize >= 1) { "A batch holds at least one record." }
@@ -143,7 +149,7 @@ class ClickHouseSink internal constructor(
     override val stampsHistory: Boolean get() = false
 
     override val prepared: Boolean
-        get() = catalogWriter.issue == null && (if (ddl.checks) checkedAt != null else catalogTried)
+        get() = catalogWriter.issue == null && (if (ddl.checks) checkedAt != null else catalogTried && !recheckOnWrite)
 
     override fun preparationIssues(): Map<String, Any?> = catalogWriter.issues()
 
@@ -165,7 +171,10 @@ class ClickHouseSink internal constructor(
                 history = history,
                 includeClientFacts = includeClientFacts,
             ) { chunk, write ->
-                insertChecked(table, tokenOf(chunk), write)
+                onTables { statements.insert(table, tokenOf(chunk), write) }
+            }
+            if (recheckOnWrite) {
+                recheckOnWrite = false
             }
         }
     }
@@ -185,42 +194,42 @@ class ClickHouseSink internal constructor(
         val table = schema.qualified(schema.state)
         val refs = active.mapTo(LinkedHashSet(active.size)) { it.ref }
         return inserting.withLock {
-            val current = statements.stateRows(schema.database, schema.state, refs)
+            val current = onTables { statements.stateRows(schema.database, schema.state, refs) }
             val updates = ClickHouseAccessStamps.prepareUpdates(schema.type, current, active)
             if (updates.isEmpty()) {
                 return@withLock 0
             }
             ClickHouseRows.forEachBatch(updates, batchSize, maxBatchBytes, { it.bytes.size.toLong() }) { chunk ->
                 val token = ClickHouseAccessStamps.tokenOf(chunk, clock(), stampSeq.incrementAndGet(), instanceId)
-                insertChecked(table, token) { output ->
-                    chunk.forEach { output.write(it.bytes) }
+                onTables {
+                    statements.insert(table, token) { output ->
+                        chunk.forEach { output.write(it.bytes) }
+                    }
                 }
             }
             updates.size
         }
     }
 
-    private suspend fun insertChecked(table: String, token: String, write: (OutputStream) -> Unit) {
-        val failure = try {
-            statements.insert(table, token, write)
-            return
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (unavailable: StorageUnavailableException) {
-            unavailable
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // Non-transient insert errors trigger immediate DDL recheck.
-            other: Exception,
-        ) {
-            if (ddl.checks && !ClickHouseFailures.isUnavailable(other)) {
-                checkedAt = null
-                if (ClickHouseFailures.codeOf(other) == ClickHouseFailures.UNKNOWN_TABLE_CODE) {
-                    validator.checkNotRemoved(processor, sinkCheckpoints, cause = other)
-                }
+    private suspend fun <T> onTables(statement: suspend () -> T): T = try {
+        statement()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (unavailable: StorageUnavailableException) {
+        throw unavailable
+    } catch (
+        // Non-transient table errors trigger immediate recheck and removal check.
+        @Suppress("TooGenericExceptionCaught")
+        other: Exception,
+    ) {
+        if (!ClickHouseFailures.isUnavailable(other)) {
+            checkedAt = null
+            if (ClickHouseFailures.isMissingObject(other)) {
+                recheckOnWrite = true
+                validator.checkNotRemoved(processor, sinkCheckpoints, cause = other)
             }
-            other
         }
-        throw failure
+        throw other
     }
 
     /**
@@ -252,14 +261,17 @@ class ClickHouseSink internal constructor(
         }
     }
 
+    private fun uncheckedPrepareDue(): Boolean = !formatChecked || !catalogTried || recheckOnWrite
+
     private suspend fun prepareUnchecked() {
-        if (!formatChecked || !catalogTried || catalogWriter.refreshDue()) {
+        if (uncheckedPrepareDue() || catalogWriter.refreshDue()) {
             preparation.withLock {
-                if (!formatChecked) {
+                val force = recheckOnWrite
+                if (!formatChecked || force) {
                     validator.checkFormats()
                     formatChecked = true
                 }
-                if (!catalogTried || catalogWriter.refreshDue()) {
+                if (!catalogTried || force || catalogWriter.refreshDue()) {
                     val described = catalogWriter.describe()
                     if (described || catalogWriter.issue?.reason == ClickHouseCatalogWriter.UUID_UNREADABLE) {
                         catalogTried = true
@@ -271,7 +283,7 @@ class ClickHouseSink internal constructor(
 
     override suspend fun retryPreparation() {
         if (!ddl.checks) {
-            if (!formatChecked || !catalogTried) {
+            if (uncheckedPrepareDue()) {
                 prepare()
                 return
             }

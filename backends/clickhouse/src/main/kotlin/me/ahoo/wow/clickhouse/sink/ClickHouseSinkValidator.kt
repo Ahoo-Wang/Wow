@@ -20,7 +20,7 @@ import me.ahoo.wow.spi.sink.SinkRefusedException
 
 /**
  * Validates a [ClickHouseSink]'s tables, views, formats, engines, TTLs and flat-view lineage against [schema] using a
- * batched [TableMetadataSnapshot] (and one-shot comment format checks under `ddl=none`).
+ * batched [TableMetadataSnapshot] (and comment format checks under `ddl=none`).
  */
 internal class ClickHouseSinkValidator(
     private val schema: ClickHouseSinkSchema,
@@ -41,11 +41,13 @@ internal class ClickHouseSinkValidator(
     fun healthIssues(): Map<String, Any?> = flatViewIssue?.let { mapOf(ClickHouseSink.FLAT_VIEW_ISSUE to it) } ?: emptyMap()
 
     /**
-     * Refuses preparation when any table or materialized view holding log rows (everything in
+     * Refuses preparation or writes when any table or materialized view holding log rows (everything in
      * [ClickHouseSinkSchema.expected] except `_state_flat`, which holds no rows of its own) is missing while a
      * checkpoint of this sink generation ([processor]) has already advanced past `0`: the destination was removed under
      * the sink and must not be recreated empty. Reuses [snapshot] when provided so steady-state preparation issues no
-     * extra metadata queries.
+     * extra metadata queries; any object absent from [snapshot] (or checked without one) is verified via
+     * [ClickHouseStatements.tableExists] (`EXISTS TABLE`), where `ACCESS_DENIED` (497) counts as present so a
+     * least-privilege account does not treat grant-hidden tables as removed.
      */
     suspend fun checkNotRemoved(
         processor: String,
@@ -61,9 +63,9 @@ internal class ClickHouseSinkValidator(
                 val comment = if (snapshot != null && name in snapshot.queried) {
                     snapshot.comment(name)
                 } else {
-                    statements.comment(schema.database, name)
+                    null
                 }
-                comment == null
+                comment == null && !statements.tableExists(schema.database, name)
             }
         if (missing.isEmpty()) return
         if (sinkCheckpoints.hasAdvanced(schema.type, processor)) {

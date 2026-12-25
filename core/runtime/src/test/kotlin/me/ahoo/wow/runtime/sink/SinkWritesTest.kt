@@ -26,6 +26,7 @@ import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.sink.Sink
+import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
 import me.ahoo.wow.spi.sink.SinkRefusedException
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.subscription.FailureClass
@@ -189,8 +190,8 @@ class SinkWritesTest {
                 it.done.assert().isEqualTo(0)
                 it.failure.assert().isInstanceOf(TransportUnavailableException::class.java)
             }
-            // 1 init + 1 failed batch + 2 alone calls (not 4 record-by-record calls).
-            batchingSink.count.assert().isEqualTo(4)
+            // 1 init + 1 failed batch + 1 alone call (stops remaining runs immediately, no record-by-record fan-out).
+            batchingSink.count.assert().isEqualTo(3)
         }
 
     @Test
@@ -243,12 +244,12 @@ class SinkWritesTest {
             val (b, c) = together.awaitAll()
             b.done.assert().isEqualTo(0)
             b.failure.assert().isInstanceOf(StorageUnavailableException::class.java)
-            c.done.assert().isEqualTo(1)
+            c.done.assert().isEqualTo(0)
+            c.failure.assert().isInstanceOf(StorageUnavailableException::class.java)
             writes.assert().containsExactly(
                 listOf("a@1"),
                 listOf("b@1", "b@2", "c@1"),
                 listOf("b@1", "b@2"),
-                listOf("c@1"),
             )
         }
 
@@ -549,14 +550,66 @@ class SinkWritesTest {
                 it.done.assert().isEqualTo(0)
                 it.failure.assert().isInstanceOf(SinkRefusedException::class.java)
             }
-            // 1 init + 1 failed batch + 2 alone calls (neither fanning out to record-by-record).
-            batchingSink.count.assert().isEqualTo(4)
+            // 1 init + 1 failed batch + 1 alone call (stops remaining runs immediately, no record-by-record fan-out).
+            batchingSink.count.assert().isEqualTo(3)
         }
 
     @Test
     fun `SinkRefusedException remains recoverable in RuntimeFailures`() {
         RuntimeFailures.DEFAULT.classify(SinkRefusedException("table missing"), null)
             .assert().isEqualTo(FailureClass.RECOVERABLE)
+    }
+
+    @Test
+    fun `a batch failing with SinkDestinationRemovedException fails every run in one write without isolating runs or records`(): Unit =
+        runBlocking {
+            val writes = SinkWrites(sink, 8)
+            sink.failAll = SinkDestinationRemovedException("shop__order__state was removed")
+            val written = listOf(run("a", 1, 2), run("b", 1, 2), run("c", 1, 2))
+                .map { async { writes.write(it) } }
+                .awaitAll()
+            written.map { it.done }.assert().containsExactly(0, 0, 0)
+            written.forEach { it.failure.assert().isInstanceOf(SinkDestinationRemovedException::class.java) }
+            sink.writes.size.assert().isEqualTo(1)
+            sink.writes.single().assert().containsExactly("a@1", "a@2", "b@1", "b@2", "c@1", "c@2")
+        }
+
+    @Test
+    fun `a single run failing with SinkDestinationRemovedException during batch isolation stops immediately`(): Unit =
+        runBlocking {
+            val gate = CompletableDeferred<Unit>()
+            val batchingSink = object : Sink {
+                var count = 0
+                override suspend fun write(records: List<StateEventRecord>) {
+                    count++
+                    if (count == 1) {
+                        gate.await()
+                        return
+                    }
+                    require(count != 2) { "batch rejected" }
+                    throw SinkDestinationRemovedException("shop__order__state was removed")
+                }
+            }
+            val w = SinkWrites(batchingSink, 8)
+            val first = async { w.write(run("init", 1)) }
+            eventually { batchingSink.count == 1 }
+            val waiting = listOf(run("a", 1, 2), run("b", 1, 2)).map { async { w.write(it) } }
+            eventually { w.waiting == 2 }
+            gate.complete(Unit)
+            first.await().done.assert().isEqualTo(1)
+            val results = waiting.awaitAll()
+            results.forEach {
+                it.done.assert().isEqualTo(0)
+                it.failure.assert().isInstanceOf(SinkDestinationRemovedException::class.java)
+            }
+            // 1 init + 1 failed batch + 1 alone call (stops remaining runs immediately, no record-by-record fan-out).
+            batchingSink.count.assert().isEqualTo(3)
+        }
+
+    @Test
+    fun `SinkDestinationRemovedException is systemic in RuntimeFailures`() {
+        RuntimeFailures.DEFAULT.classify(SinkDestinationRemovedException("table removed"), null)
+            .assert().isEqualTo(FailureClass.SYSTEMIC)
     }
 
     @Test

@@ -20,6 +20,7 @@ import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.subscription.LeaderBatches
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.sink.Sink
+import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
 import me.ahoo.wow.spi.sink.SinkRefusedException
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.transport.TransportUnavailableException
@@ -59,12 +60,13 @@ internal class Written(val done: Int, val failure: Throwable?)
  *   their order: its lane writes its next run only after this one returned, so two runs of one aggregate are never in
  *   flight together.
  * - **Failures stay each aggregate's**: a batch the sink failed with [StorageUnavailableException],
- *   [TransportUnavailableException] or [SinkRefusedException] fails every run of it without isolating runs or records
- *   (unavailable errors pause the partitions; sink refusals fail the whole batch so the sink itself can back off
+ *   [TransportUnavailableException], [SinkDestinationRemovedException], [SinkRefusedException], a fatal error or its
+ *   own [CancellationException] fails every run of it without isolating runs or records (unavailable and
+ *   destination-removed errors pause the partitions; sink refusals fail the whole batch so the sink itself can back off
  *   preparation probes across both batched writes and lone retries). Any other failure of a batch of several runs
- *   writes each run alone, and a run that fails alone is written record by record: it answers the records written
+ *   writes each run alone, stopping immediately and failing remaining runs if any lone write hits a batch-level
+ *   failure; a run that fails alone with its own error is written record by record: it answers the records written
  *   before the one that failed, and that one's failure, so only its aggregate is retried and parked, from that record.
- *   A fatal error fails every run.
  *   The leader writes them within its own run's timeout: at most [maxBatch] records, as the batch was. A leader that
  *   times out puts the runs it has not ended back, and the next leader goes on from them. The entry that failed is
  *   then handled alone by its lane, with one [Sink.write] of its own outside these batches, so no later batch
@@ -97,32 +99,46 @@ internal class SinkWrites(
                 val run = batch[i]
                 run.end(Written(run.records.size, null))
             }
-        } catch (refused: SinkRefusedException) {
-            currentCoroutineContext().ensureActive()
-            failBatch(batch, refused)
-        } catch (unavailable: StorageUnavailableException) {
-            currentCoroutineContext().ensureActive()
-            failBatch(batch, unavailable)
-        } catch (unavailable: TransportUnavailableException) {
-            currentCoroutineContext().ensureActive()
-            failBatch(batch, unavailable)
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             handleBatchFailure(batch, failure)
         }
     }
 
-    private fun failBatch(batch: List<Run>, failure: Throwable) {
-        batch.forEach { it.end(Written(0, failure)) }
+    private fun failBatch(batch: List<Run>, failure: Throwable, from: Int = 0) {
+        for (i in from until batch.size) {
+            batch[i].end(Written(0, failure))
+        }
     }
 
     private suspend fun handleBatchFailure(batch: List<Run>, failure: Throwable) {
         when {
-            NodeFatals.isFatal(failure) -> failBatch(batch, failure)
-            batch.size > 1 -> batch.forEach { it.end(alone(it.records)) }
+            isBatchFailure(failure) -> failBatch(batch, failure)
+            batch.size > 1 -> isolateRuns(batch)
             else -> batch.single().end(recordByRecord(batch.single().records, failure))
         }
     }
+
+    private suspend fun isolateRuns(batch: List<Run>) {
+        for (i in batch.indices) {
+            val written = alone(batch[i].records)
+            batch[i].end(written)
+            val failure = written.failure
+            if (failure != null && isBatchFailure(failure)) {
+                failBatch(batch, failure, from = i + 1)
+                return
+            }
+        }
+    }
+
+    /** Whether [failure] applies to the sink or batch as a whole and must fail remaining runs without isolating them. */
+    private fun isBatchFailure(failure: Throwable): Boolean =
+        failure is CancellationException ||
+            failure is SinkDestinationRemovedException ||
+            failure is SinkRefusedException ||
+            failure is StorageUnavailableException ||
+            failure is TransportUnavailableException ||
+            NodeFatals.isFatal(failure)
 
     private fun recordsOf(batch: List<Run>): List<StateEventRecord> {
         if (batch.size == 1) {
@@ -144,18 +160,9 @@ internal class SinkWrites(
     private suspend fun alone(records: List<StateEventRecord>): Written = try {
         sink.write(records)
         Written(records.size, null)
-    } catch (refused: SinkRefusedException) {
-        currentCoroutineContext().ensureActive()
-        Written(0, refused)
-    } catch (unavailable: StorageUnavailableException) {
-        currentCoroutineContext().ensureActive()
-        Written(0, unavailable)
-    } catch (unavailable: TransportUnavailableException) {
-        currentCoroutineContext().ensureActive()
-        Written(0, unavailable)
     } catch (failure: Throwable) {
         currentCoroutineContext().ensureActive()
-        if (NodeFatals.isFatal(failure)) Written(0, failure) else recordByRecord(records, failure)
+        if (isBatchFailure(failure)) Written(0, failure) else recordByRecord(records, failure)
     }
 
     /**
