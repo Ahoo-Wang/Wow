@@ -93,6 +93,21 @@ internal object WrittenTypeIdParity {
         }
     }.distinct()
 
+    /** Flattens nested `anyOf`/`oneOf` alternatives (e.g. a two-level `@JsonSubTypes` hierarchy) without cycling. */
+    fun flatAlternatives(
+        walk: WrittenSchemaParity.Walk,
+        schema: Map<String, Any?>,
+        seen: MutableSet<Map<String, Any?>> = java.util.Collections.newSetFromMap(IdentityHashMap()),
+    ): List<Map<String, Any?>> {
+        val direct = walk.alternativesOf(schema)
+        if (direct.isEmpty()) return emptyList()
+        return direct.flatMap { alt ->
+            if (!seen.add(alt)) return@flatMap listOf(alt)
+            val nested = flatAlternatives(walk, alt, seen)
+            if (nested.isNotEmpty()) nested else listOf(alt)
+        }
+    }
+
     /** Matches [branch] against [alternatives] and records a mismatch when its described type id disagrees. */
     fun matchBranch(
         walk: WrittenSchemaParity.Walk,
@@ -170,15 +185,14 @@ internal object WrittenTypeIdParity {
         found: MutableList<String>,
     ): Pair<Map<String, Any?>, String?>? {
         alternatives.firstOrNull { alt ->
-            (alt["prefixItems"] as? List<*>)?.firstOrNull().asSchema()?.let(::literalString) == written
+            prefixItem(alt, 0)?.let(::literalString) == written
         }?.let { tuple ->
-            return (tuple["prefixItems"] as List<*>).getOrNull(1).asSchema()?.let { it to null }
+            return prefixItem(tuple, 1)?.let { it to null }
         }
         if (written != null) {
             for (alt in alternatives) {
-                val prefix = alt["prefixItems"] as? List<*> ?: continue
-                val inner = prefix.getOrNull(1).asSchema() ?: continue
-                val described = prefix.firstOrNull().asSchema()?.let(::literalString) ?: continue
+                val inner = prefixItem(alt, 1) ?: continue
+                val described = prefixItem(alt, 0)?.let(::literalString) ?: continue
                 if (rawClassOf(walk, inner) == leafName) {
                     recordTypeIdMismatch(found, branchPath, leafName, written, described)
                     return inner to null
@@ -187,6 +201,9 @@ internal object WrittenTypeIdParity {
         }
         return null
     }
+
+    private fun prefixItem(schema: Map<String, Any?>, index: Int): Map<String, Any?>? =
+        (schema["prefixItems"] as? List<*>)?.getOrNull(index).asSchema()
 
     private fun recordTypeIdMismatch(
         found: MutableList<String>,
@@ -246,7 +263,6 @@ internal object WrittenTypeIdParity {
             val contentTyped = member != null && hasPolymorphicInfo(member)
             when (node) {
                 is Node.Bean -> checkObject(model, model.objectOf(node), schema, path, inWriteOnly)
-                is Node.Object -> checkObject(model, node, schema, path, inWriteOnly)
                 is Node.Array -> schema["items"].asSchema()?.let {
                     check(model, node.element, it, "$path[]", inWriteOnly, null, false, contentTyped)
                 }
@@ -255,7 +271,7 @@ internal object WrittenTypeIdParity {
                 }
                 is Node.Reference -> check(model, node.content, rawSchema, path, inWriteOnly, null, false, contentTyped)
                 is Node.Union -> checkUnion(model, node, schema, path, inWriteOnly)
-                is Node.Scalar, is Node.Enum, is Node.Tree, is Node.Declared, is Node.Unknown -> Unit
+                else -> Unit
             }
         }
 
@@ -334,7 +350,7 @@ internal object WrittenTypeIdParity {
             inWriteOnly: Boolean,
         ) {
             val branches = WrittenSchemaParity.expectedBranchesOf(node)
-            val alternatives = walk.alternativesOf(schema)
+            val alternatives = flatAlternatives(walk, schema)
             val inclusion = node.typeId?.inclusion
             val typeIdProp = node.typeId?.property
             if (alternatives.isEmpty()) {
@@ -356,8 +372,10 @@ internal object WrittenTypeIdParity {
                 val branchPath = if (leaf == node.type.rawClass || node.readAs) path else "$path<${leaf.simpleName}>"
                 val matched = matchBranch(walk, branch, inclusion, typeIdProp, alternatives, branchPath, found)
                 if (matched == null) {
-                    found += "$branchPath (${leaf.name}): union subtype is written by Jackson " +
-                        "but missing from schema alternatives"
+                    if (leaf.name !in declared) {
+                        found += "$branchPath (${leaf.name}): union subtype is written by Jackson " +
+                            "but missing from schema alternatives"
+                    }
                     continue
                 }
                 check(model, branch.node, matched.first, branchPath, inWriteOnly, null, true, false)

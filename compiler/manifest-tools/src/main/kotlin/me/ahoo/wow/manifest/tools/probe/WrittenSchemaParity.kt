@@ -321,7 +321,7 @@ internal object WrittenSchemaParity {
 
         private fun checkUnion(model: WrittenModel, node: Node.Union, schema: Map<String, Any?>, path: String) {
             val branches = expectedBranchesOf(node)
-            val alternatives = alternativesOf(schema)
+            val alternatives = WrittenTypeIdParity.flatAlternatives(this, schema)
             if (alternatives.isEmpty()) {
                 checkSingleOrMissingUnion(model, node, branches, schema, path)
                 return

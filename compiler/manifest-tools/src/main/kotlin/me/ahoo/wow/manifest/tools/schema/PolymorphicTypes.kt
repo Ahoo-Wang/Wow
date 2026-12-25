@@ -366,35 +366,34 @@ internal object PolymorphicTypes {
         val config = StateJson.mapper.deserializationConfig()
         val introspector = config.annotationIntrospector
         val propTypeId = member?.let { introspector.findPolymorphicTypeInfo(config, it) }
-        val resolved = buildList {
-            if (propTypeId != null) {
-                if (propTypeId.idType == JsonTypeInfo.Id.NAME) {
-                    val declared = member.type
-                    val base = if (declared.isContainerType || declared.isReferenceType) {
-                        declared.contentType
-                    } else {
-                        declared
-                    }
-                    addAll(config.subtypeResolver.collectAndResolveSubtypesByTypeId(config, member, base))
-                }
-            } else if (!subtype && !content) {
-                val annotated = config.classIntrospectorInstance()
-                    .introspectClassAnnotations(StateJson.mapper.constructType(type))
-                if (introspector.findPolymorphicTypeInfo(config, annotated)?.idType == JsonTypeInfo.Id.NAME) {
-                    addAll(config.subtypeResolver.collectAndResolveSubtypesByTypeId(config, annotated))
-                }
+        val target: Class<*>
+        val resolved = if (propTypeId != null) {
+            if (propTypeId.idType != JsonTypeInfo.Id.NAME) return emptyList()
+            val declared = member.type
+            val base = if (declared.isContainerType || declared.isReferenceType) declared.contentType else declared
+            target = base.rawClass
+            config.subtypeResolver.collectAndResolveSubtypesByTypeId(config, member, base)
+        } else if (!subtype && !content) {
+            target = type
+            val annotated = config.classIntrospectorInstance()
+                .introspectClassAnnotations(StateJson.mapper.constructType(type))
+            if (introspector.findPolymorphicTypeInfo(config, annotated)?.idType != JsonTypeInfo.Id.NAME) {
+                return emptyList()
             }
+            config.subtypeResolver.collectAndResolveSubtypesByTypeId(config, annotated)
+        } else {
+            return emptyList()
         }
-        if (resolved.isEmpty()) return emptyList()
         return resolved
+            .filter { target.isAssignableFrom(it.type) }
             .groupBy({ it.type }, { it.name })
             .mapNotNull { (sub, names) ->
                 val ids = names.filterNotNull().distinct()
                 if (ids.size > 1) {
                     "$path (${sub.name}): Wow's JSON reads it under more than one type id " +
                         "(${ids.joinToString(", ")}), and a schema describes only the one it writes: " +
-                        "give it one name, in one place, without names (use @Revision and @Upgrade, or a state " +
-                        "revision, for retired type ids)"
+                        "give it one name in @JsonSubTypes.Type or @JsonTypeName without names " +
+                        "(for stored events use @Revision and @Upgrade; for state use a state revision)"
                 } else {
                     null
                 }

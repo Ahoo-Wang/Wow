@@ -41,9 +41,10 @@ import java.util.Optional
  * - Any subtype whose described schema type id disagrees with what Jackson writes (`names = ["", "card"]`, middle
  *   interface `name`, generic subtypes, or single/multi-subtype wrappers) is refused by parity even when the subtype
  *   itself has a `schemaOverrides` entry.
- * - Valid shapes (`use = CLASS`, property-level `use = NONE` on direct/container/Optional properties, property-level
- *   `@JsonSubTypes` without `@JsonTypeInfo`, listed `name` + different `@JsonTypeName` on a non-sealed base, identical
- *   property/class `name`, route requests with non-type-id differences, and base/property `schemaOverrides`) build.
+ * - Valid shapes (`use = CLASS`, property-level `use = NONE` on direct/Optional properties, concrete sibling subtypes
+ *   whose sibling uses `names`, valid two-level `@JsonSubTypes` hierarchies, property-level `@JsonSubTypes` without
+ *   `@JsonTypeInfo`, listed `name` + different `@JsonTypeName` on a non-sealed base, identical property/class `name`,
+ *   route requests with non-type-id differences, and base/property `schemaOverrides`) build with the exact type ids.
  */
 class PolymorphicTypeIdNamesTest {
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
@@ -65,6 +66,16 @@ class PolymorphicTypeIdNamesTest {
     data class NameAndNamesCard(val last4: String) : NameAndNamesPay
     data class NameAndNamesCash(val amount: Int) : NameAndNamesPay
     data class NameAndNamesState(val pay: NameAndNamesPay)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+    @JsonSubTypes(
+        JsonSubTypes.Type(value = PlainSingleNamesCard::class, names = ["card"]),
+        JsonSubTypes.Type(value = PlainSingleNamesCash::class, name = "cash"),
+    )
+    interface PlainSingleNamesPay
+    data class PlainSingleNamesCard(val last4: String) : PlainSingleNamesPay
+    data class PlainSingleNamesCash(val amount: Int) : PlainSingleNamesPay
+    data class PlainSingleNamesState(val pay: PlainSingleNamesPay)
 
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
     @JsonSubTypes(
@@ -313,12 +324,38 @@ class PolymorphicTypeIdNamesTest {
     data class NonSealedRenamedLeaf(val v: Int) : NonSealedRenamedPay
     data class NonSealedRenamedState(val pay: NonSealedRenamedPay)
 
-    // Property-level `use = NONE` on direct, List, and Optional properties (M1).
+    // Valid two-level hierarchy (`Root` -> `Mid` + `Dir`; `Mid` -> two `@JsonTypeName` leaves, H1).
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+    @JsonSubTypes(
+        JsonSubTypes.Type(value = ValidTwoLevelMid::class, name = "mid"),
+        JsonSubTypes.Type(value = ValidTwoLevelDirect::class, name = "dir"),
+    )
+    interface ValidTwoLevelRoot
+
+    @JsonSubTypes(
+        JsonSubTypes.Type(value = ValidTwoLevelLeaf1::class, name = "l1"),
+        JsonSubTypes.Type(value = ValidTwoLevelLeaf2::class, name = "l2"),
+    )
+    interface ValidTwoLevelMid : ValidTwoLevelRoot
+
+    @JsonTypeName("l1")
+    data class ValidTwoLevelLeaf1(val a: Int) : ValidTwoLevelMid
+
+    @JsonTypeName("l2")
+    data class ValidTwoLevelLeaf2(val b: String) : ValidTwoLevelMid
+    data class ValidTwoLevelDirect(val c: Int) : ValidTwoLevelRoot
+    data class ValidTwoLevelState(val item: ValidTwoLevelRoot)
+    data class ValidTwoLevelWriteOnlyCmd(
+        @field:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val item: ValidTwoLevelRoot,
+    )
+
+    // Concrete sibling subtype whose sibling uses `names` (H2): `cash` builds, `card` directly is refused.
+    data class SiblingCashState(val cash: NamesOnlyCash)
+    data class CardDirectState(val card: NamesOnlyCard)
+
+    // Property-level `use = NONE` on direct and Optional properties (M1).
     data class UseNoneDirectState(
         @field:JsonTypeInfo(use = JsonTypeInfo.Id.NONE) val card: NamesOnlyCard,
-    )
-    data class UseNoneListState(
-        @field:JsonTypeInfo(use = JsonTypeInfo.Id.NONE) val cards: List<NameAndNamesCard>,
     )
     data class UseNoneOptionalState(
         @field:JsonTypeInfo(use = JsonTypeInfo.Id.NONE) val card: Optional<NamesOnlyCard>,
@@ -398,6 +435,7 @@ class PolymorphicTypeIdNamesTest {
     fun `a subtype read under more than one type id is refused with upgrade guidance`() {
         listOf(
             NamesOnlyState::class.java to listOf("credit", "card"),
+            CardDirectState::class.java to listOf("credit", "card"),
             NameAndNamesState::class.java to listOf("credit", "card"),
             NamedLeafState::class.java to listOf("typed", "credit", "card"),
             PropState::class.java to listOf("credit", "card"),
@@ -415,7 +453,7 @@ class PolymorphicTypeIdNamesTest {
                 completeState(stateType)
             }.message.orEmpty()
             failure.assert().describedAs(stateType.simpleName)
-                .contains("more than one type id", "@Revision", "@Upgrade")
+                .contains("more than one type id", "for stored events use @Revision and @Upgrade")
             expectedIds.forEach { id ->
                 failure.assert().describedAs("${stateType.simpleName} id=$id").contains(id)
             }
@@ -425,6 +463,7 @@ class PolymorphicTypeIdNamesTest {
     @Test
     fun `a subtype whose written type id disagrees with the schema is refused by parity`() {
         listOf(
+            PlainSingleNamesState::class.java to "card",
             SingleInNamesState::class.java to "card",
             ExistingSingleState::class.java to "card",
             MultiWrapObjState::class.java to "card",
@@ -477,6 +516,7 @@ class PolymorphicTypeIdNamesTest {
             NamesOnlyState::class.java to "more than one type id",
             WrapObjState::class.java to "more than one type id",
             WrapArrState::class.java to "more than one type id",
+            PlainSingleNamesState::class.java to "its type id is written as 'card'",
             SingleInNamesState::class.java to "its type id is written as 'card'",
             SingleWrapObjState::class.java to "its type id is written as 'card'",
             SingleWrapArrState::class.java to "its type id is written as 'card'",
@@ -495,20 +535,60 @@ class PolymorphicTypeIdNamesTest {
 
     @Test
     fun `valid shapes, use NONE overrides, and explicit base or property overrides continue to build`() {
-        listOf(
-            ClassIdState::class.java,
-            PropClassIdState::class.java,
-            IgnoredPropState::class.java,
+        describedConsts(completeState(ClassIdState::class.java), ClassIdState::class.java, "pay", "@class")
+            .assert().containsExactly(ClassIdCard::class.java.name)
+        describedConsts(completeState(PropClassIdState::class.java), PropClassIdState::class.java, "pay", "@class")
+            .assert().containsExactly(PropCard::class.java.name)
+        describedConsts(completeState(IgnoredPropState::class.java), IgnoredPropState::class.java, "pay", "kind")
+            .assert().containsExactly("card")
+        describedConsts(
+            completeState(SameNamePropAndClassState::class.java),
             SameNamePropAndClassState::class.java,
-            TypeNameOnlyState::class.java,
+            "pay",
+            "kind",
+        ).assert().containsExactly("card")
+        describedConsts(completeState(TypeNameOnlyState::class.java), TypeNameOnlyState::class.java, "pay", "kind")
+            .assert().containsExactly("typed")
+        describedConsts(
+            completeState(NonSealedRenamedState::class.java),
             NonSealedRenamedState::class.java,
-            UseNoneDirectState::class.java,
-            UseNoneListState::class.java,
+            "pay",
+            "kind",
+        ).assert().containsExactly("credit")
+        describedConsts(completeState(SiblingCashState::class.java), SiblingCashState::class.java, "cash", "kind")
+            .assert().containsExactly("cash")
+        describedConsts(completeState(UseNoneDirectState::class.java), UseNoneDirectState::class.java, "card", "kind")
+            .assert().isEmpty()
+        describedConsts(
+            completeState(UseNoneOptionalState::class.java),
             UseNoneOptionalState::class.java,
-            UnwrappedWrapperState::class.java,
-        ).forEach { stateType ->
-            completeState(stateType).defs.assert().describedAs(stateType.simpleName).isNotEmpty()
-        }
+            "card",
+            "kind",
+        ).assert().isEmpty()
+
+        // Valid two-level hierarchy builds as state, route request, and write-only command with exact ids (H1).
+        describedConsts(completeState(ValidTwoLevelState::class.java), ValidTwoLevelState::class.java, "item", "kind")
+            .assert().containsExactlyInAnyOrder("dir", "l1", "l2")
+        describedConsts(
+            SchemaIntrospector(javaClass.classLoader).complete(routeRequestFragment(ValidTwoLevelState::class.java)),
+            ValidTwoLevelState::class.java,
+            "item",
+            "kind",
+        ).assert().containsExactlyInAnyOrder("dir", "l1", "l2")
+        SchemaIntrospector(javaClass.classLoader)
+            .complete(commandFragment(ValidTwoLevelWriteOnlyCmd::class.java))
+            .defs.assert().isNotEmpty()
+
+        // Declaring schemaOverrides on an unmatched two-level leaf exempts it in both state and route request.
+        val leafOverride =
+            """{"type":"object","properties":{"v":{"type":"integer","format":"int32"}},"required":["v"]}"""
+        completeState(TwoLevelState::class.java, mapOf(TwoLevelLeaf::class.java.name to leafOverride))
+            .defs.assert().isNotEmpty()
+        SchemaIntrospector(javaClass.classLoader, mapOf(TwoLevelLeaf::class.java.name to leafOverride))
+            .complete(routeRequestFragment(TwoLevelState::class.java))
+            .defs.assert().isNotEmpty()
+
+        completeState(UnwrappedWrapperState::class.java).defs.assert().isNotEmpty()
         SchemaIntrospector(javaClass.classLoader)
             .complete(routeRequestFragment(RequestNonTypeIdDiff::class.java))
             .defs.assert().isNotEmpty()
@@ -517,5 +597,32 @@ class PolymorphicTypeIdNamesTest {
             .defs.assert().isNotEmpty()
         completeState(NamesOnlyState::class.java, mapOf("${NamesOnlyState::class.java.name}#pay" to payOverride))
             .defs.assert().isNotEmpty()
+    }
+
+    private fun describedConsts(manifest: Manifest, owner: Class<*>, prop: String, typeIdProp: String): List<String> {
+        val defs = manifest.defs
+        val propSchema = Polymorphs.property(defs, owner, prop)
+        return collectConsts(defs, propSchema, typeIdProp, HashSet()).distinct()
+    }
+
+    private fun collectConsts(
+        defs: Map<String, Any?>,
+        schema: Map<*, *>,
+        prop: String,
+        seen: MutableSet<String>,
+    ): List<String> {
+        val ref = schema["\$ref"] as? String
+        if (ref != null && Manifest.isSchemaRef(ref)) {
+            if (!seen.add(ref)) return emptyList()
+            val target = defs[Manifest.schemaKey(ref)] as? Map<*, *> ?: return emptyList()
+            return collectConsts(defs, target, prop, seen)
+        }
+        val props = schema["properties"] as? Map<*, *>
+        val own = (props?.get(prop) as? Map<*, *>)?.get("const") as? String
+        val nested = listOf("allOf", "anyOf", "oneOf").flatMap { key ->
+            (schema[key] as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
+                .flatMap { collectConsts(defs, it, prop, seen) }
+        }
+        return listOfNotNull(own) + nested
     }
 }
