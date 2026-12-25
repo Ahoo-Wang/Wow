@@ -207,6 +207,38 @@ class LedgerPublisherReconcileTest {
         }
 
     @Test
+    fun `an operator answer as the first successful delivery still arms the one-shot 5m confirmation`(): Unit =
+        runBlocking {
+            try {
+                parkAll("x1")
+                val fail = AtomicBoolean(true)
+                val publisher = LedgerPublisher(SERVICE, LedgerPublishing(), ops, { wire ->
+                    if (fail.get()) error("broker unavailable")
+                    sent += wire
+                }, clock)
+                publisher.scan()
+                sent.assert().isEmpty()
+                val view = checkNotNull(ops.get(ID, cart("x1")))
+                fail.set(false)
+                publisher.parked(view, answering = "cmd-answer")
+                sent.size.assert().isEqualTo(1)
+                clock.advance(4.minutes)
+                publisher.scan()
+                sent.size.assert().isEqualTo(1)
+                clock.advance(1.minutes)
+                publisher.scan()
+                sent.size.assert().isEqualTo(2)
+                // Confirmation carries the entry's plain deterministic requestId (different from the operator answer).
+                sent[1].requestId.assert().isNotEqualTo(sent[0].requestId)
+                clock.advance(10.minutes)
+                publisher.scan()
+                sent.size.assert().isEqualTo(2)
+            } finally {
+                runtime.stop()
+            }
+        }
+
+    @Test
     fun `a failed initial send or failed drift reconcile retries on the next scan until acknowledged`():
         Unit = runBlocking {
         try {

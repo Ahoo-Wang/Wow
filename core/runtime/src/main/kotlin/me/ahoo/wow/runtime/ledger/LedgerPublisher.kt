@@ -418,12 +418,12 @@ class LedgerPublisher internal constructor(
     private fun recordDelivery(observed: Observed, now: Long, effectiveAnswer: String?, sent: Boolean) {
         if (sent) {
             observed.sentAt = now
-            if (effectiveAnswer == null && observed.needsConfirm) {
+            if (observed.needsConfirm) {
                 val confirmAt = observed.confirmAt
                 if (confirmAt == null) {
-                    // Arm the one-shot confirmation from the first successful delivery rather than first observation.
+                    // Arm the one-shot confirmation from the first successful delivery (plain or operator answer).
                     observed.confirmAt = now + confirm.inWholeMilliseconds
-                } else if (now >= confirmAt) {
+                } else if (effectiveAnswer == null && now >= confirmAt) {
                     observed.confirmAt = null
                     observed.needsConfirm = false
                 }

@@ -323,8 +323,42 @@ class LedgerCommandsTest {
         // The parking the operator saw was resolved, and the aggregate parked again since: its time differs.
         commands.execute(wire(SkipParked.of(NAME, X1, failedAt - 1)))!!.code.assert()
             .isEqualTo(FrameworkCodes.LEDGER_STALE)
+        // A stale refusal also publishes the current entry so ops refreshes to the newer parking immediately (#10711).
+        sent.last().type.assert().isEqualTo("ops.parked.RecordParked")
+        ClusterCodec.mapper.treeToValue(lastRecord(), LedgerEntry::class.java).failedAt.assert().isEqualTo(failedAt)
         commands.execute(wire(RetryParked.of(NAME, X1, failedAt + 1)))!!.code.assert()
             .isEqualTo(FrameworkCodes.LEDGER_STALE)
+        // Stale refusal on an ops-context entry still publishes the refreshed entry via answering != null (F1).
+        val opsLog = InMemoryEventLog(partitions = 1)
+        val opsLedger = InMemoryFailureLedger()
+        val opsSub = Subscription(NAME, SubscriptionFilter(Ledger.OPS_CONTEXT)) { error("ops broken") }
+        val opsRuntime = SubscriptionRuntime(
+            testGroup("ops-group"),
+            opsLog,
+            InMemoryCheckpointStore(),
+            opsLedger,
+            listOf(opsSub),
+            testOptions(maxAttempts = 1).copyWith(parked = ParkedRetryOptions(spec, scanInterval = 1.hours)),
+        )
+        val opsParked = ParkedOps { listOf(ParkedOps.Scope.of(opsRuntime)) }
+        val opsSent = CopyOnWriteArrayList<CommandWire>()
+        val opsPublisher = LedgerPublisher("ops-service", LedgerPublishing(), opsParked, { opsSent += it }, clock)
+        val opsCommands = LedgerCommands(opsParked, Ledger.OPS_CONTEXT) { opsPublisher }
+        try {
+            val opsRef = me.ahoo.wow.api.aggregate.AggregateType(Ledger.OPS_CONTEXT, Ledger.PARKED).ref("t", "o1")
+            Appender(opsLog).append("o1", opsRef.type)
+            opsRuntime.start(setOf(0))
+            val opsSubId = SubscriptionId(Ledger.OPS_CONTEXT, NAME)
+            eventually { opsLedger.list(opsSubId).size == 1 }
+            val opsFailedAt = opsLedger.parked(opsSubId, opsRef)!!.failedAt
+            opsCommands.execute(wire(SkipParked.of(NAME, opsRef, opsFailedAt - 1)))!!.code.assert()
+                .isEqualTo(FrameworkCodes.LEDGER_STALE)
+            opsSent.single().type.assert().isEqualTo("ops.parked.RecordParked")
+            ClusterCodec.mapper.treeToValue(opsSent.single().record, LedgerEntry::class.java)
+                .failedAt.assert().isEqualTo(opsFailedAt)
+        } finally {
+            opsRuntime.stop()
+        }
         (ledger.parked(SubscriptionId("shop", NAME), X1) != null).assert().isTrue()
         // The parking it holds is acted on.
         commands.execute(wire(SkipParked.of(NAME, X1, failedAt))).assert().isNull()

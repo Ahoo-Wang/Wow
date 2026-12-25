@@ -45,6 +45,7 @@ class OpsServerTest {
             // pre-existing ops rows, while LedgerPublisher's context guard prevents self-publishing (#10711).
             ops.context.getBean(WowProperties::class.java).ops.publish.enabled.assert()
                 .isEqualTo(WowProperties.Switch.AUTO)
+            node.ledgerPublisher.assert().isNotNull()
             val aggregates = ops.context.getBean(Manifest::class.java).contexts.single().aggregates
             aggregates.map { it.name }.assert().containsExactly(OpsContext.PARKED, OpsContext.TOPOLOGY)
             val parked = aggregates.single { it.name == OpsContext.PARKED }
