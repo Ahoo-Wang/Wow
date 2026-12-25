@@ -371,14 +371,14 @@ private fun ObjectNode.canonicalizeNegativeZeros() {
     negativeZeros?.forEach { put(it, 0.0) }
 }
 
+private class CalendarBucket(val alias: String, val zone: ZoneId, val buckets: DateBuckets)
+
 /**
  * Region-zone `DAY` and coarser `DATE_HISTOGRAM` groups of this query: backends whose `date_trunc` / `$dateTrunc`
  * resolves a repeated DST midnight to its later offset (e.g. `Atlantic/Azores`, `America/Havana`) emit a bucket key
  * after its first-hour records, so core re-keys each proven later-offset repeated midnight at the start of its period
  * to its period's first instant via [DateBuckets] before dense fill and `PREVIOUS` windows run.
  */
-private class CalendarBucket(val alias: String, val zone: ZoneId, val buckets: DateBuckets)
-
 private fun AggregationQuery.calendarDateBuckets(): List<CalendarBucket> =
     groupBy.mapNotNull { group ->
         if (group !is AggregationGroup.DateHistogram || !group.unit.isCalendarDate) return@mapNotNull null

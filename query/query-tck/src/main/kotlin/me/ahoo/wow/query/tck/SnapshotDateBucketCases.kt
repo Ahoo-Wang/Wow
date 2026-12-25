@@ -286,24 +286,24 @@ abstract class SnapshotDateBucketCases internal constructor() : SnapshotAggregat
     @Test
     fun `a daily bucket across Azores repeated midnight starts at its first instant, dense-fills and joins PREVIOUS`() =
         blocking {
-            // Atlantic/Azores 2026-10-25 repeats local 00:00 (00:00Z in +00:00, then 01:00Z in -01:00).
+            // Atlantic/Azores 2020-10-25 repeats local 00:00 (00:00Z in +00:00, then 01:00Z in -01:00).
             assertRepeatedMidnightCase(
                 zone = "Atlantic/Azores",
                 records = listOf(
-                    "2026-10-24T12:00:00Z" to 10,
-                    "2026-10-25T00:30:00Z" to 20,
-                    "2026-10-25T01:30:00Z" to 25,
-                    "2026-10-26T12:00:00Z" to 30,
+                    "2020-10-24T12:00:00Z" to 10,
+                    "2020-10-25T00:30:00Z" to 20,
+                    "2020-10-25T01:30:00Z" to 25,
+                    "2020-10-26T12:00:00Z" to 30,
                 ),
                 expectedDays = listOf(
-                    "2026-10-24T00:00:00Z" to 1L,
-                    "2026-10-25T00:00:00Z" to 2L,
-                    "2026-10-26T01:00:00Z" to 1L,
+                    "2020-10-24T00:00:00Z" to 1L,
+                    "2020-10-25T00:00:00Z" to 2L,
+                    "2020-10-26T01:00:00Z" to 1L,
                 ),
                 expectedPrevious = listOf(
-                    Triple("2026-10-24T00:00:00Z", 10.0, null),
-                    Triple("2026-10-25T00:00:00Z", 45.0, 10.0),
-                    Triple("2026-10-26T01:00:00Z", 30.0, 45.0),
+                    Triple("2020-10-24T00:00:00Z", 10.0, null),
+                    Triple("2020-10-25T00:00:00Z", 45.0, 10.0),
+                    Triple("2020-10-26T01:00:00Z", 30.0, 45.0),
                 ),
             )
             Unit
@@ -312,28 +312,28 @@ abstract class SnapshotDateBucketCases internal constructor() : SnapshotAggregat
     @Test
     fun `daily and monthly buckets across Havana repeated midnight start at their first instant and join PREVIOUS`() =
         blocking {
-            // America/Havana 2026-11-01 repeats local 00:00 (04:00Z in -04:00, then 05:00Z in -05:00), and is the 1st.
+            // America/Havana 2020-11-01 repeats local 00:00 (04:00Z in -04:00, then 05:00Z in -05:00), and is the 1st.
             assertRepeatedMidnightCase(
                 zone = "America/Havana",
                 records = listOf(
-                    "2026-10-31T12:00:00Z" to 10,
-                    "2026-11-01T04:30:00Z" to 20,
-                    "2026-11-01T05:30:00Z" to 25,
-                    "2026-11-02T12:00:00Z" to 30,
+                    "2020-10-31T12:00:00Z" to 10,
+                    "2020-11-01T04:30:00Z" to 20,
+                    "2020-11-01T05:30:00Z" to 25,
+                    "2020-11-02T12:00:00Z" to 30,
                 ),
                 expectedDays = listOf(
-                    "2026-10-31T04:00:00Z" to 1L,
-                    "2026-11-01T04:00:00Z" to 2L,
-                    "2026-11-02T05:00:00Z" to 1L,
+                    "2020-10-31T04:00:00Z" to 1L,
+                    "2020-11-01T04:00:00Z" to 2L,
+                    "2020-11-02T05:00:00Z" to 1L,
                 ),
                 expectedPrevious = listOf(
-                    Triple("2026-10-31T04:00:00Z", 10.0, null),
-                    Triple("2026-11-01T04:00:00Z", 45.0, 10.0),
-                    Triple("2026-11-02T05:00:00Z", 30.0, 45.0),
+                    Triple("2020-10-31T04:00:00Z", 10.0, null),
+                    Triple("2020-11-01T04:00:00Z", 45.0, 10.0),
+                    Triple("2020-11-02T05:00:00Z", 30.0, 45.0),
                 ),
                 expectedMonths = listOf(
-                    "2026-10-01T04:00:00Z" to 1L,
-                    "2026-11-01T04:00:00Z" to 3L,
+                    "2020-10-01T04:00:00Z" to 1L,
+                    "2020-11-01T04:00:00Z" to 3L,
                 ),
             )
             Unit
@@ -341,16 +341,16 @@ abstract class SnapshotDateBucketCases internal constructor() : SnapshotAggregat
 
     @Test
     fun `a daily bucket whose local midnight a spring-forward skipped begins at the transition`() = blocking {
-        // America/Havana 2026-03-08 skips local 00:00..01:00 (00:00-05:00 becomes 01:00-04:00 at 05:00Z).
+        // America/Havana 2020-03-08 skips local 00:00..01:00 (00:00-05:00 becomes 01:00-04:00 at 05:00Z).
         createdAtBuckets(
-            listOf("2026-03-07T12:00:00Z", "2026-03-08T05:30:00Z", "2026-03-09T12:00:00Z"),
+            listOf("2020-03-07T12:00:00Z", "2020-03-08T05:30:00Z", "2020-03-09T12:00:00Z"),
             AggregationDateUnit.DAY,
             "America/Havana",
             dense = true,
         ).assert().containsExactly(
-            "2026-03-07T05:00:00Z" to 1L,
-            "2026-03-08T05:00:00Z" to 1L,
-            "2026-03-09T04:00:00Z" to 1L,
+            "2020-03-07T05:00:00Z" to 1L,
+            "2020-03-08T05:00:00Z" to 1L,
+            "2020-03-09T04:00:00Z" to 1L,
         )
         Unit
     }
