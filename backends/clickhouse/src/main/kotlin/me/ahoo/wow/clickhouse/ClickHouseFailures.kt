@@ -64,6 +64,9 @@ object ClickHouseFailures {
     /** The server code for a table that does not exist (`UNKNOWN_TABLE`). */
     const val UNKNOWN_TABLE_CODE: Int = 60
 
+    /** The server code for a database that does not exist (`UNKNOWN_DATABASE`). */
+    const val UNKNOWN_DATABASE_CODE: Int = 81
+
     /** The server code for an exceeded memory limit (`MEMORY_LIMIT_EXCEEDED`). */
     const val MEMORY_LIMIT_EXCEEDED_CODE: Int = 241
 
@@ -75,6 +78,10 @@ object ClickHouseFailures {
 
     /** The server's error code of [failure] or the first of its causes that carries one; null when none does. */
     fun codeOf(failure: Throwable): Int? = serverFailureOf(failure)?.first
+
+    /** Whether [failure] reports a missing ClickHouse table (`60`) or database (`81`). */
+    fun isMissingObject(failure: Throwable): Boolean =
+        codeOf(failure).let { it == UNKNOWN_TABLE_CODE || it == UNKNOWN_DATABASE_CODE }
 
     /** Whether [failure], or one of its causes, says ClickHouse cannot be reached or cannot take a statement now. */
     fun isUnavailable(failure: Throwable): Boolean = causes(failure).any {

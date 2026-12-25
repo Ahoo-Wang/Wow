@@ -18,8 +18,10 @@ import com.clickhouse.client.api.DataStreamWriter
 import com.clickhouse.client.api.insert.InsertSettings
 import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.ClickHouseJsonRows
 import me.ahoo.wow.clickhouse.ClickHouseMetadata
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
@@ -74,6 +76,13 @@ internal interface ClickHouseStatements {
 
     /** The comment of [database]'s table or view [name], empty when it has none; null when there is no such one. */
     suspend fun comment(database: String, name: String): String?
+
+    /**
+     * Whether [database]'s table or view [name] exists according to `EXISTS TABLE`. Unlike `system.tables` (which
+     * hides objects the account has no grant on), `EXISTS TABLE` refuses ungranted objects with `ACCESS_DENIED` (497),
+     * which counts as present; `UNKNOWN_DATABASE` (81) and `result = 0` count as absent.
+     */
+    suspend fun tableExists(database: String, name: String): Boolean = comment(database, name) != null
 
     /** How [database]'s table [name] keeps its rows, as `system.tables` reads it; null when there is no such one. */
     suspend fun engine(database: String, name: String): ClickHouseEngine?
@@ -154,6 +163,28 @@ internal class ClientStatements(
             ClickHouseMetadata.tableParams(database, name),
             METADATA_QUERY_SETTINGS,
         ).firstOrNull()?.getString("comment")
+    }
+
+    override suspend fun tableExists(database: String, name: String): Boolean {
+        val sql = "EXISTS TABLE ${ClickHouseSql.identifier(database)}.${ClickHouseSql.identifier(name)}"
+        return try {
+            dispatcher.clickhouse {
+                client.queryAll(sql, METADATA_QUERY_SETTINGS).firstOrNull()?.getLong("result")?.let { it != 0L } == true
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            // ACCESS_DENIED (497) means the account lacks visibility, not that the object is absent;
+            // UNKNOWN_DATABASE (81) means the database itself was dropped, so the object is absent.
+            @Suppress("TooGenericExceptionCaught")
+            error: Exception,
+        ) {
+            when (ClickHouseFailures.codeOf(error)) {
+                ClickHouseFailures.ACCESS_DENIED_CODE -> true
+                ClickHouseFailures.UNKNOWN_DATABASE_CODE -> false
+                else -> throw error
+            }
+        }
     }
 
     override suspend fun serverVersion(): String? = dispatcher.clickhouse {
