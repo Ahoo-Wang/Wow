@@ -126,8 +126,11 @@ internal object WrittenTypeIdParity {
         val nested = flatAlternatives(walk, alt, seen, seenRefs)
         if (nested.isNotEmpty()) return nested
         val unwrapped = unwrapSingleAllOf(walk, alt, seenRefs) ?: return listOf(alt)
-        val deeper = flatAlternatives(walk, unwrapped.first, seen, unwrapped.second)
-        return deeper.ifEmpty { listOf(unwrapped.first) }
+        return if (!seen.add(unwrapped.first)) {
+            listOf(unwrapped.first)
+        } else {
+            unwrapAlternative(walk, unwrapped.first, seen, unwrapped.second)
+        }
     }
 
     private fun unwrapSingleAllOf(

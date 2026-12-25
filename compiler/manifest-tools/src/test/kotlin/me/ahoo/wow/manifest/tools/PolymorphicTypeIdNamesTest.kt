@@ -424,6 +424,41 @@ class PolymorphicTypeIdNamesTest {
     data class ThreeLevelDir(val c: Int) : ThreeLevelRoot
     data class ThreeLevelState(val item: ThreeLevelRoot)
 
+    // 2-hop single-subtype chain `Root{Mid, Dir} -> Mid{Low} -> Low{Leaf}`: valid WRAPPER_OBJECT & wrong-id PROPERTY (M3).
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
+    @JsonSubTypes(
+        JsonSubTypes.Type(value = TwoHopWrapMid::class, name = "mid"),
+        JsonSubTypes.Type(value = TwoHopWrapDir::class, name = "dir"),
+    )
+    interface TwoHopWrapRoot
+
+    @JsonSubTypes(JsonSubTypes.Type(value = TwoHopWrapLow::class, name = "low"))
+    interface TwoHopWrapMid : TwoHopWrapRoot
+
+    @JsonSubTypes(JsonSubTypes.Type(value = TwoHopWrapLeaf::class, name = "leaf"))
+    interface TwoHopWrapLow : TwoHopWrapMid
+
+    @JsonTypeName("leaf")
+    data class TwoHopWrapLeaf(val a: Int) : TwoHopWrapLow
+    data class TwoHopWrapDir(val b: Int) : TwoHopWrapRoot
+    data class TwoHopWrapState(val item: TwoHopWrapRoot)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+    @JsonSubTypes(
+        JsonSubTypes.Type(value = TwoHopWrongMid::class, name = "mid"),
+        JsonSubTypes.Type(value = TwoHopWrongDir::class, name = "dir"),
+    )
+    interface TwoHopWrongRoot
+
+    @JsonSubTypes(JsonSubTypes.Type(value = TwoHopWrongLow::class, name = "low"))
+    interface TwoHopWrongMid : TwoHopWrongRoot
+
+    @JsonSubTypes(JsonSubTypes.Type(value = TwoHopWrongLeaf::class, name = "leaf"))
+    interface TwoHopWrongLow : TwoHopWrongMid
+    data class TwoHopWrongLeaf(val v: Int) : TwoHopWrongLow
+    data class TwoHopWrongDir(val v: Int) : TwoHopWrongRoot
+    data class TwoHopWrongState(val item: TwoHopWrongRoot)
+
     // Concrete sibling subtype whose sibling uses `names` (H2): `cash` builds, `card` directly is refused.
     data class SiblingCashState(val cash: NamesOnlyCash)
     data class CardDirectState(val card: NamesOnlyCard)
@@ -575,6 +610,13 @@ class PolymorphicTypeIdNamesTest {
             SchemaIntrospector(javaClass.classLoader, mapOf(TwoLevelLeaf::class.java.name to leafOverride))
                 .complete(routeRequestFragment(TwoLevelState::class.java))
         }.message.orEmpty().assert().contains("its type id is written as 'leaf'")
+        assertThrows<IllegalStateException> {
+            completeState(TwoHopWrongState::class.java, mapOf(TwoHopWrongLeaf::class.java.name to leafOverride))
+        }.message.orEmpty().assert().contains("its type id is written as 'leaf'")
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(javaClass.classLoader, mapOf(TwoHopWrongLeaf::class.java.name to leafOverride))
+                .complete(routeRequestFragment(TwoHopWrongState::class.java))
+        }.message.orEmpty().assert().contains("its type id is written as 'leaf'")
     }
 
     @Test
@@ -674,18 +716,37 @@ class PolymorphicTypeIdNamesTest {
             "kind",
         ).assert().containsExactlyInAnyOrder("dir", "l1", "l2")
 
-        // Valid 1-subtype intermediate hierarchies build across WRAPPER_OBJECT, WRAPPER_ARRAY, and 3-level PROPERTY (M2).
+        // Valid 1-subtype intermediate hierarchies (1-hop & 2-hop) build across wrappers and 3-level PROPERTY (M2/M3).
         listOf(
             ValidWrapObjTwoLevelState::class.java,
-            ValidWrapArrTwoLevelState::class.java,
-            ThreeLevelState::class.java,
+            TwoHopWrapState::class.java,
         ).forEach { type ->
-            completeState(type).defs.assert().describedAs("${type.simpleName} state").isNotEmpty()
-            SchemaIntrospector(javaClass.classLoader).complete(routeRequestFragment(type))
-                .defs.assert().describedAs("${type.simpleName} request").isNotEmpty()
+            describedWrapperKeys(completeState(type), type, "item").assert().containsExactlyInAnyOrder("dir", "leaf")
+            describedWrapperKeys(
+                SchemaIntrospector(javaClass.classLoader).complete(routeRequestFragment(type)),
+                type,
+                "item",
+            ).assert().containsExactlyInAnyOrder("dir", "leaf")
         }
+        describedWrapperArrayIds(
+            completeState(ValidWrapArrTwoLevelState::class.java),
+            ValidWrapArrTwoLevelState::class.java,
+            "item",
+        ).assert().containsExactlyInAnyOrder("dir", "leaf")
+        describedWrapperArrayIds(
+            SchemaIntrospector(javaClass.classLoader)
+                .complete(routeRequestFragment(ValidWrapArrTwoLevelState::class.java)),
+            ValidWrapArrTwoLevelState::class.java,
+            "item",
+        ).assert().containsExactlyInAnyOrder("dir", "leaf")
         describedConsts(completeState(ThreeLevelState::class.java), ThreeLevelState::class.java, "item", "kind")
             .assert().containsExactlyInAnyOrder("dir", "l1", "l2")
+        describedConsts(
+            SchemaIntrospector(javaClass.classLoader).complete(routeRequestFragment(ThreeLevelState::class.java)),
+            ThreeLevelState::class.java,
+            "item",
+            "kind",
+        ).assert().containsExactlyInAnyOrder("dir", "l1", "l2")
 
         completeState(UnwrappedWrapperState::class.java).defs.assert().isNotEmpty()
         SchemaIntrospector(javaClass.classLoader)
@@ -755,5 +816,33 @@ class PolymorphicTypeIdNamesTest {
                 .flatMap { collectConsts(defs, it, prop, seen) }
         }
         return listOfNotNull(own) + nested
+    }
+
+    private fun describedWrapperKeys(manifest: Manifest, owner: Class<*>, prop: String): List<String> =
+        leafWrapperSchemas(manifest.defs, Polymorphs.property(manifest.defs, owner, prop), HashSet())
+            .flatMap { ((it["properties"] as? Map<*, *>)?.keys.orEmpty()).filterIsInstance<String>() }
+            .distinct()
+
+    private fun describedWrapperArrayIds(manifest: Manifest, owner: Class<*>, prop: String): List<String> =
+        leafWrapperSchemas(manifest.defs, Polymorphs.property(manifest.defs, owner, prop), HashSet())
+            .mapNotNull { ((it["prefixItems"] as? List<*>)?.firstOrNull() as? Map<*, *>)?.get("const") as? String }
+            .distinct()
+
+    private fun leafWrapperSchemas(
+        defs: Map<String, Any?>,
+        schema: Map<*, *>,
+        seen: MutableSet<String>,
+    ): List<Map<*, *>> {
+        val ref = schema["\$ref"] as? String
+        if (ref != null && Manifest.isSchemaRef(ref)) {
+            if (!seen.add(ref)) return emptyList()
+            val target = defs[Manifest.schemaKey(ref)] as? Map<*, *> ?: return emptyList()
+            return leafWrapperSchemas(defs, target, seen)
+        }
+        val nested = listOf("allOf", "anyOf", "oneOf").flatMap { key ->
+            (schema[key] as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
+                .flatMap { leafWrapperSchemas(defs, it, seen) }
+        }
+        return nested.ifEmpty { listOf(schema) }
     }
 }
