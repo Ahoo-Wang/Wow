@@ -125,7 +125,7 @@ With Actuator's health support on the class path, the host contributes three hea
 
 | Component | Settings |
 | --- | --- |
-| `node` | |
+| `node` | Lists aggregate types recorded in the log stores and unknown to the service's model under `unmodelledLogTypes`, without changing its status |
 | `stores` | `wow.health.stores.*`: `down-after`, `window` |
 | `secondaryStores` | `wow.health.stores.*`: `down-after`, `window` (never part of readiness) |
 | `ownership` | `wow.health.ownership.*`: `handover-grace` |

@@ -114,9 +114,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
     private fun takesCommands(context: String): Boolean = assembly.takesCommands(context)
 
     /** The store instances the contexts' ports were opened on, each once. */
-    private val placedStores: List<Store> by lazy {
-        contexts.values.flatMap { it.backends.stores.all }.distinct()
-    }
+    private val placedStores: List<Store> by lazy { contexts.values.flatMap { it.backends.stores.all }.distinct() }
 
     /**
      * Whether [context]'s command topic is as its ledger's commands need it, [check] says; when it is not, the node runs
@@ -166,6 +164,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
             // The schemas of what the stores opened, before anything reads or writes them.
             withContext(Dispatchers.IO) { placedStores.forEach(Store::createSchemas) }
             if (!standby) assembly.memberships.requireCompatible()
+            assembly.unmodelled.refresh()
             topics?.let {
                 NodeTopics.prepare(node, it, topicRequirements)
                 NodeTopics.checkPublished(topicRequirements, it)
@@ -244,6 +243,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
             assembly.memberships.requireCompatible()
             MovedLogs.requireNone(contexts.values)
             RestoredLogs.requireNoneBehind(applicationSubscriptions)
+            assembly.unmodelled.refresh()
             // Ready to join, as a start is: a member of its access walks first (#9779), then the gateway admits (#7413),
             // a command of a partition the node does not own yet going where any node's goes, so its own handlers are
             // not refused as their partitions start.

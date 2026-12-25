@@ -22,11 +22,11 @@
 
 ## Actuator health probes and fatal states
 
-Endpoints (with Spring Boot Actuator): `/actuator/health/readiness`, `/actuator/health/liveness`, and `/actuator/health/wow`. Details (`management.endpoint.health.show-details`) expose only counts, states and exception class names.
+Endpoints (with Spring Boot Actuator): `/actuator/health/readiness`, `/actuator/health/liveness`, and `/actuator/health/wow`. Details (`management.endpoint.health.show-details`) expose only counts, states, names and exception class names.
 
 | Component | `DOWN` (fails readiness unless noted) | `DEGRADED` (stays ready; alert) |
 |---|---|---|
-| `node` | Starting, draining, stopped, or met a fatal JVM error | — |
+| `node` | Starting, draining, stopped, or met a fatal JVM error | — (stays `UP` with `unmodelledLogTypes` listed in details if log stores record types the model does not know) |
 | `stores` | Write-path store failing for `wow.health.stores.down-after` (15 s) | Failed within `wow.health.stores.window` (1 m) |
 | `secondaryStores` | Never fails readiness (read-only/search store outage degrades reads only) | Failed within `wow.health.stores.window` (1 m) |
 | `ownership` | Lease store down, or node owns none of its share past `wow.health.ownership.handover-grace` (1 m) | Unbalanced share, recent lease failure, or `steppedOut` |

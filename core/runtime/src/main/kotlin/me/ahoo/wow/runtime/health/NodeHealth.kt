@@ -51,7 +51,8 @@ import kotlin.time.Duration.Companion.seconds
  * **Components** ([health]), each `UP`, `DEGRADED` or `DOWN` by the [options]:
  *
  * - `node`: the node's lifecycle state; `DOWN` unless it is `RUNNING`, and `DOWN` for good once the node is fatal
- *   ([NodeFatals]), with the fatal error under `fatal`.
+ *   ([NodeFatals]), with the fatal error under `fatal`. Lists any aggregate types recorded in the log stores that the
+ *   service's model does not know under [UNMODELLED_LOG_TYPES] without changing its status (#10331).
  * - `ownership`: each lease group the node takes part in (each context's; each topic's it reads):
  * the partitions it owns against its share by HRW, the members, whether a hand-over is in progress,
  *   and the context's lease store. `DOWN` when the lease store is down, when the ownership does not run, or when the
@@ -323,6 +324,10 @@ class NodeHealth(
         val fatal = node.fatals.first
         val details =
             linkedMapOf<String, Any?>("service" to node.service, "node" to node.node, "state" to node.state.name)
+        val unmodelled = node.unmodelledLogTypes
+        if (unmodelled.isNotEmpty()) {
+            details[UNMODELLED_LOG_TYPES] = unmodelled.map { it.toString() }
+        }
         fatal?.let { details[FATAL] = details(it) }
         val up = node.state == ServiceNode.State.RUNNING && fatal == null
         return ComponentHealth(NODE, if (up) HealthStatus.UP else HealthStatus.DOWN, details)
@@ -551,6 +556,9 @@ class NodeHealth(
 
         /** The detail of `node` and `liveness` that holds the node's first fatal error. */
         const val FATAL: String = "fatal"
+
+        /** The detail of `node` that lists aggregate types recorded in the log stores and unknown to the model (#10331). */
+        const val UNMODELLED_LOG_TYPES: String = "unmodelledLogTypes"
 
         /** The liveness's stalls, in the order it lists them. */
         const val STALLED_DISPATCHER: String = "dispatcher"

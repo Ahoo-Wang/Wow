@@ -26,6 +26,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.store.HeldLogs
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StoreProvider
@@ -232,6 +233,31 @@ abstract class StoreTck {
         val closing = openStore()
         closing.close()
         closing.close()
+    }
+
+    @Test
+    fun `a store that records its logs' aggregate types should answer every type written to it`(): Unit = runBlocking {
+        assumeHolds(Store::holdsLogs, NO_LOG)
+        val held = store.facet(HeldLogs::class.java)
+        assumeTrue(held != null) { "Skipped: the ${store.type} store keeps no record of its logs' aggregate types." }
+        val firstContext = "tck_" + UUID.randomUUID().toString().replace("-", "").take(CONTEXT_SUFFIX)
+        val secondContext = "tck_" + UUID.randomUUID().toString().replace("-", "").take(CONTEXT_SUFFIX)
+        val first = AggregateType(firstContext, "first")
+        val second = AggregateType(secondContext, "second")
+        val untouched = AggregateType(firstContext, "untouched")
+        val firstSample = sampleOf(StorePort.LOG, first, claims = !requestKeySpansType)
+        val secondSample = sampleOf(StorePort.LOG, second, claims = !requestKeySpansType)
+        firstSample.start(store)
+        secondSample.start(store)
+        firstSample.write(store)
+        secondSample.write(store)
+        checkNotNull(held).types().assert().contains(first, second).doesNotContain(untouched)
+        if (store.durable) {
+            openStore().use { reader ->
+                checkNotNull(reader.facet(HeldLogs::class.java)).types().assert()
+                    .contains(first, second).doesNotContain(untouched)
+            }
+        }
     }
 
     @Nested

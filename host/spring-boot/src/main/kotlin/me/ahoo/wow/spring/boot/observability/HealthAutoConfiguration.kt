@@ -65,7 +65,7 @@ import kotlin.time.toKotlinDuration
  *
  * What a response shows beyond the status follows Actuator's own rules (`management.endpoint.health.show-details`,
  * `never` by default, and the web exposure): the host exposes no detail on the public port the application did not
- * ask for, and the details hold no message or address, only counts, states and exception class names.
+ * ask for, and the details hold no message or address, only counts, states, names and exception class names.
  */
 @AutoConfiguration(after = [WowAutoConfiguration::class, SinkAutoConfiguration::class])
 @ConditionalOnClass(name = [HEALTH_INDICATOR])

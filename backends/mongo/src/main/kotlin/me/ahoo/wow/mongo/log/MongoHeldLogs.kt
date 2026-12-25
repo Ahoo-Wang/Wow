@@ -58,28 +58,47 @@ internal class MongoHeldLogs(
             Filters.eq(CONTEXT, type.context),
             Filters.eq(AGGREGATE, type.name),
         )
-        val record = granted(type, "read the registry $REGISTRY", "find on $REGISTRY") {
+        val why = "whether the store holds commits of $type"
+        val record = granted(why, "read the registry $REGISTRY", "find on $REGISTRY") {
             database.getCollection(REGISTRY).find(registered).projection(ID_ONLY).first()
         }
         val stream = record?.let {
-            granted(type, "read the log collection $name", "find on $name") {
+            granted(why, "read the log collection $name", "find on $name") {
                 committed(database.getCollection(name)).find(FIRST_STREAM).projection(ID_ONLY).first()
             }
         }
         stream?.let {
             val here = "the database ${database.name}"
-            granted(type, "list the collections of $here", "listCollections on $here") { uuidOf(name) }
+            granted(why, "list the collections of $here", "listCollections on $here") { uuidOf(name) }
+        }
+    }
+
+    override suspend fun types(): Set<AggregateType> = dispatcher.mongo {
+        granted(
+            "which aggregate types the store's logs recorded",
+            "read the registry $REGISTRY",
+            "find on $REGISTRY",
+        ) {
+            buildSet {
+                database.getCollection(REGISTRY).find(RECORDED_TYPE).projection(TYPE_FIELDS).forEach { doc ->
+                    val context = doc.getString(CONTEXT)
+                    val aggregate = doc.getString(AGGREGATE)
+                    if (context != null && aggregate != null) {
+                        add(AggregateType(context, aggregate))
+                    }
+                }
+            }
         }
     }
 
     /** [read], its `Unauthorized` refusal to do [what] thrown as the one that names the [grant]. */
-    private inline fun <T> granted(type: AggregateType, what: String, grant: String, read: () -> T): T = try {
+    private inline fun <T> granted(why: String, what: String, grant: String, read: () -> T): T = try {
         read()
     } catch (failure: MongoException) {
         if (failure.code != MongoFailures.UNAUTHORIZED) throw failure
         throw HeldLogsDeniedException(
-            "This store's account may not $what (${MongoFailures.summaryOf(failure)}), which tells whether the store " +
-                "holds commits of $type. Grant the store's account $grant.",
+            "This store's account may not $what (${MongoFailures.summaryOf(failure)}), which tells $why. " +
+                "Grant the store's account $grant.",
             failure,
         )
     }
@@ -97,5 +116,7 @@ internal class MongoHeldLogs(
     private companion object {
         val FIRST_STREAM = Filters.eq(VERSION, 1)
         val ID_ONLY = Projections.include(ID)
+        val RECORDED_TYPE = Filters.and(Filters.exists(CONTEXT), Filters.exists(AGGREGATE))
+        val TYPE_FIELDS = Projections.fields(Projections.excludeId(), Projections.include(CONTEXT, AGGREGATE))
     }
 }

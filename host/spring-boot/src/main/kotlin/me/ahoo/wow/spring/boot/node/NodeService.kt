@@ -224,6 +224,7 @@ internal class NodeService {
             // The gate over the query bulkheads, built before the node: its state rebuilds replay under it.
             replayGate = replayGates.getIfAvailable { ReplayGate.OPEN },
             failureDescribers = describers.orderedStream().toList(),
+            leftOutContexts = models.leftOut,
         )
     }
 

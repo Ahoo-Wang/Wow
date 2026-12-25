@@ -55,6 +55,9 @@ class MongoHeldLogsTest : MongoLogFixtures() {
     private fun MongoStore.placeOf(type: AggregateType): Any? =
         runBlocking { checkNotNull(facet(HeldLogs::class.java)).placeOf(type) }
 
+    private fun MongoStore.recordedTypes(): Set<AggregateType> =
+        runBlocking { checkNotNull(facet(HeldLogs::class.java)).types() }
+
     /** The log of [context] in [database], its registry made, and the collections of [aggregates]. */
     private fun log(vararg aggregates: String, database: String = this.database, context: String = CONTEXT) =
         MongoEventLog(client, database, context, PARTITIONS).also { log ->
@@ -74,7 +77,10 @@ class MongoHeldLogsTest : MongoLogFixtures() {
 
     @Test
     fun `an empty database holds none and stays empty, whatever the store's ddl`() {
-        Ddl.entries.forEach { ddl -> store(ddl = ddl).placeOf(order).assert().describedAs("$ddl").isNull() }
+        Ddl.entries.forEach { ddl ->
+            store(ddl = ddl).placeOf(order).assert().describedAs("$ddl").isNull()
+            store(ddl = ddl).recordedTypes().assert().describedAs("$ddl").isEmpty()
+        }
         collections().assert().isEmpty()
     }
 
@@ -144,12 +150,26 @@ class MongoHeldLogsTest : MongoLogFixtures() {
     }
 
     @Test
+    fun `types lists every registered aggregate type across contexts and skips partition markers`() {
+        log("order", "cart", context = "shop").commit(AggregateType("shop", "order"))
+        log("account", context = "bank")
+        val before = collections()
+        store(ddl = Ddl.NONE).recordedTypes().assert().containsExactlyInAnyOrder(
+            AggregateType("shop", "order"),
+            AggregateType("shop", "cart"),
+            AggregateType("bank", "account"),
+        )
+        collections().assert().isEqualTo(before)
+    }
+
+    @Test
     fun `asking a standalone server does not refuse it as a log would`() {
         MongoDBContainer(WowContainers.MONGO_IMAGE).use { standalone ->
             standalone.start()
             MongoClients.create(standalone.connectionString).use { alone ->
                 val store = store(client = alone)
                 store.placeOf(order).assert().isNull()
+                store.recordedTypes().assert().isEmpty()
                 assertThrows<IllegalStateException> { store.log(CONTEXT, PARTITIONS) }
             }
         }

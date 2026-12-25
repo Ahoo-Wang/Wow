@@ -28,7 +28,7 @@ The components:
 
 | Component | `DOWN` (not ready) when | `DEGRADED` when |
 | --- | --- | --- |
-| `node` | The node is not running: starting, draining or stopped; or it met a [fatal error](#fatal-errors), from then on | |
+| `node` | The node is not running: starting, draining or stopped; or it met a [fatal error](#fatal-errors), from then on. Lists any aggregate types recorded in its log stores that the service's model does not know under `unmodelledLogTypes`, without changing its status | |
 | `stores` | A log, or a store the writes need (one holding a log, a type's own snapshot store), has kept failing for `wow.health.stores.down-after` (15 s) with no success since | One of them failed within `wow.health.stores.window` (1 min) |
 | `secondaryStores` | Never: each store instance off the write path (an additional snapshot store, a query or search store) is `DOWN` by the same rule as `stores`, but its outage degrades the reads it serves, not the node, so readiness leaves it out | It failed within `wow.health.stores.window` (1 min) |
 | `ownership` | Its lease store is down, or the node owns none of its share of a lease group's partitions past `wow.health.ownership.handover-grace` (1 min) | It owns another set than its share for that long, the lease store failed lately, or the node stepped out of the group for good (`steppedOut`: after a fatal error, or once its lease renewals ended) and forwards the group's commands |
@@ -40,7 +40,7 @@ The components:
 
 A degraded component does not change a group's status: it is there to be seen and alerted on (`sinks` included, which never fails readiness). Liveness never fails for a storage outage or while the node drains, so an outage does not restart every node at once. The node samples what a probe must not wait for (the logs' heads, the subscriptions' lag, the parked entries) every `wow.node.sample-interval` (10 s), so a probe answers at once. One sample serves the health and the gauges alike, each subscription by its group and name: every context's `snapshot` subscription is its own, with its own parked count, up to `wow.node.max-parked`.
 
-What a response shows beyond the status follows Actuator's own settings (`management.endpoint.health.show-details`, `never` by default). The details hold counts, states and exception class names, never messages or addresses. [Kubernetes](./kubernetes#probes) shows the probes.
+What a response shows beyond the status follows Actuator's own settings (`management.endpoint.health.show-details`, `never` by default). The details hold counts, states, names and exception class names, never messages or addresses. [Kubernetes](./kubernetes#probes) shows the probes.
 
 ### Fatal errors
 

@@ -65,7 +65,7 @@
 
 - 〔共同确定〕四样有一样不同，在存储、主题、缓存与读模型里就是两个键，拼成文本或表名也不撞。守 `SnapshotStoreSpec` `ModelRegistryStorageClashTest`。缺▲ `SinkSpec` 以两个租户、两个类型写同一个 ID。
   解：放不下而改用 SHA-256 一类的摘要，算不撞。
-- 〔不得改变〕算分区的办法不变。聚合、上下文改名却没留旧名，构建时拒绝；日志里有而模型不认识的类型，启动时点名报出，健康检查一直看得见。固定租户与数据不符的，拒绝启动。守 `PartitionerTest` `StoredHistoryGateTest`。缺▲ 聚合改名后在旧日志上启动；新版本加了聚合再退回。
+- 〔不得改变〕算分区的办法不变。聚合、上下文改名却没留旧名，构建时拒绝；日志里有而模型不认识的类型，启动时点名报出，健康检查一直看得见。固定租户与数据不符的，拒绝启动。守 `PartitionerTest` `StoredHistoryGateTest` `UnmodelledLogTypesTest`。
 
 ## 第五条　隔离
 

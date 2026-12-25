@@ -23,6 +23,7 @@ import me.ahoo.wow.postgres.timer.PostgresTimerTables
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.store.HeldLogs
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StorePool
 import me.ahoo.wow.spi.store.StoreResources
@@ -38,8 +39,8 @@ class PostgresStoreTck : StoreTck() {
         resources = StoreResources.of(mapOf("dataSource" to PostgresFixture.dataSource)),
     )
 
-    /** It serves queries and says its pool. */
-    override val facets: List<Class<*>> = listOf(StoreQueries::class.java, StorePool::class.java)
+    /** It serves queries, says its pool, and records its logs' types. */
+    override val facets: List<Class<*>> = listOf(StoreQueries::class.java, StorePool::class.java, HeldLogs::class.java)
 
     /** PostgreSQL's jsonb refuses a NUL character. */
     override fun refused(stream: EventStreamRecord): EventStreamRecord =

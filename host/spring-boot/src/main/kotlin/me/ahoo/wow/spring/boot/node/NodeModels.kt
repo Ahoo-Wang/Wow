@@ -57,8 +57,11 @@ internal class NodeModels {
         beanFactory: ConfigurableListableBeanFactory,
         dependencies: Dependencies,
     ): WowModels {
-        val providers = properties.contexts.selection().select(ModelProvider.load(beanFactory.beanClassLoader))
-        return WowModels(providers, ServiceNode.models(dependencies, providers)).also { checkServed(properties, it) }
+        val all = ModelProvider.load(beanFactory.beanClassLoader)
+        val providers = properties.contexts.selection().select(all)
+        val leftOut = all.mapTo(HashSet()) { it.context } - providers.mapTo(HashSet()) { it.context }
+        return WowModels(providers, ServiceNode.models(dependencies, providers), leftOut)
+            .also { checkServed(properties, it) }
     }
 
     @Bean
