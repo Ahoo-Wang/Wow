@@ -243,9 +243,9 @@ class ClickHouseJoinAccessIntegrationTest {
                 `c`.`access` AS `__access_c__raw`,
                 `c`.`access_region` AS `__access_c_region`
             FROM (SELECT `tenant_id`, `aggregate_id`, `customer_id`, `store_id`, `amount`, `access`, `access_department` FROM `$db`.`shop__order__state` FINAL) AS `o`
-            LEFT JOIN (SELECT `tenant_id`, `aggregate_id`, `vip_level`, `access`, `access_region` FROM `$db`.`crm__customer__state` FINAL) AS `c`
+            GLOBAL LEFT JOIN (SELECT `tenant_id`, `aggregate_id`, `vip_level`, `access`, `access_region` FROM `$db`.`crm__customer__state` FINAL) AS `c`
                 ON `o`.`tenant_id` = `c`.`tenant_id` AND `o`.`customer_id` = `c`.`aggregate_id`
-            LEFT JOIN (SELECT `tenant_id`, `aggregate_id`, `store_name` FROM `$db`.`org__store__state` FINAL) AS `s`
+            GLOBAL LEFT JOIN (SELECT `tenant_id`, `aggregate_id`, `store_name` FROM `$db`.`org__store__state` FINAL) AS `s`
                 ON `o`.`tenant_id` = `s`.`tenant_id` AND `o`.`store_id` = `s`.`aggregate_id`
             SETTINGS join_use_nulls = 1
             """.trimIndent(),
@@ -263,7 +263,7 @@ class ClickHouseJoinAccessIntegrationTest {
                 `c`.`access` AS `__access_c__raw`,
                 `c`.`access_region` AS `__access_c_region`
             FROM (SELECT `tenant_id`, `aggregate_id`, `customer_id`, `amount`, `access`, `access_department` FROM `$db`.`shop__order__state` FINAL) AS `o`
-            INNER JOIN (SELECT `tenant_id`, `aggregate_id`, `vip_level`, `access`, `access_region` FROM `$db`.`crm__customer__state` FINAL) AS `c`
+            GLOBAL INNER JOIN (SELECT `tenant_id`, `aggregate_id`, `vip_level`, `access`, `access_region` FROM `$db`.`crm__customer__state` FINAL) AS `c`
                 ON `o`.`tenant_id` = `c`.`tenant_id` AND `o`.`customer_id` = `c`.`aggregate_id`
             """.trimIndent(),
         )

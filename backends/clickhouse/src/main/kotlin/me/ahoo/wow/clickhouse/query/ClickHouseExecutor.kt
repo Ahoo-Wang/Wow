@@ -108,7 +108,7 @@ internal class ClickHouseExecutor(
                 val response = client.query(
                     statement.sql,
                     statement.parameters,
-                    querySettings(queryId, timeout, extraSettings)
+                    querySettings(queryId, timeout, statement.settings + extraSettings)
                 ).awaitResponse()
                 response.use { open ->
                     open.inputStream.bufferedReader().lineSequence().filter(String::isNotBlank).forEach { line ->

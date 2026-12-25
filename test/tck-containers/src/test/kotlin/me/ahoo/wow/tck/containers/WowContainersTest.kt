@@ -242,6 +242,70 @@ class WowContainersTest {
         }.message.assert().contains("31004").contains("exit=1").contains("out").contains("err")
     }
 
+    @Test
+    fun `ClickHouseCluster defines two_shards and one_shard XML and awaits cluster readiness`() {
+        val xml = ClickHouseCluster.clusterXml("user&1", "p<a>s")
+        xml.assert()
+            .contains("<two_shards>")
+            .contains("<host>ch1</host>")
+            .contains("<host>ch2</host>")
+            .contains("<one_shard><shard><replica><host>ch2</host>")
+            .contains("<user>user&amp;1</user><password>p&lt;a&gt;s</password>")
+
+        val first = mockk<org.testcontainers.clickhouse.ClickHouseContainer>(relaxed = true)
+        val second = mockk<org.testcontainers.clickhouse.ClickHouseContainer>(relaxed = true)
+        val network = mockk<org.testcontainers.containers.Network>(relaxed = true)
+        val seenAliases = mutableListOf<String>()
+        var attempts = 0
+        val cluster = ClickHouseCluster.start(
+            createNetwork = { network },
+            createNode = { _, alias ->
+                seenAliases += alias
+                if (alias == "ch1") first else second
+            },
+            startBoth = { _, _ -> },
+            query = { _, sql ->
+                if ("cluster('two_shards'" in sql) {
+                    attempts += 1
+                    if (attempts == 1) "1\n" else "2\n"
+                } else {
+                    ""
+                }
+            },
+            sleep = {},
+        )
+        seenAliases.assert().containsExactly("ch1", "ch2")
+        cluster.first.assert().isSameAs(first)
+        cluster.second.assert().isSameAs(second)
+        attempts.assert().isEqualTo(2)
+
+        assertThrows<IllegalStateException> {
+            ClickHouseCluster.awaitReady(
+                first = first,
+                second = second,
+                query = { _, _ -> error("dns not ready") },
+                sleep = {},
+                maxAttempts = 2,
+            )
+        }.message.assert().contains("did not become ready after 2 attempts")
+
+        val failFirst = mockk<org.testcontainers.clickhouse.ClickHouseContainer>(relaxed = true)
+        val failSecond = mockk<org.testcontainers.clickhouse.ClickHouseContainer>(relaxed = true)
+        val failNetwork = mockk<org.testcontainers.containers.Network>(relaxed = true)
+        assertThrows<IllegalStateException> {
+            ClickHouseCluster.start(
+                createNetwork = { failNetwork },
+                createNode = { _, alias -> if (alias == "ch1") failFirst else failSecond },
+                startBoth = { _, _ -> error("container boot failed") },
+                query = { _, _ -> "2\n" },
+                sleep = {},
+            )
+        }
+        verify(exactly = 1) { failFirst.stop() }
+        verify(exactly = 1) { failSecond.stop() }
+        verify(exactly = 1) { failNetwork.close() }
+    }
+
     @Suppress("DEPRECATION") // GenericContainer.stop() delegates to the deprecated two-arg ResourceReaper overload.
     private fun verifyStopped(
         reaper: ResourceReaper,

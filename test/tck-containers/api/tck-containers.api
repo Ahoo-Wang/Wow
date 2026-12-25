@@ -1,3 +1,14 @@
+public final class me/ahoo/wow/tck/containers/ClickHouseCluster {
+	public static final field Companion Lme/ahoo/wow/tck/containers/ClickHouseCluster$Companion;
+	public static final field ONE_SHARD Ljava/lang/String;
+	public static final field TWO_SHARDS Ljava/lang/String;
+	public final fun getFirst ()Lorg/testcontainers/clickhouse/ClickHouseContainer;
+	public final fun getSecond ()Lorg/testcontainers/clickhouse/ClickHouseContainer;
+}
+
+public final class me/ahoo/wow/tck/containers/ClickHouseCluster$Companion {
+}
+
 public final class me/ahoo/wow/tck/containers/WowContainers {
 	public static final field CLICKHOUSE_IMAGE Ljava/lang/String;
 	public static final field ELASTICSEARCH_IMAGE Ljava/lang/String;
@@ -7,6 +18,7 @@ public final class me/ahoo/wow/tck/containers/WowContainers {
 	public static final field MONGO_URL Ljava/lang/String;
 	public static final field POSTGRES_IMAGE Ljava/lang/String;
 	public final fun getClickHouse ()Lorg/testcontainers/clickhouse/ClickHouseContainer;
+	public final fun getClickHouseCluster ()Lme/ahoo/wow/tck/containers/ClickHouseCluster;
 	public final fun getElasticsearch ()Lorg/testcontainers/elasticsearch/ElasticsearchContainer;
 	public final fun getKafka ()Lorg/testcontainers/kafka/ConfluentKafkaContainer;
 	public final fun getMongo ()Lorg/testcontainers/mongodb/MongoDBContainer;
