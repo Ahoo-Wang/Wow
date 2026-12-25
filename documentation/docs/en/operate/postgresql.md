@@ -72,7 +72,7 @@ SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
 | --- | --- |
 | `auto`, the default | Creates what is missing, then checks what it found as `validate` does |
 | `validate` | Creates nothing, and refuses to start on a missing table, one of another format, one without a key of Wow's schema or a column added within its format, a missing index, or a column, a `CHECK` or an index that differs from Wow's schema, naming it |
-| `none` | Creates nothing; checks the format versions `wow_format` records (at a start and when a type is first used or found in a registry), a log table's version and request unique keys before its first append or void in a process, and, where snapshots are [covered](#covered-snapshots), the table `wow_database_life` |
+| `none` | Creates nothing; checks the format versions `wow_format` records (at a start and when a type is first used or found in a registry), verifies that each context's partition counters cover `0..partitions-1` and probes readable log tables for surviving entries in missing or higher partitions, checks a log table's version and request unique keys before its first append or void in a process, and, where snapshots are [covered](#covered-snapshots), the table `wow_database_life` |
 
 A deployment whose database account may not create tables runs once with an account that may, or applies the schema itself, and then runs with `validate`. `wow.stores.<name>.ddl` sets it for one store.
 
@@ -90,7 +90,7 @@ A deployment whose database account may not create tables runs once with an acco
 
 - `USAGE` on the schema, `TEMPORARY` on the database (for `validate`'s temporary-table schema check), and `SELECT` on `wow_format`;
 - `SELECT` and `INSERT` on both registries (`wow_log_aggregate` and `wow_timer_aggregate`), plus `UPDATE` on `wow_log_aggregate` (or on its `access_walk` column) for access walks;
-- `SELECT` and `UPDATE` on `wow_log_partition__<context>` (startup checks the partition count, tails read its counters, and every append bumps the partition sequence counter);
+- `SELECT` and `UPDATE` on `wow_log_partition__<context>` (startup verifies that the partition counters cover `0..partitions-1` and probes log tables of the context for surviving entries in missing or higher partitions — when all `0..partitions-1` counters exist, a log table lacking `SELECT` logs a warning and is skipped so per-type append-time grant refusals still hold, whereas missing or empty counters refuse an unreadable table naming `SELECT`; tails read its counters, and every append bumps the partition sequence counter);
 - `INSERT` and `SELECT` on each log table (`wow_log__<context>__<aggregate>`), plus `UPDATE` (or column-level `UPDATE (access, access_version)`) for access stamping.
 
 The other stores (`wow_snapshot__…`, `wow_snapshot_table`, `wow_timer__…`, `wow_checkpoint`, `wow_lease`, `wow_lease_member`, `wow_failure_ledger`, `wow_reservation__…`) need `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on their respective tables as used by the service. `wow_database_life` needs `SELECT` and `INSERT`.

@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.postgres
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.mockk.every
 import io.mockk.mockk
 import me.ahoo.test.asserts.assert
@@ -22,10 +26,12 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.Partitioner
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.postgresql.util.PSQLException
 import org.postgresql.util.PSQLState
+import org.slf4j.LoggerFactory
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
@@ -194,24 +200,18 @@ class PostgresCounterRefusalTest {
 
     @Test
     fun `createSchema under ddl none finds no surviving entry when neither the registry nor a log table exists`() {
-        val countRows = mockk<ResultSet>(relaxed = true) {
-            every { next() } returns true
-            every { getInt(1) } returns 0
-        }
-        val countStmt = mockk<PreparedStatement>(relaxed = true) {
-            every { executeQuery() } returns countRows
-        }
-        val noTableRows = mockk<ResultSet>(relaxed = true) {
+        val emptyRows = mockk<ResultSet>(relaxed = true) {
             every { next() } returns false
         }
-        val catalogStmt = mockk<PreparedStatement>(relaxed = true) {
-            every { executeQuery() } returns noTableRows
+        val emptyStmt = mockk<PreparedStatement>(relaxed = true) {
+            every { executeQuery() } returns emptyRows
         }
         val connection = mockk<Connection>(relaxed = true) {
             answersSession()
             every { autoCommit } returns true
-            every { prepareStatement(match { it.startsWith("SELECT count(*)") }) } returns countStmt
-            every { prepareStatement(match { "pg_class" in it }) } returns catalogStmt
+            every { prepareStatement(match { it.startsWith("SELECT partition FROM") }) } returns emptyStmt
+            every { prepareStatement(match { "pg_class" in it }) } returns emptyStmt
+            every { prepareStatement(match { "to_regclass" in it }) } returns emptyStmt
         }
         val dataSource = mockk<DataSource> {
             every { this@mockk.connection } returns connection
@@ -220,6 +220,134 @@ class PostgresCounterRefusalTest {
 
         val failure = assertThrows<IllegalStateException> { catalog.createSchema() }
         failure.message.assert().contains("its schema was applied without them")
+    }
+
+    private fun intStatement(values: List<Int>): PreparedStatement {
+        val iterator = values.iterator()
+        var current = -1
+        val rows = mockk<ResultSet>(relaxed = true) {
+            every { next() } answers { iterator.hasNext().also { if (it) current = iterator.next() } }
+            every { getInt(1) } answers { current }
+        }
+        return mockk(relaxed = true) { every { executeQuery() } returns rows }
+    }
+
+    private fun stringStatement(values: List<String>): PreparedStatement {
+        val iterator = values.iterator()
+        var current = ""
+        val rows = mockk<ResultSet>(relaxed = true) {
+            every { next() } answers { iterator.hasNext().also { if (it) current = iterator.next() } }
+            every { getString(1) } answers { current }
+        }
+        return mockk(relaxed = true) { every { executeQuery() } returns rows }
+    }
+
+    @Test
+    fun `createSchema at max partitions skips higher-partition log table lookup`() {
+        val grantedRows = mockk<ResultSet>(relaxed = true) {
+            every { next() } returns true
+            every { getBoolean(1) } returns true
+        }
+        val grantStmt = mockk<PreparedStatement>(relaxed = true) { every { executeQuery() } returns grantedRows }
+        val emptyStmt = stringStatement(emptyList())
+        val connection = mockk<Connection>(relaxed = true) {
+            answersSession()
+            every { autoCommit } returns true
+            every { prepareStatement(match { it.startsWith("SELECT partition FROM") }) } returns
+                intStatement((0 until Partitioner.SLOTS).toList())
+            every {
+                prepareStatement(match { ("wow_format" in it || "to_regclass" in it) && "has_column_privilege" !in it })
+            } returns emptyStmt
+            every { prepareStatement(match { "has_column_privilege" in it }) } returns grantStmt
+            every { prepareStatement(match { "starts_with(c.relname" in it }) } throws
+                AssertionError("must not scan log tables at Partitioner.SLOTS")
+        }
+        PostgresLogCatalog(
+            mockk { every { this@mockk.connection } returns connection },
+            context,
+            partitions = Partitioner.SLOTS,
+            ddl = Ddl.NONE,
+            tables = tables,
+        ).createSchema()
+    }
+
+    @Test
+    fun `createSchema skips 42501 on higher-partition check with intact counters, refuses 42703 and rethrows non-42`() {
+        val tableName = tables.aggregate(order.name).base
+        fun catalogWith(sqlState: String, existingIds: List<Int>, partitions: Int): PostgresLogCatalog {
+            val failingStmt = mockk<PreparedStatement>(relaxed = true) {
+                every { executeQuery() } throws SQLException("boom", sqlState)
+            }
+            val grantedRows = mockk<ResultSet>(relaxed = true) {
+                every { next() } returns true
+                every { getBoolean(1) } returns true
+            }
+            val grantStmt = mockk<PreparedStatement>(relaxed = true) { every { executeQuery() } returns grantedRows }
+            val emptyStmt = stringStatement(emptyList())
+            val connection = mockk<Connection>(relaxed = true) {
+                answersSession()
+                every { autoCommit } returns true
+                every { prepareStatement(match { it.startsWith("SELECT partition FROM") }) } returns
+                    intStatement(existingIds)
+                every {
+                    prepareStatement(
+                        match { ("wow_format" in it || "to_regclass" in it) && "has_column_privilege" !in it },
+                    )
+                } returns emptyStmt
+                every { prepareStatement(match { "has_column_privilege" in it }) } returns grantStmt
+                every { prepareStatement(match { "starts_with(c.relname" in it }) } returns
+                    stringStatement(listOf(tableName))
+                every { prepareStatement(match { tableName in it }) } returns failingStmt
+            }
+            return PostgresLogCatalog(
+                mockk { every { this@mockk.connection } returns connection },
+                context,
+                partitions = partitions,
+                ddl = Ddl.NONE,
+                tables = tables,
+            )
+        }
+
+        // Intact counters: 42501 warns and skips (per-type #8088), 42703 refuses, 57014 rethrows.
+        val logger = LoggerFactory.getLogger(PostgresEventLog::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            catalogWith("42501", existingIds = listOf(0), partitions = 1).createSchema()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        appender.list.filter { it.level == Level.WARN && tableName in it.formattedMessage }
+            .single().formattedMessage.assert().contains(context, tableName, "SELECT")
+
+        assertThrows<IllegalStateException> {
+            catalogWith("42703", existingIds = listOf(0), partitions = 1).createSchema()
+        }.message.assert().contains(context, tableName, "refusing to start with 1 partitions", "Restore a complete")
+        assertThrows<SQLException> {
+            catalogWith("57014", existingIds = listOf(0), partitions = 1).createSchema()
+        }.sqlState.assert().isEqualTo("57014")
+
+        // Missing counters: 42501 advises granting SELECT (not restore backup) and 57014 rethrows as-is.
+        assertThrows<IllegalStateException> {
+            catalogWith("42501", existingIds = listOf(0, 2), partitions = 4).createSchema()
+        }.message.assert()
+            .contains(context, tableName, "refusing to start with 4 partitions", "Grant the store's account SELECT")
+            .doesNotContain("Restore a complete backup")
+        assertThrows<SQLException> {
+            catalogWith("57014", existingIds = listOf(0, 2), partitions = 4).createSchema()
+        }.sqlState.assert().isEqualTo("57014")
+
+        // Empty counters: 42501 advises granting SELECT rather than restoring a backup.
+        assertThrows<IllegalStateException> {
+            catalogWith("42501", existingIds = emptyList(), partitions = 1).createSchema()
+        }.message.assert()
+            .contains(
+                context,
+                tableName,
+                "refusing to initialize counters at sequence 0",
+                "Grant the store's account SELECT",
+            )
+            .doesNotContain("Restore a complete backup")
     }
 
     @Test

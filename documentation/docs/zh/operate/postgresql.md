@@ -72,7 +72,7 @@ SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
 | --- | --- |
 | `auto`（默认） | 创建缺失的东西，再像 `validate` 一样检查已有的 |
 | `validate` | 什么都不创建；缺少表、表是另一种格式、表缺少 Wow 的 schema 中的某个键或格式内追加的列、缺少索引，或某列、某个 `CHECK` 或某个索引与 Wow 的 schema 不同时拒绝启动，并点名 |
-| `none` | 什么都不创建；检查 `wow_format` 记录的格式版本（启动时，以及第一次用到某个类型或从登记表发现它时）、日志表在本进程第一次追加或作废前的版本键与请求唯一键，以及快照[被覆盖](#covered-snapshots)时的 `wow_database_life` 表 |
+| `none` | 什么都不创建；检查 `wow_format` 记录的格式版本（启动时，以及第一次用到某个类型或从登记表发现它时）、校验每个上下文的分区计数器完整覆盖 `0..partitions-1` 并探测可读日志表中缺失分区或更高分区的遗留条目、检查日志表在本进程第一次追加或作废前的版本键与请求唯一键，以及快照[被覆盖](#covered-snapshots)时的 `wow_database_life` 表 |
 
 数据库账户不能建表的部署，先用一个能建表的账户运行一次，或者自己应用 schema，然后以 `validate` 运行。`wow.stores.<name>.ddl` 为单个存储设置它。
 
@@ -90,7 +90,7 @@ SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
 
 - schema 上的 `USAGE`、数据库上的 `TEMPORARY`（供 `validate` 建临时表校验 schema），以及 `wow_format` 上的 `SELECT`；
 - 两张登记表（`wow_log_aggregate` 和 `wow_timer_aggregate`）上的 `SELECT` 和 `INSERT`，以及 `wow_log_aggregate`（或其 `access_walk` 列）上的 `UPDATE`（供访问遍历）；
-- `wow_log_partition__<context>` 上的 `SELECT` 和 `UPDATE`（启动时检查分区数量、尾读读取计数器，且每次追加都会递增分区序号计数器）；
+- `wow_log_partition__<context>` 上的 `SELECT` 和 `UPDATE`（启动时校验分区计数器完整覆盖 `0..partitions-1` 并探测本上下文日志表中缺失分区或更高分区的遗留条目——当 `0..partitions-1` 计数器齐全时，缺少 `SELECT` 权限的日志表会记录警告并跳过，保留追加时的按类型权限拒绝，而计数器缺失或为空时会拒绝不可读的表并指出需授予 `SELECT`；尾读读取计数器，且每次追加都会递增分区序号计数器）；
 - 每张日志表（`wow_log__<context>__<aggregate>`）上的 `INSERT` 和 `SELECT`，以及 `UPDATE`（或列级 `UPDATE (access, access_version)`）供访问属性盖章。
 
 服务用到的其他存储（`wow_snapshot__…`、`wow_snapshot_table`、`wow_timer__…`、`wow_checkpoint`、`wow_lease`、`wow_lease_member`、`wow_failure_ledger`、`wow_reservation__…`）需要各自表上的 `SELECT`、`INSERT`、`UPDATE` 和 `DELETE` 权限。`wow_database_life` 需要 `SELECT` 和 `INSERT`。
