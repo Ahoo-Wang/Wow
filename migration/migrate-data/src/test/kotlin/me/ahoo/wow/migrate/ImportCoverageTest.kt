@@ -278,6 +278,10 @@ class ImportCoverageTest {
         checkpoints.update {
             it.with(order, AggregateCheckpoint(START, completed = true, tailedTo = ahead, tailedAt = now))
         }
+        // With nothing missing yet, compare checks to the end and saves no future CoverageCheckpoint.
+        coverage().check(order).passed.assert().isTrue()
+        checkpoints.load().coverageOf(order).assert().isNull()
+
         val missing = streams[2].copy(createTime = START + 5_000L)
         source.add(missing)
 
@@ -285,6 +289,7 @@ class ImportCoverageTest {
             it.passed.assert().isFalse()
             it.missing.assert().isEqualTo(1)
             it.from.assert().isEqualTo(START - LOOKBACK)
+            it.to.assert().isEqualTo(START + 5_000L)
         }
         checkpoints.load().coverageOf(order).assert().isNull()
 
