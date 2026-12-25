@@ -30,6 +30,7 @@ import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.StartsWithFilter
+import me.ahoo.wow.clickhouse.ClickHouseSql
 import me.ahoo.wow.clickhouse.sink.AccessColumns
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
 import me.ahoo.wow.query.admission.AdmittedQuery
@@ -87,7 +88,7 @@ internal class ClickHouseDatasetAccess(
     private val bound = requireNotNull(dataset.scope.access) { "Dataset [${dataset.name}] is bound to no aggregate." }
     internal val stateDatabase: String get() = database
     internal val stateTableName: String = ClickHouseSinkSchema.stateOf(bound.aggregate)
-    private val source = "${quoteIdentifier(database)}.${quoteIdentifier(stateTableName)} FINAL"
+    private val source = "${ClickHouseSql.identifier(database)}.${ClickHouseSql.identifier(stateTableName)} FINAL"
 
     /**
      * Whether the last [load] saw `ACCESS_DENIED` (497) on `_state` while the dataset's own view carries inlined
@@ -194,7 +195,7 @@ internal class ClickHouseDatasetAccess(
             throw QueryDatasetUnavailableException.sinkTableUnreadable(dataset.name, database, stateTableName)
         }
         // A String column, as the adapter checks: compared with `aggregate_id` as it is.
-        val key = quoteIdentifier(table.column(bound.id.path).name)
+        val key = ClickHouseSql.identifier(table.column(bound.id.path).name)
         val tenant = dataset.scope.tenant
         val stateTable = state.current()
         val conditions = buildList {
@@ -224,7 +225,7 @@ internal class ClickHouseDatasetAccess(
         return if (tenant == null) {
             "$key GLOBAL IN (SELECT aggregate_id FROM $source WHERE $where)"
         } else {
-            val tenantColumn = quoteIdentifier(table.column(tenant.path).name)
+            val tenantColumn = ClickHouseSql.identifier(table.column(tenant.path).name)
             "($tenantColumn, $key) GLOBAL IN (SELECT tenant_id, aggregate_id FROM $source WHERE $where)"
         }
     }
@@ -266,7 +267,7 @@ internal class AccessPredicates(
         val raw = table.columns[rawColumn] ?: throw QueryViolation.StorageUnsupported(
             "the raw access column [$rawColumn], which ${table.qualifiedName} lacks",
         ).rejection()
-        val quoted = if (rawColumn == "access") rawColumn else quoteIdentifier(rawColumn)
+        val quoted = if (rawColumn == "access") rawColumn else ClickHouseSql.identifier(rawColumn)
         if (raw.nullable) "ifNull($quoted, '')" else quoted
     }
 
@@ -358,7 +359,7 @@ internal class AccessPredicates(
         val multiple = column.type.startsWith(ARRAY)
         val element = if (multiple) column.type.removePrefix(ARRAY).removeSuffix(")") else column.baseType
         return Attribute(
-            quoteIdentifier(name),
+            ClickHouseSql.identifier(name),
             TypeOf.ofColumn(element, column.type),
             multiple,
             parameters.bind(field.path, STRING),

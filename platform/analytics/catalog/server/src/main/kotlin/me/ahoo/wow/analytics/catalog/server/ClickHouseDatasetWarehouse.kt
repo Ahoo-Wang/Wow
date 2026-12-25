@@ -25,6 +25,7 @@ import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseJsonRows
 import me.ahoo.wow.clickhouse.ClickHouseMetadata
+import me.ahoo.wow.clickhouse.ClickHouseSql
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
 
@@ -38,7 +39,7 @@ import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
 @OptIn(InternalWowApi::class)
 class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse {
     override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> {
-        execute("CREATE DATABASE IF NOT EXISTS ${quote(artifact.database)}")
+        execute("CREATE DATABASE IF NOT EXISTS ${ClickHouseSql.identifier(artifact.database)}")
         execute(artifact.ddl)
         val columns = columns(artifact.database, artifact.view)
         val unserved = columns.filterNot {
@@ -71,7 +72,7 @@ class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse 
     }
 
     override suspend fun drop(database: String, views: List<String>) {
-        views.forEach { execute("DROP VIEW IF EXISTS ${quote(database)}.${quote(it)}") }
+        views.forEach { execute("DROP VIEW IF EXISTS ${ClickHouseSql.qualified(database, it)}") }
     }
 
     private suspend fun columns(database: String, view: String): List<SourceColumn> = warehouseCall {
@@ -101,6 +102,4 @@ class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse 
     ) {
         throw DatasetWarehouseException(failed.message ?: failed.javaClass.name, failed)
     }
-
-    private fun quote(name: String): String = "`${name.replace("\\", "\\\\").replace("`", "\\`")}`"
 }

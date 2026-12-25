@@ -573,8 +573,6 @@ class ClickHouseWarehouseCatalog(
                 }
             }
 
-        fun identifier(name: String): String = ClickHouseCatalogProtocol.identifier(name)
-
         private fun JsonNode.text(name: String): String = get(name)?.asString().orEmpty()
 
         fun catalogRowOf(row: JsonNode): CatalogRow = ClickHouseCatalogRowParser.parse(row, json)

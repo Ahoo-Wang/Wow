@@ -102,16 +102,13 @@ object ClickHouseCatalogProtocol {
     internal const val MATERIALIZED: String = ClickHouseMetadata.MATERIALIZED
     internal const val WRITER_EXPRESSION: String = "currentUser()"
 
-    /** Quotes a ClickHouse SQL identifier with backticks. */
-    fun identifier(name: String): String = ClickHouseSql.identifier(name)
-
     /**
      * Subquery returning the latest `wow_catalog` row per `(table, fingerprint, writer)` in [database].
      * Uses `LIMIT 1 BY` rather than `FINAL` so an older table ordered without `writer` never drops one account's row
      * in favour of another's; on equal `written_at`, policy rows rank ahead of default/empty access rows.
      */
     fun lastRowsSql(database: String, columns: String): String =
-        "(SELECT $columns, ${ClickHouseCatalog.WRITER} FROM ${identifier(database)}.${ClickHouseCatalog.TABLE} " +
+        "(SELECT $columns, ${ClickHouseCatalog.WRITER} FROM ${ClickHouseSql.identifier(database)}.${ClickHouseCatalog.TABLE} " +
             "WHERE `database` = {database:String} " +
             "ORDER BY written_at DESC, access = '${ClickHouseCatalog.ACCESS_DEFAULT}', access = '', " +
             "table_uuid, columns_hash " +
@@ -162,7 +159,7 @@ object ClickHouseCatalogProtocol {
     internal fun catalogFreshnessSql(database: String): String =
         "SELECT `table`, format, toString(table_uuid) AS table_uuid, fingerprint, " +
             "toInt64(toUnixTimestamp64Milli(now64(3)) - toUnixTimestamp64Milli(written_at)) AS age_ms " +
-            "FROM ${identifier(database)}.${ClickHouseCatalog.TABLE} " +
+            "FROM ${ClickHouseSql.identifier(database)}.${ClickHouseCatalog.TABLE} " +
             "WHERE `database` = {database:String} AND ${ClickHouseCatalog.WRITER} = $WRITER_EXPRESSION " +
             "AND `table` IN {names:Array(String)} " +
             "ORDER BY written_at DESC " +
@@ -189,7 +186,7 @@ object ClickHouseCatalogProtocol {
                 writerKind.isEmpty() -> "a plain `$writer` column"
                 else -> "`$writer` $writerKind $writerExpression"
             }
-            "${identifier(database)}.${ClickHouseCatalog.TABLE} is not read: the analytics catalog reads one whose " +
+            "${ClickHouseSql.identifier(database)}.${ClickHouseCatalog.TABLE} is not read: the analytics catalog reads one whose " +
                 "`$writer` is `$MATERIALIZED $WRITER_EXPRESSION` on a ${DistributedFinal.REPLACING_MERGE_TREE}, " +
                 "as the ClickHouse sink creates it, and this one has $found on $engine."
         }

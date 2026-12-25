@@ -30,6 +30,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.clickhouse.ClickHouseFailures
+import me.ahoo.wow.clickhouse.ClickHouseSql
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.BackendPage
 import me.ahoo.wow.query.backend.CursorPosition
@@ -404,15 +405,15 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
             withTotal: Boolean = false,
             order: List<Pair<TypedColumn, Sort.Direction>> = sort,
         ): ClickHouseStatement {
-            val selected = columns.map(::quoteIdentifier) + if (positions) {
+            val selected = columns.map(ClickHouseSql::identifier) + if (positions) {
                 sort.mapIndexed { index, (column, _) ->
-                    "${positionExpression(column)} AS ${quoteIdentifier(positionAliases[index])}"
+                    "${positionExpression(column)} AS ${ClickHouseSql.identifier(positionAliases[index])}"
                 }
             } else {
                 emptyList()
             } + listOfNotNull(
-                if (withTotal) "count() OVER () AS ${quoteIdentifier(totalAlias)}" else null,
-                placeholder?.let { "1 AS ${quoteIdentifier(it)}" },
+                if (withTotal) "count() OVER () AS ${ClickHouseSql.identifier(totalAlias)}" else null,
+                placeholder?.let { "1 AS ${ClickHouseSql.identifier(it)}" },
             )
             val sql = buildString {
                 append("SELECT ").append(selected.joinToString(", "))
@@ -484,7 +485,7 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
 
     private companion object {
         fun positionExpression(column: TypedColumn): String {
-            val quoted = quoteIdentifier(column.name)
+            val quoted = ClickHouseSql.identifier(column.name)
             return when (column.family) {
                 // Exact at the column's own precision, a microsecond or a nanosecond included, as the column orders.
                 ClickHouseTypeFamily.DATE -> "toString($quoted)"

@@ -23,6 +23,7 @@ import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.clickhouse.ClickHouseColumn
+import me.ahoo.wow.clickhouse.ClickHouseSql
 import me.ahoo.wow.clickhouse.ClickHouseStreamException
 import me.ahoo.wow.clickhouse.query.ClickHouseQueryFixtures.DATASET
 import me.ahoo.wow.clickhouse.query.ClickHouseQueryFixtures.TABLE
@@ -92,7 +93,7 @@ class ClickHouseDatasetStorageParsingTest {
         table("View").supportsFinal.assert().isFalse()
         table("t").qualifiedName.assert().isEqualTo("`db`.`t`")
         table("View").toString().assert().isEqualTo("ClickHouseTable(db.t, View)")
-        quoteIdentifier("a`b").assert().isEqualTo("`a\\`b`")
+        ClickHouseSql.identifier("a`b").assert().isEqualTo("`a\\`b`")
         assertThrows<RuntimeException> { table("MergeTree").column("missing") }
     }
 

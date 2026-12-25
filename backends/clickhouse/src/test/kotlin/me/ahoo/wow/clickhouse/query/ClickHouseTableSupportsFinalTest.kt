@@ -341,6 +341,8 @@ class ClickHouseTableSupportsFinalTest {
         DistributedFinal.sortingKeyColumns("toString(`a,b`), tenant_id").assert().containsExactly("tenant_id")
         DistributedFinal.sortingKeyColumns("NULL, `a` extra, `unclosed").assert().isEmpty()
         DistributedFinal.sortingKeyColumns("('unclosed").assert().isEmpty()
+        DistributedFinal.sortingKeyColumns("arr[1, leaked, 2], tenant_id").assert().containsExactly("tenant_id")
+        DistributedFinal.sortingKeyColumns("arr[1, 2, tenant_id").assert().isEmpty()
 
         // Malformed local targets.
         DistributedFinal.localTarget("db", "Distributed('c', 'a'extra, 't', id)").assert().isNull()

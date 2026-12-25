@@ -149,7 +149,7 @@ internal class ClickHouseExecutor(
      * and `ACCESS_DENIED` (497) when the account has no privilege to inspect it.
      */
     internal suspend fun tableExistence(database: String, name: String): TableExistence {
-        val sql = "EXISTS TABLE ${quoteIdentifier(database)}.${quoteIdentifier(name)}"
+        val sql = "EXISTS TABLE ${ClickHouseSql.identifier(database)}.${ClickHouseSql.identifier(name)}"
         return try {
             val row = all(ClickHouseStatement(sql)).firstOrNull()
             if (row?.get("result")?.longValue()?.let { it != 0L } == true) {

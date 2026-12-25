@@ -200,65 +200,31 @@ object DistributedFinal {
         val trimmed = engineFull.trim()
         val prefix = "$engine("
         if (!trimmed.startsWith(prefix)) return null
-        val args = mutableListOf<String>()
-        val current = StringBuilder()
+        val closeIndex = findClosingParen(trimmed, prefix.length) ?: return null
+        val tail = trimmed.substring(closeIndex + 1)
+        if (tail.isNotEmpty() && !tail[0].isWhitespace()) return null
+        val inside = trimmed.substring(prefix.length, closeIndex)
+        return ClickHouseSql.splitTopLevel(inside)?.map(String::trim)
+    }
+
+    private fun findClosingParen(text: String, start: Int): Int? {
         val opens = ArrayDeque<Char>()
-        var index = prefix.length
-        while (index < trimmed.length) {
-            val ch = trimmed[index]
+        var index = start
+        while (index < text.length) {
+            val ch = text[index]
             if (ClickHouseSql.isQuote(ch)) {
-                val end = ClickHouseSql.scanQuoted(trimmed, index) ?: return null
-                current.append(trimmed, index, end + 1)
+                val end = ClickHouseSql.scanQuoted(text, index) ?: return null
                 index = end + 1
                 continue
             }
-            if (ch == ')' && opens.isEmpty()) return finishArguments(trimmed, index, args, current)
-            if (!appendArgumentChar(ch, opens, args, current)) return null
+            when (ch) {
+                '(', '[' -> opens.addLast(ch)
+                ']' -> if (opens.removeLastOrNull() != '[') return null
+                ')' -> if (opens.isEmpty()) return index else if (opens.removeLastOrNull() != '(') return null
+            }
             index++
         }
         return null
-    }
-
-    private fun appendArgumentChar(
-        ch: Char,
-        opens: ArrayDeque<Char>,
-        args: MutableList<String>,
-        current: StringBuilder,
-    ): Boolean {
-        when (ch) {
-            '(', '[' -> {
-                opens.addLast(ch)
-                current.append(ch)
-            }
-            ']' -> {
-                if (opens.removeLastOrNull() != '[') return false
-                current.append(ch)
-            }
-            ')' -> {
-                if (opens.removeLastOrNull() != '(') return false
-                current.append(ch)
-            }
-            ',' -> if (opens.isEmpty()) {
-                args += current.toString().trim()
-                current.clear()
-            } else {
-                current.append(ch)
-            }
-            else -> current.append(ch)
-        }
-        return true
-    }
-
-    private fun finishArguments(
-        trimmed: String,
-        closeIndex: Int,
-        args: MutableList<String>,
-        current: StringBuilder,
-    ): List<String>? {
-        val tail = trimmed.substring(closeIndex + 1)
-        if (tail.isNotEmpty() && !tail[0].isWhitespace()) return null
-        args += current.toString().trim()
-        return args
     }
 
     /**
@@ -267,9 +233,9 @@ object DistributedFinal {
      * hashing the underlying column can split rows that share the computed sorting-key value across shards.
      */
     fun sortingKeyColumns(sortingKey: String): Set<String> {
-        val stripped = stripOuterParens(sortingKey.trim())
+        val stripped = ClickHouseSql.unwrapParentheses(sortingKey) ?: sortingKey.trim()
         if (stripped.isEmpty()) return emptySet()
-        val parts = splitTopLevelCommas(stripped) ?: return emptySet()
+        val parts = ClickHouseSql.splitTopLevel(stripped) ?: return emptySet()
         return buildSet {
             for (part in parts) {
                 var item = part.trim()
@@ -304,72 +270,11 @@ object DistributedFinal {
     private fun extractColumnName(item: String): String? {
         if (item.isEmpty()) return null
         if (item[0] == '`' || item[0] == '"') {
-            return unquoteExact(item)?.takeIf { it.isNotEmpty() }
+            return ClickHouseSql.unquote(item)?.takeIf { it.isNotEmpty() }
         }
         if (!BARE_IDENTIFIER.matches(item)) return null
         if (item.lowercase() in RESERVED_KEYWORDS) return null
         return item
-    }
-
-    private fun stripOuterParens(text: String): String {
-        if (!text.startsWith('(') || !text.endsWith(')')) return text
-        var depth = 0
-        var index = 0
-        while (index < text.length) {
-            val ch = text[index]
-            if (ClickHouseSql.isQuote(ch)) {
-                val end = ClickHouseSql.scanQuoted(text, index) ?: return text
-                index = end + 1
-                continue
-            }
-            when (ch) {
-                '(' -> depth++
-                ')' -> {
-                    depth--
-                    if (depth == 0 && index < text.lastIndex) return text
-                }
-            }
-            index++
-        }
-        return if (depth == 0) text.substring(1, text.length - 1).trim() else text
-    }
-
-    private fun splitTopLevelCommas(text: String): List<String>? {
-        val parts = mutableListOf<String>()
-        val current = StringBuilder()
-        var depth = 0
-        var index = 0
-        while (index < text.length) {
-            val ch = text[index]
-            if (ClickHouseSql.isQuote(ch)) {
-                val end = ClickHouseSql.scanQuoted(text, index) ?: return null
-                current.append(text, index, end + 1)
-                index = end + 1
-                continue
-            }
-            when (ch) {
-                '(' -> {
-                    depth++
-                    current.append(ch)
-                }
-                ')' -> {
-                    if (depth == 0) return null
-                    depth--
-                    current.append(ch)
-                }
-                ',' -> if (depth == 0) {
-                    parts += current.toString()
-                    current.clear()
-                } else {
-                    current.append(ch)
-                }
-                else -> current.append(ch)
-            }
-            index++
-        }
-        if (depth != 0) return null
-        parts += current.toString()
-        return parts
     }
 
     private fun unquoteLocalName(
@@ -380,19 +285,13 @@ object DistributedFinal {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
         val unquoted = when {
-            ClickHouseSql.isQuote(trimmed[0]) -> unquoteExact(trimmed) ?: return null
+            ClickHouseSql.isQuote(trimmed[0]) -> ClickHouseSql.unquote(trimmed) ?: return null
             BARE_IDENTIFIER.matches(trimmed) -> trimmed
             else -> return null
         }
         if (unquoted.isEmpty()) return if (allowEmpty) "" else null
         if (unquoted.isBlank() || (!allowMacroChars && unquoted.any { it in MACRO_CHARS })) return null
         return unquoted
-    }
-
-    private fun unquoteExact(text: String): String? {
-        val out = StringBuilder(text.length)
-        val end = ClickHouseSql.scanQuoted(text, 0, out) ?: return null
-        return out.toString().takeIf { end == text.lastIndex }
     }
 
     private fun isIdentifierStart(ch: Char): Boolean = ch == '_' || ch in 'a'..'z' || ch in 'A'..'Z'

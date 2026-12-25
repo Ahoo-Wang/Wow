@@ -129,4 +129,30 @@ class ClickHouseEngineTest {
         state.mismatch(ClickHouseEngine("Distributed", null, "", "", null)).assert()
             .contains("Distributed table whose local table cannot be inspected")
     }
+
+    @Test
+    fun `ttlOf ignores TTL and SETTINGS inside quotes and matches whole keywords across whitespace`() {
+        ClickHouseEngine.of(
+            "ReplicatedReplacingMergeTree",
+            "ReplicatedReplacingMergeTree('/clickhouse/tables/ TTL /shard', '{replica}', version) " +
+                "ORDER BY (tenant_id, aggregate_id)",
+            "tenant_id, aggregate_id",
+            "",
+        ).ttl.assert().isNull()
+
+        ClickHouseEngine.of(
+            "ReplacingMergeTree",
+            "ReplacingMergeTree ORDER BY id TTL commit_time + INTERVAL 1 DAY WHERE note != ' SETTINGS ' " +
+                "SETTINGS index_granularity = 8192",
+            "id",
+            "",
+        ).ttl.assert().isEqualTo("commit_time + INTERVAL 1 DAY WHERE note != ' SETTINGS '")
+
+        ClickHouseEngine.of(
+            "ReplacingMergeTree",
+            "ReplacingMergeTree ORDER BY id\nTTL $ttl\nSETTINGS index_granularity = 8192",
+            "id",
+            "",
+        ).ttl.assert().isEqualTo(ttl)
+    }
 }

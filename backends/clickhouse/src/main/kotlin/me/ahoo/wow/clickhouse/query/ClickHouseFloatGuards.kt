@@ -20,6 +20,7 @@ import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.clickhouse.ClickHouseSql
 import me.ahoo.wow.query.dataset.DatasetAccessSql
 import me.ahoo.wow.query.dataset.DatasetFloatPlan
 import me.ahoo.wow.query.dataset.SqlAccessDialect
@@ -65,7 +66,7 @@ internal object ClickHouseFloatGuards {
             null
         } else {
             val guards = filterFloatCols.map { col ->
-                val check = ClickHouseExecutor.nonFiniteCheck(quoteIdentifier(col.name))
+                val check = ClickHouseExecutor.nonFiniteCheck(ClickHouseSql.identifier(col.name))
                 val cond = if (gateSql == "1") check else "ifNull(($gateSql) AND $check, 0)"
                 ClickHouseExecutor.nonFiniteThrowIf(cond, "Query result [${col.name}] must be finite.")
             }
@@ -85,7 +86,7 @@ internal object ClickHouseFloatGuards {
             DatasetAccessSql.combineAnd(postGateTerms, SqlAccessDialect.CLICKHOUSE)
         }
         val postClauses = postGuards.filter { (col, _) -> col.name !in filterNames }.map { (col, message) ->
-            val check = ClickHouseExecutor.nonFiniteCheck(quoteIdentifier(col.name))
+            val check = ClickHouseExecutor.nonFiniteCheck(ClickHouseSql.identifier(col.name))
             val cond = if (postGate == null) check else "ifNull(($postGate) AND $check, 0)"
             "${ClickHouseExecutor.nonFiniteThrowIf(cond, message)} = 0"
         }
@@ -181,7 +182,7 @@ internal object ClickHouseFloatGuards {
         if (filterFloatCols.isEmpty()) return
         val nonFloatSql = if (nonFloat === MatchAllFilter) null else compiler.compile(nonFloat)
         filterFloatCols.forEach { col ->
-            val check = ClickHouseExecutor.nonFiniteCheck(quoteIdentifier(col.name))
+            val check = ClickHouseExecutor.nonFiniteCheck(ClickHouseSql.identifier(col.name))
             val cond = if (nonFloatSql == null) check else "ifNull(($nonFloatSql) AND $check, 0)"
             add("${ClickHouseExecutor.nonFiniteThrowIf("countIf($cond) > 0", message)} = 0")
         }
@@ -201,7 +202,7 @@ internal object ClickHouseFloatGuards {
             val parts = listOfNotNull(
                 filterGate,
                 extraGuard,
-                ClickHouseExecutor.nonFiniteCheck(quoteIdentifier(col.name)),
+                ClickHouseExecutor.nonFiniteCheck(ClickHouseSql.identifier(col.name)),
             )
             add("${ClickHouseExecutor.nonFiniteThrowIf("countIf(${parts.joinToString(" AND ")}) > 0", message)} = 0")
         }

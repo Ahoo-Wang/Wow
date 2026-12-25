@@ -14,6 +14,7 @@
 package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.clickhouse.ClickHouseSql
 import me.ahoo.wow.clickhouse.DistributedFinal
 
 /**
@@ -105,9 +106,10 @@ data class ClickHouseEngine(
 
         /** The `TTL` clause of [engineFull], without its keyword; null when it has none. */
         private fun ttlOf(engineFull: String): String? {
-            val start = engineFull.indexOf(" TTL ").takeIf { it >= 0 } ?: return null
-            val rest = engineFull.substring(start + " TTL ".length)
-            return rest.substringBefore(" SETTINGS ").trim()
+            val start = ClickHouseSql.indexOfKeyword(engineFull, "TTL") ?: return null
+            val afterTtl = start + "TTL".length
+            val end = ClickHouseSql.indexOfKeyword(engineFull, "SETTINGS", from = afterTtl) ?: engineFull.length
+            return engineFull.substring(afterTtl, end).trim().takeIf { it.isNotEmpty() }
         }
 
         private fun normalized(ttl: String?): String? = ttl?.replace(WHITESPACE, " ")?.trim()

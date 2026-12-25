@@ -77,7 +77,7 @@ internal class TypedColumn(val column: ClickHouseColumn) {
 
     /** The column as its field orders and matches it: its text for a [textual] column, else itself. */
     val compared: String
-        get() = if (textual) "toString(${quoteIdentifier(name)})" else quoteIdentifier(name)
+        get() = if (textual) "toString(${ClickHouseSql.identifier(name)})" else ClickHouseSql.identifier(name)
 
     /**
      * Whether [text] is what this column prints for one of its values: a lower-case canonical UUID, or one of an Enum's
@@ -195,7 +195,7 @@ internal class ClickHouseTable(
 
     /** `database`.`name`, quoted. */
     val qualifiedName: String
-        get() = "${quoteIdentifier(database)}.${quoteIdentifier(name)}"
+        get() = ClickHouseSql.qualified(database, name)
 
     /** Classification of how this table is read with respect to `FINAL` under [DistributedFinal]. */
     val finalVerdict: DistributedFinal.Verdict
@@ -234,6 +234,3 @@ internal class ClickHouseTable(
 
     override fun toString(): String = "ClickHouseTable($database.$name, $engine)"
 }
-
-/** Quotes an identifier that comes from the compiled schema, never from a caller. */
-internal fun quoteIdentifier(identifier: String): String = ClickHouseSql.identifier(identifier)

@@ -25,6 +25,7 @@ import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.clickhouse.ClickHouseSql
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.exactHavingOperand
@@ -108,10 +109,10 @@ internal class ClickHouseAggregationCompiler(
             rowsName?.let { add("count() AS $it") }
         }
         val outer = buildList {
-            query.groupBy.zip(groupNames) { group, name -> add("$name AS ${quoteIdentifier(group.alias)}") }
+            query.groupBy.zip(groupNames) { group, name -> add("$name AS ${ClickHouseSql.identifier(group.alias)}") }
             query.metrics.forEachIndexed { index, metric ->
                 val value = if (metric is AggregationMetric.Derived) derived(metric.expression) else metricNames[index]
-                add("$value AS ${quoteIdentifier(metric.alias)}")
+                add("$value AS ${ClickHouseSql.identifier(metric.alias)}")
             }
         }
         val innerHaving = ClickHouseFloatGuards.metricHavingGuards(query, metricNames, filters)
@@ -134,7 +135,9 @@ internal class ClickHouseAggregationCompiler(
             if (conditions.isNotEmpty()) append(" WHERE ").append(conditions.joinToString(" AND "))
             if (query.groupBy.isNotEmpty()) {
                 append(" ORDER BY ").append(
-                    query.effectiveSort().joinToString(", ") { ordered(quoteIdentifier(it.field.path), it.direction) },
+                    query.effectiveSort().joinToString(
+                        ", "
+                    ) { ordered(ClickHouseSql.identifier(it.field.path), it.direction) },
                 )
             }
             if (window is GroupWindow.First) append(" LIMIT ").append(window.limit)
@@ -460,7 +463,7 @@ internal class ClickHouseAggregationCompiler(
             compared(expression.metric, ComparisonOperator.EQ, it)
         }
         is HavingExpression.IsNull ->
-            "${if (expression.negated) "isNotNull" else "isNull"}(${quoteIdentifier(expression.metric)})"
+            "${if (expression.negated) "isNotNull" else "isNull"}(${ClickHouseSql.identifier(expression.metric)})"
         is HavingExpression.And -> expression.operands.joinToString(" AND ", "(", ")", transform = ::having)
         is HavingExpression.Or -> expression.operands.joinToString(" OR ", "(", ")", transform = ::having)
     }
@@ -472,7 +475,7 @@ internal class ClickHouseAggregationCompiler(
      * values at or above 2^255 stay exact (#8015).
      */
     private fun compared(alias: String, operator: ComparisonOperator, text: BigDecimal): String {
-        val metric = quoteIdentifier(alias)
+        val metric = ClickHouseSql.identifier(alias)
         val sign = ClickHouseFilterCompiler.comparison(operator)
         val double = text.toDouble()
         val kind = exactKind(alias) ?: return "$metric $sign ${double.sqlLiteral()}"
