@@ -23,6 +23,7 @@ import me.ahoo.wow.runtime.node.ParkedOps
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -75,7 +76,7 @@ class MaintenanceSkipsNodeTest {
     /** Parks [ref] under [subscription], as the work does when it cannot read it. */
     private suspend fun parked(subscription: SubscriptionId, at: Long = 1L): ParkedAggregate {
         val entry = ParkedAggregate(subscription, ref, Partitioner.partitionOf(ref, PARTITIONS), 1, "skipped", at)
-        ledger.park(entry).assert().isTrue()
+        ParkedAggregates(ledger).park(entry).changed.assert().isTrue()
         return entry
     }
 
@@ -100,13 +101,13 @@ class MaintenanceSkipsNodeTest {
 
             node.parked.retry(walk, ref).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
             node.parked.retry(rewrite, ref).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
-            ledger.isParked(walk, ref).assert().isFalse()
-            ledger.isParked(rewrite, ref).assert().isFalse()
+            (ledger.parked(walk, ref) != null).assert().isFalse()
+            (ledger.parked(rewrite, ref) != null).assert().isFalse()
             backends.opened.getValue(SHOP).snapshots!!.stores.values.single().load(ref).assert().isNotNull()
 
             val again = parked(walk, at = 2L)
             node.parked.skip(walk, ref, again.failedAt).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
-            ledger.isParked(walk, ref).assert().isFalse()
+            (ledger.parked(walk, ref) != null).assert().isFalse()
         }
 
     @Test

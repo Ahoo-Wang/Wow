@@ -61,7 +61,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
             val after = reserve("c-after", 1, item = "i-b")
             val elsewhere = reserve("c-elsewhere", 1, item = "i-e")
             val ledger = stockBackends.backends(STOCK).ledger
-            eventually { ledger.isParked(INTAKE, broken.ref) }
+            eventually { ledger.parked(INTAKE, broken.ref) != null }
             val parked = ledger.parked(INTAKE, broken.ref)!!
             parked.fromPosition.assert().isEqualTo(0L)
             // Its cause by its class alone: the message of a decide function's failure may carry values (#6796).
@@ -76,7 +76,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
             stock.broken = false
             node.context(STOCK).intake!!.retry(CommandIntake.NAME, broken.ref).assert().isEqualTo(RetryOutcome.RESOLVED)
             stock.decided.assert().contains(broken.id, after.id)
-            ledger.isParked(INTAKE, broken.ref).assert().isFalse()
+            (ledger.parked(INTAKE, broken.ref) != null).assert().isFalse()
             // A command of the aggregate after the retry runs as any other.
             val later = reserve("c-later", 1, item = "i-b")
             eventually { later.id in stock.decided }
@@ -89,7 +89,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
         val node = stockNode().also { it.start() }
         val broken = reserve("c-park", BREAKING, item = "i-h")
         val ledger = stockBackends.backends(STOCK).ledger
-        eventually { ledger.isParked(INTAKE, broken.ref) }
+        eventually { ledger.parked(INTAKE, broken.ref) != null }
         val held = Command("c-held", "r-c-held", broken.ref, Reserve(1))
         val hops = listOf(Hop.committed(STOCK))
         val waiting = node.waits.register("w-held", hops, held.id)!!
@@ -122,7 +122,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
             val later = reserve("c-u-later", 1, item = "i-u")
             eventually { later.id in stock.decided }
             val ledger = stockBackends.backends(STOCK).ledger
-            ledger.isParked(INTAKE, unknown.ref).assert().isFalse()
+            (ledger.parked(INTAKE, unknown.ref) != null).assert().isFalse()
             eventually { checkpoint(node, unknown.ref) == 2L }
             val rejected = CommandMessages.rejectedOf(EnvelopeCodec.decode(topics.messages(RECEIPTS).single().value))
             rejected.commandId.assert().isEqualTo("c-u")
@@ -150,7 +150,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
             rejected.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
             rejected.error.message.assert().isEqualTo("${Lifecycle.DELETE_AGGREGATE} needs an aggregate id.")
             eventually { checkpoint(node, lane) == 1L }
-            stockBackends.backends(STOCK).ledger.isParked(INTAKE, lane).assert().isFalse()
+            (stockBackends.backends(STOCK).ledger.parked(INTAKE, lane) != null).assert().isFalse()
         }
 
     @Unaddressed
@@ -198,7 +198,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
                 .contains("HTTP port")
                 .contains("transformer")
             eventually { checkpoint(node, lane) == 1L }
-            stockBackends.backends(STOCK).ledger.isParked(INTAKE, lane).assert().isFalse()
+            (stockBackends.backends(STOCK).ledger.parked(INTAKE, lane) != null).assert().isFalse()
         }
 
     @Test
@@ -215,7 +215,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
             val later = reserve("c-g-later", 1, item = "i-g")
             eventually { later.id in stock.decided }
             stock.decided.assert().doesNotContain(newer.id)
-            stockBackends.backends(STOCK).ledger.isParked(INTAKE, newer.ref).assert().isFalse()
+            (stockBackends.backends(STOCK).ledger.parked(INTAKE, newer.ref) != null).assert().isFalse()
             eventually { checkpoint(node, newer.ref) == 2L }
             val rejected = CommandMessages.rejectedOf(EnvelopeCodec.decode(topics.messages(RECEIPTS).single().value))
             rejected.commandId.assert().isEqualTo("c-gift")
@@ -236,7 +236,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
             )
             topics.send(COMMANDS, CommandMessages.command(wire, partition))
             eventually { checkpoint(node, ref) == 1L }
-            stockBackends.backends(STOCK).ledger.isParked(INTAKE, ref).assert().isFalse()
+            (stockBackends.backends(STOCK).ledger.parked(INTAKE, ref) != null).assert().isFalse()
             topics.messages(RECEIPTS).assert().isEmpty()
         }
 
@@ -256,7 +256,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
             stock.decided.assert().isEmpty()
             // The stock item is not parked: its later commands are executed.
             val item = ITEM.ref(TENANT, "o-v2")
-            stockBackends.backends(STOCK).ledger.isParked(INTAKE, item).assert().isFalse()
+            (stockBackends.backends(STOCK).ledger.parked(INTAKE, item) != null).assert().isFalse()
             val later = reserve("c-v2-later", 1, item = "o-v2")
             eventually { later.id in stock.decided }
             eventually { checkpoint(stockNode, item) == 2L }
@@ -271,7 +271,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
         topics.send(COMMANDS, TopicMessage.of(ref.toString(), "not an envelope".toByteArray(), partition = partition))
         val after = reserve("c-after-garbled", 1, item = "i-garbled")
         val ledger = stockBackends.backends(STOCK).ledger
-        eventually { ledger.isParked(INTAKE, ref) }
+        eventually { ledger.parked(INTAKE, ref) != null }
         ledger.parked(INTAKE, ref)!!.reason.assert().isEqualTo(
             "me.ahoo.wow.runtime.subscription.UndecodableEntryException: not decodable by this version; caused by " +
                 "tools.jackson.core.exc.StreamReadException: malformed json at line 1 column 1",
@@ -326,7 +326,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
         val value = ClusterCodec.mapper.writeValueAsBytes(tree)
         topics.send(COMMANDS, TopicMessage.of(message.key, value, message.headers, partition))
         val after = reserve("c-after-$item", 1, item = item)
-        eventually { ledger.isParked(INTAKE, ref) }
+        eventually { ledger.parked(INTAKE, ref) != null }
         ledger.parked(INTAKE, ref)!!.reason.assert().isEqualTo(
             "me.ahoo.wow.runtime.subscription.UndecodableEntryException: not decodable by this version; " +
                 "caused by $cause",
@@ -362,7 +362,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
             )
             val after = reserve("c-after-keyless", 1, item = "i-after-keyless")
             eventually { after.id in stock.decided }
-            stockBackends.backends(STOCK).ledger.isParked(INTAKE, ref).assert().isFalse()
+            (stockBackends.backends(STOCK).ledger.parked(INTAKE, ref) != null).assert().isFalse()
             node.context(STOCK).intake.assert().isNotNull()
         }
 }

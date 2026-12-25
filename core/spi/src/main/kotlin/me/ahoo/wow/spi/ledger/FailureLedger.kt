@@ -36,25 +36,17 @@ import kotlin.time.Duration
  * names are unique within a context only, and the contexts of a service whose stores are one store share one ledger,
  * so two subscriptions of one name in two contexts never see, count, amend or resolve each other's entries.
  *
- * The ledger lives in the failing service's own storage; wow-ops only aggregates it. Its writes are idempotent:
- * parking an aggregate that is already parked keeps the earliest from version, so a replayed or
- * duplicated park never moves the retry point past an entry that was not handled.
+ * The ledger lives in the failing service's own storage; wow-ops only aggregates it. A store decides no transition
+ * rule: it reads an entry ([parked]), replaces it conditionally ([replace]), records that a worker holds back an entry
+ * behind whichever parking stands ([hold]), and serves ordered scans and counts ([list], [due], [count],
+ * [parkedSubscriptions]). Every parking, adoption, repark, resolution and amendment rule is Wow's own over these
+ * operations, so every backend shares the same semantics.
  *
- * An entry also carries its long-horizon retry state: the automatic retries made so far
- * and when the last one started, the retry spec an operator applied to it, whether it is recoverable, the request
- * an operator left for the owner of its partition, and when that owner next looks at it ([ParkedAggregate.nextAttemptAt]).
- * [park] and [repark] write only where the aggregate is parked and why (a new entry's retry state comes with it); the
- * retry state changes only through [amend], where the import of 9.x compensations also restates why
- * ([ParkedAmendment.Restate]).
- *
- * Every stored change of an entry gives it the next [ParkedAggregate.revision], the ledger's concurrency token: a new
- * entry is at 0, and a [repark], a [park] that replaces an entry, an [adopt] that changes an entry, and every
- * amendment add one. An amendment that acts
- * on what its caller read ([ParkedAmendment.ClaimRetry], [ParkedAmendment.Schedule], [ParkedAmendment.ClaimRequest],
- * [ParkedAmendment.TakeRequest], [ParkedAmendment.Restate]) names the revision read and applies only at it, so nothing
- * written since, an operator's change or a repark among them, is ever covered by a decision made before it. Every
- * change but a schedule, a request's claim, a take and a hold also clears [ParkedAggregate.nextAttemptAt], so an owner's
- * write that loses to one finds the entry due on its next scan.
+ * Every stored change of an entry gives it the next [ParkedAggregate.revision], the ledger's concurrency token.
+ * [replace] guards updates and deletes by the four identity and concurrency fields of `before`
+ * (`partition`, `failedAt`, `fromVersion`, `revision`) and diffs `before` against `after` so unchanged columns —
+ * including unrecognized sub-fields inside `retry_spec` written by a newer minor — are never rewritten. [hold] is an
+ * unconditional commutative write that bumps `revision` alone in one round trip without touching other columns.
  *
  * The owner of a partition reads only what is due there ([due]), and the gauges count the entries without reading
  * them ([count]): a ledger answers both from an index, on (subscription, partition, next attempt), so neither grows
@@ -62,105 +54,51 @@ import kotlin.time.Duration
  * ([list] with a tenant) is answered from an index too.
  *
  * **Adjacent-minor format rules**:
- * - [Recoverable] is a closed enumeration within 10.x: never persist a new wire value.
- * - [LedgerRequest] is an open enumeration: an older minor keeps an unrecognized stored wire name in
- *   [ParkedAggregate.unknownRequest] and skips automatic scheduling and retries rather than folding it to absent, so
- *   any new request waits for an upgraded owner to handle it.
- * - Within the same `wow_format`, read-modify-write paths ([amend], [amendByRevision], [repark]) must preserve
- *   unrecognized sub-fields of `retry_spec` when `retry_spec` is unchanged; any new field added to `retry_spec` must
- *   also tolerate being overwritten by an older node's explicit retry-spec update until the rollout completes (or wait
- *   for a `wow_format` increment).
+ * - [LedgerRequest] is open to unrecognized wire values written by a later minor: an older minor keeps an
+ *   unrecognized stored wire name in [ParkedAggregate.unknownRequest] rather than folding it to absent, writes it
+ *   back unchanged unless explicitly replaced, and skips automatic scheduling and retries for entries carrying an
+ *   unrecognized request so any new request waits for an upgraded owner. [Recoverable] is closed within 10.x; an
+ *   unrecognized stored wire name is kept defensively in [ParkedAggregate.unknownRecoverable] and written back
+ *   unchanged unless explicitly replaced.
+ * - Within the same `wow_format`, [replace] skips rewriting unchanged columns so unrecognized sub-fields of
+ *   `retry_spec` survive whenever `before.retrySpec == after.retrySpec`; [hold] touches only `revision`.
  *
  * It keeps the rules every port of a [Store][me.ahoo.wow.spi.store.Store] keeps.
  */
 @WowSpi
 interface FailureLedger {
-    /**
-     * Parks [entry]'s aggregate for its subscription. When the aggregate is already parked, the entry with the
-     * earlier from version is kept (on a tie, the one already there), its partition, from position and
-     * [ParkedAggregate.skipOnly] with it; an entry replaced this way keeps its retry state, clears any operator
-     * request left for the parking it replaces ([ParkedAggregate.request]), takes a failure time distinct from the
-     * replaced entry's (incrementing by one millisecond when [entry]'s equals it so fences keyed by failure time tell
-     * them apart, #8988), takes the next revision and is no longer scheduled; a new one takes [entry]'s retry state,
-     * at revision 0.
-     *
-     * @return true when the ledger changed: the aggregate was not parked, or is now parked from an earlier version.
-     */
-    suspend fun park(entry: ParkedAggregate): Boolean
-
-    /**
-     * Adopts a parked [entry] (for example from a former member of a shared subscription) under [entry]'s subscription
-     * in one atomic write, preserving operator state and any claimed request's claim TTL (#8961).
-     *
-     * - When the aggregate is not parked under [entry]'s subscription, inserts [entry] at revision 0, keeping its
-     *   [ParkedAggregate.nextAttemptAt] only while it carries an operator request ([ParkedAggregate.request] or an
-     *   unrecognized wire request) so a [ParkedAmendment.ClaimRequest] TTL is preserved while an automatic-retry
-     *   schedule is cleared for the adopting subscription to compute under its own retry spec.
-     * - When the aggregate is already parked at a later from version (`entry.fromVersion < existing.fromVersion`),
-     *   replaces the standing entry's place, reason, failure time (incrementing by one millisecond when [entry]'s
-     *   equals the standing one's so fences keyed by failure time tell them apart, #8988), retry history
-     *   ([ParkedAggregate.retries], [ParkedAggregate.lastRetryAt]), and request (known or unrecognized, with
-     *   [entry]'s [ParkedAggregate.nextAttemptAt] claim TTL when present, else unscheduled); [ParkedAggregate.retrySpec]
-     *   and [ParkedAggregate.recoverable] come from [entry] when set (`!= null` / `!= Recoverable.UNKNOWN`), falling
-     *   back to the standing entry's otherwise, at the next revision.
-     * - When the aggregate is already parked at an equal or earlier from version, keeps the standing entry's place,
-     *   reason, failure time, and retry history, and adopts from [entry] any operator state the standing entry lacks:
-     *   its request (known or unrecognized, with [entry]'s [ParkedAggregate.nextAttemptAt] claim TTL), its
-     *   [ParkedAggregate.recoverable] mark when the standing entry is [Recoverable.UNKNOWN], and its
-     *   [ParkedAggregate.retrySpec] when the standing entry has none, at the next revision. When the standing entry
-     *   already holds a request, its [ParkedAggregate.nextAttemptAt] (and any claim TTL) stays; otherwise, adopting
-     *   [entry]'s request takes [entry]'s [ParkedAggregate.nextAttemptAt], and adopting only recoverability or a retry
-     *   spec clears [ParkedAggregate.nextAttemptAt] so the owner reschedules. When none of those change the standing
-     *   entry, writes nothing and keeps its revision.
-     *
-     * @return true when the ledger changed: the aggregate was inserted, replaced by an earlier version, or merged with
-     * operator state from [entry].
-     */
-    suspend fun adopt(entry: ParkedAggregate): Boolean
-
-    /**
-     * Replaces where the entry parking [entry]'s aggregate stands (its partition, from version and position, and
-     * [ParkedAggregate.skipOnly]), why (its reason) and when (its failure time) with [entry]'s, while the aggregate is
-     * parked in partition [from]; it never parks one that is not. It keeps the entry's retry state, but for a request
-     * an operator left: a request belongs to the parking it was made for, so a repark that fails at another time (a
-     * retry that failed again) clears it, and one that keeps the failure time (a re-home) keeps it. It gives the next
-     * revision and clears its schedule. Its callers:
-     *
-     * - **The worker that retried the aggregate**, in the partition it read the entry in ([from], the entry's own
-     *   partition by default): a retry that handled the aggregate's streams up to a version and failed again there
-     *   records where it now stands and why, so the next retry starts at that stream rather than handling the
-     *   earlier ones again; unlike [park] it may move the from version later. It is called while no live entry of
-     *   that aggregate is handled.
-     * - **The owner of the partition the aggregate's key maps to now**, after its source gained partitions: it
-     *   re-homes the entry there ([entry]'s partition), [from] the partition it parked in, so the due scan, an
-     *   operator's request and a skip reach the owner that holds the aggregate's later entries back.
-     * - **A cross-context rejection that finds its source aggregate parked** (#8834), on whichever node reads it: it
-     *   parks the aggregate anew in the entry's place, the same partition, version and position at a later failure
-     *   time, naming the parking it replaces ([parking]), so a retry that ran from that parking leaves it standing.
-     * - **An operator's retry or skip of a target's parked timers** that finds another one parked meanwhile: the entry
-     *   goes over to that timer, at a later failure time (#10898).
-     *
-     * Fenced by the partition, not by the revision: a worker whose retry ends after the entry was re-homed writes
-     * nothing (the entry is no longer in [from]), while an operator's change during the retry, which does not move the
-     * entry, never voids the retry's own result.
-     *
-     * The write is told apart by [parking], when the parking it was made for failed (the entry's
-     * [ParkedAggregate.failedAt], as the caller holds it): the ledger replaces the entry only while the entry it holds
-     * is that parking, in the same write, so a parking another writer made since (a rejection read on another node
-     * while the retry ran, #8834) is never written over. Null replaces whichever parking is there. A worker's retry
-     * always names the parking it ran from, and so does a rejection that parks the aggregate anew; a re-home names
-     * none.
-     *
-     * @return true when an entry was replaced; false when the aggregate is not parked in [from] (it was resolved, or
-     * re-homed, meanwhile), or is parked at another time than [parking].
-     */
-    suspend fun repark(entry: ParkedAggregate, from: Int = entry.partition, parking: Long? = null): Boolean
-
     /** The entry parking [ref] for [subscription], if any. */
     suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate?
 
-    /** Whether [subscription] has parked [ref]: its entries are not handled until the entry is resolved. */
-    suspend fun isParked(subscription: SubscriptionId, ref: AggregateRef): Boolean = parked(subscription, ref) != null
+    /**
+     * Replaces the entry [before] with [after] in one atomic step:
+     *
+     * - `null -> after`: inserts [after] only when no entry exists for `(after.subscription, after.ref)`.
+     * - `before -> null`: deletes the entry only while it still matches [before]'s `(partition, failedAt, fromVersion,
+     *   revision)`.
+     * - `before -> after`: replaces the entry (including placement columns) only while it still matches [before]'s
+     *   `(partition, failedAt, fromVersion, revision)`. Rejects key mutations (`before.subscription !=
+     *   after.subscription || before.ref != after.ref`) with [IllegalArgumentException]. Backends must skip rewriting
+     *   columns unchanged between [before] and [after] so unrecognized stored sub-fields (such as newer `retry_spec`
+     *   fields) are preserved untouched.
+     * - `null -> null`: rejected with [IllegalArgumentException].
+     *
+     * Throwing means the write's outcome is unknown; a backend never returns `false` when its write may have landed.
+     *
+     * @return true when the row was inserted, replaced, or deleted; false when its precondition did not hold.
+     */
+    suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean
+
+    /**
+     * Records that a worker holds back an entry behind whichever parking of [ref] stands for [subscription]:
+     * unconditionally increments `revision` by 1 in one round trip without touching any other column, invalidating
+     * concurrent revision-fenced resolves.
+     *
+     * Throwing means the write's outcome is unknown; a backend never returns `false` when its write may have landed.
+     *
+     * @return true when a parked entry existed and its revision was incremented; false when [ref] is not parked.
+     */
+    suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean
 
     /**
      * Up to [limit] aggregates [subscription] has parked, ordered by aggregate (context, aggregate name, tenant, id,
@@ -196,79 +134,16 @@ interface FailureLedger {
     suspend fun count(subscription: SubscriptionId, max: Int): Int
 
     /**
-     * Resolves the entry parking [ref] for [subscription] by removing it, after the aggregate was retried
-     * successfully or the operator chose to skip it: either way the subscription handles the aggregate's entries
-     * again. Which of the two happened is the caller's to publish; the ledger only holds what is still parked.
-     *
-     * It removes the entry wherever it is parked, for the callers that act on the ledger without a worker of the
-     * aggregate's partition: the skips of a context's maintenance, and the import of 9.x compensations. A
-     * subscription's parked aggregate is resolved by the worker of its partition ([resolve]), an operator's skip
-     * included, which another node leaves to that worker as a request.
-     *
-     * The resolve is told apart by [parking], when the parking it was made for failed (the entry's
-     * [ParkedAggregate.failedAt], as the caller holds it): the ledger removes the entry only while the entry it holds
-     * is that parking, in the same write, so a parking made since stays (#8949). Null removes whichever parking is
-     * there.
-     *
-     * @return the removed entry, or null when the aggregate was not parked, or is parked at another time than
-     * [parking].
+     * The subset of [subscriptions] that hold at least one parked entry in this ledger, regardless of partition or
+     * schedule. Defaults to probing each distinct subscription with [count]; backends may override this to answer in
+     * a single round trip.
      */
-    suspend fun resolveAnywhere(
-        subscription: SubscriptionId,
-        ref: AggregateRef,
-        parking: Long? = null,
-    ): ParkedAggregate?
-
-    /**
-     * Resolves the entry parking [ref] for [subscription], as [resolveAnywhere] does, while the aggregate is parked in
-     * [partition]: the worker of that partition resolves it after its retry handled every parked stream it read
-     * there, or as an operator's skip. An entry re-homed to another partition meanwhile ([repark]) stays: its streams
-     * there are that partition's worker's.
-     *
-     * The resolve is told apart by [parking], when the parking it was made for failed (the entry's
-     * [ParkedAggregate.failedAt], as the caller holds it): the ledger removes the entry only while the entry it holds
-     * is that parking, in the same write, so a parking another writer made since (a rejection read on another node
-     * while the retry ran, #8834) stays. Null removes whichever parking is there. A worker's retry always names the
-     * parking it ran from; a skip that names none resolves whatever stands.
-     *
-     * With [revision], the one its caller read, the ledger removes the entry only while it is still at it, in the same
-     * write too: a retry names the revision it read before it last read the source, so an entry another worker held
-     * back behind the parking since ([ParkedAmendment.Hold]) is never left with no parking (#10760). An
-     * operator's retry or skip of a target's parked timers names the one it read before it last read those, so a timer
-     * parked since keeps its entry (#10898).
-     *
-     * @return the removed entry, or null when the aggregate is not parked in [partition], or is parked at another time
-     * than [parking], or at another revision than [revision].
-     */
-    suspend fun resolve(
-        subscription: SubscriptionId,
-        ref: AggregateRef,
-        partition: Int,
-        parking: Long? = null,
-        revision: Long? = null,
-    ): ParkedAggregate?
-
-    /**
-     * Changes the retry state of the entry parking [ref] for [subscription] as [amendment] says, in one write, giving
-     * it the next revision; a restate ([ParkedAmendment.Restate]) also changes why it is parked. A claim of an
-     * automatic retry ([ParkedAmendment.ClaimRetry]), a schedule ([ParkedAmendment.Schedule]), the claim or the take of
-     * a request ([ParkedAmendment.ClaimRequest], [ParkedAmendment.TakeRequest]) or a restate applies only at the
-     * revision its caller read, so of two nodes that both read it (an owner handing its partition off and the next one)
-     * only one claims or takes it, and nothing written since the read is covered.
-     *
-     * An operator's amendment ([ParkedAmendment.MarkRecoverable], [ParkedAmendment.ApplyRetrySpec],
-     * [ParkedAmendment.Request]) that names its parking (its `failedAt`) applies only while the entry is that parking,
-     * checked in the same write: a command delivered again, or sent from what the console showed a while ago, never
-     * acts on a later parking of the aggregate.
-     *
-     * A ledger names the amendments it has a statement of its own for and applies every other one by its generic path,
-     * [amendByRevision]: it reads the entry, applies the amendment ([amended]) and writes the result conditioned on
-     * the revision it read. Its `when` over [ParkedAmendment] ends in `else`, so an amendment a later version adds
-     * reaches a ledger built before it, and is applied as the reference semantics say.
-     *
-     * @return the amended entry; null when the aggregate is not parked or the amendment's condition does not hold.
-     */
-    suspend fun amend(subscription: SubscriptionId, ref: AggregateRef, amendment: ParkedAmendment): ParkedAggregate?
+    suspend fun parkedSubscriptions(subscriptions: Collection<SubscriptionId>): Set<SubscriptionId> {
+        if (subscriptions.isEmpty()) {
+            return emptySet()
+        }
+        return subscriptions.distinct().filterTo(LinkedHashSet()) { count(it, 1) > 0 }
+    }
 
     companion object {
         /** The page size of [list] and [due] when none is given. */
@@ -325,18 +200,19 @@ class DueCursor @InternalWowApi constructor(
  * Its long-horizon retry state: the owner of the aggregate's partition retries the entry automatically
  * by a [ParkedRetrySpec] ([retrySpec] when an operator applied one, else the subscription's), [retries] times so far,
  * the last one started at [lastRetryAt] (epoch milliseconds). [recoverable] is what an operator marked it: an entry
- * marked [Recoverable.UNRECOVERABLE] is not retried automatically, though it can still be retried by hand. [request] is
+ * marked [Recoverable.UNRECOVERABLE] is not retried automatically, though it can still be retried by hand;
+ * [unknownRecoverable] holds a wire name stored by a later version that this one does not know. [request] is
  * an operator's retry or skip that the partition's owner has not taken yet; [unknownRequest] is one that a later version
  * stored and this one does not know, left for an owner that does.
  *
  * [nextAttemptAt] (epoch milliseconds) is when the owner next looks at the entry: the next automatic retry it
  * computed by the spec, [NEVER] for one that is not retried automatically, null until it has looked. Only the owner
- * sets it ([ParkedAmendment.Schedule]); a retry claimed, and an operator's change of the entry, clear it, so the
- * owner looks at the entry again on its next scan ([FailureLedger.due]). A retry spec changed in the host's
- * configuration applies to an entry from the retry after the one it is scheduled for.
+ * sets it; a retry claimed, and an operator's change of the entry, clear it, so the owner looks at the entry again on
+ * its next scan ([FailureLedger.due]). A retry spec changed in the host's configuration applies to an entry from the
+ * retry after the one it is scheduled for.
  *
  * [revision] is the ledger's concurrency token, not an operator's fact: the number of stored changes of the entry
- * since it parked ([FailureLedger]). A new entry is at 0, whatever it is constructed with.
+ * since it parked ([FailureLedger]). A new entry parked by Wow starts at 0.
  *
  * [fromIncarnation] is the incarnation of the topic whose offset [fromPosition] is
  * ([me.ahoo.wow.spi.transport.PartitionedSource.incarnation]): null for a log, and for a source that tells none. The
@@ -373,6 +249,16 @@ class ParkedAggregate @InternalWowApi constructor(
      * Only a name this version does not know belongs here: a known one would never be acted on.
      */
     val unknownRequest: String? = null,
+    /**
+     * The wire name of a recoverability mark stored by a later version that this node does not recognize (`null` when
+     * [recoverable] holds the known value): kept apart from [Recoverable.UNKNOWN] so an unrecognized mark is never
+     * treated as unset during adoption or overwritten by unrelated updates.
+     *
+     * A store reads the name it stored by `WireNames.entryOf`: a mark it gives goes in [recoverable], and a name it
+     * gives none for sets [recoverable] to [Recoverable.UNKNOWN] and goes here. It writes this name back unchanged
+     * wherever it would write [recoverable]'s. Only a name this version does not know belongs here.
+     */
+    val unknownRecoverable: String? = null,
 ) {
     init {
         require(partition >= 0) { "A partition is never negative." }
@@ -388,6 +274,15 @@ class ParkedAggregate @InternalWowApi constructor(
                 (unknownRequest.isNotBlank() && WireNames.entryOf<LedgerRequest>(unknownRequest) == null),
         ) {
             "An unknown request must be a non-blank wire name not in LedgerRequest, not \"$unknownRequest\"."
+        }
+        require(recoverable == Recoverable.UNKNOWN || unknownRecoverable == null) {
+            "A parked entry cannot carry both a known recoverable ($recoverable) and an unknown one ($unknownRecoverable)."
+        }
+        require(
+            unknownRecoverable == null ||
+                (unknownRecoverable.isNotBlank() && WireNames.entryOf<Recoverable>(unknownRecoverable) == null),
+        ) {
+            "An unknown recoverable must be a non-blank wire name not in Recoverable, not \"$unknownRecoverable\"."
         }
     }
 
@@ -436,6 +331,7 @@ class ParkedAggregate @InternalWowApi constructor(
         revision: Long = this.revision,
         fromIncarnation: String? = this.fromIncarnation,
         unknownRequest: String? = this.unknownRequest,
+        unknownRecoverable: String? = this.unknownRecoverable,
     ): ParkedAggregate =
         ParkedAggregate(
             subscription,
@@ -455,6 +351,7 @@ class ParkedAggregate @InternalWowApi constructor(
             revision,
             fromIncarnation,
             unknownRequest,
+            unknownRecoverable,
         )
 
     override fun toString(): String =
@@ -462,7 +359,8 @@ class ParkedAggregate @InternalWowApi constructor(
             "reason=$reason, failedAt=$failedAt, fromPosition=$fromPosition, skipOnly=$skipOnly, retries=$retries, " +
             "lastRetryAt=$lastRetryAt, retrySpec=$retrySpec, recoverable=$recoverable, request=$request, " +
             "nextAttemptAt=$nextAttemptAt, revision=$revision, fromIncarnation=$fromIncarnation" +
-            (unknownRequest?.let { ", unknownRequest=$it" }.orEmpty()) + ")"
+            (unknownRequest?.let { ", unknownRequest=$it" }.orEmpty()) +
+            (unknownRecoverable?.let { ", unknownRecoverable=$it" }.orEmpty()) + ")"
 
     companion object {
         /** The [nextAttemptAt] of an entry that is not retried automatically: never due until it changes. */
@@ -495,6 +393,7 @@ class ParkedAggregate @InternalWowApi constructor(
             revision: Long = 0,
             fromIncarnation: String? = null,
             unknownRequest: String? = null,
+            unknownRecoverable: String? = null,
         ): ParkedAggregate =
             ParkedAggregate(
                 subscription,
@@ -514,192 +413,9 @@ class ParkedAggregate @InternalWowApi constructor(
                 revision,
                 fromIncarnation,
                 unknownRequest,
+                unknownRecoverable,
             )
     }
-}
-
-/**
- * This entry with [amendment] applied at the next revision, or null when the amendment names a revision read that the
- * entry is no longer at, or an operator's parking ([ParkedAmendment.MarkRecoverable.failedAt] and the like) that is not
- * this entry's: the reference semantics of [FailureLedger.amend], for a backend that changes the entry in memory. Every
- * amendment but a [ParkedAmendment.Schedule] and a [ParkedAmendment.ClaimRequest], which set it, a
- * [ParkedAmendment.TakeRequest] and a [ParkedAmendment.Hold] clears [ParkedAggregate.nextAttemptAt], so the owner looks
- * at the entry again on its next scan.
- */
-@WowSpi
-fun ParkedAggregate.amended(amendment: ParkedAmendment): ParkedAggregate? {
-    if (!isParking(amendment)) {
-        return null
-    }
-    if (readOf(amendment) != revision) {
-        return null
-    }
-    val next = revision + 1
-    return when (amendment) {
-        is ParkedAmendment.ClaimRetry ->
-            copyWith(retries = retries + 1, lastRetryAt = amendment.at, nextAttemptAt = null, revision = next)
-        is ParkedAmendment.MarkRecoverable ->
-            copyWith(recoverable = amendment.recoverable, nextAttemptAt = null, revision = next)
-        is ParkedAmendment.ApplyRetrySpec -> copyWith(retrySpec = amendment.spec, nextAttemptAt = null, revision = next)
-        is ParkedAmendment.Request ->
-            copyWith(request = amendment.request, unknownRequest = null, nextAttemptAt = null, revision = next)
-        is ParkedAmendment.Schedule -> copyWith(nextAttemptAt = amendment.at, revision = next)
-        is ParkedAmendment.TakeRequest -> copyWith(request = null, unknownRequest = null, revision = next)
-        is ParkedAmendment.ClaimRequest -> copyWith(nextAttemptAt = amendment.until, revision = next)
-        is ParkedAmendment.Restate -> copyWith(
-            reason = amendment.reason,
-            failedAt = amendment.failedAt,
-            retries = amendment.retries,
-            lastRetryAt = amendment.lastRetryAt,
-            retrySpec = amendment.retrySpec,
-            recoverable = amendment.recoverable,
-            nextAttemptAt = null,
-            revision = next,
-        )
-        ParkedAmendment.Hold -> copyWith(revision = next)
-    }
-}
-
-/** The revision [amendment] was decided at: the one its caller read, or this entry's for an operator's or a hold. */
-private fun ParkedAggregate.readOf(amendment: ParkedAmendment): Long = when (amendment) {
-    is ParkedAmendment.ClaimRetry -> amendment.revision
-    is ParkedAmendment.Schedule -> amendment.revision
-    is ParkedAmendment.TakeRequest -> amendment.revision
-    is ParkedAmendment.ClaimRequest -> amendment.revision
-    is ParkedAmendment.Restate -> amendment.revision
-    is ParkedAmendment.MarkRecoverable,
-    is ParkedAmendment.ApplyRetrySpec,
-    is ParkedAmendment.Request,
-    ParkedAmendment.Hold,
-    -> revision
-}
-
-/** Whether this entry is the parking [amendment] names by its failure time, or it names none. */
-private fun ParkedAggregate.isParking(amendment: ParkedAmendment): Boolean {
-    val parking = when (amendment) {
-        is ParkedAmendment.ClaimRetry -> amendment.failedAt
-        is ParkedAmendment.MarkRecoverable -> amendment.failedAt
-        is ParkedAmendment.ApplyRetrySpec -> amendment.failedAt
-        is ParkedAmendment.Request -> amendment.failedAt
-        is ParkedAmendment.Schedule -> amendment.failedAt
-        is ParkedAmendment.TakeRequest -> amendment.failedAt
-        is ParkedAmendment.ClaimRequest -> amendment.failedAt
-        is ParkedAmendment.Restate -> amendment.parking
-        ParkedAmendment.Hold -> null
-    }
-    return parking == null || parking == failedAt
-}
-
-/**
- * [FailureLedger.amend]'s generic path, for an amendment a ledger has no statement of its own for: reads the entry
- * ([read]), applies [amendment] to it ([amended]) and stores the result ([replace]) only while the stored entry is
- * still the entry read (both its revision and its parking, #8969: a resolve and a new park both start at revision 0,
- * so revision alone does not tell them apart). A write that finds another entry lost to a writer that changed or
- * replaced the entry since the read: the entry is read again and the amendment applied to what that writer left, so no
- * write is lost, and the loop ends, each turn it takes being another writer's progress.
- *
- * [replace] stores the amended entry while the stored one is still [current] (at least its revision and failure time),
- * and says whether it did.
- *
- * @return the amended entry; null when the aggregate is not parked, or the amendment's condition does not hold.
- */
-@WowSpi
-suspend fun amendByRevision(
-    amendment: ParkedAmendment,
-    read: suspend () -> ParkedAggregate?,
-    replace: suspend (amended: ParkedAggregate, current: ParkedAggregate) -> Boolean,
-): ParkedAggregate? {
-    while (true) {
-        val entry = read() ?: return null
-        val amended = entry.amended(amendment) ?: return null
-        if (replace(amended, entry)) {
-            return amended
-        }
-    }
-}
-
-/**
- * This entry at [entry]'s place (partition, from version, position, topic incarnation, skip-only) and reason/failure
- * time, keeping this entry's retry state at the next revision and unscheduled; an operator's request survives only when
- * `entry.failedAt == failedAt`. Reference semantics for [FailureLedger.repark] and a replacing [FailureLedger.park]: a
- * replacing park must first bump [entry]'s failure time on a tie (#8988) so prior requests clear and fences distinguish
- * the two parkings.
- */
-@InternalWowApi
-fun ParkedAggregate.placedAs(entry: ParkedAggregate): ParkedAggregate = copyWith(
-    request = request.takeIf { entry.failedAt == failedAt },
-    unknownRequest = unknownRequest.takeIf { entry.failedAt == failedAt },
-    partition = entry.partition,
-    fromVersion = entry.fromVersion,
-    reason = entry.reason,
-    failedAt = entry.failedAt,
-    fromPosition = entry.fromPosition,
-    skipOnly = entry.skipOnly,
-    fromIncarnation = entry.fromIncarnation,
-    nextAttemptAt = null,
-    revision = revision + 1,
-)
-
-/**
- * This entry normalized for insertion by [FailureLedger.adopt]: revision 0, keeping [ParkedAggregate.nextAttemptAt]
- * only when it carries a known or unrecognized operator request so a [ParkedAmendment.ClaimRequest] TTL survives while
- * any automatic-retry schedule is cleared for the adopting subscription.
- */
-@InternalWowApi
-fun ParkedAggregate.asAdopted(): ParkedAggregate = copyWith(
-    nextAttemptAt = nextAttemptAt.takeIf { request != null || unknownRequest != null },
-    revision = 0,
-)
-
-/**
- * This standing entry merged with an adopted [entry] at the next revision, or null when [entry] changes nothing on
- * this entry: the reference semantics of [FailureLedger.adopt] on conflict (#8961).
- */
-@InternalWowApi
-fun ParkedAggregate.adoptedWith(entry: ParkedAggregate): ParkedAggregate? =
-    if (entry.fromVersion < fromVersion) adoptEarlier(entry) else adoptOperatorState(entry)
-
-private fun ParkedAggregate.hasRequest(): Boolean = request != null || unknownRequest != null
-
-private fun ParkedAggregate.adoptEarlier(entry: ParkedAggregate): ParkedAggregate = copyWith(
-    partition = entry.partition,
-    fromVersion = entry.fromVersion,
-    reason = entry.reason,
-    failedAt = if (entry.failedAt == failedAt) failedAt + 1 else entry.failedAt,
-    fromPosition = entry.fromPosition,
-    skipOnly = entry.skipOnly,
-    retries = entry.retries,
-    lastRetryAt = entry.lastRetryAt,
-    retrySpec = entry.retrySpec ?: retrySpec,
-    recoverable = if (entry.recoverable != Recoverable.UNKNOWN) entry.recoverable else recoverable,
-    request = entry.request,
-    unknownRequest = entry.unknownRequest,
-    nextAttemptAt = entry.nextAttemptAt.takeIf { entry.hasRequest() },
-    revision = revision + 1,
-    fromIncarnation = entry.fromIncarnation,
-)
-
-private fun ParkedAggregate.adoptOperatorState(entry: ParkedAggregate): ParkedAggregate? {
-    val existingHasRequest = hasRequest()
-    val adoptRequest = !existingHasRequest && entry.hasRequest()
-    val adoptRecoverable = recoverable == Recoverable.UNKNOWN && entry.recoverable != Recoverable.UNKNOWN
-    val adoptSpec = retrySpec == null && entry.retrySpec != null
-    if (!adoptRequest && !adoptRecoverable && !adoptSpec) {
-        return null
-    }
-    val nextAttempt = when {
-        existingHasRequest -> nextAttemptAt
-        adoptRequest -> entry.nextAttemptAt
-        else -> null
-    }
-    return copyWith(
-        retrySpec = if (adoptSpec) entry.retrySpec else retrySpec,
-        recoverable = if (adoptRecoverable) entry.recoverable else recoverable,
-        request = if (adoptRequest) entry.request else request,
-        unknownRequest = if (adoptRequest) entry.unknownRequest else unknownRequest,
-        nextAttemptAt = nextAttempt,
-        revision = revision + 1,
-    )
 }
 
 /**

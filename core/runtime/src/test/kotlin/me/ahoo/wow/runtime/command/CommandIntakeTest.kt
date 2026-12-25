@@ -108,7 +108,7 @@ class CommandIntakeTest : CommandIntakeFixtures() {
             sender.send(Command("void-1", "r-voided", ITEM.unassigned(TENANT), Reserve(1)))
             val lane = ITEM.ref(TENANT, "(none):r-voided")
             eventually { checkpoint(stockNode, lane) == 1L }
-            stockBackends.backends(STOCK).ledger.isParked(INTAKE, lane).assert().isFalse()
+            (stockBackends.backends(STOCK).ledger.parked(INTAKE, lane) != null).assert().isFalse()
             stock.decided.assert().isEmpty()
         }
 
@@ -119,8 +119,8 @@ class CommandIntakeTest : CommandIntakeFixtures() {
         val broken = Command("new-b", "r-new-b", ITEM.unassigned(TENANT), Reserve(BREAKING)).also { sender.send(it) }
         val ledger = stockBackends.backends(STOCK).ledger
         val lane = ITEM.ref(TENANT, "(none):r-new-b")
-        eventually { ledger.isParked(INTAKE, lane) }
-        ledger.isParked(INTAKE, ITEM.unassigned(TENANT)).assert().isFalse()
+        eventually { ledger.parked(INTAKE, lane) != null }
+        (ledger.parked(INTAKE, ITEM.unassigned(TENANT)) != null).assert().isFalse()
         // Every other creation of the type and tenant goes on, whichever partition it lands in.
         val others = (1..4).map { Command("new-$it", "r-new-$it", ITEM.unassigned(TENANT), Reserve(1)) }
         others.forEach { sender.send(it) }
@@ -138,7 +138,7 @@ class CommandIntakeTest : CommandIntakeFixtures() {
         val ledger = stockBackends.backends(STOCK).ledger
         val broken = ITEM.ref(TENANT, "broken")
         reserve("b-1", BREAKING, item = "broken")
-        eventually { ledger.isParked(INTAKE, broken) || node.fatals.endedLoop != null }
+        eventually { ledger.parked(INTAKE, broken) != null || node.fatals.endedLoop != null }
         node.fatals.endedLoop.assert().isNull()
         // A later command to another item of the same partition is still executed.
         val partition = Partitioner.partitionOf(broken, PARTITIONS)
@@ -147,7 +147,7 @@ class CommandIntakeTest : CommandIntakeFixtures() {
         reserve("ok-1", 1, item = other)
         eventually { "ok-1" in stock.decided }
         node.fatals.endedLoop.assert().isNull()
-        ledger.isParked(INTAKE, broken).assert().isTrue()
+        (ledger.parked(INTAKE, broken) != null).assert().isTrue()
     }
 
     @Test
@@ -276,7 +276,7 @@ class CommandIntakeTest : CommandIntakeFixtures() {
                 reserve("c-busy", 1, item = "i-busy").also { busy ->
                     // Pushed back more times than the subscription's three attempts: a failure would have parked it.
                     eventually { pushedBack.get() > 3 }
-                    ledger.isParked(INTAKE, busy.ref).assert().isFalse()
+                    (ledger.parked(INTAKE, busy.ref) != null).assert().isFalse()
                     stock.decided.assert().doesNotContain(busy.id)
                 }
             } finally {
@@ -286,7 +286,7 @@ class CommandIntakeTest : CommandIntakeFixtures() {
             callers.forEach { it.join() }
             eventually { busy.id in stock.decided }
             eventually { checkpoint(node, busy.ref) == 1L }
-            ledger.isParked(INTAKE, busy.ref).assert().isFalse()
+            (ledger.parked(INTAKE, busy.ref) != null).assert().isFalse()
         }
 
     @Test
@@ -324,7 +324,7 @@ class CommandIntakeTest : CommandIntakeFixtures() {
             sender.send(scheduled)
             eventually { scheduled.id in stock.decided }
             System.currentTimeMillis().assert().isGreaterThanOrEqualTo(due)
-            stockBackends.backends(STOCK).ledger.isParked(INTAKE, scheduled.ref).assert().isFalse()
+            (stockBackends.backends(STOCK).ledger.parked(INTAKE, scheduled.ref) != null).assert().isFalse()
             eventually { checkpoint(node, scheduled.ref) == 1L }
         }
 }

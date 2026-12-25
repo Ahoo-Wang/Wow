@@ -24,6 +24,7 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.subscription.Checkpoint
@@ -86,9 +87,15 @@ class SharedSagaTakeoverTest {
             val memberAId = SubscriptionId(sales, "OrderSaga.onA")
             val memberBId = SubscriptionId(sales, "OrderSaga.onB")
             val sharedId = SubscriptionId(sales, "OrderSaga.stock")
-            ledger.park(ParkedAggregate(memberAId, refs[0], 0, fromVersion = 1, reason = "A fail", failedAt = 100L))
-            ledger.park(ParkedAggregate(memberBId, refs[0], 0, fromVersion = 2, reason = "B fail", failedAt = 200L))
-            ledger.park(ParkedAggregate(memberBId, refs[1], 0, fromVersion = 1, reason = "B fail 2", failedAt = 300L))
+            ParkedAggregates(
+                ledger
+            ).park(ParkedAggregate(memberAId, refs[0], 0, fromVersion = 1, reason = "A fail", failedAt = 100L))
+            ParkedAggregates(
+                ledger
+            ).park(ParkedAggregate(memberBId, refs[0], 0, fromVersion = 2, reason = "B fail", failedAt = 200L))
+            ParkedAggregates(
+                ledger
+            ).park(ParkedAggregate(memberBId, refs[1], 0, fromVersion = 1, reason = "B fail 2", failedAt = 300L))
 
             val handled = CopyOnWriteArrayList<Long>()
             val shared = Subscription.saga(

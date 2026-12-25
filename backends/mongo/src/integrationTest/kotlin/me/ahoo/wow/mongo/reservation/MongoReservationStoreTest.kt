@@ -19,6 +19,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.log.MongoLogFixture
+import me.ahoo.wow.mongo.losingFirstMongoWrite
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
@@ -28,6 +29,11 @@ import org.junit.jupiter.api.Test
 
 class MongoReservationStoreTest : ReservationStoreSpec() {
     override fun createStore(): ReservationStore = store()
+
+    override fun losingAnswer(lost: () -> Unit): ReservationStore {
+        createStore()
+        return MongoReservationStore(losingFirstMongoWrite("wow_reservation__", lost), MongoLogFixture.DATABASE)
+    }
 
     private fun store(ddl: Ddl = Ddl.AUTO) =
         MongoReservationStore(MongoLogFixture.client, MongoLogFixture.DATABASE, ddl = ddl)

@@ -21,6 +21,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
@@ -56,7 +57,7 @@ class TopicRetryStartTest : TopicSubscriptionsFixtures() {
     /** Parks `o-1` in the ledger from version 2, at that record's offset. */
     private suspend fun park(skipOnly: Boolean = false) {
         val second = topics.messages(ORDER_TOPIC).single { EnvelopeCodec.stateEventOf(it.value).version == 2 }.offset
-        ledger.park(
+        ParkedAggregates(ledger).park(
             ParkedAggregate(
                 BOARD_ID,
                 order("o-1"),
@@ -67,7 +68,7 @@ class TopicRetryStartTest : TopicSubscriptionsFixtures() {
                 fromPosition = second,
                 skipOnly = skipOnly,
             ),
-        ).assert().isTrue()
+        ).changed.assert().isTrue()
     }
 
     @Test

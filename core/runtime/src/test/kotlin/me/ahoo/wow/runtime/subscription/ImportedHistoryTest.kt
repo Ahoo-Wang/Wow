@@ -34,6 +34,7 @@ import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SubscriptionFactory
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Checkpoint
@@ -109,7 +110,7 @@ class ImportedHistoryTest {
         val ref = orderModel().type.ref(TENANT, "o-1")
         val ledger = backends.opened.getValue(SHOP).ledger
         val saga = SubscriptionId(SHOP, SAGA)
-        ledger.park(
+        ParkedAggregates(ledger).park(
             ParkedAggregate(
                 subscription = saga,
                 ref = ref,

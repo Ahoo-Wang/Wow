@@ -23,9 +23,10 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
-import me.ahoo.wow.spi.ledger.FailureLedgerBatch
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.Parking
+import me.ahoo.wow.spi.ledger.scheduled
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.time.Clock
@@ -38,17 +39,17 @@ import java.util.concurrent.ConcurrentHashMap
  * Each [scan] reads, for each of the runtime's subscriptions, only the entries due in the partitions it runs here
  * ([FailureLedger.due]): those the ledger holds no next attempt for, and those whose next attempt has come. For each:
  *
- * - an operator's request is claimed in the ledger for the entry's claim TTL ([ParkedAmendment.ClaimRequest]) and
+ * - an operator's request is claimed in the ledger for the entry's claim TTL ([ParkedAggregates.claimRequest]) and
  *   run: a skip, or a retry, which runs whatever the retry spec says and spends none of its retries. The request stays
  *   on the entry until what it asks settles it (a skip resolves the entry, a retry resolves it or parks it anew), so a
  *   run that a stop cancels, a node that dies, or a partition that stops before it acts leaves it to the next owner,
  *   which runs it once the claim has lapsed; a retry of an entry that can only be skipped is refused, its request taken
- *   off ([ParkedAmendment.TakeRequest]);
+ *   off ([ParkedAggregates.takeRequest]);
  * - otherwise, once its next retry is due ([ParkedAggregate.nextRetryAt]), the retry is claimed in the ledger
- *   ([ParkedAmendment.ClaimRetry]) and the aggregate retried. A retry that fails again leaves the entry parked from
+ *   ([ParkedAggregates.claimRetry]) and the aggregate retried. A retry that fails again leaves the entry parked from
  *   where it failed; when that was the last retry the spec allows, the entry is exhausted, and the notifier hears it;
  * - an entry whose retry is not due yet, or that is not retried automatically, is scheduled
- *   ([ParkedAmendment.Schedule]): its next retry, or [ParkedAggregate.NEVER], so the next scans pass it over until
+ *   ([ParkedAggregates.schedule]): its next retry, or [ParkedAggregate.NEVER], so the next scans pass it over until
  *   then, or until it is claimed or an operator changes it.
  *
  * **Bounds.** A worker runs at most its in-flight bound (`maxInFlight`) of parked entries at once, a retry, a
@@ -81,6 +82,7 @@ internal class ParkedRetries(
     /** The runtime's marks of the parkings its workers resolve while a page is read (#9781). */
     private val marks: ResolutionMarks = ResolutionMarks(),
 ) {
+    private val entries = ParkedAggregates(ledger)
     private val running: MutableSet<Pair<SubscriptionId, AggregateRef>> = ConcurrentHashMap.newKeySet()
 
     /**
@@ -128,12 +130,14 @@ internal class ParkedRetries(
     }
 
     /**
-     * Returns only the subscriptions in [subscriptions] that may hold parked entries, skipping empty subscriptions in
-     * one batch round trip when [ledger] implements [FailureLedgerBatch].
+     * Returns only the subscriptions in [subscriptions] that hold at least one parked entry via
+     * [FailureLedger.parkedSubscriptions].
      */
     private suspend fun activeSubscriptions(subscriptions: Collection<SubscriptionId>): Collection<SubscriptionId> {
-        val batch = ledger as? FailureLedgerBatch ?: return subscriptions
-        val nonEmpty = batch.parkedSubscriptions(subscriptions)
+        if (subscriptions.size <= 1) {
+            return subscriptions
+        }
+        val nonEmpty = ledger.parkedSubscriptions(subscriptions)
         return subscriptions.filter { it in nonEmpty }
     }
 
@@ -148,8 +152,8 @@ internal class ParkedRetries(
 
     /** Schedules [entry], not due yet or not retried automatically, at its next retry ([ParkedAggregate.NEVER]). */
     private suspend fun schedule(entry: ParkedAggregate) {
-        if (entry.unknownRequest != null) {
-            // A request stored by a later version: leave its schedule alone for a node that understands it.
+        if (entry.unknownRequest != null || entry.request != null) {
+            // An operator request (known or from a later minor): leave its schedule alone.
             return
         }
         if (entry.subscription to entry.ref in running) {
@@ -158,11 +162,7 @@ internal class ParkedRetries(
         }
         val at = entry.nextRetryAt(options.specOf(entry)) ?: ParkedAggregate.NEVER
         if (entry.nextAttemptAt != at) {
-            ledger.amend(
-                entry.subscription,
-                entry.ref,
-                ParkedAmendment.Schedule(entry.revision, at, entry.failedAt),
-            )
+            ledger.replace(entry, entry.scheduled(at))
         }
     }
 
@@ -221,7 +221,7 @@ internal class ParkedRetries(
     private suspend fun retryOnRequest(worker: SubscriptionWorker, entry: ParkedAggregate) {
         if (entry.skipOnly) {
             // What it asks can never run: the request is refused, taken off as read.
-            amend(entry) { ParkedAmendment.TakeRequest(it, entry.failedAt) }
+            amend(entry) { entries.takeRequest(entry.subscription, entry.ref, it, entry.failedAt) }
             return
         }
         if (worker.hasHandledTo(entry) && claim(entry)) {
@@ -239,21 +239,31 @@ internal class ParkedRetries(
      */
     private suspend fun claim(entry: ParkedAggregate): Boolean {
         val until = clock.millis() + options.specOf(entry).claimTtl.inWholeMilliseconds
-        return amend(entry) { ParkedAmendment.ClaimRequest(it, until, entry.failedAt) } != null
+        return amend(entry) { entries.claimRequest(entry.subscription, entry.ref, it, until, entry.failedAt) } != null
     }
 
     /**
-     * Applies the [amendment] decided on [entry], as read, at the revision the ledger holds it at: what the worker held
-     * back behind the parking since the read changed that alone ([ParkedAmendment.Hold]). A busy aggregate's entries
+     * Applies [change] decided on [entry], as read, at the revision the ledger holds it at: what the worker held
+     * back behind the parking since the read changed that alone ([FailureLedger.hold]). A busy aggregate's entries
      * come one after another, and would put its retry or its request off as long. Null when anything else changed.
      */
-    private suspend fun amend(entry: ParkedAggregate, amendment: (Long) -> ParkedAmendment): ParkedAggregate? {
-        var held: ParkedAggregate? = entry
-        while (held != null) {
-            val revision = held.revision
-            ledger.amend(entry.subscription, entry.ref, amendment(revision))?.let { return it }
-            held = ledger.parked(entry.subscription, entry.ref)
-                ?.takeIf { it.revision != revision && it.copyWith(revision = entry.revision) == entry }
+    private suspend fun amend(
+        entry: ParkedAggregate,
+        change: suspend (Long) -> Parking,
+    ): ParkedAggregate? {
+        var revision = entry.revision
+        repeat(MAX_AMEND_ATTEMPTS) {
+            when (val outcome = change(revision)) {
+                is Parking.Changed -> return outcome.after
+                Parking.Absent -> return null
+                is Parking.Refused -> {
+                    val held = outcome.held
+                    if (held.revision == revision || held.copyWith(revision = entry.revision) != entry) {
+                        return null
+                    }
+                    revision = held.revision
+                }
+            }
         }
         return null
     }
@@ -264,7 +274,8 @@ internal class ParkedRetries(
         }
         val spec = options.specOf(entry)
         val now = clock.millis()
-        val claimed = amend(entry) { ParkedAmendment.ClaimRetry(it, now, entry.failedAt) } ?: return
+        val claimed = amend(entry) { entries.claimRetry(entry.subscription, entry.ref, it, now, entry.failedAt) }
+            ?: return
         logger.info {
             "Subscription ${entry.subscription} retries ${entry.ref}: retry ${claimed.retries} of ${spec.maxRetries}."
         }
@@ -283,4 +294,5 @@ internal class ParkedRetries(
     }
 }
 
+private const val MAX_AMEND_ATTEMPTS = 64
 private val logger = KotlinLogging.logger {}

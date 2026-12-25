@@ -87,8 +87,8 @@ class CrossContextAcceptedRejectionTest : CommandIntakeFixtures() {
             nodes.last { it.service == SALES_SERVICE }.place("o-2", AVAILABLE + 1)
             val ledger = salesBackends.backends(SALES).ledger
             val order = ORDER.ref(TENANT, "o-2")
-            eventually { ledger.isParked(SAGA_SUBSCRIPTION, order) }
-            ledger.isParked(RECEIPTS_SUBSCRIPTION, order).assert().isFalse()
+            eventually { ledger.parked(SAGA_SUBSCRIPTION, order) != null }
+            (ledger.parked(RECEIPTS_SUBSCRIPTION, order) != null).assert().isFalse()
             val parked = ledger.parked(SAGA_SUBSCRIPTION, order)!!
             parked.fromVersion.assert().isEqualTo(1)
             parked.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)

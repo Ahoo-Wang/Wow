@@ -120,7 +120,7 @@ class HandlerChildCoroutineTest {
     private suspend fun child(work: suspend CoroutineScope.() -> Unit): Job =
         CoroutineScope(currentCoroutineContext()).launch(block = work)
 
-    private suspend fun parked(): Boolean = ledger.isParked(id, cart("x"))
+    private suspend fun parked(): Boolean = ledger.parked(id, cart("x")) != null
 
     private suspend fun reason(): String = ledger.parked(id, cart("x"))!!.reason
 

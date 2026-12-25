@@ -128,7 +128,7 @@ class SagaParkedRetryTest {
 
             node.execute("order", "Place", listOf("pear"), "o-1")
             val order = ORDER.ref(TENANT, "o-1")
-            eventually { ledger.isParked(SAGA, order) }
+            eventually { ledger.parked(SAGA, order) != null }
             ledger.parked(SAGA, order)!!.reason.assert().contains(
                 "accepts ${FrameworkCodes.AGGREGATE_NOT_FOUND}",
                 MISSING,
@@ -142,7 +142,7 @@ class SagaParkedRetryTest {
                 """ItemsAdded {"items":["pear"]}""",
                 """ItemsRemoved {"items":["pear"]}""",
             )
-            eventually { !ledger.isParked(SAGA, order) }
+            eventually { ledger.parked(SAGA, order) == null }
             // Each attempt was the same command, decided anew: the rejection committed nothing.
             decided.size.assert().isGreaterThanOrEqualTo(2)
             decided.distinct().assert().hasSize(1)

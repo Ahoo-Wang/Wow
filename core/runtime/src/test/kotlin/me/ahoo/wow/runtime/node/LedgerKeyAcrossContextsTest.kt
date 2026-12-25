@@ -108,6 +108,15 @@ class LedgerKeyAcrossContextsTest {
     private val seenByScans = ConcurrentHashMap<SubscriptionId, MutableList<AggregateRef>>()
     private val scans = ConcurrentHashMap<SubscriptionId, AtomicInteger>()
     private val ledger = object : FailureLedger by shared {
+        override suspend fun parkedSubscriptions(subscriptions: Collection<SubscriptionId>): Set<SubscriptionId> =
+            shared.parkedSubscriptions(subscriptions).also { active ->
+                subscriptions.forEach { subscription ->
+                    if (subscription !in active) {
+                        scans.computeIfAbsent(subscription) { AtomicInteger() }.incrementAndGet()
+                    }
+                }
+            }
+
         override suspend fun due(
             subscription: SubscriptionId,
             partitions: Collection<Int>,

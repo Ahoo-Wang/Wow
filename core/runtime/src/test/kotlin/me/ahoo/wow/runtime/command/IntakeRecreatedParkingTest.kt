@@ -40,6 +40,7 @@ import me.ahoo.wow.runtime.subscription.testLeaseGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -81,23 +82,20 @@ class IntakeRecreatedParkingTest {
         override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
             inner.parked(subscription, ref).also { if (ref == this@IntakeRecreatedParkingTest.ref) calls += "read" }
 
-        override suspend fun park(entry: ParkedAggregate): Boolean =
-            inner.park(entry).also { if (entry.ref == ref) calls += "park" }
-
-        override suspend fun resolve(
-            subscription: SubscriptionId,
-            ref: AggregateRef,
-            partition: Int,
-            parking: Long?,
-            revision: Long?,
-        ): ParkedAggregate? =
-            inner.resolve(subscription, ref, partition, parking, revision).also {
-                calls += "resolve"
-                afterResolve?.let { hold ->
-                    afterResolve = null
-                    hold()
+        override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+            val ok = inner.replace(before, after)
+            when {
+                before == null && after != null -> if (after.ref == ref) calls += "park"
+                before != null && after == null -> {
+                    calls += "resolve"
+                    afterResolve?.let { hold ->
+                        afterResolve = null
+                        hold()
+                    }
                 }
             }
+            return ok
+        }
     }
 
     /** Run once as the next failing command fails, before its park: another writer's park that lands first. */
@@ -256,15 +254,16 @@ class IntakeRecreatedParkingTest {
         runBlocking {
             parkedInA()
             // Between the resolve and the park, another writer parks the aggregate, as an earlier owner would.
-            afterResolve = { inner.park(elsewhere()) }
+            afterResolve = { ParkedAggregates(inner).park(elsewhere()) }
 
             val b = topic()
             val inB = intake(b, B)
             failing = setOf("c-2")
             send(b, "c-2", "c-3")
             eventually { calls.count { it == "park" } == 2 }
-            // A source that tells incarnations reads the entry once before each park; in B, it found A's to resolve.
-            calls.take(5).assert().containsExactly("read", "park", "read", "resolve", "park")
+            // A source that tells incarnations reads the entry before parking; in B, it found A's to resolve.
+            calls.filter { it != "read" }.assert().containsExactly("park", "resolve", "park")
+            calls.count { it == "read" }.assert().isGreaterThanOrEqualTo(3)
 
             // Its entry stays; the aggregate is held back all the same, and a retry takes what it held back in order.
             parked()!!.reason.assert().isEqualTo("elsewhere")
@@ -280,15 +279,16 @@ class IntakeRecreatedParkingTest {
         val inB = intake(b, B)
         // Another node of this incarnation replaced A's entry with its own parking first.
         onFailure = {
-            inner.resolveAnywhere(ID, ref)
-            inner.park(elsewhere())
+            ParkedAggregates(inner).resolveAnywhere(ID, ref)
+            ParkedAggregates(inner).park(elsewhere())
         }
         failing = setOf("c-2")
         send(b, "c-2", "c-3")
         eventually { calls.count { it == "park" } == 2 }
 
         // Not another incarnation's: the park leaves it, holding the aggregate back from where it names.
-        calls.take(4).assert().containsExactly("read", "park", "read", "park")
+        calls.filter { it != "read" }.assert().containsExactly("park", "park")
+        calls.count { it == "read" }.assert().isGreaterThanOrEqualTo(2)
         parked()!!.reason.assert().isEqualTo("elsewhere")
         failing = emptySet()
         inB.retry(NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)

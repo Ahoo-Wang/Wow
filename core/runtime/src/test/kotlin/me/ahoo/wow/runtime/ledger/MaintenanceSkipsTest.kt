@@ -24,6 +24,7 @@ import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.FailureClassifier
@@ -60,11 +61,11 @@ class MaintenanceSkipsTest {
     fun `an operator's retry resolves on success, keeps the entry when it fails again, and rethrows the rest`(): Unit =
         runBlocking {
             val ref = type.ref("tenant", "a")
-            ledger.park(ParkedAggregate(parked, ref, 0, 1, "skipped", 1))
+            ParkedAggregates(ledger).park(ParkedAggregate(parked, ref, 0, 1, "skipped", 1))
 
             skips.retry(ref) { throw UnreplayableHistoryException(ref, IllegalStateException("again")) }
                 .assert().isFalse()
-            ledger.isParked(parked, ref).assert().isTrue()
+            (ledger.parked(parked, ref) != null).assert().isTrue()
             assertThrows<StorageUnavailableException> {
                 runBlocking { skips.retry(ref) { throw StorageUnavailableException("down") } }
             }
@@ -72,46 +73,48 @@ class MaintenanceSkipsTest {
                 runBlocking { skips.retry(ref) { throw CancellationException("stopping") } }
             }
             skips.retry(ref) { false }.assert().isFalse()
-            ledger.isParked(parked, ref).assert().isTrue()
+            (ledger.parked(parked, ref) != null).assert().isTrue()
 
             skips.retry(ref) { true }.assert().isTrue()
-            ledger.isParked(parked, ref).assert().isFalse()
+            (ledger.parked(parked, ref) != null).assert().isFalse()
         }
 
     @Test
     fun `a success resolves the entry that stood before it began, never one made while it ran`(): Unit = runBlocking {
         val ref = type.ref("tenant", "a")
-        suspend fun parks() = ledger.park(ParkedAggregate(parked, ref, 0, 1, "skipped", 1))
+        suspend fun parks() = ParkedAggregates(ledger).park(ParkedAggregate(parked, ref, 0, 1, "skipped", 1)).changed
 
         // Made by this node, which lists what it parks, while the run's listing stands.
         skips.attempt(type.ref("tenant", "b")) {}.assert().isTrue()
         skips.attempt(ref) { skips.absent(ref).assert().isTrue() }.assert().isTrue()
-        ledger.isParked(parked, ref).assert().isTrue()
+        (ledger.parked(parked, ref) != null).assert().isTrue()
 
         // The next success is of work that began after it.
         skips.attempt(ref) {}.assert().isTrue()
-        ledger.isParked(parked, ref).assert().isFalse()
+        (ledger.parked(parked, ref) != null).assert().isFalse()
 
         // Beyond the entries it lists, too.
         repeat(MANY) {
-            ledger.park(ParkedAggregate(parked, type.ref("tenant", "p-%06d".format(it)), 0, 1, "skipped", 1))
+            ParkedAggregates(
+                ledger
+            ).park(ParkedAggregate(parked, type.ref("tenant", "p-%06d".format(it)), 0, 1, "skipped", 1))
         }
         skips.refresh()
         skips.attempt(ref) { parks().assert().isTrue() }.assert().isTrue()
-        ledger.isParked(parked, ref).assert().isTrue()
+        (ledger.parked(parked, ref) != null).assert().isTrue()
     }
 
     @Test
     fun `beyond the entries it lists, every success resolves its aggregate's entry by key`(): Unit = runBlocking {
         repeat(MANY) {
             val ref = type.ref("tenant", "p-%06d".format(it))
-            ledger.park(ParkedAggregate(parked, ref, 0, 1, "skipped", 1))
+            ParkedAggregates(ledger).park(ParkedAggregate(parked, ref, 0, 1, "skipped", 1))
         }
         val last = type.ref("tenant", "p-%06d".format(MANY - 1))
 
         skips.attempt(last) {}.assert().isTrue()
 
-        ledger.isParked(parked, last).assert().isFalse()
+        (ledger.parked(parked, last) != null).assert().isFalse()
     }
 
     @Test
@@ -119,12 +122,14 @@ class MaintenanceSkipsTest {
         runBlocking {
             val one = type.ref("tenant", "a")
             val other = type.ref("tenant", "b")
-            ledger.park(ParkedAggregate(parked, one, 0, 1, "skipped", 1))
+            ParkedAggregates(ledger).park(ParkedAggregate(parked, one, 0, 1, "skipped", 1))
             skips.parked(one).assert().isTrue()
             skips.parked(other).assert().isFalse()
 
             repeat(MANY) {
-                ledger.park(ParkedAggregate(parked, type.ref("tenant", "p-%06d".format(it)), 0, 1, "skipped", 1))
+                ParkedAggregates(
+                    ledger
+                ).park(ParkedAggregate(parked, type.ref("tenant", "p-%06d".format(it)), 0, 1, "skipped", 1))
             }
             skips.refresh()
             skips.parked(type.ref("tenant", "p-%06d".format(MANY - 1))).assert().isTrue()
@@ -146,12 +151,12 @@ class MaintenanceSkipsTest {
             val ref = type.ref("tenant", "a")
             val attempted = runCatching { skips.attempt(ref) { throw StorageUnavailableException("down") } }
             attempted.exceptionOrNull().assert().isInstanceOf(StorageUnavailableException::class.java)
-            ledger.park(ParkedAggregate(parked, ref, 0, 1, "skipped", 1))
+            ParkedAggregates(ledger).park(ParkedAggregate(parked, ref, 0, 1, "skipped", 1))
             val retried = runCatching { skips.retry(ref) { throw StorageUnavailableException("down") } }
             retried.exceptionOrNull().assert().isInstanceOf(StorageUnavailableException::class.java)
             // A value refused for good is still unrecoverable by the rest: the aggregate is skipped.
             skips.attempt(type.ref("tenant", "b")) { throw StorageRefusedException("refused") }.assert().isFalse()
-            ledger.isParked(parked, type.ref("tenant", "b")).assert().isTrue()
+            (ledger.parked(parked, type.ref("tenant", "b")) != null).assert().isTrue()
         }
 
     @Test

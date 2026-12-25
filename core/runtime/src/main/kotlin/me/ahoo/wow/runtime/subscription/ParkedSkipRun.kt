@@ -17,6 +17,8 @@ import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.Parking
 
 /**
  * The skips of parked aggregates in their lanes for a [SubscriptionWorker] of [subscription] in [partition]
@@ -49,13 +51,13 @@ internal class ParkedSkipRun(
         var removed: ParkedAggregate? = null
         var unanswered = false
         val outcome = try {
-            removed = ledger.resolve(subscription.id, ref, partition, item.failedAt)
+            val result = ParkedAggregates(ledger).resolve(subscription.id, ref, partition, item.failedAt)
+            removed = result.removedOrNull
             // In this partition and of the named parking (#8949): an entry re-homed or parked anew stays parked. So does
             // one found gone, resolved behind this worker: what it held back is not discarded, but replayed (#10760).
             // Unless an earlier skip of it went unanswered (#10877): that one took it off.
             resolved = removed != null ||
-                synchronized(lock) { parking.parkingOf(ref) }?.skippedThrough != null &&
-                !ledger.isParked(subscription.id, ref)
+                (result is Parking.Absent && synchronized(lock) { parking.parkingOf(ref) }?.skippedThrough != null)
             Result.success(resolved)
         } catch (failure: Exception) {
             unanswered = true

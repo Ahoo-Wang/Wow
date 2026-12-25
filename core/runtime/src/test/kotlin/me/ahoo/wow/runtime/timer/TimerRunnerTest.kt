@@ -141,9 +141,11 @@ class TimerRunnerTest : TimerRunnerFixtures() {
         answers["pay"] = IllegalStateException("down")
         val parks = AtomicInteger()
         val outage = object : FailureLedger by ledger {
-            override suspend fun park(entry: ParkedAggregate): Boolean {
-                if (parks.incrementAndGet() == 1) throw IOException("The ledger is down for one write.")
-                return ledger.park(entry)
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                if (before == null && after != null && parks.incrementAndGet() == 1) {
+                    throw IOException("The ledger is down for one write.")
+                }
+                return ledger.replace(before, after)
             }
         }
         store.put(timer("pay"))

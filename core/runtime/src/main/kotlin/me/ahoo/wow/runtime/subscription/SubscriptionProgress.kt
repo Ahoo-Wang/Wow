@@ -61,7 +61,7 @@ internal class SubscriptionProgress(
             ?: 0L
         return when {
             progress < position.sequence -> StreamHandling.PENDING
-            ledger.isParked(id, ref) -> StreamHandling.PARKED
+            ledger.parked(id, ref) != null -> StreamHandling.PARKED
             else -> StreamHandling.HANDLED
         }
     }

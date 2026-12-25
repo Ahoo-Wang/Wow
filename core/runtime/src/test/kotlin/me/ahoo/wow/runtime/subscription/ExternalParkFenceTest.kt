@@ -26,6 +26,7 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
@@ -58,20 +59,12 @@ class ExternalParkFenceTest {
     private var afterResolve: (suspend () -> Unit)? = null
 
     private val ledger = object : FailureLedger by inner {
-        override suspend fun resolve(
-            subscription: SubscriptionId,
-            ref: AggregateRef,
-            partition: Int,
-            parking: Long?,
-            revision: Long?,
-        ): ParkedAggregate? =
-            inner.resolve(
-                subscription,
-                ref,
-                partition,
-                parking,
-                revision,
-            ).also { afterResolve?.also { afterResolve = null }?.invoke() }
+        override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
+            inner.replace(before, after).also {
+                if (before != null && after == null) {
+                    afterResolve?.also { afterResolve = null }?.invoke()
+                }
+            }
 
         override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
             inner.parked(subscription, ref).also { afterRead?.also { afterRead = null }?.invoke() }
@@ -162,7 +155,7 @@ class ExternalParkFenceTest {
         }
         val skip = async { runtime.skip(NAME, cart("x")) }
         resolved.await()
-        inner.park(anew(first).copyWith(nextAttemptAt = Long.MAX_VALUE)).assert().isTrue()
+        ParkedAggregates(inner).park(anew(first).copyWith(nextAttemptAt = Long.MAX_VALUE)).changed.assert().isTrue()
         afterRead = {
             gate.complete(Unit)
             skip.await().assert().isTrue()
@@ -208,7 +201,7 @@ class ExternalParkFenceTest {
     @Test
     fun `the deriving park's read answers the entry and that the owner is elsewhere when no worker runs here`():
         Unit = runBlocking {
-        inner.park(ParkedAggregate(ID, cart("x"), 0, 1, "failed", 1)).assert().isTrue()
+        ParkedAggregates(inner).park(ParkedAggregate(ID, cart("x"), 0, 1, "failed", 1)).changed.assert().isTrue()
         runtime.parkedStanding(ID, cart("x")).assert().isEqualTo(inner.parked(ID, cart("x")) to true)
         runtime.parkedStanding(ID, cart("y")).assert().isEqualTo(null to false)
     }

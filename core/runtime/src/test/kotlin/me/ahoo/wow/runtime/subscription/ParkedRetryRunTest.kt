@@ -36,7 +36,7 @@ import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.LogEntry
@@ -124,7 +124,7 @@ class ParkedRetryRunTest {
             reads.set(0)
             onRead = { read ->
                 if (read == 3) {
-                    inner.repark(checkNotNull(inner.parked(ID, cart("x"))).copyWith(fromVersion = 1))
+                    ParkedAggregates(inner).repark(checkNotNull(inner.parked(ID, cart("x"))).copyWith(fromVersion = 1))
                 }
             }
 
@@ -145,7 +145,7 @@ class ParkedRetryRunTest {
             onRead = { read ->
                 if (read == 3) {
                     val anew = queued.copyWith(reason = "parked anew", failedAt = queued.failedAt + 1)
-                    inner.repark(anew, parking = queued.failedAt).assert().isTrue()
+                    ParkedAggregates(inner).repark(anew, parking = queued.failedAt).changed.assert().isTrue()
                 }
             }
 
@@ -165,7 +165,8 @@ class ParkedRetryRunTest {
             reads.set(0)
             onRead = { read ->
                 if (read == 3) {
-                    inner.repark(elsewhere, from = queued.partition, parking = queued.failedAt).assert().isTrue()
+                    ParkedAggregates(inner).repark(elsewhere, from = queued.partition, parking = queued.failedAt)
+                        .changed.assert().isTrue()
                 }
             }
 
@@ -184,7 +185,7 @@ class ParkedRetryRunTest {
             // Before the run's own read, the parking it was queued for moves to a later version, at the same time.
             reads.set(0)
             onRead = { read ->
-                if (read == 3) inner.repark(queued.copyWith(fromVersion = 3)).assert().isTrue()
+                if (read == 3) ParkedAggregates(inner).repark(queued.copyWith(fromVersion = 3)).changed.assert().isTrue()
             }
 
             runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
@@ -227,7 +228,8 @@ class ParkedRetryRunTest {
         entered.await()
         // Parked by another writer while x's lane runs x1: the retry queues in that lane, behind x1.
         val partition = Partitioner.partitionOf(cart("x"), log.partitions)
-        inner.park(ParkedAggregate(ID, cart("x"), partition, 1, "parked elsewhere", 1)).assert().isTrue()
+        ParkedAggregates(inner).park(ParkedAggregate(ID, cart("x"), partition, 1, "parked elsewhere", 1)).changed
+            .assert().isTrue()
         runtime.parkedExternally(ID, partition, cart("x"))
         val retrying = async { runCatching { runtime.retry(NAME, cart("x")) } }
         delay(200)
@@ -252,7 +254,7 @@ class ParkedRetryRunTest {
             if (read == 3) {
                 reached.complete(Unit)
                 go.await()
-                inner.resolveAnywhere(ID, cart("x"))
+                ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
             }
         }
         val retrying = async { runtime.retry(NAME, cart("x"), failedAt) }
@@ -403,7 +405,7 @@ class ParkedRetryRunTest {
                 after += handled.versionsOf("x")
                 if (after.size == 1) {
                     meanwhile()
-                    inner.amend(ID, ref, ParkedAmendment.Hold)
+                    inner.hold(ID, ref)
                 }
             },
         )
@@ -445,9 +447,10 @@ class ParkedRetryRunTest {
         val parked = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
         ids.forEach { parked[it] = CompletableDeferred() }
         val raceLedger = object : FailureLedger by inner {
-            override suspend fun park(entry: ParkedAggregate): Boolean = inner.park(entry).also {
-                parked[entry.ref.id]?.complete(Unit)
-            }
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
+                inner.replace(before, after).also {
+                    if (before == null && after != null) parked[after.ref.id]?.complete(Unit)
+                }
         }
         val subscription = Subscription(NAME, SubscriptionFilter("shop")) { entry ->
             if (entry.version == 2 && failedOnce.add(entry.ref.id)) {
@@ -489,7 +492,9 @@ class ParkedRetryRunTest {
         runBlocking {
             repeat(3) { appender.append("x") }
             val partition = Partitioner.partitionOf(cart("x"), log.partitions)
-            inner.park(ParkedAggregate(ID, cart("x"), partition, fromVersion = 2, reason = "down", failedAt = 1L))
+            ParkedAggregates(inner).park(
+                ParkedAggregate(ID, cart("x"), partition, fromVersion = 2, reason = "down", failedAt = 1L),
+            )
             val tailGate = CompletableDeferred<Unit>()
             val gatedLog = object : EventLog by log {
                 override fun tail(partition: Int, after: Long?): Flow<LogEntry> =

@@ -19,43 +19,47 @@ import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
-import me.ahoo.wow.spi.ledger.amended
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 
 /**
- * A ledger entry as a store outside Wow reads it, amends it and writes it back, on the public SPI alone: the name of a
- * request a later version stored stays as it is (#10969).
+ * A ledger entry as a store outside Wow reads and writes it on the public SPI alone: unrecognized request and
+ * recoverability wire names written by a later version round-trip intact (#10969).
  */
 class AcmeLedgerEntryTest {
     @Test
-    fun `a stored request this version does not know should be read, amended and written back as it is`() {
-        val read = entryOf("later-request")
+    fun `a stored request and recoverability this version does not know should round-trip as stored`() {
+        val read = entryOf(storedRequest = "later-request", storedRecoverable = "later-mark")
         read.request.assert().isNull()
         read.unknownRequest.assert().isEqualTo("later-request")
-
-        val amended = checkNotNull(read.amended(ParkedAmendment.MarkRecoverable.of(Recoverable.UNRECOVERABLE)))
-        storedRequestOf(amended).assert().isEqualTo("later-request")
-
-        val taken = checkNotNull(amended.amended(ParkedAmendment.TakeRequest.of(amended.revision)))
-        storedRequestOf(taken).assert().isNull()
+        read.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+        read.unknownRecoverable.assert().isEqualTo("later-mark")
+        storedRequestOf(read).assert().isEqualTo("later-request")
+        storedRecoverableOf(read).assert().isEqualTo("later-mark")
     }
 
     @Test
-    fun `a stored request this version knows, or none, should never be read as an unknown one`() {
+    fun `a stored request or recoverability this version knows should never be read as an unknown one`() {
         LedgerRequest.entries.forEach { request ->
-            val read = entryOf(WireNames.of(request))
+            val read =
+                entryOf(storedRequest = WireNames.of(request), storedRecoverable = WireNames.of(Recoverable.UNKNOWN))
             read.request.assert().isEqualTo(request)
             read.unknownRequest.assert().isNull()
             storedRequestOf(read).assert().isEqualTo(WireNames.of(request))
         }
-        storedRequestOf(entryOf(null)).assert().isNull()
+        Recoverable.entries.forEach { recoverable ->
+            val read = entryOf(storedRequest = null, storedRecoverable = WireNames.of(recoverable))
+            read.recoverable.assert().isEqualTo(recoverable)
+            read.unknownRecoverable.assert().isNull()
+            storedRecoverableOf(read).assert().isEqualTo(WireNames.of(recoverable))
+        }
+        storedRequestOf(entryOf(null, WireNames.of(Recoverable.UNKNOWN))).assert().isNull()
     }
 
-    /** The entry of a row whose request column holds [storedRequest]. */
-    private fun entryOf(storedRequest: String?): ParkedAggregate {
+    /** The entry of a row whose request and recoverable columns hold the given wire names. */
+    private fun entryOf(storedRequest: String?, storedRecoverable: String): ParkedAggregate {
         val request = storedRequest?.let { WireNames.entryOf<LedgerRequest>(it) }
+        val knownRecoverable = WireNames.entryOf<Recoverable>(storedRecoverable)
         return ParkedAggregate.of(
             subscription = SubscriptionId.of("acme", "OrderProjection.onOrder"),
             ref = AggregateType("acme", "order").ref("tenant", "o-1"),
@@ -63,12 +67,18 @@ class AcmeLedgerEntryTest {
             fromVersion = 1,
             reason = "boom",
             failedAt = 1_000L,
+            recoverable = knownRecoverable ?: Recoverable.UNKNOWN,
             request = request,
             unknownRequest = storedRequest.takeIf { request == null },
+            unknownRecoverable = storedRecoverable.takeIf { knownRecoverable == null },
         )
     }
 
     /** What the request column of [entry]'s row holds. */
     private fun storedRequestOf(entry: ParkedAggregate): String? =
         entry.request?.let(WireNames::of) ?: entry.unknownRequest
+
+    /** What the recoverable column of [entry]'s row holds. */
+    private fun storedRecoverableOf(entry: ParkedAggregate): String =
+        entry.unknownRecoverable ?: WireNames.of(entry.recoverable)
 }

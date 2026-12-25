@@ -54,11 +54,11 @@ class LaneEndTest {
 
     private val shared = InMemoryFailureLedger()
     private val ledger = object : FailureLedger by shared {
-        override suspend fun park(entry: ParkedAggregate): Boolean {
-            if (entry.ref.id in parkFails) {
-                throw NotImplementedError("Parking ${entry.ref.id} is not written yet.")
+        override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+            if (before == null && after != null && after.ref.id in parkFails) {
+                throw NotImplementedError("Parking ${after.ref.id} is not written yet.")
             }
-            return shared.park(entry)
+            return shared.replace(before, after)
         }
     }
 

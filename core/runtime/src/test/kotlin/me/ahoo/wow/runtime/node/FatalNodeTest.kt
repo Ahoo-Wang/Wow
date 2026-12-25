@@ -180,7 +180,7 @@ class FatalNodeTest {
             health.readiness().status.assert().isEqualTo(HealthStatus.DOWN)
             one.context(BANK).ownership.owned.assert().isEmpty()
             // Its entry is neither a business failure nor lost: no ledger entry, and the other node handles it.
-            backends.opened.getValue(BANK).ledger.isParked(SubscriptionId(BANK, AUDIT), ref(id)).assert().isFalse()
+            (backends.opened.getValue(BANK).ledger.parked(SubscriptionId(BANK, AUDIT), ref(id)) != null).assert().isFalse()
             eventually(15.seconds) { audited["node-2"].orEmpty().contains(id) }
             audited["node-1"].orEmpty().assert().doesNotContain(id)
             // The gateway stays open: a command node-1 is still given goes to the partition's new owner.

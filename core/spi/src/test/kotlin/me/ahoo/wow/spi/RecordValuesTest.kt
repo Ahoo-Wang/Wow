@@ -20,14 +20,12 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.ledger.LedgerRequest
-import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.spi.id.AggregateIdGenerator
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -288,50 +286,6 @@ class RecordValuesTest {
         val topic = LeaseGroup.of("svc", "t")
         valueSemantics({ CheckpointGroup.of(topic) }, CheckpointGroup.of(topic, "i"))
         valueSemantics({ CheckpointGroup.of(topic) }, CheckpointGroup.of(LeaseGroup.of("svc", "u")))
-    }
-
-    @Test
-    fun `the ledger's amendments are values`() {
-        valueSemantics({ ParkedAmendment.ClaimRetry.of(1, 2L) }, ParkedAmendment.ClaimRetry.of(2, 2L))
-        valueSemantics({ ParkedAmendment.ClaimRetry.of(1, 2L, 10L) }, ParkedAmendment.ClaimRetry.of(1, 2L, 20L))
-        valueSemantics({ ParkedAmendment.Schedule.of(1, 2L) }, ParkedAmendment.Schedule.of(2, 2L))
-        valueSemantics({ ParkedAmendment.Schedule.of(1, 2L, 10L) }, ParkedAmendment.Schedule.of(1, 2L, 20L))
-        valueSemantics(
-            { ParkedAmendment.MarkRecoverable.of(Recoverable.RECOVERABLE) },
-            ParkedAmendment.MarkRecoverable.of(Recoverable.UNRECOVERABLE),
-        )
-        valueSemantics(
-            { ParkedAmendment.ApplyRetrySpec.of(ParkedRetrySpec.of()) },
-            ParkedAmendment.ApplyRetrySpec.of(null)
-        )
-        valueSemantics(
-            { ParkedAmendment.Request.of(LedgerRequest.RETRY) },
-            ParkedAmendment.Request.of(LedgerRequest.SKIP)
-        )
-        valueSemantics(
-            { ParkedAmendment.TakeRequest.of(1) },
-            ParkedAmendment.TakeRequest.of(2),
-        )
-        valueSemantics(
-            { ParkedAmendment.TakeRequest.of(1, 10L) },
-            ParkedAmendment.TakeRequest.of(1, 20L),
-        )
-        valueSemantics(
-            { ParkedAmendment.ClaimRequest.of(1, 2) },
-            ParkedAmendment.ClaimRequest.of(1, 3),
-        )
-        valueSemantics(
-            { ParkedAmendment.ClaimRequest.of(1, 2, 10L) },
-            ParkedAmendment.ClaimRequest.of(1, 2, 20L),
-        )
-        valueSemantics(
-            { ParkedAmendment.Restate.of(1, "r", 2L, 3, null, null, Recoverable.UNKNOWN) },
-            ParkedAmendment.Restate.of(1, "r", 2L, 3, 4L, null, Recoverable.UNKNOWN),
-        )
-        valueSemantics(
-            { ParkedAmendment.Restate.of(1, "r", 2L, 3, null, null, Recoverable.UNKNOWN, 10L) },
-            ParkedAmendment.Restate.of(1, "r", 2L, 3, null, null, Recoverable.UNKNOWN, 20L),
-        )
     }
 
     private fun valueSemantics(make: () -> Any, other: Any) {

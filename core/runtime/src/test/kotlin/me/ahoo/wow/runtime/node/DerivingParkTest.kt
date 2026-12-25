@@ -74,7 +74,7 @@ import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
@@ -208,7 +208,7 @@ class DerivingParkTest {
 
             // 3) Entry resolved by retry, then rejected again -> re-parks with retries = 1 (exhausted for maxRetries = 1).
             val ref = first.executionId.ref
-            ledger.resolveAnywhere(subId, ref)
+            ParkedAggregates(ledger).resolveAnywhere(subId, ref)
             clock.advance(1.seconds)
             parker.park(first, UnhandledReceiptRejectionException(SALES, first)).assert().isTrue()
             ledger.parked(subId, ref)!!.let { parked ->
@@ -227,7 +227,7 @@ class DerivingParkTest {
             )
             val secondOrder = rejected(source = ORDER.ref(TENANT, "o-quiet"), commandId = "c-quiet")
             quiet.park(secondOrder, UnhandledReceiptRejectionException(SALES, secondOrder)).assert().isTrue()
-            ledger.isParked(subId, secondOrder.executionId.ref).assert().isTrue()
+            (ledger.parked(subId, secondOrder.executionId.ref) != null).assert().isTrue()
         }
 
     @Test
@@ -251,7 +251,7 @@ class DerivingParkTest {
             val ref = first.executionId.ref
             parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT).assert().isTrue()
             val parked = ledger.parked(subId, ref)!!
-            ledger.amend(subId, ref, ParkedAmendment.Request(LedgerRequest.RETRY, parked.failedAt))
+            ParkedAggregates(ledger).request(subId, ref, LedgerRequest.RETRY, parked.failedAt)
 
             // The command derived again, rejected again, read at another position: the parking is made anew, later.
             parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 2)).assert().isTrue()
@@ -276,7 +276,7 @@ class DerivingParkTest {
             val before = ledger.parked(subId, ref)!!
             parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 2)).assert().isTrue()
             ledger.parked(subId, ref).assert().isEqualTo(before)
-            ledger.repark(before.copyWith(skipOnly = true)).assert().isTrue()
+            ParkedAggregates(ledger).repark(before.copyWith(skipOnly = true)).changed.assert().isTrue()
             val skipOnly = ledger.parked(subId, ref)!!
             parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 4)).assert().isTrue()
             ledger.parked(subId, ref).assert().isEqualTo(skipOnly)
@@ -289,17 +289,20 @@ class DerivingParkTest {
         var beforeRepark: (suspend () -> Unit)? = null
         var afterPark: (suspend () -> Unit)? = null
 
-        override suspend fun park(entry: ParkedAggregate): Boolean =
-            inner.park(entry).also { afterPark?.also { afterPark = null }?.invoke() }
-
         override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
             beforeRead?.also { beforeRead = null }?.invoke()
             return inner.parked(subscription, ref)
         }
 
-        override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean {
-            beforeRepark?.also { beforeRepark = null }?.invoke()
-            return inner.repark(entry, from, parking)
+        override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+            if (before != null && after != null) {
+                beforeRepark?.also { beforeRepark = null }?.invoke()
+            }
+            return inner.replace(before, after).also {
+                if (before == null && after != null) {
+                    afterPark?.also { afterPark = null }?.invoke()
+                }
+            }
         }
     }
 
@@ -323,14 +326,14 @@ class DerivingParkTest {
             parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT).assert().isTrue()
 
             // Resolved after the park found it parked: parked by this rejection, as a new entry.
-            ledger.beforeRead = { ledger.inner.resolveAnywhere(subId, ref) }
+            ledger.beforeRead = { ParkedAggregates(ledger.inner).resolveAnywhere(subId, ref) }
             parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 2)).assert().isTrue()
             ledger.inner.parked(subId, ref)!!.revision.assert().isEqualTo(0)
 
             // Reparked from a later version after the park found it parked: parked from this rejection's version.
             ledger.beforeRead = {
                 val stored = ledger.inner.parked(subId, ref)!!
-                ledger.inner.repark(stored.copyWith(fromVersion = 3), parking = stored.failedAt)
+                ParkedAggregates(ledger.inner).repark(stored.copyWith(fromVersion = 3), parking = stored.failedAt)
             }
             parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 3)).assert().isTrue()
             ledger.inner.parked(subId, ref)!!.fromVersion.assert().isEqualTo(1)
@@ -338,7 +341,10 @@ class DerivingParkTest {
             // Parked anew by another writer just before this park's own: parked anew after that one.
             val before = ledger.inner.parked(subId, ref)!!
             ledger.beforeRepark = {
-                ledger.inner.repark(before.copyWith(failedAt = before.failedAt + 5), parking = before.failedAt)
+                ParkedAggregates(ledger.inner).repark(
+                    before.copyWith(failedAt = before.failedAt + 5),
+                    parking = before.failedAt,
+                )
             }
             parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 4)).assert().isTrue()
             ledger.inner.parked(subId, ref)!!.failedAt.assert().isEqualTo(before.failedAt + 6)
@@ -385,14 +391,14 @@ class DerivingParkTest {
             failures.assert().isEqualTo(3)
 
             // Resolved by its retry, whose command is rejected again: the one retry the spec allows is spent.
-            ledger.resolveAnywhere(subId, ref)
+            ParkedAggregates(ledger).resolveAnywhere(subId, ref)
             parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 2)).assert().isTrue()
             ledger.parked(subId, ref)!!.retries.assert().isEqualTo(1)
 
             // A park that was not applied is made as the receipt is handled again.
             val other = rejected(source = ORDER.ref(TENANT, "o-2"), commandId = "c-2")
             ledger.afterPark = {
-                ledger.inner.resolveAnywhere(subId, other.executionId.ref)
+                ParkedAggregates(ledger.inner).resolveAnywhere(subId, other.executionId.ref)
                 error("The ledger refused the connection.")
             }
             assertThrows<IllegalStateException> {
@@ -423,7 +429,7 @@ class DerivingParkTest {
             eventually { runtime.runsPartitionOf(subId.name, ref) }
 
             // An operator resolves the parking the park placed before the park reads it back.
-            ledger.beforeRead = { ledger.inner.resolveAnywhere(subId, ref) }
+            ledger.beforeRead = { ParkedAggregates(ledger.inner).resolveAnywhere(subId, ref) }
             parker.park(rejected, UnhandledReceiptRejectionException(SALES, rejected), AT).assert().isTrue()
             ledger.inner.parked(subId, ref).assert().isNull()
 
@@ -547,7 +553,7 @@ class DerivingParkTest {
         val ref = ORDER.ref(TENANT, "o-ext")
         val partition = Partitioner.partitionOf(ref, 2)
         val subId = SubscriptionId(SALES, "OrderSaga.onOrderPlaced")
-        ledger.park(ParkedAggregate(subId, ref, partition, 1, "external park", clock.millis()))
+        ParkedAggregates(ledger).park(ParkedAggregate(subId, ref, partition, 1, "external park", clock.millis()))
 
         // Wait for ParkedRetries.scan to schedule it and inform this node's worker via parkedExternally.
         eventually { ledger.parked(subId, ref)?.nextAttemptAt != null }

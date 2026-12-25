@@ -150,8 +150,9 @@ class ParkedRoutesTest {
         post("${OpsPaths.PARKED}/${OpsPaths.LIST}", "{$members}", user)
 
     private suspend fun park(id: String, version: Int = 1) {
-        ledger.park(
-            ParkedAggregate(SubscriptionId("shop", NAME), type.ref(TENANT, id), 0, version, "$id failed", FAILED_AT)
+        ledger.replace(
+            null,
+            ParkedAggregate(SubscriptionId("shop", NAME), type.ref(TENANT, id), 0, version, "$id failed", FAILED_AT),
         )
     }
 
@@ -277,7 +278,10 @@ class ParkedRoutesTest {
             // characters of two bytes each (#6626, #6628): no path holds them.
             val tenant = "租".repeat(256)
             val id = "é".repeat(AggregateIdLimits.MAX_LENGTH)
-            ledger.park(ParkedAggregate(SubscriptionId("shop", NAME), type.ref(tenant, id), 0, 1, "failed", FAILED_AT))
+            ledger.replace(
+                null,
+                ParkedAggregate(SubscriptionId("shop", NAME), type.ref(tenant, id), 0, 1, "failed", FAILED_AT),
+            )
             val client = client(other)
             val admin = "root"
             fun act(action: String, members: String = "") = client.post().uri("${OpsPaths.PARKED}/$action")
@@ -300,7 +304,7 @@ class ParkedRoutesTest {
         park("gone")
         append("x")
         owner.start(setOf(0, 1))
-        eventually { ledger.isParked(SubscriptionId("shop", NAME), type.ref(TENANT, "x")) }
+        eventually { ledger.parked(SubscriptionId("shop", NAME), type.ref(TENANT, "x")) != null }
         val local = client(owner)
 
         // Nothing of "gone" is in the log: retrying it handles nothing and resolves it.
@@ -457,15 +461,16 @@ class ParkedRoutesTest {
         timers.put(timer).assert().isTrue()
         val parked = timer.copyWith(status = TimerStatus.PARKED, attempts = 10, outcome = "down")
         timers.settle(listOf(TimerChange(timer, parked))).assert().containsExactly(true)
-        ledger.park(
+        ledger.replace(
+            null,
             ParkedAggregate(
                 SubscriptionId("shop", TimerOptions.PARKED_SUBSCRIPTION),
                 timer.target,
                 0,
                 1,
                 "$key: down",
-                FAILED_AT
-            )
+                FAILED_AT,
+            ),
         )
     }
 
@@ -578,11 +583,13 @@ class ParkedRoutesTest {
     fun `a caller sees and acts on its own tenant's entries alone, a cross-scope caller on every tenant's`(): Unit =
         runBlocking {
             park("a")
-            ledger.park(
-                ParkedAggregate(SubscriptionId("shop", NAME), type.ref("other", "b"), 0, 1, "b failed", FAILED_AT)
+            ledger.replace(
+                null,
+                ParkedAggregate(SubscriptionId("shop", NAME), type.ref("other", "b"), 0, 1, "b failed", FAILED_AT),
             )
-            ledger.park(
-                ParkedAggregate(SubscriptionId("shop", NAME), type.ref("other", "c"), 0, 1, "c failed", FAILED_AT)
+            ledger.replace(
+                null,
+                ParkedAggregate(SubscriptionId("shop", NAME), type.ref("other", "c"), 0, 1, "c failed", FAILED_AT),
             )
             val client = client(other)
             val listed = client.list(""""limit":1""")

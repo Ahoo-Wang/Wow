@@ -78,7 +78,10 @@ class ParkedRoutesBehindCoSecTest {
     fun stop(): Unit = runBlocking { owner.stop() }
 
     private fun park(tenant: String, id: String): Unit = runBlocking {
-        ledger.park(ParkedAggregate(SubscriptionId(CONTEXT, NAME), CART.ref(tenant, id), 0, 1, "failed", FAILED_AT))
+        ledger.replace(
+            null,
+            ParkedAggregate(SubscriptionId(CONTEXT, NAME), CART.ref(tenant, id), 0, 1, "failed", FAILED_AT)
+        )
     }
 
     /** [action] on [id]'s entry of [tenant] as an operator, [members] beside the ones that name it. */

@@ -25,8 +25,8 @@ import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
-import me.ahoo.wow.spi.ledger.FailureLedgerBatch
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.util.concurrent.ConcurrentHashMap
 
@@ -38,7 +38,7 @@ import java.util.concurrent.ConcurrentHashMap
  * the one their aggregate's later entries are in now ([EntrySource.partitionOf] of the entry): the topic gained
  * partitions while they were parked, and their records were placed by their key's hash. A record its publisher placed
  * by its log's partition never moves. The owner of the partition the key maps to now holds back their later entries
- * there, and re-homes the entry to it ([rehomed], [FailureLedger.repark] from the partition it left), so its due scan,
+ * there, and re-homes the entry to it ([rehomed], [ParkedAggregates.repark] from the partition it left), so its due scan,
  * an operator's request and a skip reach the owner that holds them; the entry cannot be retried, only skipped. Those
  * entries are looked for once per subscription in one run of the runtime, a start or a join again after the partitions
  * grew: one paged listing of the subscription's ledger, the first time a partition of it starts, and one
@@ -55,11 +55,13 @@ internal class ParkedAtStart(
     private val ledger: FailureLedger,
     private val scope: CoroutineScope,
 ) {
+    private val entries = ParkedAggregates(ledger)
+
     /** Per subscription, its entries parked in another partition than its key's now, with that partition. */
     private val moved = ConcurrentHashMap<SubscriptionId, Deferred<List<Moved>>>()
 
     /**
-     * Serializes leader-follower coalescing of concurrent [FailureLedgerBatch.parkedSubscriptions] probes across a
+     * Serializes leader-follower coalescing of concurrent [FailureLedger.parkedSubscriptions] probes across a
      * startup/rebalance wave while keeping each partition's own [FailureLedger.due] read independent so one stalled
      * partition never head-of-line blocks other partitions.
      */
@@ -87,8 +89,8 @@ internal class ParkedAtStart(
         parkedIn(listOf(subscription), partitions)[subscription.id].orEmpty()
 
     /**
-     * Each of [subscriptions]' parked aggregates in [partitions], by subscription and partition. Backends implementing
-     * [FailureLedgerBatch] coalesce concurrent startup probes and skip per-subscription [FailureLedger.due] queries
+     * Each of [subscriptions]' parked aggregates in [partitions], by subscription and partition. Coalesces concurrent
+     * startup probes through [FailureLedger.parkedSubscriptions] and skips per-subscription [FailureLedger.due] queries
      * for subscriptions with nothing parked, while each caller's own partition `due` reads stay isolated.
      */
     suspend fun parkedIn(
@@ -120,8 +122,8 @@ internal class ParkedAtStart(
                 earlier.filterNot { it.skipOnly }.forEach { entry ->
                     // The failure it parked for stays readable: the operator skips it knowing what was not handled.
                     val reason = "${source.anotherIncarnationOf(entry)} It parked for: ${entry.reason}"
-                    // A false repark: resolved, or moved by another start, since the listing.
-                    if (ledger.repark(entry.copyWith(reason = reason, skipOnly = true))) {
+                    // A refused repark: resolved, or moved by another start, since the listing.
+                    if (entries.repark(entry.copyWith(reason = reason, skipOnly = true)).changed) {
                         logger.warn { "${subscription.name} can only skip ${entry.ref}: $reason" }
                     }
                 }
@@ -143,18 +145,16 @@ internal class ParkedAtStart(
         if (subscriptions.size == 1 && partitions.size == 1) {
             return subscriptions.toSet()
         }
-        val batch = ledger as? FailureLedgerBatch ?: return subscriptions.toSet()
-        val activeIds = probeParkedSubscriptions(batch, subscriptions.map { it.id })
+        val activeIds = probeParkedSubscriptions(subscriptions.map { it.id })
         return subscriptions.filterTo(HashSet(activeIds.size)) { it.id in activeIds }
     }
 
     /**
-     * Probes [batch] for which [subscriptionIds] hold any parked entries using leader-follower coalescing: starts
+     * Probes [ledger] for which [subscriptionIds] hold any parked entries using leader-follower coalescing: starts
      * immediately when idle (zero delay), while callers arriving during an in-flight probe share the next strictly
      * fresh probe whose query starts after every participating caller arrived.
      */
     private suspend fun probeParkedSubscriptions(
-        batch: FailureLedgerBatch,
         subscriptionIds: Collection<SubscriptionId>,
     ): Set<SubscriptionId> {
         var toLaunch: PendingProbe? = null
@@ -171,17 +171,17 @@ internal class ParkedAtStart(
                 probe.result
             }
         }
-        toLaunch?.let { launchProbe(batch, it) }
+        toLaunch?.let { launchProbe(it) }
         return wait.await()
     }
 
-    private fun launchProbe(batch: FailureLedgerBatch, first: PendingProbe) {
+    private fun launchProbe(first: PendingProbe) {
         val job = scope.launch {
             var current: PendingProbe? = first
             while (current != null) {
                 val probe = current
                 try {
-                    probe.result.complete(batch.parkedSubscriptions(probe.subscriptions))
+                    probe.result.complete(ledger.parkedSubscriptions(probe.subscriptions))
                 } catch (cancelled: CancellationException) {
                     probe.result.completeExceptionally(cancelled)
                     if (!scope.isActive) {
@@ -229,8 +229,8 @@ internal class ParkedAtStart(
         movedOf(subscription).filter { it.now in partitions }.forEach { moved ->
             if (moved.member == null) {
                 val entry = rehomed(checkNotNull(source.topic), moved.entry, moved.now)
-                // A false repark: resolved, or re-homed by another start, since the listing.
-                if (ledger.repark(entry, from = moved.entry.partition)) {
+                // A refused repark: resolved, or re-homed by another start, since the listing.
+                if (entries.repark(entry, from = moved.entry.partition).changed) {
                     logger.warn {
                         "${subscription.name} re-homes ${entry.ref} to partition ${moved.now}: ${entry.reason}"
                     }
@@ -242,8 +242,8 @@ internal class ParkedAtStart(
                 if (current != null) {
                     val entry = rehomed(checkNotNull(source.topic), current, moved.now)
                         .copyWith(subscription = subscription.id)
-                    ledger.adopt(entry)
-                    ledger.resolve(moved.member, current.ref, current.partition, current.failedAt)
+                    entries.adopt(entry)
+                    entries.resolve(moved.member, current.ref, current.partition, current.failedAt)
                     logger.warn {
                         "${subscription.name} re-homes adopted ${entry.ref} to partition ${moved.now}: " +
                             entry.reason

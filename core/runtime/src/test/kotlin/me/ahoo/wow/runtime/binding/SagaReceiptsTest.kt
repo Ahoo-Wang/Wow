@@ -220,7 +220,7 @@ class SagaReceiptsTest {
             compensated.causation.assert().isEqualTo(Causation(all.first().commandId, rejectedId("o-1")))
             // The receipt names the version the rejected decision saw, the one before the compensation.
             rejected.version.assert().isEqualTo(compensated.version - 1)
-            ledger.isParked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-1")).assert().isFalse()
+            (ledger.parked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-1")) != null).assert().isFalse()
         }
 
     @Test
@@ -357,7 +357,7 @@ class SagaReceiptsTest {
             node.place("o-3", FORBIDDEN_ITEM).last().status.assert().isEqualTo(CommandResult.Status.REJECTED)
             // A technical failure retries the handling: the saga derives the same command, rejected again.
             rejections.map { it.commandId }.assert().containsExactly(rejectedId("o-3"), rejectedId("o-3"))
-            ledger.isParked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-3")).assert().isFalse()
+            (ledger.parked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-3")) != null).assert().isFalse()
             log.findByRequestId(CART, TENANT, compensationId("o-3")).assert().isNotNull()
 
             // A compensation that is rejected in turn is not handed to a handler again: the order parks.
@@ -365,7 +365,7 @@ class SagaReceiptsTest {
             val last = node.place("o-4", FORBIDDEN_ITEM).last()
             last.status.assert().isEqualTo(CommandResult.Status.REJECTED)
             last.error!!.code.assert().isEqualTo(FORBIDDEN)
-            eventually { ledger.isParked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-4")) }
+            eventually { ledger.parked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-4")) != null }
             decided.assert().contains(compensationId("o-4", type = RemoveItems::class.java))
         }
 
@@ -390,14 +390,16 @@ class SagaReceiptsTest {
             node.fill()
             failures.set(100)
             node.place("o-5", FORBIDDEN_ITEM)
-            eventually { ledger.isParked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-5")) }
+            eventually { ledger.parked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-5")) != null }
             // Each of the deriving handler's two attempts derived the command again and handed its rejection over.
             rejections.map { it.commandId }.assert().containsExactly(rejectedId("o-5"), rejectedId("o-5"))
             // Parked under the @OnEvent handler's subscription: the receipt handler has none of its own.
-            ledger.isParked(
-                SubscriptionId(SHOP, "CartSaga.onRemoveRejected"),
-                ORDER.ref(TENANT, "o-5")
-            ).assert().isFalse()
+            (
+                ledger.parked(
+                    SubscriptionId(SHOP, "CartSaga.onRemoveRejected"),
+                    ORDER.ref(TENANT, "o-5")
+                ) != null
+                ).assert().isFalse()
         }
 
     @Test
@@ -408,7 +410,7 @@ class SagaReceiptsTest {
         last.status.assert().isEqualTo(CommandResult.Status.REJECTED)
         last.derived.assert().containsExactly(rejectedId("o-5"))
         anyRejections.single().commandId.assert().isEqualTo(rejectedId("o-5"))
-        ledger.isParked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-5")).assert().isFalse()
+        (ledger.parked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-5")) != null).assert().isFalse()
         // A removal that is not rejected goes on past the saga's hop to the COMMITTED one.
         node.place("o-6", "apple").last().hop.stage.assert().isEqualTo(Stage.COMMITTED)
     }
@@ -428,7 +430,7 @@ class SagaReceiptsTest {
             removals.assert().hasSize(2)
             eventually { rejections.size == 1 }
             rejections.single().ref.assert().isEqualTo(cart)
-            ledger.isParked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-8")).assert().isFalse()
+            (ledger.parked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-8")) != null).assert().isFalse()
         }
 
     @Test
@@ -437,7 +439,7 @@ class SagaReceiptsTest {
         node.fill()
         node.place("o-9", "apple", FORBIDDEN_ITEM, "plum", FORBIDDEN_ITEM).last().status.assert()
             .isEqualTo(CommandResult.Status.REJECTED)
-        eventually { ledger.isParked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-9")) }
+        eventually { ledger.parked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-9")) != null }
         val parked = ledger.parked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-9"))!!
         parked.reason.assert().contains("2 derived commands were rejected", FORBIDDEN)
         // The removal before them committed; the one between them changed nothing, plum not being in the cart.

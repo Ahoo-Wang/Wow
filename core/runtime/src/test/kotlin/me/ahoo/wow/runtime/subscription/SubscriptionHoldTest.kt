@@ -22,6 +22,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Checkpoint
@@ -77,9 +78,9 @@ class SubscriptionHoldTest {
             val (a, p) = idIn(0) to idIn(0, skip = 1)
             val backlog = listOf(a, p, a, p).map { appender.append(it) }
             // p was parked from its first version, as migrate-data imports a 9.x compensation's execution.
-            ledger.park(
+            ParkedAggregates(ledger).park(
                 ParkedAggregate.of(ID, cart(p), 0, 1, "imported", failedAt = 0L)
-            ).assert().isTrue()
+            ).changed.assert().isTrue()
             runtime.start()
             val reads = Job()
             try {

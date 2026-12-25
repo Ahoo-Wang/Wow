@@ -16,7 +16,6 @@ package me.ahoo.wow.runtime.node
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
@@ -35,7 +34,7 @@ import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -99,21 +98,17 @@ class ParkedOpsTest {
         var racing: suspend () -> Unit = {}
         // A retry that failed again parks the aggregate anew between the operator's read and the ledger's write.
         val racy = object : FailureLedger by inner {
-            override suspend fun amend(
-                subscription: SubscriptionId,
-                ref: AggregateRef,
-                amendment: ParkedAmendment,
-            ): ParkedAggregate? {
-                if (amendment is ParkedAmendment.Request) racing()
-                return inner.amend(subscription, ref, amendment)
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                if (before != null && after != null && after.request != before.request) racing()
+                return inner.replace(before, after)
             }
         }
         val runtime =
             SubscriptionRuntime(testGroup("group"), log, InMemoryCheckpointStore(), racy, listOf(subscription), options)
         val ops = ParkedOps { listOf(ParkedOps.Scope.of(runtime)) }
         val ref = cart("x1")
-        inner.park(ParkedAggregate(ID, ref, 0, 1, "broken", FIRST))
-        racing = { inner.repark(ParkedAggregate(ID, ref, 0, 1, "failed again", FIRST + 1)) }
+        ParkedAggregates(inner).park(ParkedAggregate(ID, ref, 0, 1, "broken", FIRST))
+        racing = { ParkedAggregates(inner).repark(ParkedAggregate(ID, ref, 0, 1, "failed again", FIRST + 1)) }
 
         ops.skip(ID, ref, FIRST).assert().isEqualTo(ParkedOps.Outcome.STALE)
 
@@ -125,7 +120,7 @@ class ParkedOpsTest {
         Unit = runBlocking {
         val ref = cart("x1")
         ops.missed(ID, ref, FIRST).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
-        ledger.park(ParkedAggregate(ID, ref, 0, 1, "broken", FIRST))
+        ParkedAggregates(ledger).park(ParkedAggregate(ID, ref, 0, 1, "broken", FIRST))
         ops.missed(ID, ref, FIRST + 1).assert().isEqualTo(ParkedOps.Outcome.STALE)
         ops.missed(ID, ref, FIRST).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
         ops.missed(ID, ref, null).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
@@ -158,7 +153,7 @@ class ParkedOpsTest {
         ops.applyRetrySpec(ID, cart("x1"), null)!!.spec.assert().isEqualTo(spec)
         ops.markRecoverable(ID, cart("absent"), Recoverable.RECOVERABLE).assert().isNull()
         ops.applyRetrySpec(ID, cart("absent"), none).assert().isNull()
-        ledger.park(ParkedAggregate(ID, cart("gone"), 0, 1, "gone", 0, skipOnly = true))
+        ParkedAggregates(ledger).park(ParkedAggregate(ID, cart("gone"), 0, 1, "gone", 0, skipOnly = true))
         ops.get(ID, cart("gone"))!!.status.assert().isEqualTo(ParkedView.Status.UNRECOVERABLE)
     }
 
@@ -208,8 +203,12 @@ class ParkedOpsTest {
         )
         // Both ledgers hold an entry of the stock item, as when two contexts share one table.
         val item = stockType.ref("t", "i")
-        shop.park(ParkedAggregate(SubscriptionId("shop", "wow.snapshot"), item, 0, 1, "in the shop's", 0))
-        stock.park(ParkedAggregate(SubscriptionId("stock", "wow.snapshot"), item, 0, 1, "in the stock's", 0))
+        ParkedAggregates(
+            shop
+        ).park(ParkedAggregate(SubscriptionId("shop", "wow.snapshot"), item, 0, 1, "in the shop's", 0))
+        ParkedAggregates(
+            stock
+        ).park(ParkedAggregate(SubscriptionId("stock", "wow.snapshot"), item, 0, 1, "in the stock's", 0))
         val both = ParkedOps { listOf(ParkedOps.Scope.of(shopRuntime), ParkedOps.Scope.of(stockRuntime)) }
         val shopSnapshot = SubscriptionId("shop", "wow.snapshot")
         val stockSnapshot = SubscriptionId("stock", "wow.snapshot")
@@ -238,19 +237,19 @@ class ParkedOpsTest {
         repeat(
             3
         ) {
-            shop.park(
-                ParkedAggregate(SubscriptionId("shop", "wow.snapshot"), CART.ref("t", "c-$it"), 0, 1, "failed", 0)
+            ParkedAggregates(shop).park(
+                ParkedAggregate(SubscriptionId("shop", "wow.snapshot"), CART.ref("t", "c-$it"), 0, 1, "failed", 0),
             )
         }
-        stock.park(
+        ParkedAggregates(stock).park(
             ParkedAggregate(
                 SubscriptionId("stock", "wow.snapshot"),
                 AggregateType("stock", "item").ref("t", "i"),
                 0,
                 1,
                 "failed",
-                0
-            )
+                0,
+            ),
         )
         val both =
             ParkedOps { listOf(ParkedOps.Scope.of(runtime("shop", shop)), ParkedOps.Scope.of(runtime("stock", stock))) }
@@ -265,7 +264,9 @@ class ParkedOpsTest {
     }
 
     private suspend fun park(id: String, subscription: SubscriptionId = ID) {
-        ledger.park(ParkedAggregate(subscription, CART.ref("t", id), 0, 1, "$id failed", 1_700_000_000_000L))
+        ParkedAggregates(ledger).park(
+            ParkedAggregate(subscription, CART.ref("t", id), 0, 1, "$id failed", 1_700_000_000_000L),
+        )
     }
 
     private companion object {

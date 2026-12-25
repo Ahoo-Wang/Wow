@@ -494,8 +494,8 @@ class PostgresDerivedNamesTest {
                     val second = PostgresFailureLedger(pool, secondTable).also { it.createSchema() }
                     val ref = AggregateType("shop", "order").ref("t", "id-1")
                     val sub = SubscriptionId("shop", "proj")
-                    first.park(ParkedAggregate(sub, ref, 0, 1, "boom-1", 10)).assert().isTrue()
-                    second.park(ParkedAggregate(sub, ref, 0, 1, "boom-2", 20)).assert().isTrue()
+                    first.replace(null, ParkedAggregate(sub, ref, 0, 1, "boom-1", 10)).assert().isTrue()
+                    second.replace(null, ParkedAggregate(sub, ref, 0, 1, "boom-2", 20)).assert().isTrue()
                     first.list(sub).single().reason.assert().isEqualTo("boom-1")
                     second.list(sub).single().reason.assert().isEqualTo("boom-2")
                     PostgresFailureLedger(pool, firstTable, ddl = Ddl.VALIDATE).createSchema()

@@ -28,6 +28,7 @@ import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -68,7 +69,7 @@ class ParkedRetryCancelledLaunchTest {
     }
 
     private suspend fun requestRetry() {
-        ledger.park(ParkedAggregate(id, ref, 0, 1, "failed", 0, request = LedgerRequest.RETRY))
+        ParkedAggregates(ledger).park(ParkedAggregate(id, ref, 0, 1, "failed", 0, request = LedgerRequest.RETRY))
     }
 
     private suspend fun scan(scope: CoroutineScope, worker: SubscriptionWorker) {

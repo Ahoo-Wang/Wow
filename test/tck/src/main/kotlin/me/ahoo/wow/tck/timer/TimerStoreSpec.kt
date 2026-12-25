@@ -33,8 +33,10 @@ import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.spi.timer.TimerStore
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The [TimerStore] contract every backend passes. A backend's test
@@ -46,6 +48,13 @@ import java.util.UUID
 @WowSpi
 abstract class TimerStoreSpec {
     protected abstract fun createStore(): TimerStore
+
+    /**
+     * A store over the same storage as [createStore] whose next write (`put` or `settle`) lands in storage and then
+     * loses its answer (calls [lost] and throws as a dropped connection does), or null when this backend has no answer
+     * to lose or the kit cannot reach its writes.
+     */
+    protected open fun losingAnswer(lost: () -> Unit): TimerStore? = null
 
     /** The context of the store [createStore] gives, and so of the aggregates owning its timers. */
     protected open val context: String = "shop"
@@ -634,6 +643,35 @@ abstract class TimerStoreSpec {
         }
         store.find(owner, "pay")?.version.assert().isEqualTo(CONTENDERS)
         store.due(partitions, DUE + CONTENDERS, LIMIT).map { it.id }.assert().containsExactly("$owner#pay@$CONTENDERS")
+    }
+
+    @Test
+    fun `a put or settle whose write lost its answer stands, and never returns false`(): Unit = runBlocking {
+        val inserted = timer(key = "lost-answer")
+        lostWrite(inserted) { it.put(inserted) }
+        val fired = inserted.fired()
+        lostWrite(fired) { it.settle(listOf(TimerChange(inserted, fired))).single() }
+    }
+
+    private suspend fun lostWrite(expected: Timer, write: suspend (TimerStore) -> Boolean) {
+        val lost = AtomicBoolean()
+        val probe = losingAnswer { lost.set(true) }
+        Assumptions.assumeTrue(
+            probe != null,
+            "losingAnswer is null: this backend has no answer to lose, or the kit cannot reach its writes.",
+        )
+        val answer = try {
+            write(checkNotNull(probe))
+        } catch (
+            // A throw signals an unknown outcome; only a false value would be wrong when the write landed.
+            @Suppress("TooGenericExceptionCaught", "SwallowedException")
+            thrown: Exception,
+        ) {
+            null
+        }
+        lost.get().assert().describedAs("losingAnswer's store lost the answer of its write").isTrue()
+        store.find(expected.owner, expected.key).assert().isEqualTo(expected)
+        answer?.let { it.assert().describedAs("a write that landed must not return false").isTrue() }
     }
 
     private companion object {

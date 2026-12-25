@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.PostgresFixture
+import me.ahoo.wow.postgres.losingFirstUpdate
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
@@ -27,6 +28,11 @@ import org.junit.jupiter.api.Test
 class PostgresReservationStoreTest : ReservationStoreSpec() {
     override fun createStore(): ReservationStore =
         PostgresReservationStore(PostgresFixture.dataSource).also { it.createSchema() }
+
+    override fun losingAnswer(lost: () -> Unit): ReservationStore {
+        createStore()
+        return PostgresReservationStore(losingFirstUpdate(PostgresFixture.dataSource, "wow_reservation__", lost))
+    }
 
     private fun names(type: AggregateType) = ReservationScope(type, "t", "ns")
 

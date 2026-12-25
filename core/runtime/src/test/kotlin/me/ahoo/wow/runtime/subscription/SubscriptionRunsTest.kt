@@ -129,7 +129,7 @@ class SubscriptionRunsTest {
             val first = entries.first().entry.ref.id
             runs += entries.map { key(it.entry) }
             if (first == "x") {
-                parkedAtRun += ledger.isParked(id, cart("x"))
+                parkedAtRun += ledger.parked(id, cart("x")) != null
             }
             holds[first]?.await()
             answers[first]?.invoke(entries) ?: answered(entries)
@@ -256,7 +256,7 @@ class SubscriptionRunsTest {
             runs.assert().containsExactly(listOf("x@1"), listOf("x@2", "x@3", "x@4", "x@5"), listOf("x@4", "x@5"))
             parkedAtRun.last().assert().isFalse()
             alone.assert().containsExactly("x@3", "x@3")
-            ledger.isParked(id, cart("x")).assert().isFalse()
+            (ledger.parked(id, cart("x")) != null).assert().isFalse()
         }
 
     @Test
@@ -266,10 +266,13 @@ class SubscriptionRunsTest {
             val parking = CompletableDeferred<Unit>()
             val parked = CompletableDeferred<Unit>()
             val gated = object : FailureLedger by ledger {
-                override suspend fun park(entry: ParkedAggregate): Boolean = ledger.park(entry).also {
-                    parking.complete(Unit)
-                    parked.await()
-                }
+                override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
+                    ledger.replace(before, after).also {
+                        if (before == null && after != null) {
+                            parking.complete(Unit)
+                            parked.await()
+                        }
+                    }
             }
             val runtime = SubscriptionRuntime(
                 testGroup("group"),
@@ -324,8 +327,8 @@ class SubscriptionRunsTest {
             // While paused, x's lane took no run: its entry was handled alone, behind the pause's probe.
             runs.assert().containsExactly(listOf("y@1"))
             alone.assert().contains("x@1")
-            ledger.isParked(id, cart("x")).assert().isFalse()
-            ledger.isParked(id, cart("y")).assert().isFalse()
+            (ledger.parked(id, cart("x")) != null).assert().isFalse()
+            (ledger.parked(id, cart("y")) != null).assert().isFalse()
         }
 
     @Test
@@ -414,7 +417,7 @@ class SubscriptionRunsTest {
             val sequence = appender.append("y")
             eventually { watermark(runtime) == sequence }
             alone.assert().containsExactlyInAnyOrder("x@1", "y@1")
-            ledger.isParked(id, cart("x")).assert().isFalse()
+            (ledger.parked(id, cart("x")) != null).assert().isFalse()
         }
 
     @Test
@@ -441,7 +444,7 @@ class SubscriptionRunsTest {
         runs.assert().containsExactly(listOf("x@1"))
         alone.assert().containsExactly("x@1")
         lines.single().assert().contains("x@1", "java.lang.IllegalStateException: The run's child failed.")
-        ledger.isParked(id, cart("x")).assert().isFalse()
+        (ledger.parked(id, cart("x")) != null).assert().isFalse()
         observer.opened.assert().containsExactly("x@1")
         observer.ended.assert().containsExactly("x@1")
         observer.failed.assert().isEmpty()
@@ -492,7 +495,7 @@ class SubscriptionRunsTest {
         started = runtime.also { it.start(setOf(0)) }
         appender.append("x")
         appender.append("x")
-        eventually { ledger.isParked(id, cart("x")) }
+        eventually { ledger.parked(id, cart("x")) != null }
         failing = false
         val retry = async { runtime.retry(NAME, cart("x")) }
         reading.await()
@@ -588,7 +591,7 @@ class SubscriptionRunsTest {
             eventually { watermark(runtime) == sequences.last() }
 
             // x@3 fails alone and parks; x@4 and x@5, which the run did not reach, are then skipped behind it.
-            ledger.isParked(id, cart("x")).assert().isTrue()
+            (ledger.parked(id, cart("x")) != null).assert().isTrue()
             alone.assert().doesNotContain("x@4", "x@5")
             // A skipped entry ends its observation before it completes: each has ended once the checkpoint passes x@5.
             val once = (1..5).associate { "x@$it" to 1 }
@@ -693,12 +696,12 @@ class SubscriptionRunsTest {
         val reached = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
 
-        override suspend fun park(entry: ParkedAggregate): Boolean {
-            if (entry.ref.id == aggregate) {
+        override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+            if (before == null && after != null && after.ref.id == aggregate) {
                 reached.complete(Unit)
                 release.await()
             }
-            return delegate.park(entry)
+            return delegate.replace(before, after)
         }
     }
 

@@ -184,12 +184,12 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
         completed(walkingOf(log, read = false))
 
         runBlocking { walkingOf(log, read = false).retry(poisoned) }.assert().isFalse()
-        runBlocking { ledger.isParked(parked, poisoned) }.assert().isTrue()
+        runBlocking { ledger.parked(parked, poisoned) != null }.assert().isTrue()
         history(log, "b").assert().containsExactly(null, null)
 
         // A deployment whose model reads the history again.
         runBlocking { walkingOf(log).retry(poisoned) }.assert().isTrue()
-        runBlocking { ledger.isParked(parked, poisoned) }.assert().isFalse()
+        runBlocking { ledger.parked(parked, poisoned) != null }.assert().isFalse()
         history(log, "b").assert().containsExactly(access(POISON), access(POISON))
     }
 
@@ -202,7 +202,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
 
         runBlocking { checkNotNull(walking.skips).skip(poisoned) }.assert().isTrue()
 
-        runBlocking { ledger.isParked(parked, poisoned) }.assert().isFalse()
+        runBlocking { ledger.parked(parked, poisoned) != null }.assert().isFalse()
         history(log, "b").assert().containsExactly(null, null)
         skipped().assert().hasSize(1)
     }
@@ -274,8 +274,8 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
         val walk = completed(walking)
         walk.completed.assert().isTrue()
         stampedRefs.assert().containsExactlyInAnyOrder("a", "c")
-        runBlocking { ledger.isParked(parked, poisoned) }.assert().isTrue()
-        runBlocking { ledger.isParked(parked, type.ref("tenant", "a")) }.assert().isFalse()
+        runBlocking { ledger.parked(parked, poisoned) != null }.assert().isTrue()
+        runBlocking { ledger.parked(parked, type.ref("tenant", "a")) != null }.assert().isFalse()
     }
 
     @Test
@@ -308,7 +308,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
             failing = false
             completed(walking).walked.assert().isEqualTo(3)
             written.assert().containsExactly(listOf("a"), listOf("b", "c"))
-            runBlocking { ledger.isParked(parked, poisoned) }.assert().isFalse()
+            runBlocking { ledger.parked(parked, poisoned) != null }.assert().isFalse()
         }
     }
 
@@ -334,7 +334,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
 
         val walk = completed(walking)
         walk.completed.assert().isTrue()
-        runBlocking { ledger.isParked(parked, poisoned) }.assert().isTrue()
+        runBlocking { ledger.parked(parked, poisoned) != null }.assert().isTrue()
     }
 
     @Test
@@ -361,7 +361,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
         completed(walking)
 
         taken.assert().containsExactly(poisoned)
-        runBlocking { ledger.isParked(parked, poisoned) }.assert().isTrue()
+        runBlocking { ledger.parked(parked, poisoned) != null }.assert().isTrue()
         skipped().assert().hasSize(1)
     }
 

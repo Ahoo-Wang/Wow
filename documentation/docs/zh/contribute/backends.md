@@ -258,12 +258,12 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 | `SnapshotStoreSpec` | `wow-tck` | `createStore(context)` | `removeTable(aggregate)`、`createGatedStore(context, beforeRecordWrite)`、`refusedTypeStore(context, made)`、`writeRecordField(aggregate, field, value)` 与 `recordField(aggregate, field)` |
 | `CheckpointStoreSpec` | `wow-tck` | `createStore()` | |
 | `LeaseStoreSpec` | `wow-tck` | `createStore(clock)`：spec 会拨动时钟 | |
-| `FailureLedgerSpec` | `wow-tck` | `createLedger()` | |
+| `FailureLedgerSpec` | `wow-tck` | `createLedger()` | `losingAnswer(lost)` |
 | `FailureLedgerContextsSpec` | `wow-tck` | `createLedger()` | |
 | `FailureLedgerParkingSpec` | `wow-tck` | `createLedger()` | |
-| `ReservationStoreSpec` | `wow-tck` | `createStore()` | |
+| `ReservationStoreSpec` | `wow-tck` | `createStore()` | `losingAnswer(lost)` |
 | `ReservationHoldsSpec` | `wow-tck` | `createStore()`、`createLog(context, partitions)` | |
-| `TimerStoreSpec` | `wow-tck` | `createStore()` | `context`、`logPartitions` |
+| `TimerStoreSpec` | `wow-tck` | `createStore()` | `context`、`logPartitions`、`losingAnswer(lost)` |
 | `SinkSpec` | `wow-tck` | `createSink()`、`written(ref)`：目标处保存的版本 | `aggregateType`、`record(ref, version)`、`visibleWithin`、`provided()` |
 | `TopicTransportSpec` | `wow-tck` | `producer`、`source`、`newTopic(partitions)` | `readTimeout`、`provided()` |
 | `QueryBackendSpec` | `wow-query-tck` | `store(snapshots)`、`binding(type)` | `semanticDivergences`、`matrixColumn` |

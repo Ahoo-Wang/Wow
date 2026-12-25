@@ -146,8 +146,8 @@ class RetiredEventsNodeTest {
             projected.assert().isEqualTo(expected)
             sagas.assert().isEqualTo(expected)
             val ledger = backends.opened.getValue(SHOP).ledger
-            ledger.isParked(SubscriptionId(SHOP, "CartView.onEvent"), ref).assert().isFalse()
-            ledger.isParked(SubscriptionId(SHOP, "CartSaga.onEvent"), ref).assert().isFalse()
+            (ledger.parked(SubscriptionId(SHOP, "CartView.onEvent"), ref) != null).assert().isFalse()
+            (ledger.parked(SubscriptionId(SHOP, "CartSaga.onEvent"), ref) != null).assert().isFalse()
         }
 
     @Test
@@ -175,8 +175,8 @@ class RetiredEventsNodeTest {
         projected.assert().isEqualTo(expected)
         sagas.assert().isEqualTo(expected)
         val ledger = backends.opened.getValue(SHOP).ledger
-        ledger.isParked(SubscriptionId(SHOP, "CartView.onEvent"), ref).assert().isFalse()
-        ledger.isParked(SubscriptionId(SHOP, "CartSaga.onEvent"), ref).assert().isFalse()
+        (ledger.parked(SubscriptionId(SHOP, "CartView.onEvent"), ref) != null).assert().isFalse()
+        (ledger.parked(SubscriptionId(SHOP, "CartSaga.onEvent"), ref) != null).assert().isFalse()
     }
 
     private companion object {

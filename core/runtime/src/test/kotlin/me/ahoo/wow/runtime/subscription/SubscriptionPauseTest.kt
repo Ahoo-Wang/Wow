@@ -16,7 +16,6 @@ package me.ahoo.wow.runtime.subscription
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.HandlerRetry
@@ -27,7 +26,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
@@ -161,7 +160,7 @@ class SubscriptionPauseTest {
         val runtime = runtime(projection)
         listOf("x", "y", "x", "y").forEach { appender.append(it) }
         runtime.start(setOf(0))
-        eventually { ledger.isParked(SubscriptionId("shop", "projection"), cart("x")) && handled.size == 2 }
+        eventually { ledger.parked(SubscriptionId("shop", "projection"), cart("x")) != null && handled.size == 2 }
         eventually { checkpoints.loadCheckpoint(testGroup("group"), "projection", 0)?.position == appender.ends[0] }
         runtime.stop()
 
@@ -199,7 +198,7 @@ class SubscriptionPauseTest {
         eventually { runtime.paused().isNotEmpty() && systemic.get() > 2 * MAX_ATTEMPTS }
         // y's handling succeeds and resumes the partition; x then fails on its own.
         appender.append("y")
-        eventually { ledger.isParked(SubscriptionId("shop", "projection"), cart("x")) }
+        eventually { ledger.parked(SubscriptionId("shop", "projection"), cart("x")) != null }
         runtime.stop()
 
         own.get().assert().isEqualTo(MAX_ATTEMPTS)
@@ -235,12 +234,12 @@ class SubscriptionPauseTest {
         eventually { unrecoverable.get() >= 2 }
         ledger.parks.assert().isEmpty()
         down.set(false)
-        eventually { ledger.isParked(SubscriptionId("shop", "projection"), cart("u")) }
+        eventually { ledger.parked(SubscriptionId("shop", "projection"), cart("u")) != null }
         runtime.stop()
 
         ledger.parks.map { it.ref.id }.assert().containsExactly("u")
         ledger.parkedWhilePaused.get().assert().isZero()
-        ledger.isParked(SubscriptionId("shop", "projection"), cart("x")).assert().isFalse()
+        (ledger.parked(SubscriptionId("shop", "projection"), cart("x")) != null).assert().isFalse()
     }
 
     @Test
@@ -258,7 +257,7 @@ class SubscriptionPauseTest {
             val runtime = runtime(projection)
             appender.append("x")
             runtime.start(setOf(0))
-            eventually { ledger.isParked(SubscriptionId("shop", "projection"), cart("x")) }
+            eventually { ledger.parked(SubscriptionId("shop", "projection"), cart("x")) != null }
             runtime.stop()
 
             attempts.get().assert().isEqualTo(MAX_ATTEMPTS)
@@ -307,15 +306,15 @@ class SubscriptionPauseTest {
         )
         val runtime = runtime(projection, options = scanning)
         appender.append("p")
-        ledger.park(
+        ParkedAggregates(ledger).park(
             ParkedAggregate(
                 SubscriptionId("shop", "projection"),
                 cart("p"),
                 0,
                 1,
                 "IllegalStateException: p was broken",
-                0L
-            )
+                0L,
+            ),
         )
         ledger.parks.clear()
         appender.append("x")
@@ -327,7 +326,7 @@ class SubscriptionPauseTest {
         eventually { ledger.scans.get() >= scans + 3 }
         ledger.claims.get().assert().isZero()
         down.set(false)
-        eventually { !ledger.isParked(SubscriptionId("shop", "projection"), cart("p")) }
+        eventually { ledger.parked(SubscriptionId("shop", "projection"), cart("p")) == null }
         runtime.stop()
 
         ledger.claims.get().assert().isPositive()
@@ -355,7 +354,7 @@ class SubscriptionPauseTest {
         (1..4).forEach { appender.append("bad-$it") }
         appender.append("good")
         runtime.start(setOf(0))
-        eventually { (1..4).all { ledger.isParked(SubscriptionId("shop", "projection"), cart("bad-$it")) } }
+        eventually { (1..4).all { ledger.parked(SubscriptionId("shop", "projection"), cart("bad-$it")) != null } }
         eventually { handled.versionsOf("good") == listOf(1) }
         runtime.stop()
 
@@ -398,23 +397,17 @@ class SubscriptionPauseTest {
             scans.incrementAndGet()
         }
 
-        override suspend fun park(entry: ParkedAggregate): Boolean {
-            if (runtime.get()?.paused()?.isNotEmpty() == true) {
-                parkedWhilePaused.incrementAndGet()
+        override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+            if (before == null && after != null) {
+                if (runtime.get()?.paused()?.isNotEmpty() == true) {
+                    parkedWhilePaused.incrementAndGet()
+                }
+                parks += after
             }
-            parks += entry
-            return delegate.park(entry)
-        }
-
-        override suspend fun amend(
-            subscription: SubscriptionId,
-            ref: AggregateRef,
-            amendment: ParkedAmendment,
-        ): ParkedAggregate? {
-            if (amendment is ParkedAmendment.ClaimRetry) {
+            if (before != null && after != null && after.retries == before.retries + 1) {
                 claims.incrementAndGet()
             }
-            return delegate.amend(subscription, ref, amendment)
+            return delegate.replace(before, after)
         }
     }
 

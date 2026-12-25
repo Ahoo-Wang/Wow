@@ -117,7 +117,7 @@ class DerivedCommandParkedWaitTest {
             last.error!!.code.assert().isEqualTo(ResultCodes.SUBSCRIPTION_PARKED)
             last.hop.subscription.assert().isEqualTo(SAGA)
             val ledger = backends.opened.getValue(SHOP).ledger
-            eventually { ledger.isParked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-1")) }
+            eventually { ledger.parked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-1")) != null }
             // The saga's budget: each attempt ran the derived command once.
             attempts.get().assert().isEqualTo(2)
         }

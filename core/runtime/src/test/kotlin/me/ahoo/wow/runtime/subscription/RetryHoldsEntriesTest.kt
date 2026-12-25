@@ -208,7 +208,9 @@ class RetryHoldsEntriesTest {
         val runtime = runtime(scan = 5.milliseconds)
         val (entered, release) = parked(runtime)
         failing.set(false)
-        ledger.resolveAnywhere(ID, cart("x")).assert().isNotNull()
+        me.ahoo.wow.spi.ledger.ParkedAggregates(
+            ledger
+        ).resolveAnywhere(ID, cart("x")).removedOrNull.assert().isNotNull()
 
         // x3 finds the parking gone, and the replay from x2 waits in its handler: more of y than the window holds.
         appender.append("x")
@@ -234,7 +236,9 @@ class RetryHoldsEntriesTest {
         val (entered, release) = parked(runtime)
         val retrying = scope.async { runtime.retry(NAME, cart("x")) }
         entered.await()
-        ledger.resolveAnywhere(ID, cart("x")).assert().isNotNull()
+        me.ahoo.wow.spi.ledger.ParkedAggregates(
+            ledger
+        ).resolveAnywhere(ID, cart("x")).removedOrNull.assert().isNotNull()
         val x3 = appender.append("x")
         repeat(8) { appender.append("y") }
         eventually { handled.versionsOf("y") == (1..8).toList() }

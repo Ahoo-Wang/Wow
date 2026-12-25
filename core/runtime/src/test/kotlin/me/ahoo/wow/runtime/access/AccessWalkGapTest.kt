@@ -162,17 +162,17 @@ class AccessWalkGapTest : AccessWalkingFixtures() {
         val walking = walkingWithSkips(log)
 
         completed(walking)
-        ledger.isParked(parked, broken).assert().isTrue()
+        (ledger.parked(parked, broken) != null).assert().isTrue()
 
         // Still broken: retry returns false and keeps the entry parked.
         walking.retry(broken).assert().isFalse()
-        ledger.isParked(parked, broken).assert().isTrue()
+        (ledger.parked(parked, broken) != null).assert().isTrue()
         history(backing, "b").assert().containsExactly(null, null, null)
 
         // Repaired: retry stamps all streams and resolves the parked entry.
         log.override = null
         walking.retry(broken).assert().isTrue()
-        ledger.isParked(parked, broken).assert().isFalse()
+        (ledger.parked(parked, broken) != null).assert().isFalse()
         history(backing, "b").assert().containsExactly(access("hr"), access("hr"), access("hr"))
     }
 

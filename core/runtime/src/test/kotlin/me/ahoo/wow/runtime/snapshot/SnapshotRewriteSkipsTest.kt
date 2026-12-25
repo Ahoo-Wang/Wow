@@ -233,11 +233,11 @@ class SnapshotRewriteSkipsTest {
             maintenance(model(2, poisoned = true), store).apply { prepare() }.maintain()
 
             maintenance(model(2, poisoned = true), store).retry(b).assert().isFalse()
-            ledger.isParked(parked, b).assert().isTrue()
+            (ledger.parked(parked, b) != null).assert().isTrue()
 
             // A deployment whose model replays the history again, at the table's revision.
             maintenance(model(2), store).retry(b).assert().isTrue()
-            ledger.isParked(parked, b).assert().isFalse()
+            (ledger.parked(parked, b) != null).assert().isFalse()
             store.load(b)!!.stateRevision.assert().isEqualTo(2)
             store.load(b)!!.state.assert().contains("\"total\":$POISON")
             store.pending(type, 2, limit = 10).assert().isEmpty()
@@ -251,12 +251,12 @@ class SnapshotRewriteSkipsTest {
         maintenance(model(2, poisoned = true), store).apply { prepare() }.maintain()
 
         maintenance(model(1), store).retry(b).assert().isFalse()
-        ledger.isParked(parked, b).assert().isTrue()
+        (ledger.parked(parked, b) != null).assert().isTrue()
         store.table(type)!!.rebuilding.assert().isTrue()
 
         val fixed = maintenance(model(2), store)
         fixed.maintain()
-        ledger.isParked(parked, b).assert().isFalse()
+        (ledger.parked(parked, b) != null).assert().isFalse()
         store.load(b)!!.stateRevision.assert().isEqualTo(2)
     }
 
@@ -271,7 +271,7 @@ class SnapshotRewriteSkipsTest {
 
             checkNotNull(maintenance.skips).skip(b).assert().isTrue()
 
-            ledger.isParked(parked, b).assert().isFalse()
+            (ledger.parked(parked, b) != null).assert().isFalse()
             store.load(b)!!.stateRevision.assert().isEqualTo(1)
             store.pending(type, 2, limit = 10).assert().containsExactly(b)
             skipped().assert().hasSize(1)

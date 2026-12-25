@@ -184,7 +184,7 @@ class SnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
         // The subscription rebuilds the state instead; version 2 fails to serialize there too, so the aggregate
         // parks: from version 2, or from 1 when both entries ran as one batch. Nothing past version 1 is written.
         val snapshot = SubscriptionId(ref.type.context, SystemSubscriptions.SNAPSHOT)
-        eventually { ledger.isParked(snapshot, ref) }
+        eventually { ledger.parked(snapshot, ref) != null }
         (ledger.parked(snapshot, ref)!!.fromVersion in 1..2).assert().isTrue()
         (store.load(ref)?.version ?: 1).assert().isEqualTo(1)
     }

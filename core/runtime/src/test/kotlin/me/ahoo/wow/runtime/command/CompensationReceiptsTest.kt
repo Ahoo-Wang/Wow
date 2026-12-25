@@ -86,7 +86,7 @@ class CompensationReceiptsTest : CommandIntakeFixtures() {
             ).start()
             nodes.last { it.service == SALES_SERVICE }.place("o-1", 1)
             val order = ORDER.ref(TENANT, "o-1")
-            eventually { ledger.isParked(RECEIPTS_SUBSCRIPTION, order) }
+            eventually { ledger.parked(RECEIPTS_SUBSCRIPTION, order) != null }
             // The compensation asked for its rejection's receipt under its handler's execution, not its commit's.
             replies()["short-o-1"].assert().isEqualTo("OrderSaga.onRejected" to false)
             val compensation = topics.messages(RECEIPTS).map {
@@ -117,8 +117,8 @@ class CompensationReceiptsTest : CommandIntakeFixtures() {
             val order = ORDER.ref(TENANT, "o-2")
             // The confirmation is rejected within the context, under the saga's subscription, whose handler
             // compensates in the stock; the stock's rejection of that comes back on the receipts subscription.
-            eventually { ledger.isParked(RECEIPTS_SUBSCRIPTION, order) }
-            ledger.isParked(SubscriptionId(SALES, "OrderSaga.onOrderPlaced"), order).assert().isFalse()
+            eventually { ledger.parked(RECEIPTS_SUBSCRIPTION, order) != null }
+            (ledger.parked(SubscriptionId(SALES, "OrderSaga.onOrderPlaced"), order) != null).assert().isFalse()
             val parked = ledger.parked(RECEIPTS_SUBSCRIPTION, order)!!
             parked.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
             parked.reason.assert()
@@ -148,13 +148,13 @@ class CompensationReceiptsTest : CommandIntakeFixtures() {
             ).start()
             nodes.last { it.service == SALES_SERVICE }.place("o-comp-local", 1)
             val order = ORDER.ref(TENANT, "o-comp-local")
-            eventually { ledger.isParked(RECEIPTS_SUBSCRIPTION, order) }
+            eventually { ledger.parked(RECEIPTS_SUBSCRIPTION, order) != null }
             val parked = ledger.parked(RECEIPTS_SUBSCRIPTION, order)!!
             parked.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
             parked.reason.assert()
                 .startsWith("${DerivedCommandRejectedException::class.java.name}: ")
                 .contains(REFUSED)
-            ledger.isParked(SubscriptionId(SALES, "OrderSaga.onOrderPlaced"), order).assert().isFalse()
+            (ledger.parked(SubscriptionId(SALES, "OrderSaga.onOrderPlaced"), order) != null).assert().isFalse()
         }
 
     @Test

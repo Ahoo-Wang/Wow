@@ -34,6 +34,7 @@ import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -217,23 +218,15 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         val resolveFailed = CompletableDeferred<Unit>()
         val reparks = CopyOnWriteArrayList<ParkedAggregate>()
         val ledger = object : FailureLedger by innerLedger {
-            override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean {
-                reparks += entry
-                return innerLedger.repark(entry, from, parking)
-            }
-
-            override suspend fun resolve(
-                subscription: SubscriptionId,
-                ref: AggregateRef,
-                partition: Int,
-                parking: Long?,
-                revision: Long?,
-            ): ParkedAggregate? {
-                if (failResolve.get()) {
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                if (before != null && after == null && failResolve.get()) {
                     resolveFailed.complete(Unit)
                     error("the ledger is down")
                 }
-                return innerLedger.resolve(subscription, ref, partition, parking, revision)
+                if (before != null && after != null) {
+                    reparks += after
+                }
+                return innerLedger.replace(before, after)
             }
         }
         val backends = BackendFactory { context -> stockBackends.backends(context).copyWith(ledger = ledger) }
@@ -311,7 +304,7 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
             if (cmd.id == "c-r") {
                 val seen = ledger.parked(intakeId, ref)!!
                 val anew = seen.copyWith(reason = "parked anew", failedAt = seen.failedAt + 1)
-                ledger.repark(anew, parking = seen.failedAt).assert().isTrue()
+                ParkedAggregates(ledger).repark(anew, parking = seen.failedAt).changed.assert().isTrue()
             }
         }
 
@@ -331,9 +324,11 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         val innerLedger = stockBackends.backends(STOCK).ledger
         val reparks = AtomicInteger()
         val ledger = object : FailureLedger by innerLedger {
-            override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean {
-                reparks.incrementAndGet()
-                return innerLedger.repark(entry, from, parking)
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                if (before != null && after != null) {
+                    reparks.incrementAndGet()
+                }
+                return innerLedger.replace(before, after)
             }
         }
         val backends = BackendFactory { context -> stockBackends.backends(context).copyWith(ledger = ledger) }
@@ -360,7 +355,7 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
 
         // Resolved elsewhere, then put back and replayed via retry(): c-r is rejected (unrecorded), c-s commits.
         items.failCommand = null
-        innerLedger.resolveAnywhere(intakeId, ref)
+        ParkedAggregates(innerLedger).resolveAnywhere(intakeId, ref)
         node.context(STOCK).intake!!.retry(CommandIntake.NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
         reparks.get().assert().isEqualTo(1)
         innerLedger.parked(intakeId, ref).assert().isNull()
@@ -404,15 +399,12 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
             val innerLedger = stockBackends.backends(STOCK).ledger
             val resolveFailed = CompletableDeferred<Unit>()
             val ledger = object : FailureLedger by innerLedger {
-                override suspend fun resolve(
-                    subscription: SubscriptionId,
-                    ref: AggregateRef,
-                    partition: Int,
-                    parking: Long?,
-                    revision: Long?,
-                ): ParkedAggregate? {
-                    resolveFailed.complete(Unit)
-                    error("the ledger is down")
+                override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                    if (before != null && after == null) {
+                        resolveFailed.complete(Unit)
+                        error("the ledger is down")
+                    }
+                    return innerLedger.replace(before, after)
                 }
             }
             val backends = BackendFactory { context ->

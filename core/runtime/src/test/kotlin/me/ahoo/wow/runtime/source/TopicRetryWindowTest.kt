@@ -29,6 +29,7 @@ import me.ahoo.wow.runtime.subscription.VersionGapException
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.VersionPages
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -295,7 +296,7 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
             val partition = partitionOf("o-1")
             topics.publish(*(6..600).map { orderRecord("o-1", it) }.toTypedArray())
             val startOffset = offsetOf("o-1", 6)
-            ledger.park(
+            ParkedAggregates(ledger).park(
                 ParkedAggregate(
                     BOARD_ID,
                     order("o-1"),
@@ -321,7 +322,7 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
             // Absent v5, present v6 (first handled -> last=6, expected=7), then missing v7 and v8..v600 (593 records).
             val records = listOf(orderRecord("o-1", 6)) + (8..600).map { orderRecord("o-1", it) }
             topics.publish(*records.toTypedArray())
-            ledger.park(
+            ParkedAggregates(ledger).park(
                 ParkedAggregate(
                     BOARD_ID,
                     order("o-1"),
@@ -386,7 +387,7 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
             // Offset k was undecodable (v6) ahead of late v5 at k+1; parked with placeholder fromVersion = 1.
             val partition = partitionOf("o-1")
             topics.publish(orderRecord("o-1", 6), orderRecord("o-1", 5))
-            ledger.park(
+            ParkedAggregates(ledger).park(
                 ParkedAggregate(
                     BOARD_ID,
                     order("o-1"),
@@ -418,7 +419,7 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
                     TopicMessage.of(order("o-1").toString(), BAD.toByteArray(), partition = partition),
                 ),
             )
-            ledger.park(
+            ParkedAggregates(ledger).park(
                 ParkedAggregate(
                     BOARD_ID,
                     order("o-1"),

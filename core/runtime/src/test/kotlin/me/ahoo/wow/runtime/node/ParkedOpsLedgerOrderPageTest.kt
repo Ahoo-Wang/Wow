@@ -20,6 +20,7 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 
@@ -38,10 +39,10 @@ class ParkedOpsLedgerOrderPageTest {
     fun `a paged listing across holders does not skip an entry past U+E000 by code point`(): Unit = runBlocking {
         val groupA = InMemoryFailureLedger()
         val groupB = InMemoryFailureLedger()
-        groupA.park(parked("B")).assert().isTrue()
+        ParkedAggregates(groupA).park(parked("B")).changed.assert().isTrue()
         // By code point, U+E000 sits between "B" and U+10000x; by UTF-16 code unit, U+10000x sits before U+E000.
-        groupB.park(parked("\uD800\uDC00x")).assert().isTrue()
-        groupB.park(parked("\uE000")).assert().isTrue()
+        ParkedAggregates(groupB).park(parked("\uD800\uDC00x")).changed.assert().isTrue()
+        ParkedAggregates(groupB).park(parked("\uE000")).changed.assert().isTrue()
 
         val ops = ParkedOps {
             listOf(

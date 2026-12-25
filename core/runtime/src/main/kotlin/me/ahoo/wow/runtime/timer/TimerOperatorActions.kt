@@ -27,7 +27,8 @@ import me.ahoo.wow.runtime.node.TriggeredCommand
 import me.ahoo.wow.runtime.subscription.retryForever
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.Parking
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
@@ -346,18 +347,22 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
      * the write: its answer lost, the ledger or the caller gone, no timer is without its entry (#10898).
      */
     private suspend fun release(entry: ParkedAggregate, now: Long): Boolean {
+        val entries = ParkedAggregates(runner.ledger)
         val (id, target) = entry.subscription to entry.ref
         var standing = entry
         while (standing.failedAt == entry.failedAt) {
             val left = runner.store.parked(target).firstOrNull()
-            val released = if (left == null) {
-                runner.ledger.resolve(id, target, standing.partition, standing.failedAt, standing.revision) != null
+            val outcome = if (left == null) {
+                entries.resolve(id, target, standing.partition, standing.failedAt, standing.revision)
             } else {
                 val anew = entryOf(left, left.outcome.orEmpty(), maxOf(now, standing.failedAt + 1))
-                runner.ledger.repark(anew, standing.partition, standing.failedAt)
+                entries.repark(anew, standing.partition, standing.failedAt)
             }
-            if (released) return true
-            standing = runner.ledger.parked(id, target) ?: return false
+            when (outcome) {
+                is Parking.Changed -> return true
+                Parking.Absent -> return false
+                is Parking.Refused -> standing = outcome.held
+            }
         }
         return false
     }
@@ -372,7 +377,10 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
      */
     suspend fun park(part: TimerRunner.Part, timer: Timer, attempts: Int, reason: String, now: Long) {
         val entry = entryOf(timer, reason, now)
-        if (runner.quietly("record the parked target of the timer ${timer.id}") { runner.ledger.park(entry) } == null) {
+        if (runner.quietly("record the parked target of the timer ${timer.id}") {
+                ParkedAggregates(runner.ledger).park(entry)
+            } == null
+        ) {
             // Never parked without its entry: its last attempt is made again after the backoff, and parks then.
             val backoff = runner.options.retry.backoff(attempts)
             logger.error { "The timer ${timer.id} is not parked without its ledger entry; attempting it again in $backoff." }
@@ -409,11 +417,10 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
      */
     private suspend fun keepEntry(entry: ParkedAggregate, unanswered: TimerChange?) {
         val action = "keep the ledger entry of the parked timers of ${entry.ref}"
+        val entries = ParkedAggregates(runner.ledger)
         suspend fun keep(timerLeft: suspend () -> Boolean) {
-            while (
-                runner.ledger.amend(entry.subscription, entry.ref, ParkedAmendment.Hold) == null && timerLeft()
-            ) {
-                runner.ledger.park(entry)
+            while (!runner.ledger.hold(entry.subscription, entry.ref) && timerLeft()) {
+                entries.park(entry)
             }
         }
         runner.quietly(action) { keep { unanswered != null || runner.store.parked(entry.ref).isNotEmpty() } }

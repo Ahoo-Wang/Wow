@@ -138,7 +138,7 @@ class LedgerNodeTest {
             val broken = Command("c-broken", "r-broken", ITEM.ref(TENANT, "i-b"), Reserve(BREAKING))
             sender.send(broken)
             val ledger = backends.backends(STOCK).ledger
-            eventually { ledger.isParked(SubscriptionId(broken.ref.type.context, CommandIntake.NAME), broken.ref) }
+            eventually { ledger.parked(SubscriptionId(broken.ref.type.context, CommandIntake.NAME), broken.ref) != null }
             eventually { records(Ledger.RECORD_PARKED).isNotEmpty() }
             val parked = ClusterCodec.mapper.treeToValue(
                 records(Ledger.RECORD_PARKED).first(),
@@ -164,7 +164,7 @@ class LedgerNodeTest {
                 source = "sales",
             )
             eventually { topics.messages(RECEIPTS).isNotEmpty() }
-            ledger.isParked(SubscriptionId(broken.ref.type.context, CommandIntake.NAME), broken.ref).assert().isTrue()
+            (ledger.parked(SubscriptionId(broken.ref.type.context, CommandIntake.NAME), broken.ref) != null).assert().isTrue()
 
             stock.broken = false
             // The ops context's saga: taken by its source, though the node's authorizer allows no operator.
@@ -175,7 +175,7 @@ class LedgerNodeTest {
                 "alice",
                 source = Ledger.OPS_CONTEXT,
             )
-            eventually { !ledger.isParked(SubscriptionId(broken.ref.type.context, CommandIntake.NAME), broken.ref) }
+            eventually { ledger.parked(SubscriptionId(broken.ref.type.context, CommandIntake.NAME), broken.ref) == null }
             stock.decided.assert().contains(broken.id)
             eventually { records(Ledger.RECORD_RESOLVED).isNotEmpty() }
             records(Ledger.RECORD_RESOLVED).first()["outcome"].asString().assert().isEqualTo(LedgerResolution.RETRIED)

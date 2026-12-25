@@ -51,6 +51,7 @@ import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -165,7 +166,7 @@ class NodeSubscriptionHealthTest : NodeHealthFixtures() {
             ).also { nodes += it }
             channel.bind(node.address, node.forwardHandler)
             ledgers.forEach { (context, ledger) ->
-                ledger.park(
+                ParkedAggregates(ledger).park(
                     ParkedAggregate(
                         SubscriptionId(context, "wow.snapshot"),
                         AggregateType(context, "account").ref("t", "a-1"),

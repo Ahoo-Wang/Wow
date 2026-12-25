@@ -50,9 +50,9 @@ class ReparkRecoverabilityTest {
     private var readToo = false
     private val readFails = AtomicBoolean(false)
     private val ledger = object : FailureLedger by inner {
-        override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean =
-            inner.repark(entry, from, parking).also {
-                if (answerLost.getAndSet(false)) {
+        override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
+            inner.replace(before, after).also {
+                if (before != null && after != null && answerLost.getAndSet(false)) {
                     readFails.set(readToo)
                     error("The connection broke before the answer.")
                 }

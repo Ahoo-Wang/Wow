@@ -165,39 +165,38 @@ class MongoHintedUpsertStoresTest {
     }
 
     @Test
-    fun `failure ledger hints park with ledger_key across insert, replace and refused paths`(): Unit = runBlocking {
-        val ledger = mockCollection("wow_failure_ledger")
-        val options = mutableListOf<UpdateOptions>()
-        every { ledger.updateOne(any<Bson>(), any<List<Bson>>(), capture(options)) } returns
-            UpdateResult.acknowledged(0, 0, BsonObjectId()) andThenThrows
-            duplicateKey andThen
-            UpdateResult.acknowledged(1, 1, null) andThenThrows
-            duplicateKey andThen
-            UpdateResult.acknowledged(0, 0, null)
+    fun `failure ledger hints replace insert with ledger_key across insert, duplicate, and refused paths`(): Unit =
+        runBlocking {
+            val ledger = mockCollection("wow_failure_ledger")
+            val options = mutableListOf<UpdateOptions>()
+            every { ledger.updateOne(any<Bson>(), any<Bson>(), capture(options)) } returns
+                UpdateResult.acknowledged(0, 0, BsonObjectId()) andThen
+                UpdateResult.acknowledged(1, 0, null) andThenThrows
+                duplicateKey
 
-        val store = MongoFailureLedger(
-            mockClient(mapOf("wow_failure_ledger" to ledger)),
-            "wow",
-            ddl = Ddl.VALIDATE,
-            dispatcher = Dispatchers.Unconfined,
-        )
-        val entry = ParkedAggregate(
-            SubscriptionId("ctx", "sub"),
-            AggregateType("ctx", "order").ref("t", "a"),
-            0,
-            1,
-            "boom",
-            10L,
-        )
-        store.park(entry).assert().isTrue()
-        store.park(entry).assert().isTrue()
-        store.park(entry).assert().isFalse()
-        options.map { it.hintString }.assert().containsOnly("ledger_key")
+            val store = MongoFailureLedger(
+                mockClient(mapOf("wow_failure_ledger" to ledger)),
+                "wow",
+                ddl = Ddl.VALIDATE,
+                dispatcher = Dispatchers.Unconfined,
+            )
+            val entry = ParkedAggregate(
+                SubscriptionId("ctx", "sub"),
+                AggregateType("ctx", "order").ref("t", "a"),
+                0,
+                1,
+                "boom",
+                10L,
+            )
+            store.replace(null, entry).assert().isTrue()
+            store.replace(null, entry).assert().isFalse()
+            store.replace(null, entry).assert().isFalse()
+            options.map { it.hintString }.assert().containsOnly("ledger_key")
 
-        every { ledger.updateOne(any<Bson>(), any<List<Bson>>(), any<UpdateOptions>()) } throws hintRefused
-        assertThrows<IllegalStateException> { runBlocking { store.park(entry) } }
-            .message.assert().contains("ledger_key")
-    }
+            every { ledger.updateOne(any<Bson>(), any<Bson>(), any<UpdateOptions>()) } throws hintRefused
+            assertThrows<IllegalStateException> { runBlocking { store.replace(null, entry) } }
+                .message.assert().contains("ledger_key")
+        }
 
     @Test
     fun `lease store hints acquire with lease_key and heartbeat with member_key across retry branches`(): Unit =

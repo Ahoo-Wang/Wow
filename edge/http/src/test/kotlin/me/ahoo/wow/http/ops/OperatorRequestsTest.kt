@@ -176,7 +176,7 @@ class OperatorRequestsTest {
                 delay(5)
             }
         }
-        ledger.park(ParkedAggregate(SubscriptionId("shop", NAME), cart, 0, 1, "c-1 failed", FAILED_AT))
+        ledger.replace(null, ParkedAggregate(SubscriptionId("shop", NAME), cart, 0, 1, "c-1 failed", FAILED_AT))
     }
 
     @AfterEach

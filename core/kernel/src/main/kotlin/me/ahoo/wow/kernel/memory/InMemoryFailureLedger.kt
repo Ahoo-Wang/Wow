@@ -20,12 +20,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
-import me.ahoo.wow.spi.ledger.adoptedWith
-import me.ahoo.wow.spi.ledger.amendByRevision
-import me.ahoo.wow.spi.ledger.asAdopted
 import me.ahoo.wow.spi.ledger.dueIn
-import me.ahoo.wow.spi.ledger.placedAs
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.util.TreeMap
 
@@ -38,52 +33,57 @@ class InMemoryFailureLedger : FailureLedger {
     private val lock = Mutex()
     private val subscriptions = HashMap<SubscriptionId, TreeMap<AggregateRef, ParkedAggregate>>()
 
-    override suspend fun park(entry: ParkedAggregate): Boolean = lock.withLock {
-        val parked = subscriptions.getOrPut(entry.subscription) { TreeMap(REF_ORDER) }
-        val existing = parked[entry.ref]
-        if (existing != null && existing.fromVersion <= entry.fromVersion) {
-            return false
-        }
-        parked[entry.ref] = existing?.let {
-            it.placedAs(if (entry.failedAt == it.failedAt) entry.copyWith(failedAt = it.failedAt + 1) else entry)
-        } ?: entry.copyWith(revision = 0)
-        true
-    }
-
-    override suspend fun adopt(entry: ParkedAggregate): Boolean = lock.withLock {
-        val parked = subscriptions.getOrPut(entry.subscription) { TreeMap(REF_ORDER) }
-        val existing = parked[entry.ref]
-        if (existing == null) {
-            parked[entry.ref] = entry.asAdopted()
-            return true
-        }
-        val merged = existing.adoptedWith(entry) ?: return false
-        parked[entry.ref] = merged
-        true
-    }
-
-    override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean = lock.withLock {
-        val parked = subscriptions[entry.subscription] ?: return false
-        val existing = parked[entry.ref]?.takeIf { it.partition == from && it.isParking(parking) } ?: return false
-        parked[entry.ref] = existing.placedAs(entry)
-        true
-    }
-
-    /** It has no statements: every amendment takes the generic path ([amendByRevision]), as a later one would. */
-    override suspend fun amend(
-        subscription: SubscriptionId,
-        ref: AggregateRef,
-        amendment: ParkedAmendment,
-    ): ParkedAggregate? = amendByRevision(amendment, { parked(subscription, ref) }) { amended, current ->
-        lock.withLock {
-            val parked = subscriptions[subscription]?.takeIf { it[ref] == current } ?: return@withLock false
-            parked[ref] = amended
-            true
-        }
-    }
-
     override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
         lock.withLock { subscriptions[subscription]?.get(ref) }
+
+    override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+        require(before != null || after != null) {
+            "A replace names the entry it expects, the one it stores, or both."
+        }
+        if (before != null && after != null) {
+            require(before.subscription == after.subscription && before.ref == after.ref) {
+                "A replace cannot move a parked entry from (${before.subscription}, ${before.ref}) " +
+                    "to (${after.subscription}, ${after.ref})."
+            }
+        }
+        return lock.withLock {
+            when {
+                before == null -> insert(after!!)
+                after == null -> delete(before)
+                else -> update(before, after)
+            }
+        }
+    }
+
+    private fun insert(after: ParkedAggregate): Boolean {
+        val parked = subscriptions.getOrPut(after.subscription) { TreeMap(REF_ORDER) }
+        if (parked.containsKey(after.ref)) return false
+        parked[after.ref] = after
+        return true
+    }
+
+    private fun delete(before: ParkedAggregate): Boolean {
+        val parked = subscriptions[before.subscription] ?: return false
+        val existing = parked[before.ref] ?: return false
+        if (!existing.matchesGuard(before)) return false
+        parked.remove(before.ref)
+        return true
+    }
+
+    private fun update(before: ParkedAggregate, after: ParkedAggregate): Boolean {
+        val parked = subscriptions[before.subscription] ?: return false
+        val existing = parked[before.ref] ?: return false
+        if (!existing.matchesGuard(before)) return false
+        parked[before.ref] = after
+        return true
+    }
+
+    override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean = lock.withLock {
+        val parked = subscriptions[subscription] ?: return@withLock false
+        val existing = parked[ref] ?: return@withLock false
+        parked[ref] = existing.copyWith(revision = existing.revision + 1)
+        true
+    }
 
     override suspend fun list(
         subscription: SubscriptionId,
@@ -119,6 +119,15 @@ class InMemoryFailureLedger : FailureLedger {
         return lock.withLock { minOf(subscriptions[subscription]?.size ?: 0, max) }
     }
 
+    override suspend fun parkedSubscriptions(subscriptions: Collection<SubscriptionId>): Set<SubscriptionId> {
+        if (subscriptions.isEmpty()) {
+            return emptySet()
+        }
+        return lock.withLock {
+            subscriptions.filterTo(LinkedHashSet()) { this.subscriptions[it]?.isNotEmpty() == true }
+        }
+    }
+
     /** Up to [limit] of [subscription]'s entries after [after] that [admits], in the ledger's order. */
     private suspend fun page(
         subscription: SubscriptionId,
@@ -134,30 +143,11 @@ class InMemoryFailureLedger : FailureLedger {
         }
     }
 
-    override suspend fun resolveAnywhere(
-        subscription: SubscriptionId,
-        ref: AggregateRef,
-        parking: Long?,
-    ): ParkedAggregate? = lock.withLock {
-        val parked = subscriptions[subscription] ?: return null
-        val existing = parked[ref]
-        if (existing != null && existing.isParking(parking)) parked.remove(ref) else null
-    }
-
-    override suspend fun resolve(
-        subscription: SubscriptionId,
-        ref: AggregateRef,
-        partition: Int,
-        parking: Long?,
-        revision: Long?,
-    ): ParkedAggregate? = lock.withLock {
-        val parked = subscriptions[subscription] ?: return null
-        val existing = parked[ref]?.takeIf { it.partition == partition && it.isParking(parking) } ?: return null
-        if (revision == null || existing.revision == revision) parked.remove(ref) else null
-    }
-
-    /** Whether this entry is the parking that failed at [parking]; any parking when null. */
-    private fun ParkedAggregate.isParking(parking: Long?): Boolean = parking == null || failedAt == parking
+    private fun ParkedAggregate.matchesGuard(before: ParkedAggregate): Boolean =
+        partition == before.partition &&
+            failedAt == before.failedAt &&
+            fromVersion == before.fromVersion &&
+            revision == before.revision
 
     private companion object {
         /** The ledger's aggregate order: context, aggregate name, tenant, id, each by code point (#7893). */

@@ -193,7 +193,7 @@ class FixedTenantPathsTest {
             items(CART.ref(TENANT, BOB)).assert().isEmpty()
 
             node.place("o-2", "pear")
-            eventually { ledger.isParked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-2")) }
+            eventually { ledger.parked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-2")) != null }
             ledger.parked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-2"))!!.reason.assert()
                 .contains(FrameworkCodes.COMMAND_MALFORMED)
             items(CART.ref(OTHER, BOB)).assert().isEmpty()
@@ -222,7 +222,7 @@ class FixedTenantPathsTest {
             items(CART.ref(TENANT, BOB)).assert().isEmpty()
 
             node.place("o-2", "apple")
-            eventually { ledger.isParked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-2")) }
+            eventually { ledger.parked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-2")) != null }
             ledger.parked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-2"))!!.reason.assert()
                 .contains(FrameworkCodes.COMMAND_MALFORMED)
             items(CART.ref(OTHER, BOB)).assert().isEmpty()
@@ -248,7 +248,7 @@ class FixedTenantPathsTest {
             eventually { items(CART.ref(SHARED, "job")).isNotEmpty() }
             items(CART.ref(Caller.DEFAULT_TENANT, "job")).assert().isEmpty()
             val instance = ScheduleJobModel.refOf(SHOP, job.name)
-            eventually { ledger.isParked(SubscriptionId(SHOP, "Jobs.onRestock"), instance) }
+            eventually { ledger.parked(SubscriptionId(SHOP, "Jobs.onRestock"), instance) != null }
             ledger.parked(SubscriptionId(SHOP, "Jobs.onRestock"), instance)!!.reason.assert()
                 .contains(FrameworkCodes.COMMAND_MALFORMED)
             items(CART.ref(OTHER, "job")).assert().isEmpty()

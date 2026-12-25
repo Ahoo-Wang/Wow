@@ -21,7 +21,7 @@ import me.ahoo.wow.migrate.example.NineXCompensationExample
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -175,7 +175,8 @@ internal class MigrateDataImportTest : MigrateDataFixtures() {
         // #8912: once an operator marks an entry in V10, import --restart and --final refuse unless explicitly overridden.
         val orderState = SubscriptionId(NineXExample.CONTEXT, NineXCompensationExample.ORDER_STATE)
         val ref = NineXExample.orderModel.type.ref(NineXCompensationExample.TENANT, NineXCompensationExample.ORDER_ID)
-        ledger.amend(orderState, ref, ParkedAmendment.MarkRecoverable(Recoverable.RECOVERABLE)).assert().isNotNull()
+        val entries = ParkedAggregates(ledger)
+        entries.markRecoverable(orderState, ref, Recoverable.RECOVERABLE).afterOrNull.assert().isNotNull()
 
         output.reset()
         run("import", "--config", compensating.toString(), "--restart").assert().isEqualTo(MigrateData.FAILED)
@@ -193,7 +194,7 @@ internal class MigrateDataImportTest : MigrateDataFixtures() {
         ledger.parked(orderState, ref)!!.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
 
         // Also works with --restart --overwrite-compensation.
-        ledger.amend(orderState, ref, ParkedAmendment.MarkRecoverable(Recoverable.RECOVERABLE)).assert().isNotNull()
+        entries.markRecoverable(orderState, ref, Recoverable.RECOVERABLE).afterOrNull.assert().isNotNull()
         run("import", "--config", compensating.toString(), "--restart", "--overwrite-compensation")
             .assert().describedAs(printed).isEqualTo(MigrateData.OK)
         ledger.parked(orderState, ref)!!.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)

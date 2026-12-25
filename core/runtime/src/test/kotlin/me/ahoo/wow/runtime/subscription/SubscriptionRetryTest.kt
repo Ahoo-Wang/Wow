@@ -90,8 +90,8 @@ class SubscriptionRetryTest {
             appender.append("y")
             runtime.start(setOf(0, 1))
             eventually {
-                ledger.isParked(SubscriptionId("shop", "slow"), cart("x")) &&
-                    ledger.isParked(SubscriptionId("shop", "failing"), cart("x"))
+                ledger.parked(SubscriptionId("shop", "slow"), cart("x")) != null &&
+                    ledger.parked(SubscriptionId("shop", "failing"), cart("x")) != null
             }
             runtime.stop()
 
@@ -99,8 +99,8 @@ class SubscriptionRetryTest {
             ledger.parked(SubscriptionId("shop", "slow"), cart("x"))!!.reason.assert()
                 .isEqualTo("${HandlerTimeoutException::class.java.name}: timed out after 50 ms")
             failingAttempts.get().assert().isEqualTo(3)
-            ledger.isParked(SubscriptionId("shop", "slow"), cart("y")).assert().isFalse()
-            ledger.isParked(SubscriptionId("shop", "failing"), cart("y")).assert().isFalse()
+            (ledger.parked(SubscriptionId("shop", "slow"), cart("y")) != null).assert().isFalse()
+            (ledger.parked(SubscriptionId("shop", "failing"), cart("y")) != null).assert().isFalse()
         }
 
     @Test
@@ -123,7 +123,7 @@ class SubscriptionRetryTest {
         runtime.stop()
 
         attempts.get().assert().isEqualTo(BUSY_ROUNDS + 1)
-        ledger.isParked(SubscriptionId("shop", "busy"), cart("x")).assert().isFalse()
+        (ledger.parked(SubscriptionId("shop", "busy"), cart("x")) != null).assert().isFalse()
     }
 
     @Test
@@ -149,8 +149,8 @@ class SubscriptionRetryTest {
         listOf("x", "y", "x", "y").forEach { appender.append(it) }
         runtime.start(setOf(0, 1))
         eventually {
-            ledger.isParked(SubscriptionId("shop", "timing-out"), cart("x")) &&
-                ledger.isParked(SubscriptionId("shop", "erring"), cart("x"))
+            ledger.parked(SubscriptionId("shop", "timing-out"), cart("x")) != null &&
+                ledger.parked(SubscriptionId("shop", "erring"), cart("x")) != null
         }
         eventually { reachedEnd("timing-out") && reachedEnd("erring") }
         runtime.stop()
@@ -204,7 +204,7 @@ class SubscriptionRetryTest {
 
             attempts.get().assert().isEqualTo(1)
             handled.versionsOf("x").assert().isEmpty()
-            ledger.isParked(SubscriptionId("shop", "fatal"), cart("x")).assert().isFalse()
+            (ledger.parked(SubscriptionId("shop", "fatal"), cart("x")) != null).assert().isFalse()
             fatals.first.assert().isEqualTo(
                 NodeFatal(
                     Component.SUBSCRIPTION,
@@ -244,7 +244,7 @@ class SubscriptionRetryTest {
         )
         listOf("x", "y").forEach { appender.append(it) }
         runtime.start(setOf(0, 1))
-        eventually { ledger.isParked(SubscriptionId("shop", "recursive"), cart("x")) && reachedEnd("recursive") }
+        eventually { ledger.parked(SubscriptionId("shop", "recursive"), cart("x")) != null && reachedEnd("recursive") }
         runtime.stop()
 
         attempts.get().assert().isEqualTo(3)
@@ -283,12 +283,12 @@ class SubscriptionRetryTest {
             )
             if (fatal) appender.append("x")
             runtime.start(setOf(0, 1))
-            eventually { ledger.isParked(SubscriptionId("shop", name), cart("x")) }
+            eventually { ledger.parked(SubscriptionId("shop", name), cart("x")) != null }
             reading.set(error)
             runCatching { runtime.retry(name, cart("x")) }.exceptionOrNull().assert().isInstanceOf(error.javaClass)
             runtime.stop()
             fatals.isFatal.assert().isEqualTo(fatal)
-            ledger.isParked(SubscriptionId("shop", name), cart("x")).assert().isTrue()
+            (ledger.parked(SubscriptionId("shop", name), cart("x")) != null).assert().isTrue()
         }
     }
 
@@ -310,7 +310,7 @@ class SubscriptionRetryTest {
         runtime.start(setOf(0, 1))
         eventually { handled.size == 1 }
         runtime.stop()
-        ledger.isParked(SubscriptionId("shop", "quick"), cart("x")).assert().isFalse()
+        (ledger.parked(SubscriptionId("shop", "quick"), cart("x")) != null).assert().isFalse()
     }
 
     @Test
@@ -358,7 +358,7 @@ class SubscriptionRetryTest {
             runtime.options.retry.timeout.assert().isEqualTo(5.minutes)
             appender.append("x")
             runtime.start(setOf(0, 1))
-            eventually { names.all { ledger.isParked(SubscriptionId("shop", it), cart("x")) } }
+            eventually { names.all { ledger.parked(SubscriptionId("shop", it), cart("x")) != null } }
             runtime.stop()
             names.forEach { name ->
                 ledger.parked(SubscriptionId("shop", name), cart("x"))!!.reason.assert().describedAs(name)
@@ -415,7 +415,7 @@ class SubscriptionRetryTest {
         val runtime = runtime(listOf(wrapping))
         appender.append("x")
         runtime.start(setOf(0, 1))
-        eventually { ledger.isParked(SubscriptionId("shop", "wrapping"), cart("x")) }
+        eventually { ledger.parked(SubscriptionId("shop", "wrapping"), cart("x")) != null }
         runtime.stop()
         // A timeout, retried once, not the handler's Wrapped, which would have parked it after its first attempt. Exact:
         // the attempts run one after the other in the aggregate's lane, and the second one's failure parks it.

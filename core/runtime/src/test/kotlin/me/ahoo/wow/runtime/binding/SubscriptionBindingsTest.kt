@@ -181,9 +181,11 @@ class SubscriptionBindingsTest {
         fill("dave", *items.toTypedArray()).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         eventually { carts.isNotEmpty() }
         carts.single().assert().isEqualTo(items)
-        backends.opened.getValue(
-            SHOP
-        ).ledger.isParked(SubscriptionId(SHOP, "Audit.onEvent"), CART.ref(TENANT, "dave")).assert().isFalse()
+        (
+            backends.opened.getValue(
+                SHOP
+            ).ledger.parked(SubscriptionId(SHOP, "Audit.onEvent"), CART.ref(TENANT, "dave")) != null
+            ).assert().isFalse()
     }
 
     @Test
@@ -237,7 +239,7 @@ class SubscriptionBindingsTest {
             last.error!!.code.assert().isEqualTo(FORBIDDEN)
             last.hop.subscription.assert().isEqualTo(saga.name)
             val ledger = backends.opened.getValue(SHOP).ledger
-            eventually { ledger.isParked(SubscriptionId(SHOP, saga.name), ORDER.ref(TENANT, "o-4")) }
+            eventually { ledger.parked(SubscriptionId(SHOP, saga.name), ORDER.ref(TENANT, "o-4")) != null }
             ledger.parked(
                 SubscriptionId(SHOP, saga.name),
                 ORDER.ref(TENANT, "o-4")
@@ -256,7 +258,7 @@ class SubscriptionBindingsTest {
         eventually {
             backends.opened.getValue(
                 SHOP
-            ).ledger.isParked(SubscriptionId(SHOP, projection.name), ORDER.ref(TENANT, "boom"))
+            ).ledger.parked(SubscriptionId(SHOP, projection.name), ORDER.ref(TENANT, "boom")) != null
         }
         last.error!!.code.assert().isNotEqualTo(ResultCodes.WAIT_TIMEOUT)
     }

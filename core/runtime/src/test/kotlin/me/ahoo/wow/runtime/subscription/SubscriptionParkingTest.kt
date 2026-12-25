@@ -27,13 +27,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.kernel.HandlingRejectedException
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -85,7 +85,7 @@ class SubscriptionParkingTest {
         listOf("x", "y", "x", "y", "x", "y", "x").forEach { appender.append(it) }
         runtime.start(all)
         eventually {
-            ledger.isParked(SubscriptionId("shop", "parking"), cart("x")) && handled.versionsOf("y").size == 3
+            ledger.parked(SubscriptionId("shop", "parking"), cart("x")) != null && handled.versionsOf("y").size == 3
         }
         eventually { checkpointsReachEnd() }
     }
@@ -108,7 +108,7 @@ class SubscriptionParkingTest {
             SubscriptionRuntime(testGroup("group"), log, checkpoints, ledger, listOf(rejecting), testOptions(), clock)
         appender.append("x")
         runtime.start(all)
-        eventually { ledger.isParked(SubscriptionId("shop", "rejecting"), cart("x")) }
+        eventually { ledger.parked(SubscriptionId("shop", "rejecting"), cart("x")) != null }
         runtime.stop()
         // Decision D153: a business outcome does not change on a retry.
         rejections.get().assert().isEqualTo(1)
@@ -136,7 +136,7 @@ class SubscriptionParkingTest {
         parkX(runtime)
         failing.set(false)
         runtime.retry("parking", cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
-        ledger.isParked(SubscriptionId("shop", "parking"), cart("x")).assert().isFalse()
+        (ledger.parked(SubscriptionId("shop", "parking"), cart("x")) != null).assert().isFalse()
         handled.versionsOf("x").assert().isEqualTo(listOf(1, 2, 3, 4))
         // Retrying reads the entries with their positions, as the tail hands them over.
         handled.entries.filter { it.first == "x" && it.second >= 2 }
@@ -214,7 +214,7 @@ class SubscriptionParkingTest {
         parkX(runtime)
         runtime.skip("parking", cart("x")).assert().isTrue()
         runtime.skip("parking", cart("x")).assert().isFalse()
-        ledger.isParked(SubscriptionId("shop", "parking"), cart("x")).assert().isFalse()
+        (ledger.parked(SubscriptionId("shop", "parking"), cart("x")) != null).assert().isFalse()
         appender.append("x")
         eventually { handled.versionsOf("x") == listOf(1, 5) }
         runtime.stop()
@@ -246,7 +246,7 @@ class SubscriptionParkingTest {
                 }
             }
             skipped.assert().isTrue()
-            ledger.isParked(SubscriptionId("shop", "parking"), cart("x")).assert().isFalse()
+            (ledger.parked(SubscriptionId("shop", "parking"), cart("x")) != null).assert().isFalse()
             eventually { checkpointsReachEnd() }
             handled.versionsOf("x").assert().isEqualTo(listOf(1, 5))
             runtime.stop()
@@ -257,15 +257,12 @@ class SubscriptionParkingTest {
         runBlocking {
             val resolving = CompletableDeferred<Unit>()
             val hanging = object : FailureLedger by ledger {
-                override suspend fun resolve(
-                    subscription: SubscriptionId,
-                    ref: AggregateRef,
-                    partition: Int,
-                    parking: Long?,
-                    revision: Long?,
-                ): ParkedAggregate? {
-                    resolving.complete(Unit)
-                    awaitCancellation()
+                override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                    if (before != null && after == null) {
+                        resolving.complete(Unit)
+                        awaitCancellation()
+                    }
+                    return ledger.replace(before, after)
                 }
             }
             val runtime = runtime(hanging)
@@ -274,7 +271,7 @@ class SubscriptionParkingTest {
             resolving.await()
             runtime.stop()
             skipped.await().getOrThrow().assert().isFalse()
-            ledger.isParked(SubscriptionId("shop", "parking"), cart("x")).assert().isTrue()
+            (ledger.parked(SubscriptionId("shop", "parking"), cart("x")) != null).assert().isTrue()
         }
 
     @Test
@@ -285,18 +282,12 @@ class SubscriptionParkingTest {
             val release = CompletableDeferred<Unit>()
             val gate = AtomicBoolean(true)
             val gated = object : FailureLedger by ledger {
-                override suspend fun resolve(
-                    subscription: SubscriptionId,
-                    ref: AggregateRef,
-                    partition: Int,
-                    parking: Long?,
-                    revision: Long?,
-                ): ParkedAggregate? {
-                    if (gate.compareAndSet(true, false)) {
+                override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                    if (before != null && after == null && gate.compareAndSet(true, false)) {
                         resolving.complete(Unit)
                         release.await()
                     }
-                    return ledger.resolve(subscription, ref, partition, parking, revision)
+                    return ledger.replace(before, after)
                 }
             }
             val runtime = runtime(gated)
@@ -311,7 +302,7 @@ class SubscriptionParkingTest {
                 skipped.await().assert().isTrue()
             }
             handled.versionsOf("x").assert().isEqualTo(listOf(1))
-            ledger.isParked(SubscriptionId("shop", "parking"), cart("x")).assert().isFalse()
+            (ledger.parked(SubscriptionId("shop", "parking"), cart("x")) != null).assert().isFalse()
             appender.append("x")
             eventually { handled.versionsOf("x") == listOf(1, 5) }
             runtime.stop()
@@ -324,10 +315,13 @@ class SubscriptionParkingTest {
             val written = CompletableDeferred<Unit>()
             val hold = CompletableDeferred<Unit>()
             val gated = object : FailureLedger by ledger {
-                override suspend fun park(entry: ParkedAggregate): Boolean = ledger.park(entry).also {
-                    written.complete(Unit)
-                    hold.await()
-                }
+                override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
+                    ledger.replace(before, after).also {
+                        if (before == null && after != null) {
+                            written.complete(Unit)
+                            hold.await()
+                        }
+                    }
             }
             val first = Subscription("first", SubscriptionFilter("shop")) { entry ->
                 check(entry.version != 2) { "x-2 is broken" }
@@ -357,7 +351,7 @@ class SubscriptionParkingTest {
             appender.append("x")
             eventually { checkpointsReachEnd("first") }
             // Agreeing: neither parked in the ledger nor held by the worker.
-            ledger.isParked(SubscriptionId("shop", "first"), cart("x")).assert().isFalse()
+            (ledger.parked(SubscriptionId("shop", "first"), cart("x")) != null).assert().isFalse()
             handled.versionsOf("x").assert().isEqualTo(listOf(1, 3))
             runtime.stop()
         }
@@ -375,7 +369,7 @@ class SubscriptionParkingTest {
                 fromPosition = null,
                 skipOnly = true,
             )
-            ledger.repark(rehomed, from = parked.partition).assert().isTrue()
+            ParkedAggregates(ledger).repark(rehomed, from = parked.partition).changed.assert().isTrue()
             runtime.skip("parking", cart("x")).assert().isFalse()
             ledger.parked(SubscriptionId("shop", "parking"), cart("x"))!!.copyWith(revision = 0).assert()
                 .isEqualTo(rehomed.copyWith(revision = 0))
@@ -399,7 +393,7 @@ class SubscriptionParkingTest {
     fun `a retry that handled everything after another node resolved its entry is resolved`(): Unit = runBlocking {
         rehomedDuringRetry(succeeds = true) { parked ->
             // As another node's skip does when it does not run the aggregate's partition.
-            ledger.resolveAnywhere(parked.subscription, parked.ref)
+            ParkedAggregates(ledger).resolveAnywhere(parked.subscription, parked.ref)
             null
         }
     }
@@ -419,7 +413,7 @@ class SubscriptionParkingTest {
                 fromPosition = null,
                 skipOnly = true,
             )
-            ledger.repark(rehomed, from = parked.partition).assert().isTrue()
+            ParkedAggregates(ledger).repark(rehomed, from = parked.partition).changed.assert().isTrue()
             rehomed
         },
     ) {
@@ -449,7 +443,7 @@ class SubscriptionParkingTest {
         appender.append("x")
         appender.append("x")
         runtime.start(all)
-        eventually { ledger.isParked(SubscriptionId("shop", "held"), cart("x")) }
+        eventually { ledger.parked(SubscriptionId("shop", "held"), cart("x")) != null }
         val parked = ledger.parked(SubscriptionId("shop", "held"), cart("x"))!!
         broken.set(false)
         withTimeout(10.seconds) {
@@ -476,15 +470,11 @@ class SubscriptionParkingTest {
     fun `a skip whose ledger write fails leaves the aggregate parked, for a retry`(): Unit = runBlocking {
         val broken = AtomicBoolean(true)
         val flaky = object : FailureLedger by ledger {
-            override suspend fun resolve(
-                subscription: SubscriptionId,
-                ref: AggregateRef,
-                partition: Int,
-                parking: Long?,
-                revision: Long?,
-            ): ParkedAggregate? {
-                check(!broken.get()) { "the ledger is unavailable" }
-                return ledger.resolve(subscription, ref, partition, parking, revision)
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                if (before != null && after == null) {
+                    check(!broken.get()) { "the ledger is unavailable" }
+                }
+                return ledger.replace(before, after)
             }
         }
         val runtime = runtime(flaky)
@@ -532,8 +522,8 @@ class SubscriptionParkingTest {
         runtime.stop()
         // Not running the partition: neither acts, and nothing is resolved behind its owner, which takes a request.
         runtime.retry("parking", cart("x")).assert().isEqualTo(RetryOutcome.NOT_HERE)
-        ledger.park(ParkedAggregate(SubscriptionId("shop", "parking"), cart("x"), 0, 1, "manual", 0))
+        ParkedAggregates(ledger).park(ParkedAggregate(SubscriptionId("shop", "parking"), cart("x"), 0, 1, "manual", 0))
         runtime.skip("parking", cart("x")).assert().isFalse()
-        ledger.isParked(SubscriptionId("shop", "parking"), cart("x")).assert().isTrue()
+        (ledger.parked(SubscriptionId("shop", "parking"), cart("x")) != null).assert().isTrue()
     }
 }

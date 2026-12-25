@@ -33,7 +33,7 @@ import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
@@ -129,7 +129,7 @@ class RetryStartTest {
     /** Appends `x` at 1 to [versions], parked in the ledger from version [from]. */
     private suspend fun parkedElsewhere(from: Int, versions: Int, retries: Int = 0) {
         repeat(versions) { appender.append("x") }
-        inner.park(parking(from, retries)).assert().isTrue()
+        ParkedAggregates(inner).park(parking(from, retries)).changed.assert().isTrue()
     }
 
     /** Waits until [runtime] took everything appended, whatever of it is not complete. */
@@ -173,7 +173,7 @@ class RetryStartTest {
         appender.append("slow")
         appender.append("a")
         parkedElsewhere(from = 2, versions = 3, retries = retries)
-        request?.let { inner.amend(ID, cart("x"), ParkedAmendment.Request(it, null)).assert().isNotNull() }
+        request?.let { ParkedAggregates(inner).request(ID, cart("x"), it, null).afterOrNull.assert().isNotNull() }
         val asRead = inner.parked(ID, cart("x"))
         val runtime = runtime(
             subscription { if (it.ref.id == "slow") slow.await() },
@@ -207,7 +207,7 @@ class RetryStartTest {
     /** `x`, due for a retry a scan starts, stays as it was read while entries before it are in its lane. */
     private suspend fun leftAsReadWhileItsLaneIsBusy(retries: Int = 0, request: LedgerRequest? = null) {
         parkedElsewhere(from = 3, versions = 4, retries = retries)
-        request?.let { inner.amend(ID, cart("x"), ParkedAmendment.Request(it, null)).assert().isNotNull() }
+        request?.let { ParkedAggregates(inner).request(ID, cart("x"), it, null).afterOrNull.assert().isNotNull() }
         val asRead = checkNotNull(inner.parked(ID, cart("x")))
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
@@ -340,7 +340,7 @@ class RetryStartTest {
             parkedElsewhere(from = 2, versions = 3)
             val runtime = runtime(log = gated, scan = 10.milliseconds)
             runtime.start(setOf(0))
-            inner.resolveAnywhere(ID, cart("x")).assert().isNotNull()
+            ParkedAggregates(inner).resolveAnywhere(ID, cart("x")).removedOrNull.assert().isNotNull()
 
             // Parked again as one resolved elsewhere is, it waits for the backlog as any retry does.
             runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.NOT_HERE)

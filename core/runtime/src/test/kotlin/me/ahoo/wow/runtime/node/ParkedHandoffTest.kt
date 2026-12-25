@@ -36,7 +36,7 @@ import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -229,17 +229,15 @@ class ParkedHandoffTest {
         val proceed = CompletableDeferred<Unit>()
         val dueReads = AtomicInteger()
         val ledger = object : FailureLedger by inner {
-            override suspend fun amend(
-                subscription: SubscriptionId,
-                ref: AggregateRef,
-                amendment: ParkedAmendment,
-            ): ParkedAggregate? = inner.amend(subscription, ref, amendment).also {
-                // Picked up by the owner, however it picks a request up: the gate holds it right after.
-                val picksUp = amendment is ParkedAmendment.ClaimRequest || amendment is ParkedAmendment.TakeRequest
-                if (picksUp && it != null && claimed.complete(Unit)) {
-                    proceed.await()
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
+                inner.replace(before, after).also { ok ->
+                    // Picked up by the owner, however it picks a request up: the gate holds it right after.
+                    val picksUp = before != null && after != null && before.request != null &&
+                        (after.request == null || after.nextAttemptAt != before.nextAttemptAt)
+                    if (picksUp && ok && claimed.complete(Unit)) {
+                        proceed.await()
+                    }
                 }
-            }
 
             override suspend fun due(
                 subscription: SubscriptionId,
@@ -254,7 +252,7 @@ class ParkedHandoffTest {
         val owner = runtime(ledger, scan = 10.milliseconds, clock = clock)
         parkedOn(owner, ledger)
         failing.set(false)
-        inner.amend(ID, cart("x1"), ParkedAmendment.Request(request))
+        ParkedAggregates(inner).request(ID, cart("x1"), request)
 
         claimed.await()
         stops(owner, Partitioner.partitionOf(cart("x1"), PARTITIONS))

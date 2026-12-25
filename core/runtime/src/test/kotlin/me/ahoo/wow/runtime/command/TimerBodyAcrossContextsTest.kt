@@ -73,7 +73,7 @@ class TimerBodyAcrossContextsTest : CommandIntakeFixtures() {
             val later = reserve("c-timer-later", 1, item = "i-timer")
             eventually { later.id in stock.decided }
             stock.decided.assert().containsExactly(later.id)
-            stockBackends.backends(STOCK).ledger.isParked(INTAKE, item).assert().isFalse()
+            (stockBackends.backends(STOCK).ledger.parked(INTAKE, item) != null).assert().isFalse()
             eventually { checkpoint(node, item) == 2L }
         }
 }
