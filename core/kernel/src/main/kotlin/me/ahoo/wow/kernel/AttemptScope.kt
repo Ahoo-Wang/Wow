@@ -62,53 +62,89 @@ internal class AttemptScope(
     /** Whether [now] is the time the command declares, not the clock's ([writtenAt]). */
     val declaresTime: Boolean = false,
 ) : DecideScope, KernelLifecycle.MetadataScope {
+    private enum class Phase {
+        /** The decision (and its after hooks) is running: all registrations are open. */
+        DECIDING,
+
+        /** The decision ended and its changes are fixed for the stream: mutating calls fail with [Misuse.State]. */
+        SEALED,
+
+        /** [compensate] has started: a late reservation write may have landed after the compensation's abandon. */
+        COMPENSATED,
+    }
+
+    private enum class KeyUse {
+        /** Reserved by this attempt and still claimed for its commit. */
+        CLAIMED,
+
+        /** Reserved by this attempt and later released again by this same decision. */
+        GIVEN_UP,
+
+        /** A `keys.reserve` call threw, so the store may hold the attempt's hold even though it was not claimed. */
+        UNANSWERED,
+    }
+
+    private val lock = Any()
     private var compensations: ArrayDeque<suspend () -> Unit>? = null
     private var afterAppendActions: ArrayDeque<suspend () -> Unit>? = null
-    private var settled = false
+    private var phase = Phase.DECIDING
 
     /**
      * Whether the decide function registered an after-append action of its own ([afterAppend]), which may read the
      * state it decided on once the stream commits; the kernel's own (a reservation's) read none.
      */
+    @Volatile
     var readsAfterAppend = false
         private set
     private var results: MutableMap<String, Any>? = null
 
-    /** The keys this attempt reserved, each with whether it still claims it: not once it released it again. */
-    private var reserved: MutableMap<ReservationKey, Boolean>? = null
+    /** The keys this attempt touched via [reserve], each with its state ([KeyUse]). */
+    private var reserved: MutableMap<ReservationKey, KeyUse>? = null
     private var released: MutableList<ReservationKey>? = null
 
     /** The keys this attempt releases ([release]), in the order it released them: none of those it reserved. */
-    val releasedKeys: List<ReservationKey> get() = released.orEmpty()
+    val releasedKeys: List<ReservationKey> get() = synchronized(lock) { released?.toList().orEmpty() }
 
     /** The hold this attempt reserves its keys by, once it reserves one: its own, which its commit names. */
     private var hold: ReservationHold? = null
     private var scheduled: LinkedHashMap<String, Any>? = null
 
-    override fun schedule(key: String, rule: ScheduleRule, command: Any, target: AggregateRef) {
-        if (settled) {
-            throw Misuse.State("Cannot schedule a command after the attempt has settled.")
+    /** Fixes the keys and schedules this decision's stream carries once deciding has ended (#11219, #11245). */
+    fun seal() {
+        synchronized(lock) { phase = Phase.SEALED }
+    }
+
+    private fun requireDeciding(action: String) {
+        if (phase != Phase.DECIDING) {
+            throw Misuse.State("Cannot $action after the attempt has settled.")
         }
+    }
+
+    override fun schedule(key: String, rule: ScheduleRule, command: Any, target: AggregateRef) {
+        synchronized(lock) { requireDeciding("schedule a command") }
         if (key.isBlank()) throw Misuse.Argument("A schedule needs a key.")
         ScheduleSlots.problemOf(key, rule)?.let { throw Misuse.Argument("$it ${ScheduleSlots.FROM_INPUT}") }
         val (type, body) = encode(target, command)
-        changes().apply {
-            remove(key)
-            put(key, ScheduleSet(key, rule, target, type, body))
+        synchronized(lock) {
+            requireDeciding("schedule a command")
+            changes().apply {
+                remove(key)
+                put(key, ScheduleSet(key, rule, target, type, body))
+            }
         }
     }
 
     override fun cancelSchedule(key: String) {
-        if (settled) {
-            throw Misuse.State("Cannot cancel a schedule after the attempt has settled.")
-        }
-        if (key.isBlank()) throw Misuse.Argument("A schedule needs a key.")
-        changes().apply {
-            // Only a schedule the aggregate keeps is cancelled: a key set earlier in this decision and not kept before
-            // is undone, and a key it keeps no schedule of changes nothing, as the kernel's `CancelSchedule` is a no-op.
-            remove(key)
-            if (key in loaded.schedules) {
-                put(key, ScheduleCancelled(key))
+        synchronized(lock) {
+            requireDeciding("cancel a schedule")
+            if (key.isBlank()) throw Misuse.Argument("A schedule needs a key.")
+            changes().apply {
+                // Only a schedule the aggregate keeps is cancelled: a key set earlier in this decision and not kept
+                // before is undone, and a key it keeps no schedule of changes nothing, as `CancelSchedule` is a no-op.
+                remove(key)
+                if (key in loaded.schedules) {
+                    put(key, ScheduleCancelled(key))
+                }
             }
         }
     }
@@ -116,13 +152,17 @@ internal class AttemptScope(
     private fun changes() = scheduled ?: LinkedHashMap<String, Any>().also { scheduled = it }
 
     /** The schedule events of this decision, in the order their keys were last changed. */
-    fun scheduleEvents(): List<Any> = scheduled?.values?.toList().orEmpty()
+    fun scheduleEvents(): List<Any> = synchronized(lock) { scheduled?.values?.toList().orEmpty() }
 
     override fun putResult(key: String, value: Any) {
-        (results ?: LinkedHashMap<String, Any>().also { results = it })[key] = value
+        synchronized(lock) {
+            (results ?: LinkedHashMap<String, Any>().also { results = it })[key] = value
+        }
     }
 
-    fun results(): Map<String, Any> = results ?: emptyMap()
+    fun results(): Map<String, Any> = synchronized(lock) {
+        results?.let { LinkedHashMap(it) } ?: emptyMap()
+    }
 
     /**
      * What the append carries for delivery: the wait context when the caller waits beyond COMMITTED and the append's
@@ -135,62 +175,132 @@ internal class AttemptScope(
      * The keys this attempt claims, by its hold, and those it releases: its stream's; null when there is neither. A key
      * it reserved and released again is neither: the commit leaves it as it was.
      */
-    fun keyChanges(): KeyChanges? {
-        val claimed = reserved?.filterValues { it }?.keys.orEmpty()
-        return if (claimed.isEmpty() && releasedKeys.isEmpty()) {
+    fun keyChanges(): KeyChanges? = synchronized(lock) {
+        val claimed = reserved?.filterValues { it == KeyUse.CLAIMED }?.keys.orEmpty()
+        val freed = released.orEmpty()
+        if (claimed.isEmpty() && freed.isEmpty()) {
             null
         } else {
-            KeyChanges.of(claimed.toList(), releasedKeys.toList(), hold?.id.takeIf { claimed.isNotEmpty() })
+            KeyChanges.of(claimed.toList(), freed.toList(), hold?.id.takeIf { claimed.isNotEmpty() })
         }
     }
 
     override suspend fun reserve(namespace: String, key: String, tenancy: ReservationTenancy): Boolean {
-        if (settled) {
-            throw Misuse.State("Cannot reserve a key after the attempt has settled.")
-        }
+        synchronized(lock) { requireDeciding("reserve a key") }
         val keys = reservations ?: throw Misuse.State("Reserving a key needs a kernel with a ReservationStore.")
         val scope = scopeOf(namespace, tenancy)
         val reservation = ReservationKey(namespace, scope.digestOf(key), scope.isSystem)
         // Reserved by this attempt already, released since or not: its hold stands, and the decision claims the key.
-        if (reserved?.replace(reservation, true) != null) {
+        // The attempt reserves by one hold of its own across all concurrent children (#11245), so its compensation
+        // gives up its hold only, never another attempt's of the same aggregate; the hold names the request, so that a
+        // taker can look its commit up, and the version the attempt commits at, so that an earlier fact of the owner
+        // leaves the key to it (#8497).
+        val hold = synchronized(lock) {
+            requireDeciding("reserve a key")
+            if (claimedAgainLocked(reservation)) return true
+            hold ?: holdOf(command, loaded.version + 1).also { hold = it }
+        }
+        val abandon: suspend () -> Unit = { keys.abandon(scope, reservation.digest, hold) }
+        // The store's failures are the command's, never the caller's refusal, whatever exception they come as.
+        val taken = try {
+            guarded(RESERVATIONS) { keys.reserve(scope, reservation, hold) }
+        } catch (
+            // Record or abandon any hold the store may have written before throwing.
+            @Suppress("TooGenericExceptionCaught")
+            failure: Throwable,
+        ) {
+            if (!isFatal(failure) && !record(reservation, KeyUse.UNANSWERED, abandon)) {
+                undoLate(reservation, abandon, failure)
+            }
+            throw failure
+        }
+        if (!taken || record(reservation, KeyUse.CLAIMED, abandon)) return taken
+        val late = Misuse.State("Cannot reserve a key after the attempt has settled.")
+        undoLate(reservation, abandon, late)
+        throw late
+    }
+
+    private fun claimedAgainLocked(reservation: ReservationKey): Boolean {
+        val map = reserved ?: return false
+        val current = map[reservation]
+        if (current == KeyUse.CLAIMED || current == KeyUse.GIVEN_UP) {
+            map[reservation] = KeyUse.CLAIMED
             return true
         }
-        // The attempt reserves by a hold of its own, so its compensation gives up its hold only, never another
-        // attempt's of the same aggregate; the hold names the request, so that a taker can look its commit up, and the
-        // version the attempt commits at, so that an earlier fact of the owner leaves the key to it (#8497).
-        val hold = hold ?: holdOf(command, loaded.version + 1).also { hold = it }
-        // The store's failures are the command's, never the caller's refusal, whatever exception they come as.
-        if (!guarded(RESERVATIONS) { keys.reserve(scope, reservation, hold) }) return false
-        // Every fact that claims a key names it, one the owner already holds too: a release by an older fact of the
-        // owner whose fast path failed (A→B→A), which the reservation subscription replays, then never frees the key
-        // this fact holds.
-        (reserved ?: LinkedHashMap<ReservationKey, Boolean>().also { reserved = it })[reservation] = true
-        // A release this decision made of the key before is taken back: it claims the key now.
-        released?.remove(reservation)
-        // The hold is given up when surely nothing is appended, or when the decision released the key again. A commit
-        // that claims the key names it, and the reservation subscription confirms it from there.
-        onAppendFailure { keys.abandon(scope, reservation.digest, hold) }
-        onCommitted { if (reserved?.get(reservation) == false) keys.abandon(scope, reservation.digest, hold) }
-        return true
+        return false
+    }
+
+    /**
+     * Records [reservation] with [use] while deciding, registering its compensation and commit clean-up hooks on first
+     * entry so each key gets exactly one pair. Returns false once the attempt is no longer [Phase.DECIDING].
+     */
+    private fun record(reservation: ReservationKey, use: KeyUse, abandon: suspend () -> Unit): Boolean =
+        synchronized(lock) {
+            if (phase != Phase.DECIDING) return false
+            // Every fact that claims a key names it, one the owner already holds too: a release by an older fact of the
+            // owner whose fast path failed (A→B→A), which the reservation subscription replays, then never frees the
+            // key this fact holds.
+            val map = reserved ?: LinkedHashMap<ReservationKey, KeyUse>().also { reserved = it }
+            val first = reservation !in map
+            if (use == KeyUse.CLAIMED) {
+                map[reservation] = KeyUse.CLAIMED
+                // A release this decision made of the key before is taken back: it claims the key now.
+                released?.remove(reservation)
+            } else if (first) {
+                map[reservation] = KeyUse.UNANSWERED
+            }
+            if (first) {
+                // The hold is given up when surely nothing is appended, or when the decision did not claim the key. A
+                // commit that claims the key names it, and the reservation subscription confirms it from there.
+                onAppendFailureLocked(abandon)
+                onCommittedLocked { if (map[reservation] != KeyUse.CLAIMED) abandon() }
+            }
+            true
+        }
+
+    /**
+     * Abandons a reservation whose `keys.reserve` returned or threw after [seal], unless an equal call already claimed
+     * [reservation] for this stream and [compensate] has not started ([Phase.SEALED]). Runs under [NonCancellable] so a
+     * cancelled caller still frees the hold; a fatal error is thrown with [failure] suppressed, others join [failure].
+     */
+    private suspend fun undoLate(reservation: ReservationKey, abandon: suspend () -> Unit, failure: Throwable) {
+        val keepForCommit = synchronized(lock) {
+            phase == Phase.SEALED && reserved?.get(reservation) == KeyUse.CLAIMED
+        }
+        if (keepForCommit) return
+        val undone = withContext(NonCancellable) { isolatedFailure(abandon) } ?: return
+        if (isFatal(undone)) {
+            if (undone !== failure) undone.addSuppressed(failure)
+            throw undone
+        }
+        failure.addSuppressed(undone)
     }
 
     override fun release(namespace: String, key: String, tenancy: ReservationTenancy) {
-        if (settled) {
-            throw Misuse.State("Cannot release a key after the attempt has settled.")
-        }
+        synchronized(lock) { requireDeciding("release a key") }
         val keys = reservations ?: throw Misuse.State("Releasing a key needs a kernel with a ReservationStore.")
         val scope = scopeOf(namespace, tenancy)
         val reservation = ReservationKey(namespace, scope.digestOf(key), scope.isSystem)
-        // A key this decision reserved is not released but left as it was before it: only the attempt's own hold goes,
-        // so a key first taken here is free again, and one the aggregate holds by an earlier fact, confirmed or still
-        // pending, stays that fact's. A rename whose two keys are one never frees the key it still claims (#10398).
-        if (reserved?.replace(reservation, false) != null || released?.contains(reservation) == true) {
-            return
-        }
-        (released ?: ArrayList<ReservationKey>().also { released = it }) += reservation
-        // Not when the decision reserved the key after this call.
-        onCommitted {
-            if (reservation in releasedKeys) keys.release(scope, reservation.digest, command.ref, loaded.version + 1)
+        synchronized(lock) {
+            requireDeciding("release a key")
+            // A key this decision reserved is not released but left as it was before it: only the attempt's own hold
+            // goes, so a key first taken here is free again, and one the aggregate holds by an earlier fact, confirmed
+            // or still pending, stays that fact's. A rename whose two keys are one never frees the key it still claims
+            // (#10398). An UNANSWERED key was never claimed here, so releasing a prior hold still enters the stream.
+            val map = reserved
+            val current = map?.get(reservation)
+            if (current == KeyUse.CLAIMED || current == KeyUse.GIVEN_UP) {
+                map[reservation] = KeyUse.GIVEN_UP
+                return
+            }
+            if (released?.contains(reservation) == true) return
+            (released ?: ArrayList<ReservationKey>().also { released = it }) += reservation
+            // Not when the decision reserved the key after this call.
+            onCommittedLocked {
+                if (reservation in releasedKeys) {
+                    keys.release(scope, reservation.digest, command.ref, loaded.version + 1)
+                }
+            }
         }
     }
 
@@ -199,6 +309,10 @@ internal class AttemptScope(
         ReservationScope.of(command.ref.type, command.ref.tenantId, namespace, tenancy)
 
     override fun onAppendFailure(compensation: suspend () -> Unit) {
+        synchronized(lock) { onAppendFailureLocked(compensation) }
+    }
+
+    private fun onAppendFailureLocked(compensation: suspend () -> Unit) {
         (compensations ?: ArrayDeque<suspend () -> Unit>().also { compensations = it }).addLast(compensation)
     }
 
@@ -206,12 +320,14 @@ internal class AttemptScope(
     override fun attemptKey(): String = ids.next()
 
     override fun afterAppend(action: suspend () -> Unit) {
-        readsAfterAppend = true
-        onCommitted(action)
+        synchronized(lock) {
+            readsAfterAppend = true
+            onCommittedLocked(action)
+        }
     }
 
     /** Registers [action] to run once this attempt's stream commits, with the decide function's [afterAppend]s. */
-    private fun onCommitted(action: suspend () -> Unit) {
+    private fun onCommittedLocked(action: suspend () -> Unit) {
         (afterAppendActions ?: ArrayDeque<suspend () -> Unit>().also { afterAppendActions = it }).addLast(action)
     }
 
@@ -225,13 +341,16 @@ internal class AttemptScope(
      * failure to log and go on from.
      */
     suspend fun compensate(cause: Throwable? = null) {
-        settled = true
-        val registered = compensations ?: return
+        val registered = synchronized(lock) {
+            phase = Phase.COMPENSATED
+            compensations
+        } ?: return
         var fatal: Throwable? = null
         withContext(NonCancellable) {
-            while (registered.isNotEmpty()) {
+            while (true) {
                 // Taken off before it runs: one it registers is then the latest, and runs next (#11164).
-                val failure = isolatedFailure(registered.removeLast()) ?: continue
+                val next = synchronized(lock) { registered.removeLastOrNull() } ?: break
+                val failure = isolatedFailure(next) ?: continue
                 if (isFatal(failure)) {
                     fatal = fatal ?: failure
                 } else {
@@ -252,12 +371,15 @@ internal class AttemptScope(
      * fatal error of the JVM one meets ([isFatal]) is thrown once they all ran (including hooks registered meanwhile).
      */
     suspend fun afterAppend() {
-        settled = true
-        val registered = afterAppendActions ?: return
+        val registered = synchronized(lock) {
+            phase = Phase.SEALED
+            afterAppendActions
+        } ?: return
         var fatal: Throwable? = null
         withContext(NonCancellable) {
-            while (registered.isNotEmpty()) {
-                val failure = isolatedFailure(registered.removeFirst()) ?: continue
+            while (true) {
+                val next = synchronized(lock) { registered.removeFirstOrNull() } ?: break
+                val failure = isolatedFailure(next) ?: continue
                 if (isFatal(failure)) {
                     fatal = fatal ?: failure
                 } else {

@@ -32,6 +32,10 @@ import me.ahoo.wow.api.schedule.ScheduleRule
  * the system events `wow.schedule.ScheduleSet` and `wow.schedule.ScheduleCancelled` to the events the command commits, atomically with
  * them, and the runtime sends the command each time it is due. A decision that only schedules commits those events.
  *
+ * Parallel child coroutines launched inside a suspending decision may call members of [DecideScope] concurrently; all
+ * reservations of an attempt share one hold. Once the decision has ended, [reserve], [release], [schedule], and
+ * [cancelSchedule] fail with [Misuse.State].
+ *
  * Wow implements it and an application calls it: implementing it needs an opt-in to [InternalWowApi], which an
  * application does not give, so members may be added in a minor release.
  */
@@ -129,8 +133,8 @@ interface DecideScope {
      *
      * [key] itself is stored nowhere: the log and the reservations hold a digest of it alone, as it is often an e-mail
      * address or a user name and the log is never erased. A key that is empty, or no well-formed text (half of a
-     * surrogate pair), fails the command. Calling [reserve] after the attempt has settled (from [afterAppend] or
-     * [onAppendFailure]) fails with [Misuse.State].
+     * surrogate pair), fails the command. Calling [reserve] after the decision has ended (during append, on an unknown
+     * or fatal append, or from [afterAppend] / [onAppendFailure]) fails with [Misuse.State].
      */
     suspend fun reserve(
         namespace: String,
@@ -149,8 +153,8 @@ interface DecideScope {
      * as if it had never been reserved.
      *
      * Deleting an aggregate releases none of its keys, so a restored aggregate still holds them: its delete command
-     * releases the keys it should give up. Calling [release] after the attempt has settled (from [afterAppend] or
-     * [onAppendFailure]) fails with [Misuse.State].
+     * releases the keys it should give up. Calling [release] after the decision has ended (during append, on an unknown
+     * or fatal append, or from [afterAppend] / [onAppendFailure]) fails with [Misuse.State].
      */
     fun release(namespace: String, key: String, tenancy: ReservationTenancy = ReservationTenancy.TENANT)
 
@@ -175,7 +179,8 @@ interface DecideScope {
      * A cron rule whose expression or time zone cannot be read, or that names no time that ever comes (`0 0 0 30 2 *`),
      * is the code's mistake: the command fails and commits nothing. A rule from input is checked by the domain
      * before it is scheduled, so that its decide function rejects it with a rejection of its own. Calling [schedule]
-     * after the attempt has settled (from [afterAppend] or [onAppendFailure]) fails with [Misuse.State].
+     * after the decision has ended (during append, on an unknown or fatal append, or from [afterAppend] /
+     * [onAppendFailure]) fails with [Misuse.State].
      */
     fun schedule(key: String, rule: ScheduleRule, command: Any, target: AggregateRef)
 
@@ -185,8 +190,8 @@ interface DecideScope {
     /**
      * Cancels the schedule this aggregate keeps under [key], scheduled by an earlier command or this one (the system
      * event `wow.schedule.ScheduleCancelled`); nothing when there is none. A command already sent is not recalled: its target's state guards it.
-     * Calling [cancelSchedule] after the attempt has settled (from [afterAppend] or [onAppendFailure]) fails with
-     * [Misuse.State].
+     * Calling [cancelSchedule] after the decision has ended (during append, on an unknown or fatal append, or from
+     * [afterAppend] / [onAppendFailure]) fails with [Misuse.State].
      */
     fun cancelSchedule(key: String)
 }

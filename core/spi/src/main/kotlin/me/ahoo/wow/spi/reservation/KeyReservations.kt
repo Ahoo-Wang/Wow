@@ -138,8 +138,8 @@ class KeyReservations(
     ): Boolean = rows.release(scope, digest, owner, version, majority)
 
     /**
-     * Gives up [hold] of the key of [digest]: its attempt surely did not commit, or released the key again. Never when
-     * the outcome of its append is unknown.
+     * Gives up [hold] of the key of [digest]: its attempt surely did not commit, released the key again, or never
+     * included the key in its stream. Never for a key the stream names when the outcome of its append is unknown.
      */
     suspend fun abandon(scope: ReservationScope, digest: String, hold: ReservationHold): Boolean =
         rows.abandon(scope, digest, hold.id)
