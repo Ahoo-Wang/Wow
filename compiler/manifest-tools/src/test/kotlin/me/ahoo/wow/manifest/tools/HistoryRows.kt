@@ -53,6 +53,18 @@ internal object HistoryRows {
     private val NOTE = mapOf("type" to listOf("string", "null"))
     private val OFFSET_TIME =
         mapOf("type" to "string", "format" to "date-time", "x-wow-class" to "java.time.OffsetDateTime")
+    private val INSTANT = mapOf("type" to "string", "format" to "date-time")
+    private val UTIL_DATE = mapOf("type" to "string", "format" to "date-time", "x-wow-class" to "java.util.Date")
+    private val LOCAL_TIME = mapOf("type" to "string", "format" to "time", "x-wow-class" to "java.time.LocalTime")
+    private val OFFSET_CLOCK = mapOf("type" to "string", "format" to "time")
+    private val DURATION = mapOf("type" to "string", "format" to "duration")
+    private val KOTLIN_DURATION =
+        mapOf("type" to "string", "format" to "duration", "x-wow-class" to "kotlin.time.Duration")
+    private val PERIOD = mapOf("type" to "string", "format" to "duration", "x-wow-class" to "java.time.Period")
+    private val URI = mapOf("type" to "string", "format" to "uri")
+    private val URL = mapOf("type" to "string", "format" to "uri", "x-wow-class" to "java.net.URL")
+    private val TAG_LIST = mapOf("type" to "array", "items" to KINDS)
+    private val TAG_SET = TAG_LIST + ("uniqueItems" to true)
     private fun ref(key: String) = Manifest.schemaRef(key)
 
     /** `ItemAdded`'s properties, each a shape a row changes: a scalar, a nested value, an array, a map, a union. */
@@ -223,6 +235,26 @@ internal object HistoryRows {
             "$EVENT.schema.counts{}",
             REVISED,
         ),
+        Row(
+            "a List turned into a Set",
+            HISTORY.event("tags" to TAG_SET),
+            "$EVENT.schema.tags",
+            "uniqueItems true imposed",
+        ),
+        Row(
+            "a java.time.Duration read as a kotlin.time.Duration",
+            HISTORY.event("span" to KOTLIN_DURATION),
+            "$EVENT.schema.span",
+            "read as kotlin.time.Duration, where java.time.Duration was written",
+            baseline = HISTORY.event("span" to DURATION),
+        ),
+        Row(
+            "an Instant read as a Date",
+            HISTORY.event("at" to UTIL_DATE),
+            "$EVENT.schema.at",
+            "read as java.util.Date, where java.time.Instant was written",
+            baseline = HISTORY.event("at" to INSTANT),
+        ),
     )
 
     /**
@@ -235,6 +267,48 @@ internal object HistoryRows {
             HISTORY.event("at" to mapOf("type" to "string", "x-wow-class" to "java.time.LocalDateTime")),
             "$EVENT.schema.at",
             "read as java.time.LocalDateTime, where java.time.OffsetDateTime was written",
+        ),
+        Row(
+            "a LocalTime read as an OffsetTime",
+            HISTORY.event("opensAt" to OFFSET_CLOCK),
+            "$EVENT.schema.opensAt",
+            "read as java.time.OffsetTime, where java.time.LocalTime was written",
+            baseline = HISTORY.event("opensAt" to LOCAL_TIME),
+        ),
+        Row(
+            "an OffsetTime read as a LocalTime",
+            HISTORY.event("opensAt" to LOCAL_TIME),
+            "$EVENT.schema.opensAt",
+            "read as java.time.LocalTime, where java.time.OffsetTime was written",
+            baseline = HISTORY.event("opensAt" to OFFSET_CLOCK),
+        ),
+        Row(
+            "a Duration read as a Period",
+            HISTORY.event("span" to PERIOD),
+            "$EVENT.schema.span",
+            "read as java.time.Period, where java.time.Duration was written",
+            baseline = HISTORY.event("span" to DURATION),
+        ),
+        Row(
+            "a Period read as a Duration",
+            HISTORY.event("span" to DURATION),
+            "$EVENT.schema.span",
+            "read as java.time.Duration, where java.time.Period was written",
+            baseline = HISTORY.event("span" to PERIOD),
+        ),
+        Row(
+            "a URI read as a URL",
+            HISTORY.event("link" to URL),
+            "$EVENT.schema.link",
+            "read as java.net.URL, where java.net.URI was written",
+            baseline = HISTORY.event("link" to URI),
+        ),
+        Row(
+            "a URL read as a URI",
+            HISTORY.event("link" to URI),
+            "$EVENT.schema.link",
+            "read as java.net.URI, where java.net.URL was written",
+            baseline = HISTORY.event("link" to URL),
         ),
         Row(
             "an alternative's field retyped",
@@ -318,6 +392,27 @@ internal object HistoryRows {
             HISTORY.def("shop.CartState", schema("items" to mapOf("type" to "array", "items" to INTEGER))),
             "$CART.state.items[]",
             "type narrowed",
+        ),
+        Row(
+            "a Set turned into a List",
+            HISTORY.event("tags" to TAG_LIST),
+            "$EVENT.schema.tags",
+            "uniqueItems true lifted",
+            baseline = HISTORY.event("tags" to TAG_SET),
+        ),
+        Row(
+            "a kotlin.time.Duration read as a java.time.Duration",
+            HISTORY.event("span" to DURATION),
+            "$EVENT.schema.span",
+            "written from java.time.Duration, where its readers read kotlin.time.Duration",
+            baseline = HISTORY.event("span" to KOTLIN_DURATION),
+        ),
+        Row(
+            "a Date read as an Instant",
+            HISTORY.event("at" to INSTANT),
+            "$EVENT.schema.at",
+            "written from java.time.Instant, where its readers read java.util.Date",
+            baseline = HISTORY.event("at" to UTIL_DATE),
         ),
     )
 
