@@ -181,8 +181,8 @@ internal class PostgresDatasetFilterCompiler(
             filter,
             ::columnOf,
             { it.family == PostgresDatasetTypeFamily.FLOAT },
-            PostgresDatasetColumn::temporal,
             PostgresDatasetColumn::name,
+            holdsInfiniteTimes = PostgresDatasetColumn::temporal,
         )
 
     /** Distinct `FLOAT` or computed-temporal columns guarded by [filter]. */
@@ -191,8 +191,8 @@ internal class PostgresDatasetFilterCompiler(
             filter,
             ::columnOf,
             { it.family == PostgresDatasetTypeFamily.FLOAT },
-            PostgresDatasetColumn::temporal,
             PostgresDatasetColumn::name,
+            holdsInfiniteTimes = PostgresDatasetColumn::temporal,
         )
 
     /** Distinct `FLOAT` or computed-temporal columns referenced by [expression]. */
@@ -201,8 +201,8 @@ internal class PostgresDatasetFilterCompiler(
             expression,
             ::columnOf,
             { it.family == PostgresDatasetTypeFamily.FLOAT },
-            PostgresDatasetColumn::temporal,
             PostgresDatasetColumn::name,
+            holdsInfiniteTimes = PostgresDatasetColumn::temporal,
         )
 
     fun compared(column: PostgresDatasetColumn): String = when (column.family) {

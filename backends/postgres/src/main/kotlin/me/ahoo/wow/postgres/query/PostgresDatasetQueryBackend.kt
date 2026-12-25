@@ -118,8 +118,10 @@ class PostgresDatasetBindings @JvmOverloads constructor(
                     statement.setString(2, storage.table)
                     statement.executeQuery().use { rows ->
                         val columns = ArrayList<PostgresDatasetColumn>()
+                        var isView = false
                         while (rows.next()) {
                             val relkind = rows.getString(1).single()
+                            if (relkind == 'v') isView = true
                             val name = rows.getString(2)
                             val typeName = rows.getString(3)
                             val isEnum = rows.getString(4) == "e"
@@ -131,7 +133,7 @@ class PostgresDatasetBindings @JvmOverloads constructor(
                             columns += PostgresDatasetColumn(name, typeName, nullability, isEnum)
                         }
                         if (columns.isEmpty()) throw PostgresTableMissingException(storage.schema, storage.table)
-                        PostgresDatasetTable(storage.schema, storage.table, columns)
+                        PostgresDatasetTable(storage.schema, storage.table, columns, isView = isView)
                     }
                 }
             }

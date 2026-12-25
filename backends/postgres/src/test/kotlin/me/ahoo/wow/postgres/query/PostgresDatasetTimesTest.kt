@@ -105,15 +105,17 @@ class PostgresDatasetTimesTest {
                 OffsetDateTime.of(-4713, 12, 1, 0, 0, 0, 0, ZoneOffset.UTC)
         }
         repeat(2) {
-            assertThrows<QueryExecutionException> { PostgresDatasetTimes.read(rs, dateCol) }
-                .message.assert().isEqualTo("Query result [day] holds a time the PostgreSQL driver cannot read.")
+            val error = assertThrows<QueryExecutionException> { PostgresDatasetTimes.read(rs, dateCol) }
+            error.message.assert().isEqualTo("Query result [day] holds a time the PostgreSQL driver cannot read.")
+            error.cause.assert().isNull()
         }
         (assertThrows<SQLException> { PostgresDatasetTimes.read(rs, dateCol) } as Throwable).assert()
             .isSameAs(unrelated)
 
         repeat(2) {
-            assertThrows<QueryExecutionException> { PostgresDatasetTimes.readPosition(rs, "p0", tstzCol) }
-                .message.assert().isEqualTo("Query result [utc_ts] holds a time the PostgreSQL driver cannot read.")
+            val error = assertThrows<QueryExecutionException> { PostgresDatasetTimes.readPosition(rs, "p0", tstzCol) }
+            error.message.assert().isEqualTo("Query result [utc_ts] holds a time the PostgreSQL driver cannot read.")
+            error.cause.assert().isNull()
         }
         (assertThrows<SQLException> { PostgresDatasetTimes.readPosition(rs, "p0", tstzCol) } as Throwable).assert()
             .isSameAs(unrelated)

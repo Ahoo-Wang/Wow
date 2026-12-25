@@ -43,6 +43,7 @@ import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackendStorages
+import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.backend.chunks
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
@@ -203,6 +204,29 @@ class PostgresDatasetInfiniteTimeReadIntegrationTest {
             ),
         ).toList().map { it.path("id").stringValue() }
         projected.assert().isEqualTo(if (case.viaView) listOf("r1", "r2", "r3", "r4") else listOf("r1", "r2", "r3"))
+        assertDateGroupGuardsFail(backend, modelSchema)
+    }
+
+    private suspend fun assertDateGroupGuardsFail(
+        backend: me.ahoo.wow.query.backend.QueryBackend,
+        modelSchema: QueryModelSchema,
+    ) {
+        val hist = AggregationQuery(
+            groupBy = listOf(AggregationGroup.DateHistogram(QueryField("valid_to"), "bucket", AggregationDateUnit.DAY)),
+            metrics = listOf(AggregationMetric.Count("count")),
+        )
+        assertThrows<QueryExecutionException> {
+            backend.aggregate(QueryAdmission.Trusted.aggregate(hist, modelSchema)).toList()
+        }.message.assert().isEqualTo("Aggregation group [bucket] must be finite.")
+        val part = AggregationQuery(
+            groupBy = listOf(
+                AggregationGroup.DatePart(QueryField("valid_to"), "part", AggregationDatePart.MONTH_OF_YEAR),
+            ),
+            metrics = listOf(AggregationMetric.Count("count")),
+        )
+        assertThrows<QueryExecutionException> {
+            backend.aggregate(QueryAdmission.Trusted.aggregate(part, modelSchema)).toList()
+        }.message.assert().isEqualTo("Aggregation group [part] must be finite.")
     }
 
     private fun seedMaskedTimesTable(relation: String): QueryDataset {
@@ -265,37 +289,42 @@ class PostgresDatasetInfiniteTimeReadIntegrationTest {
         }
     }
 
+    private fun gatewayFor(
+        ds: QueryDataset,
+        modelSchema: QueryModelSchema,
+        dept: String,
+        region: String,
+    ): DefaultDatasetQueryGateway = DefaultDatasetQueryGateway(
+        dataset = ds,
+        backend = checkNotNull(bindings.binding(ds)).backend,
+        schemaProvider = object : QueryModelSchemaProvider {
+            override suspend fun schema(): QueryModelSchema = modelSchema
+        },
+        policies = listOf(
+            QueryPolicy { _, _ ->
+                AndFilter(
+                    listOf(
+                        DatasetAccess.sourceRestriction("ord", EqualFilter(QueryField("dept"), dept)),
+                        DatasetAccess.sourceRestriction("cust", EqualFilter(QueryField("region"), region)),
+                    ),
+                )
+            },
+        ),
+    )
+
     @Test
     fun `masked and hidden infinite temporal rows do not fail computations while visible ones do`(): Unit = runBlocking {
         val ds = seedMaskedTimesTable("masked_times")
         val modelSchema = schemaOf(ds)
-        val backend = checkNotNull(bindings.binding(ds)).backend
-        val policy = AndFilter(
-            listOf(
-                DatasetAccess.sourceRestriction("ord", EqualFilter(QueryField("dept"), "sales")),
-                DatasetAccess.sourceRestriction("cust", EqualFilter(QueryField("region"), "east")),
-            ),
-        )
-        val gateway = DefaultDatasetQueryGateway(
-            dataset = ds,
-            backend = backend,
-            schemaProvider = object : QueryModelSchemaProvider {
-                override suspend fun schema(): QueryModelSchema = modelSchema
-            },
-            policies = listOf(QueryPolicy { _, _ -> policy }),
-        )
+        val gateway = gatewayFor(ds, modelSchema, dept = "sales", region = "east")
         val caller = QueryCaller.of(Caller.of(subject = "alice", tenantId = "t1"))
 
         val rows = gateway.list(
             ListQuery(MatchAllFilter, sort = listOf(Sort(QueryField("id"), Sort.Direction.ASC))),
-            caller
-        )
-            .toList()
+            caller,
+        ).toList()
         rows.map { it.path("id").stringValue() to it.path("right_valid_to").takeIf { n -> !n.isNull }?.stringValue() }
-            .assert().containsExactly(
-                "visible_masked" to null,
-                "visible_unmasked" to "2025-06-01T00:00:00Z",
-            )
+            .assert().containsExactly("visible_masked" to null, "visible_unmasked" to "2025-06-01T00:00:00Z")
 
         val span = AggregationExpression.DateDiff(
             QueryField("started_at"),
@@ -305,7 +334,7 @@ class PostgresDatasetInfiniteTimeReadIntegrationTest {
         val agg = gateway.aggregate(
             AggregationQuery(
                 groupBy = listOf(
-                    AggregationGroup.DatePart(QueryField("right_valid_to"), "part", AggregationDatePart.MONTH_OF_YEAR)
+                    AggregationGroup.DatePart(QueryField("right_valid_to"), "part", AggregationDatePart.MONTH_OF_YEAR),
                 ),
                 metrics = listOf(AggregationMetric.Numeric(AggregationFunction.MIN, span, "span")),
             ),
@@ -324,6 +353,120 @@ class PostgresDatasetInfiniteTimeReadIntegrationTest {
             ),
             caller,
         ).toList().single().path("count").longValue().assert().isEqualTo(1L)
+
+        // A caller whose mask reveals the infinite row fails with named errors across all four computations (#11163).
+        val bob = QueryCaller.of(Caller.of(subject = "bob", tenantId = "t1"))
+        assertVisibleInfiniteComputationsFail(gatewayFor(ds, modelSchema, dept = "sales", region = "west"), bob, span)
+    }
+
+    private suspend fun assertVisibleInfiniteComputationsFail(
+        gateway: DefaultDatasetQueryGateway,
+        caller: QueryCaller,
+        span: AggregationExpression.DateDiff,
+    ) {
+        assertThrows<QueryExecutionException> {
+            gateway.aggregate(
+                AggregationQuery(
+                    groupBy = listOf(
+                        AggregationGroup.DateHistogram(
+                            QueryField("right_valid_to"),
+                            "bucket",
+                            AggregationDateUnit.MONTH,
+                        ),
+                    ),
+                    metrics = listOf(AggregationMetric.Count("count")),
+                ),
+                caller,
+            ).toList()
+        }.message.assert().isEqualTo("Aggregation group [bucket] must be finite.")
+        assertThrows<QueryExecutionException> {
+            gateway.aggregate(
+                AggregationQuery(
+                    groupBy = listOf(
+                        AggregationGroup.DatePart(
+                            QueryField("right_valid_to"),
+                            "part",
+                            AggregationDatePart.MONTH_OF_YEAR,
+                        ),
+                    ),
+                    metrics = listOf(AggregationMetric.Count("count")),
+                ),
+                caller,
+            ).toList()
+        }.message.assert().isEqualTo("Aggregation group [part] must be finite.")
+        assertThrows<QueryExecutionException> {
+            gateway.aggregate(
+                AggregationQuery(
+                    metrics = listOf(AggregationMetric.Numeric(AggregationFunction.MIN, span, "span")),
+                ),
+                caller,
+            ).toList()
+        }.message.assert().isEqualTo("Aggregation metric [span] must be finite.")
+        assertThrows<QueryExecutionException> {
+            gateway.list(ListQuery(ExpressionFilter(span, ComparisonOperator.GT, 100.0)), caller).toList()
+        }.message.assert().isEqualTo("Query expression over [right_valid_to] must be finite.")
+    }
+
+    private fun seedContractViews() {
+        PostgresFixture.dataSource.connection.use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute(
+                    "CREATE TABLE \"$schema\".\"contracts\" (id text NOT NULL, tenant_id text NOT NULL, " +
+                        "started_at timestamptz NOT NULL, valid_to timestamptz NOT NULL)",
+                )
+                statement.execute("CREATE TABLE \"$schema\".\"invoices\" (id text NOT NULL, contract_id text NOT NULL)")
+                statement.execute(
+                    "INSERT INTO \"$schema\".\"contracts\" VALUES " +
+                        "('c1', 't1', '2025-01-01 00:00:00+00', '2025-06-01 00:00:00+00'), " +
+                        "('c2', 't1', '2025-01-01 00:00:00+00', 'infinity')",
+                )
+                statement.execute("INSERT INTO \"$schema\".\"invoices\" VALUES ('inv1', 'c1')")
+                statement.execute(
+                    "CREATE VIEW \"$schema\".\"joined_contracts\" AS SELECT c.id, c.tenant_id, c.started_at, c.valid_to " +
+                        "FROM \"$schema\".\"contracts\" c INNER JOIN \"$schema\".\"invoices\" i ON i.contract_id = c.id",
+                )
+                statement.execute(
+                    "CREATE VIEW \"$schema\".\"filtered_contracts\" AS " +
+                        "SELECT id, tenant_id, started_at, valid_to FROM \"$schema\".\"contracts\" WHERE id = 'c1'",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `view join and filter exclude infinite base rows without failing date computations`(): Unit = runBlocking {
+        seedContractViews()
+        val span = AggregationExpression.DateDiff(QueryField("started_at"), QueryField("valid_to"), DateDiffUnit.DAY)
+        listOf("joined_contracts", "filtered_contracts").forEach { viewName ->
+            val ds = QueryDataset.of(AggregateType(CONTEXT, viewName)) {
+                tenant("tenant_id")
+                identity("id")
+                storage(WowJson.mapper.createObjectNode().put("table", "$schema.$viewName"))
+                field("id") { types(QueryValueType.STRING) }
+                field("tenant_id") { types(QueryValueType.STRING) }
+                field("started_at") {
+                    types(QueryValueType.STRING)
+                    semantic(Temporal.Date)
+                }
+                field("valid_to") {
+                    types(QueryValueType.STRING)
+                    semantic(Temporal.Date)
+                }
+            }
+            val modelSchema = schemaOf(ds)
+            val backend = checkNotNull(bindings.binding(ds)).backend
+            val agg = AggregationQuery(
+                groupBy = listOf(
+                    AggregationGroup.DateHistogram(QueryField("valid_to"), "bucket", AggregationDateUnit.MONTH),
+                ),
+                metrics = listOf(AggregationMetric.Numeric(AggregationFunction.MIN, span, "span")),
+            )
+            backend.aggregate(QueryAdmission.Trusted.aggregate(agg, modelSchema))
+                .toList().single().path("span").doubleValue().assert().isEqualTo(151.0)
+            val listQuery = ListQuery(ExpressionFilter(span, ComparisonOperator.GT, 100.0))
+            backend.list(QueryAdmission.Trusted.list(listQuery, modelSchema))
+                .toList().map { it.path("id").stringValue() }.assert().containsExactly("c1")
+        }
     }
 
     @Test

@@ -106,28 +106,17 @@ internal object PostgresDatasetTimes {
     private inline fun <T> readSafely(column: PostgresDatasetColumn, block: () -> T): T = try {
         block()
     } catch (error: DateTimeException) {
-        throw unreadableTime(column, error)
+        throw unreadableTime(column)
     } catch (error: SQLException) {
-        if (hasDateTimeCause(error)) throw unreadableTime(column, error)
+        if (error.cause is DateTimeException) throw unreadableTime(column)
         throw error
     }
 
-    private fun hasDateTimeCause(error: Throwable): Boolean {
-        var current: Throwable? = error.cause
-        var depth = 0
-        while (current != null && depth < MAX_CAUSE_DEPTH) {
-            if (current is DateTimeException) return true
-            current = current.cause
-            depth++
-        }
-        return false
-    }
-
-    private fun unreadableTime(column: PostgresDatasetColumn, cause: Throwable): QueryExecutionException =
-        QueryExecutionException(
-            "Query result [${column.name}] holds a time the PostgreSQL driver cannot read.",
-            cause,
-        )
-
-    private const val MAX_CAUSE_DEPTH = 16
+    /**
+     * Omits the raw pgjdbc [DateTimeException] cause so business date values (such as BC leap-day text) are never
+     * echoed in exception chains; pgjdbc text transfer fails on BC leap days before `prepareThreshold` switches to
+     * binary transfer.
+     */
+    private fun unreadableTime(column: PostgresDatasetColumn): QueryExecutionException =
+        QueryExecutionException("Query result [${column.name}] holds a time the PostgreSQL driver cannot read.")
 }

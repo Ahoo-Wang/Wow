@@ -287,9 +287,9 @@ class DatasetPlanningTest {
                 ),
             ),
         )
-        val (nonFloat, floatSide) = DatasetFloatPlan.splitFloatConjuncts(filter, QueryField<*>::path, isFloat) { it }
+        val (nonFloat, floatSide) = DatasetFloatPlan.splitFloatConjuncts(filter, QueryField<*>::path, isFloat, { it })
         nonFloat.assert().isEqualTo(EqualFilter(tier, "gold"))
-        DatasetFloatPlan.floatColumnsIn(floatSide, QueryField<*>::path, isFloat) { it }
+        DatasetFloatPlan.floatColumnsIn(floatSide, QueryField<*>::path, isFloat, { it })
             .assert().containsExactly("score")
 
         DatasetFloatPlan.sortFloatGuards(
@@ -323,16 +323,16 @@ class DatasetPlanningTest {
                 AggregationMetric.Count("m_count"),
             ),
         )
-        DatasetFloatPlan.groupFloatGuards(aggQuery, QueryField<*>::path, isFloat) { it }
+        DatasetFloatPlan.groupFloatGuards(aggQuery, QueryField<*>::path, isFloat, { it })
             .assert().containsExactly(
                 "score" to "Aggregation group [g_score] must be finite.",
                 "score" to "Aggregation group [h_score] must be finite.",
             )
-        DatasetFloatPlan.metricFloatInputs(aggQuery.metrics[4], QueryField<*>::path, isFloat) { it }
+        DatasetFloatPlan.metricFloatInputs(aggQuery.metrics[4], QueryField<*>::path, isFloat, { it })
             .assert().containsExactly("score" to id)
-        DatasetFloatPlan.metricFloatInputs(aggQuery.metrics[5], QueryField<*>::path, isFloat) { it }
+        DatasetFloatPlan.metricFloatInputs(aggQuery.metrics[5], QueryField<*>::path, isFloat, { it })
             .assert().containsExactly("score" to id)
-        DatasetFloatPlan.metricFloatInputs(aggQuery.metrics[6], QueryField<*>::path, isFloat) { it }
+        DatasetFloatPlan.metricFloatInputs(aggQuery.metrics[6], QueryField<*>::path, isFloat, { it })
             .assert().isEmpty()
     }
 
@@ -359,10 +359,11 @@ class DatasetPlanningTest {
             filter,
             QueryField<*>::path,
             isFloat,
+            { it },
             holdsInfinite,
-        ) { it }
+        )
         gate.assert().isEqualTo(GreaterThanFilter(validTo, "2025-01-01T00:00:00Z"))
-        DatasetFloatPlan.floatColumnsIn(guarded, QueryField<*>::path, isFloat, holdsInfinite) { it }
+        DatasetFloatPlan.floatColumnsIn(guarded, QueryField<*>::path, isFloat, { it }, holdsInfinite)
             .assert().containsExactly("started_at", "valid_to")
 
         val agg = AggregationQuery(
@@ -375,15 +376,15 @@ class DatasetPlanningTest {
                 AggregationMetric.First(id, "earliest", orderBy = validTo),
             ),
         )
-        DatasetFloatPlan.groupFloatGuards(agg, QueryField<*>::path, isFloat) { it }.assert().isEmpty()
-        DatasetFloatPlan.groupFloatGuards(agg, QueryField<*>::path, isFloat, holdsInfinite) { it }
+        DatasetFloatPlan.groupFloatGuards(agg, QueryField<*>::path, isFloat, { it }).assert().isEmpty()
+        DatasetFloatPlan.groupFloatGuards(agg, QueryField<*>::path, isFloat, { it }, holdsInfinite)
             .assert().containsExactly(
                 "valid_to" to "Aggregation group [bucket] must be finite.",
                 "valid_to" to "Aggregation group [part] must be finite.",
             )
-        DatasetFloatPlan.metricFloatInputs(agg.metrics[0], QueryField<*>::path, isFloat, holdsInfinite) { it }
+        DatasetFloatPlan.metricFloatInputs(agg.metrics[0], QueryField<*>::path, isFloat, { it }, holdsInfinite)
             .assert().containsExactly("started_at" to null, "valid_to" to null)
-        DatasetFloatPlan.metricFloatInputs(agg.metrics[1], QueryField<*>::path, isFloat, holdsInfinite) { it }
+        DatasetFloatPlan.metricFloatInputs(agg.metrics[1], QueryField<*>::path, isFloat, { it }, holdsInfinite)
             .assert().isEmpty()
     }
 

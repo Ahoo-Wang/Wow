@@ -96,8 +96,8 @@ internal class PostgresDatasetAggregationCompiler(
             query,
             compiler::columnOf,
             { it.family == PostgresDatasetTypeFamily.FLOAT },
-            PostgresDatasetColumn::temporal,
             PostgresDatasetColumn::name,
+            holdsInfiniteTimes = PostgresDatasetColumn::temporal,
         )
 
         private fun MutableList<String>.addMetricFilterFloatGuards(metric: AggregationMetric, message: String) {
@@ -140,8 +140,8 @@ internal class PostgresDatasetAggregationCompiler(
                 metric,
                 filters::columnOf,
                 { it.family == PostgresDatasetTypeFamily.FLOAT },
-                PostgresDatasetColumn::temporal,
                 PostgresDatasetColumn::name,
+                holdsInfiniteTimes = PostgresDatasetColumn::temporal,
             ).map { (col, sibling) -> col to sibling?.let { "${filters.raw(filters.columnOf(it))} IS NOT NULL" } }
 
         override fun filterSql(filter: FilterExpression): String = filters.compile(filter)

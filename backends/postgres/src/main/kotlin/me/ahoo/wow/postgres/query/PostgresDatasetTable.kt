@@ -155,6 +155,8 @@ internal class PostgresDatasetTable(
     val schema: String,
     val name: String,
     columns: List<PostgresDatasetColumn>,
+    /** Whether the relation is an ordinary view (`relkind = 'v'`), which PostgreSQL can inline across joins/filters. */
+    val isView: Boolean = false,
 ) {
     val columns: Map<String, PostgresDatasetColumn> = columns.associateBy(PostgresDatasetColumn::name)
 

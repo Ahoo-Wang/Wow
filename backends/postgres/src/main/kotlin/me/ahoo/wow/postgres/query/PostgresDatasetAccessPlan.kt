@@ -87,14 +87,16 @@ internal class PostgresDatasetAccessPlan(
         ): PostgresDatasetAccessPlan {
             val accessPlan = DatasetAccessPlan.of(dataset, admitted, filter)
             if (accessPlan.isEmpty) {
-                val baseFrom = tableAlias?.let { "${table.qualifiedName} AS $it" } ?: table.qualifiedName
-                val compiler = PostgresDatasetFilterCompiler(admitted, table, parameters, tableAlias)
-                val compiled = compiler.compileGuarded(
-                    filter,
+                return plainPlan(
+                    admitted = admitted,
+                    table = table,
+                    parameters = parameters,
+                    compileRowConditions = null,
+                    remainingFilter = filter,
+                    tableAlias = tableAlias,
                     postConditions = postConditions,
-                    postGuards = postFloatGuards(table, compiler),
+                    postFloatGuards = postFloatGuards,
                 )
-                return PostgresDatasetAccessPlan(baseFrom, table, compiled, hasMaskedColumns = false)
             }
             // Bind LATERAL mask guards first, inner WHERE row conditions second, outer WHERE third, matching exact
             // left-to-right SQL parameter order.
@@ -148,22 +150,37 @@ internal class PostgresDatasetAccessPlan(
             admitted: AdmittedQuery<*>,
             table: PostgresDatasetTable,
             parameters: SqlParameters,
-            compileRowConditions: () -> List<String>,
+            compileRowConditions: (() -> List<String>)?,
             remainingFilter: FilterExpression,
             tableAlias: String?,
             postConditions: List<String>,
             postFloatGuards: PostgresPostFloatGuards,
         ): PostgresDatasetAccessPlan {
-            val baseFrom = tableAlias?.let { "${table.qualifiedName} AS $it" } ?: table.qualifiedName
-            val compiler = PostgresDatasetFilterCompiler(admitted, table, parameters, tableAlias)
+            val probeCompiler = PostgresDatasetFilterCompiler(admitted, table, parameters, tableAlias)
+            val probeGuards = postFloatGuards(table, probeCompiler)
+            val hasRaisingGuards = probeGuards.isNotEmpty() || probeCompiler.floatColumnsIn(remainingFilter).isNotEmpty()
+            // OFFSET 0 prevents PostgreSQL from inlining an ordinary view and pushing a raising non-finite guard
+            // below the view's JOIN / WHERE / EXISTS onto excluded base rows (#11163).
+            val (fromSource, compiler, guards) = if (table.isView && hasRaisingGuards) {
+                val alias = tableAlias ?: "_wow_view"
+                val fenced = PostgresDatasetFilterCompiler(admitted, table, parameters, alias)
+                Triple(
+                    "(SELECT * FROM ${table.qualifiedName} OFFSET 0) AS $alias",
+                    fenced,
+                    postFloatGuards(table, fenced)
+                )
+            } else {
+                val baseFrom = tableAlias?.let { "${table.qualifiedName} AS $it" } ?: table.qualifiedName
+                Triple(baseFrom, probeCompiler, probeGuards)
+            }
             val where = compiler.compileGuarded(
                 remainingFilter,
                 compileRowConditions = compileRowConditions,
                 postConditions = postConditions,
-                postGuards = postFloatGuards(table, compiler),
+                postGuards = guards,
             )
             return PostgresDatasetAccessPlan(
-                fromSource = baseFrom,
+                fromSource = fromSource,
                 effectiveTable = table,
                 where = where,
                 hasMaskedColumns = false,
@@ -208,9 +225,9 @@ internal class PostgresDatasetAccessPlan(
             val hasFloatGuards = extraGuards.isNotEmpty() || compiler.floatColumnsIn(remainingFilter).isNotEmpty()
             val lateralSelect = lateralGuards.joinToString(", ") { (col, expr) -> "$expr AS $col" }
             val innerWhere = DatasetAccessSql.combineAnd(rowConditions, SqlAccessDialect.POSTGRES)
-            // OFFSET 0 prevents PostgreSQL from flattening the subquery and reordering an outer failing float guard
-            // ahead of a row-access restriction (which would leak hidden rows as 500s) (#10747).
-            val fence = if (hasFloatGuards && rowConditions.isNotEmpty()) " OFFSET 0" else ""
+            // OFFSET 0 prevents PostgreSQL from flattening the subquery and reordering an outer failing guard ahead of
+            // a row-access restriction or ordinary view join/filter (which would leak hidden/excluded rows as 500s).
+            val fence = if (hasFloatGuards && (rowConditions.isNotEmpty() || table.isView)) " OFFSET 0" else ""
             val fromSource = "(SELECT ${projections.joinToString(", ")} FROM ${table.qualifiedName} " +
                 "CROSS JOIN LATERAL (SELECT $lateralSelect) AS _wow_g WHERE $innerWhere$fence) AS $alias"
             val outerWhere = compiler.compileGuarded(
@@ -286,7 +303,7 @@ internal class PostgresDatasetAccessPlan(
                     col
                 }
             }
-            return PostgresDatasetTable(table.schema, table.name, adjusted)
+            return PostgresDatasetTable(table.schema, table.name, adjusted, isView = table.isView)
         }
     }
 }

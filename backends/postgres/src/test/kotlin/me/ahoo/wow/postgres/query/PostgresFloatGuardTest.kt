@@ -299,4 +299,34 @@ class PostgresFloatGuardTest {
         )
         aggStmt.sql.count { it == '?' }.assert().isEqualTo(aggStmt.parameters.size)
     }
+
+    @Test
+    fun `ordinary views fence raising guards with OFFSET 0 while unguarded view queries stay unfenced`() {
+        val span = AggregationExpression.DateDiff(
+            QueryField("started_at"),
+            QueryField("right_valid_to"),
+            DateDiffUnit.DAY,
+        )
+        val admitted = QueryAdmission.Trusted.list(
+            ListQuery(ExpressionFilter(span, ComparisonOperator.GT, 30.0)),
+            schema(),
+        )
+        val viewTable = PostgresDatasetTable(table.schema, table.name, table.columns.values.toList(), isView = true)
+        val viewPlan = PostgresDatasetAccessPlan.of(
+            dataset,
+            admitted,
+            viewTable,
+            SqlParameters(),
+            admitted.query.filter
+        )
+        viewPlan.fromSource.assert().contains("SELECT * FROM \"analytics\".\"scores_wide\" OFFSET 0) AS _wow_view")
+
+        val unguardedView = PostgresDatasetAccessPlan.of(
+            dataset,
+            QueryAdmission.Trusted.list(ListQuery(NotEqualFilter(QueryField("id"), "s1")), schema()),
+            viewTable,
+            SqlParameters(),
+        )
+        unguardedView.fromSource.assert().doesNotContain("OFFSET 0")
+    }
 }
