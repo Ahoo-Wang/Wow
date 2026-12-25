@@ -222,9 +222,17 @@ export class ConsoleCallerStore {
    * whoever is in force is let go, and `why` is said on the sign-in page.
    */
   refused(exchange?: FetchExchange): void {
-    if (this.reconcileTokens()) this.scheduleNotify();
+    if (this.reconcileTokens()) this.flushNotify();
     const caller = this.caller;
-    if (!caller) return;
+    if (!caller) {
+      // Drop a non-refreshable expired token (pasted in the console), while
+      // leaving a shared CoSec SSO pair whose refresh token is still live.
+      const stored = this.tokens?.get();
+      if (stored?.isRefreshNeeded && !stored.isRefreshable) {
+        this.tokens?.signOut();
+      }
+      return;
+    }
     if (exchange && !this.matchesRefused(caller, exchange)) return;
     const why: SignedOut =
       caller.via !== "cosec"
@@ -232,7 +240,9 @@ export class ConsoleCallerStore {
         : expired(caller)
           ? "expired"
           : "refused";
-    this.tokens?.signOut();
+    if (!(why === "expired" && this.tokens?.get()?.isRefreshable)) {
+      this.tokens?.signOut();
+    }
     this.keep(null);
     this.why = why;
     this.changed();
@@ -315,7 +325,8 @@ export class ConsoleCallerStore {
   private reconcileTokens(): boolean {
     if (!this.tokens) return false;
     const token = this.rawToken();
-    if (token === this.observedToken) return false;
+    if (token === this.observedToken && !(this.caller && expired(this.caller)))
+      return false;
     const previous = this.caller;
     this.observedToken = token;
     const next = this.current();
@@ -451,5 +462,5 @@ function sameCaller(
 
 /** What a caller is known by: another one reads other records. */
 export function callerKey(caller: ConsoleCaller): string {
-  return `${caller.tenant}/${caller.user}/${caller.roles.join(",")}`;
+  return JSON.stringify([caller.tenant, caller.user, caller.roles]);
 }

@@ -671,6 +671,9 @@ importers:
 
   platform/analytics/insights/console:
     dependencies:
+      '@ahoo-wang/cosec-fetcher':
+        specifier: 'catalog:'
+        version: 8.0.1(@ahoo-wang/fetcher-eventbus@8.0.0)(@ahoo-wang/fetcher-storage@8.0.0(@ahoo-wang/fetcher-eventbus@8.0.0))(@ahoo-wang/fetcher@8.0.0)
       '@ahoo-wang/fetcher':
         specifier: 'catalog:'
         version: 8.0.0

@@ -14,12 +14,15 @@
 import type {
   Fetcher,
   FetchExchange,
+  RequestInterceptor,
   ResponseInterceptor,
 } from "@ahoo-wang/fetcher";
 import {
+  AUTHORIZATION_REQUEST_INTERCEPTOR_ORDER,
   AUTHORIZATION_RESPONSE_INTERCEPTOR_ORDER,
   CoSecConfigurer,
   IGNORE_REFRESH_TOKEN_ATTRIBUTE_KEY,
+  isTrustedRequest,
   type TokenRefresher,
   type TokenStorage,
 } from "@ahoo-wang/cosec-fetcher";
@@ -68,6 +71,31 @@ export class SignOutOnUnauthorized implements ResponseInterceptor {
 }
 
 /**
+ * Stops a console request whose shared CoSec SSO pair has an expired access
+ * token and a live refresh token: the console has no refresh endpoint, so it
+ * must neither stall on `noRefresh` retries nor delete the refresh token that
+ * a sibling CoSec front end on the same origin can still use.
+ */
+class RejectExpiredRefreshableToken implements RequestInterceptor {
+  readonly name = "ConsoleRejectExpiredRefreshableToken";
+  readonly order = AUTHORIZATION_REQUEST_INTERCEPTOR_ORDER - 1;
+
+  constructor(
+    private readonly tokens: TokenStorage,
+    private readonly onUnauthorized: (exchange: FetchExchange) => void,
+  ) {}
+
+  intercept(exchange: FetchExchange): void {
+    if (!isTrustedRequest(exchange)) return;
+    const token = this.tokens.get();
+    if (!token?.isRefreshNeeded || !token.isRefreshable) return;
+    exchange.attributes?.set(IGNORE_REFRESH_TOKEN_ATTRIBUTE_KEY, true);
+    this.onUnauthorized(exchange);
+    throw new Error("The CoSec access token has expired; sign in again.");
+  }
+}
+
+/**
  * Sends the CoSec token `tokens` holds with every request of `fetcher`, with
  * the console's device; a request the service answers 401 calls
  * `onUnauthorized`. The client sends them only to the page's origin (its
@@ -83,6 +111,9 @@ export function withCoSec(
     tokenStorage: tokens,
     tokenRefresher: noRefresh,
   }).applyTo(fetcher);
+  fetcher.interceptors.request.use(
+    new RejectExpiredRefreshableToken(tokens, onUnauthorized),
+  );
   fetcher.interceptors.response.use(
     new SignOutOnUnauthorized(onUnauthorized, interceptorName),
   );

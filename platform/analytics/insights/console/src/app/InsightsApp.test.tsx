@@ -29,6 +29,8 @@ import {
   type FieldDescriptor,
   type QueryModelDescriptor,
 } from "@ahoo-wang/wow-client/dsl";
+import { DevelopmentCallerHeaders } from "@ahoo-wang/wow-client";
+import { accessToken } from "@ahoo-wang/wow-console-kit/testing";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -196,6 +198,13 @@ function createMockFetcher(
   return new Fetcher({
     baseURL: "http://insights.test",
     fetch: async (input, init) => {
+      const headers = new Headers(init?.headers);
+      if (
+        !headers.get("authorization")?.startsWith("Bearer ") &&
+        !headers.get(DevelopmentCallerHeaders.USER)
+      ) {
+        return new Response(null, { status: 401 });
+      }
       const url = String(input);
       const method = (init?.method ?? "GET").toUpperCase();
       if (url.endsWith("/view-store/capabilities")) {
@@ -299,6 +308,7 @@ function renderPortal(
     fetcher,
     config: { viewStore: { enabled: true, basePath: "/view-store" } },
   });
+  services.callers.signIn(accessToken({ sub: "analyst", tenantId: "t1" }));
   const router = createMemoryRouter(insightsRoutes, {
     initialEntries: [initialPath],
   });

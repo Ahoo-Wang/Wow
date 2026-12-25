@@ -11,6 +11,7 @@
     "coverage": "vitest run --coverage"
   },
   "dependencies": {
+    "@ahoo-wang/cosec-fetcher": "catalog:",
     "@ahoo-wang/fetcher": "catalog:",
     "@ahoo-wang/wow-client": "workspace:*",
     "@ahoo-wang/wow-console-kit": "workspace:*",

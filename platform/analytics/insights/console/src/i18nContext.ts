@@ -11,14 +11,24 @@
  * limitations under the License.
  */
 
+import type { SignedOut } from "@ahoo-wang/wow-console-kit";
+import type { CallerFormLabels } from "@ahoo-wang/wow-console-kit/app";
 import type { ViewMessages } from "@ahoo-wang/wow-view-engine/ui/embed";
 import { createContext, useContext } from "react";
 
 export type Locale = "zh-CN" | "en";
 
+export interface CallerMessages extends CallerFormLabels {
+  readonly link: string;
+  readonly nobody: string;
+  readonly needed: string;
+  readonly signedOut: Readonly<Record<SignedOut, string>>;
+}
+
 export interface PortalMessages {
   readonly brandTitle: string;
   readonly brandSubtitle: string;
+  readonly caller: CallerMessages;
   readonly nav: {
     readonly plaza: string;
     readonly explore: string;

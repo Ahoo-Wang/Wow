@@ -11,10 +11,12 @@
  * limitations under the License.
  */
 
+import type { Fetcher } from "@ahoo-wang/fetcher";
 import type { Issue } from "@ahoo-wang/wow-view-engine";
 import type { DatasetsState } from "@ahoo-wang/wow-view-engine/react";
 import type {
   ColorMode,
+  WowViewApp,
   WowViewStoreTier,
 } from "@ahoo-wang/wow-view-engine/ui/workbench";
 import {
@@ -23,14 +25,17 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import type { EmbedRolePreset } from "@/lib/embedSnippets.ts";
 import type { InsightsServices } from "@/services/insights.ts";
 import {
   InsightsContext,
+  PortalContext,
   type DatasetCardMeta,
   type InsightsContextValue,
+  type PortalContextValue,
 } from "./insightsStore.ts";
 
 const COLOR_MODE_STORAGE_KEY = "wow-insights-color-mode";
@@ -62,22 +67,18 @@ function toReadIssue(caught: unknown): Issue {
   };
 }
 
-export function InsightsProvider({
-  services,
-  initialRolePreset = "analyst",
+function SessionProvider({
+  portal,
+  app,
+  fetcher,
   children,
 }: {
-  readonly services: InsightsServices;
-  readonly initialRolePreset?: EmbedRolePreset;
+  readonly portal: PortalContextValue;
+  readonly app: WowViewApp;
+  readonly fetcher: Fetcher;
   readonly children: ReactNode;
 }) {
-  const [storeTier, setStoreTier] = useState<WowViewStoreTier | null>(
-    null,
-  );
-  const [ready, setReady] = useState(false);
-  const [rolePreset, setRolePreset] =
-    useState<EmbedRolePreset>(initialRolePreset);
-  const [colorMode, setColorMode] = useState<ColorMode>(detectColorMode);
+  const [storeTier, setStoreTier] = useState<WowViewStoreTier | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [state, setState] = useState<Omit<DatasetsState, "refresh">>({
     datasets: [],
@@ -90,23 +91,16 @@ export function InsightsProvider({
   const bootedRef = useRef(false);
 
   useEffect(() => {
-    if (typeof document !== "undefined") {
-      document.documentElement.classList.toggle("dark", colorMode === "dark");
-    }
-  }, [colorMode]);
-
-  useEffect(() => {
     let active = true;
 
     async function load() {
       setState((current) => ({ ...current, status: "loading", error: null }));
       try {
         if (!bootedRef.current) {
-          const result = await services.app.ready();
+          const result = await app.ready();
           bootedRef.current = true;
           if (!active) return;
           setStoreTier(result.storeTier);
-          setReady(true);
           setState({
             datasets: result.datasets,
             duplicates: result.duplicates,
@@ -116,12 +110,11 @@ export function InsightsProvider({
           });
           return;
         }
-        const refreshed = await services.app.refreshDatasets();
+        const refreshed = await app.refreshDatasets();
         if (!active) return;
         setState({ ...refreshed, status: "success", error: null });
       } catch (caught: unknown) {
         if (!active) return;
-        setReady(true);
         setState((current) => ({
           ...current,
           status: "error",
@@ -134,11 +127,69 @@ export function InsightsProvider({
     return () => {
       active = false;
     };
-  }, [services, refreshTick]);
+  }, [app, refreshTick]);
 
   const refresh = useCallback(() => {
     setRefreshTick((n) => n + 1);
   }, []);
+
+  const datasetsState = useMemo<DatasetsState>(
+    () => ({ ...state, refresh }),
+    [state, refresh],
+  );
+
+  const datasetCards = useMemo<readonly DatasetCardMeta[]>(
+    () =>
+      state.datasets.map(({ id, entry }) => ({
+        id,
+        title: entry.title ?? app.engine.definitions.get(id)?.title ?? id,
+        target: entry.path === undefined ? id : { ...entry, path: entry.path },
+      })),
+    [state.datasets, app.engine],
+  );
+
+  const value = useMemo<InsightsContextValue>(
+    () => ({
+      ...portal,
+      app,
+      fetcher,
+      datasetsState,
+      datasetCards,
+      storeTier,
+      refresh,
+    }),
+    [portal, app, fetcher, datasetsState, datasetCards, storeTier, refresh],
+  );
+
+  return (
+    <InsightsContext.Provider value={value}>
+      {children}
+    </InsightsContext.Provider>
+  );
+}
+
+export function InsightsProvider({
+  services,
+  initialRolePreset = "analyst",
+  children,
+}: {
+  readonly services: InsightsServices;
+  readonly initialRolePreset?: EmbedRolePreset;
+  readonly children: ReactNode;
+}) {
+  const [rolePreset, setRolePreset] =
+    useState<EmbedRolePreset>(initialRolePreset);
+  const [colorMode, setColorMode] = useState<ColorMode>(detectColorMode);
+  const session = useSyncExternalStore(
+    services.session.subscribe,
+    services.session.get,
+  );
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.classList.toggle("dark", colorMode === "dark");
+    }
+  }, [colorMode]);
 
   const toggleColorMode = useCallback(() => {
     setColorMode((current) => {
@@ -152,54 +203,31 @@ export function InsightsProvider({
     });
   }, []);
 
-  const datasetsState = useMemo<DatasetsState>(
-    () => ({ ...state, refresh }),
-    [state, refresh],
-  );
-
-  const datasetCards = useMemo<readonly DatasetCardMeta[]>(
-    () =>
-      state.datasets.map(({ id, entry }) => ({
-        id,
-        title:
-          entry.title ??
-          services.app.engine.definitions.get(id)?.title ??
-          id,
-        target:
-          entry.path === undefined ? id : { ...entry, path: entry.path },
-      })),
-    [state.datasets, services.app.engine],
-  );
-
-  const value = useMemo<InsightsContextValue>(
+  const portal = useMemo<PortalContextValue>(
     () => ({
       services,
-      datasetsState,
-      datasetCards,
-      storeTier,
-      ready,
       rolePreset,
       colorMode,
       setRolePreset,
       toggleColorMode,
-      refresh,
     }),
-    [
-      services,
-      datasetsState,
-      datasetCards,
-      storeTier,
-      ready,
-      rolePreset,
-      colorMode,
-      toggleColorMode,
-      refresh,
-    ],
+    [services, rolePreset, colorMode, toggleColorMode],
   );
 
   return (
-    <InsightsContext.Provider value={value}>
-      {children}
-    </InsightsContext.Provider>
+    <PortalContext.Provider value={portal}>
+      {session ? (
+        <SessionProvider
+          key={session.id}
+          portal={portal}
+          app={session.app}
+          fetcher={session.fetcher}
+        >
+          {children}
+        </SessionProvider>
+      ) : (
+        children
+      )}
+    </PortalContext.Provider>
   );
 }

@@ -40,7 +40,7 @@ const HEIGHT_PRESETS = [360, 480, 620] as const;
 
 export function EmbedCenterPage() {
   const { locale, messages, engineMessages } = useI18n();
-  const { services, datasetCards, rolePreset, colorMode } = useInsights();
+  const { fetcher, datasetCards, rolePreset, colorMode } = useInsights();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const requestedDataset = searchParams.get("dataset");
@@ -278,7 +278,7 @@ export function EmbedCenterPage() {
               {mode === "quick-table" ? (
                 <QuickTable
                   key={`${selectedCard.id}:table:${interactive ? "i" : "s"}`}
-                  fetcher={services.fetcher}
+                  fetcher={fetcher}
                   dataset={selectedCard.target}
                   size="fill"
                   interaction={interactive ? "interactive" : "static"}
@@ -289,7 +289,7 @@ export function EmbedCenterPage() {
               ) : (
                 <QuickAnalysis
                   key={`${selectedCard.id}:analysis:${interactive ? "i" : "s"}`}
-                  fetcher={services.fetcher}
+                  fetcher={fetcher}
                   dataset={selectedCard.target}
                   size="fill"
                   interaction={interactive ? "interactive" : "static"}

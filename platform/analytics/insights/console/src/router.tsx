@@ -12,8 +12,10 @@
  */
 
 import { Navigate, type RouteObject } from "react-router";
+import { CallerGate } from "@/app/CallerGate.tsx";
 import { InsightsShell } from "@/app/InsightsShell.tsx";
 import { RouteError } from "@/app/RouteError.tsx";
+import { CallerPage } from "@/pages/CallerPage.tsx";
 import { DataPlazaPage } from "@/pages/DataPlazaPage.tsx";
 import { DashboardsPage } from "@/pages/DashboardsPage.tsx";
 import { EmbedCenterPage } from "@/pages/EmbedCenterPage.tsx";
@@ -25,12 +27,18 @@ export const insightsRoutes: RouteObject[] = [
     element: <InsightsShell />,
     errorElement: <RouteError />,
     children: [
-      { index: true, element: <Navigate to="/plaza" replace /> },
-      { path: "plaza", element: <DataPlazaPage /> },
-      { path: "explore", element: <ExplorePage /> },
-      { path: "dashboards", element: <DashboardsPage /> },
-      { path: "embed", element: <EmbedCenterPage /> },
-      { path: "*", element: <Navigate to="/plaza" replace /> },
+      { path: "caller", element: <CallerPage /> },
+      {
+        element: <CallerGate />,
+        children: [
+          { index: true, element: <Navigate to="/plaza" replace /> },
+          { path: "plaza", element: <DataPlazaPage /> },
+          { path: "explore", element: <ExplorePage /> },
+          { path: "dashboards", element: <DashboardsPage /> },
+          { path: "embed", element: <EmbedCenterPage /> },
+          { path: "*", element: <Navigate to="/plaza" replace /> },
+        ],
+      },
     ],
   },
 ];
