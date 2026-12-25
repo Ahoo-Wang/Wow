@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.runtime.subscription
 
-import me.ahoo.wow.runtime.sink.LostHistoryException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.nanoseconds
@@ -21,7 +20,7 @@ import kotlin.time.Duration.Companion.nanoseconds
 /**
  * A partition [subscription] cannot read, though its node runs it: each read of it has failed for [failingFor], the last
  * with a [failure] of that class, whose message may carry data and is in the log. It stands where it is until a read
- * succeeds ([ReadFailures]); a read that only the operator can end says how, its [remedy], which names no data.
+ * succeeds ([ReadFailures]); a check that only the operator can end says how, its [remedy], which names no data.
  */
 internal data class FailingPartition(
     val subscription: String,
@@ -42,7 +41,7 @@ internal data class FailingPartition(
  */
 internal class ReadFailures {
     /** The reads failing since [since] ([System.nanoTime]), the last with [failure]; read again since [again], if so. */
-    private class Failing(val since: Long, val failure: String, val remedy: String?, val again: Long? = null) {
+    private class Failing(val since: Long, val failure: String, val again: Long? = null) {
         fun over(now: Long): Boolean = again != null && now - again >= READS_ON.inWholeNanoseconds
     }
 
@@ -51,13 +50,13 @@ internal class ReadFailures {
 
     /** A read begins, [now]. */
     fun began(now: Long = System.nanoTime()) {
-        failing?.let { failing = Failing(it.since, it.failure, it.remedy, now) }
+        failing?.let { failing = Failing(it.since, it.failure, now) }
     }
 
     /** The read failed with [cause], [now]. */
     fun failed(cause: Exception, now: Long = System.nanoTime()) {
         val since = failing?.takeUnless { it.over(now) }?.since ?: now
-        failing = Failing(since, cause.javaClass.name, (cause as? LostHistoryException)?.remedy)
+        failing = Failing(since, cause.javaClass.name)
     }
 
     /** The read gave what it was to give. */
@@ -70,7 +69,7 @@ internal class ReadFailures {
     /** What [subscription] cannot read of [partition] at [now]; null while its reads do not fail. */
     fun of(subscription: String, partition: Int, now: Long): FailingPartition? =
         failing?.takeUnless { it.over(now) }
-            ?.let { FailingPartition(subscription, partition, (now - it.since).nanoseconds, it.failure, it.remedy) }
+            ?.let { FailingPartition(subscription, partition, (now - it.since).nanoseconds, it.failure) }
 
     companion object {
         /** How long a read goes on without an entry before it counts as one that succeeded. */

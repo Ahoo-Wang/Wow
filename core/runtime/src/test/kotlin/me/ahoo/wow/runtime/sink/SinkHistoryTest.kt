@@ -254,7 +254,7 @@ class SinkHistoryTest {
         }
         assertThrows<StorageUnavailableException> { runBlocking { history.before(next) } }
         destination.marks.toMap().assert().isEqualTo(marks)
-        history.check(0)
+        history.awaitChecked(0)
         history.before(next)
         destination.marks.getValue(0).version.assert().isEqualTo(2)
     }
