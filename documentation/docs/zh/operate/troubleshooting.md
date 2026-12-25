@@ -28,6 +28,8 @@ outline: deep
 | 没有命令传输 | 某个 Saga 向另一个上下文发命令，而节点既没有 Kafka 也没有内存主题 | 设置 `wow.kafka.bootstrap-servers`，或在开发中运行，主题保存在它的 JVM 里（`wow.transport`） |
 | 缺少主题，或命令主题的分区数不对 | `wow.kafka.ddl: validate`，而运维人员没有按日志的需要创建主题 | 创建主题：命令主题的分区数恰好是 `wow.log.partitions`（[Kafka](./kafka#creating-topics)） |
 | 另一种格式的结构 | 一张以本版本 Wow 不读取的格式记录的表 | 用写下它的那个 Wow 版本打开它，或者从空的存储开始；绝不要编辑 `wow_format` |
+| The log of `<type>` is on the store …, but the store … holds its commits | 在类型第一次提交之后改了 `wow.log.store` 或类型自己的 `log.store`：节点会读取空日志，并开始第二份历史 | 重新指定保存这些提交的存储（[多个数据库](./postgresql#several-databases)） |
+| The store … cannot say whether it holds commits of `<type>` | 节点启动时会问其他每个能保存日志的存储，只保存快照的也会被问到：它的账号读不了日志的登记表，或者它没有应答 | 给账号授予日志写明的权限（[PostgreSQL](./postgresql#manage-the-schema)、[MongoDB](./mongodb#several-databases)）；没有应答时，异常的 cause 说明原因，恢复这个存储后再启动 |
 | 契约与其 api 模块的类型版本不一致 | 一个上下文的契约所列的类，类路径上只有一部分：一个版本的契约配上另一个版本的类型，Maven 构建分别解析两者时就可能这样 | 依赖 api 模块的同一个版本，它的 jar 与分类器 `contract` 一起（[构建因契约失败](#a-build-fails-over-contracts)） |
 | The Manifest fragments could not be read: fragment … refers to schemas it does not hold | 类路径上节点自己的某个片段指名了它自己的 `$defs` 没有的 schema，即使另一个片段持有它：最常见的是由较早版本的 Wow Gradle 插件补全的片段，它可能缺少订阅按类型接收的对端事件的 schema，或者它所定时的命令的 schema；其次是不由构建写出的片段，手写的，或者构建之后被改过的。构建同样会拒绝这样的片段。对端的契约不受此约束 | 用这个版本的 Wow Gradle 插件（`me.ahoo.wow`）重新构建该模块，它会写出片段所指名的每个 schema；或者给手写的片段补上它指名的 schema（[Manifest](../guide/manifest)） |
 | The Manifest fragments could not be read: fragment … is not a Manifest: … is not a schema reference | 节点自己的某个片段没有以 `#/$defs/<key>` 的形式指名状态、命令或事件的 schema（写成了裸名字、另一个文档的指针或者 URL），而构建从不这样写 | 用 Wow Gradle 插件生成这个片段，或者把每个这样的 schema 写成 `#/$defs/<key>`，`<key>` 是它的 schema 在片段 `$defs` 中的键 |

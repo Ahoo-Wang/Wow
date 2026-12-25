@@ -16,7 +16,9 @@ package me.ahoo.wow.spring.boot.store
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Dependencies
@@ -34,12 +36,15 @@ import me.ahoo.wow.runtime.store.StoreLayout
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.log.TailPolling
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.store.CoveredSnapshots
 import me.ahoo.wow.spi.store.CoveringCheckpoints
+import me.ahoo.wow.spi.store.HeldLogs
 import me.ahoo.wow.spi.store.Opened
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.StoreConfig
@@ -435,6 +440,34 @@ class HostStoresTest {
         }
         assertThrows<IllegalArgumentException> { TailPolling(kotlin.time.Duration.ZERO, 1.seconds) }
     }
+
+    @Test
+    fun `a memory store holds the types with a commit, each at the store itself, and opens no log to tell`(): Unit =
+        runBlocking {
+            val stores = memory("a", "b")
+            val (a, b) = stores.values.toList()
+            suspend fun Store.placeOf(type: AggregateType) = checkNotNull(facet(HeldLogs::class.java)).placeOf(type)
+            a.placeOf(account).assert().isNull()
+            a.openedLog(BANK).assert().isNull()
+
+            listOf(a, b).forEach { it.log(BANK, 4).append(opened(account.ref("t", "x"))) }
+            a.placeOf(account).assert().isSameAs(a)
+            b.placeOf(account).assert().isSameAs(b)
+            a.placeOf(AggregateType(BANK, "other")).assert().isNull()
+            a.placeOf(AggregateType("ledger", "entry")).assert().isNull()
+        }
+
+    /** The first stream of [ref]. */
+    private fun opened(ref: AggregateRef) = EventStreamRecord(
+        ref,
+        1,
+        "c-${ref.id}",
+        "r-${ref.id}",
+        "${ref.type}.Open",
+        0,
+        listOf(EventRecord("${ref.type}.Opened", 1, "{}")),
+        Scope.NONE,
+    )
 
     @Test
     fun `a store that cannot be opened is refused`() {

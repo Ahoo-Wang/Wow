@@ -82,6 +82,9 @@ class ContextBackends @InternalWowApi constructor(
      */
     @InternalWowApi
     val covering: CoveringCheckpoints? = null,
+    /** Where the host's configuration places the logs among the node's stores; null for backends opened without one. */
+    @InternalWowApi
+    val placements: LogPlacements? = null,
 ) {
     /** The snapshots the write side and the state readers read: each type's primary target. */
     val primarySnapshots: SnapshotStore? get() = snapshots?.primary
@@ -126,6 +129,7 @@ class ContextBackends @InternalWowApi constructor(
         stores: PlacedStores = this.stores,
         snapshotTails: SnapshotTailReaders = this.snapshotTails,
         covering: CoveringCheckpoints? = this.covering,
+        placements: LogPlacements? = this.placements,
     ): ContextBackends = ContextBackends(
         log,
         checkpoints,
@@ -139,6 +143,7 @@ class ContextBackends @InternalWowApi constructor(
         stores,
         snapshotTails,
         covering,
+        placements,
     )
 
     override fun toString(): String =
