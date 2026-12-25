@@ -58,7 +58,7 @@ Tags are written as `name=value`; a tag without a value takes the value its name
 | `wow.subscription.undecodable.messages` | Counter | `messaging.destination.name`, `wow.outcome` | Messages of a topic this version cannot decode, parked (`wow.outcome=parked`) or skipped (`wow.outcome=skipped`) |
 | `wow.timer.delay` | Timer | `wow.context` | How late a timer fires after its due time |
 | `wow.subscription.offset.gaps` | Counter | `messaging.destination.name` | Reads of a topic that were to start from an offset its partition no longer holds: messages lost to its retention |
-| `wow.subscription.trimmed.starts` | Counter | `messaging.destination.name` | Partitions of a topic first read from its beginning whose first records were already deleted, so read from the first one retained: no offset gap, but what was deleted, a command say, is never handled |
+| `wow.subscription.trimmed.starts` | Counter | `messaging.destination.name` | Partitions of a topic first read from its beginning, or from an instant, whose first records were already deleted, so read from the first one retained: no offset gap, but what was deleted, a command say, is never handled |
 
 ### Access attributes
 

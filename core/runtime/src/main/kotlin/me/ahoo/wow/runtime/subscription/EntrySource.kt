@@ -107,7 +107,8 @@ internal interface EntrySource {
     /**
      * The checkpoint a subscription without one starts from in [partition], as [start] says. A
      * [me.ahoo.wow.spi.transport.TransportUnavailableException] says that the source cannot tell it now: it is asked
-     * again before the partition is read ([WorkerStarts.opening]).
+     * again before the partition is read ([WorkerStarts.opening]). An instant may take reading the whole partition to
+     * find: it is asked for only once the partition is read ([StartSearch]).
      */
     suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long
 

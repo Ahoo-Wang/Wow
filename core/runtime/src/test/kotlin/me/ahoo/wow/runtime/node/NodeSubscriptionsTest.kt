@@ -145,6 +145,14 @@ class NodeSubscriptionsTest {
         }
 
     @Test
+    fun `a partition searched for where a subscription starts is never caught up, an empty one either`() {
+        PartitionView(0, position = 0, runs = true, head = 0).lag.assert().isEqualTo(0L)
+        PartitionView(0, position = 0, runs = true, head = 0, locating = true).lag.assert().isEqualTo(1L)
+        PartitionView(0, position = 0, runs = true, head = 9, locating = true).lag.assert().isEqualTo(9L)
+        PartitionView(0, position = 0, runs = true, locating = true).lag.assert().isNull()
+    }
+
+    @Test
     fun `a node not running yet shows where the checkpoints stand, and neither counts nor tells orphans`(): Unit =
         runBlocking {
             val checkpoints = backends.backends(BANK).checkpoints

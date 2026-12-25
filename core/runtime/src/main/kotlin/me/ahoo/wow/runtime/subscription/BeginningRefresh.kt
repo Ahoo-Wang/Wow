@@ -79,7 +79,8 @@ private suspend fun moveWorkerAndTrack(
 
 /**
  * Holds back what is parked now in [partition] of [run] (fenced by the worker's marks so a parking resolved meanwhile
- * is never re-parked in memory, #9781) and moves [worker] to [checkpoint], its leader epoch with it.
+ * is never re-parked in memory, #9781) and moves [worker] to [checkpoint], its leader epoch with it: from then on its
+ * position says how far it has come.
  */
 internal suspend fun moveWorkerTo(
     run: Running,
@@ -96,4 +97,5 @@ internal suspend fun moveWorkerTo(
         val position = LogPosition(partition, checkpoint.position)
         worker.accept(PassedOverMessage.entryOf(position, checkpoint.leaderEpoch))
     }
+    worker.saves.locating = false
 }

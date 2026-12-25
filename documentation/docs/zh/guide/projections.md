@@ -115,7 +115,7 @@ class ShipmentNotifier(private val notifications: BuyerNotifications) {
 可以通过 `@OnEvent(start = ...)` 或宿主配置 `wow.subscriptions.[<context>.<processor.function>].start` 覆盖默认行为，支持 `beginning`、`end` 或 ISO-8601 时间戳：
 
 - **时间戳起始语义**：订阅会从每个分区按日志顺序第一个写入时间不早于该时刻的条目开始消费，并处理其后的所有条目（不论后续条目的写入时间）——因为写入时间在日志中并非严格单调，且导入提交的写入时间是导入执行的时刻而非声明的业务时间（参见[从其他系统导入](./importing#what-the-declared-time-changes)）。若尚无符合条件的条目，则从末尾开始。
-- **首次启动扫描**：为定位该条目，订阅在分区首次启动时会从头扫描分区（不处理该时刻之前的条目），日志较长时会耗时片刻；节点会在扫描开始和结束时各记录一条日志。
+- **首次启动扫描**：为定位该条目，订阅在分区首次启动时会从头扫描分区（不处理该时刻之前的条目），日志较长时会耗时片刻；节点会在扫描开始和结束时各记录一条日志。扫描与分区的其他工作并行：期间节点照常启动、接收命令并运行其他订阅。起始时刻相同的订阅共用一次扫描，每个日志或主题同时至多进行 `wow.subscription.max-catch-ups` 次扫描。起点找到后才保存为检查点，所以在此之前停止的节点会重新扫描；在此之前订阅也不会显示为已追平：它的 `wow.subscription.backlog` 始终大于 0，`wow.subscription.progress` 始终为 0。
 - **检查点优先**：起始位点配置仅在订阅尚无检查点时生效；一旦产生检查点，后续始终从检查点续跑。
 
 ## 重建读模型 {#rebuild-a-read-model}

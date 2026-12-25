@@ -399,8 +399,7 @@ class SubscriptionRuntime internal constructor(
         }
         run.partitions.values.forEach { part ->
             val start = starts.getValue(part.partition)
-            val attached = worker(run, part, start)
-            part.runner.attach(attached, workerStarts.placing(run, part.partition, attached, start))
+            workerStarts.attach(run, part, worker(run, part, start), start)
         }
     }
 
@@ -613,13 +612,5 @@ class SubscriptionRuntime internal constructor(
         }
     }
 }
-
-/**
- * Where [subscription] stands in [partition] of its source: every entry up to the sequence [watermark] is complete,
- * and [inFlight] entries above it are taken and not yet below it, the window its in-flight bound
- * ([SubscriptionOptions.maxInFlight]) limits.
- */
-@InternalWowApi
-data class SubscriptionPosition(val subscription: String, val partition: Int, val watermark: Long, val inFlight: Int)
 
 private val logger = KotlinLogging.logger {}

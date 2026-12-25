@@ -105,9 +105,13 @@ internal class PartitionRun(
     /** Whether the partition reads: not held back, nor waiting for a catch-up permit. */
     val reading: Boolean get() = runner.reading
 
-    /** Adds [worker] to the partition, recording its beginning checkpoint when this start placed it there. */
+    /**
+     * Adds [worker] to the partition, recording its beginning checkpoint when this start placed it there, or that it is
+     * yet to find where it starts.
+     */
     fun take(worker: SubscriptionWorker, start: WorkerStart) {
         workers += worker
+        worker.saves.locating = start.search != null
         start.placedAtBeginning?.let { recordBeginning(worker, it) }
     }
 

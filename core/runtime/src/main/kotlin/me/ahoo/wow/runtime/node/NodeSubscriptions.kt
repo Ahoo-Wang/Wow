@@ -84,25 +84,26 @@ private fun logViews(
     sample: NodeSample
 ): List<SubscriptionView> {
     val checkpoints = saved.associate { (it.subscription to it.partition) to it.position }
-    val watermarks = runtime.positions().associate { (it.subscription to it.partition) to it.watermark }
+    val positions = runtime.positions().associateBy { it.subscription to it.partition }
     val paused = runtime.paused().associateBy { it.subscription to it.partition }
     val throttled = runtime.throttled().associateBy { it.subscription to it.partition }
     val stalled = runtime.stalled().associateBy { it.subscription to it.partition }
     return runtime.subscriptionIds.map { id ->
         val name = id.name
-        val partitions = (checkpoints.keys + watermarks.keys).filter { it.first == name }.map { it.second }.sorted()
+        val partitions = (checkpoints.keys + positions.keys).filter { it.first == name }.map { it.second }.sorted()
         val views = partitions.map { partition ->
             val key = name to partition
-            when (val watermark = watermarks[key]) {
+            when (val position = positions[key]) {
                 null -> PartitionView(partition, checkpoints.getValue(key))
                 else -> PartitionView(
                     partition,
-                    watermark,
+                    position.watermark,
                     runs = true,
                     head = sample.heads[runtime.shown() to partition]?.end,
                     paused = paused[key],
                     throttled = throttled[key],
                     stalledFor = stalled[key]?.stalledFor,
+                    locating = position.locating,
                 )
             }
         }
@@ -181,7 +182,8 @@ data class SubscriptionView(
  * Where a subscription stands in [partition]: every entry up to [position] is complete. In a partition this node
  * [runs], [position] is its live watermark, [head] the head the last sample read (null when it read none), and the
  * partition may be [paused] on a systemic failure, [throttled] by backpressure, or stalled for [stalledFor] (carrying
- * no aggregate id); in another, [position] is its saved checkpoint, which the node that runs it moves.
+ * no aggregate id); in another, [position] is its saved checkpoint, which the node that runs it moves. While [locating],
+ * the subscription still looks for the instant it starts at, and stands at 0 until it has found it.
  */
 @InternalWowApi
 data class PartitionView(
@@ -192,7 +194,8 @@ data class PartitionView(
     val paused: PausedPartition? = null,
     val throttled: ThrottledPartition? = null,
     val stalledFor: Duration? = null,
+    val locating: Boolean = false,
 ) {
-    /** How many entries of the log the subscription is behind [head]; null without one. */
-    val lag: Long? get() = head?.let { (it - position).coerceAtLeast(0) }
+    /** How many entries of the log the subscription is behind [head], never 0 while [locating]; null without one. */
+    val lag: Long? get() = head?.let { (it - position).coerceAtLeast(if (locating) 1 else 0) }
 }

@@ -90,8 +90,8 @@ The spans carry the context, aggregate, tenant, command and subscription as attr
 | `wow.command.refusals` | Counter | Commands that ended before the kernel took them: refusals, busy lanes or nodes, unavailable stores |
 | `wow.command.rejections` | Counter | Commands their aggregate rejected, with or without events, by the rejection's code: business outcomes, not failures |
 | `wow.subscription.lag` | Timer | From a commit to a subscription handling it; none for a commit its filter passes over, such as one without the event a handler names |
-| `wow.subscription.backlog` | Gauge | The entries of a partition, of a log or a topic, after a subscription's position |
-| `wow.subscription.progress` | Gauge | A subscription's position over the partition's head, 0 to 1: a rebuild's progress |
+| `wow.subscription.backlog` | Gauge | The entries of a partition, of a log or a topic, after a subscription's position; above 0 while it still looks for the instant it starts at |
+| `wow.subscription.progress` | Gauge | A subscription's position over the partition's head, 0 to 1: a rebuild's progress; 0 while it still looks for the instant it starts at |
 | `wow.subscription.parked.aggregates` | Gauge | The aggregates a subscription has parked |
 | `wow.subscription.paused.partitions` | Gauge | The partitions a subscription has paused on a systemic failure |
 | `wow.subscription.stalled` | Gauge | How long, in seconds, a subscription's oldest attempt in a partition has run, once that is its stalled-after or longer |
