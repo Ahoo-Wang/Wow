@@ -274,13 +274,18 @@ class ValueClassContainersTest {
     value class Tree(val children: List<Tree>)
 
     data class OfNext(val v: List<Next>)
+    data class OfNextKeys(val v: Map<Next, Int>)
     data class OfTree(val v: Tree, val l: List<Tree>)
 
     @Test
     fun `the fingerprint of one that holds itself is told, and does not end the stack`() {
-        StateJson.shape(OfNext::class.java).assert().isEqualTo("{v:java.util.List<${Next::class.java.name}>}")
-        // Told again of the same mapper: the mark of what a visitor is within is taken back.
-        StateJson.shape(OfNext::class.java).assert().isEqualTo("{v:java.util.List<${Next::class.java.name}>}")
+        // An Optional, whose value is such an Optional: the one a level up.
+        StateJson.shape(OfNext::class.java).assert().isEqualTo("{v:java.util.List<java.util.Optional<^1>>}")
+        // A key is written by its class alone, which a visitor is asked of. Told again of the same mapper: the mark of
+        // what a visitor is within is taken back.
+        val byKey = "{v:java.util.Map<${Next::class.java.name},java.lang.Integer>}"
+        StateJson.shape(OfNextKeys::class.java).assert().isEqualTo(byKey)
+        StateJson.shape(OfNextKeys::class.java).assert().isEqualTo(byKey)
         StateJson.fingerprint(OfTree::class.java).assert().hasSize(16)
         val tree = Tree(listOf(Tree(emptyList()), Tree(listOf(Tree(emptyList())))))
         mapper.readValue<OfTree>(mapper.writeValueAsString(OfTree(tree, listOf(tree)))).assert()

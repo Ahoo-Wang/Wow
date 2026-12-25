@@ -94,6 +94,60 @@ class StateFingerprintParityTest {
             .containsExactlyInAnyOrderElementsOf(discriminators(row.state, row.name, row.typeId))
     }
 
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed interface Payment {
+        @JsonTypeName("card")
+        data class Card(val number: String) : Payment
+
+        @JsonTypeName("cash")
+        data class Cash(val amount: Int) : Payment
+    }
+
+    @JvmInline
+    value class Tender(val payment: Payment)
+
+    @JvmInline
+    value class Payments(val all: List<Payment>) : List<Payment> by all
+
+    class Boxed(val payment: Payment, val tenders: List<Tender>, val lists: List<Payments>)
+
+    /** What a container boxes (#11157): the build asks for the schema of a [Tender], and derives that of [Payments]. */
+    @Test
+    fun `a value class in a list has the type ids of what it holds in both`() {
+        val payment = "\"\$ref\":\"#/\$defs/${Payment::class.java.name}\""
+        val manifest = SchemaIntrospector(
+            javaClass.classLoader,
+            schemaOverrides = mapOf(Tender::class.java.name to "{$payment}"),
+        ).complete(stateFragment(Boxed::class.java))
+        val ids = Polymorphs.alternatives(
+            manifest.defs,
+            Polymorphs.property(manifest.defs, Boxed::class.java, "payment")
+        )
+            .map { Polymorphs.constOf(it, "kind") as String }
+        val properties = SchemaIntrospectorFixtures.defOf(manifest, Boxed::class.java)["properties"] as Map<*, *>
+        val list = (properties["lists"] as Map<*, *>)["items"] as Map<*, *>
+        listOf(
+            Polymorphs.property(manifest.defs, Boxed::class.java, "tenders"),
+            Polymorphs.resolved(manifest.defs, list["items"] as Map<*, *>),
+        ).forEach { held ->
+            Polymorphs.alternatives(manifest.defs, held).map { Polymorphs.constOf(it, "kind") }.assert().isEqualTo(ids)
+        }
+
+        // Each on its own, since one met again is a number.
+        class TendersAlone(val held: List<Tender>)
+        class ListsAlone(val held: List<Payments>)
+        listOf(
+            StateJson.shape(TendersAlone::class.java).removeSurrounding("{held:java.util.List<", ">}"),
+            StateJson.shape(ListsAlone::class.java).removeSurrounding("{held:java.util.List<java.util.List<", ">>}"),
+        ).forEach { shape ->
+            Shape.of(shape).typeId.assert().isEqualTo("kind")
+            Shape.of(shape).ids.assert().containsExactlyInAnyOrderElementsOf(ids)
+        }
+        // And the Manifest carries the fingerprint that a snapshot does.
+        manifest.contexts.single().aggregates.single().state.fingerprint.assert()
+            .isEqualTo(StateJson.fingerprint(Boxed::class.java))
+    }
+
     /** Jackson also finds the subclass this sealed type does not list. */
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
     @JsonSubTypes(JsonSubTypes.Type(Partial.Listed::class, name = "listed"))
