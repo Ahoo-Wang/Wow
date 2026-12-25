@@ -62,8 +62,9 @@ internal class AttemptScope(
     /** Whether [now] is the time the command declares, not the clock's ([writtenAt]). */
     val declaresTime: Boolean = false,
 ) : DecideScope, KernelLifecycle.MetadataScope {
-    private var compensations: MutableList<suspend () -> Unit>? = null
-    private var afterAppendActions: MutableList<suspend () -> Unit>? = null
+    private var compensations: ArrayDeque<suspend () -> Unit>? = null
+    private var afterAppendActions: ArrayDeque<suspend () -> Unit>? = null
+    private var settled = false
 
     /**
      * Whether the decide function registered an after-append action of its own ([afterAppend]), which may read the
@@ -138,6 +139,9 @@ internal class AttemptScope(
     }
 
     override suspend fun reserve(namespace: String, key: String, tenancy: ReservationTenancy): Boolean {
+        if (settled) {
+            throw Misuse.State("Cannot reserve a key after the attempt has settled.")
+        }
         val keys = reservations ?: throw Misuse.State("Reserving a key needs a kernel with a ReservationStore.")
         val scope = scopeOf(namespace, tenancy)
         val reservation = ReservationKey(namespace, scope.digestOf(key), scope.isSystem)
@@ -165,6 +169,9 @@ internal class AttemptScope(
     }
 
     override fun release(namespace: String, key: String, tenancy: ReservationTenancy) {
+        if (settled) {
+            throw Misuse.State("Cannot release a key after the attempt has settled.")
+        }
         val keys = reservations ?: throw Misuse.State("Releasing a key needs a kernel with a ReservationStore.")
         val scope = scopeOf(namespace, tenancy)
         val reservation = ReservationKey(namespace, scope.digestOf(key), scope.isSystem)
@@ -186,7 +193,7 @@ internal class AttemptScope(
         ReservationScope.of(command.ref.type, command.ref.tenantId, namespace, tenancy)
 
     override fun onAppendFailure(compensation: suspend () -> Unit) {
-        (compensations ?: ArrayList<suspend () -> Unit>().also { compensations = it }) += compensation
+        (compensations ?: ArrayDeque<suspend () -> Unit>().also { compensations = it }).addLast(compensation)
     }
 
     /** A new id of the node's generators: UUIDv7 on a node, a new sequential id in the test DSL. */
@@ -199,28 +206,31 @@ internal class AttemptScope(
 
     /** Registers [action] to run once this attempt's stream commits, with the decide function's [afterAppend]s. */
     private fun onCommitted(action: suspend () -> Unit) {
-        (afterAppendActions ?: ArrayList<suspend () -> Unit>().also { afterAppendActions = it }) += action
+        (afterAppendActions ?: ArrayDeque<suspend () -> Unit>().also { afterAppendActions = it }).addLast(action)
     }
 
     /**
-     * Runs the compensations, latest first, each in its own coroutine scope so a failing child launched on
-     * `currentCoroutineContext()` cannot cancel remaining compensations (#11061); their failures join [cause] when
-     * there is one, else they are logged. They run whether or not the attempt is cancelled: an attempt cancelled while
-     * deciding, say a saga's lane stopped by a handover, must still undo what its decide functions did outside the
-     * log. A fatal error of the JVM one of them meets ([isFatal]) is thrown once they all ran, [cause] joining it: it
-     * is the node's, never a failure to log and go on from.
+     * Runs the compensations, latest first (including any registered by a running compensation, #11164), each in its
+     * own coroutine scope so a failing child launched on `currentCoroutineContext()` cannot cancel remaining
+     * compensations (#11061); their failures join [cause] when there is one, else they are logged. They run whether or
+     * not the attempt is cancelled: an attempt cancelled while deciding, say a saga's lane stopped by a handover, must
+     * still undo what its decide functions did outside the log. A fatal error of the JVM one of them meets ([isFatal])
+     * is thrown once they all ran (including hooks registered meanwhile), [cause] joining it: it is the node's, never a
+     * failure to log and go on from.
      */
     suspend fun compensate(cause: Throwable? = null) {
+        settled = true
         val registered = compensations ?: return
         var fatal: Throwable? = null
         withContext(NonCancellable) {
-            registered.asReversed().forEach { compensation ->
-                val failure = isolatedFailure(compensation) ?: return@forEach
+            while (registered.isNotEmpty()) {
+                // Taken off before it runs: one it registers is then the latest, and runs next (#11164).
+                val failure = isolatedFailure(registered.removeLast()) ?: continue
                 if (isFatal(failure)) {
                     fatal = fatal ?: failure
-                    return@forEach
+                } else {
+                    cause?.addSuppressed(failure) ?: logger.warn(failure) { "A compensation failed." }
                 }
-                cause?.addSuppressed(failure) ?: logger.warn(failure) { "A compensation failed." }
             }
         }
         fatal?.let { error ->
@@ -230,17 +240,18 @@ internal class AttemptScope(
     }
 
     /**
-     * Runs the after-append actions uncancelled, each in its own coroutine scope so a failing child launched on
-     * `currentCoroutineContext()` cannot cancel sibling hooks or fail the committed command (#11061): a failure of one
-     * is logged, the events being committed; a fatal error of the JVM one meets ([isFatal]) is thrown once they all
-     * ran.
+     * Runs the after-append actions uncancelled, in the order registered (including any registered by a running action,
+     * #11164), each in its own coroutine scope so a failing child launched on `currentCoroutineContext()` cannot cancel
+     * sibling hooks or fail the committed command (#11061): a failure of one is logged, the events being committed; a
+     * fatal error of the JVM one meets ([isFatal]) is thrown once they all ran (including hooks registered meanwhile).
      */
     suspend fun afterAppend() {
+        settled = true
         val registered = afterAppendActions ?: return
         var fatal: Throwable? = null
         withContext(NonCancellable) {
-            registered.forEach { action ->
-                val failure = isolatedFailure(action) ?: return@forEach
+            while (registered.isNotEmpty()) {
+                val failure = isolatedFailure(registered.removeFirst()) ?: continue
                 if (isFatal(failure)) {
                     fatal = fatal ?: failure
                 } else {
