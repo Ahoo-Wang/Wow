@@ -1,0 +1,27 @@
+{
+  "about": "Cross-language path segment acceptance table shared by Kotlin (:client HttpTransport.unsendable) and TypeScript (@ahoo-wang/wow-client pathSegment): refuses empty values, any segment part between '/' or '\\\\' that equals '.' or '..' once cut at ';', and unpaired UTF-16 surrogates.",
+  "cases": [
+    {"what": "empty string", "value": "", "allowed": false},
+    {"what": "dot", "value": ".", "allowed": false},
+    {"what": "double dot", "value": "..", "allowed": false},
+    {"what": "dot with matrix parameter", "value": ".;v=1", "allowed": false},
+    {"what": "double dot with matrix parameter", "value": "..;x", "allowed": false},
+    {"what": "nested double dot with forward slashes", "value": "a/../b", "allowed": false},
+    {"what": "nested dot with forward slashes", "value": "a/./b", "allowed": false},
+    {"what": "nested double dot with backslashes", "value": "a\\..\\b", "allowed": false},
+    {"what": "nested dot with backslashes", "value": "a\\.\\b", "allowed": false},
+    {"what": "trailing dot segment after slash", "value": "a/.", "allowed": false},
+    {"what": "leading double dot with matrix parameter after slash", "value": "/..;jsessionid=1/x", "allowed": false},
+    {"what": "mixed slash and backslash around dot-dot matrix", "value": "a\\..;p/b", "allowed": false},
+    {"what": "triple dot", "value": "...", "allowed": true},
+    {"what": "dots inside identifier", "value": "a..b", "allowed": true},
+    {"what": "hidden name starting with dot", "value": ".hidden", "allowed": true},
+    {"what": "name ending with dot", "value": "a.", "allowed": true},
+    {"what": "normal slash inside segment", "value": "a/b", "allowed": true},
+    {"what": "normal backslash inside segment", "value": "a\\b", "allowed": true},
+    {"what": "semicolon alone", "value": ";", "allowed": true},
+    {"what": "matrix parameter on ordinary name", "value": "order;v=1", "allowed": true},
+    {"what": "percent-encoded double dot literal", "value": "%2e%2e", "allowed": true},
+    {"what": "ordinary aggregate id", "value": "order-123", "allowed": true}
+  ]
+}

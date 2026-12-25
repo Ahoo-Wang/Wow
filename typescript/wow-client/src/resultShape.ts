@@ -11,10 +11,18 @@
  * limitations under the License.
  */
 
-import { CommandResultStatus, type RefusedResult } from './wire.js';
+import { CommandResultStatus, type RefusedResult, Stage } from './wire.js';
 
 /** The `CommandResult` format version this client reads (`CommandResult.FORMAT`, internal). */
 export const COMMAND_RESULT_FORMAT = 1;
+
+/** Context or subscription name grammar matching Kotlin `WaitHeader.isName`. */
+const HOP_NAME = /^[A-Za-z0-9_.-]+$/;
+
+const INT32_MIN = -2_147_483_648;
+const INT32_MAX = 2_147_483_647;
+const INT64_MIN = -9_223_372_036_854_775_808;
+const INT64_MAX_EXCLUSIVE = 9_223_372_036_854_775_808;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -43,14 +51,24 @@ function isCommandRef(value: unknown): boolean {
 function isHopShape(value: unknown): boolean {
   if (!isRecord(value)) return false;
   const { stage, context, subscription } = value;
+  if (typeof stage !== 'string') return false;
+  if (
+    context !== undefined &&
+    context !== null &&
+    (typeof context !== 'string' || !HOP_NAME.test(context))
+  ) {
+    return false;
+  }
+  if (stage === Stage.HANDLED) {
+    return typeof subscription === 'string' && HOP_NAME.test(subscription);
+  }
+  if (stage === Stage.ACCEPTED || stage === Stage.COMMITTED) {
+    return subscription === undefined || subscription === null;
+  }
   return (
-    typeof stage === 'string' &&
-    (context === undefined ||
-      context === null ||
-      typeof context === 'string') &&
-    (subscription === undefined ||
-      subscription === null ||
-      typeof subscription === 'string')
+    subscription === undefined ||
+    subscription === null ||
+    isNonBlankString(subscription)
   );
 }
 
@@ -86,6 +104,17 @@ function isErrorInfoShape(value: unknown): boolean {
   );
 }
 
+function isTransformedFromShape(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const { command, aggregateId } = value;
+  return (
+    isNonBlankString(command) &&
+    (aggregateId === undefined ||
+      aggregateId === null ||
+      isNonBlankString(aggregateId))
+  );
+}
+
 /**
  * Whether `value` is a readable {@link RefusedResult} of
  * {@link COMMAND_RESULT_FORMAT} (internal): carries the required structural
@@ -104,7 +133,12 @@ export function isReadableResult(value: unknown): value is RefusedResult {
     ref,
     hop,
     function: fn,
+    version,
+    duplicate,
+    results,
+    derived,
     signalTime,
+    transformedFrom,
     error,
     chainEnded,
     pending,
@@ -115,11 +149,45 @@ export function isReadableResult(value: unknown): value is RefusedResult {
     typeof requestId !== 'string' ||
     typeof correlationId !== 'string' ||
     typeof status !== 'string' ||
+    // JS JSON.parse rounds integers past 2^53 (and 1.0 equals 1); bound to signed int64 range.
     typeof signalTime !== 'number' ||
     !Number.isInteger(signalTime) ||
+    signalTime < INT64_MIN ||
+    signalTime >= INT64_MAX_EXCLUSIVE ||
     !isCommandRef(ref) ||
     !isHopShape(hop) ||
     !isFunctionInfoShape(fn)
+  ) {
+    return false;
+  }
+  if (
+    version !== undefined &&
+    version !== null &&
+    (typeof version !== 'number' ||
+      !Number.isInteger(version) ||
+      version < INT32_MIN ||
+      version > INT32_MAX)
+  ) {
+    return false;
+  }
+  if (duplicate !== undefined && typeof duplicate !== 'boolean') return false;
+  if (
+    results !== undefined &&
+    (!isRecord(results) || !Object.values(results).every(item => item !== null))
+  ) {
+    return false;
+  }
+  if (
+    transformedFrom !== undefined &&
+    transformedFrom !== null &&
+    !isTransformedFromShape(transformedFrom)
+  ) {
+    return false;
+  }
+  if (
+    derived !== undefined &&
+    (!Array.isArray(derived) ||
+      !derived.every(item => typeof item === 'string'))
   ) {
     return false;
   }

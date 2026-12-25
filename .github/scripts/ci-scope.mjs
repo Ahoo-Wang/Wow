@@ -69,6 +69,31 @@ const PACKAGE = 'package';
 const JVM = 'jvm';
 const JVM_PATH =
   /^(?:deploy\/helm\/wow-service\/(?:(?!(?:tests|ci)\/).+|tests\/deployment_test\.yaml)$|(?:api|bom|build-logic|compiler|core|query|backends|edge|host|extensions|migration|platform|test\/(?:architecture|code-coverage-report|routing-spike|lease-spike|test-dsl|test-query|test-spring-boot|tck|tck-containers|matrix|simulation|benchmarks\/(?:server|search-server|subscriptions-server|load|harness)|migration-rehearsal|spi-consumer|publication-consumer)|examples\/(?:eshop|quickstart)|gradle|config|\.github\/gradle)\/|(?:build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew|test\/benchmarks\/build-stamp\.gradle\.kts)$|\.github\/workflows\/ci\.yml$)/;
+// TypeScript fixtures read directly by Kotlin unit tests and Gradle test inputs:
+// a change to any of them must run the JVM check shard(s) of every reading module.
+export const KOTLIN_TS_FIXTURES = new Map([
+  ['typescript/wow-client/test/fixtures/wire-names.json', [':api']],
+  ['typescript/wow-client/test/fixtures/scope-spellings.json', [':api']],
+  [
+    'typescript/wow-client/fixtures/manifest-requires-cases.json',
+    [':manifest'],
+  ],
+  ['typescript/wow-client/test/fixtures/problem-members.json', [':http']],
+  ['typescript/wow-client/test/fixtures/dataset-descriptor.json', [':query']],
+  [
+    'typescript/wow-generator/test/fixtures/name-rules.json',
+    [':api', ':manifest', ':manifest-tools'],
+  ],
+  ['typescript/wow-generator/test/fixtures/shape-matrix.json', [':http']],
+  [
+    'typescript/wow-ai-tools/test/fixtures/manifest-definitions.json',
+    [':manifest-tools'],
+  ],
+  [
+    'typescript/storybook/stories/view-engine/integration/ordersDescriptor.json',
+    [':http'],
+  ],
+]);
 // ci.yml's architecture job: `:architecture:test`, for a change no JVM
 // job runs but the design-ID rule reads (DesignIdRule.designIdScope in
 // test/architecture): every page of the user documentation and every README
@@ -278,12 +303,10 @@ const RULES = [
   // wow-client's tests check FrameworkErrorCodes against it
   // (test/frameworkErrors.test.ts), so a change to the table reruns them.
   [/^api\/manifest\/src\/test\/resources\/framework-errors\.json$/, [SDK]],
-  // The answers that settle an earlier attempt of a command and the shared
-  // command/problem answer parity table: :client's ProblemsTest /
-  // CommandAnswersFixtureTest and wow-client's settledCommands.test.ts /
-  // commandAnswersFixture.test.ts read them, so a change reruns both.
+  // The shared client parity tables under edge/client/src/test/resources/:
+  // :client tests and wow-client tests both read them, so a change reruns both.
   [
-    /^edge\/client\/src\/test\/resources\/(?:settled-commands|command-answers)\.json$/,
+    /^edge\/client\/src\/test\/resources\/(?:settled-commands|command-answers|retry-backoff|path-segments)\.json$/,
     [SDK],
   ],
   // The Manifest's own JSON Schema (ManifestSchema of :manifest): wow-client's
@@ -481,7 +504,7 @@ const UNIT_RULES = [
     match => [match[1]],
   ],
   [
-    /^(?:api\/manifest\/src\/test\/resources\/framework-errors\.json|edge\/client\/src\/test\/resources\/(?:settled-commands|command-answers)\.json|api\/query-api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/query\/\w+\.kt)$/,
+    /^(?:api\/manifest\/src\/test\/resources\/framework-errors\.json|edge\/client\/src\/test\/resources\/(?:settled-commands|command-answers|retry-backoff|path-segments)\.json|api\/query-api\/src\/main\/kotlin\/me\/ahoo\/wow\/api\/query\/\w+\.kt)$/,
     () => ['wow-client'],
   ],
   [
@@ -592,7 +615,9 @@ export function scopes(paths) {
     paths.some(path => PUBLISHED.some(dir => path.startsWith(`${dir}/`)));
   // Also apart from RULES: a JVM path keeps its scopes, and an unknown path
   // has already returned every scope above.
-  result[JVM] = paths.some(path => JVM_PATH.test(path));
+  result[JVM] = paths.some(
+    path => JVM_PATH.test(path) || KOTLIN_TS_FIXTURES.has(path),
+  );
   // And the design-ID rule's, unless the JVM jobs already run it.
   result[ARCHITECTURE] = !result[JVM] && paths.some(readsDesignIds);
   // And the documented query examples', the same way.
@@ -815,6 +840,14 @@ export function jvmShards(paths, { fullShards = false } = {}) {
 
   for (const path of paths) {
     if (!scopes([path])[JVM]) continue;
+    const tsFixtureProjects = KOTLIN_TS_FIXTURES.get(path);
+    if (tsFixtureProjects) {
+      for (const proj of tsFixtureProjects) {
+        const checkShard = graph.checkShardOf.get(proj);
+        if (checkShard) selectedCheck.add(checkShard);
+      }
+      continue;
+    }
     const matched = graph.dirEntries.find(
       ([, dir]) => path === dir || path.startsWith(`${dir}/`),
     );

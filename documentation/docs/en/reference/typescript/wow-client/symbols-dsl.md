@@ -174,7 +174,10 @@ Every name `@ahoo-wang/wow-client/dsl` exports, with its kind and the first sent
 | `asc` | function | Creates a sort object with ascending direction for the specified field. | — |
 | `cursorQuery` | function | Builds the body of a cursor query, with the defaults filled in: every record, all fields, no sort, from the start. | — |
 | `desc` | function | Creates a sort object with descending direction for the specified field. | — |
+| `doubleHolds` | function | Whether an IEEE-754 double holds a JSON number's text without loss: `Number(text)` is finite and writes back as the same decimal value, whatever the spelling (`1E-7`, `1e-7`, `0.0000001`; `1.50` and `1.5`). | — |
 | `filter` | const | Builders for `FilterExpression` values. | — |
+| `finiteNumberOf` | function | Converts a plain exact number text to a finite IEEE-754 `number`, or `undefined` when `text` is not an exact number text or overflows `number` to `±Infinity`. | — |
+| `isExactNumberText` | function | Whether `value` is a plain exact number text: optional leading `-`, up to 400 integer digits and up to 400 fractional digits (matching `MAX_PLAIN_DIGITS`), with no exponent, no leading zeros, and no grouping. | — |
 | `listQuery` | function | Builds the body of a `list` or `stream` query. | — |
 | `pagedQuery` | function | Builds the body of a `paged` query. | — |
 | `pagination` | function | Creates a Pagination object with the provided parameters. | — |

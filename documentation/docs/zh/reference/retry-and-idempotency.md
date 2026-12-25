@@ -40,7 +40,7 @@ Wow 的前两项核心价值——**写**（同一 `Wow-Request-Id` 至多变更
 1. **仍属未知（继续保留同一个 `Wow-Request-Id`）**：
    - 任何准入阶段拒绝（`result.hop.stage == ACCEPTED`，包括准入时的 `wow.command.invalid` 或 `403`），或不含 `result` 的错误（`401`、解析失败、网关 4xx/5xx、`wow.peer.unavailable`、`wow.request.rate-limited`）。
    - 任何返回 `same-request` 的响应（`429`、`503`、`504`）。
-   - 来自更新版本服务的未知 `wow.*` 错误码或未知状态/阶段。
+   - 来自更新版本服务的未知 `wow.*` 错误码、未知状态/阶段，或无法读取/更新格式的 JSON 对象 `result`（使 `mayHaveCommitted` 为 `true` 且不结算先前尝试，除非 `409 wow.command.request-voided` 单独结案；`null`、标量或数组形式的 `result` 视作缺失）。
    - 受访问策略保护下因调用方声明变化而返回的 `wow.aggregate.not-found`。
 2. **已提交或仍在下游排队（严禁换新 ID 重发）**：
    - `result.hop.stage == HANDLED`，或 `result.commandId != result.correlationId`（失败发生在下游处理器或 Saga 派生命令，根命令已提交）。

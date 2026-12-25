@@ -1,0 +1,26 @@
+{
+  "about": "Cross-language retry backoff table shared by Kotlin (:client RetryPolicy.delayBefore) and TypeScript (@ahoo-wang/wow-client retryDelayMs): delay before the next attempt after `failures` failed attempts, with optional peer `retryAfterMs`.",
+  "cases": [
+    {"what": "attempt 1, default cap above backoff", "failures": 1, "maxAttempts": 15, "backoffMs": 200, "maxRetryAfterMs": 5000, "retryAfterMs": null, "delayMs": 200},
+    {"what": "attempt 2, doubled", "failures": 2, "maxAttempts": 15, "backoffMs": 200, "maxRetryAfterMs": 5000, "retryAfterMs": null, "delayMs": 400},
+    {"what": "attempt 5, below maxRetryAfter", "failures": 5, "maxAttempts": 15, "backoffMs": 200, "maxRetryAfterMs": 5000, "retryAfterMs": null, "delayMs": 3200},
+    {"what": "attempt 6, capped at maxRetryAfter", "failures": 6, "maxAttempts": 15, "backoffMs": 200, "maxRetryAfterMs": 5000, "retryAfterMs": null, "delayMs": 5000},
+    {"what": "attempt 11, shift 10 capped at maxRetryAfter", "failures": 11, "maxAttempts": 15, "backoffMs": 200, "maxRetryAfterMs": 5000, "retryAfterMs": null, "delayMs": 5000},
+    {"what": "attempt 12, shift clamped at 10 capped at maxRetryAfter", "failures": 12, "maxAttempts": 15, "backoffMs": 200, "maxRetryAfterMs": 5000, "retryAfterMs": null, "delayMs": 5000},
+    {"what": "attempt 1, maxRetryAfter 0 leaves backoff uncapped", "failures": 1, "maxAttempts": 15, "backoffMs": 200, "maxRetryAfterMs": 0, "retryAfterMs": null, "delayMs": 200},
+    {"what": "attempt 11, maxRetryAfter 0 shift 10 uncapped", "failures": 11, "maxAttempts": 15, "backoffMs": 200, "maxRetryAfterMs": 0, "retryAfterMs": null, "delayMs": 204800},
+    {"what": "attempt 12, maxRetryAfter 0 shift clamped at 10 uncapped", "failures": 12, "maxAttempts": 15, "backoffMs": 200, "maxRetryAfterMs": 0, "retryAfterMs": null, "delayMs": 204800},
+    {"what": "attempt 1, positive maxRetryAfter below backoff keeps backoff floor", "failures": 1, "maxAttempts": 15, "backoffMs": 200, "maxRetryAfterMs": 50, "retryAfterMs": null, "delayMs": 200},
+    {"what": "attempt 11, positive maxRetryAfter below backoff capped at backoff", "failures": 11, "maxAttempts": 15, "backoffMs": 200, "maxRetryAfterMs": 50, "retryAfterMs": null, "delayMs": 200},
+    {"what": "attempt 12, positive maxRetryAfter below backoff capped at backoff", "failures": 12, "maxAttempts": 15, "backoffMs": 200, "maxRetryAfterMs": 50, "retryAfterMs": null, "delayMs": 200},
+    {"what": "attempt 11, high maxRetryAfter above 2^10 * backoff", "failures": 11, "maxAttempts": 15, "backoffMs": 100, "maxRetryAfterMs": 500000, "retryAfterMs": null, "delayMs": 102400},
+    {"what": "attempt 12, high maxRetryAfter shift clamped at 10", "failures": 12, "maxAttempts": 15, "backoffMs": 100, "maxRetryAfterMs": 500000, "retryAfterMs": null, "delayMs": 102400},
+    {"what": "peer retryAfter within maxRetryAfter is honored", "failures": 1, "maxAttempts": 5, "backoffMs": 200, "maxRetryAfterMs": 5000, "retryAfterMs": 1500, "delayMs": 1500},
+    {"what": "peer retryAfter equal to maxRetryAfter is honored", "failures": 1, "maxAttempts": 5, "backoffMs": 200, "maxRetryAfterMs": 5000, "retryAfterMs": 5000, "delayMs": 5000},
+    {"what": "peer retryAfter zero with maxRetryAfter zero is honored", "failures": 1, "maxAttempts": 5, "backoffMs": 200, "maxRetryAfterMs": 0, "retryAfterMs": 0, "delayMs": 0},
+    {"what": "peer retryAfter above maxRetryAfter stops retrying", "failures": 1, "maxAttempts": 5, "backoffMs": 200, "maxRetryAfterMs": 5000, "retryAfterMs": 5001, "delayMs": null},
+    {"what": "peer retryAfter positive with maxRetryAfter zero stops retrying", "failures": 1, "maxAttempts": 5, "backoffMs": 200, "maxRetryAfterMs": 0, "retryAfterMs": 1, "delayMs": null},
+    {"what": "exhausted attempts stops retrying", "failures": 5, "maxAttempts": 5, "backoffMs": 200, "maxRetryAfterMs": 5000, "retryAfterMs": null, "delayMs": null},
+    {"what": "maxAttempts 1 never retries even with retryAfter 0", "failures": 1, "maxAttempts": 1, "backoffMs": 200, "maxRetryAfterMs": 5000, "retryAfterMs": 0, "delayMs": null}
+  ]
+}

@@ -73,6 +73,20 @@ class HttpCommandPathTest {
         peer.taken.single().path.assert().isEqualTo("/mail/box/.../deliver-items")
     }
 
+    @Test
+    fun `path segment acceptance should match the shared cross-language table`() {
+        val table = ClientJson.mapper.readTree(javaClass.getResource("/path-segments.json")!!.readText())
+        val cases = table["cases"].values()
+        cases.assert().isNotEmpty()
+        cases.forEach { row ->
+            val what = row["what"].asString()
+            val value = row["value"].asString()
+            val allowed = row["allowed"].asBoolean()
+            (HttpTransport.unsendable(value) == null).assert().describedAs(what).isEqualTo(allowed)
+        }
+        (HttpTransport.unsendable("\uD800") == null).assert().describedAs("unpaired surrogate").isFalse()
+    }
+
     private companion object {
         const val SERVICE = "shop-service"
         val CALLER = Caller.of(tenantId = "t1", subject = "alice")

@@ -59,7 +59,6 @@ import kotlin.time.toJavaDuration
 class AccessResolveRequest @InternalWowApi constructor(
     val aggregate: AggregateType,
     val queryType: String,
-    val policyVersion: String = "",
     val service: String? = null,
 ) {
     init {
@@ -87,12 +86,10 @@ class AccessResolveRequest @InternalWowApi constructor(
         fun of(
             aggregate: AggregateType,
             queryType: String,
-            policyVersion: String = "",
             service: String? = null,
         ): AccessResolveRequest = AccessResolveRequest(
             aggregate = aggregate,
             queryType = queryType.lowercase(Locale.ROOT),
-            policyVersion = policyVersion,
             service = service?.takeIf(String::isNotBlank),
         )
     }
@@ -177,7 +174,7 @@ class AccessResolveException(
 
 /**
  * Layer 2 internal client for `POST /wow/internal/access/resolve` with a bounded short-TTL fail-closed cache keyed by
- * `callerDigest × aggregate × queryType × policyVersion`.
+ * `callerDigest × aggregate × queryType`.
  *
  * - Evaluates distinct owning contexts concurrently, each through the nodes of its service as every request to a peer
  *   goes ([HttpTransport]): the next one in turn, on to another where one is not reached or refuses before handling, each
@@ -202,7 +199,6 @@ class AccessResolveClient(
         val callerDigest: String,
         val aggregate: AggregateType,
         val queryType: String,
-        val policyVersion: String,
     )
 
     private data class BatchKey(
@@ -262,7 +258,7 @@ class AccessResolveClient(
         val misses = ArrayList<AccessResolveRequest>()
 
         for (req in unique) {
-            val key = CacheKey(digest, req.aggregate, req.queryType, req.policyVersion)
+            val key = CacheKey(digest, req.aggregate, req.queryType)
             val cached = cache[key]
             if (cached != null && now < cached.expiresAt) {
                 results[req.aggregate] = cached.result
@@ -292,7 +288,7 @@ class AccessResolveClient(
                         message = "Upstream response omitted aggregate ${req.aggregate}.",
                         peerDecided = false,
                     )
-                val key = CacheKey(digest, req.aggregate, req.queryType, req.policyVersion)
+                val key = CacheKey(digest, req.aggregate, req.queryType)
                 cacheResult(key, resolved, afterFetch)
                 results[req.aggregate] = resolved
             }

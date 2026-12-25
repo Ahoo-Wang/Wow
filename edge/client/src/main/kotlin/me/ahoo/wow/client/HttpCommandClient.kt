@@ -44,6 +44,7 @@ import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.api.wire.WaitHeader
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.api.wire.WowStreamEvents
 import me.ahoo.wow.manifest.CommandIndex
 import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.Manifest
@@ -178,7 +179,7 @@ internal class HttpCommandClient(
         var reason: String? = null
         lines.serverSentEvents(transport.maxResponseBytes)
             .takeWhile { event ->
-                (event.event != END_EVENT).also { going -> if (!going) reason = reasonOf(event.data) }
+                (event.event != WowStreamEvents.END).also { going -> if (!going) reason = reasonOf(event.data) }
                     .also { going -> ended = !going }
             }
             // A result is a known stage's event or a named event whose JSON hop.stage matches its event name;
@@ -196,7 +197,7 @@ internal class HttpCommandClient(
             .collect { emit(it) }
         when {
             !ended -> throw peer.failure(unknown(peer, IOException("The stream ended without its end event.")))
-            reason != COMPLETE -> throw peer.failure(endedFor(peer, reason))
+            reason != WowStreamEvents.COMPLETE -> throw peer.failure(endedFor(peer, reason))
         }
     }
 
@@ -511,12 +512,6 @@ internal class HttpCommandClient(
     private fun rootOf(target: TargetScope?, service: String?): CallWire = caller.rootOf(ids.next(), target, service)
 
     private companion object {
-        /** The event a command's stream ends with once whole, after its last result; never a result. */
-        const val END_EVENT = "end"
-
-        /** The `end` event's reason that says the stream is whole. */
-        const val COMPLETE = "complete"
-
         /** The default SSE event name assigned to unnamed events (`data:` without `event:`). */
         const val UNNAMED_EVENT = "message"
 
@@ -550,8 +545,11 @@ internal class HttpCommandClient(
         }
 
         /** The `reason` of an `end` event's [data], null when it names none or does not read. */
-        fun reasonOf(data: String): String? =
-            runCatching { ClientJson.mapper.readTree(data)["reason"]?.asString() }.getOrNull()
+        fun reasonOf(data: String): String? = try {
+            ClientJson.mapper.readTree(data)?.get(WowStreamEvents.REASON)?.takeIf { it.isString }?.asString()
+        } catch (_: JacksonException) {
+            null
+        }
 
         /** What a problem or a refusal names [command] by: a [NamedCommand]'s name, else its class's simple name. */
         fun nameOf(command: Any): String = if (command is NamedCommand) command.name else command.javaClass.simpleName

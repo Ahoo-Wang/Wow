@@ -92,7 +92,7 @@ describe('a wide number no mark names', () => {
       'a stream of rows',
       () =>
         sseResponse(
-          `data: {"state":${STORED}}\n\nevent: end\ndata: {"reason":"complete"}\n\n`,
+          `event: row\ndata: {"state":${STORED}}\n\nevent: end\ndata: {"reason":"complete"}\n\n`,
         ),
       async options => {
         const rows = await new SnapshotQueryClient(TYPE, client()).stream(
@@ -157,7 +157,7 @@ describe('a wide number no mark names', () => {
   it.each(['wait', 'stream'] as const)(
     'comes so in every place of a command’s result, by %s',
     async how => {
-      const text = JSON.stringify({ ...result(), version: '#' }).replace(
+      const text = JSON.stringify({ ...result(), seq: '#' }).replace(
         '"#"',
         WIDE,
       );
@@ -170,9 +170,9 @@ describe('a wide number no mark names', () => {
               ),
       );
       const commands = new CommandClient(client(), { manifest: TEST_MANIFEST });
-      const versionOf = async (options: RequestOptions) => {
+      const seqOf = async (options: RequestOptions) => {
         const request = { command: 'c.a.X', aggregateId: '1', ...options };
-        const { version } =
+        const answer =
           how === 'wait'
             ? await commands.wait(request as CommandRequest)
             : (
@@ -182,10 +182,10 @@ describe('a wide number no mark names', () => {
                   .getReader()
                   .read()
               ).value!;
-        return version;
+        return (answer as unknown as { seq: unknown }).seq;
       };
-      expect(await versionOf({ wideNumbersAsText: true })).toBe(WIDE);
-      expect(await versionOf({})).toBe(Number(WIDE));
+      expect(await seqOf({ wideNumbersAsText: true })).toBe(WIDE);
+      expect(await seqOf({})).toBe(Number(WIDE));
     },
   );
 
@@ -236,7 +236,9 @@ describe('the rule of a schedule, whose shape is the framework’s (#10547)', ()
     .join()}}`;
   const RECORD = `{"state":{"no":${WIDE}},"schedules":${SCHEDULES}}`;
   const rows = (row: string) => () =>
-    sseResponse(`data: ${row}\n\nevent: end\ndata: {"reason":"complete"}\n\n`);
+    sseResponse(
+      `event: row\ndata: ${row}\n\nevent: end\ndata: {"reason":"complete"}\n\n`,
+    );
   /** A type of which nothing is known, one that has marks, as a generated one, and one that marks all its events alike. */
   const TYPES = [
     { context: 'c', name: 'a' },

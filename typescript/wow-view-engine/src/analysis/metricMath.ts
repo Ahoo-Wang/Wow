@@ -26,6 +26,7 @@ import {
   doubleHolds,
   exactDecimalDiff,
   exactDecimalSum,
+  finiteNumberOf,
   isExactNumberText,
   settleExact,
 } from '../model/values.js';
@@ -245,7 +246,21 @@ function sumTerms(
   return { total: settleExact(exactDecimalSum(terms)), exact: true };
 }
 
-/** A derived expression over one row's numbers; null where one is missing or a divisor is 0. */
+function finiteOf(value: ExactTerm): number | null {
+  const parsed =
+    typeof value === 'number'
+      ? Number.isFinite(value)
+        ? value
+        : undefined
+      : finiteNumberOf(value);
+  return parsed === undefined ? null : parsed;
+}
+
+function finiteResult(value: number): { value: number; exact: false } | null {
+  return Number.isFinite(value) ? { value, exact: false } : null;
+}
+
+/** A derived expression over one row's numbers; null where one is missing, non-finite, or a divisor is 0. */
 function evaluate(
   expression: AnalysisDerivedExpression,
   row: RecordData,
@@ -267,27 +282,38 @@ function evaluate(
       const exact = left.exact || right.exact;
       switch (expression.operator) {
         case AggregationExpressionOperators.ADD: {
-          const value = exact
-            ? settleExact(exactDecimalSum([left.value, right.value]))
-            : Number(left.value) + Number(right.value);
-          return value === null ? null : { value, exact };
+          if (exact) {
+            const value = settleExact(
+              exactDecimalSum([left.value, right.value]),
+            );
+            return value === null ? null : { value, exact: true };
+          }
+          const a = finiteOf(left.value);
+          const b = finiteOf(right.value);
+          return a === null || b === null ? null : finiteResult(a + b);
         }
         case AggregationExpressionOperators.SUBTRACT: {
-          const value = exact
-            ? settleExact(exactDecimalDiff(left.value, right.value))
-            : Number(left.value) - Number(right.value);
-          return value === null ? null : { value, exact };
+          if (exact) {
+            const value = settleExact(
+              exactDecimalDiff(left.value, right.value),
+            );
+            return value === null ? null : { value, exact: true };
+          }
+          const a = finiteOf(left.value);
+          const b = finiteOf(right.value);
+          return a === null || b === null ? null : finiteResult(a - b);
         }
-        case AggregationExpressionOperators.MULTIPLY:
-          return {
-            value: Number(left.value) * Number(right.value),
-            exact: false,
-          };
+        case AggregationExpressionOperators.MULTIPLY: {
+          const a = finiteOf(left.value);
+          const b = finiteOf(right.value);
+          return a === null || b === null ? null : finiteResult(a * b);
+        }
         case AggregationExpressionOperators.DIVIDE: {
-          const divisor = Number(right.value);
-          return divisor === 0
+          const a = finiteOf(left.value);
+          const divisor = finiteOf(right.value);
+          return a === null || divisor === null || divisor === 0
             ? null
-            : { value: Number(left.value) / divisor, exact: false };
+            : finiteResult(a / divisor);
         }
         default:
           return null;
@@ -320,18 +346,22 @@ export function changeOf(
 ): { delta: number; ratio: number | null } | null {
   if (value === null || was === null) return null;
   if (typeof value === 'number' && typeof was === 'number') {
+    const delta = value - was;
+    if (!Number.isFinite(delta)) return null;
+    const ratio = was === 0 ? null : delta / Math.abs(was);
     return {
-      delta: value - was,
-      ratio: was === 0 ? null : (value - was) / Math.abs(was),
+      delta,
+      ratio: ratio !== null && Number.isFinite(ratio) ? ratio : null,
     };
   }
   const diff = exactDecimalDiff(value, was);
   if (diff === null || !doubleHolds(diff)) return null;
   const delta = Number(diff);
-  const base = Number(was);
+  const base = finiteOf(was);
+  const ratio = base === null || base === 0 ? null : delta / Math.abs(base);
   return {
     delta,
-    ratio: base === 0 ? null : delta / Math.abs(base),
+    ratio: ratio !== null && Number.isFinite(ratio) ? ratio : null,
   };
 }
 
@@ -343,14 +373,21 @@ export function deltaOf(
 ): number | null {
   if (value === null || compare === null) return null;
   if (typeof value === 'number' && typeof compare === 'number') {
-    if (mode === 'delta') return value - compare;
+    const diff = value - compare;
+    if (!Number.isFinite(diff)) return null;
+    if (mode === 'delta') return diff;
     // By the comparison's size, as a period change is (`changeOf`): a loss of
     // 50 against a planned loss of 100 beat the plan by half of it, +50%.
-    return compare === 0 ? null : (value - compare) / Math.abs(compare);
+    if (compare === 0) return null;
+    const ratio = diff / Math.abs(compare);
+    return Number.isFinite(ratio) ? ratio : null;
   }
   const diff = exactDecimalDiff(value, compare);
   if (diff === null) return null;
   if (mode === 'delta') return doubleHolds(diff) ? Number(diff) : null;
-  const base = Number(compare);
-  return base === 0 ? null : Number(diff) / Math.abs(base);
+  const numerator = finiteOf(diff);
+  const base = finiteOf(compare);
+  if (numerator === null || base === null || base === 0) return null;
+  const ratio = numerator / Math.abs(base);
+  return Number.isFinite(ratio) ? ratio : null;
 }

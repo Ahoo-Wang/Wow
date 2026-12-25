@@ -45,7 +45,7 @@ Every command carries a request id (`Wow-Request-Id`), given (non-empty printabl
 - `wow.command.unknown` (503), `wow.command.contended` (409), `wow.storage.unavailable` (503): retry with the same id.
 - `wow.aggregate.version-mismatch` (409, 412 with `expectedVersion`): reload and decide again; a blind retry repeats the conflict.
 - `wow.command.busy` (429): back off by `Retry-After`.
-- `mayHaveCommitted(error)`: the outcome is unknown, or something after the command failed. Keep its id until `settlesCommand(error)` is `true` of what the retry failed with. Only a `result` at `committed` (a 403 too) that does not ask for the same request again, or `wow.command.request-voided`, settles it; a refusal at admission (`result` at `accepted`), a 401, a gateway's 400, a busy node or a store out of reach says nothing of the attempt before it, and the outcome is still unknown.
+- `mayHaveCommitted(error)`: the outcome is unknown (including an unreadable or newer-format JSON object `result`, unless `wow.command.request-voided` settles it alone), or something after the command failed. Keep its id until `settlesCommand(error)` is `true` of what the retry failed with. Only a `result` at `committed` (a 403 too) that does not ask for the same request again, or `wow.command.request-voided`, settles it; a refusal at admission (`result` at `accepted`), a 401, a gateway's 400, a busy node or a store out of reach says nothing of the attempt before it, and the outcome is still unknown.
 - `failedAfterCommand(error)`: a handler or a derived command failed after the commit, or `wow.subscription.parked` holds the command back. It was carried out or still may be: send it again with the same id or not at all.
 
 ## Errors

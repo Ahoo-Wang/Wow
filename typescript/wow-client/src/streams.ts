@@ -25,12 +25,10 @@ import {
   isReadableResult,
   rememberRequestId,
 } from './problem.js';
+import { StreamEvents } from './streamEvents.js';
 
 /** The event that ends an event stream (command or resumable list; decision D253). */
-export const END_EVENT = 'end';
-
-/** The `end` event's reason that says a command stream is whole. */
-const COMPLETE = 'complete';
+export const END_EVENT = StreamEvents.END;
 
 /**
  * The results of a command's event stream (`Accept: text/event-stream`), one
@@ -89,6 +87,7 @@ export function eventsOf(
   answer: Answer,
   numbersOf: (event: string | undefined) => TextNumbers | undefined,
   knows: (event: string | undefined) => boolean,
+  onInvalidJson?: (event: string | undefined, error: unknown) => unknown,
 ): ReadableStreamDefaultReader<JsonServerSentEvent<unknown>> {
   return toServerSentEventStream(answer.response)
     .pipeThrough(
@@ -98,7 +97,9 @@ export function eventsOf(
           try {
             data = answer.read(event.data, numbersOf(event.event));
           } catch (error) {
-            if (knows(event.event)) throw error;
+            if (knows(event.event)) {
+              throw onInvalidJson ? onInvalidJson(event.event, error) : error;
+            }
             return;
           }
           controller.enqueue({ ...event, data });
@@ -186,9 +187,11 @@ export function commandResults<R>(
         bound.clear();
         // What may follow, a keep-alive, is not read.
         await reader.cancel().catch(() => undefined);
-        const reason = (data as { reason?: unknown } | null)?.reason;
+        const reason = (data as Record<string, unknown> | null)?.[
+          StreamEvents.REASON
+        ];
         // A reason a newer server added: this client cannot tell the stream whole.
-        if (reason !== COMPLETE)
+        if (reason !== StreamEvents.COMPLETE)
           throw unknownOutcome(
             `The command's event stream ended for an unknown reason (${JSON.stringify(reason)}): whether it committed is unknown.`,
             requestId,

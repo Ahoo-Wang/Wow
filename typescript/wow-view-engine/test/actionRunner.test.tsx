@@ -486,7 +486,10 @@ describe('an outcome nobody knows', () => {
   it.each<[string, object, string, 'unknown' | 'failed']>([
     [
       'its subscription parked after the commit',
-      { status: FAILED, hop: { stage: Stage.HANDLED } },
+      {
+        status: FAILED,
+        hop: { stage: Stage.HANDLED, subscription: 'wow.snapshot' },
+      },
       FrameworkErrorCodes.SUBSCRIPTION_PARKED,
       'unknown',
     ],
@@ -498,7 +501,10 @@ describe('an outcome nobody knows', () => {
     ],
     [
       'a handler of its commit rejected it',
-      { status: REJECTED, hop: { stage: Stage.HANDLED } },
+      {
+        status: REJECTED,
+        hop: { stage: Stage.HANDLED, subscription: 'wow.snapshot' },
+      },
       'billing.no-account',
       'unknown',
     ],
@@ -575,7 +581,7 @@ describe('an outcome nobody knows', () => {
         rejected.push(new CommandRejectedError(result));
       if (result.status === FAILED)
         rejected.push(new CommandFailedError(result));
-      // The engine writes the rule again, importing nothing of the client's.
+      // The engine delegates directly to @ahoo-wang/wow-client/errors's mayHaveCommitted.
       for (const error of rejected)
         expect(mayHaveCommitted(error)).toBe(outcome === 'unknown');
       for (const error of [
@@ -596,6 +602,240 @@ describe('an outcome nobody knows', () => {
       }
     },
   );
+
+  it('treats unreadable or later-format nested results as unknown unless request-voided settles them', async () => {
+    const cases: readonly [string, number, object, 'unknown' | 'failed'][] = [
+      [
+        'malformed nested result missing ref',
+        422,
+        {
+          code: 'shop.full',
+          retry: 'none',
+          result: {
+            status: 'rejected',
+            error: { code: 'shop.full', message: 'Full.' },
+          },
+        },
+        'unknown',
+      ],
+      [
+        'later format 2 nested result',
+        429,
+        {
+          code: FrameworkErrorCodes.COMMAND_BUSY,
+          retry: 'same-request',
+          result: { format: 2, commandId: 'c-1', status: 'failed' },
+        },
+        'unknown',
+      ],
+      [
+        'request-voided with later format 2 nested result settles as failed (not committed)',
+        409,
+        {
+          code: FrameworkErrorCodes.COMMAND_REQUEST_VOIDED,
+          retry: 'none',
+          result: { format: 2, commandId: 'c-1', status: 'rejected' },
+        },
+        'failed',
+      ],
+      [
+        'null result counts as absent',
+        422,
+        { code: 'shop.full', retry: 'none', result: null },
+        'failed',
+      ],
+    ];
+    for (const [label, status, body, outcome] of cases) {
+      const problem = await readProblem(
+        new Response(JSON.stringify(body), { status }),
+      );
+      const error = new WowProblemError(problem);
+      expect(mayHaveCommitted(error), label).toBe(outcome === 'unknown');
+      for (const thrown of [
+        error,
+        Object.assign(new Error('Wrapped'), { cause: error }),
+      ]) {
+        const { result: runner } = renderHook(() => useActionRunner());
+        const picked = selection(['a']);
+        const run = gated();
+        act(() => runner.current.run(picked, run.command));
+        await run.settle('a', thrown);
+        expect(runner.current.outcome?.[outcome], label).toHaveLength(1);
+        expect(picked.select, label).toHaveBeenCalledWith(
+          outcome === 'failed' ? ['a'] : [],
+        );
+      }
+    }
+  });
+
+  it('keeps shape-only and dual-install command errors safe through the structural fallback', async () => {
+    const cases: readonly [string, object, 'unknown' | 'failed'][] = [
+      [
+        'shape-only 403 rejected at handled hop',
+        Object.assign(new Error('No account'), {
+          problem: {
+            status: 403,
+            code: 'billing.no-account',
+            result: {
+              status: 'rejected',
+              hop: { stage: 'handled' },
+              commandId: 'c-1',
+              correlationId: 'c-1',
+            },
+          },
+        }),
+        'unknown',
+      ],
+      [
+        'shape-only 422 with resultUnreadable true',
+        Object.assign(new Error('Unreadable'), {
+          problem: {
+            status: 422,
+            code: 'shop.full',
+            resultUnreadable: true,
+          },
+        }),
+        'unknown',
+      ],
+      [
+        'shape-only 409 request-voided with resultUnreadable true',
+        Object.assign(new Error('Voided'), {
+          problem: {
+            status: 409,
+            code: FrameworkErrorCodes.COMMAND_REQUEST_VOIDED,
+            resultUnreadable: true,
+          },
+        }),
+        'failed',
+      ],
+      [
+        'shape-only 422 rejected at committed hop',
+        Object.assign(new Error('Sold out'), {
+          problem: {
+            status: 422,
+            code: 'shop.sold-out',
+            result: {
+              status: 'rejected',
+              hop: { stage: 'committed' },
+              commandId: 'c-1',
+              correlationId: 'c-1',
+            },
+          },
+        }),
+        'failed',
+      ],
+      [
+        'shape-only newer-service status stays unknown',
+        Object.assign(new Error('Deferred'), {
+          problem: {
+            status: 422,
+            code: 'shop.later',
+            result: {
+              status: 'deferred',
+              hop: { stage: 'committed' },
+              commandId: 'c-1',
+              correlationId: 'c-1',
+            },
+          },
+        }),
+        'unknown',
+      ],
+      [
+        'shape-only derived saga command rejection stays unknown',
+        Object.assign(new Error('Derived failed'), {
+          problem: {
+            status: 409,
+            code: 'shop.exists',
+            result: {
+              status: 'rejected',
+              hop: { stage: 'committed' },
+              commandId: 'c-2',
+              correlationId: 'c-1',
+            },
+          },
+        }),
+        'unknown',
+      ],
+      [
+        'wrapped dual-install wow.subscription.parked',
+        Object.assign(new Error('Wrapped'), {
+          cause: Object.assign(new Error('Parked'), {
+            problem: { status: 500, code: 'wow.subscription.parked' },
+          }),
+        }),
+        'unknown',
+      ],
+      [
+        'wrapped dual-install wow.command.unknown',
+        Object.assign(new Error('Wrapped'), {
+          cause: Object.assign(new Error('Unknown'), {
+            problem: { status: 502, code: 'wow.command.unknown' },
+          }),
+        }),
+        'unknown',
+      ],
+      [
+        'wrapped dual-install wow.wait.timeout on CommandFailedError shape',
+        Object.assign(new Error('Wrapped'), {
+          cause: Object.assign(new Error('Timed out'), {
+            result: {
+              status: 'failed',
+              hop: { stage: 'committed' },
+              commandId: 'c-1',
+              correlationId: 'c-1',
+              error: { code: 'wow.wait.timeout', message: 'Timed out' },
+            },
+          }),
+        }),
+        'unknown',
+      ],
+      [
+        'dual-install WowProblemError with result copied onto error and hop missing stage',
+        (() => {
+          const badResult = { status: 'rejected', hop: {} };
+          return Object.assign(new Error('Unreadable hop'), {
+            result: badResult,
+            problem: { status: 422, code: 'shop.full', result: badResult },
+          });
+        })(),
+        'unknown',
+      ],
+      [
+        'wrapped parked WowProblemError with unreadable result stays unknown',
+        Object.assign(new Error('Wrapped'), {
+          cause: Object.assign(new Error('Parked'), {
+            result: { format: 2 },
+            problem: { status: 500, code: 'wow.subscription.parked' },
+          }),
+        }),
+        'unknown',
+      ],
+      [
+        'problem.resultUnreadable beside an unrelated own result stays unknown',
+        Object.assign(new Error('Unreadable'), {
+          result: { message: 'x' },
+          problem: { status: 422, code: 'shop.full', resultUnreadable: true },
+        }),
+        'unknown',
+      ],
+      [
+        'unrelated host error with arbitrary result object stays failed',
+        Object.assign(new Error('Bad input'), {
+          status: 400,
+          result: { message: 'x' },
+        }),
+        'failed',
+      ],
+    ];
+    for (const [label, error, expected] of cases) {
+      const { result: runner } = renderHook(() => useActionRunner());
+      const picked = selection(['a']);
+      const run = gated();
+      act(() => runner.current.run(picked, run.command));
+      await run.settle('a', error);
+      expect(runner.current.outcome?.[expected], label).toHaveLength(1);
+    }
+  });
 
   it('tells the host nothing of an action’s own refusal', async () => {
     const onError = vi.fn();

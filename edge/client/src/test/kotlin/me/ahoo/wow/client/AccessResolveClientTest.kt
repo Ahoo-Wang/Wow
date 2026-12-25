@@ -65,7 +65,7 @@ class AccessResolveClientTest {
     }
 
     @Test
-    fun `short-TTL cache hits within TTL, expires after TTL, isolates by callerDigest and policyVersion`() = runTest {
+    fun `short-TTL cache hits within TTL, expires after TTL, and isolates by callerDigest and queryType`() = runTest {
         val calls = AtomicInteger(0)
         val seenHeaders = AtomicReference<Map<String, List<String>>>()
         val (server, baseUrl) = startServer { _, headers ->
@@ -88,7 +88,7 @@ class AccessResolveClientTest {
                 timeSource = time,
             )
 
-            val req = AccessResolveRequest.of(document, "list", policyVersion = "v1")
+            val req = AccessResolveRequest.of(document, "list")
             val first = client.resolve(alice, listOf(req))
             calls.get().assert().isEqualTo(1)
             seenHeaders.get()[WowHeaders.SERVICE.lowercase()].assert().containsExactly("insights-service")
@@ -118,8 +118,8 @@ class AccessResolveClientTest {
             client.resolve(alicePromoted, listOf(req))
             calls.get().assert().isEqualTo(2)
 
-            // Different policyVersion -> cache miss
-            client.resolve(alice, listOf(AccessResolveRequest.of(document, "list", policyVersion = "v2")))
+            // Different queryType -> cache miss
+            client.resolve(alice, listOf(AccessResolveRequest.of(document, "aggregation")))
             calls.get().assert().isEqualTo(3)
 
             // Advance past 20s TTL -> cache expires -> re-fetches
@@ -345,9 +345,9 @@ class AccessResolveClientTest {
 
     @Test
     fun `AccessResolveRequest and AccessResolveResult enforce invariants and value semantics`() {
-        val r1 = AccessResolveRequest.of(document, "LIST", "v1", service = "docs-service")
-        val r2 = AccessResolveRequest.of(document, "list", "v1", service = "docs-service")
-        val r3 = AccessResolveRequest.of(document, "list", "v1", service = "   ")
+        val r1 = AccessResolveRequest.of(document, "LIST", service = "docs-service")
+        val r2 = AccessResolveRequest.of(document, "list", service = "docs-service")
+        val r3 = AccessResolveRequest.of(document, "list", service = "   ")
         r1.assert().isEqualTo(r2)
         r1.hashCode().assert().isEqualTo(r2.hashCode())
         r1.service.assert().isEqualTo("docs-service")
@@ -671,7 +671,7 @@ class AccessResolveClientTest {
             val sharedClient = java.net.http.HttpClient.newHttpClient()
             try {
                 val time = TestTimeSource()
-                val req = AccessResolveRequest.of(document, "list", policyVersion = "v1")
+                val req = AccessResolveRequest.of(document, "list")
                 AccessResolveClient(
                     service = "insights-service",
                     endpoints = EndpointResolver.of(emptyMap(), mapOf("docs" to URI.create(baseUrl))),

@@ -42,8 +42,8 @@ class AccessResolveClientBatchTest {
                     endpoints = EndpointResolver.of(emptyMap(), mapOf("docs" to peer.base)),
                     identityHeaders = { mapOf("CoSec-Identity" to "token") },
                 )
-                val listReq = AccessResolveRequest.of(document, "list", policyVersion = "v1")
-                val aggReq = AccessResolveRequest.of(document, "aggregation", policyVersion = "v1")
+                val listReq = AccessResolveRequest.of(document, "list")
+                val aggReq = AccessResolveRequest.of(document, "aggregation")
 
                 assertThrows<IllegalArgumentException> {
                     client.resolve(alice, listOf(listReq, aggReq))

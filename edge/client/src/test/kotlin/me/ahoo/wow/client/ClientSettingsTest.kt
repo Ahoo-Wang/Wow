@@ -337,6 +337,24 @@ class ClientSettingsTest {
     }
 
     @Test
+    fun `retry backoff delays should match the shared cross-language table`() {
+        val table = ClientJson.mapper.readTree(javaClass.getResource("/retry-backoff.json")!!.readText())
+        val cases = table["cases"].values()
+        cases.assert().isNotEmpty()
+        cases.forEach { row ->
+            val what = row["what"].asString()
+            val policy = RetryPolicy.of(
+                maxAttempts = row["maxAttempts"].asInt(),
+                maxRetryAfter = row["maxRetryAfterMs"].asLong().milliseconds,
+                backoff = row["backoffMs"].asLong().milliseconds,
+            )
+            val retryAfter = row["retryAfterMs"].takeUnless { it.isNull }?.asLong()?.milliseconds
+            val expected = row["delayMs"].takeUnless { it.isNull }?.asLong()?.milliseconds
+            policy.delayBefore(row["failures"].asInt(), retryAfter).assert().describedAs(what).isEqualTo(expected)
+        }
+    }
+
+    @Test
     fun `only a connection never made should count as a request not sent`() {
         with(HttpTransport) {
             java.net.ConnectException("refused").unsent().assert().isTrue()

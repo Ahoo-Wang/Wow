@@ -90,7 +90,12 @@ describe('what an answer says of an earlier attempt', () => {
   ])('is settled by a result that succeeded at %s: %s', (stage, settles) => {
     const succeeded = commandResultOf(
       { type: { context: 'shop', name: 'cart' }, tenantId: 't1', id: 'c1' },
-      { hop: { stage, context: 'shop' } },
+      {
+        hop:
+          stage === Stage.HANDLED
+            ? { stage, context: 'shop', subscription: 'wow.snapshot' }
+            : { stage, context: 'shop' },
+      },
     );
     expect(settlesCommand(succeeded)).toBe(settles);
     expect(failedAfterCommand(succeeded)).toBe(false);

@@ -131,19 +131,28 @@ export function mayHaveCommitted(error: unknown): boolean {
   const answer = answerOf(error);
   if (answer === undefined) return false;
   const { code, result, problem } = answer;
-  if (
-    code === FrameworkErrorCodes.COMMAND_UNKNOWN ||
-    code === FrameworkErrorCodes.WAIT_TIMEOUT ||
-    failedAfterCommand(error)
-  )
-    return true;
-  if (result)
+  if (result) {
+    if (
+      code === FrameworkErrorCodes.COMMAND_UNKNOWN ||
+      code === FrameworkErrorCodes.WAIT_TIMEOUT ||
+      failedAfterCommand(error)
+    )
+      return true;
     return (
       failedOf(result) === undefined ||
       (result.hop?.stage !== Stage.ACCEPTED &&
         result.hop?.stage !== Stage.COMMITTED) ||
       (result.status === CommandResultStatus.FAILED && isLater(code))
     );
+  }
+  if (code === FrameworkErrorCodes.COMMAND_REQUEST_VOIDED) return false;
+  if (problem.resultUnreadable === true) return true;
+  if (
+    code === FrameworkErrorCodes.COMMAND_UNKNOWN ||
+    code === FrameworkErrorCodes.WAIT_TIMEOUT ||
+    failedAfterCommand(error)
+  )
+    return true;
   return (
     problem.status >= 500 &&
     (serviceCodeOf(problem) === undefined || isLater(code))

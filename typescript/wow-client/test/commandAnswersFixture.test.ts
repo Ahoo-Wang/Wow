@@ -17,6 +17,7 @@ import {
   CommandClient,
   CommandRejectedError,
   FrameworkErrorCodes,
+  mayHaveCommitted,
   readProblem,
   type RetryAdvice,
   type RoutingManifest,
@@ -37,6 +38,7 @@ interface ProblemRow {
   readonly code: string | null;
   readonly retry: RetryAdvice;
   readonly outcome: 'rejected' | 'problem';
+  readonly mayHaveCommitted: boolean;
 }
 
 interface ResponseRow {
@@ -120,6 +122,7 @@ describe('cross-language command and problem answers fixture', () => {
     expect(problem.result !== undefined).toBe(row.hasResult);
     expect(wrapped.code ?? null).toBe(row.code);
     expect(wrapped.retry).toBe(row.retry);
+    expect(mayHaveCommitted(wrapped)).toBe(row.mayHaveCommitted);
 
     stubFetch(
       () =>
@@ -137,6 +140,7 @@ describe('cross-language command and problem answers fixture', () => {
       expect(thrown).toBeInstanceOf(WowProblemError);
       expect(thrown).not.toBeInstanceOf(CommandRejectedError);
     }
+    expect(mayHaveCommitted(thrown)).toBe(row.mayHaveCommitted);
   });
 
   it.each(TABLE.responses)('2xx response: $what', async row => {

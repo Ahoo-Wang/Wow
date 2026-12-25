@@ -22,6 +22,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.spi.truncateUtf16
 import tools.jackson.core.JacksonException
@@ -72,6 +73,12 @@ class PeerProblem(
      * service passed on a peer's status alone (`http.404`) (#10541).
      */
     val serviceCode: String? = code,
+    /**
+     * Whether the problem carried a JSON object `result` that this client could not read (malformed or of a later
+     * format): its outcome may have committed and never settles an earlier attempt unless
+     * [FrameworkCodes.COMMAND_REQUEST_VOIDED] settles it alone.
+     */
+    val resultUnreadable: Boolean = false,
     private val suppressedFailures: List<Throwable> = emptyList(),
 ) {
     /**
@@ -116,15 +123,18 @@ class PeerProblem(
     internal val tellsOutcome: Boolean get() = tells(code, retry, result)
 
     /**
-     * Whether the attempt answered so may have been carried out itself: an outcome its service does not know or that
-     * outran the wait, a step past the commit that failed, a failure by a code, a status or a stage of a newer peer, or
-     * a 5xx without a code of the service's, a gateway's or that of a route that threw. Any other answer says that this
-     * attempt committed nothing: a refusal, a busy or closing node, a store out of reach, contended writers. The other
-     * half of [tellsOutcome], in the same table.
+     * Whether the attempt answered so may have been carried out itself: a readable [result] decides first; else
+     * [FrameworkCodes.COMMAND_REQUEST_VOIDED] settles as not committed; else an unreadable object result
+     * ([resultUnreadable]) leaves it open; else an outcome its service does not know or that outran the wait, a parked
+     * subscription, a failure by a code of a newer peer, or a 5xx without a code of the service's. Any other answer
+     * says that this attempt committed nothing: a refusal, a busy or closing node, a store out of reach, contended
+     * writers. The other half of [tellsOutcome], in the same table.
      */
     internal val mayHaveCommitted: Boolean
         get() = when {
             result != null -> leavesOpen(code, result)
+            code == FrameworkCodes.COMMAND_REQUEST_VOIDED -> false
+            resultUnreadable -> true
             code in LEFT_OPEN -> true
             else -> status >= INTERNAL_ERROR && (serviceCode == null || isLater(code))
         }
@@ -153,6 +163,7 @@ class PeerProblem(
         extensions = extensions,
         challenges = challenges,
         serviceCode = serviceCode,
+        resultUnreadable = resultUnreadable,
         suppressedFailures = suppressedFailures + failure,
     )
 
@@ -288,7 +299,9 @@ object Problems {
         } catch (_: JacksonException) {
             null
         }
-        val result = node?.get("result")?.takeUnless { it.isNull }?.let(::resultOf)
+        val resultNode = node?.get("result")?.takeIf { it.isObject }
+        val result = resultNode?.let(::resultOf)
+        val resultUnreadable = resultNode != null && result == null
         val written = node?.let(::writtenCodeOf)
         // On a 5xx or a 429 a gateway's own code is none; at any other status it is what the body names.
         val undecided = status >= PeerProblem.INTERNAL_ERROR || status == PeerProblem.TOO_MANY_REQUESTS
@@ -297,17 +310,13 @@ object Problems {
             ?: code?.let { FrameworkErrors.BY_CODE[it]?.retry }
             ?: RetryAdvice.SAME_REQUEST.takeIf { code == null && undecided }
             ?: RetryAdvice.NONE
-        val retryAfter = headers.firstValue("Retry-After").orElse(null)?.let(::retryAfterOf)
+        val retryAfter = headers.firstValue(WowHeaders.RETRY_AFTER).orElse(null)?.let(::retryAfterOf)
             ?: code?.let { FrameworkErrors.BY_CODE[it]?.retryAfter?.seconds }
         return PeerProblem(
             status = status,
             code = code,
             // A body that is no problem, such as a proxy's, is its own detail; of a gateway's JSON, its own code is.
-            detail = if (node != null) {
-                node.text("detail") ?: node.text("code").takeIf { code == null }
-            } else {
-                body.decodeToString().truncateUtf16(MAX_DETAIL).takeIf { it.isNotBlank() }
-            },
+            detail = detailOf(node, body, code),
             result = result,
             retry = retry,
             retryAfter = retryAfter.takeIf { retry != RetryAdvice.NONE },
@@ -317,6 +326,7 @@ object Problems {
             extensions = node?.let(::extensionsOf).orEmpty(),
             challenges = headers.allValues("WWW-Authenticate"),
             serviceCode = written?.takeUnless(RELAYED_STATUS::matches),
+            resultUnreadable = resultUnreadable,
         )
     }
 
@@ -375,6 +385,12 @@ object Problems {
         "type", "title", "status", "detail", "code", RETRY, "violations", "result", "version", "instance",
     )
     private val EMPTY_HEADERS: HttpHeaders = HttpHeaders.of(emptyMap()) { _, _ -> true }
+
+    private fun detailOf(node: JsonNode?, body: ByteArray, code: String?): String? = if (node != null) {
+        node.text("detail") ?: node.text("code").takeIf { code == null }
+    } else {
+        body.decodeToString().truncateUtf16(MAX_DETAIL).takeIf { it.isNotBlank() }
+    }
 
     private fun resultOf(node: JsonNode): CommandResult? = CommandResults.readOrNull(node)
 

@@ -35,7 +35,7 @@ import {
 } from '../src/dsl.js';
 import type { RetryAdvice } from '../src/frameworkErrors.js';
 import { WowHeaders } from '../src/http.js';
-import { END_EVENT } from '../src/streams.js';
+import { STREAM_END_REASONS, StreamEvents } from '../src/streamEvents.js';
 import { CommandResultStatus, FunctionKind, Stage } from '../src/wire.js';
 
 /**
@@ -121,33 +121,11 @@ describe('the public HTTP headers declared by WowHeaders', () => {
 });
 
 describe('the SSE event names and end reasons declared by WowStreamEvents', () => {
-  const queryStreamsSource = readFileSync(
-    new URL('../src/queryStreams.ts', import.meta.url),
-    'utf8',
-  );
-
-  it('should match the JVM stream event names', () => {
-    expect(END_EVENT).toBe(fixture.streamEvents.END);
-    expect(queryStreamsSource).toContain(
-      `const ROW_EVENT = '${fixture.streamEvents.ROW}';`,
-    );
-    expect(queryStreamsSource).toContain(
-      `const ERROR_EVENT = '${fixture.streamEvents.ERROR}';`,
-    );
-    expect(queryStreamsSource).toContain(
-      `readonly ${fixture.streamEvents.REASON}:`,
-    );
-    expect(queryStreamsSource).toContain(
-      `readonly ${fixture.streamEvents.RESUMABLE}:`,
-    );
+  it('should match the JVM stream event names by value', () => {
+    expect(StreamEvents).toEqual(fixture.streamEvents);
   });
 
-  it('should match the JVM stream end reasons', () => {
-    const match = queryStreamsSource.match(
-      /type StreamEndReason\s*=\s*([^;]+);/,
-    );
-    expect(match).not.toBeNull();
-    const declared = [...match![1].matchAll(/'([^']+)'/g)].map(m => m[1]);
-    expect(declared).toEqual(fixture.streamEndReasons);
+  it('should match the JVM stream end reasons by value', () => {
+    expect([...STREAM_END_REASONS]).toEqual(fixture.streamEndReasons);
   });
 });

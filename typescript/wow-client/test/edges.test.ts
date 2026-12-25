@@ -110,7 +110,7 @@ describe('client edges', () => {
     // The writer's spelling: Spring Framework 7.0 wrote `data:{…}`, 7.1 writes `data: {…}`.
     for (const colon of ['data:', 'data: ']) {
       const body =
-        `${colon}{"a":1}\n\n${colon}{"a":2}\n\n` +
+        `event:row\n${colon}{"a":1}\n\nevent:row\n${colon}{"a":2}\n\n` +
         `event:end\n${colon}{"reason":"complete","resumable":false}\n\n`;
       stubFetch(() => sseResponse(body));
       const stream = await new EventQueryClient(PRODUCT, client()).stream({
@@ -120,10 +120,10 @@ describe('client edges', () => {
     }
   });
 
-  it('reads unnamed events as rows and skips others', async () => {
+  it('reads row events and skips unnamed or unknown events', async () => {
     stubFetch(() =>
       sseResponse(
-        'data:{"a":1}\n\nevent:other\ndata:{"b":2}\n\n' +
+        'data:{"ignored":0}\n\nevent:row\ndata:{"a":1}\n\nevent:other\ndata:{"b":2}\n\n' +
           'event:end\ndata:{"reason":"complete","resumable":false}\n\n',
       ),
     );

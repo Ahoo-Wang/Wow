@@ -19,44 +19,26 @@ import {
 } from './frameworkErrors.js';
 import {
   fromGateway,
-  isProblem,
   PROBLEM_TYPE_PREFIX,
+  problemFromRecord,
   WowProblemError,
 } from './problem.js';
 import { PROBLEM_NUMBERS } from './recordNumbers.js';
+import { StreamEvents, type StreamEndReason } from './streamEvents.js';
 import {
   describeObjectShape,
-  END_EVENT,
   eventsOf,
   hasUnquotedComma,
   isEventStream,
   mediaTypeOf,
 } from './streams.js';
 
-/** The event of each record of a streamed query list. */
-const ROW_EVENT = 'row';
-
-/** The event that ends a streamed query list that failed: the problem. */
-const ERROR_EVENT = 'error';
-
-/** The name an event without one is read under. */
-const UNNAMED_EVENT = 'message';
-
-/**
- * Why a resumable streamed list ended: `complete` once every
- * record was sent; the others are the server's, and resumable: the stream ran
- * for its hold time, its store had no query permit for its next chunk, or
- * the node is stopping.
- */
-type StreamEndReason =
-  'complete' | 'hold-expired' | 'permit-reclaimed' | 'node-stopping';
-
 /** The data of the `end` event that ends a resumable streamed list. */
 interface StreamEnd {
   /** Why it ended. */
-  readonly reason: StreamEndReason | (string & {});
+  readonly [StreamEvents.REASON]: StreamEndReason | (string & {});
   /** Whether asking again with `Last-Event-ID` goes on where it ended. */
-  readonly resumable: boolean;
+  readonly [StreamEvents.RESUMABLE]: boolean;
 }
 
 /** One row of a streamed list, with its position. Kotlin's `Positioned`. */
@@ -101,10 +83,32 @@ export interface StreamResumeOptions {
   readonly maxRetryAfterMs?: number;
 }
 
-const HOLD_EXPIRED: StreamEndReason = 'hold-expired';
-const COMPLETE: StreamEndReason = 'complete';
+const MAX_BACKOFF_SHIFT = 10;
 const BAD_GATEWAY = 502;
 const MAX_MEDIA_TYPE = 64;
+
+/**
+ * Milliseconds to wait before the next retry after `failures` failed attempts
+ * (1 after the first attempt), matching Kotlin `RetryPolicy.delayBefore`
+ * (internal). Returns `undefined` when no attempt remains or when `retryAfterMs`
+ * exceeds `maxRetryAfterMs`.
+ */
+export function retryDelayMs(
+  failures: number,
+  maxAttempts: number,
+  backoffMs: number,
+  maxRetryAfterMs: number,
+  retryAfterMs?: number,
+): number | undefined {
+  if (failures >= maxAttempts) return undefined;
+  if (retryAfterMs !== undefined) {
+    return retryAfterMs <= maxRetryAfterMs ? retryAfterMs : undefined;
+  }
+  const wait = backoffMs * 2 ** Math.min(failures - 1, MAX_BACKOFF_SHIFT);
+  return maxRetryAfterMs > 0
+    ? Math.min(Math.max(maxRetryAfterMs, backoffMs), wait)
+    : wait;
+}
 
 /**
  * The media type of `response` safe for a problem detail: capped at
@@ -189,7 +193,7 @@ function streamLost(detail: string, cause?: unknown): WowProblemError {
  * JSON kind, never any row value, failing immediately without retry as
  * Kotlin's `HttpQueryApi.kt` does (which throws `IllegalStateException`).
  */
-function invalidRow(reason: string): WowProblemError {
+function invalidStreamPayload(reason: string): WowProblemError {
   const code = FrameworkErrorCodes.QUERY_FAILED;
   return new WowProblemError({
     type: `${PROBLEM_TYPE_PREFIX}${code}`,
@@ -197,14 +201,18 @@ function invalidRow(reason: string): WowProblemError {
     status: BAD_GATEWAY,
     code,
     retry: 'none',
-    detail: `The stream query row could not be read: ${reason}`,
+    detail: `The stream query ${reason}`,
   });
+}
+
+function invalidRow(reason: string): WowProblemError {
+  return invalidStreamPayload(`row could not be read: ${reason}`);
 }
 
 function problemOf(data: unknown): WowProblemError {
   return new WowProblemError(
-    isProblem(data)
-      ? data
+    typeof data === 'object' && data !== null && !Array.isArray(data)
+      ? problemFromRecord(data as Record<string, unknown>, 'Query failed')
       : { type: 'about:blank', title: 'Query failed', status: 500 },
   );
 }
@@ -249,8 +257,7 @@ export function resumableQueryRows<T>(
     limit,
   } = options;
   // A record's exact numbers are its answer's (review R4-Q, Q-9).
-  const isRow = (event: string | undefined) =>
-    event === ROW_EVENT || event === UNNAMED_EVENT;
+  const isRow = (event: string | undefined) => event === StreamEvents.ROW;
   const events = (from: Answer) => {
     if (!isEventStream(from.response)) {
       const error = notEventStream(from.response);
@@ -263,10 +270,19 @@ export function resumableQueryRows<T>(
         event =>
           isRow(event)
             ? from.numbers
-            : event === ERROR_EVENT
+            : event === StreamEvents.ERROR
               ? PROBLEM_NUMBERS
               : {},
-        event => isRow(event) || event === END_EVENT || event === ERROR_EVENT,
+        event =>
+          isRow(event) ||
+          event === StreamEvents.END ||
+          event === StreamEvents.ERROR,
+        event =>
+          isRow(event)
+            ? invalidRow('expected valid JSON.')
+            : invalidStreamPayload(
+                `${event} event could not be read: expected valid JSON.`,
+              ),
       );
     } catch (error) {
       throw streamLost('The query stream has no readable body.', error);
@@ -299,13 +315,14 @@ export function resumableQueryRows<T>(
   async function resume(cause: unknown, delayMs?: number): Promise<void> {
     for (;;) {
       if (halted.aborted) throw halted.reason;
-      if (++failures >= maxAttempts) throw cause;
-      // A Retry-After past the longest wait between retries is not waited
-      // out: the stream fails with what said it, as the Kotlin client's
-      // resume does (`RetryPolicy.delayBefore`).
-      if (delayMs !== undefined && delayMs > maxRetryAfterMs) throw cause;
-      const wait =
-        delayMs ?? Math.min(maxRetryAfterMs, backoffMs * 2 ** (failures - 1));
+      const wait = retryDelayMs(
+        ++failures,
+        maxAttempts,
+        backoffMs,
+        maxRetryAfterMs,
+        delayMs,
+      );
+      if (wait === undefined) throw cause;
       if (wait > 0) await sleep(wait, halted);
       try {
         const next = await reopen(lastEventId, received, halted);
@@ -369,7 +386,7 @@ export function resumableQueryRows<T>(
           stop = streamLost('The query stream was cut off before its end.');
         } else {
           const { event, id, data } = next.value;
-          if (event === ROW_EVENT || event === UNNAMED_EVENT) {
+          if (event === StreamEvents.ROW) {
             const shapeIssue = describeObjectShape(data, []);
             if (shapeIssue !== undefined) {
               throw invalidRow(shapeIssue);
@@ -386,17 +403,20 @@ export function resumableQueryRows<T>(
             }
             return;
           }
-          if (event === END_EVENT) {
+          if (event === StreamEvents.END) {
             const end = data as StreamEnd;
-            if (end.reason === COMPLETE) {
+            if (end[StreamEvents.REASON] === StreamEvents.COMPLETE) {
               await release(reader);
               controller.close();
               return;
             }
-            stop = new TypeError(`The query stream ended: ${end.reason}.`);
-            if (!end.resumable) throw stop;
-            if (end.reason === HOLD_EXPIRED) delayMs = 0;
-          } else if (event === ERROR_EVENT) {
+            stop = new TypeError(
+              `The query stream ended: ${end[StreamEvents.REASON]}.`,
+            );
+            if (!end[StreamEvents.RESUMABLE]) throw stop;
+            if (end[StreamEvents.REASON] === StreamEvents.HOLD_EXPIRED)
+              delayMs = 0;
+          } else if (event === StreamEvents.ERROR) {
             const error = problemOf(data);
             if (error.retry === 'none' || fromGateway(error.problem)) {
               throw error;

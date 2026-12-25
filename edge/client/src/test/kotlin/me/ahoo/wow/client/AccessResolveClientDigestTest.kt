@@ -181,7 +181,7 @@ class AccessResolveClientDigestTest {
                 identityHeaders = { mapOf("CoSec-Identity" to "token") },
                 timeSource = TestTimeSource(),
             )
-            val req = AccessResolveRequest.of(document, "list", policyVersion = "v1")
+            val req = AccessResolveRequest.of(document, "list")
             var expectedCalls = 0
             for ((label, pair) in pairs) {
                 val (first, second) = pair

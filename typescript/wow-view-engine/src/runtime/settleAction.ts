@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { mayHaveCommitted } from '@ahoo-wang/wow-client/errors';
 import { isNamedError, text } from '../model/index.js';
 import { ABANDONED, FAILED, TIMED_OUT, UNAVAILABLE } from './actions.js';
 import { isCalledOff } from './failure/failures.js';
@@ -26,34 +27,86 @@ export type SettledAction =
 /** The names a timeout or a cancelled request is thrown under. */
 const UNANSWERED = new Set(['AbortError', 'TimeoutError', 'FetchTimeoutError']);
 
+const OPEN_OUTCOME_CODES = new Set([
+  'wow.command.unknown',
+  'wow.wait.timeout',
+  'wow.subscription.parked',
+]);
+
+function stringOf(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
 /**
- * Whether the command may have been carried out though its answer says
- * failed or rejected: a subscription parked, which held it back or failed
- * after it committed, or what failed lies past its own commit, a handler's
- * hop or a command that a saga derived from it, whose `commandId` is not the
- * `correlationId` (#10464), or its result has a status or a stage of a newer
- * service's. Read by shape, off a Wow client's error, which a
- * host may have thrown on as the cause of its own.
+ * Structural fallback for errors that look like a command problem or result
+ * (dual package installs or host-copied errors that fail `instanceof` inside
+ * `mayHaveCommitted`): enforces four-step outcome safety for wrapped/dual-install
+ * parked, unknown, and timeout codes, later-handler or derived-command results,
+ * and unreadable `problem.result` objects, while leaving unrelated host `result`
+ * properties untouched. Same-copy client errors (including unknown `wow.*`
+ * codes from newer services) are already decided by `mayHaveCommitted(cause)`.
  */
-function mayBeCarriedOut(error: object): boolean {
-  const { code, result } = error as {
+function structuralMayHaveCommitted(cause: object): boolean {
+  const {
+    code: ownCode,
+    result: ownResult,
+    problem,
+  } = cause as {
     code?: unknown;
-    result?: {
-      status?: unknown;
-      hop?: { stage?: unknown } | null;
-      commandId?: unknown;
-      correlationId?: unknown;
-      error?: { code?: unknown } | null;
-    } | null;
+    result?: unknown;
+    problem?: unknown;
   };
-  if ((code ?? result?.error?.code) === 'wow.subscription.parked') return true;
-  if (typeof result?.status !== 'string' || !result.hop) return false;
-  const { status, hop, commandId, correlationId } = result;
-  return (
-    (status !== 'failed' && status !== 'rejected') ||
-    (hop.stage !== 'accepted' && hop.stage !== 'committed') ||
-    (correlationId ?? commandId) !== commandId
-  );
+  const p =
+    typeof problem === 'object' && problem !== null
+      ? (problem as {
+          code?: unknown;
+          result?: unknown;
+          resultUnreadable?: unknown;
+        })
+      : undefined;
+  const result = ownResult ?? p?.result;
+  const resultRecord =
+    typeof result === 'object' && result !== null && !Array.isArray(result)
+      ? (result as {
+          status?: unknown;
+          hop?: { stage?: unknown };
+          commandId?: unknown;
+          correlationId?: unknown;
+          error?: { code?: unknown };
+        })
+      : undefined;
+  const code =
+    stringOf(ownCode) ??
+    stringOf(p?.code) ??
+    (typeof resultRecord?.error === 'object' && resultRecord.error !== null
+      ? stringOf(resultRecord.error.code)
+      : undefined);
+  if (resultRecord !== undefined) {
+    const { status, hop, commandId, correlationId } = resultRecord;
+    const stage =
+      typeof hop === 'object' && hop !== null ? hop.stage : undefined;
+    if (typeof status === 'string' && typeof stage === 'string') {
+      if (code !== undefined && OPEN_OUTCOME_CODES.has(code)) return true;
+      if (status !== 'failed' && status !== 'rejected') return true;
+      if (stage !== 'accepted' && stage !== 'committed') return true;
+      if (
+        typeof commandId === 'string' &&
+        typeof correlationId === 'string' &&
+        correlationId !== commandId
+      )
+        return true;
+      return false;
+    }
+  }
+  if (code === 'wow.command.request-voided') return false;
+  if (
+    p?.resultUnreadable === true ||
+    (typeof p?.result === 'object' &&
+      p.result !== null &&
+      !Array.isArray(p.result))
+  )
+    return true;
+  return code !== undefined && OPEN_OUTCOME_CODES.has(code);
 }
 
 /**
@@ -63,14 +116,20 @@ function mayBeCarriedOut(error: object): boolean {
  * (fetch's `TypeError`), a wait or a gateway that gave up (504), a Wow
  * client's `wow.command.unknown` (an answer lost after the head) — or the
  * answer says nothing of it: a 5xx without a Wow code, a gateway's own, or
- * `http.<status>`, a peer's that the service passed on (#10539) — or what it
- * says failed came after the command (`mayBeCarriedOut`).
+ * `http.<status>`, a peer's that the service passed on (#10539) — or
+ * `@ahoo-wang/wow-client/errors`'s `mayHaveCommitted` (or the structural
+ * fallback for dual-install / shape-only errors) says it may have been
+ * carried out along the cause chain.
  */
 function unanswered(error: unknown, failure: SourceFailure): boolean {
   const { code, status = 0 } = failure;
   if (failure.unreachable === true || status === 504) return true;
-  if (code === 'wow.command.unknown') return true;
-  if (code === 'wow.subscription.parked') return true;
+  if (
+    code === 'wow.command.unknown' ||
+    code === 'wow.wait.timeout' ||
+    code === 'wow.subscription.parked'
+  )
+    return true;
   if ((code === undefined || /^http\.\d{3}$/.test(code)) && status >= 500)
     return true;
   let cause: unknown = error;
@@ -78,7 +137,8 @@ function unanswered(error: unknown, failure: SourceFailure): boolean {
     if (cause === null) return false;
     const { name } = cause as { name?: unknown };
     if (typeof name === 'string' && UNANSWERED.has(name)) return true;
-    if (mayBeCarriedOut(cause)) return true;
+    if (mayHaveCommitted(cause) || structuralMayHaveCommitted(cause))
+      return true;
     cause = (cause as { cause?: unknown }).cause;
   }
   return false;
