@@ -14,7 +14,6 @@
 package me.ahoo.wow.http.caller
 
 import kotlinx.coroutines.reactor.ReactorContext
-import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
@@ -24,6 +23,7 @@ import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.WowHttpOptions
+import me.ahoo.wow.manifest.Manifest
 import org.junit.jupiter.api.Test
 import org.springframework.core.MethodParameter
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest
@@ -34,7 +34,7 @@ import reactor.util.context.Context
 import java.util.Optional
 import kotlin.coroutines.coroutineContext
 
-/** [CallerResolver.resolve] on `ServerWebExchange` and [CallerArgumentResolver]. */
+/** [CallerArgumentResolver] adapting [PublicCallers] for WebFlux controller parameters. */
 class CallerArgumentResolverTest {
     private class SampleHandlers {
         fun required(caller: Caller): Caller = caller
@@ -61,24 +61,14 @@ class CallerArgumentResolverTest {
         return MockServerWebExchange.from(request)
     }
 
-    @Test
-    fun `CallerResolver resolve with ServerWebExchange delegates headers and exchange attributes`() = runTest {
-        val resolver = CallerResolver { request ->
-            val user = request.headers().firstHeader("X-User") ?: return@CallerResolver null
-            val tenant = request.exchange().attributes["tenant"] as String
-            Caller.of(tenant, Scope(ownerId = user), subject = user)
-        }
-        val ex = exchange("X-User" to "alice").apply { attributes["tenant"] = "acme" }
-        val caller = resolver.resolve(ex)
-        caller.assert().isEqualTo(Caller.of("acme", Scope(ownerId = "alice"), subject = "alice"))
-
-        resolver.resolve(exchange()).assert().isNull()
-        CallerResolver.ANONYMOUS.resolve(exchange()).assert().isEqualTo(Caller.ANONYMOUS)
-    }
+    private fun argumentResolver(
+        resolver: CallerResolver,
+        options: WowHttpOptions = WowHttpOptions(),
+    ): CallerArgumentResolver = CallerArgumentResolver(PublicCallers({ resolver }, { options }, { Manifest() }))
 
     @Test
     fun `supportsParameter matches Caller, Caller nullable, and Optional Caller alone`() {
-        val resolver = CallerArgumentResolver(CallerResolver.ANONYMOUS)
+        val resolver = argumentResolver(CallerResolver.ANONYMOUS)
         resolver.supportsParameter(parameter("required")).assert().isTrue()
         resolver.supportsParameter(parameter("nullable")).assert().isTrue()
         resolver.supportsParameter(parameter("optional")).assert().isTrue()
@@ -90,7 +80,7 @@ class CallerArgumentResolverTest {
     @Test
     fun `resolves required, nullable, and Optional Caller for authenticated requests`() {
         val expected = Caller.of("acme", Scope(ownerId = "alice", spaceId = "sp-1"), subject = "alice")
-        val resolver = CallerArgumentResolver(CallerResolver { expected })
+        val resolver = argumentResolver(CallerResolver { expected })
         val ex = exchange(WowHeaders.SPACE to "sp-1")
 
         StepVerifier.create(resolver.resolveArgument(parameter("required"), BindingContext(), ex))
@@ -108,7 +98,7 @@ class CallerArgumentResolverTest {
 
     @Test
     fun `handles unauthenticated requests by throwing 401 for required Caller and empty for optional ones`() {
-        val resolver = CallerArgumentResolver(CallerResolver { null })
+        val resolver = argumentResolver(CallerResolver { null })
         val ex = exchange()
 
         StepVerifier.create(resolver.resolveArgument(parameter("required"), BindingContext(), ex))
@@ -129,7 +119,7 @@ class CallerArgumentResolverTest {
             .expectNext(Optional.empty<Caller>())
             .verifyComplete()
 
-        val overridden = CallerArgumentResolver(
+        val overridden = argumentResolver(
             CallerResolver { null },
             WowHttpOptions(errorStatuses = mapOf(FrameworkCodes.AUTH_UNAUTHENTICATED to 418)),
         )
@@ -145,18 +135,18 @@ class CallerArgumentResolverTest {
     @Test
     fun `refuses service identity, reserved subject, platform role outside platform tenant, and wrong space with 403`() {
         val serviceCaller = Caller.ofService("billing")
-        assertForbidden(CallerArgumentResolver(CallerResolver { serviceCaller }), exchange()) { detail ->
+        assertForbidden(argumentResolver(CallerResolver { serviceCaller }), exchange()) { detail ->
             detail.assert().contains("service identity")
         }
 
         val reservedCaller = Caller.of("acme", Scope(ownerId = "u-1"), subject = "system:probe")
-        assertForbidden(CallerArgumentResolver(CallerResolver { reservedCaller }), exchange()) { detail ->
+        assertForbidden(argumentResolver(CallerResolver { reservedCaller }), exchange()) { detail ->
             detail.assert().contains("system:")
         }
 
         val platformOptions = WowHttpOptions(platformRoles = PlatformRoles.of("ops.admin"))
         val tenantCallerWithPlatformRole = Caller.of("acme", Scope(), subject = "mallory", roles = listOf("ops.admin"))
-        val platformResolver = CallerArgumentResolver(
+        val platformResolver = argumentResolver(
             CallerResolver { tenantCallerWithPlatformRole },
             platformOptions,
         )
@@ -166,7 +156,7 @@ class CallerArgumentResolverTest {
 
         val spaceCaller = Caller.of("acme", Scope(ownerId = "alice", spaceId = "sp-1"), subject = "alice")
         assertForbidden(
-            CallerArgumentResolver(CallerResolver { spaceCaller }),
+            argumentResolver(CallerResolver { spaceCaller }),
             exchange(WowHeaders.SPACE to "sp-2"),
         ) {
             it.assert().isEqualTo("The caller does not act in space 'sp-2'.")
@@ -177,7 +167,7 @@ class CallerArgumentResolverTest {
             errorStatuses = mapOf(FrameworkCodes.AUTH_FORBIDDEN to 451),
         )
         StepVerifier.create(
-            CallerArgumentResolver(CallerResolver { spaceCaller }, customOptions)
+            argumentResolver(CallerResolver { spaceCaller }, customOptions)
                 .resolveArgument(parameter("required"), BindingContext(), exchange("X-Space" to "other")),
         ).expectErrorSatisfies { error ->
             val problem = error as WowProblemException
@@ -188,7 +178,7 @@ class CallerArgumentResolverTest {
 
     @Test
     fun `propagates Reactor Context into CallerResolver`() {
-        val resolver = CallerArgumentResolver(
+        val resolver = argumentResolver(
             CallerResolver {
                 val user = coroutineContext[ReactorContext]?.context?.getOrEmpty<String>("user")?.orElse(null)
                     ?: return@CallerResolver null

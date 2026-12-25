@@ -16,11 +16,15 @@ package me.ahoo.wow.http.caller
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.caller.Caller
 import org.springframework.web.reactive.function.server.ServerRequest
-import org.springframework.web.server.ServerWebExchange
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Who sends a request to the public port: the edge authenticates, admission authorizes.
+ * Port an application implements to identify who sends a request to the public port: the edge authenticates, admission
+ * authorizes.
+ *
+ * Application code that wants to know who is calling (a `WebFilter`, custom router, or `@RestController`) must ask
+ * the host's [PublicCallers] bean (`callerOf` / `callerOrNull`, or a `Caller` controller parameter) instead of calling
+ * [resolve] directly, so every caller passes the public port's identity guardrails.
  *
  * A resolver reads the request's credentials, and answers null when it accepts none: the request is answered 401
  * `wow.auth.unauthenticated`. It also decides the space of a request that names one (`Wow-Space`):
@@ -42,13 +46,6 @@ fun interface CallerResolver {
         val ANONYMOUS: CallerResolver = AnonymousCallerResolver()
     }
 }
-
-/**
- * Resolves the caller of a raw WebFlux [exchange] (for example in a `WebFilter` or a WebFlux
- * `HandlerMethodArgumentResolver`) by adapting it to a [ServerRequest] with no body readers.
- */
-suspend fun CallerResolver.resolve(exchange: ServerWebExchange): Caller? =
-    resolve(ServerRequest.create(exchange, emptyList()))
 
 private class AnonymousCallerResolver : CallerResolver {
     private val warned = AtomicBoolean()

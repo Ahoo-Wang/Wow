@@ -23,8 +23,8 @@ import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.caller.ReservedTargets
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.cosec.CoSecCallerResolver
-import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.caller.CallerResolver
+import me.ahoo.wow.http.caller.PublicCallers
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.CommandTransformer
@@ -163,8 +163,7 @@ class ViewStoreConfiguration {
     /** Authoritative capability probe (`GET /view-store/capabilities`) aligned with `ViewPermissions` and HTTP limits. */
     @Bean
     fun viewStoreCapabilitiesRoutes(
-        callers: CallerResolver,
-        options: WowHttpOptions,
+        callers: PublicCallers,
         environment: Environment,
     ): RouterFunction<ServerResponse> {
         val configuredMaxPageSize = environment.getProperty(
@@ -173,7 +172,7 @@ class ViewStoreConfiguration {
             ViewStoreCapabilitiesRoutes.DEFAULT_MAX_PAGE_SIZE,
         )
         val limits = ViewStoreCapabilityLimits(maxPageSize = configuredMaxPageSize.takeIf { it > 0 })
-        return ViewStoreCapabilitiesRoutes.router(callers, options, limits)
+        return ViewStoreCapabilitiesRoutes.router(callers, limits)
     }
 
     companion object {

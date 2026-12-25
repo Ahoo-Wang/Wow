@@ -14,7 +14,6 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import kotlinx.coroutines.flow.toList
-import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetFeed
@@ -24,7 +23,7 @@ import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.api.result.FrameworkCodes
-import me.ahoo.wow.http.caller.CallerResolver
+import me.ahoo.wow.http.caller.PublicCallers
 import me.ahoo.wow.spi.json.WowJson
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
@@ -40,7 +39,7 @@ import org.springframework.web.reactive.function.server.coRouter
 /**
  * Incremental HTTP publication feed (`GET /analytics-catalog/publications`):
  *
- * - Authenticated by [callerResolver] and restricted to [AnalyticsCatalogRoles.READERS] in the `(platform)` tenant
+ * - Authenticated by [callers] and restricted to [AnalyticsCatalogRoles.READERS] in the `(platform)` tenant
  *   (because descriptors carry physical storage bindings across the control-plane → query-node boundary).
  * - Filters by OR-matched `app`, `contexts`, and `tags`, resolves per-dataset version via `appOverrides` >
  *   `channels[channel]` > `channels[stable]` > `current` (when `channels` is empty), and supports incremental `since`
@@ -54,7 +53,7 @@ import org.springframework.web.reactive.function.server.coRouter
  */
 class DatasetPublicationsRoute(
     private val queries: () -> NodeQueryApi,
-    private val callerResolver: CallerResolver,
+    private val callers: PublicCallers,
     private val events: DatasetPublicationEvents = DatasetPublicationEvents(),
 ) {
     /** Mounts `GET /analytics-catalog/publications` and `GET /analytics-catalog/publications/events` (SSE). */
@@ -64,12 +63,7 @@ class DatasetPublicationsRoute(
     }
 
     internal suspend fun handleEvents(request: ServerRequest): ServerResponse {
-        val caller = callerResolver.resolve(request)
-            ?: return problem(
-                HttpStatus.UNAUTHORIZED,
-                FrameworkCodes.AUTH_UNAUTHENTICATED,
-                "Authentication is required to subscribe to analytics catalog publication events.",
-            )
+        val caller = callers.callerOf(request)
         authorize(caller)?.let { return it }
 
         val query = parseEventQuery(request) ?: return problem(
@@ -92,12 +86,7 @@ class DatasetPublicationsRoute(
     }
 
     internal suspend fun handle(request: ServerRequest): ServerResponse {
-        val caller = callerResolver.resolve(request)
-            ?: return problem(
-                HttpStatus.UNAUTHORIZED,
-                FrameworkCodes.AUTH_UNAUTHENTICATED,
-                "Authentication is required to read analytics catalog publications.",
-            )
+        val caller = callers.callerOf(request)
         authorize(caller)?.let { return it }
 
         val query = parseQuery(request) ?: return problem(
@@ -167,22 +156,7 @@ class DatasetPublicationsRoute(
     }
 
     private suspend fun authorize(caller: Caller): ServerResponse? {
-        if (caller.service) {
-            return problem(
-                HttpStatus.FORBIDDEN,
-                FrameworkCodes.AUTH_FORBIDDEN,
-                "Service identity is not accepted on the public publications feed.",
-            )
-        }
-        val platformRole = caller.roles.firstOrNull { it in AnalyticsCatalogRoles.READERS }
-        if (platformRole != null && caller.tenantId != AnalyticsCatalogContext.TENANT_ID) {
-            return problem(
-                HttpStatus.FORBIDDEN,
-                FrameworkCodes.AUTH_FORBIDDEN,
-                "${caller.subject ?: "Caller"} holds $platformRole, a platform role, outside ${AnalyticsCatalogContext.TENANT_ID}.",
-            )
-        }
-        if (platformRole == null) {
+        if (caller.roles.none { it in AnalyticsCatalogRoles.READERS }) {
             return problem(
                 HttpStatus.FORBIDDEN,
                 FrameworkCodes.AUTH_FORBIDDEN,

@@ -16,18 +16,24 @@ package me.ahoo.wow.viewstore.server
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.cosec.CoSecIdentity
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.caller.CallerResolver
+import me.ahoo.wow.http.caller.PublicCallers
+import me.ahoo.wow.http.problem.GlobalErrors
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.ViewStoreContext
 import me.ahoo.wow.viewstore.domain.view.ViewConfigs
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpHeaders
 import org.springframework.test.web.reactive.server.WebTestClient
+import org.springframework.web.reactive.function.server.RouterFunctions
+import org.springframework.web.server.handler.ExceptionHandlingWebHandler
 import tools.jackson.databind.JsonNode
 import java.time.Duration
 
@@ -220,6 +226,7 @@ class ViewStoreCapabilitiesTest {
     }
 
     @Test
+    @OptIn(InternalWowApi::class)
     fun `capabilities should refuse service identities and derive read-only for null or reserved-owner callers`() {
         val limits = ViewStoreCapabilityLimits(maxPageSize = DEFAULT_MAX_PAGE_SIZE)
         val nullCaps = ViewStoreCapabilities.of(null, limits)
@@ -262,25 +269,18 @@ class ViewStoreCapabilitiesTest {
         ViewStoreCapabilities.of(nonPlatformSystemWriter, limits).audiences.system.edit.assert().isFalse()
 
         // Service identity is refused with 403 on the public capabilities route.
-        val serviceCaller = Caller.of(
-            tenantId = Caller.DEFAULT_TENANT,
-            scope = Scope.NONE,
-            subject = "service:analytics-catalog",
-            service = true,
-        )
+        val serviceCaller = Caller.ofService("analytics-catalog")
         startViewStore().use { store ->
             val options = store.context.getBean(WowHttpOptions::class.java)
-            val routes = ViewStoreCapabilitiesRoutes.router(
-                CallerResolver { serviceCaller },
-                options,
-                limits,
+            val callers = PublicCallers({ CallerResolver { serviceCaller } }, { options }, { Manifest() })
+            val routes = ViewStoreCapabilitiesRoutes.router(callers, limits)
+            val handler = ExceptionHandlingWebHandler(
+                RouterFunctions.toWebHandler(routes),
+                listOf(GlobalErrors(Manifest(), options)),
             )
-            val client = WebTestClient.bindToRouterFunction(routes)
-                .configureClient()
-                .responseTimeout(Duration.ofSeconds(30))
-                .build()
-            val body = client.get().uri(CAPABILITIES).exchange().expectStatus().isForbidden
-                .expectBody(ByteArray::class.java).returnResult().responseBody!!
+            val body = WebTestClient.bindToWebHandler(handler).configureClient()
+                .responseTimeout(Duration.ofSeconds(30)).build().get().uri(CAPABILITIES).exchange()
+                .expectStatus().isForbidden.expectBody(ByteArray::class.java).returnResult().responseBody!!
             WowJson.mapper.readTree(body)["code"].asString().assert().isEqualTo("wow.auth.forbidden")
         }
     }

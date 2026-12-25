@@ -15,14 +15,8 @@ package me.ahoo.wow.http.caller
 
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.api.problem.RetryAdvice
-import me.ahoo.wow.api.problem.WowProblemException
-import me.ahoo.wow.api.result.FrameworkCodes
-import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.suspendMonoOrEmpty
-import me.ahoo.wow.kernel.route.RouteCallRefusals
 import org.springframework.core.MethodParameter
-import org.springframework.http.HttpStatus
 import org.springframework.web.reactive.BindingContext
 import org.springframework.web.reactive.result.method.HandlerMethodArgumentResolver
 import org.springframework.web.server.ServerWebExchange
@@ -30,30 +24,19 @@ import reactor.core.publisher.Mono
 import java.util.Optional
 
 /**
- * Resolves [Caller] (`Caller`, `Caller?`, or `Optional<Caller>`) parameters of Spring WebFlux `@RestController`
- * methods through the host's [CallerResolver], applying the same public-port identity guardrails as Wow's own routes:
+ * Adapts [PublicCallers] to Spring WebFlux's [HandlerMethodArgumentResolver] for [Caller] (`Caller`, `Caller?`, or
+ * `Optional<Caller>`) parameters on custom `@RestController` methods:
  *
- * - An unauthenticated request (`resolve` returns `null`) throws a 401 [WowProblemException]
- *   (`wow.auth.unauthenticated`, rendered by `GlobalErrors` as RFC 9457 `application/problem+json`) for a required
- *   `Caller` parameter, and yields `null` (empty [Mono]) or [Optional.empty] for an optional parameter (`Caller?`,
- *   `@Nullable Caller`, a parameter with a Kotlin default value, or `Optional<Caller>`).
- * - A resolved caller that violates public-port rules (a service identity, a reserved subject prefix, a platform role
- *   held outside the platform tenant, or a space header mismatch) is refused with a 403 [WowProblemException]
- *   (`wow.auth.forbidden`).
+ * - Required `Caller` parameters delegate to [PublicCallers.callerOf] (401 `wow.auth.unauthenticated` when no
+ *   credentials are accepted, 403 `wow.auth.forbidden` when refused by public-port guardrails).
+ * - Optional parameters (`Caller?`, `@Nullable Caller`, a parameter with a Kotlin default value, or `Optional<Caller>`)
+ *   delegate to [PublicCallers.callerOrNull], yielding empty [Mono] or [Optional.empty] on missing credentials while
+ *   keeping 403 refusals as 403.
  */
 @InternalWowApi
 class CallerArgumentResolver(
-    resolver: () -> CallerResolver,
-    options: () -> WowHttpOptions = { WowHttpOptions() },
+    private val callers: PublicCallers,
 ) : HandlerMethodArgumentResolver {
-    constructor(
-        resolver: CallerResolver,
-        options: WowHttpOptions = WowHttpOptions(),
-    ) : this({ resolver }, { options })
-
-    private val resolvedCaller: CallerResolver by lazy(resolver)
-    private val resolvedOptions: WowHttpOptions by lazy(options)
-
     override fun supportsParameter(parameter: MethodParameter): Boolean = when (parameter.parameterType) {
         Caller::class.java -> true
         Optional::class.java -> parameter.nestedIfOptional().nestedParameterType == Caller::class.java
@@ -68,43 +51,8 @@ class CallerArgumentResolver(
         val optionalWrapper = parameter.parameterType == Optional::class.java
         val optional = optionalWrapper || parameter.isOptional
         return suspendMonoOrEmpty(exchange) { currentExchange ->
-            val currentOptions = resolvedOptions
-            val caller = resolvedCaller.resolve(currentExchange)
-            if (caller == null) {
-                if (!optional) {
-                    throw WowProblemException(
-                        code = FrameworkCodes.AUTH_UNAUTHENTICATED,
-                        status = currentOptions.errorStatuses[FrameworkCodes.AUTH_UNAUTHENTICATED]
-                            ?: HttpStatus.UNAUTHORIZED.value(),
-                        retry = RetryAdvice.NONE,
-                        retryAfter = null,
-                        message = UNAUTHENTICATED_DETAIL,
-                    )
-                }
-                return@suspendMonoOrEmpty if (optionalWrapper) Optional.empty<Caller>() else null
-            }
-            forbidden(currentExchange, caller, currentOptions)?.let { detail ->
-                throw WowProblemException(
-                    code = FrameworkCodes.AUTH_FORBIDDEN,
-                    status = currentOptions.errorStatuses[FrameworkCodes.AUTH_FORBIDDEN]
-                        ?: HttpStatus.FORBIDDEN.value(),
-                    retry = RetryAdvice.NONE,
-                    retryAfter = null,
-                    message = detail,
-                )
-            }
-            if (optionalWrapper) Optional.of(caller) else caller
+            val caller = if (optional) callers.callerOrNull(currentExchange) else callers.callerOf(currentExchange)
+            if (optionalWrapper) Optional.ofNullable(caller) else caller
         }
-    }
-
-    private fun forbidden(exchange: ServerWebExchange, caller: Caller, options: WowHttpOptions): String? {
-        RouteCallRefusals.callerOf(caller, options.platformRoles)?.let { return it }
-        val space = exchange.request.headers.getFirst(options.spaceHeader)
-        return "The caller does not act in space '${space?.trim()}'."
-            .takeIf { space != null && space.trim() != caller.scope.spaceId }
-    }
-
-    private companion object {
-        private const val UNAUTHENTICATED_DETAIL = "The request carries no credentials accepted here."
     }
 }

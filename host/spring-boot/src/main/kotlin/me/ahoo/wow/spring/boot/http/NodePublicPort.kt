@@ -23,6 +23,7 @@ import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.caller.CallerArgumentResolver
 import me.ahoo.wow.http.caller.CallerResolver
+import me.ahoo.wow.http.caller.PublicCallers
 import me.ahoo.wow.http.ops.QueryIndexDrops
 import me.ahoo.wow.http.ops.parkedRoutes
 import me.ahoo.wow.http.ops.queryIndexRoutes
@@ -323,26 +324,36 @@ internal class NodePublicPort {
     }
 
     /**
+     * The checked public-port caller lookup bean for application code outside Wow's own routes (custom controllers,
+     * `WebFilter`s, and functional routers): asks the host's [CallerResolver] (including decorators) and enforces the
+     * public port's identity guardrails. Dependencies are resolved lazily through [ObjectProvider] so injecting this
+     * bean into early-initialized infrastructure such as [WebFluxConfigurer] or `WebFilter` beans does not force eager
+     * initialization of [CallerResolver] or [WowHttpOptions] before `BeanPostProcessor`s such as [wowPlatformRoles]
+     * run.
+     */
+    @Bean
+    fun wowPublicCallers(
+        callers: ObjectProvider<CallerResolver>,
+        options: ObjectProvider<WowHttpOptions>,
+        manifest: ObjectProvider<Manifest>,
+    ): PublicCallers = PublicCallers(
+        resolver = { callers.getObject() },
+        options = { options.getObject() },
+        manifest = { manifest.getIfAvailable { Manifest() } },
+    )
+
+    /**
      * Resolves [me.ahoo.wow.api.caller.Caller] (`Caller`, `Caller?`, and `Optional<Caller>`) parameters on custom
-     * WebFlux `@RestController` methods through the host's [CallerResolver], applying the public port's identity
-     * guardrails ([CallerArgumentResolver]). Dependencies are resolved lazily through [ObjectProvider] so registering
-     * this [WebFluxConfigurer] does not force eager initialization of [CallerResolver] or [WowHttpOptions] before
-     * `BeanPostProcessor`s such as [wowPlatformRoles] run.
+     * WebFlux `@RestController` methods through [PublicCallers] ([CallerArgumentResolver]).
      */
     @Bean
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.REACTIVE)
     @InternalWowApi
     fun wowCallerWebFluxConfigurer(
-        callers: ObjectProvider<CallerResolver>,
-        options: ObjectProvider<WowHttpOptions>,
+        callers: PublicCallers,
     ): WebFluxConfigurer = object : WebFluxConfigurer {
         override fun configureArgumentResolvers(configurer: ArgumentResolverConfigurer) {
-            configurer.addCustomResolver(
-                CallerArgumentResolver(
-                    resolver = { callers.getObject() },
-                    options = { options.getIfAvailable { WowHttpOptions() } },
-                ),
-            )
+            configurer.addCustomResolver(CallerArgumentResolver(callers))
         }
     }
 

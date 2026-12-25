@@ -34,7 +34,7 @@ import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.cosec.CoSecCommandAuthorizer
-import me.ahoo.wow.http.caller.CallerResolver
+import me.ahoo.wow.http.caller.PublicCallers
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.platform.console.ConsoleProperties
 import me.ahoo.wow.platform.console.ConsoleViewStoreRoutes
@@ -131,11 +131,11 @@ class AnalyticsCatalogConfiguration {
     @Bean
     fun analyticsCatalogPublicationsRouter(
         queries: ObjectProvider<NodeQueryApi>,
-        callerResolver: ObjectProvider<CallerResolver>,
+        callers: PublicCallers,
         events: DatasetPublicationEvents,
     ): RouterFunction<ServerResponse> = DatasetPublicationsRoute(
         queries = { queries.getObject() },
-        callerResolver = callerResolver.getIfAvailable { CallerResolver.ANONYMOUS },
+        callers = callers,
         events = events,
     ).router()
 
