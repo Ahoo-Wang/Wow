@@ -125,7 +125,7 @@ internal fun Comparison.compareAlternatives(
     // ends instead of looping. A rollout break does not keep an alternative from matching. The changes of the one
     // matched and its rollout breaks are reported at its index.
     val attempt = { at: String, old: Any?, new: Any? ->
-        schemas.Comparison(direction, commandBody, comparing.toMutableSet(), rewriteRevision, event)
+        schemas.Comparison(direction, commandBody, comparing.toMutableSet(), rewriteRevision, event, scheduled)
             .also { it.compare(at, old, new, null) }
     }
     if (direction == SchemaDirection.OUTPUT) {
@@ -153,6 +153,7 @@ internal fun Comparison.compareAlternatives(
             if (read) breaking(at, description) else refused(at, description)
             // What is warned of, as the fields it gained that the stored snapshots stay without, is named all the same (#10332).
             changes += own?.changes.orEmpty().filter { it.isWarned && it !in changes }
+            rollouts += own?.rollouts.orEmpty().filter { it.isWarned && it !in rollouts }
         } else {
             // Unchanged only when every old alternative it matched is.
             matched.merge(attempts.indexOf(match), match.unchanged, Boolean::and)

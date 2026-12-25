@@ -102,7 +102,7 @@ wow {
 - **命令与状态/事件的约束方向相反**：放宽*命令*上的 Bean Validation 约束是增量的（兼容更多客户端输入）；放宽*状态或事件*上的约束反而是破坏性的（下游读取方预期更严格的结构）。
 - **重命名**：事件上的 `@Alias` 保证本服务日志可读，状态上的 `@QueryAlias` 保证查询过滤兼容——但两者仍会**破坏**发布流与快照的下游消费者。请先让下游升级契约，或用 `@Name("OldName")` 保持线上名称不变。聚合名与上下文名没有别名（它们直接作为日志与快照的存储键），改名会把已有聚合加载为空且加载时不报错；节点启动时会告警点名日志存储里登记过、而服务模型不认识的聚合类型，并在节点健康详情 `unmodelledLogTypes` 中一直列出它们。请用 `@Name` 或 `@BoundedContext(name)` 保持存储名。
 - **发布流与升级函数**：发布事件流的聚合应将 `@Upgrade` 写在事件类的伴生对象中（位于 `*-api` 模块），让强类型 JVM 消费者自动升级旧修订号记录（见[随契约流转的升级](./event-evolution#an-upgrade-that-travels)）。
-- **定时命令的字段**：定时器一直持有命令体直到触发，读取时既没有修订号也没有 `@Upgrade`，所以它读取什么也是固定的，规则与存储的事件相同，而且一直有效。类不再读取的字段，要么由类点名放弃（`@JsonIgnoreProperties("note")`，字段改为计算属性时加上 `allowGetters = true`），要么由唯一一个同类型的新属性接管（`@JsonAlias("note")`）；其他改变已存名称读法的做法，都需要为新的结构使用一个新命令，没有标志能以别的方式记录它。已离开 `schedules` 的命令同样如此。这条规则不判定给这种命令新增的字段（[兼容性规则](../reference/compatibility-rules#unreadable-history-eventtombstones-and-storedcommands)）。
+- **定时命令的字段**：定时器一直持有命令体直到触发，读取时既没有修订号也没有 `@Upgrade`，所以它读取什么也是固定的，规则与存储的事件相同，而且一直有效。类不再读取的字段，要么由类点名放弃（`@JsonIgnoreProperties("note")`，字段改为计算属性时加上 `allowGetters = true`），要么由唯一一个同类型的新属性接管（`@JsonAlias("note")`）；其他改变已存名称读法的做法，都需要为新的结构使用一个新命令，没有标志能以别的方式记录它。已离开 `schedules` 的命令同样如此。给本服务 Manifest 当前调度的命令新增字段不归这条拒绝，`updateWowManifestBaseline` 会在报告与控制台打印一条滚动升级提醒且不因增量更新失败，`checkWowManifest` 在更新基线前也会一并打印（[兼容性规则](../reference/compatibility-rules#unreadable-history-eventtombstones-and-storedcommands)）。
 - **只写机密字段**：`writeOnly` 仅支持在命令上使用（读取全剔除，状态、事件及定时命令均禁止）。详见[脱敏与可见性](../reference/masking-and-visibility#write-only-writeonly-properties)。
 
 完整的兼容性矩阵——包括数值宽度（`Int`/`Long`/`BigDecimal`/无符号）、`eventTombstones`、`storedCommands`、多态子类型墓碑、开放/封闭 schema 与框架文案豁免——见[Manifest 兼容性规则](../reference/compatibility-rules)。

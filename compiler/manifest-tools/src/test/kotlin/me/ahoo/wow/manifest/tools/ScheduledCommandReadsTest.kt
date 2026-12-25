@@ -83,7 +83,8 @@ import java.io.File
  * What a command that timers hold reads is fixed for good (#10338): it has no revision and no `@Upgrade`, so a stored
  * name may stop being read in the two ways an event's may, or the new shape is a new command. The classes are
  * [EventReadsTest]'s, as an author writes them, through the generator to the comparison, each change on a command that
- * is scheduled and on one that was. A field added is not judged here (#10339).
+ * is scheduled and on one that was. A field added is not refused here; its rollout notice is tested in
+ * [ScheduledFieldAddedTest] (#10339).
  */
 class ScheduledCommandReadsTest {
     /** How timers come to hold the command's body, and how a refusal names them. */
@@ -205,7 +206,7 @@ class ScheduledCommandReadsTest {
         row<Counted, Bare>(),
     ).tests()
 
-    /** The rule of a field added is an event's: a command's is #10339, and this one must not decide it on the side. */
+    /** A field added to a scheduled command is warned of ([ScheduledFieldAddedTest], #10339), not refused as unreadable. */
     @TestFactory
     fun `a field added should not be judged here, whatever its class`(): List<DynamicTest> = listOf(
         row<Bare, Note>(),
@@ -214,7 +215,7 @@ class ScheduledCommandReadsTest {
         row<Unwrapping, UnwrappingNote>(),
     ).tests()
 
-    /** Restoring a field recorded under `storedCommands` on a non-plain command class is not judged here either (#10339). */
+    /** Restoring a field recorded under `storedCommands` on a non-plain command class is not refused as unreadable (#10339). */
     @TestFactory
     fun `a recorded lost field restored on a non-plain command class should pass`(): List<DynamicTest> {
         val recorded = mapOf(KEY to StoredCommand(fields = mapOf("note" to mapOf("type" to "string"))))

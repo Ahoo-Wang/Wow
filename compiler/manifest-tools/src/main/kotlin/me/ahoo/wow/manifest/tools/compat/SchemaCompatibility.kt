@@ -160,8 +160,15 @@ internal class SchemaCompatibility(
         commandBody: Boolean = false,
         rewriteRevision: Int? = null,
         event: EventRead? = null,
+        scheduled: Boolean = false,
     ): List<ManifestChange> {
-        val comparison = Comparison(direction, commandBody, rewriteRevision = rewriteRevision, event = event)
+        val comparison = Comparison(
+            direction,
+            commandBody,
+            rewriteRevision = rewriteRevision,
+            event = event,
+            scheduled = scheduled
+        )
         comparison.compare(path, refSchema(baseline), refSchema(current), if (queryRoot) STATE else null)
         return comparison.reported
     }
@@ -195,6 +202,7 @@ internal class SchemaCompatibility(
         val comparing: MutableSet<Pair<Any?, Any?>> = mutableSetOf(),
         val rewriteRevision: Int? = null,
         var event: EventRead? = null,
+        val scheduled: Boolean = false,
     ) {
         val changes = mutableListOf<ManifestChange>()
 
@@ -377,10 +385,13 @@ internal class SchemaCompatibility(
          */
         private fun added(path: String, property: Any?, required: Boolean, unwrapped: Boolean) = when {
             !required -> rollout(path, property, unwrapped)
-            commandBody -> narrowed(path, "required field added: $REQUIRED_ROLLOUT")
+            commandBody -> narrowed(path, gained("required field added: $REQUIRED_ROLLOUT"))
             rewriteRevision != null -> narrowed(path, "required field added: ${snapshotsStay(rewriteRevision)}")
             else -> narrowed(path, "required field added")
         }
+
+        /** Attaches the rollout notice ([TIMERS_LEAVE_OUT]) when [scheduled] holds for this command body (#10339). */
+        private fun gained(text: String): String = if (scheduled) "$text; $TIMERS_LEAVE_OUT" else text
 
         /**
          * A property's write-only mark, resolved through its references and parts ([SensitiveSchemas.writeOnly]), to its
@@ -424,12 +435,12 @@ internal class SchemaCompatibility(
             val computed = { isReadOnly(property, currentDefs, source = currentSource, path = path) }
             when {
                 commandBody && !computed() -> when {
-                    unwrapped -> rollouts += ManifestChange(ChangeKind.BREAKING, path, UNWRAPPED_ROLLOUT)
+                    unwrapped -> rollouts += ManifestChange(ChangeKind.BREAKING, path, gained(UNWRAPPED_ROLLOUT))
                     !admitsNull(
                         path,
                         property
-                    ) -> rollouts += ManifestChange(ChangeKind.BREAKING, path, DEFAULTED_ROLLOUT)
-                    else -> additive(path, "optional field added")
+                    ) -> rollouts += ManifestChange(ChangeKind.BREAKING, path, gained(DEFAULTED_ROLLOUT))
+                    else -> additive(path, gained("optional field added"))
                 }
                 rewriteRevision != null && (computed() || !admitsNull(path, property)) ->
                     additive(path, "optional field added: ${snapshotsStay(rewriteRevision)}")

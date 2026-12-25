@@ -200,7 +200,8 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *   removing it, dropping one of its aliases, or narrowing its stored body schema is [ChangeKind.UNREADABLE] (#8482),
  *   and so is a field its body lost back at a shape the stored value does not read as (#8837). What its class reads is
  *   fixed as an event's is, for good, since a command has no revision: a stored name that it neither reads as before nor
- *   gives up or renames whole is unreadable too (`EventRead`, #10338); a field added is not asked. A command that leaves
+ *   gives up or renames whole is unreadable too (`EventRead`, #10338); a field added to a command the current build
+ *   schedules warns that an earlier node leaves it out until the rollout finishes (#10339). A command that leaves
  *   `schedules` keeps an entry in the baseline ([StoredCommand]) for the timers stored while it was scheduled, and the
  *   same holds of it from then on (#8943).
  */
@@ -231,6 +232,7 @@ object ManifestCompatibility {
             SchemaCompatibility(compared(baseline.defs), compared(current.defs), baselineSource, currentSource),
             ReferencedCommands(baseline, current, peers),
             ScheduledCommands(baseline, peers),
+            ScheduledCommands(current, peers),
             eventTombstones,
             storedCommands,
             floors,
@@ -245,6 +247,7 @@ internal class Changes(
     val schemas: SchemaCompatibility,
     val commands: ReferencedCommands,
     val scheduled: ScheduledCommands,
+    val scheduledNow: ScheduledCommands = scheduled,
     val eventTombstones: Map<String, EventTombstone> = emptyMap(),
     val storedCommands: Map<String, StoredCommand> = emptyMap(),
     /** The earliest revisions typed consumers read of the events, as the gate reads them; null judges none (#7644). */

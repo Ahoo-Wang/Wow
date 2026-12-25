@@ -74,7 +74,7 @@ fun onCommand(command: ConfirmOrderStock, paymentPolicy: PaymentPolicy, scope: D
 - **至少一次、绝不提前、至多决定一次：** 定时器按 `wow.timers.poll-interval`（默认 `1 秒`）轮询，携带确定性请求 ID `wow:timer#slot`（可在 `command.schedule` 读取），并继承预约提交的调用范围与因果链。
 - **业务拒绝属正常守卫：** 目标拒绝到期命令（如已支付订单拒绝 `CancelOrder`）时，定时器直接正常结束，不重试、不触发 `@OnRejected`。
 - **失败重试与停放：** 发送遇到的技术故障默认重试 `wow.timers.max-attempts`（10 次，指数退避），耗尽后停放在 `wow.timers.sends` 等待人工处理（[停放的聚合](./failures#parked-aggregates)；目标繁忙则隔 1 秒重试且不扣减尝试次数）。删除聚合会自动取消其全部待触发定时。
-- **滚动升级：** 存储的定时命令按宽容模式反序列化（丢弃未知字段）。若新增了命令字段，请等旧节点全部升级完成后再预约包含新字段的命令（[升级部署](../operate/upgrades#your-code-the-contract)）。
+- **滚动升级：** 存储的定时命令按宽容模式反序列化（丢弃未知字段），旧节点在设定或触发定时器时都会略去不认识的新字段（跨上下文定时则会被目标入口拒绝）；当本服务 Manifest 调度的命令体新增字段时，`checkWowManifest` 与 `updateWowManifestBaseline` 会打印一条滚动升级提醒。请等旧节点全部升级完成后再预约包含新字段的命令（[升级部署](../operate/upgrades#your-code-the-contract)）。
 
 ## 运行周期任务 {#run-a-recurring-job}
 

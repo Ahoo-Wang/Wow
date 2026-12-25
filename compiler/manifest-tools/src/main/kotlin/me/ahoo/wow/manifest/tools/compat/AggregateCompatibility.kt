@@ -236,7 +236,13 @@ private fun Changes.compareCommand(
     same: (String, String) -> Boolean,
 ) {
     compareAliases("$path.aliases", baseline.aliases, current.aliases, same)
-    list += schemas.compare("$path.schema", baseline.schema, current.schema, commandBody = true)
+    list += schemas.compare(
+        "$path.schema",
+        baseline.schema,
+        current.schema,
+        commandBody = true,
+        scheduled = isScheduledNow(scope, current),
+    )
     if (scope != null && isStored(scope, baseline)) {
         compareScheduledCommandAliases("$path.aliases", scope, baseline, current.aliases, same)
         compareScheduledCommandSchema("$path.schema", scope, baseline, current)
