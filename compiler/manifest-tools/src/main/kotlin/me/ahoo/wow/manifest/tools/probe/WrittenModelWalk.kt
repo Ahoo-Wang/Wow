@@ -167,11 +167,10 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         val base = WrittenModelWalkHelpers.convertedOf(writing, type, serializer)
         val declared = base as? Node.Declared ?: return base
         if (declared.held == null || !heldValues.isConvertedHeld(serializer)) return declared
-        val typed = if (type.isContainerType || type.isReferenceType) null else typeSerializerOf(type, property)
-        val place = HeldValues.Place(type, property?.member, readProperty?.member, typed != null, checkMapKey)
+        val place = HeldValues.Place(type, property?.member, readProperty?.member, typed = false, checkMapKey)
         val ref = heldValues.refAt(place) {
-            val found = if (typed == null) lookups.found(type, property, content = true) else null
-            nodeOf(type, typed, property, found, null, false, readProperty, readMembers, checkMapKey)
+            val found = lookups.found(type, property, content = true)
+            nodeOf(type, null, property, found, null, false, readProperty, readMembers, checkMapKey)
         }
         return declared.copy(ref = ref)
     }
@@ -206,7 +205,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         val heldType = heldValues.boxedContainerHeld(type, serializer, declared) ?: return declared
         val place = HeldValues.Place(heldType, null, null, typed = false, checkMapKey)
         val ref = heldValues.refAt(place) { nodeOf(heldType, null, null, null, checkMapKey = checkMapKey) }
-        return declared.copy(ref = ref, boxed = true)
+        return declared.copy(ref = ref, honorsOwnOverride = true)
     }
 
     private fun containerOf(

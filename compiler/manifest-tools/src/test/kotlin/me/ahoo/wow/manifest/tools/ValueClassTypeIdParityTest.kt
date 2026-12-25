@@ -24,6 +24,7 @@ import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.manifest.tools.ValueClassPayload.COMMAND
 import me.ahoo.wow.manifest.tools.ValueClassPayload.REQUEST
+import me.ahoo.wow.manifest.tools.ValueClassPayload.RESPONSE
 import me.ahoo.wow.manifest.tools.ValueClassPayload.STATE
 import me.ahoo.wow.manifest.tools.ValueClassPayloads.ANY_OBJECT
 import me.ahoo.wow.manifest.tools.ValueClassPayloads.outcomeOf
@@ -33,8 +34,12 @@ import me.ahoo.wow.manifest.tools.probe.WrittenTypeIdParity
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
 import tools.jackson.core.JsonGenerator
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonSerialize
+import tools.jackson.databind.deser.std.StdDeserializer
 import tools.jackson.databind.ser.std.StdSerializer
 import java.util.Optional
 
@@ -658,5 +663,185 @@ class ValueClassTypeIdParityTest {
             declared = emptySet(),
             models = WrittenModels(),
         ).assert().isEmpty()
+    }
+
+    // ---- Open / self-listed polymorphic hierarchies (H1 regression) ----
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonSubTypes(
+        JsonSubTypes.Type(SelfListedNameBase::class, name = "base"),
+        JsonSubTypes.Type(SelfListedNameSub::class, name = "sub"),
+    )
+    open class SelfListedNameBase(val id: String)
+
+    class SelfListedNameSub(id: String, val extra: String) : SelfListedNameBase(id)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.CLASS, property = "kind")
+    @JsonSubTypes(
+        JsonSubTypes.Type(SelfListedClassBase::class),
+        JsonSubTypes.Type(SelfListedClassSub::class),
+    )
+    open class SelfListedClassBase(val id: String)
+
+    class SelfListedClassSub(id: String, val extra: String) : SelfListedClassBase(id)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
+    @JsonSubTypes(
+        JsonSubTypes.Type(SelfListedWrapBase::class, name = "base"),
+        JsonSubTypes.Type(SelfListedWrapSub::class, name = "sub"),
+    )
+    open class SelfListedWrapBase(val id: String)
+
+    class SelfListedWrapSub(id: String, val extra: String) : SelfListedWrapBase(id)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonSubTypes(
+        JsonSubTypes.Type(HierarchyCard::class, name = "card"),
+        JsonSubTypes.Type(HierarchyVisa::class, name = "visa"),
+        JsonSubTypes.Type(HierarchyCash::class, name = "cash"),
+    )
+    sealed interface HierarchyPay
+
+    @JsonSubTypes(
+        JsonSubTypes.Type(HierarchyCard::class, name = "card"),
+        JsonSubTypes.Type(HierarchyVisa::class, name = "visa"),
+    )
+    open class HierarchyCard(val last4: String) : HierarchyPay
+
+    class HierarchyVisa(last4: String, val tier: String) : HierarchyCard(last4)
+
+    data class HierarchyCash(val amount: Int) : HierarchyPay
+
+    @JvmInline
+    value class HeldSelfListedName(val value: SelfListedNameBase)
+
+    @JvmInline
+    value class HeldSelfListedClass(val value: SelfListedClassBase)
+
+    @JvmInline
+    value class HeldSelfListedWrap(val value: SelfListedWrapBase)
+
+    @JvmInline
+    value class HeldHierarchyPay(val value: HierarchyPay)
+
+    @JvmInline
+    value class HeldHierarchyCard(val value: HierarchyCard)
+
+    data class HeldSelfListedNameRoot(val item: HeldSelfListedName)
+    data class HeldSelfListedClassRoot(val item: HeldSelfListedClass)
+    data class HeldSelfListedWrapRoot(val item: HeldSelfListedWrap)
+    data class HeldHierarchyPayRoot(val pay: HeldHierarchyPay)
+    data class HeldHierarchyCardRoot(val card: HeldHierarchyCard)
+
+    @Test
+    fun `valid value classes over open self-listed and multi-level polymorphic hierarchies build cleanly`() {
+        for (payload in listOf(STATE, COMMAND, RESPONSE)) {
+            for (root in listOf(
+                HeldSelfListedNameRoot::class.java,
+                HeldSelfListedClassRoot::class.java,
+                HeldSelfListedWrapRoot::class.java,
+                HeldHierarchyPayRoot::class.java,
+                HeldHierarchyCardRoot::class.java,
+            )) {
+                outcomeOf(root, payload).assert().describedAs("${root.simpleName} $payload").isNull()
+            }
+        }
+    }
+
+    // ---- Write-only @JsonCreator, custom @JsonSerialize, and custom @JsonDeserialize value classes (M1 / L1) ----
+
+    @JvmInline
+    value class CreatorBadPay(val pay: BadPay) {
+        companion object {
+            @JvmStatic
+            @JsonCreator
+            fun of(pay: BadPay): CreatorBadPay = CreatorBadPay(pay)
+        }
+    }
+
+    @JvmInline
+    value class CreatorMultiPay(val pay: MultiPay) {
+        companion object {
+            @JvmStatic
+            @JsonCreator
+            fun of(pay: MultiPay): CreatorMultiPay = CreatorMultiPay(pay)
+        }
+    }
+
+    @JvmInline
+    value class CreatorStringOfBadBean(val bean: BadBean) {
+        @JsonValue
+        fun json(): String = bean.toString()
+
+        companion object {
+            @JvmStatic
+            @JsonCreator
+            fun of(text: String): CreatorStringOfBadBean = CreatorStringOfBadBean(BadBean(BadCard(text)))
+        }
+    }
+
+    class CustomSerOnlySerializer : StdSerializer<CustomSerWriteOnlyBadPay>(CustomSerWriteOnlyBadPay::class.java) {
+        override fun serialize(value: CustomSerWriteOnlyBadPay, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString("custom")
+        }
+    }
+
+    @JsonSerialize(using = CustomSerOnlySerializer::class)
+    @JvmInline
+    value class CustomSerWriteOnlyBadPay(val pay: BadPay)
+
+    class CustomDeserBadPayReader :
+        StdDeserializer<CustomDeserWriteOnlyBadPay>(CustomDeserWriteOnlyBadPay::class.java) {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): CustomDeserWriteOnlyBadPay =
+            CustomDeserWriteOnlyBadPay(BadCard(p.string))
+    }
+
+    @JsonDeserialize(using = CustomDeserBadPayReader::class)
+    @JvmInline
+    value class CustomDeserWriteOnlyBadPay(val pay: BadPay)
+
+    data class WriteOnlyCreatorBadCmd(
+        @field:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pay: CreatorBadPay,
+    )
+
+    data class WriteOnlyCreatorMultiCmd(
+        @field:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pay: CreatorMultiPay,
+    )
+
+    data class WriteOnlyCustomSerBadCmd(
+        @field:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pay: CustomSerWriteOnlyBadPay,
+    )
+
+    data class WriteOnlyCreatorStringCmd(
+        @field:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val bean: CreatorStringOfBadBean,
+    )
+
+    data class WriteOnlyCustomDeserCmd(
+        @field:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pay: CustomDeserWriteOnlyBadPay,
+    )
+
+    @Test
+    fun `write-only value classes follow read-side creator and deserializer rules`() {
+        for (payload in listOf(COMMAND, REQUEST)) {
+            val creatorBad = outcomeOf(WriteOnlyCreatorBadCmd::class.java, payload)
+            creatorBad.assert().describedAs("CreatorBad $payload").isNotNull()
+            creatorBad!!.assert().contains("written as 'card'")
+
+            val creatorMulti = outcomeOf(WriteOnlyCreatorMultiCmd::class.java, payload)
+            creatorMulti.assert().describedAs("CreatorMulti $payload").isNotNull()
+            creatorMulti!!.assert().contains("more than one type id")
+
+            val customSerBad = outcomeOf(WriteOnlyCustomSerBadCmd::class.java, payload)
+            customSerBad.assert().describedAs("CustomSerBad $payload").isNotNull()
+            customSerBad!!.assert().contains("written as 'card'")
+
+            outcomeOf(
+                WriteOnlyCreatorStringCmd::class.java,
+                payload,
+                mapOf(CreatorStringOfBadBean::class.java.name to """{"type":"string"}"""),
+            ).assert().describedAs("CreatorString $payload").isNull()
+            outcomeOf(WriteOnlyCustomDeserCmd::class.java, payload)
+                .assert().describedAs("CustomDeser $payload").isNull()
+        }
     }
 }

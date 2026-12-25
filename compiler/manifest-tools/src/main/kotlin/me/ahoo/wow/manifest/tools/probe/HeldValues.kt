@@ -18,6 +18,7 @@ import me.ahoo.wow.manifest.tools.schema.ValueClassTypes
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.deser.SettableBeanProperty
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.ser.std.StdConvertingSerializer
@@ -68,15 +69,22 @@ internal class HeldValues(
     }
 
     /**
-     * The JVM held type of a write-only creator parameter [settable] when [settable] is an unboxed value class whose
-     * JSON is written and read as what it holds; null when boxed, non-value-class, scalar-unboxed, or custom-read.
+     * The type Jackson reads for a write-only creator parameter [settable] when [settable] is an unboxed value class
+     * without a custom `@JsonDeserialize`: its single-argument `@JsonCreator` parameter type when one exists, else its
+     * unboxed JVM held type. Null when boxed, non-value-class, custom-deserialized, or ambiguously constructed.
      */
     fun unboxedType(settable: SettableBeanProperty): JavaType? {
         val declared = settable.type
         if (!ValueClassTypes.isValueClass(declared)) return null
-        if (!isWrittenAsHeld(declared.rawClass) || ValueClassJson.saysHowItIsRead(declared.rawClass)) return null
-        val memberType = settable.member?.type ?: return null
-        return memberType.takeIf { it.rawClass != declared.rawClass }
+        val raw = declared.rawClass
+        if (ValueClassJson.isReader(raw.getAnnotation(JsonDeserialize::class.java))) return null
+        val memberType = settable.member?.type?.takeIf { it.rawClass != raw } ?: return null
+        val creators = ValueClassJson.creatorsOf(raw)
+        if (creators.isEmpty()) return memberType
+        val creator = creators.singleOrNull()?.takeIf {
+            it.parameterCount == 1 && ValueClassJson.unknownParameterOf(it) == null
+        } ?: return null
+        return writing.typeFactory.resolveMemberType(creator.genericParameterTypes.single(), declared.bindings)
     }
 
     /** Returns the index of [place]'s held node, queueing [walk] on first sight. */

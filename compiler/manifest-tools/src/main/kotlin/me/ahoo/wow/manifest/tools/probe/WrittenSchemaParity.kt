@@ -111,12 +111,9 @@ internal object WrittenSchemaParity {
             path: String,
             discriminator: String?,
         ) {
-            if (written !is Node.Declared || written.ref == null || written.boxed) {
-                if (written.type.rawClass.name in declared) return
-            }
+            if (model.isDeclared(written, declared)) return
             val node = model.heldAt(written)
             val rawClass = node.type.rawClass
-            if (rawClass.name in declared) return
             val schema = unwrapNullable(resolve(rawSchema))
             if (written is Node.Declared && written.ref != null && !visitedHeld.add(written.ref to schema)) return
             val sensitiveClass = written.type.rawClass.takeIf(::isSensitiveClass) ?: rawClass.takeIf(::isSensitiveClass)

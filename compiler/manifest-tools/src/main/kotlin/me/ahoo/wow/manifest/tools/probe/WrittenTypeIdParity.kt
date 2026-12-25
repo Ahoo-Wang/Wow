@@ -297,10 +297,9 @@ internal object WrittenTypeIdParity {
             subtype: Boolean,
             content: Boolean,
         ) {
-            if (isDeclared(written)) return
+            if (model.isDeclared(written, declared)) return
             val node = model.heldAt(written)
             val rawClass = node.type.rawClass
-            if (rawClass.name in declared) return
             val schema = walk.unwrapNullable(walk.resolve(rawSchema))
             if (written is Node.Declared && written.ref != null &&
                 !visitedHeld.add(Triple(written.ref, schema, inWriteOnly))
@@ -312,9 +311,6 @@ internal object WrittenTypeIdParity {
             }
             checkNode(model, node, rawSchema, schema, path, inWriteOnly, member != null && hasPolymorphicInfo(member))
         }
-
-        private fun isDeclared(written: Node): Boolean =
-            (written !is Node.Declared || written.ref == null || written.boxed) && written.type.rawClass.name in declared
 
         private fun checkNode(
             model: WrittenModel,

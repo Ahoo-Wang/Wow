@@ -55,6 +55,14 @@ internal class WrittenModel(
     fun heldAt(node: WrittenNode): WrittenNode =
         (node as? WrittenNode.Declared)?.ref?.let(held::get) ?: node
 
+    /** Whether [node] (or its phase-two held node) is skipped by [declared] class overrides. */
+    fun isDeclared(node: WrittenNode, declared: Set<String>): Boolean {
+        if (node !is WrittenNode.Declared || node.ref == null || node.honorsOwnOverride) {
+            if (node.type.rawClass.name in declared) return true
+        }
+        return heldAt(node).type.rawClass.name in declared
+    }
+
     /**
      * The names [owner] writes in its own place, in its writer's order: each property's, an unwrapped one's value's
      * in its stead (at any depth), an external type id beside its value, an any-getter's place and the appended
@@ -250,7 +258,7 @@ internal sealed interface WrittenNode {
         enum class Kind { PROPERTY, TYPE_ID, ANY_GETTER, APPENDED }
     }
 
-    /** A bean at a position: the [Object] the writer writes there, [ref] its index in [WrittenModel.objects]. */
+    /** A bean at a position: the [Object] the writer writes there, [ref] resolved via [WrittenModel.objectOf]. */
     data class Bean(override val type: JavaType, val ref: Int) : WrittenNode
 
     /** A scalar Wow's JSON writes by the [serializer] of that class. */
@@ -325,15 +333,16 @@ internal sealed interface WrittenNode {
      * A value written by a member or a serializer of its own ([Shape.VALUE]): `@JsonValue`, a value class, a converter
      * or a serializer an application or a module gives, [why] naming which. [held] is the type of what a value class
      * holds, which Wow's JSON writes in its place; null for any other value. [ref] indexes [WrittenModel]'s phase-two
-     * held nodes when Wow's JSON writes the value class as what it holds at this place (#11248); [boxed] is true when
-     * the value class stands boxed at this place (e.g. a collection value class inside another container).
+     * held nodes when Wow's JSON writes the value class as what it holds at this place (#11248); [honorsOwnOverride]
+     * is true when a class-level `schemaOverrides` entry for [type] applies at this place (boxed container value
+     * classes, unlike unboxed properties whose schema generator sees the held type).
      */
     data class Declared(
         override val type: JavaType,
         val why: String,
         val held: JavaType? = null,
         val ref: Int? = null,
-        val boxed: Boolean = false,
+        val honorsOwnOverride: Boolean = false,
     ) : WrittenNode
 
     /** A value written by a [serializer] no row classes, or one that cannot be read, [reason] saying which. */
