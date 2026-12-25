@@ -80,6 +80,9 @@ class WalkPaceTest {
         pace.pause(10.milliseconds)
         pace.pageOf(100, 5.seconds).assert().isEqualTo(50)
         pace.pageOf(20, 5.seconds).assert().isEqualTo(20)
+        // Other work of the walk's waits by the share too, and says nothing of what an aggregate costs.
+        pace.rest(1.milliseconds).assert().isEqualTo(9.milliseconds)
+        pace.pageOf(100, 5.seconds).assert().isEqualTo(50)
         pace.pause(1.seconds)
         pace.pageOf(100, 5.seconds).assert().isEqualTo(1)
         // A stamping that took no time and no wait says nothing of the pace: a whole batch.

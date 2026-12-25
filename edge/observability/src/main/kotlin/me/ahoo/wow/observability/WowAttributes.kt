@@ -345,7 +345,7 @@ object WowMetrics {
     val ACCESS_STAMPED: MetricSpec = MetricSpec.counter(
         "wow.access.stamped",
         "The streams of a type's history stamped with their aggregate's current access attributes, by why: a commit " +
-            "that changed them, the type's walk, or a stream the follower read without them.",
+            "that changed them, the type's walk, or a stream the follower read without them or a parking held back.",
         tags = listOf(CONTEXT, AGGREGATE, REASON),
         values = mapOf(REASON to ObservedEvent.AccessStamped.Cause.entries.map { it.value }),
     )

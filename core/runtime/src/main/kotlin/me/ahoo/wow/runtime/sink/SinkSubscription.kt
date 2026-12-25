@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.sink
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.kernel.AggregateModel
@@ -111,6 +112,8 @@ internal class SinkSubscription(
     private val published: Boolean = false,
     private val clock: Clock = Clock.systemUTC(),
     private val history: SinkHistory? = null,
+    /** What it does once a retry handled what a parking held back ([Subscription.afterRetry]): a Sink that stamps. */
+    afterRetry: (suspend (AggregateRef) -> Unit)? = null,
 ) {
     private val model: AggregateModel<*> = reader.modelOf(type)
     private val codec = reader.codec
@@ -152,6 +155,7 @@ internal class SinkSubscription(
             decoder = EntryDecoder.stateEvents(reader, decodeEvents = false),
             takesEventless = everyCommit,
             externalSink = externalSink,
+            afterRetry = afterRetry,
             handler = ::write,
         )
     } else {
@@ -165,6 +169,7 @@ internal class SinkSubscription(
             decoder = EntryDecoder.stateEvents(reader, decodeEvents = false),
             takesEventless = everyCommit,
             externalSink = externalSink,
+            afterRetry = afterRetry,
             runHandler = ::writeRun,
             handler = ::write,
         )
@@ -231,6 +236,8 @@ internal class SinkSubscription(
         }
         val view = entry.state()
         val streamAccess = stream.access
+        // A stream without the model's attributes is written with those of the state after it, as of its own version: a
+        // Sink that stamps follows it as any commit, whether the log's stamps reached it before it was read or not.
         val hasCurrentAccess = streamAccess != null && AccessValues.hasDeclaredNames(streamAccess, model.accessNames)
         val access = if (hasCurrentAccess) {
             streamAccess

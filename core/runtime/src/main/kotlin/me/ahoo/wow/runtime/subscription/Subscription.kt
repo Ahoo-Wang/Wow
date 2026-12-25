@@ -138,6 +138,12 @@ class Subscription private constructor(
     internal val memberNames: List<String> = emptyList(),
     /** What the subscription has as one that writes to an external sink; null for any other. */
     internal val externalSink: ExternalSink? = null,
+    /**
+     * What the subscription does for an aggregate once a retry handled the entries its parking held back, before the
+     * parking goes: it may have read them long before. One that fails leaves the aggregate parked, as an entry's
+     * failure does. Nothing when not given.
+     */
+    internal val afterRetry: (suspend (AggregateRef) -> Unit)? = null,
 ) {
     /**
      * With a [handler] that reports nothing of what it did: a saga, which reports what it derived, is made with [saga].
@@ -316,6 +322,7 @@ class Subscription private constructor(
             retry: HandlerRetry? = null,
             takesEventless: Boolean = false,
             externalSink: ExternalSink = ExternalSink(),
+            afterRetry: (suspend (AggregateRef) -> Unit)? = null,
             runHandler: RunHandler,
             handler: suspend (SubscribedEntry) -> Unit,
         ): Subscription {
@@ -324,7 +331,7 @@ class Subscription private constructor(
                 name, filter, startFrom, decoder, models, FunctionKind.SYSTEM,
                 handler = null, unitHandler = handler, maxRun = maxRun, runHandler = runHandler,
                 minRunInterval = minRunInterval, paced = paced, context = context, retry = retry,
-                takesEventless = takesEventless, externalSink = externalSink,
+                takesEventless = takesEventless, externalSink = externalSink, afterRetry = afterRetry,
             )
         }
 
@@ -339,6 +346,7 @@ class Subscription private constructor(
             decoder: EntryDecoder,
             takesEventless: Boolean,
             externalSink: ExternalSink = ExternalSink(),
+            afterRetry: (suspend (AggregateRef) -> Unit)? = null,
             handler: suspend (SubscribedEntry) -> Unit,
         ): Subscription = Subscription(
             name,
@@ -351,6 +359,7 @@ class Subscription private constructor(
             unitHandler = handler,
             takesEventless = takesEventless,
             externalSink = externalSink,
+            afterRetry = afterRetry,
         )
 
         /**
@@ -362,6 +371,7 @@ class Subscription private constructor(
             filter: SubscriptionFilter,
             kind: FunctionKind,
             handler: suspend (SubscribedEntry) -> Unit,
+            afterRetry: (suspend (AggregateRef) -> Unit)? = null,
         ): Subscription = Subscription(
             name,
             filter,
@@ -372,6 +382,7 @@ class Subscription private constructor(
             handler = null,
             unitHandler = handler,
             takesEventless = true,
+            afterRetry = afterRetry,
         )
 
         /**
@@ -621,16 +632,4 @@ fun interface EntryDecoder {
                 SubscribedEntry(stream, position, events, transport, states)
             }
     }
-}
-
-/**
- * What a subscription does as the runtime stops some of its partitions ([SubscriptionRuntime] halting them): told it
- * [stopping] once the work not started is abandoned, before the stop waits for the handlings running, so it can give
- * up what its handlers wait for that has not started either; told it [stopped] once they are stopped, so a partition
- * started here again works as before; and again as one is started, since a stop cancelled midway told it nothing.
- */
-internal interface SubscriptionStops {
-    fun stopping(partitions: Set<Int>)
-
-    fun stopped(partitions: Set<Int>)
 }

@@ -26,6 +26,7 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
@@ -35,6 +36,7 @@ import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.LogEntry
@@ -329,6 +331,94 @@ class ParkedRetryRunTest {
         // Bounded: a lane that ended would leave the next retry waiting.
         withTimeout(10.seconds) { runtime.retry(NAME, cart("x")) }.assert().isEqualTo(RetryOutcome.RESOLVED)
         handled.versionsOf("x").assert().containsExactly(1, 2, 3)
+    }
+
+    @Test
+    fun `a retry does what its subscription does after it while the parking stands, and parks it again when that fails`():
+        Unit = runBlocking {
+        val after = CopyOnWriteArrayList<ParkedAggregate?>()
+        val subscription = Subscription.builtIn(
+            NAME,
+            SubscriptionFilter("shop"),
+            FunctionKind.SYSTEM,
+            { entry ->
+                if (entry.version == 2 && failing.get()) error("x-2 is broken")
+                handled.record(entry)
+            },
+            afterRetry = { ref ->
+                after += inner.parked(ID, ref)
+                if (after.size == 1) error("what comes after it is broken")
+            },
+        )
+        val runtime = SubscriptionRuntime(
+            testGroup("group"),
+            log,
+            InMemoryCheckpointStore(),
+            ledger,
+            listOf(subscription),
+            testOptions(maxAttempts = 1),
+        ).also { started += it }
+        parkedFromTwo(runtime)
+        // Only a retry does it.
+        after.assert().isEmpty()
+
+        runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.PARKED)
+        // Parked again from the last stream it handled, which the next retry handles again first.
+        inner.parked(ID, cart("x"))!!.let {
+            it.fromVersion.assert().isEqualTo(3)
+            it.reason.assert().contains("IllegalStateException")
+        }
+        runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
+        after.map { it?.fromVersion }.assert().containsExactly(2, 3)
+        inner.parked(ID, cart("x")).assert().isNull()
+        handled.versionsOf("x").assert().containsExactly(1, 2, 3, 3)
+    }
+
+    @Test
+    fun `what comes after a retry comes again once the retry read on to an entry held back meanwhile`(): Unit = runBlocking {
+        // Another worker of the partition holds x4 back behind the parking, not taken off yet.
+        comesAfterRetry { appender.append("x") }.assert().containsExactly(listOf(1, 2, 3), listOf(1, 2, 3, 4))
+    }
+
+    @Test
+    fun `what comes after a retry comes once when the retry read on and found no further entry`(): Unit = runBlocking {
+        comesAfterRetry {}.assert().containsExactly(listOf(1, 2, 3))
+    }
+
+    /**
+     * The versions of `x` handled each time a retry did what its subscription does after one, the first of which comes
+     * as [meanwhile] does and another worker says that it holds an entry back.
+     */
+    private suspend fun comesAfterRetry(meanwhile: suspend () -> Unit): List<List<Int>> {
+        val after = CopyOnWriteArrayList<List<Int>>()
+        val subscription = Subscription.builtIn(
+            NAME,
+            SubscriptionFilter("shop"),
+            FunctionKind.SYSTEM,
+            { entry ->
+                if (entry.version == 2 && failing.get()) error("x-2 is broken")
+                handled.record(entry)
+            },
+            afterRetry = { ref ->
+                after += handled.versionsOf("x")
+                if (after.size == 1) {
+                    meanwhile()
+                    inner.amend(ID, ref, ParkedAmendment.Hold)
+                }
+            },
+        )
+        val runtime = SubscriptionRuntime(
+            testGroup("group"),
+            log,
+            InMemoryCheckpointStore(),
+            ledger,
+            listOf(subscription),
+            testOptions(maxAttempts = 1),
+        ).also { started += it }
+        parkedFromTwo(runtime)
+        runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
+        inner.parked(ID, cart("x")).assert().isNull()
+        return after
     }
 
     @Test

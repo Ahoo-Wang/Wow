@@ -78,9 +78,10 @@ class MaintenanceSkips(
     fun refresh() = parked.clear()
 
     /**
-     * Runs [work] on [ref]: true when it succeeded, after which an entry parking [ref] is resolved; false when it
-     * failed in a way that skips the aggregate ([skippable]), which is then parked; any other failure is thrown, and
-     * the work stops there. A failure is not skipped without its entry: one the ledger does not take stops the work.
+     * Runs [work] on [ref]: true when it succeeded, after which an entry that parked [ref] before it began is resolved;
+     * false when it failed in a way that skips the aggregate ([skippable]), which is then parked; any other failure is
+     * thrown, and the work stops there. A failure is not skipped without its entry: one the ledger does not take stops
+     * the work. An entry made while it ran stays: it is of another part of what this work does ([attemptPart]).
      *
      * Work that ended without a failure, but left the aggregate to another node, [resolves] nothing: the entry that
      * node parked stays.
@@ -90,6 +91,21 @@ class MaintenanceSkips(
         resolves: () -> Boolean = { true },
         work: suspend () -> Unit,
     ): Boolean {
+        val stood = parked(ref)
+        if (!attemptPart(ref, work)) {
+            return false
+        }
+        if (stood && resolves()) {
+            ledgers(ref.type)?.let { resolved(it.ledger, ref) }
+        }
+        return true
+    }
+
+    /**
+     * Runs [work] on [ref], a part of what this work does, as [attempt] does, save that an entry parking [ref] stays:
+     * it waits for the whole of it.
+     */
+    internal suspend fun attemptPart(ref: AggregateRef, work: suspend () -> Unit): Boolean {
         try {
             work()
         } catch (cancelled: CancellationException) {
@@ -104,10 +120,6 @@ class MaintenanceSkips(
             }
             park(target, ref, reasonOf(failure), failure)
             return false
-        }
-        val target = if (resolves()) ledgers(ref.type) else null
-        if (target != null && parkedIn(target.ledger).has(ref)) {
-            resolved(target.ledger, ref)
         }
         return true
     }
@@ -247,12 +259,10 @@ class MaintenanceSkips(
     }
 
     /**
-     * The aggregates parked in a ledger, [all] of them, or the first of more than [MAX_LISTED]: then every success
-     * resolves its aggregate's entry, which a ledger without one answers with nothing.
+     * The aggregates parked in a ledger, [all] of them, or the first of more than [MAX_LISTED]: then the ledger is asked
+     * for each aggregate's entry.
      */
     private class Parked(private val refs: MutableSet<AggregateRef>, val all: Boolean) {
-        fun has(ref: AggregateRef): Boolean = !all || ref in refs
-
         /** Whether [ref] is among those listed. */
         fun lists(ref: AggregateRef): Boolean = ref in refs
 
