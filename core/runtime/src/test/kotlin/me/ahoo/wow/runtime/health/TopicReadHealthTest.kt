@@ -200,8 +200,7 @@ class TopicReadHealthTest : NodeHealthFixtures() {
             other.status.assert().isEqualTo(HealthStatus.UP)
 
             slow.complete(Unit)
-            eventually { health.sampled(reader).details["lag"] == 0L }
-            health.sampled(reader).status.assert().isEqualTo(HealthStatus.UP)
+            eventually { health.sampled(reader).let { it.details["lag"] == 0L && it.status == HealthStatus.UP } }
         }
 
     @ParameterizedTest
@@ -241,6 +240,8 @@ class TopicReadHealthTest : NodeHealthFixtures() {
     fun `a topic whose ends cannot be read is named unread, degraded, and hides no other's lag`(reader: Reader): Unit =
         runBlocking {
             val health = startedHealth()
+            // Wait until every partition has completed initial placement so undescribed exercises unread alone.
+            eventually { (0 until PARTITIONS).all { (reader.topic to it) in source.begun } }
             send(reader.other, "a-1")
 
             // Refused, or ended with a cancellation of its own, which is not the sample's.
@@ -260,8 +261,7 @@ class TopicReadHealthTest : NodeHealthFixtures() {
             }
 
             source.undescribed -= reader.topic
-            health.sampled(reader).details["lag"].assert().isEqualTo(0L)
-            health.sampled(reader).status.assert().isEqualTo(HealthStatus.UP)
+            eventually { health.sampled(reader).let { it.details["lag"] == 0L && it.status == HealthStatus.UP } }
         }
 
     @ParameterizedTest
@@ -287,8 +287,7 @@ class TopicReadHealthTest : NodeHealthFixtures() {
         eventually { !health.sampled(reader).details.containsKey("failing") }
         health.sampled(reader).details["lag"].assert().isEqualTo(1L)
         slow.complete(Unit)
-        eventually { health.sampled(reader).details["lag"] == 0L }
-        health.sampled(reader).status.assert().isEqualTo(HealthStatus.UP)
+        eventually { health.sampled(reader).let { it.details["lag"] == 0L && it.status == HealthStatus.UP } }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class) // The virtual time of the sample.
