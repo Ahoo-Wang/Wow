@@ -29,5 +29,15 @@ class SpiValueSemanticsTest : ValueSemanticsSpec() {
     override val excludedClasses: Map<String, String> = mapOf(
         "me.ahoo.wow.spi.json.query.MatchAllFilterExclusion" to
             "a Jackson inclusion filter: it is equal to the match-all filter, so that filter is left out of the JSON",
+        "me.ahoo.wow.spi.json.ValueClassesTest\$PaymentOptional" to UNBUILT_VALUE,
+        "me.ahoo.wow.spi.json.ValueClassesTest\$OverBareOptional" to UNBUILT_VALUE,
+        "me.ahoo.wow.spi.json.ValueClassContainersTest\$Next" to UNBUILT_VALUE,
+        "me.ahoo.wow.spi.json.ValueClassesTest\$OuterOfMaybe" to UNBUILT_VALUE,
     )
+
+    private companion object {
+        const val UNBUILT_VALUE =
+            "a test's value class over an Optional or a nullable value class, which the check builds no value of: " +
+                "the compiler writes its equals"
+    }
 }

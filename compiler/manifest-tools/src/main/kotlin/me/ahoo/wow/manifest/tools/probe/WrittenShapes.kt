@@ -55,12 +55,15 @@ internal object WrittenShapes {
     /**
      * The annotation classes the rules of the Manifest's generation read, with the shapes they read each for: none for
      * one that changes neither a name nor the shape (Jackson's mark of its annotation classes, a bundle of others, a
-     * reader's setting). `@JsonDeserialize` has no row: its `as`, `builder`, deserializer and converter are read through
-     * the introspector, which names it (the class a value is read as, its builder, how it is read).
+     * reader's setting, how a value class is read). Of `@JsonDeserialize`, the check of a value class that does not read
+     * back names the class's own; its `as`, `builder`, deserializer and converter are otherwise read through the
+     * introspector (the class a value is read as, its builder, how it is read).
      */
     val ANNOTATIONS: Map<String, Set<Shape>> = mapOf(
         "${ANNOTATION}JacksonAnnotation" to emptySet(),
         "${ANNOTATION}JacksonAnnotationsInside" to emptySet(),
+        // Says how a value class is read, not what is written: read by the check of one that does not read back.
+        "${ANNOTATION}JsonCreator" to emptySet(),
         "${ANNOTATION}JsonFormat" to setOf(Shape.SCALAR, Shape.ENUM, Shape.SHAPE_FORMAT),
         // Read through the introspector (JacksonReads), as the ignorals Jackson finds: the code names them as the outer
         // classes of the values it reads (JsonIgnoreProperties.Value), which the inventory's scan finds.
@@ -77,6 +80,8 @@ internal object WrittenShapes {
         "${ANNOTATION}JsonUnwrapped" to setOf(Shape.UNWRAPPED),
         "${ANNOTATION}JsonValue" to setOf(Shape.VALUE),
         "${DATABIND}JsonAppend" to setOf(Shape.OPEN_OBJECT),
+        // As JsonCreator is.
+        "${DATABIND}JsonDeserialize" to emptySet(),
         "${DATABIND}JsonSerialize" to setOf(Shape.VALUE),
     )
 

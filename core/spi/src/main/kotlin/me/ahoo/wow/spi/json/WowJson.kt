@@ -54,6 +54,8 @@ import java.util.concurrent.atomic.AtomicReferenceArray
  *   ([WowEnums]); a domain's enumerations are written as its Jackson writes them. A `java.time.Month` is written by
  *   its name, as every enumeration is ([MonthNames]). A number for an enumeration is refused ([StrictReads]), where
  *   Jackson would read it, or its text, as the constant of that index.
+ * - A `@JvmInline value class` is written and read as the value it holds, by the type that value is declared as, with
+ *   the type id of a polymorphic one and the type arguments of a container ([ValueClasses]).
  * - A `kotlin.time.Duration` is ISO-8601 text, as a `java.time.Duration` is ([KotlinDurations]).
  * - An `OffsetDateTime` or a `ZonedDateTime` is read back at the offset it was written with, as a `java.time` value
  *   prints it: `2026-01-02T03:04:05+08:00` reads as `+08:00`, not as the same instant at UTC, which is Jackson's
@@ -122,6 +124,7 @@ object WowJson {
     /** Wow's configuration but for its enumerations ([WowEnums]), which a writer and an older reader read apart. */
     private fun base(): JsonMapper.Builder = JsonMapper.builder(STORED_JSON_FACTORY)
         .addModule(KotlinModule.Builder().enable(KotlinFeature.UseJavaDurationConversion).build())
+        .addModule(ValueClasses.module)
         .addModule(MonthNames.module)
         .addModule(WholeDecimals.module)
         .addModule(KotlinDurations.module)

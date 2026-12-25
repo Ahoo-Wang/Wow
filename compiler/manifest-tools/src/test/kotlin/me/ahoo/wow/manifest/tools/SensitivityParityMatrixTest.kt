@@ -201,6 +201,7 @@ class SensitivityParityMatrixTest {
         private fun statesSource(shapes: List<SensitivityParityShape>, withAccess: Boolean): SourceFile {
             val marker = if (withAccess) ACCESS_ANNOTATION else ""
             val declarations = shapes.joinToString("\n\n") { shape ->
+                val header = shape.stateHeader.replace(PARITY_ACCESS_MARKER, marker)
                 val body = shape.stateBody.replace(PARITY_ACCESS_MARKER, marker)
                 """
                 @AggregateRoot
@@ -208,7 +209,7 @@ class SensitivityParityMatrixTest {
                     fun onCommand(command: Draft): Drafted = Drafted(command.department)
                 }
 
-                class State_${shape.id}${shape.stateHeader} {
+                class State_${shape.id}$header {
                     var department: String = ""
                     fun onSourcing(event: Drafted) {
                         department = event.department

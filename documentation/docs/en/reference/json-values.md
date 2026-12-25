@@ -71,3 +71,56 @@ The written form is what Wow promises, and what a client that is not Wow writes.
 | `TimeZone` | `string` | Its id, `"UTC"`, `"Asia/Shanghai"`, `"GMT+08:00"` | Reads an offset, `"+08:00"` as `"GMT+08:00"`, and a short id Java knows, `"PST"`. Refuses an unknown id, `"Nowhere/City"`, and a number, `1`. |
 | `Locale` | `string` | A BCP 47 tag, `"zh-CN"`, `"zh-Hans-CN"`, `"en-US-POSIX"`; the root locale as `""` | Reads Java's form, which Wow 9.x wrote, `"zh_CN"` as `"zh-CN"` and `"en_US"` as `"en-US"`, a text of one subtag as a BCP 47 tag, `"en"`, and `"und"` as `""`, the root locale. Reads 9.x's form of a locale with a script or extensions as the locale that writes it: `"zh_CN_#Hans"` as `"zh-Hans-CN"`, `"az__#Cyrl"` as `"az-Cyrl"`, `"zh_TW_#Hant_x-java"` as `"zh-Hant-TW-x-java"` and `"ja_JP_JP_#u-ca-japanese"` as `"ja-JP-u-ca-japanese-x-lvariant-JP"`. Refuses a text of that form that no locale writes, `"zh_CN_#Hanss"`. Refuses a text of one subtag that is no tag, `"not a tag!"`, a number, `1`, and a boolean, `true`. |
 | `Currency` | `string` | Its ISO 4217 code, `"CNY"` | Refuses an empty string, `""`, which Jackson alone would read as null, an unknown code, `"XYZ"`, and one in lower case, `"cny"`. |
+
+## Kotlin value classes
+
+A `@JvmInline value class` of yours is written and read as the value it holds, wherever it stands: a property, a list's element, a map's value, a type argument, or within another value class. It is written by the type that value is declared as, so a polymorphic one keeps its type id and every field of its subtype, and a container the types of what it contains:
+
+```kotlin
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+sealed interface Payment
+
+@JsonTypeName("card")
+data class Card(val number: String) : Payment
+
+data class Line(val sku: String, val quantity: Int)
+
+@JvmInline
+value class Tender(val payment: Payment)
+
+@JvmInline
+value class Lines(val all: List<Line>)
+```
+
+`Tender(Card("4111"))` is `{"type":"card","number":"4111"}`, and `Lines(listOf(Line("apple", 2)))` is `[{"sku":"apple","quantity":2}]`.
+
+- A value class that is itself a subtype of a polymorphic type is written under its own type id, beside the properties of what it holds, which is therefore never `null`.
+- A value class that is itself a collection or a map (`value class Lines(val all: List<Line>) : List<Line> by all`) is written as the one it holds and reads back as itself. One that contains anything else than it holds, by an `iterator()` of its own for example, is refused when it is written.
+- What a value class says of its own JSON stands: a `@JsonValue` function with its `@JsonCreator`, a `@JsonSerialize` with its `@JsonDeserialize`.
+- A `@JsonCreator` is given what is written: what the `@JsonValue` function gives or, with none, what the value class holds. Without the function, let it take a type that reads each such value: for a `Long`, not a `String`, nor an `Int`, which ends before a `Long` does. Mark one, of one parameter, and give it no type parameter but the value class's own.
+- What a `@JsonValue` function gives is written by its class alone. A `Payment` it gives keeps its type id, and so does an array of them; a `List<Payment>`, a `Map` or an `Optional` it gives would be written without, and is refused. Give a class that has the list as a property.
+- What its `init` block requires is asked of the value read, and JSON that fails it does not read.
+- A value class held directly by another one (`value class Desk(val dept: Dept)`) is written and read as what it holds: the JVM holds that value alone, so its own `init`, `@JsonValue`, `@JsonCreator`, `@JsonSerialize` and `@JsonDeserialize` are not asked. Put them on the outer one. They are asked only where the inner one is boxed: declared nullable over a primitive or a value that may itself be `null` (`Count?` of `value class Count(val value: Int)`), or the value of a type parameter.
+- A property of the class body (`var dept: Dept`) is read by its setter or its field, which the JVM types as what the value class holds, unless it is boxed there. Its `init` does not run, so JSON that fails it reads. A `@JsonValue` function would be written and not read back, and a `@JsonCreator` or a `@JsonDeserialize` never asked: the build refuses a value class with one there, but for a `@JsonCreator` on its primary constructor, which adds nothing. One on a secondary constructor takes another type than the value class holds, and is refused there as well. Take the property by the constructor, where all of them are asked, or hold the wrapped type.
+- The shapes whose value would not read back stop the build ([Schema Introspection and Serialization Rules](./schema-and-serialization#a-value-class-that-does-not-read-back)).
+
+### A null within a value class
+
+JSON has one `null`, and nothing around it that names a value class. So a value class over a value that may itself be `null` or empty is not told from what holds it. The shapes below build, and the values named are not supported. They use `value class Perhaps(val payment: Payment?)` and `value class Box<T>(val value: T)`.
+
+Read back as another value:
+
+- `Perhaps(null)` as the value of a nullable property, `Perhaps?`: it reads back as `null`. So does `Box(null)` of a `Box<String?>?`.
+- `Optional.of(Perhaps(null))`: it reads back as an empty `Optional`.
+- `Outer(Perhaps(null))` of `value class Outer(val inner: Perhaps?)`: it reads back as `Outer(null)`.
+
+Written, and refused when it is read, which leaves an event or a snapshot that holds it unreadable:
+
+- `Outer(Perhaps(null))` of `value class Outer(val inner: Perhaps)`.
+- `Perhaps(null)` as an element of a `List<Perhaps>`.
+- `Box(null)` of a `Box<String?>`.
+- `Maybe(Optional.empty())` of `value class Maybe(val payment: Optional<Payment>)`.
+
+Hold a value class over a value that is never `null`, and make its property nullable: `Tender?` tells a payment from none. A `Perhaps` that is not nullable, held as a property, keeps its `null`.
+
+A value class that is a subtype of a polymorphic type is held to more, since its type id has no place beside a `null`. The build refuses one over a value that may be `null` (`value class Ok(val item: Item?) : Outcome`), over an `Optional`, or over a value class like these. Where a type argument alone says so, an `Ok(null)` of `Outcome<Item?>`, it is refused when it is written.

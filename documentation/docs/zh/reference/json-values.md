@@ -71,3 +71,56 @@ Wow 的 JSON（`WowJson`）写出并读取服务的状态、命令和事件：�
 | `TimeZone` | `string` | 它的 ID，`"UTC"`、`"Asia/Shanghai"`、`"GMT+08:00"` | 读取偏移，`"+08:00"` 读作 `"GMT+08:00"`，以及 Java 认识的短 ID `"PST"`。拒绝未知 ID `"Nowhere/City"` 和数字 `1`。 |
 | `Locale` | `string` | BCP 47 标签，`"zh-CN"`、`"zh-Hans-CN"`、`"en-US-POSIX"`；根语言环境写作 `""` | 读取 Java 的形式（Wow 9.x 写出的形式），`"zh_CN"` 读作 `"zh-CN"`，`"en_US"` 读作 `"en-US"`；只有一个子标签的文本按 BCP 47 标签读取，`"en"`，`"und"` 读作 `""`，即根语言环境。读取 9.x 带文字（script）或扩展的语言环境形式，读作写出它的那个语言环境：`"zh_CN_#Hans"` 读作 `"zh-Hans-CN"`，`"az__#Cyrl"` 读作 `"az-Cyrl"`，`"zh_TW_#Hant_x-java"` 读作 `"zh-Hant-TW-x-java"`，`"ja_JP_JP_#u-ca-japanese"` 读作 `"ja-JP-u-ca-japanese-x-lvariant-JP"`。拒绝没有任何语言环境会写出的这种形式的文本，`"zh_CN_#Hanss"`。拒绝只有一个子标签而不是标签的文本，`"not a tag!"`，以及数字 `1` 和布尔值 `true`。 |
 | `Currency` | `string` | ISO 4217 代码，`"CNY"` | 拒绝空字符串 `""`（单凭 Jackson 会把它读作 null）、未知代码 `"XYZ"` 和小写代码 `"cny"`。 |
+
+## Kotlin 值类 {#kotlin-value-classes}
+
+你自己的 `@JvmInline value class` 按它所持有的值写出和读取，无论它在哪里：属性、列表的元素、映射的值、类型实参，或在另一个值类之中。写出时依据的是那个值声明的类型，所以多态的值保留它的类型 ID 和子类型的每个字段，容器保留其内容的类型：
+
+```kotlin
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+sealed interface Payment
+
+@JsonTypeName("card")
+data class Card(val number: String) : Payment
+
+data class Line(val sku: String, val quantity: Int)
+
+@JvmInline
+value class Tender(val payment: Payment)
+
+@JvmInline
+value class Lines(val all: List<Line>)
+```
+
+`Tender(Card("4111"))` 写作 `{"type":"card","number":"4111"}`，`Lines(listOf(Line("apple", 2)))` 写作 `[{"sku":"apple","quantity":2}]`。
+
+- 值类本身是某个多态类型的子类型时，以它自己的类型 ID 写出，与它所持有的值的属性并列，所以那个值从不为 `null`。
+- 值类本身就是集合或映射时（`value class Lines(val all: List<Line>) : List<Line> by all`），按它所持有的那一个写出，并读回为它自己。它所包含的与它所持有的不同时，例如自己写了 `iterator()`，写出时就被拒绝。
+- 值类对自己的 JSON 的说明照常有效：`@JsonValue` 函数和它的 `@JsonCreator`，`@JsonSerialize` 和它的 `@JsonDeserialize`。
+- `@JsonCreator` 得到的就是写出的内容：`@JsonValue` 函数给出的值，没有这个函数时则是值类所持有的值。没有这个函数时，请让它接收能读取每一个这种值的类型：对于 `Long`，不能是 `String`，也不能是范围更小的 `Int`。只标记一个，只有一个参数，并且除了值类自己的类型参数，不要给它别的类型参数。
+- `@JsonValue` 函数给出的值只按它的类写出。它给出的 `Payment` 保留类型 ID，`Payment` 的数组也一样；它给出的 `List<Payment>`、`Map` 或 `Optional` 写出时会缺少类型 ID，所以被拒绝。请给出一个以该列表为属性的类。
+- 值类的 `init` 块所要求的，对读到的值同样要求，不满足的 JSON 读不进来。
+- 直接由另一个值类持有的值类（`value class Desk(val dept: Dept)`），按它所持有的值写出和读取：JVM 只持有那个值，所以它自己的 `init`、`@JsonValue`、`@JsonCreator`、`@JsonSerialize` 和 `@JsonDeserialize` 都不会被用到。请把它们放在外层的值类上。只有内层的值类被装箱时才会用到它们：它声明为可空，且包装基本类型或本身可以为 `null` 的值（`value class Count(val value: Int)` 的 `Count?`），或者它是类型参数的值。
+- 类体中的属性（`var dept: Dept`）由它的 setter 或字段读取，在 JVM 上它们的类型就是值类所持有的值，被装箱的除外。它的 `init` 不会运行，所以不满足 `init` 的 JSON 也读得进来。`@JsonValue` 函数写出的内容不会照样读回，`@JsonCreator` 和 `@JsonDeserialize` 从不会被用到：构建拒绝在这里使用带有其中任何一个的值类，但主构造函数上的 `@JsonCreator` 除外，它没有增加任何东西。次构造函数上的 `@JsonCreator` 接收的类型与值类所持有的不同，在这里同样被拒绝。请由构造函数接收该属性，在那里它们全都有效；或者直接持有被包装的类型。
+- 值读不回来的形状会让构建停下（见[Schema 内省与序列化规则](./schema-and-serialization#a-value-class-that-does-not-read-back)）。
+
+### 值类中的 null {#a-null-within-a-value-class}
+
+JSON 只有一个 `null`，外面没有任何东西指明值类。所以值类所持有的值本身可以为 `null` 或为空时，它与持有它的位置分不开。下列形状可以构建，但所列的值不受支持。其中有 `value class Perhaps(val payment: Payment?)` 和 `value class Box<T>(val value: T)`。
+
+读回为另一个值：
+
+- `Perhaps(null)` 作为可空属性 `Perhaps?` 的值：读回为 `null`。`Box<String?>?` 的 `Box(null)` 也一样。
+- `Optional.of(Perhaps(null))`：读回为空的 `Optional`。
+- `value class Outer(val inner: Perhaps?)` 的 `Outer(Perhaps(null))`：读回为 `Outer(null)`。
+
+写得出，读取时被拒绝，持有它的事件或快照从此读不了：
+
+- `value class Outer(val inner: Perhaps)` 的 `Outer(Perhaps(null))`。
+- `List<Perhaps>` 的元素 `Perhaps(null)`。
+- `Box<String?>` 的 `Box(null)`。
+- `value class Maybe(val payment: Optional<Payment>)` 的 `Maybe(Optional.empty())`。
+
+请让值类持有不为 `null` 的值，并把属性声明为可空：`Tender?` 分得清有付款和没有付款。不可空的 `Perhaps` 作为属性持有时，保留它的 `null`。
+
+作为多态类型子类型的值类要求更严，因为它的类型 ID 在 `null` 旁边无处可放。它持有的值可以为 `null`（`value class Ok(val item: Item?) : Outcome`）、是 `Optional`，或者是这样的值类时，构建会拒绝它。只有类型实参说明这一点时，例如 `Outcome<Item?>` 的 `Ok(null)`，写出时被拒绝。

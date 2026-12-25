@@ -101,7 +101,7 @@ object StateJson {
      * - a type whose subtypes nothing lists is its base type;
      * - a value its property writes by a serializer or converter of its own is its declared type, and so is a
      *   polymorphic value that a class writes for itself by a `@JsonValue` or a converter, or that is within a value
-     *   class held in a container;
+     *   class held in a container, whose JSON has the type id and the subtype's fields all the same ([ValueClasses]);
      * - a class that extends a container and has no type arguments is its name;
      * - the type ids of a resolver of the domain's own are left out, so one that changes is not seen.
      *

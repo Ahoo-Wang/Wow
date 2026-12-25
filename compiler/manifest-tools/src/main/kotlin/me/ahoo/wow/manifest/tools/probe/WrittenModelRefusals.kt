@@ -54,13 +54,21 @@ internal object WrittenModelRefusals {
      * Refusals run before format-visitor checks (`StoredQueryTypes`, `NestedUnwrapping`): Q2 shapes that crash or
      * bypass the visitor (`@JsonFilter`, `@JsonView`, `@JsonManagedReference`), `java.lang.Void` / Kotlin `Nothing?`,
      * and unwalkable `Unknown` shapes (growing types, recursive unwrapping, order-dependent static references,
-     * serializer refusals).
+     * serializer refusals). A growing type is refused though a schema is declared of it, or of what holds it, and
+     * through a value class: the visitor follows types, whatever is declared, and would never end (#11049).
      */
     fun requireEarly(
         all: Collection<Class<*>>,
         declared: Set<String>,
         models: WrittenModels,
     ) {
+        val growing = all.distinct().flatMap { root ->
+            GrowingWalk(models).also { it.walk(StateJson.mapper.constructType(root), root.name) }.found
+        }
+        check(growing.isEmpty()) {
+            "Contract types hold a type that Jackson would build ever deeper types of: ${growing.joinToString("; ")}. " +
+                "Give it type arguments that stay the same, or hold what it holds; no schema override lets it through."
+        }
         val shapeProblems = all.distinct().flatMap { root ->
             ShapeWalk(declared, earlyOnly = true).also {
                 it.walk(models.of(root, StateJson.mapper, StateJson.mapper), root.name)

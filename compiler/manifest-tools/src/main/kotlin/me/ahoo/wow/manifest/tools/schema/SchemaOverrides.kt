@@ -93,6 +93,9 @@ import kotlin.reflect.full.primaryConstructor
  *   application's, which no read masks below any value, and a value class Jackson writes by a `@JsonValue` function of
  *   another type than the one the JVM holds. A value type unwrapped stops the generation too ([UnwrappedMembers]):
  *   Jackson writes it under the property's name.
+ * - A declared schema says what is written, and changes nothing of what is read. So a value class that Wow's JSON does
+ *   not read back as the same value, or writes without the type id of what it holds ([UnreadValueClasses]), or writes
+ *   as a signed carrier ([UnsignedValueClasses]), is refused before any key here is asked.
  * - A Jackson tree (`tools.jackson.databind`'s, which Wow's JSON writes as the JSON it holds) is described as Jackson
  *   writes it, with no declaration: an `ObjectNode` is an object, an `ArrayNode` an array, any other `JsonNode` any
  *   value ([treeSchemaOf]). A declared schema of one wins, as of any class. A Jackson 2 tree

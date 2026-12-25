@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JsonNode
 import java.util.Optional
 
@@ -329,20 +330,30 @@ class VsBoxPage<T>(val box: VsBox<T>)
 
 class VsBoxPageProperty(val sku: String, val v: VsBoxPage<String>)
 
+/** Arguments that JSON itself tells: each reads back as itself. */
 class VsBoxPlatformProperty(
     val sku: String,
-    val texts: VsBox<List<Long>>,
+    val text: VsBox<String>,
+    val number: VsBox<Int>,
+    val flag: VsBox<Boolean>,
+    val texts: VsBox<List<String>>,
+    val byName: VsBox<Map<String, List<Int>>>,
     val any: VsBox<*>,
     val kinds: VsBox<List<*>>,
-    val kind: VsBox<ExtraKind>,
-    val boxes: VsBox<VsBox<String>>,
-    val texts2: VsBox<Array<String>>,
-    val tree: VsBox<JsonNode>,
-    val stars: VsBox<VsBox<*>>,
-    val phantom: VsBox<JavaHolders.Phantom<String>>,
     val anything: Any?,
     val page: Page<Any>,
 )
+
+/** Arguments that JSON does not tell, each only written, as it is described: any value. */
+class VsBoxComputedProperty(val sku: String) {
+    val texts: VsBox<List<Long>> get() = VsBox(listOf(1))
+    val kind: VsBox<ExtraKind> get() = VsBox(ExtraKind.entries.first())
+    val boxes: VsBox<VsBox<String>> get() = VsBox(VsBox("s"))
+    val texts2: VsBox<Array<String>> get() = VsBox(arrayOf("s"))
+    val tree: VsBox<JsonNode> get() = VsBox(StateJson.mapper.createObjectNode())
+    val stars: VsBox<VsBox<*>> get() = VsBox(VsBox("s"))
+    val phantom: VsBox<JavaHolders.Phantom<String>> get() = VsBox(JavaHolders.Phantom())
+}
 
 /** The generic value class held with a list of cards: a class of the application among the argument's arguments. */
 class VsBoxListProperty(val sku: String, val v: VsBox<List<ExtraCard>>)

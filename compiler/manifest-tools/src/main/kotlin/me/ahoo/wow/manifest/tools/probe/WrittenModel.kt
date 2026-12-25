@@ -311,10 +311,22 @@ internal sealed interface WrittenNode {
 
     /**
      * A value written by a member or a serializer of its own ([Shape.VALUE]): `@JsonValue`, a value class, a converter
-     * or a serializer an application or a module gives, [why] naming which.
+     * or a serializer an application or a module gives, [why] naming which. [held] is the type of what a value class
+     * holds, which Wow's JSON writes in its place; null for any other value.
      */
-    data class Declared(override val type: JavaType, val why: String) : WrittenNode
+    data class Declared(
+        override val type: JavaType,
+        val why: String,
+        val held: JavaType? = null,
+    ) : WrittenNode
 
     /** A value written by a [serializer] no row classes, or one that cannot be read, [reason] saying which. */
-    data class Unknown(override val type: JavaType, val serializer: String, val reason: String) : WrittenNode
+    data class Unknown(override val type: JavaType, val serializer: String, val reason: String) : WrittenNode {
+        /** Whether it is of a type that Jackson would build ever deeper types of ([GrowingTypes]). */
+        val isGrowing: Boolean get() = reason == GROWING
+
+        companion object {
+            const val GROWING = "a type whose arguments grow at each level"
+        }
+    }
 }

@@ -158,7 +158,10 @@ class ValueMemberSensitivesTest {
     @JvmInline
     value class Wrapper<T>(val value: T)
 
-    data class WrappedCodes(val code: Wrapper<Code>)
+    /** Only written: a property that is read is refused for the argument the JVM does not keep (#11049). */
+    class WrappedCodes {
+        val code: Wrapper<Code> get() = Wrapper(Code("c"))
+    }
 
     /** A value class whose type parameter types nothing it writes: a phantom type. */
     @JvmInline

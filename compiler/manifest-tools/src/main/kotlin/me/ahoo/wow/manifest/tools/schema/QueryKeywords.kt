@@ -467,13 +467,13 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
         /**
          * The values of [type], unwrapped as [valueClass] unwraps a Kotlin type, a nullable argument as its own type:
          * their class, and the keys of the maps that hold them at any depth. A collection that holds itself
-         * (`class Chain : ArrayList<Chain>()`) is its own values.
+         * (`class Chain : ArrayList<Chain>()`) is its own values, and so is a value class that is a collection or a map.
          */
         fun valuesOf(type: ResolvedType): Values {
             var current = TypeArguments.nullableValue(type) ?: type
             val keys = mutableListOf<Class<*>>()
             val unwrapped = mutableSetOf<ResolvedType>()
-            while (unwrapped.add(current)) {
+            while (unwrapped.add(current) && !current.erasedType.isValueType()) {
                 val container = current.erasedType.takeIf { it in CONTAINERS }
                     ?: Collection::class.java.takeIf { current.isInstanceOf(it) }
                 val map = current.takeIf { it.isInstanceOf(Map::class.java) }
@@ -489,6 +489,13 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
             }
             return Values(current.erasedType, keys, current)
         }
+
+        /**
+         * Whether [type], though it may be a collection or a map, is one value: a value class of the application's
+         * (`value class Codes(val all: List<String>) : List<String> by all`), which is written as what it holds and
+         * whose own marks, and those of the property it holds, are of that value ([sensitiveValueType]).
+         */
+        private fun Class<*>.isValueType(): Boolean = isAnnotationPresent(JvmInline::class.java) && !name.startsWith("kotlin.")
 
         /** Whether a value declared as [type] is written as its elements: a collection, a reference of its argument, or one of [CONTAINERS]. */
         private fun isContainer(type: Class<*>): Boolean =
@@ -514,6 +521,7 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
             while (true) {
                 val declared = (current.classifier as? KClass<*>)?.java ?: return null
                 val contained = when {
+                    declared.isValueType() -> return declared
                     Map::class.java.isAssignableFrom(declared) -> current.arguments.lastOrNull()?.type
                     isContainer(declared) || declared.isArray ->
                         current.arguments.singleOrNull()?.type ?: return declared.componentType
@@ -531,6 +539,7 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
         fun KType.heldGenerically(): Pair<Class<*>, Class<*>>? {
             val declared = (classifier as? KClass<*>)?.java ?: return null
             val contained = when {
+                declared.isValueType() -> return heldBy(declared)
                 Map::class.java.isAssignableFrom(declared) -> arguments.lastOrNull()?.type
                 isContainer(declared) || declared.isArray -> arguments.singleOrNull()?.type
                 else -> return heldBy(declared)

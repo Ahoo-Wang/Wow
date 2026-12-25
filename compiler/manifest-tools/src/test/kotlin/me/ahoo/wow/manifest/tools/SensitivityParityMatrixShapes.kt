@@ -282,8 +282,24 @@ private val VALUE_AND_ENUM_SHAPES: List<SensitivityParityShape> = listOf(
         "@JvmInline value class with @get:JsonValue @get:Sensitive computed property",
         true,
         "s31",
-        "$PARITY_ACCESS_MARKER val s31: JsonValueCard = JsonValueCard(\"1\")",
+        "$PARITY_ACCESS_MARKER val s31: JsonValueCard get() = JsonValueCard(\"1\")",
         overrideTypes = listOf("$PARITY_PKG.JsonValueCard")
+    ),
+    shape(
+        "S54",
+        "constructor parameter of a value class with @JsonCreator and @get:JsonValue @get:Sensitive on what it holds",
+        true,
+        "s54",
+        stateHeader = "($PARITY_ACCESS_MARKER val s54: StoredJsonValueCard = StoredJsonValueCard(\"1\"))",
+        overrideTypes = listOf("$PARITY_PKG.StoredJsonValueCard")
+    ),
+    shape(
+        "S55",
+        "constructor parameter of a value class with @JsonCreator and @get:JsonValue @get:Sensitive computed property",
+        true,
+        "s55",
+        stateHeader = "($PARITY_ACCESS_MARKER val s55: ReadJsonValueCard = ReadJsonValueCard(\"1\"))",
+        overrideTypes = listOf("$PARITY_PKG.ReadJsonValueCard")
     ),
     shape(
         "S32",
@@ -550,6 +566,7 @@ private val PARITY_KOTLIN_TYPES = SourceFile.kotlin(
     """
     package $PARITY_PKG
 
+    import com.fasterxml.jackson.annotation.JsonCreator
     import com.fasterxml.jackson.annotation.JsonValue
     import me.ahoo.wow.api.annotation.BoundedContext
     import me.ahoo.wow.api.annotation.CreateAggregate
@@ -594,6 +611,33 @@ private val PARITY_KOTLIN_TYPES = SourceFile.kotlin(
         @get:Sensitive(SensitivityLevel.CONFIDENTIAL)
         val masked: String
             get() = value
+    }
+
+    @JvmInline
+    value class StoredJsonValueCard(
+        @get:JsonValue
+        @get:Sensitive(SensitivityLevel.CONFIDENTIAL)
+        val value: String,
+    ) {
+        companion object {
+            @JvmStatic
+            @JsonCreator
+            fun of(text: String): StoredJsonValueCard = StoredJsonValueCard(text)
+        }
+    }
+
+    @JvmInline
+    value class ReadJsonValueCard(val value: String) {
+        @get:JsonValue
+        @get:Sensitive(SensitivityLevel.CONFIDENTIAL)
+        val masked: String
+            get() = value
+
+        companion object {
+            @JvmStatic
+            @JsonCreator
+            fun of(text: String): ReadJsonValueCard = ReadJsonValueCard(text)
+        }
     }
 
     enum class PlainEnum { A }
