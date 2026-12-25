@@ -379,7 +379,7 @@ class KafkaPartitionedSource(
 }
 
 /**
- * Runs a blocking Kafka consumer [call] on this dispatcher so coroutine cancellation interrupts the thread and
+ * Runs a blocking Kafka client [call] on this dispatcher so coroutine cancellation interrupts the thread and
  * converts Kafka's [InterruptException] into a cancellation inside [runInterruptible]. Converting inside the block
  * prevents coroutines' stack-trace recovery from cloning [InterruptException] (whose constructor re-sets the thread
  * interrupt flag) onto a pooled worker thread.
@@ -388,6 +388,7 @@ internal suspend fun <T> CoroutineDispatcher.interruptibly(call: () -> T): T = r
     try {
         call()
     } catch (interrupted: InterruptException) {
+        Thread.interrupted()
         throw InterruptedException(interrupted.message).apply { initCause(interrupted) }
     }
 }
