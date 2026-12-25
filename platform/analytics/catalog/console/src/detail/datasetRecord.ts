@@ -19,7 +19,7 @@ export function datasetOf(data: Record<string, unknown>): DatasetState {
 }
 
 /**
- * The versions published, the one serving first, then the newest first:
+ * The versions published, the current one first, then the newest first:
  * the list a data owner rolls back from.
  */
 export function versionsInOrder(state: DatasetState): DatasetState["versions"] {
@@ -28,6 +28,58 @@ export function versionsInOrder(state: DatasetState): DatasetState["versions"] {
     ...newest.filter(({ artifact }) => artifact.version === state.current),
     ...newest.filter(({ artifact }) => artifact.version !== state.current),
   ];
+}
+
+/** A version a channel, or an application whatever its channel, is pinned to. */
+export interface Pin {
+  kind: "channel" | "app";
+  name: string;
+  version: number;
+}
+
+/**
+ * The versions pinned (`state.distribution`): `stable` first, then the other
+ * channels, then the applications, each by name. A list's row holds no
+ * distribution, whatever the type says: it names none.
+ */
+export function pinsOf(state: DatasetState): Pin[] {
+  const channels = state.distribution?.channels ?? {};
+  const appOverrides = state.distribution?.appOverrides ?? {};
+  const pins = (kind: Pin["kind"], versions: Record<string, number>): Pin[] =>
+    Object.keys(versions)
+      .sort()
+      .map((name) => ({ kind, name, version: versions[name] }));
+  const ofChannels = pins("channel", channels);
+  return [
+    ...ofChannels.filter(({ name }) => name === "stable"),
+    ...ofChannels.filter(({ name }) => name !== "stable"),
+    ...pins("app", appOverrides),
+  ];
+}
+
+/**
+ * The versions, current or pinned, that do not say which types their source
+ * columns had. No query reads such a version, whoever is given it
+ * (`DatasetState.serves`), and publishing the dataset again mends each: it
+ * gives a new current version, and moves the pins to it. Which of them
+ * `stable` gives is the catalog's to say, not asked here. Named only where the
+ * page says nothing else against them: a retired dataset, or one that serves
+ * no more while it needs revision, says so itself. A list's row holds no
+ * versions, so it names none.
+ */
+export function unrecordedVersions(state: DatasetState): number[] {
+  const mayServe =
+    state.status === "PUBLISHED" ||
+    (state.status === "NEEDS_REVISION" && state.stillServing);
+  if (!mayServe) return [];
+  const named = new Set([
+    state.current,
+    ...pinsOf(state).map(({ version }) => version),
+  ]);
+  return versionsInOrder(state)
+    .filter(({ artifact }) => artifact.sourceColumns == null)
+    .map(({ artifact }) => artifact.version)
+    .filter((version) => named.has(version));
 }
 
 /** A definition as the editor writes it: indented JSON. */

@@ -63,7 +63,7 @@ Two optional gates are off by default:
 | Setting | Behavior when enabled |
 | --- | --- |
 | `wow.analytics.catalog.require-source-approval` | Datasets may only read sources explicitly approved by an approver (beyond being reviewed or adopted) |
-| `wow.analytics.catalog.require-publication-approval` | Every dataset publication waits for approver sign-off before queries serve it |
+| `wow.analytics.catalog.require-publication-approval` | Every dataset publication waits for approver sign-off before it becomes the current version |
 
 Regardless of those switches, **three high-risk changes always require an approver**:
 
@@ -71,7 +71,7 @@ Regardless of those switches, **three high-risk changes always require an approv
 - **Lowering a Wow table's protection:** When a `wow_catalog` row requests weaker protection than currently enforced (tightening applies automatically).
 - **Reviewing an analyst's source:** Requires an approver (or admin) once its tenant column (or shared-dimension flag) is declared and every string column's protection is reviewed.
 
-**Optimistic version locking:** Every edit and approval carries the record's exact version (and lists the exact pending fields for protection downgrades). If the record changed concurrently, the catalog rejects with a conflict and the console refreshes so the approver reviews the current state before confirming. Waiting or refused publications (listed in _Awaiting approval_) never disrupt the currently serving dataset version.
+**Optimistic version locking:** Every edit and approval carries the record's exact version (and lists the exact pending fields for protection downgrades). If the record changed concurrently, the catalog rejects with a conflict and the console refreshes so the approver reviews the current state before confirming. Waiting or refused publications (listed in _Awaiting approval_) never disrupt the dataset's current or pinned versions.
 
 ## The settings it reads {#the-settings-it-reads}
 
@@ -93,7 +93,7 @@ Once authenticated, the console fetches `GET /analytics-catalog/settings` once:
 ## Work with the console {#work-with-the-console}
 
 - **Sources (home page):** Filter warehouse tables/views via _All_, _To review_, _Awaiting approval_ (when enabled), _Wow tables_, _Analysts' tables_, _Tables gone_, and _By status_. Inspect connection/scope, `wow_catalog` lineage, pending protection downgrades (current vs. requested), and refused catalog rows; edit analyst table scope, aggregate references (`column=context.aggregate`), and column protections; run _Mark reviewed_, _Approve for datasets_, and _Approve lower protection_.
-- **Datasets:** Track _All_, _Needs revision_ (showing whether a published version still serves), _Awaiting approval_, _Published_, _Drafts_, _Retired_, and _By status_. Inspect revision/approval reasons, edit title and JSON definitions (with line/column error reporting), review published version history (view, sources, fields, DDL), and run _Publish_, _Approve/Refuse_, _Roll back_, or _Retire_.
+- **Datasets:** Track _All_, _Needs revision_ (showing whether a published version still serves), _Awaiting approval_, _Published_, _Drafts_, _Retired_, and _By status_. Inspect the current version, any pinned versions (channels and app overrides), why a current or pinned version is not served (for example, missing recorded source column types), and revision/approval reasons; edit title and JSON definitions (with line/column error reporting); review published version history (the current one first: view, sources, fields, DDL); and run _Publish_, _Approve/Refuse_, _Roll back_ (to a version that is not the current one), or _Retire_.
 - **Rows:** Query any served dataset as a normal data-plane reader. Reference columns surface the target aggregate's commands with auto-generated forms (server-computed body properties are omitted). Integer IDs preserve exact digits beyond `2^53` (rows with pre-rounded numeric IDs disable actions and explain why). Nodes without a dataset query backend (such as local memory runs) note that rows are unavailable.
 - **Dashboards & shared views:** Compose multi-dataset dashboard panels side by side. By default (`wow.console.view-store.enabled: false`), saved views and dashboards stay in browser storage. Enable `wow.console.view-store.enabled: true` (read from `GET /console-config.json`) to persist views, preferences, and dataset wordings in `view-store-service` via gateway routing (`/view-store/**`, optional `wow.console.view-store.base-path`) or server-side relay (`wow.console.view-store.upstream-url`, `wow.console.view-store.timeout` default 15 s).
 - **Draft:** Create analyst sources (connection/database/table) or draft new datasets from JSON, opening straight into their detail pages.

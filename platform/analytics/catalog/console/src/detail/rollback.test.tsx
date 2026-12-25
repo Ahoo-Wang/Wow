@@ -35,10 +35,10 @@ const MISMATCH = new WowProblemError({
 });
 
 /**
- * A rollback serves the version again only when its definition compiles as it
- * was published; otherwise the catalog publishes the definition as the next
- * version, or asks an approver. The detail says which, from the dataset as it
- * reads afterwards. The dataset awaits an approver already, for another
+ * A rollback makes the version current again only when its definition compiles
+ * as it was published; otherwise the catalog publishes the definition as the
+ * next version, or asks an approver. The detail says which, from the dataset
+ * as it reads afterwards. The dataset awaits an approver already, for another
  * revision: what it says comes from what the rollback changed.
  */
 describe("a rollback's outcome", () => {
@@ -66,7 +66,7 @@ describe("a rollback's outcome", () => {
       name: "Roll back to v1",
     });
     expect(asked).toHaveTextContent(
-      "Queries will read v1 again if its definition compiles today as it was published",
+      "v1 becomes the current version again if its definition compiles today as it was published",
     );
     await userEvent.click(
       within(asked).getByRole("button", { name: "Roll back" }),
@@ -77,7 +77,7 @@ describe("a rollback's outcome", () => {
     return versions;
   }
 
-  it("says the version is served again when it is", async () => {
+  it("says the version is current again when it is", async () => {
     const versions = await rollBack((state) => {
       state.current = 1;
     });
