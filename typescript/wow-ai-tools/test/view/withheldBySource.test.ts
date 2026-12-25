@@ -233,7 +233,7 @@ describe('a field only the source marks, in a view nobody has opened', () => {
     // and is withheld from the assistant's insights.
     const { call: callUnknown } = closed();
     const refused = await callUnknown('view_explore', adHoc(byBuyer) as never);
-    expect(refused).toMatchObject({ ok: false });
+    expect(refused).toMatchObject({ ok: false, code: 'validation_failed' });
     expect(JSON.stringify(refused)).not.toContain('Ada');
 
     const aggregatableDisplay = {

@@ -116,7 +116,7 @@ export function describedField(
     const sensitivity = field.sensitivity;
     const confidential =
       sensitivity !== undefined &&
-      sensitivityLevelOf(sensitivity.level) === SensitivityLevel.CONFIDENTIAL;
+      sensitivityLevelOf(sensitivity.level) !== SensitivityLevel.DISPLAY;
     const held =
       sensitivity !== undefined &&
       (confidential || sensitivity.comparable !== true);

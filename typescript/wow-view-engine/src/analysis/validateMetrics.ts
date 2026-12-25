@@ -104,7 +104,7 @@ export function allowsMetricFilterField(
   if (isWithheldField(declared)) {
     return (
       sensitivity.aggregatable === true &&
-      sensitivityLevelOf(sensitivity.level) !== SensitivityLevel.CONFIDENTIAL
+      sensitivityLevelOf(sensitivity.level) === SensitivityLevel.DISPLAY
     );
   }
   return sensitivity.aggregatable !== false;

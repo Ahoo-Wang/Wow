@@ -12,10 +12,12 @@
  */
 
 import {
+  SearchMode,
   SensitivityLevel,
   type QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
+import { analysisScope } from '../src/analysis/capability.js';
 import { allowsMetricFilterField } from '../src/analysis/validateMetrics.js';
 import { narrowDefinition } from '../src/capabilities/index.js';
 import { describedField as matchDescribedField } from '../src/capabilities/match.js';
@@ -301,6 +303,18 @@ describe('fail-closed sensitivity withholding and masking (TB-2)', () => {
         undefined,
         scopeOf(
           fieldOf({
+            comparable: true,
+            aggregatable: true,
+          } as never),
+        ),
+        'contact',
+      ),
+    ).toBe(false);
+    expect(
+      allowsMetricFilterField(
+        undefined,
+        scopeOf(
+          fieldOf({
             level: SensitivityLevel.DISPLAY,
             comparable: true,
             aggregatable: true,
@@ -316,9 +330,40 @@ describe('fail-closed sensitivity withholding and masking (TB-2)', () => {
         'contact',
       ),
     ).toBe(true);
+
+    // Narrowing against a live descriptor drops unknown/confidential fields from
+    // analysis.fields and records capability.analysis.field-unavailable, so
+    // allowsMetricFilterField refuses them even when the definition initially
+    // opted them into analysis.fields.
+    const base = ordersDescriptor();
+    const sealedWarehouseDescriptor: QueryModelDescriptor = {
+      ...base,
+      fields: base.fields.map(entry =>
+        entry.path === 'warehouse'
+          ? describedField('warehouse', {
+              sensitivity: {
+                level: 'sealed',
+                comparable: true,
+                aggregatable: true,
+              },
+            })
+          : entry,
+      ),
+    };
+    const { definition: narrowed } = narrow(
+      ordersDefinition(),
+      sealedWarehouseDescriptor,
+    );
+    expect(
+      allowsMetricFilterField(
+        narrowed,
+        analysisScope(narrowed, narrowed.analysis!),
+        'warehouse',
+      ),
+    ).toBe(false);
   });
 
-  it('clamps operators, sort, comparable, and sensitive in describedField and narrowDefinition for unknown or non-comparable levels', () => {
+  it('clamps operators, sort, comparable, and sensitive in describedField and narrowDefinition for unknown, missing, or non-comparable levels', () => {
     const base = ordersDescriptor();
     const sealedDescriptor: QueryModelDescriptor = {
       ...base,
@@ -339,6 +384,24 @@ describe('fail-closed sensitivity withholding and masking (TB-2)', () => {
     expect(matchedSealed?.sort).toEqual({ paged: false, cursor: false });
     expect(matchedSealed?.comparable).toBe(false);
     expect(matchedSealed?.sensitive).toBe(true);
+
+    const missingLevelDescriptor: QueryModelDescriptor = {
+      ...base,
+      fields: base.fields.map(entry =>
+        entry.path === 'warehouse'
+          ? describedField('warehouse', {
+              sensitivity: { comparable: true } as never,
+            })
+          : entry,
+      ),
+    };
+    const matchedMissing = matchDescribedField(
+      missingLevelDescriptor,
+      'warehouse',
+    );
+    expect(matchedMissing?.operators.size).toBe(0);
+    expect(matchedMissing?.comparable).toBe(false);
+    expect(matchedMissing?.sensitive).toBe(true);
 
     const { definition: narrowedSealed } = narrow(
       ordersDefinition({
@@ -379,6 +442,123 @@ describe('fail-closed sensitivity withholding and masking (TB-2)', () => {
     expect(matchedDisplay?.sort).toEqual({ paged: false, cursor: false });
     expect(matchedDisplay?.comparable).toBe(false);
     expect(matchedDisplay?.sensitive).toBeUndefined();
+  });
+
+  it('refuses or narrows root, element, and unnamed search boxes on non-comparable or unknown-level fields', () => {
+    const base = ordersDescriptor();
+    const descriptor: QueryModelDescriptor = {
+      ...base,
+      record: {
+        ...base.record,
+        search: {
+          modes: [SearchMode.TERMS],
+          fields: ['warehouse', 'secret'],
+        },
+      },
+      fields: [
+        ...base.fields,
+        describedField('secret', {
+          sensitivity: { level: 'sealed', comparable: true },
+        }),
+        describedField('lines'),
+        describedField('lines.note', { scope: 'lines' }),
+        describedField('lines.secret', {
+          scope: 'lines',
+          sensitivity: { level: 'sealed', comparable: true },
+        }),
+      ],
+      elements: [
+        {
+          path: 'lines',
+          filter: true,
+          aggregate: false,
+          search: {
+            modes: [SearchMode.TERMS],
+            fields: ['lines.note', 'lines.secret'],
+          },
+        },
+      ],
+    };
+
+    const def = ordersDefinition({
+      fields: [
+        ...ordersDefinition().fields,
+        {
+          name: 'searchSealedOnly',
+          label: 'Search sealed',
+          kind: 'search',
+          searchFields: ['secret'],
+        },
+        {
+          name: 'searchMixed',
+          label: 'Search mixed',
+          kind: 'search',
+          searchFields: ['secret', 'warehouse'],
+        },
+        {
+          name: 'searchAll',
+          label: 'Search all',
+          kind: 'search',
+        },
+        {
+          name: 'lines',
+          label: 'Lines',
+          kind: 'elementMatch',
+          elements: [
+            { name: 'note', label: 'Note', kind: 'string' },
+            {
+              name: 'searchLineSealed',
+              label: 'Search line sealed',
+              kind: 'search',
+              searchFields: ['secret'],
+            },
+            {
+              name: 'searchLineMixed',
+              label: 'Search line mixed',
+              kind: 'search',
+              searchFields: ['secret', 'note'],
+            },
+          ],
+        },
+      ],
+    });
+
+    const { definition: narrowed } = narrow(def, descriptor);
+    const byName = (name: string) =>
+      narrowed.fields.find(entry => entry.name === name);
+    expect(byName('searchSealedOnly')?.operators).toEqual([]);
+    expect(byName('searchMixed')?.searchFields).toEqual(['warehouse']);
+    expect(byName('searchMixed')?.operators).not.toEqual([]);
+    // Model-wide search naming no fields is refused when any indexed field is held.
+    expect(byName('searchAll')?.operators).toEqual([]);
+
+    const lines = byName('lines')?.elements ?? [];
+    expect(lines.find(e => e.name === 'searchLineSealed')?.operators).toEqual(
+      [],
+    );
+    expect(lines.find(e => e.name === 'searchLineMixed')?.searchFields).toEqual(
+      ['note'],
+    );
+    expect(
+      lines.find(e => e.name === 'searchLineMixed')?.operators,
+    ).not.toEqual([]);
+
+    // Confirm an unnamed root search remains available when all indexed fields are comparable.
+    const openDescriptor: QueryModelDescriptor = {
+      ...descriptor,
+      record: {
+        ...descriptor.record,
+        search: {
+          modes: [SearchMode.TERMS],
+          fields: ['warehouse'],
+        },
+      },
+    };
+    const { definition: openNarrowed } = narrow(def, openDescriptor);
+    const openSearchAll = openNarrowed.fields.find(
+      entry => entry.name === 'searchAll',
+    );
+    expect(openSearchAll?.operators).not.toEqual([]);
   });
 });
 

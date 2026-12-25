@@ -314,7 +314,7 @@ wow-client 已镜像这些描述字段，引擎尚未采用；各记一行线索
 
 第 13 节的线索按条落地；别名与变体各起一个 PR（第 18、19 节）。
 
-- **不可比较的字段**（`sensitivity.comparable: false`）：描述本来就不列算子、不给分页排序，收窄随之去掉；另报一条 warning `capability.field.protected`，代替逐条的「不能筛选」「不能排序」。`PROTECTED_COMPARISON` 已在 C5 的表里，拒绝时重新验证描述。
+- **不可比较的字段**（`sensitivity.comparable: false`，以及读者不认识的敏感级别，无论其 `comparable` 为何一律按 `confidential` 收紧）：描述不列算子、不给分页排序、不进检索，收窄随之去掉算子、排序与检索（并报 warning `capability.field.protected` 代替逐条的「不能筛选」「不能排序」）。`PROTECTED_COMPARISON` 已在 C5 的表里，拒绝时重新验证描述。
 - **隐去的字段还有哪些名字**：要隐去的字段，定义没有照着隐去的名字记进 `narrowing.withheld`，助手的工具据此隐去。定义的字段或合并后的 `access` 已经隐去它的，记它的别名；只有描述把它标为隐去（`isWithheldField`）的，连路径一起记。这样的名字可能没被点名，就在定义点了名的字段里（定义写 `place`，描述标 `place.phone`，或给 `phone` 别名 `place.tel`）；也可能点在描述没有它的地方（列表条目里的字段写成了根字段）。工具按页面读到的描述判：视图或看板打开以后描述才读到，或者换了字段的名字或标记，重新载入页面以后才保证按新的判。
 - **两边都标了敏感**：取严的一边（`tightenSensitivity`）。定义没写时照描述；两边都有时一并单调收紧：`level` 取更严的一侧（读者不认识的级别按 `confidential` 读）、`comparable` 取与（任一侧为 `false` 即为 `false`）、`aggregatable` 仅在两侧都显式为 `true` 时保留 `true`、任一侧带非空 `mask` 时保留。定义可能写在规则之前。
 - **弃用**（`deprecated.message`；wow-client 的 `QueryDeprecation.message` 按 #3522 收窄为 `message?: string`）：收窄把它写进 `FieldDefinition.deprecated`（定义也可以自己写），报 warning `capability.field.deprecated`／`deprecated-because`；已保存视图的查询用到它时，准入报 warning `view.field.deprecated`／`deprecated-because`，不挡查询；条件拾取在字段旁标「已弃用」，原因放在徽标的 `title`。
