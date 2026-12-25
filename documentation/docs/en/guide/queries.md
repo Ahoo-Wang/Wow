@@ -76,7 +76,7 @@ val streamed = events.dropLast(1).map { (_, data) -> WowJson.mapper.readTree(dat
 streamed.assert().containsExactlyInAnyOrderElementsOf(filed)
 ```
 
-Streams close cleanly with `{"reason":"complete","resumable":false}` or after `wow.query.stream.max-hold` (30 s) with `{"reason":"hold-expired","resumable":true}`; resume by sending the last `id` as `Last-Event-ID`. A 2xx response with a non-`text/event-stream` content type (e.g. a proxy error page), or a 2xx query, state, or stream event body that is not valid JSON, fails immediately as non-retryable `502 wow.query.failed`.
+Streams close cleanly with `{"reason":"complete","resumable":false}` or after `wow.query.stream.max-hold` (30 s) with `{"reason":"hold-expired","resumable":true}`; resume by sending the last `id` as `Last-Event-ID`. A 2xx response with a non-`text/event-stream` content type (e.g. a proxy error page) fails immediately as non-retryable `502 wow.query.failed`. In the Kotlin client, a 2xx query or state body, or a `row` or `end` event, that holds malformed JSON fails immediately as non-retryable `502 wow.query.failed`.
 
 ## Who sees what
 

@@ -28,6 +28,7 @@ internal class QueryEnvelopes(private val what: String) {
     /**
      * Parses a 2xx response [body] as JSON; a non-JSON body (such as a proxy sign-in page or truncated payload) fails
      * as a non-retryable `502 wow.query.failed` problem naming only the failure class, never raw body tokens (#11174).
+     * An empty or blank body parses to `MissingNode` and is refused later as `IllegalStateException` (#8675).
      */
     fun tree(body: ByteArray): JsonNode = parsed { ClientJson.mapper.readTree(body) }
 
