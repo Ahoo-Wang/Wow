@@ -32,9 +32,17 @@ import java.util.concurrent.ConcurrentHashMap
  * [WrittenNode.Unknown]), and each user decides what to do with it. A user reads what an object writes in its own
  * place through [writtenOf], never by unwrapping a property itself.
  */
-internal class WrittenModel(val root: WrittenNode, val objects: List<WrittenNode.Object>) {
-    /** The object [bean] stands for. */
-    fun objectOf(bean: WrittenNode.Bean): WrittenNode.Object = objects[bean.ref]
+internal class WrittenModel(
+    val root: WrittenNode,
+    private val all: List<WrittenNode.Object>,
+    reached: Int,
+    private val held: List<WrittenNode>,
+) {
+    /** Objects reached directly in the primary walk (excluding phase-two held value-class interiors). */
+    val objects: List<WrittenNode.Object> = all.subList(0, reached)
+
+    /** The object [bean] stands for (from either the primary walk or a phase-two held value-class walk). */
+    fun objectOf(bean: WrittenNode.Bean): WrittenNode.Object = all[bean.ref]
 
     /** The object [node] is, through a [WrittenNode.Bean]; null for a node of another kind. */
     fun objectOf(node: WrittenNode): WrittenNode.Object? = when (node) {
@@ -42,6 +50,10 @@ internal class WrittenModel(val root: WrittenNode, val objects: List<WrittenNode
         is WrittenNode.Object -> node
         else -> null
     }
+
+    /** The held node at [node]'s place when [node] is a [WrittenNode.Declared] with a phase-two [WrittenNode.Declared.ref]. */
+    fun heldAt(node: WrittenNode): WrittenNode =
+        (node as? WrittenNode.Declared)?.ref?.let(held::get) ?: node
 
     /**
      * The names [owner] writes in its own place, in its writer's order: each property's, an unwrapped one's value's
@@ -312,12 +324,16 @@ internal sealed interface WrittenNode {
     /**
      * A value written by a member or a serializer of its own ([Shape.VALUE]): `@JsonValue`, a value class, a converter
      * or a serializer an application or a module gives, [why] naming which. [held] is the type of what a value class
-     * holds, which Wow's JSON writes in its place; null for any other value.
+     * holds, which Wow's JSON writes in its place; null for any other value. [ref] indexes [WrittenModel]'s phase-two
+     * held nodes when Wow's JSON writes the value class as what it holds at this place (#11248); [boxed] is true when
+     * the value class stands boxed at this place (e.g. a collection value class inside another container).
      */
     data class Declared(
         override val type: JavaType,
         val why: String,
         val held: JavaType? = null,
+        val ref: Int? = null,
+        val boxed: Boolean = false,
     ) : WrittenNode
 
     /** A value written by a [serializer] no row classes, or one that cannot be read, [reason] saying which. */

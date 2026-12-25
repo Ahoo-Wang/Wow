@@ -15,10 +15,12 @@ package me.ahoo.wow.manifest.tools.probe
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.wow.manifest.ContractShapes.Shape
 import me.ahoo.wow.manifest.tools.schema.ValueClassTypes
 import me.ahoo.wow.manifest.tools.schema.WireTypes
 import tools.jackson.databind.AnnotationIntrospector
+import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.SerializationConfig
@@ -28,6 +30,7 @@ import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.jsontype.TypeSerializer
 import tools.jackson.databind.ser.BeanPropertyWriter
 import tools.jackson.databind.ser.bean.BeanAsArraySerializer
 import tools.jackson.databind.ser.bean.BeanSerializerBase
@@ -92,6 +95,57 @@ internal object WrittenModelWalkHelpers {
      */
     fun goesOn(serializer: ValueSerializer<*>?): Boolean = serializer == null || serializer is BeanSerializerBase ||
         serializer.javaClass.name == VALUE_CLASS_WRITER || writesMember(serializer)
+
+    /** Whether [serializer] is Wow's own `ValueClasses$Writer`. */
+    fun isValueClassWriter(serializer: ValueSerializer<*>): Boolean = serializer.javaClass.name == VALUE_CLASS_WRITER
+
+    /**
+     * A map's key, which is written as a name: an enumeration's constants, or text by the key serializer.
+     */
+    fun keyOf(writer: JsonMapper, writing: SerializationContext, type: JavaType): Node {
+        val constants = type.rawClass.enumConstants?.map { it as Enum<*> }
+            ?: return Node.Scalar(type, writing.findKeySerializer(type, null).javaClass.name)
+        return Node.Enum(
+            type,
+            constants.map { constant ->
+                val key = attempt { writer.valueToTree<JsonNode>(mapOf(constant to 0)).propertyNames().single() }
+                    ?: return Node.Scalar(type, writing.findKeySerializer(type, null).javaClass.name)
+                Node.EnumValue(constant.name, key, Node.JsonKind.STRING)
+            },
+        )
+    }
+
+    /** Builds [Node.TypeId] for a polymorphic union from Jackson's [typed] serializer and resolved [branches]. */
+    fun typeIdOf(
+        config: SerializationConfig,
+        introspector: AnnotationIntrospector,
+        type: JavaType,
+        typed: TypeSerializer,
+        owner: BeanProperty?,
+        own: ValueSerializer<*>?,
+        branches: List<Node.Branch>,
+    ): Node.TypeId {
+        val member = owner?.member
+        val resolver = typed.typeIdResolver
+        val typeInfo = attempt {
+            val annotated = config.classIntrospectorInstance().introspectClassAnnotations(type)
+            member?.let { introspector.findPolymorphicTypeInfo(config, it) }
+                ?: introspector.findPolymorphicTypeInfo(config, annotated)
+        }
+        val property = typed.propertyName ?: typeInfo?.propertyName
+        val visible = typeInfo?.idVisible == true
+        val kind = resolver?.mechanism ?: JsonTypeInfo.Id.DEDUCTION
+        val inclusion = typed.typeInclusion.takeUnless {
+            (it == JsonTypeInfo.As.PROPERTY || it == JsonTypeInfo.As.EXISTING_PROPERTY) &&
+                own != null && branches.all { branch -> branch.node is Node.Scalar }
+        } ?: JsonTypeInfo.As.WRAPPER_ARRAY
+        return Node.TypeId(
+            Node.TypeIdInclusion.valueOf(inclusion.name),
+            property,
+            Node.TypeIdKind.valueOf(kind.name),
+            visible,
+        )
+    }
 
     /** Whether [serializer] writes what the `@JsonValue` member of a class gives. */
     private fun writesMember(serializer: ValueSerializer<*>): Boolean =

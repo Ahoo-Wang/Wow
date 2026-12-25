@@ -13,12 +13,10 @@
 
 package me.ahoo.wow.manifest.tools.probe
 
-import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.wow.manifest.ContractShapes.Shape
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.JavaType
-import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.deser.SettableBeanProperty
 import tools.jackson.databind.deser.bean.BeanDeserializerBase
@@ -58,6 +56,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
     private val objects = mutableListOf<Node.Object?>()
 
     private val lookups = WrittenLookups(writer, reader, writing, reading)
+    private val heldValues = HeldValues(writing, lookups)
 
     /** Each object's index, by serializer identity, contextual deserializer identity, written type, and read target type. */
     private val refs = HashMap<BeanRefKey, Int>()
@@ -71,7 +70,9 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
 
     fun model(root: JavaType): WrittenModel {
         val node = nodeOf(root, attempt { writing.findTypeSerializer(root) }, null, null)
-        return WrittenModel(node, objects.requireNoNulls())
+        val reached = objects.size
+        val walkedHeld = heldValues.walked()
+        return WrittenModel(node, objects.requireNoNulls(), reached, walkedHeld)
     }
 
     /** [type] as written: by [serializer], [typed] type id, [property]/[holder] context, and [static] typing. */
@@ -146,13 +147,33 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         checkMapKey: Boolean,
     ): Node = when (serializer) {
         is BeanSerializerBase -> beanOf(type, serializer, property, holder, readProperty)
-        is StdConvertingSerializer -> WrittenModelWalkHelpers.convertedOf(writing, type, serializer)
+        is StdConvertingSerializer -> convertedOf(type, serializer, property, readProperty, readMembers, checkMapKey)
         is JacksonSerializableSerializer -> WrittenModelWalkHelpers.selfWrittenOf(type)
         // An enumeration's constants, by its names or a scalar `@JsonValue`; any other `@JsonValue` is its own value.
         is JsonValueSerializer, is EnumSerializer ->
             WrittenModelWalkHelpers.enumValuesOf(writer, writing, type, serializer)?.let { Node.Enum(type, it) }
                 ?: Node.Declared(type, "its @JsonValue")
         else -> rowedOf(type, serializer, property, readProperty, readMembers, checkMapKey)
+    }
+
+    private fun convertedOf(
+        type: JavaType,
+        serializer: StdConvertingSerializer,
+        property: BeanProperty?,
+        readProperty: BeanProperty?,
+        readMembers: List<AnnotatedMember>,
+        checkMapKey: Boolean,
+    ): Node {
+        val base = WrittenModelWalkHelpers.convertedOf(writing, type, serializer)
+        val declared = base as? Node.Declared ?: return base
+        if (declared.held == null || !heldValues.isConvertedHeld(serializer)) return declared
+        val typed = if (type.isContainerType || type.isReferenceType) null else typeSerializerOf(type, property)
+        val place = HeldValues.Place(type, property?.member, readProperty?.member, typed != null, checkMapKey)
+        val ref = heldValues.refAt(place) {
+            val found = if (typed == null) lookups.found(type, property, content = true) else null
+            nodeOf(type, typed, property, found, null, false, readProperty, readMembers, checkMapKey)
+        }
+        return declared.copy(ref = ref)
     }
 
     /** A value its serializer's class alone classes, by the serializer's row. */
@@ -173,11 +194,19 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             null -> if (name.startsWith(JACKSON)) {
                 Node.Unknown(type, name, "no row classes its serializer")
             } else {
-                WrittenModelWalkHelpers.declaredOf(writing, type, serializer)
+                declaredValueOf(type, serializer, checkMapKey)
             }
             // The unknown row (a class the writer finds no property of), and a row of no value's place.
             else -> Node.Unknown(type, name, "its serializer's row is $shapeOf")
         }
+    }
+
+    private fun declaredValueOf(type: JavaType, serializer: ValueSerializer<*>, checkMapKey: Boolean): Node {
+        val declared = WrittenModelWalkHelpers.declaredOf(writing, type, serializer) as Node.Declared
+        val heldType = heldValues.boxedContainerHeld(type, serializer, declared) ?: return declared
+        val place = HeldValues.Place(heldType, null, null, typed = false, checkMapKey)
+        val ref = heldValues.refAt(place) { nodeOf(heldType, null, null, null, checkMapKey = checkMapKey) }
+        return declared.copy(ref = ref, boxed = true)
     }
 
     private fun containerOf(
@@ -207,7 +236,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
                 Node.Unknown(type, serializer.javaClass.name, "an array written unwrapped when it holds one element")
             type.isMapLikeType -> Node.Map(
                 type,
-                keyOf(type.keyType),
+                WrittenModelWalkHelpers.keyOf(writer, writing, type.keyType),
                 contentOf(type.contentType),
                 readableKey = !checkMapKey || lookups.hasKeyReader(type.keyType, readProperty, readMembers),
             )
@@ -219,21 +248,6 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             }
             else -> Node.Unknown(type, serializer.javaClass.name, "a container's serializer of no container type")
         }
-    }
-
-    /** A map's key, which is written as a name: an enumeration's constants, or text by the key serializer. */
-    private fun keyOf(type: JavaType): Node {
-        val constants = type.rawClass.enumConstants?.map { it as Enum<*> }
-            ?: return Node.Scalar(type, writing.findKeySerializer(type, null).javaClass.name)
-        // The name a constant is written under, as the writer writes a map holding it.
-        return Node.Enum(
-            type,
-            constants.map { constant ->
-                val key = attempt { writer.valueToTree<JsonNode>(mapOf(constant to 0)).propertyNames().single() }
-                    ?: return Node.Scalar(type, writing.findKeySerializer(type, null).javaClass.name)
-                Node.EnumValue(constant.name, key, Node.JsonKind.STRING)
-            },
-        )
     }
 
     private fun referenceOf(
@@ -284,18 +298,6 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         readProperty: BeanProperty?,
     ): Node {
         val own = serializer?.takeUnless { !static && isPlain(it, type) }
-        val member = owner?.member
-        val resolver = typed.typeIdResolver
-        val typeInfo = attempt {
-            val annotated = config.classIntrospectorInstance().introspectClassAnnotations(type)
-            member?.let { introspector.findPolymorphicTypeInfo(config, it) }
-                ?: introspector.findPolymorphicTypeInfo(config, annotated)
-        }
-        // An existing property's serializer names none: the property is the one `@JsonTypeInfo` names.
-        val property = typed.propertyName ?: typeInfo?.propertyName
-        val visible = typeInfo?.idVisible == true
-        // Deduction alone has no id resolver: Jackson's serializer for it writes no type id.
-        val kind = resolver?.mechanism ?: JsonTypeInfo.Id.DEDUCTION
         val branchSerializer = own ?: if (static) lookups.found(type, owner, content = true) else null
         val branches = branchesOf(
             type,
@@ -305,17 +307,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             branchSerializer,
             readProperty,
         )
-        // A value no object holds the type id of: Jackson writes the id and the value in an array (`writeTypePrefix`).
-        val inclusion = typed.typeInclusion.takeUnless {
-            (it == JsonTypeInfo.As.PROPERTY || it == JsonTypeInfo.As.EXISTING_PROPERTY) &&
-                own != null && branches.all { branch -> branch.node is Node.Scalar }
-        } ?: JsonTypeInfo.As.WRAPPER_ARRAY
-        val typeId = Node.TypeId(
-            Node.TypeIdInclusion.valueOf(inclusion.name),
-            property,
-            Node.TypeIdKind.valueOf(kind.name),
-            visible,
-        )
+        val typeId = WrittenModelWalkHelpers.typeIdOf(config, introspector, type, typed, owner, own, branches)
         return Node.Union(type, typeId, branches, hierarchies.listedOf(type.rawClass, owner))
     }
 
@@ -555,23 +547,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             internalName = internalName,
             declaring = member?.declaringClass,
             reading = member?.declaringClass,
-            node = if (isReadWhole(reading, settable.member, settable.type)) {
-                // The walk goes on to nothing such a reader reads ([GrowingTypes] holds none of it).
-                Node.Declared(settable.type, "a deserializer of its property's own")
-            } else {
-                val readMembers = reads.firstOrNull { it.name == settable.name }?.let(::membersOf)
-                    ?: listOfNotNull(settable.member)
-                unwrappedIn(null, settable.type.rawClass) {
-                    nodeOf(
-                        settable.type,
-                        typeSerializerOf(settable.type, settable),
-                        settable,
-                        null,
-                        readProperty = settable,
-                        readMembers = readMembers,
-                    )
-                }
-            },
+            node = readNodeOf(settable, reads),
             written = false,
             read = readKindOf(settable, builder),
             required = settable.isRequired,
@@ -589,6 +565,24 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             contentNullHandling = contentNullHandlingOf(settable),
             backReference = member != null && WrittenModelWalkHelpers.isBackReference(config, introspector, member),
         )
+    }
+
+    private fun readNodeOf(settable: SettableBeanProperty, reads: List<BeanPropertyDefinition>): Node {
+        if (isReadWhole(reading, settable.member, settable.type)) {
+            return Node.Declared(settable.type, "a deserializer of its property's own")
+        }
+        val readMembers = reads.firstOrNull { it.name == settable.name }?.let(::membersOf)
+            ?: listOfNotNull(settable.member)
+        fun walk(type: JavaType, typed: TypeSerializer?): Node = unwrappedIn(null, type.rawClass) {
+            nodeOf(type, typed, settable, null, readProperty = settable, readMembers = readMembers)
+        }
+        fun typedFor(type: JavaType): TypeSerializer? =
+            if (type.isContainerType || type.isReferenceType) null else typeSerializerOf(type, settable)
+        val unboxed = heldValues.unboxedType(settable) ?: return walk(settable.type, typedFor(settable.type))
+        val typed = typedFor(unboxed)
+        val place = HeldValues.Place(unboxed, settable.member, settable.member, typed != null, checkMapKey = true)
+        val ref = heldValues.refAt(place) { walk(unboxed, typed) }
+        return Node.Declared(settable.type, "an unboxed value class parameter", held = unboxed, ref = ref)
     }
 
     private companion object {
