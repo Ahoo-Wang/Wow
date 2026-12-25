@@ -104,10 +104,13 @@ internal class ImportCoverage(
     suspend fun check(aggregate: NineXAggregate): CoverageReport {
         val saved = checkpoints.load()
         val checkpoint = checkNotNull(saved.of(aggregate)) { "compare needs the import first" }
-        val checked = saved.coverageOf(aggregate)?.checkedTo?.takeUnless { options.restart }
+        val now = clock()
+        // A coverage position later than the clock came from an earlier version that followed a future-stamped tail.
+        val checked = saved.coverageOf(aggregate)?.checkedTo?.takeUnless { options.restart || it > now }
         val from = (checked ?: checkpoint.startedAt) - options.lookbackMillis
-        val tailedTo = checkpoint.tailedTo
-        if (tailedTo == null || clock() - (checkpoint.tailedAt ?: 0) > options.maxTailAgeMillis) {
+        val tailedAt = checkpoint.tailedAt ?: 0
+        val tailedTo = checkpoint.tailedTo?.takeIf { it <= tailedAt }
+        if (tailedTo == null || now - tailedAt > options.maxTailAgeMillis) {
             return checkToEnd(aggregate, from)
         }
         val to = tailedTo - options.marginMillis

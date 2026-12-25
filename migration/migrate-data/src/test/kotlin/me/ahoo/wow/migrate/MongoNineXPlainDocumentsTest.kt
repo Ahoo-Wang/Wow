@@ -19,6 +19,7 @@ import com.mongodb.WriteConcern
 import com.mongodb.client.MongoClients
 import com.mongodb.client.MongoDatabase
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.spi.json.WowJson
 import org.bson.Document
 import org.bson.RawBsonDocument
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import java.util.concurrent.TimeUnit
 
 /**
  * Every 9.x MongoDB handle (`MongoNineXEventSource`, `MongoNineXSnapshotSource`, `MongoNineXReservationSource`,
@@ -190,7 +192,7 @@ class MongoNineXPlainDocumentsTest {
     }
 
     @Test
-    fun `direct constructors of 9x MongoDB sources, target and checkpoint table wrap plainDocuments and preserve database settings (#9297)`() {
+    fun `direct constructors of 9x MongoDB sources and target wrap plainDocuments and preserve database settings, as the checkpoint table does not (#9297)`() {
         val payloadJson = """{"ref":{"${'$'}ref":"x","${'$'}id":1,"extra":"kept"}}"""
         val invalidDbRefJson = """{"ref":{"${'$'}ref":123,"${'$'}id":null,"${'$'}db":456}}"""
 
@@ -210,13 +212,18 @@ class MongoNineXPlainDocumentsTest {
                 "MongoNineXReservationSource" to databaseOf(reservationSource),
                 "MongoNineXCompensationSource" to databaseOf(compensationSource),
                 "MongoNineXEventTarget" to databaseOf(eventTarget),
-                "MongoCheckpointTable" to databaseOf(checkpointTable),
             )
             dbs.forEach { (label, db) ->
                 db.readPreference.assert().describedAs("$label readPreference")
                     .isEqualTo(ReadPreference.secondaryPreferred())
                 db.writeConcern.assert().describedAs("$label writeConcern")
                     .isEqualTo(WriteConcern.W1)
+            }
+            // The checkpoints are the V10 target's, held to what every store of it is whatever its URI says (#10688).
+            databaseOf(checkpointTable).also {
+                it.readPreference.assert().isEqualTo(ReadPreference.primary())
+                it.writeConcern.assert().isEqualTo(WriteConcern.MAJORITY)
+                it.getTimeout(TimeUnit.MILLISECONDS).assert().isEqualTo(MongoTimeouts.OPERATION.inWholeMilliseconds)
             }
 
             // Event stream round-trip

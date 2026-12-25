@@ -85,8 +85,8 @@ internal class ImportPasses(
     /**
      * The final pass once 9.x has stopped writing (`import --final`, step 3): one pass of the tail from
      * its checkpoint with the final look-back window, then the reservations and the compensation executions walked
-     * from the first. It refuses, writing nothing, when an aggregate's tail did not follow 9.x continuously: the final
-     * pass is then `import --restart`.
+     * from the first. It refuses, writing nothing, when an aggregate's tail did not follow 9.x continuously until the
+     * command started, at [commandStartedAt]: the final pass is then `import --restart`.
      */
     suspend fun finalPass(
         plan: MigrationPlan,
@@ -94,6 +94,7 @@ internal class ImportPasses(
         connections: MigrationConnections,
         checkpoints: CheckpointRepository,
         keys: ImportedKeys,
+        commandStartedAt: Long,
         overwriteCompensation: Boolean = false,
     ): Int {
         val cutover = CutoverRecorder.of(plan, connections)
@@ -105,7 +106,8 @@ internal class ImportPasses(
             cutover,
             warn = out::println,
         )
-        val problems = plan.aggregates.keys.mapNotNull { importer.finalProblem(it, config.final.maxTailAgeMillis) }
+        val problems = plan.aggregates.keys
+            .mapNotNull { importer.finalProblem(it, config.final.maxTailAgeMillis, commandStartedAt) }
         if (problems.isNotEmpty()) {
             problems.forEach { out.println("FAILED $it") }
             out.println("The final pass needs a tail that followed 9.x until it stopped: run import $RESTART instead.")

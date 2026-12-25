@@ -46,21 +46,30 @@ class ImportCoverageTest {
     )
     private val source = InMemoryNineXEventSource(streams.take(2))
 
+    /** The tool's clock: a tail's checkpoint goes no further than it. */
+    private var now = START
+
+    /** 9.x commits [stream] now, by the tool's clock too. */
+    private fun commit(stream: NineXStream) {
+        source.add(stream)
+        now = stream.createTime
+    }
+
     private fun importer(
         options: ImportOptions = ImportOptions(lookbackMillis = LOOKBACK),
         plan: MigrationPlan = NineXExample.plan,
-    ) = EventStreamImporter(source, plan, { log }, checkpoints, options, { START })
+    ) = EventStreamImporter(source, plan, { log }, checkpoints, options, { now })
 
     private fun coverage(
         options: CoverageOptions = CoverageOptions(lookbackMillis = LOOKBACK, marginMillis = 0),
         plan: MigrationPlan = NineXExample.plan,
-        now: Long = START,
+        now: Long = this.now,
     ) = ImportCoverage(source, plan, { log }, checkpoints, options, { printed += it }, clock = { now })
 
     /** The full import, then the tail bringing in versions 3 and 4. */
     private suspend fun tailed() {
         importer().importAll(order)
-        streams.drop(2).forEach(source::add)
+        streams.drop(2).forEach(::commit)
         importer().tailOnce(order).imported.assert().isEqualTo(2)
     }
 
@@ -79,7 +88,7 @@ class ImportCoverageTest {
                 "to ${at(START + 2_000)}, of 1 instances; the log holds the latest of each",
         )
         checkpoints.load().coverageOf(order).assert().isEqualTo(CoverageCheckpoint(START + 2_000))
-        source.add(fifth)
+        commit(fifth)
         importer().tailOnce(order).imported.assert().isEqualTo(1)
         // From where the last check ended, less the look-back: version 4 again, and version 5.
         coverage().check(order).also {
@@ -179,7 +188,7 @@ class ImportCoverageTest {
             // Neither of its two streams was committed since the import started, less the look-back.
             it.streams.assert().isEqualTo(0)
         }
-        streams.drop(2).forEach(source::add)
+        streams.drop(2).forEach(::commit)
         importer().tailOnce(order)
         // Within the margin before the tail's checkpoint, the tail may still be reading what is visible late.
         coverage(CoverageOptions(lookbackMillis = LOOKBACK, marginMillis = 2_000)).check(order).also {
@@ -258,6 +267,49 @@ class ImportCoverageTest {
         stopped.assert().isInstanceOf(RunStopped::class.java)
         stopped!!.message.assert().contains("checking the latest streams of example-service.order in the log")
         checkpoints.load().coverageOf(order).assert().isNull()
+    }
+
+    @Test
+    fun `a checkpoint left ahead of the clock checks to the end and saves no future coverage`() = runTest {
+        importer().importAll(order)
+        val ahead = START + 86_400_000L
+        now = START + 10_000L
+        // As an earlier version left it once its tail read a stream stamped a day ahead.
+        checkpoints.update {
+            it.with(order, AggregateCheckpoint(START, completed = true, tailedTo = ahead, tailedAt = now))
+        }
+        // With nothing missing yet, compare checks to the end and saves no future CoverageCheckpoint.
+        coverage().check(order).passed.assert().isTrue()
+        checkpoints.load().coverageOf(order).assert().isNull()
+
+        val missing = streams[2].copy(createTime = START + 5_000L)
+        source.add(missing)
+
+        coverage().check(order).also {
+            it.passed.assert().isFalse()
+            it.missing.assert().isEqualTo(1)
+            it.from.assert().isEqualTo(START - LOOKBACK)
+            it.to.assert().isEqualTo(START + 5_000L)
+        }
+        checkpoints.load().coverageOf(order).assert().isNull()
+
+        // Once the stream is imported, a future coverage position left by an earlier compare is ignored too.
+        importer().tailOnce(order).imported.assert().isEqualTo(1)
+        checkpoints.update { it.with(order, CoverageCheckpoint(ahead)) }
+        val later = streams[3].copy(createTime = START + 4_500L)
+        source.add(later)
+        coverage().check(order).also {
+            it.passed.assert().isFalse()
+            it.missing.assert().isEqualTo(1)
+            it.from.assert().isEqualTo(START - LOOKBACK)
+        }
+        importer().tailOnce(order).imported.assert().isEqualTo(1)
+        coverage().check(order).also {
+            it.passed.assert().isTrue()
+            it.from.assert().isEqualTo(START - LOOKBACK)
+            it.to.assert().isEqualTo(START + 5_000L)
+        }
+        checkpoints.load().coverageOf(order).assert().isEqualTo(CoverageCheckpoint(START + 5_000L))
     }
 
     @Test

@@ -127,6 +127,55 @@ internal class MigrateDataConfigurationTest : MigrateDataFixtures() {
         printed.assert().contains("--sample takes a percentage from 1 to 100.")
         run("import", "--config", "x", "--dry-run", "--snapshots").assert().isEqualTo(MigrateData.USAGE_ERROR)
         printed.assert().contains("A dry run writes no snapshots")
+        // #10688: a word that is no option and no option's value is refused by every command, not dropped: the real run
+        // started on a mistyped --dry-run. The configuration is a valid one, so a dropped word would show as a run.
+        val config = config().toString()
+        COMMANDS.forEach { (command, options) ->
+            MISTYPED.forEach { word ->
+                // Before the first option, after the configuration's file, and after the last option or its value.
+                val given = listOf("--config", config)
+                listOf(listOf(word) + given + options, given + word + options, given + options + word).forEach {
+                    refused("Unknown options [$word].", command, *it.toTypedArray())
+                }
+            }
+            // An option's name and value in one word is no option either.
+            refused("Unknown options [--config=$config].", command, "--config=$config")
+        }
+        refused("Unknown options [--sample=10].", "compare", "--config", config, "--sample=10")
+        refused("Unknown options [-dry-run, now].", "export", "--config", config, "-dry-run", "--restart", "now")
+        // An unset variable, quoted: an empty word is named, not dropped.
+        refused("Unknown options [\"\"].", "import", "--config", config, "")
+    }
+
+    @Test
+    fun `an option without its value, or given two, is a usage error (#10688)`() {
+        val config = config().toString()
+        val out = "--out takes the file to write the draft to."
+        refused("--config takes the configuration file.", "import", "--config")
+        refused("--config takes the configuration file.", "import", "--config", "--dry-run")
+        refused("--config takes the configuration file.", "export", "--config", "")
+        refused("--config <file> is missing.", "import", "--dry-run")
+        // A mistyped option is no option's value: the draft would be written to a file of that name.
+        listOf(listOf("--out"), listOf("--out", "--force"), listOf("--out", "-dry-run"), listOf("--out", "")).forEach {
+            refused(out, "draft-map", "--config", config, *it.toTypedArray())
+        }
+        listOf(listOf("--sample"), listOf("--sample", "--restart"), listOf("--sample", "-5")).forEach {
+            refused("--sample takes a percentage from 1 to 100.", "compare", "--config", config, *it.toTypedArray())
+        }
+        refused("--config is given twice.", "import", "--config", config, "--config", "other.json")
+        refused("--sample is given twice.", "compare", "--config", config, "--sample", "10", "--sample", "20")
+        refused("--out is given twice.", "draft-map", "--config", config, "--out", "a.json", "--out", "b.json")
+        Files.list(directory).use { files -> files.map { it.fileName.toString() }.toList() }.assert()
+            .containsExactlyInAnyOrder("migration-map.json", "manifest.json", "migrate-data.json")
+    }
+
+    /** That [args] end as a usage error naming [problem], before the run opened anything or read its configuration. */
+    private fun refused(problem: String, vararg args: String) {
+        output.reset()
+        closed = false
+        run(*args).assert().describedAs("${args.toList()}: $printed").isEqualTo(MigrateData.USAGE_ERROR)
+        printed.assert().describedAs("${args.toList()}").startsWith("$problem\nUsage: migrate-data")
+        closed.assert().describedAs("${args.toList()} opened the stores").isFalse()
     }
 
     @Test
@@ -333,5 +382,21 @@ internal class MigrateDataConfigurationTest : MigrateDataFixtures() {
                 "fragments could not be read:\n- fragment META-INF/wow/manifest/ninex-example.json is not on the " +
                 "class path",
         )
+    }
+
+    private companion object {
+        /** Every command, with options it takes, those with a value among them. */
+        val COMMANDS = mapOf(
+            "draft-map" to listOf("--force", "--out", "draft.json"),
+            "check" to listOf("--decode"),
+            "import" to listOf("--restart", "--snapshots", "--overwrite-compensation"),
+            "tail" to listOf("--once"),
+            "compare" to listOf("--restart", "--sample", "10"),
+            "snapshot" to listOf("--restart"),
+            "export" to listOf("--restart"),
+        )
+
+        /** An option with one dash, none, and the dash a text editor makes of two; and a word that is none. */
+        val MISTYPED = listOf("-dry-run", "dry-run", "–dry-run", "-restart", "stray")
     }
 }

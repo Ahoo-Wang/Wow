@@ -147,7 +147,7 @@ class CommitTimeReadsTest {
         insert("placed", started + 1, streamId = ObjectId())
         insert("ahead", Date(started + 9_000_000))
         importer().tailOnce(order)
-        checkpoints.load().of(order)!!.tailedTo!!.assert().isLessThan(started + 9_000_000)
+        checkpoints.load().of(order)!!.let { it.tailedTo.assert().isEqualTo(it.startedAt) }
         // Committed since the tail's pass, which the next one reads: the check ends before it.
         insert("later", started + 5_000, streamId = ObjectId())
         insert("later-date", Date(started + 5_000))

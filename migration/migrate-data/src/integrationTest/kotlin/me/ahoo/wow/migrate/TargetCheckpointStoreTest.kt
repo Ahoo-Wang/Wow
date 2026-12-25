@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.migrate
 
+import com.mongodb.client.MongoClient
+import com.mongodb.client.MongoClients
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -26,9 +28,13 @@ import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.postgresql.ds.PGSimpleDataSource
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
@@ -67,18 +73,21 @@ class TargetCheckpointStoreTest {
         )
     }
 
-    private fun mongo(): Backend {
+    private fun mongo(client: MongoClient = NineXMongoStore.client, name: String = "MongoDB"): Backend {
         val database = "wow_checkpoints_${databases.incrementAndGet()}"
         return Backend(
-            "MongoDB",
-            MongoCheckpointTable(NineXMongoStore.client, database).also { it.createSchema() },
-            MongoLeaseStore(NineXMongoStore.client, database).also { it.createSchema() },
+            name,
+            MongoCheckpointTable(client, database).also { it.createSchema() },
+            MongoLeaseStore(client, database).also { it.createSchema() },
         )
     }
 
+    /** Every target, MongoDB by a client whose defaults are weaker than a store's too (#10688). */
+    private fun backends(): List<Backend> = listOf(postgres(), mongo(), mongo(weakClient, "MongoDB by $WEAK"))
+
     @Test
     fun `the checkpoints should be written by compare-and-set, and every write fenced by the writers' epochs`() {
-        listOf(postgres(), mongo()).forEach { backend ->
+        backends().forEach { backend ->
             val table = backend.table
             // Keys recorded before any checkpoint: no fence to hold them to yet.
             table.addKeys("fresh", listOf(KEY)) { it.assert().describedAs(backend.name).isEmpty() }
@@ -121,7 +130,7 @@ class TargetCheckpointStoreTest {
 
     @Test
     fun `a role's lease in the target should be held by one run, naming it to the next, beside a run of another role`() {
-        listOf(postgres(), mongo()).forEach { backend ->
+        backends().forEach { backend ->
             runBlocking {
                 val tail = leases(backend, CheckpointHolder("tail", "migrate-tail-0", 1, "run-a"))
                 val other = leases(backend, CheckpointHolder("import", "migrate-import-0", 1, "run-b"))
@@ -192,10 +201,14 @@ class TargetCheckpointStoreTest {
         }
     }
 
-    @Test
-    fun `an import on MongoDB should keep its checkpoints and its reserved keys in the target, and compare reads them`() {
-        val target = "wow_v10_target_checkpoints"
-        migrate("""{ "type": "mongo", "uri": "${WowContainers.mongoUrl}", "database": "$target" }""")
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `an import on MongoDB should keep its checkpoints and its reserved keys in the target, and compare reads them`(
+        weak: Boolean,
+    ) {
+        val target = "wow_v10_target_checkpoints_$weak"
+        val uri = if (weak) weakUrl else WowContainers.mongoUrl
+        migrate("""{ "type": "mongo", "uri": "$uri", "database": "$target" }""")
         val database = NineXMongoStore.client.getDatabase(target)
         val documents = database.getCollection(MongoCheckpointTable.CHECKPOINTS).find().toList().associateBy {
             it.getString("_id")
@@ -276,7 +289,7 @@ class TargetCheckpointStoreTest {
 
     @Test
     fun `the target's identity should be recorded once and read back, apart from every checkpoint (#9850)`() {
-        listOf(postgres(), mongo()).forEach { backend ->
+        backends().forEach { backend ->
             val identity = backend.table.identity()
             identity.assert().describedAs(backend.name).isNotBlank()
             backend.table.identity().assert().describedAs(backend.name).isEqualTo(identity)
@@ -285,7 +298,7 @@ class TargetCheckpointStoreTest {
             backend.table.identity().assert().describedAs(backend.name).isEqualTo(identity)
         }
         // A restart against another target forgets every key of its name, fenced, and no other name's.
-        listOf(postgres(), mongo()).forEach { backend ->
+        backends().forEach { backend ->
             val key = ImportedKey("order_no", "shop", "t1", "order-no", "NO-1", "order", "t1", "o-1")
             backend.table.addKeys("example", listOf(key, key.copy(key = "NO-2")), admit = {})
             backend.table.addKeys("other", listOf(key), admit = {})
@@ -303,6 +316,25 @@ class TargetCheckpointStoreTest {
 
     private companion object {
         val databases = AtomicInteger()
+
+        /** What a URI may ask of its client, and no transaction, or no store of the target, may take from it. */
+        const val WEAK = "readPreference=secondaryPreferred&w=1&readConcernLevel=available"
+        val weakUrl: String by lazy {
+            val url = WowContainers.mongoUrl
+            val path = if (url.substringAfter("://").contains('/')) url else "$url/"
+            path + (if ('?' in path) "&" else "?") + WEAK
+        }
+        lateinit var weakClient: MongoClient
+
+        @JvmStatic
+        @BeforeAll
+        fun open() {
+            weakClient = MongoClients.create(weakUrl)
+        }
+
+        @JvmStatic
+        @AfterAll
+        fun close() = weakClient.close()
         val CART = NineXAggregate("example-service", "cart")
         val KEY = ImportedKey.of(
             "order_no",

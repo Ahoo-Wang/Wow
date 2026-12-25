@@ -120,6 +120,31 @@ internal class MigrateDataImportTest : MigrateDataFixtures() {
     }
 
     @Test
+    fun `the time a final pass takes to check 9x is no time the tail did not follow it (#10688)`(): Unit = runBlocking {
+        val config = config().toString()
+        run("import", "--config", config).assert().isEqualTo(MigrateData.OK)
+        run("tail", "--config", config, "--once").assert().isEqualTo(MigrateData.OK)
+        val order = NineXAggregate("example-service", "order")
+        val checkpoints = FileCheckpointRepository(directory.resolve("migrate-data.checkpoint.json")).load()
+        val tailedAt = checkpoints.of(order)!!.tailedAt!!
+        val age = FinalPassConfig().maxTailAgeMillis
+        var now = tailedAt + age + 1
+        clock = { now }
+        // The mapping check reads the whole store: here it takes an hour.
+        nineX = object : NineXEventSource by source {
+            override fun inventory(): List<NineXInventory> = source.inventory().also { now += 3_600_000 }
+        }
+        // The tail had stopped too long before the command started: refused, whatever the check took.
+        run("import", "--config", config, "--final").assert().isEqualTo(MigrateData.FAILED)
+        printed.assert().contains(
+            "FAILED the tail of $order last ended ${age + 1} ms before this command started, more than $age ms",
+        )
+        now = tailedAt + age
+        run("import", "--config", config, "--final").assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        printed.assert().contains("Final pass done")
+    }
+
+    @Test
     fun `a final pass that refuses writes no snapshot, even with --snapshots`(): Unit = runBlocking {
         val config = config().toString()
         run("import", "--config", config).assert().isEqualTo(MigrateData.OK)

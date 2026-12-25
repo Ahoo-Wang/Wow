@@ -109,32 +109,34 @@ internal class MigrateData(
     },
     /** Writes the map draft durably: replaced whole, forced to the disk. */
     private val files: DurableFiles = DurableFiles(),
+    /** The tool's clock, by which the final pass takes the age of the tail when the command started. */
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     /**
      * Runs [args]; returns the process exit code: 0 done, 1 the check, the import or another step failed, 2 a usage
-     * error, 4 the comparison found differences, 5 a step stopped as a store or the network was unavailable
-     * ([retryable]). An exception it throws `main` ends the process with as [exitCodeOf] says.
+     * error ([usageProblem]), found before anything is opened, 4 the comparison found differences, 5 a step stopped as a
+     * store or the network was unavailable ([retryable]). An exception it throws `main` ends the process with as
+     * [exitCodeOf] says.
      */
     fun run(args: List<String>): Int {
         if (args.firstOrNull() in HELP) {
             out.println(USAGE)
             return OK
         }
+        val startedAt = clock()
         val command = args.firstOrNull()?.takeIf { it in COMMANDS }
-        val options = args.drop(1)
-        val configPath = valueOf(options, CONFIG)
-        if (command == null || configPath == null) {
+        if (command == null) {
             out.println(USAGE)
             return USAGE_ERROR
         }
-        val sample = valueOf(options, SAMPLE)?.toIntOrNull()
-        usageProblem(command, options, sample)?.let { problem ->
+        val options = args.drop(1)
+        usageProblem(command, options)?.let { problem ->
             out.println("$problem\n$USAGE")
             return USAGE_ERROR
         }
         return reported {
             // Inside: a configuration that refuses a value is a FAILED line and a failed run, as an unset variable is.
-            val config = MigrationConfig.read(Path.of(configPath))
+            val config = MigrationConfig.read(Path.of(valueOf(options, CONFIG)!!))
             if (command == DRAFT_MAP) {
                 val manifest = manifestOf(config, null)
                 connect(config, emptyList()).use { draftMap(config, manifest, it, options) }
@@ -152,7 +154,7 @@ internal class MigrateData(
                     runBlocking {
                         val restart = RESTART in options
                         val checkpoints = Checkpoints(config, connections, line, restart, plan.aggregates.keys)
-                        run(command, plan, config, checkpoints, options, sample)
+                        run(command, plan, config, checkpoints, options, startedAt)
                     }
                 }
             }
@@ -239,14 +241,14 @@ internal class MigrateData(
         }
     }
 
-    /** Runs [command], one that reads the map, with its [options]. */
+    /** Runs [command], one that reads the map, with its [options]; it started at [startedAt]. */
     private suspend fun run(
         command: String,
         plan: MigrationPlan,
         config: MigrationConfig,
         checkpoints: Checkpoints,
         options: List<String>,
-        sample: Int?,
+        startedAt: Long,
     ): Int {
         val connections = checkpoints.connections
         val restart = RESTART in options
@@ -254,7 +256,7 @@ internal class MigrateData(
         return when (command) {
             CHECK -> CheckCommand(out, plan, config, connections, running)
                 .check(if (DECODE in options) ({ alignedModels(plan, config) }) else null)
-            IMPORT -> import(plan, checkpoints, options)
+            IMPORT -> import(plan, checkpoints, options, startedAt)
             TAIL -> if (!mapMatchesManifests(plan)) {
                 FAILED
             } else {
@@ -263,8 +265,9 @@ internal class MigrateData(
                 }
             }
             COMPARE -> checkpoints.holding(setOf(CheckpointRole.COMPARE)) { repository, keys ->
+                val sample = sampleOf(options) ?: CompareOptions.ALL
                 CompareCommand(out, { alignedModels(plan, it) }, running)
-                    .compare(plan, config, connections, repository, keys, sample ?: CompareOptions.ALL, restart)
+                    .compare(plan, config, connections, repository, keys, sample, restart)
             }
             // The export writes into the 9.x store the import and the tail read, so it never runs beside them.
             EXPORT -> {
@@ -340,25 +343,35 @@ internal class MigrateData(
         return OK
     }
 
-    /** What is wrong with [command]'s [options] ([sample] is the value of `--sample`); null when nothing is. */
-    private fun usageProblem(command: String, options: List<String>, sample: Int?): String? {
-        val unknown = options.filter { it.startsWith("--") } - KNOWN_OPTIONS.getValue(command)
+    /**
+     * What is wrong with [command]'s [options]; null when nothing is. Every word is one of its options or the value after
+     * one of [VALUES]: any other is refused, as a mistyped `-dry-run` that was dropped started the real run (#10688).
+     */
+    private fun usageProblem(command: String, options: List<String>): String? {
+        val unknown = options.filterIndexed { at, word ->
+            word !in KNOWN_OPTIONS.getValue(command) && options.getOrNull(at - 1) !in VALUES
+        }
+        val given = VALUES.keys.filter { it in options }
+        val valueless = given.firstOrNull { valueOf(options, it) == null }
+            ?: SAMPLE.takeIf { it in given && sampleOf(options) !in 1..CompareOptions.ALL }
+        val repeated = given.firstOrNull { name -> options.count { it == name } > 1 }
         return when {
-            unknown.isNotEmpty() -> "Unknown options $unknown."
-            SAMPLE in options && (sample == null || sample !in 1..CompareOptions.ALL) ->
-                "$SAMPLE takes a percentage from 1 to 100."
-
+            unknown.isNotEmpty() -> "Unknown options ${unknown.map { it.ifBlank { "\"$it\"" } }}."
+            valueless != null -> "$valueless takes ${VALUES[valueless]}."
+            repeated != null -> "$repeated is given twice."
+            CONFIG !in given -> "$CONFIG <file> is missing."
             DRY_RUN in options && SNAPSHOTS in options -> "A dry run writes no snapshots: $DRY_RUN or $SNAPSHOTS."
             FINAL in options && (RESTART in options || DRY_RUN in options) ->
                 "The final pass is $FINAL alone: not with $RESTART or $DRY_RUN."
-            OUT in options && valueOf(options, OUT)?.takeUnless { it.startsWith("--") } == null ->
-                "$OUT takes the file to write the draft to."
             else -> null
         }
     }
 
+    /** The word after [name]; null for none, a blank one, or one that begins with a dash, a mistyped option. */
     private fun valueOf(options: List<String>, name: String): String? =
-        options.zipWithNext().firstOrNull { it.first == name }?.second
+        options.zipWithNext().firstOrNull { it.first == name }?.second?.takeUnless { it.isBlank() || it.startsWith("-") }
+
+    private fun sampleOf(options: List<String>): Int? = valueOf(options, SAMPLE)?.toIntOrNull()
 
     /**
      * Whether the map matches the Manifests ([MappingCheck.mapProblems]), which the tail asks before it writes: the
@@ -376,9 +389,15 @@ internal class MigrateData(
 
     /**
      * The import ([importAll]) or its final pass ([finalPass]), once the check passed, holding the import's role, and
-     * the snapshot writing's too with `--snapshots`; a dry run holds none and keeps its checkpoints in memory.
+     * the snapshot writing's too with `--snapshots`; a dry run holds none and keeps its checkpoints in memory. The
+     * command started at [startedAt], before the check and the wait for the role.
      */
-    private suspend fun import(plan: MigrationPlan, checkpoints: Checkpoints, options: List<String>): Int {
+    private suspend fun import(
+        plan: MigrationPlan,
+        checkpoints: Checkpoints,
+        options: List<String>,
+        startedAt: Long,
+    ): Int {
         val connections = checkpoints.connections
         val config = checkpoints.config
         val loaded = if (SNAPSHOTS in options) blocking { alignedModels(plan, config) } else null
@@ -406,6 +425,7 @@ internal class MigrateData(
                     connections,
                     repository,
                     keys,
+                    startedAt,
                     overwriteCompensation = OVERWRITE_COMPENSATION in options,
                 )
                 !checks.conversion(repository.load()) -> FAILED
@@ -545,6 +565,13 @@ internal class MigrateData(
             COMPARE to setOf(CONFIG, SAMPLE, RESTART),
             SNAPSHOT to setOf(CONFIG, RESTART),
             EXPORT to setOf(CONFIG, DRY_RUN, RESTART),
+        )
+
+        /** The options that take a value, the word after them, and what it is. */
+        private val VALUES = mapOf(
+            CONFIG to "the configuration file",
+            OUT to "the file to write the draft to",
+            SAMPLE to "a percentage from 1 to 100",
         )
         private val USAGE = """
             Usage: migrate-data <command> --config <file>
