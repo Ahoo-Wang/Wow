@@ -64,9 +64,10 @@ import kotlin.time.TimeSource
  * from their final cursors before releasing readers.
  *
  * A subscription that starts at an instant is not among those: where it starts is searched for once the partition reads
- * ([StartSearch]), and it catches up from there. When that lies behind the head by more than [SMALL_BACKLOG], it waits
- * for a permit of its own, held as the partition's is; the search itself holds none. In a partition whose every
- * subscription still searches, the shared tail starts with the first of them that has found its start.
+ * ([StartSearch]), re-checked against the first retained offset before reading begins (#11056), and it catches up from
+ * there. When that lies behind the head by more than [SMALL_BACKLOG], it waits for a permit of its own, held as the
+ * partition's is; the search itself holds none. In a partition whose every subscription still searches, the shared tail
+ * starts with the first of them that has found its start.
  *
  * A worker whose sink's destination may hold a history the log lost takes nothing before the partition is checked
  * ([ExternalSink.history]): it catches up from there. The node's start checks every partition it can, so none waits then.
@@ -229,7 +230,10 @@ internal class PartitionRunner(
         }
     }
 
-    /** Catches the workers of [search] up from where they start, with a permit when [open] would have waited for one. */
+    /**
+     * Catches the workers of [search] up from where they start, with a permit when [open] would have waited for one,
+     * re-checking the earliest retained offset right before reading begins (#11056).
+     */
     private suspend fun catchUp(search: StartSearch) {
         val permits = catchUps
         val tracked = storeBoundOrAll(workers).filter { it in search.workers }
@@ -241,18 +245,24 @@ internal class PartitionRunner(
             ) { source.headOf(partition) }
             search.failures.succeeded()
             if (tracked.any { target - search.checkpointOf(it) > SMALL_BACKLOG }) {
-                permits.withPermit {
-                    beginReading(search)
-                    awaitCaughtUp(target) { tracked }
-                }
+                openWithPermit(
+                    permits = permits,
+                    failures = search.failures,
+                    initialTarget = target,
+                    refresh = search::refresh,
+                    begin = { beginReading(search) },
+                    tracked = { tracked },
+                )
                 return
             }
         }
+        refreshBeforeOpen(search.failures) { search.refresh {} }
         beginReading(search)
     }
 
     private fun beginReading(search: StartSearch) {
         search.ended = true
+        search.clearOpened()
         search.workers.forEach { catchUp(it, search.placing(it)) }
     }
 
@@ -267,13 +277,13 @@ internal class PartitionRunner(
         val permits = catchUps
         if (permits == null) {
             if (waitedBeforeHead) {
-                refreshBeforeOpen(opening)
+                refreshBeforeOpen(tailFailures) { opening.refresh {} }
             }
             beginReading(startWorkers, opening)
             return
         }
         var headRetried = false
-        var target = retryForever(
+        val target = retryForever(
             options.readRetry,
             { "read the head of partition $partition" },
             { cause ->
@@ -286,44 +296,54 @@ internal class PartitionRunner(
         tailFailures.succeeded()
         if (trackedWorkers().none { target - it.cursor > SMALL_BACKLOG }) {
             if (waitedBeforeHead || headRetried) {
-                refreshBeforeOpen(opening)
+                refreshBeforeOpen(tailFailures) { opening.refresh {} }
             }
             beginReading(startWorkers, opening)
             return
         }
-        openWithPermit(permits, startWorkers, opening, target)
+        openWithPermit(
+            permits = permits,
+            failures = tailFailures,
+            initialTarget = target,
+            refresh = opening.refresh,
+            begin = { beginReading(startWorkers, opening) },
+            tracked = ::trackedWorkers,
+        )
     }
 
+    @Suppress("LongParameterList")
     private suspend fun openWithPermit(
         permits: Semaphore,
-        startWorkers: List<SubscriptionWorker>,
-        opening: PartitionOpening,
+        failures: ReadFailures,
         initialTarget: Long,
+        refresh: suspend (() -> Unit) -> Unit,
+        begin: suspend () -> Unit,
+        tracked: () -> List<SubscriptionWorker>,
     ) {
         var target = initialTarget
         var moved = false
-        retryForever(options.readRetry, { "find where partition $partition starts" }, tailFailures::failed) {
-            tailFailures.began()
+        retryForever(options.readRetry, { "find where partition $partition starts" }, failures::failed) {
+            failures.began()
             permits.withPermit {
-                opening.refresh { moved = true }
+                refresh { moved = true }
                 if (moved) {
                     target = source.headOf(partition)
                     moved = false
                 }
-                tailFailures.succeeded()
-                beginReading(startWorkers, opening)
-                // Only cancellation may escape awaitCaughtUp; otherwise retryForever would call beginReading again.
-                awaitCaughtUp(target, ::trackedWorkers)
+                failures.succeeded()
+                begin()
+                // Only cancellation may escape awaitCaughtUp; otherwise retryForever would call begin again.
+                awaitCaughtUp(target, tracked)
             }
         }
     }
 
-    private suspend fun refreshBeforeOpen(opening: PartitionOpening) {
-        retryForever(options.readRetry, { "find where partition $partition starts" }, tailFailures::failed) {
-            tailFailures.began()
-            opening.refresh {}
+    private suspend fun refreshBeforeOpen(failures: ReadFailures, refresh: suspend () -> Unit) {
+        retryForever(options.readRetry, { "find where partition $partition starts" }, failures::failed) {
+            failures.began()
+            refresh()
         }
-        tailFailures.succeeded()
+        failures.succeeded()
     }
 
     /** Computes `head` and `joined` from final pre-open cursors, starts lagging catch-ups, and releases all readers. */

@@ -107,6 +107,8 @@ class CheckpointLeaderEpochTest {
 
         override suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long = 0L
 
+        override suspend fun retainedFrom(start: SubscriptionStart.At, found: Long, partition: Int): Long = found
+
         override suspend fun headOf(partition: Int): Long = entries().maxOfOrNull { it.position.sequence } ?: 0L
 
         override suspend fun offsetsOf(partitions: Collection<Int>): Map<Int, PartitionOffsets> =

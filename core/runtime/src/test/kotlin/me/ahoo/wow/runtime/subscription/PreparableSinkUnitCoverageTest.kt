@@ -270,6 +270,8 @@ class PreparableSinkUnitCoverageTest {
                 return 0L
             }
 
+            override suspend fun retainedFrom(start: SubscriptionStart.At, found: Long, partition: Int): Long = found
+
             override suspend fun headOf(partition: Int): Long = 1L
             override suspend fun offsetsOf(partitions: Collection<Int>): Map<Int, PartitionOffsets> =
                 mapOf(0 to PartitionOffsets.of(0, 1L))

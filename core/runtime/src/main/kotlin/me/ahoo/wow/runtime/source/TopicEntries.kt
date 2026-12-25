@@ -61,8 +61,9 @@ import java.util.concurrent.ConcurrentHashMap
  *   gives the services their own topics.
  * - A start from the beginning is the first offset retained ([TopicBeginnings]); from the end, the partition's end
  *   offset; from an instant, the offset of the first record retained, in offset order, committed at or after it, found
- *   by reading the partition forward ([SubscriptionStart.At.firstAt]). When that is the first offset retained, the
- *   records before it are gone, which is told as for the beginning ([TopicBeginnings.instantAt]).
+ *   by reading the partition forward ([SubscriptionStart.At.firstAt]), and re-checked against the first offset retained
+ *   before reading begins ([retainedFrom], #11056). When that is the first offset retained, the records before it are
+ *   gone, which is told as for the beginning ([TopicBeginnings.instantAt]).
  * - A Wow publisher puts an aggregate's records in the partition its context's log gives it, and says so on each
  *   (`wow-partitions`, [EnvelopeHeaders.PARTITIONS], the log's count): they never move when the topic gains
  *   partitions. A state event without the header, or with one that names no partition count, holds no placement this
@@ -122,6 +123,9 @@ internal class TopicEntries(
             }
         }
     }
+
+    override suspend fun retainedFrom(start: SubscriptionStart.At, found: Long, partition: Int): Long =
+        beginnings.instantFrom(partition, start.instant, found)
 
     override suspend fun headOf(partition: Int): Long = source.offsets(topic, partition).end
 

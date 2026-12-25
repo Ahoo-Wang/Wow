@@ -35,9 +35,10 @@ import kotlin.time.Duration.Companion.seconds
  * partition opened. A search for an instant that ends at that offset is told of the same way ([instantAt], #10654).
  *
  * The caller saves that offset as the subscription's checkpoint before it reads, and asks once more after any wait
- * before the partition opens (#10855). Once the partition starts reading, or after a restart, a deleted record is one
- * the subscription lost, a gap for the transport to stop at: only a partition without a checkpoint is asked for here,
- * and a checkpoint of 0 is one like any other.
+ * before reading begins (#10855 for a start from the beginning, #11056 for a start at an instant via [instantFrom]).
+ * Once the partition starts reading, or after a restart, a deleted record is one the subscription lost, a gap for the
+ * transport to stop at: only a partition without a checkpoint is asked for here, and a checkpoint of 0 is one like any
+ * other.
  *
  * So an offset the broker does not tell within [READ_WITHIN], for want of a leader say, is never taken for 0: once the
  * first records are deleted, that would be a gap for good, though nothing was lost. It is a
@@ -69,16 +70,31 @@ internal class TopicBeginnings(
     }
 
     /**
-     * Tells that the search of [partition] for the first record at or after [instant] saw no decodable record before
-     * that instant past [start], the first offset it still retains, when that is above 0: any record written since the
-     * instant and deleted before the search is missing, and nothing else would say so. A search that passed a decodable
-     * record written before the instant knows the start is whole.
+     * The first retained offset of [partition] at or past [found], for a first read starting at [instant] (#11056):
+     * [found] itself when retention has not passed it; otherwise the earliest offset still retained, warned and
+     * observed as [instantAt].
+     */
+    suspend fun instantFrom(partition: Int, instant: Instant, found: Long): Long {
+        val start = firstRetainedIn(partition)
+        if (start <= found) {
+            return found
+        }
+        instantAt(partition, instant, start)
+        return start
+    }
+
+    /**
+     * Tells that a first read of [partition] starting at [instant] begins at [start], the first offset it still
+     * retains, when that is above 0 and either the search saw no decodable record before the instant or retention
+     * moved past the found offset before reading began: any record written since the instant and deleted before then is
+     * missing, and nothing else would say so. A search that passed a decodable record written before the instant and
+     * stayed retained knows the start is whole.
      */
     fun instantAt(partition: Int, instant: Instant, start: Long) {
         if (start > 0L) {
             tell(partition, start, instant) {
                 "that start at $instant: the records before it, any written since that instant among them, were " +
-                    "deleted before the search for it"
+                    "deleted before they first read it"
             }
         }
     }
