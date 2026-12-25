@@ -39,7 +39,9 @@ class StateViewMarksTest {
 
     private fun <T> sinkOn(runtime: CacheRuntime, use: suspend (StateViewSink<OrderView>) -> T): T = runtime.use {
         val caches = StateViewCaches(CoCacheFactory(it)) { mockk() }
-        runBlocking { use(StateViewSink(OrderView::class.java, caches.writerOf(OrderView::class.java), null)) }
+        runBlocking {
+            use(StateViewSink(OrderView::class.java, caches.writerOf(OrderView::class.java), null, EPOCH_CLOCK))
+        }
     }
 
     private fun markAt(sequence: Long, partition: Int = 0, id: String = "o-1") = CommitMark(

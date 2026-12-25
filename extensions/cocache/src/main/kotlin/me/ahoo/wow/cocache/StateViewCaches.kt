@@ -78,8 +78,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   owner writes lives for the lifetime the owner passes ([writerOf]), which no reader's setting touches;
  * - beside the states it holds one mark for each partition of the log, the last commit the owner wrote there
  *   ([StateViewMarks]), by which the owner's node tells a cache that outlived a restore of its log (#10449);
- * - no early refresh (`refreshWindow = off()`): the owner writes every version after its commit, so a refresh would
- *   only read the owner again, over HTTP on a reader. The declaration keeps CoCache's global
+ * - no early refresh (`refreshWindow = off()`): the owner writes every fresh commit's version after it commits, so a
+ *   refresh would only read the owner again, over HTTP on a reader. The declaration keeps CoCache's global
  *   `cocache.defaults.cache.refresh-window` off these caches; `cocache.caches.[wow.<context>.<aggregate>].refresh-window`
  *   still turns it on for one, when it is shorter than [FILL_TTL].
  *

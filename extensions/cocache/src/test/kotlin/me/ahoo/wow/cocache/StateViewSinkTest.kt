@@ -51,7 +51,7 @@ class StateViewSinkTest {
     private val backend = InMemoryBackend()
     private val runtime = runtimeOn(backend)
     private val caches = StateViewCaches(CoCacheFactory(runtime)) { error("no miss is read") }
-    private val sink = StateViewSink(OrderView::class.java, caches.writerOf(OrderView::class.java), null)
+    private val sink = StateViewSink(OrderView::class.java, caches.writerOf(OrderView::class.java), null, EPOCH_CLOCK)
     private val key = StateKey("t", "o-1")
 
     @AfterEach
@@ -102,7 +102,7 @@ class StateViewSinkTest {
     @Test
     fun `states written for a lifetime of their own should be read as written`() = runBlocking<Unit> {
         val writer = caches.writerOf(OrderView::class.java, Duration.ofMinutes(5))
-        StateViewSink(OrderView::class.java, writer, null).write(
+        StateViewSink(OrderView::class.java, writer, null, EPOCH_CLOCK).write(
             listOf(
                 recordOf(1, """{"item":"book"}"""),
                 recordOf(2, null, deleted = true),
@@ -132,6 +132,7 @@ class StateViewSinkTest {
                     OrderView::class.java,
                     nodeCaches.writerOf(OrderView::class.java),
                     mask = null,
+                    clock = EPOCH_CLOCK,
                     schemaFingerprint = "fp-10.0",
                 )
                 // Version 1 matches 10.0's schema fingerprint and is cached.
@@ -227,7 +228,13 @@ class StateViewSinkTest {
             runtimeOn(backend).use { node ->
                 val nodeCaches = StateViewCaches(CoCacheFactory(node)) { queryApiOf(snapshots) }
                 val writer = nodeCaches.writerOf(OrderView::class.java)
-                StateViewSink(OrderView::class.java, writer, null, EventCodec().stateSchemaFingerprint(newer))
+                StateViewSink(
+                    OrderView::class.java,
+                    writer,
+                    null,
+                    EPOCH_CLOCK,
+                    EventCodec().stateSchemaFingerprint(newer),
+                )
                     .write(listOf(recordOf(1, row.state, schemaFingerprint = row.schemaFingerprint)))
                 nodeCaches.of<OrderView>().get(key).assert().isEqualTo(OrderView("book", 7))
             }
@@ -258,6 +265,7 @@ class StateViewSinkTest {
                 views = mapOf(ORDER to OrderView::class.java),
                 caches = nodeCaches,
                 masks = PayloadMasks(fingerprinted),
+                clock = EPOCH_CLOCK,
             ).getValue(ORDER)
             // Matching fingerprint writes into cache.
             autoSink.write(listOf(recordOf(1, """{"item":"book"}""", schemaFingerprint = "fp-10.0")))

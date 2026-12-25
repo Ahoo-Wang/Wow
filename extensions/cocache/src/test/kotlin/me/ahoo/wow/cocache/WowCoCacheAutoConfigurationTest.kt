@@ -236,7 +236,15 @@ class WowCoCacheAutoConfigurationTest {
         val views = mapOf(ORDER to OrderView::class.java)
         fun sinksOf(publish: String, views: Map<AggregateType, Class<*>>) =
             runCatching {
-                WowCoCacheAutoConfiguration.sinksOf(listOf(publish), HOUR, shopManifest(), views, caches, NO_MASKS)
+                WowCoCacheAutoConfiguration.sinksOf(
+                    listOf(publish),
+                    HOUR,
+                    shopManifest(),
+                    views,
+                    caches,
+                    NO_MASKS,
+                    EPOCH_CLOCK,
+                )
             }
         val published = sinksOf("shop.order", views).getOrThrow()
         published.toString().assert().isEqualTo("PublishedSinks(wow.cocache-sink)")

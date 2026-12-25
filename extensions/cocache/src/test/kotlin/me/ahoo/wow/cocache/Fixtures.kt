@@ -27,6 +27,10 @@ import me.ahoo.wow.manifest.PeerContracts
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.read.TenantQueryApi
 import tools.jackson.databind.node.ObjectNode
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 /** A generated view, as an api module holds one: of the aggregate `shop.order`. */
 @StateView("shop.order")
@@ -40,6 +44,16 @@ val ORDER = AggregateType("shop", "order")
 
 /** How long the owner's states live in the tests that do not ask. */
 val HOUR: java.time.Duration = java.time.Duration.ofHours(1)
+
+/** A fixed clock at the epoch, matching test fixtures whose `commitTime` is `0` or a small sequence. */
+val EPOCH_CLOCK: Clock = Clock.fixed(Instant.EPOCH, ZoneOffset.UTC)
+
+/** A [Clock] reading the current millisecond of [clock]. */
+fun clockOf(clock: me.ahoo.cocache.core.clock.ManualClock): Clock = object : Clock() {
+    override fun getZone(): ZoneId = ZoneOffset.UTC
+    override fun withZone(zone: ZoneId): Clock = this
+    override fun instant(): Instant = Instant.ofEpochMilli(clock.nowMillis())
+}
 
 /** The node's queries, as the owner answers them: [snapshots] for every tenant. */
 fun queryApiOf(snapshots: TenantSnapshotQueries<ObjectNode>, type: AggregateType = ORDER): TenantQueryApi = mockk {
@@ -197,6 +211,8 @@ fun recordOf(
     version: Int,
     state: String?,
     schemaFingerprint: String = "f",
+    commitTime: Long = 0,
+    headers: Map<String, String> = emptyMap(),
 ): me.ahoo.wow.spi.state.StateEventRecord =
     me.ahoo.wow.spi.state.StateEventRecord.of(
         ref = ref,
@@ -204,7 +220,7 @@ fun recordOf(
         commandId = "c-$version",
         requestId = "r-$version",
         commandType = "${ref.type}.Change",
-        commitTime = 0,
+        commitTime = commitTime,
         events = listOf(
             me.ahoo.wow.spi.state.StateEventPayload.of("Changed", 1, me.ahoo.wow.spi.json.WowJson.mapper.readTree("{}"))
         ),
@@ -216,6 +232,7 @@ fun recordOf(
             )
         },
         deleted = state == null,
+        headers = headers,
     )
 
 /** The state masks of a node whose types mask nothing, as a test context without the query side declares them. */
