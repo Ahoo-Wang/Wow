@@ -89,12 +89,15 @@ class ElasticsearchSnapshotPendingIntegrityTest {
         it.index(INDEX).id(id).source(
             JsonNodeFactory.instance.objectNode()
                 .put(ElasticsearchSnapshotDocuments.TENANT_ID, "t")
-                .put(ElasticsearchSnapshotDocuments.AGGREGATE_ID, id),
+                .put(ElasticsearchSnapshotDocuments.AGGREGATE_ID, id)
+                .put(ElasticsearchSnapshotDocuments.VERSION, 2)
+                .put(ElasticsearchSnapshotDocuments.CLAIM_EPOCH, 1)
+                .put(ElasticsearchSnapshotDocuments.SCHEMA_FINGERPRINT, "fp-1"),
         )
     }
 
     private fun ElasticsearchSnapshotStore.scan(after: AggregateRef? = null): List<String> = runBlocking {
-        pending(type, revision = 3, after = after, limit = 10).map { it.id }
+        pending(type, epoch = 3, after = after, limit = 10).map { it.ref.id }
     }
 
     @Test

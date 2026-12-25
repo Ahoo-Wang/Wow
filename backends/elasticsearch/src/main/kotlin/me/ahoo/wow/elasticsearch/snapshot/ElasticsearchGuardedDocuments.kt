@@ -40,7 +40,7 @@ internal class ElasticsearchGuardedDocuments(
      * Reads the document [id] of [index] in real time, lets [decide] choose, and writes what it chose guarded by the
      * read ([Stored.seqNo]); a write another one beat is read and decided again. The decision's result.
      */
-    suspend fun decide(index: String, id: String, decide: (Stored?) -> Decision): Boolean {
+    suspend fun <T> decide(index: String, id: String, decide: (Stored?) -> Decision<T>): T {
         repeat(ElasticsearchSnapshotStore.MAX_ATTEMPTS) {
             val stored = read(index, id)
             when (val decision = decide(stored)) {
@@ -137,10 +137,10 @@ internal class ElasticsearchGuardedDocuments(
 internal class Stored(val source: ObjectNode, val seqNo: Long, val primaryTerm: Long)
 
 /** What a write decides over the stored document: [Write] a document, or [Keep] the stored one; each its result. */
-internal sealed interface Decision {
-    val result: Boolean
+internal sealed interface Decision<out T> {
+    val result: T
 
-    class Write(val document: ObjectNode, override val result: Boolean) : Decision
+    class Write<out T>(val document: ObjectNode, override val result: T) : Decision<T>
 
-    class Keep(override val result: Boolean) : Decision
+    class Keep<out T>(override val result: T) : Decision<T>
 }

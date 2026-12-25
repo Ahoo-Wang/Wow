@@ -132,8 +132,9 @@ internal class ElasticsearchRemovedIndexRefusalTest {
         Ddl.entries.forEach { ddl ->
             record = null
             answers(ddl).map(Result<Long>::getOrThrow).assert().describedAs("$ddl").containsOnly(0L)
-            record = JsonNodeFactory.instance.objectNode().put("revision", 1).put("rebuilding", false)
-                .put("backfilled", true).put("fill", "subscription").put("removed", false).put("generation", 1)
+            record = JsonNodeFactory.instance.objectNode().put("revision", 1).put("access_schema", "").put("epoch", 1)
+                .put("rebuilding", false).put("backfilled", true).put("fill", "subscription").put("removed", false)
+                .put("generation", 1).put("marks", 0L)
             failures(ddl).assert().describedAs("$ddl").allMatch { it is QueryDatasetUnavailableException }
         }
     }

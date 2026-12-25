@@ -35,11 +35,14 @@ internal object ElasticsearchSnapshotTables {
     const val TABLE_KIND = "snapshot_table"
     const val TABLE_FORMAT = 1
     private const val REVISION = "revision"
+    private const val ACCESS_SCHEMA = "access_schema"
+    private const val EPOCH = "epoch"
     private const val REBUILDING = "rebuilding"
     private const val BACKFILLED = "backfilled"
     private const val FILL = "fill"
     private const val REMOVED = "removed"
     private const val GENERATION = "generation"
+    private const val MARKS = "marks"
 
     val TABLE_DEFINITION: String = """
         {
@@ -48,11 +51,14 @@ internal object ElasticsearchSnapshotTables {
             "dynamic": false,
             "properties": {
               "$REVISION": { "type": "integer" },
+              "$ACCESS_SCHEMA": { "type": "keyword" },
+              "$EPOCH": { "type": "integer" },
               "$REBUILDING": { "type": "boolean" },
               "$BACKFILLED": { "type": "boolean" },
               "$FILL": { "type": "keyword" },
               "$REMOVED": { "type": "boolean" },
-              "$GENERATION": { "type": "integer" }
+              "$GENERATION": { "type": "integer" },
+              "$MARKS": { "type": "long" }
             }
           }
         }
@@ -95,6 +101,8 @@ internal object ElasticsearchSnapshotTables {
         val fill = source.requiredString(FILL, id, index, store)
         return SnapshotTable(
             revision = source.requiredInt(REVISION, id, index, store),
+            accessSchema = source.requiredString(ACCESS_SCHEMA, id, index, store),
+            epoch = source.requiredInt(EPOCH, id, index, store),
             rebuilding = source.requiredBoolean(REBUILDING, id, index, store),
             backfilled = source.requiredBoolean(BACKFILLED, id, index, store),
             fill = checkNotNull(WireNames.entryOf<SnapshotFill>(fill)) {
@@ -104,6 +112,7 @@ internal object ElasticsearchSnapshotTables {
             },
             removed = source.requiredBoolean(REMOVED, id, index, store),
             generation = source.requiredInt(GENERATION, id, index, store),
+            marks = source.requiredLong(MARKS, id, index, store),
         )
     }
 
@@ -116,6 +125,17 @@ internal object ElasticsearchSnapshotTables {
             throw IllegalStateException(unreadable(this, field, "Int", id, index, store, "holds another"))
         }
         return node.intValue()
+    }
+
+    private fun ObjectNode.requiredLong(field: String, id: String, index: String, store: String?): Long {
+        val node = get(field)
+        if (node == null || node.isNull || node.isMissingNode) {
+            throw IllegalStateException(unreadable(this, field, "Long", id, index, store, "has no"))
+        }
+        if (!node.isIntegralNumber || !node.canConvertToLong()) {
+            throw IllegalStateException(unreadable(this, field, "Long", id, index, store, "holds another"))
+        }
+        return node.longValue()
     }
 
     private fun ObjectNode.requiredBoolean(field: String, id: String, index: String, store: String?): Boolean {
@@ -165,9 +185,12 @@ internal object ElasticsearchSnapshotTables {
 
     private fun fieldsOf(table: SnapshotTable): ObjectNode = JsonNodeFactory.instance.objectNode()
         .put(REVISION, table.revision)
+        .put(ACCESS_SCHEMA, table.accessSchema)
+        .put(EPOCH, table.epoch)
         .put(REBUILDING, table.rebuilding)
         .put(BACKFILLED, table.backfilled)
         .put(FILL, WireNames.of(table.fill))
         .put(REMOVED, table.removed)
         .put(GENERATION, table.generation)
+        .put(MARKS, table.marks)
 }

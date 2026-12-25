@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.state.StateEventPayload
@@ -26,8 +27,8 @@ import me.ahoo.wow.spi.state.StateEventRecord
 import org.junit.jupiter.api.Test
 
 /**
- * [ElasticsearchEventSink]'s memory of an aggregate's last written attributes is invalidated when a walk re-stamps
- * that stream (on this node via `stampAll` or across nodes via `observeWalk` / `forget`) (#7800).
+ * [ElasticsearchEventSink]'s memory of an aggregate's last written attributes is invalidated when `stampAll` re-stamps
+ * that stream on this node, and when a commit advances the claim epoch (#7800).
  */
 class ElasticsearchEventSinkWalkInvalidationTest {
     private val type = AggregateType("shop", "order")
@@ -38,7 +39,7 @@ class ElasticsearchEventSinkWalkInvalidationTest {
     private fun access(department: String) =
         AccessValues.ofStream(mapOf("department" to department), Scope("alice"))
 
-    private fun record(version: Int, department: String) = StateEventRecord.of(
+    private fun record(version: Int, department: String, epoch: Int = 1) = StateEventRecord.of(
         ref,
         version,
         commandId = "c-$version",
@@ -49,11 +50,12 @@ class ElasticsearchEventSinkWalkInvalidationTest {
         scope = Scope("alice"),
         access = access(department),
         accessVersion = version,
+        accessEpoch = epoch,
     )
 
-    /** Another node's walk stamped the stream at [version] with [department]. */
-    private fun walked(version: Int, department: String) =
-        index.put("6:tenant:o1@$version", ElasticsearchEventDocuments.document(record(version, department)))
+    /** Another node's walk stamped the stream at [version] with [department] and [epoch]. */
+    private fun walked(version: Int, department: String, epoch: Int) =
+        index.put("6:tenant:o1@$version", ElasticsearchEventDocuments.document(record(version, department, epoch)))
 
     /** The streams stamped since the last call, by their ids. */
     private fun stamped(): List<String> = index.replaced().flatten().also { index.bulks.clear() }
@@ -61,14 +63,14 @@ class ElasticsearchEventSinkWalkInvalidationTest {
     @Test
     fun `stampAll over the remembered head evicts memory so the next commit reads ES and stamps history`(): Unit =
         runBlocking {
-            // 1. Sink writes o1@1 (sales) and remembers (1, sales).
-            sink.write(listOf(record(1, "sales")))
+            // 1. Sink writes o1@1 (sales) and remembers (1, sales, epoch=1).
+            sink.write(listOf(record(1, "sales", epoch = 1)))
             // 2. Walk re-stamps o1@1 with eng (from=1 until=2 covers version 1).
-            sink.stamp(ref, access("eng"), asOf = 1, from = 1, until = 2).assert().isEqualTo(1)
+            sink.stamp(AccessStamp(ref, access("eng"), asOf = 1, epoch = 1, from = 1, until = 2)).assert().isEqualTo(1)
             stamped()
 
             // 3. Commit o1@2 arrives with sales: must read o1@1 (eng) via mget and stamp o1@1 with sales.
-            sink.write(listOf(record(2, "sales")))
+            sink.write(listOf(record(2, "sales", epoch = 1)))
             index.looks().assert().containsExactly(listOf("6:tenant:o1@1"))
             stamped().assert().containsExactly("6:tenant:o1@1")
         }
@@ -76,54 +78,44 @@ class ElasticsearchEventSinkWalkInvalidationTest {
     @Test
     fun `follow's own stamp of earlier versions leaves the latest version remembered without extra mget`(): Unit =
         runBlocking {
-            sink.write(listOf(record(1, "sales")))
-            sink.write(listOf(record(2, "eng")))
+            sink.write(listOf(record(1, "sales", epoch = 1)))
+            sink.write(listOf(record(2, "eng", epoch = 1)))
             stamped().assert().containsExactly("6:tenant:o1@1")
 
-            // o1@3 keeps eng: last[o1]=(2, eng) was not overwritten by follow's stamp of 1 until 2.
-            sink.write(listOf(record(3, "eng")))
+            // o1@3 keeps eng at epoch=1: last[o1]=(2, eng, epoch=1) was not evicted by follow's stamp of 1 until 2.
+            sink.write(listOf(record(3, "eng", epoch = 1)))
             index.looks().assert().isEmpty()
             stamped().assert().isEmpty()
         }
 
     @Test
-    fun `while a walk is pending, follow bypasses and does not populate memory`(): Unit = runBlocking {
-        var pending = true
-        sink.write(listOf(record(1, "sales")))
-        sink.observeWalk { pending }
-        walked(1, "eng")
+    fun `a commit at a higher claim epoch stamps history even when remembered attributes are equal`(): Unit =
+        runBlocking {
+            sink.write(listOf(record(1, "sales", epoch = 1)))
+            // Another node's walk at epoch 2 stamped o1@1 with eng.
+            walked(1, "eng", epoch = 2)
 
-        // While pending, o1@2 bypasses memory, reads eng via mget, and stamps o1@1 with sales.
-        sink.write(listOf(record(2, "sales")))
-        index.looks().assert().hasSize(1)
-        stamped().assert().containsExactly("6:tenant:o1@1")
+            // Commit o1@2 arrives at epoch 2 with sales: epoch comparison triggers stamping o1@1 without observeWalk.
+            sink.write(listOf(record(2, "sales", epoch = 2)))
+            stamped().assert().containsExactly("6:tenant:o1@1")
+            val doc1 = index.documents.getValue("6:tenant:o1@1").source
+            doc1.path("access").path("department").stringValue().assert().isEqualTo("sales")
+            doc1.path("access_version").intValue().assert().isEqualTo(2)
+            doc1.path("access_as_of_epoch").intValue().assert().isEqualTo(2)
 
-        // Even once pending flips false, o1@2 was not cached while pending, so o1@3 still reads ES once.
-        pending = false
-        walked(1, "eng")
-        walked(2, "eng")
-        sink.write(listOf(record(3, "sales")))
-        index.looks().assert().hasSize(2)
-        stamped().assert().containsExactly("6:tenant:o1@1", "6:tenant:o1@2")
-    }
+            // Subsequent commit at the same epoch 2 with unchanged attributes hits memory cleanly.
+            index.reads.clear()
+            sink.write(listOf(record(3, "sales", epoch = 2)))
+            index.looks().assert().isEmpty()
+            stamped().assert().isEmpty()
+        }
 
     @Test
-    fun `forget clears memory for matching type only so another node's walk invalidates cached head`(): Unit =
-        runBlocking {
-            var pending = false
-            sink.observeWalk { pending }
-            sink.write(listOf(record(1, "sales")))
-            // Another type's forget leaves this sink's memory intact.
-            sink.forget(AggregateType("shop", "cart"))
-            sink.write(listOf(record(2, "sales")))
-            index.looks().assert().isEmpty()
-
-            // Forgetting this sink's type evicts (2, sales); next commit reads eng via mget and stamps 1..2.
-            walked(1, "eng")
-            walked(2, "eng")
-            sink.forget(type)
-            sink.write(listOf(record(3, "sales")))
-            index.looks().assert().containsExactly(listOf("6:tenant:o1@2"))
-            stamped().assert().containsExactly("6:tenant:o1@1", "6:tenant:o1@2")
-        }
+    fun `replaying a lower-epoch record over a higher-epoch document keeps the higher epoch`(): Unit = runBlocking {
+        walked(1, "eng", epoch = 2)
+        sink.write(listOf(record(1, "sales", epoch = 1)))
+        val doc1 = index.documents.getValue("6:tenant:o1@1").source
+        doc1.path("access").path("department").stringValue().assert().isEqualTo("eng")
+        doc1.path("access_as_of_epoch").intValue().assert().isEqualTo(2)
+    }
 }

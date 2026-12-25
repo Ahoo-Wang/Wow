@@ -209,7 +209,7 @@ class ElasticsearchStoredFieldNamesTest {
                 firstOperator = firstOperator,
                 schedules = mapOf("remind" to ScheduleRule.At.of(3_000L)),
             ),
-        ).assert().isTrue()
+        ).written.assert().isTrue()
         snapshots.markStale(ref).assert().isTrue()
 
         val sink = ElasticsearchEventSinks.of(store).sinkOf(context, type.name)
@@ -250,6 +250,7 @@ class ElasticsearchStoredFieldNamesTest {
             "first_operator",
             "schema_fingerprint",
             "state_revision",
+            "claim_epoch",
             "stale_version",
             "access_present",
             "access_null",
@@ -272,6 +273,7 @@ class ElasticsearchStoredFieldNamesTest {
             "space_id",
             "operator",
             "access_version",
+            "access_as_of_epoch",
             "access_present",
             "access_null",
         )

@@ -53,11 +53,14 @@ class ElasticsearchSnapshotTablesTest {
 
     private fun validRecord(): ObjectNode = JsonNodeFactory.instance.objectNode()
         .put("revision", 2)
+        .put("access_schema", "region:string")
+        .put("epoch", 4)
         .put("rebuilding", true)
         .put("backfilled", false)
         .put("fill", "backfill")
         .put("removed", false)
         .put("generation", 3)
+        .put("marks", 7L)
 
     @Test
     fun `tableOf reads a complete record and keeps unknown forward-compat fields allowed`() {
@@ -66,18 +69,31 @@ class ElasticsearchSnapshotTablesTest {
         table.assert().isEqualTo(
             SnapshotTable(
                 revision = 2,
+                accessSchema = "region:string",
+                epoch = 4,
                 rebuilding = true,
                 backfilled = false,
                 fill = SnapshotFill.BACKFILL,
                 removed = false,
                 generation = 3,
+                marks = 7L,
             ),
         )
     }
 
     @Test
     fun `tableOf refuses any missing field, naming the record and the field`() {
-        listOf("revision", "rebuilding", "backfilled", "fill", "removed", "generation").forEach { field ->
+        listOf(
+            "revision",
+            "access_schema",
+            "epoch",
+            "rebuilding",
+            "backfilled",
+            "fill",
+            "removed",
+            "generation",
+            "marks",
+        ).forEach { field ->
             val missing = validRecord().apply { remove(field) }
             val failure = assertThrows<IllegalStateException> {
                 ElasticsearchSnapshotTables.tableOf(missing, id, index, storeName)
@@ -96,8 +112,15 @@ class ElasticsearchSnapshotTablesTest {
             "revision" to validRecord().put("revision", "2"),
             "revision" to validRecord().put("revision", 1.5),
             "revision" to validRecord().putNull("revision"),
+            "access_schema" to validRecord().put("access_schema", 1),
+            "access_schema" to validRecord().putNull("access_schema"),
+            "epoch" to validRecord().put("epoch", "4"),
+            "epoch" to validRecord().put("epoch", Long.MAX_VALUE),
             "generation" to validRecord().put("generation", "1"),
             "generation" to validRecord().put("generation", Long.MAX_VALUE),
+            "marks" to validRecord().put("marks", "7"),
+            "marks" to validRecord().put("marks", 1.5),
+            "marks" to validRecord().putNull("marks"),
             "rebuilding" to validRecord().put("rebuilding", "true"),
             "backfilled" to validRecord().put("backfilled", 1),
             "removed" to validRecord().put("removed", "false"),

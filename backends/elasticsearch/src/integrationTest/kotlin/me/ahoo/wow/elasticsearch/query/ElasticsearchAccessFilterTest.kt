@@ -85,7 +85,9 @@ class ElasticsearchAccessFilterTest : AccessFilterSpec() {
             granted().assert().isEmpty()
             // Written again, by a rebuild of the snapshots: declared, null, granted.
             val store = ElasticsearchFixture.store().snapshots(type.context) as ElasticsearchSnapshotStore
-            store.rewrite(snapshotOf(type, record)).assert().isTrue()
+            val snapshot = snapshotOf(type, record)
+            val tag = checkNotNull(store.load(snapshot.ref)).tag
+            store.rewrite(snapshot, tag).assert().isTrue()
             granted().assert().containsExactly("old")
         }
 

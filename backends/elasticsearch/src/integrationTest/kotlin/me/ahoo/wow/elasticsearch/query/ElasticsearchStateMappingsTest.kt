@@ -203,8 +203,8 @@ class ElasticsearchStateMappingsTest {
                 ),
             )
             // The new field answers; the objects, and what is below them, bind nothing the index could answer wrongly.
-            store.save(snapshot("o1", """{"fresh":"yes"}""")).assert().isTrue()
-            store.save(snapshot("o2", """{"fresh":"no"}""")).assert().isTrue()
+            store.save(snapshot("o1", """{"fresh":"yes"}""")).written.assert().isTrue()
+            store.save(snapshot("o2", """{"fresh":"no"}""")).written.assert().isTrue()
             val queries = ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names)
             val bound = schema(queries, objects)
             queries.binding(type).backend

@@ -46,6 +46,7 @@
     },
     "schema_fingerprint" : "43bfa906ccc015f9",
     "state_revision" : 2,
+    "claim_epoch" : 3,
     "stale_version" : 3
   },
   "event_stream_document" : {
@@ -74,6 +75,7 @@
     },
     "access_null" : [ "empty" ],
     "access_version" : 4,
+    "access_as_of_epoch" : 3,
     "events" : [ {
       "name" : "shop.order.Paid",
       "revision" : 1,
@@ -85,10 +87,13 @@
   },
   "snapshot_table_registry_document" : {
     "revision" : 2,
+    "access_schema" : "region:string",
+    "epoch" : 3,
     "rebuilding" : true,
     "backfilled" : false,
     "fill" : "backfill",
     "removed" : false,
-    "generation" : 1
+    "generation" : 1,
+    "marks" : 2
   }
 }

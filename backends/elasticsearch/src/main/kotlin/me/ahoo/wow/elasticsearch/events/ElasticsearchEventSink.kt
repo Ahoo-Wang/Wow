@@ -136,31 +136,8 @@ class ElasticsearchEventSink internal constructor(
             size > capacity
     }
 
-    /** Incremented under [last] whenever [forget] or [stampAll] invalidates remembered attributes. */
+    /** Incremented under [last] whenever [stampAll] invalidates remembered attributes. */
     private var memoryEpoch: Long = 0L
-
-    /** Whether an access walk of [type] may be stamping the index: while true, [last] is bypassed and not populated. */
-    @Volatile
-    private var walkPending: () -> Boolean = { false }
-
-    override fun observeWalk(pending: () -> Boolean) {
-        walkPending = pending
-        if (pending()) {
-            synchronized(last) {
-                memoryEpoch++
-                last.clear()
-            }
-        }
-    }
-
-    override fun forget(type: AggregateType) {
-        if (type == this.type) {
-            synchronized(last) {
-                memoryEpoch++
-                last.clear()
-            }
-        }
-    }
 
     override suspend fun write(records: List<StateEventRecord>) {
         if (records.isEmpty()) return
@@ -178,10 +155,9 @@ class ElasticsearchEventSink internal constructor(
      * are the records whose documents were there already.
      */
     private suspend fun follow(records: List<StateEventRecord>, again: List<StateEventRecord>) {
-        val pending = walkPending()
         val startedEpoch = synchronized(last) { memoryEpoch }
         val firsts = records.distinctBy { it.ref }.filter { it.version > 1 }
-        val before = if (pending) HashMap() else remembered(firsts)
+        val before = remembered(firsts)
         val unknown = firsts.filterNot { it.ref in before }
         val held = heldOf(unknown.map { it.ref to it.version - 1 } + again.map { it.ref to it.version })
         unknown.zip(held) { record, document ->
@@ -197,13 +173,19 @@ class ElasticsearchEventSink internal constructor(
             val ownOwes = there != null && latest.owesOwn(there, record.version)
             if (ownOwes || (record.version > 1 && latest.owes(before[record.ref], record.version))) {
                 val until = if (ownOwes) record.version + 1 else record.version
-                changed[record.ref] =
-                    AccessStamp(record.ref, checkNotNull(latest.access), checkNotNull(latest.asOf), 1, until)
+                changed[record.ref] = AccessStamp(
+                    record.ref,
+                    checkNotNull(latest.access),
+                    checkNotNull(latest.asOf),
+                    latest.epoch,
+                    1,
+                    until,
+                )
             }
             before[record.ref] = latest
         }
         synchronized(last) {
-            if (!walkPending() && memoryEpoch == startedEpoch) {
+            if (memoryEpoch == startedEpoch) {
                 records.forEach { last[it.ref] = it.version to checkNotNull(before[it.ref]) }
             } else {
                 records.forEach { last.remove(it.ref) }
@@ -214,34 +196,41 @@ class ElasticsearchEventSink internal constructor(
 
     /**
      * The attributes the document of [record] is to hold: the record's, or, when that document was [there] already,
-     * those of the latest version among them, the ones it holds and those [before] it.
+     * those of the latest `(asOf, epoch)` pair among them, the ones it holds and those [before] it.
      */
     private fun latestOf(record: StateEventRecord, there: Stamped?, before: Stamped?): Stamped {
+        val ownVersion = record.accessVersion ?: record.version
+        val ownEpoch = record.accessEpoch
         val later = if (there == null) emptyList() else listOfNotNull(there, before)
-        return later.filter { it.isAfter(record.accessVersion ?: record.version) }.maxByOrNull { checkNotNull(it.asOf) }
-            ?: Stamped(record.access, record.accessVersion)
+        return later.filter { it.isAfter(ownVersion, ownEpoch) }
+            .maxWithOrNull(compareBy<Stamped> { checkNotNull(it.asOf) }.thenBy { it.epoch })
+            ?: Stamped(record.access, record.accessVersion, record.accessEpoch)
     }
 
-    /** Whether these attributes are of a version after [version]. */
-    private fun Stamped.isAfter(version: Int): Boolean = asOf != null && asOf > version
+    /** Whether these attributes are strictly after ([version], [epoch]) in lexicographical order. */
+    private fun Stamped.isAfter(version: Int, epoch: Int): Boolean =
+        asOf != null && (asOf > version || (asOf == version && this.epoch > epoch))
 
     /**
      * Whether the documents up to one that holds [held], or that tells nothing of them (null), still owe these
-     * attributes, those of the record at [version]: as [Stamped.owes] tells, but for those of its own commit, which
-     * changed nothing when they are equal.
+     * attributes, those of the record at [version]: as [Stamped.owes] tells, but for those of its own commit at the
+     * same epoch, which changed nothing when they are equal.
      */
     private fun Stamped.owes(held: Stamped?, version: Int): Boolean {
         if (access == null || asOf == null) return false
-        return held == null || (held.owes(access, asOf) && (asOf > version || held.access != access))
+        return held == null || (
+            held.owes(access, asOf, epoch) &&
+                (asOf > version || held.epoch != epoch || held.access != access)
+            )
     }
 
     /**
      * Whether the document of the record at [version], [there] already, still owes these attributes: when it holds none
-     * or those of an earlier version. Of its own version it keeps those it holds: a walk may have stamped it since the
-     * record was read.
+     * or those of an earlier `(version, epoch)` pair. Of its own version and epoch it keeps those it holds: a walk may
+     * have stamped it since the record was read.
      */
     private fun Stamped.owesOwn(there: Stamped, version: Int): Boolean =
-        (there.asOf == null || isAfter(version)) && owes(there, version)
+        (there.asOf == null || isAfter(version, there.epoch)) && owes(there, version)
 
     private fun behind(record: StateEventRecord) = StorageUnavailableException(
         "The copy of [$index] that was read lacks ${ElasticsearchNames.streamId(record.ref, record.version)}, " +
@@ -293,9 +282,8 @@ class ElasticsearchEventSink internal constructor(
     private fun unreadable(ref: AggregateRef, version: Int, error: String?) =
         ElasticsearchFailures.readFailure("the stream of $ref at version $version", error)
 
-    /** Writes [access] as of [asOf] over the documents of [ref] from [from] until [until]: [stampAll] of one stamp. */
-    override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int): Int =
-        stampAll(listOf(AccessStamp(ref, access, asOf, from, until)))
+    /** Writes [stamp] over its documents: [stampAll] of one stamp. */
+    override suspend fun stamp(stamp: AccessStamp): Int = stampAll(listOf(stamp))
 
     /**
      * Writes each of [stamps] over its documents, at most [MAX_STAMP_PAGE] at a time and never more than [maxBatch]: read
@@ -419,8 +407,8 @@ class ElasticsearchEventSink internal constructor(
             val document = doc.result().source()
             if (document == null) {
                 writes[stream] = ask(stream.id)
-            } else if (ElasticsearchEventDocuments.stamped(document).owes(stamp.access, stamp.asOf)) {
-                ElasticsearchEventDocuments.stamp(document, stamp.access, stamp.asOf)
+            } else if (ElasticsearchEventDocuments.stamped(document).owes(stamp.access, stamp.asOf, stamp.epoch)) {
+                ElasticsearchEventDocuments.stamp(document, stamp.access, stamp.asOf, stamp.epoch)
                 val due = dueNow(stream, lasts)
                 if (due != null) writes[due] = if (due === stream) replace(doc.result(), document) else ask(due.id)
             }

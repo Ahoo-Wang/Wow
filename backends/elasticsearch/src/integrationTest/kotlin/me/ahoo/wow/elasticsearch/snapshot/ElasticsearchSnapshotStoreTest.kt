@@ -46,6 +46,7 @@ import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.tck.snapshot.SnapshotStoreSpec
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
@@ -81,15 +82,16 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
             val context = ElasticsearchFixture.newContext()
             val store = ElasticsearchFixture.store().snapshots(context) as ElasticsearchSnapshotStore
             val type = AggregateType(context, "aggregate")
-            store.claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
+            store.prepare(type)
+            store.replace(type, null, SnapshotTable(1, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
             val id = ElasticsearchFixture.names.snapshots(context, type.name)
             // Its fill is stored by its wire name, as every stored enumeration is.
             val tables = ElasticsearchFixture.names.snapshotTables
             ElasticsearchFixture.client.get({ it.index(tables).id(id) }, ObjectNode::class.java).await()
                 .source()!!.path("fill").stringValue().assert().isEqualTo("subscription")
-            val later = JsonNodeFactory.instance.objectNode().put("revision", 2).put("rebuilding", true)
-                .put("backfilled", false).put("fill", "subscription").put("removed", false).put("generation", 1)
-                .put("later", "a 10.1 field")
+            val later = JsonNodeFactory.instance.objectNode().put("revision", 2).put("access_schema", "")
+                .put("epoch", 2).put("rebuilding", true).put("backfilled", false).put("fill", "subscription")
+                .put("removed", false).put("generation", 1).put("marks", 0L).put("later", "a 10.1 field")
             ElasticsearchFixture.client.index<ObjectNode> {
                 it.index(tables).id(id).document(later).refresh(Refresh.True)
             }.await()
@@ -198,7 +200,7 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
                 .index(ElasticsearchIndices.concreteOf(index)).aliases(index) { alias -> alias }
         }.get()
         val store = ElasticsearchFixture.store(Ddl.VALIDATE).snapshots(context)
-        store.save(snapshot("a", 1, aggregate = type)).assert().isTrue()
+        store.save(snapshot("a", 1, aggregate = type)).written.assert().isTrue()
         store.load(type.ref("tenant", "a"))?.version.assert().isEqualTo(1)
     }
 
@@ -235,11 +237,13 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
         val context = ElasticsearchFixture.newContext()
         val store = createStore(context)
         val type = AggregateType(context, "aggregate")
-        val newer = snapshot("a", 2, aggregate = type).copyWith(stateRevision = 2)
-        store.save(newer).assert().isTrue()
-        store.save(snapshot("a", 5, aggregate = type)).assert().isFalse()
-        store.save(snapshot("a", 4, aggregate = type)).assert().isFalse()
-        checkNotNull(store.rebuilds).pending(type, 2, limit = 10).assert().containsExactly(newer.ref)
+        val newer = snapshot("a", 2, aggregate = type).copyWith(stateRevision = 2, epoch = 2)
+        store.save(newer).assert().isEqualTo(SnapshotSaveOutcome.Written)
+        store.save(snapshot("a", 5, aggregate = type).copyWith(epoch = 1))
+            .assert().isEqualTo(SnapshotSaveOutcome.RefusedPending)
+        store.save(snapshot("a", 4, aggregate = type).copyWith(epoch = 1))
+            .assert().isEqualTo(SnapshotSaveOutcome.RefusedPending)
+        store.rebuilds.pending(type, 2, limit = 10).map { it.ref }.assert().containsExactly(newer.ref)
         ElasticsearchFixture.client.indices().delete {
             it.index(ElasticsearchIndices.concreteOf(ElasticsearchFixture.names.snapshots(context, "aggregate")))
         }.get()
@@ -268,7 +272,7 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
         val store = createStore(context)
         val type = AggregateType(context, "aggregate")
         val index = ElasticsearchFixture.names.snapshots(context, "aggregate")
-        store.save(snapshot("a", 1, aggregate = type)).assert().isTrue()
+        store.save(snapshot("a", 1, aggregate = type)).written.assert().isTrue()
         // The index is gone under the store, which made sure of it: each document reads as missing, alone, since the
         // multi-get could not read them, and the write is refused rather than creating an index of a guessed mapping.
         ElasticsearchFixture.client.indices().delete { it.index(ElasticsearchIndices.concreteOf(index)) }.get()
@@ -333,8 +337,10 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
                     released.await()
                 }
             }
-            checkNotNull(checking.rebuilds).claim(type, 1, SnapshotFill.SUBSCRIPTION)
-            checking.save(snapshot("a", 1, aggregate = type)).assert().isTrue()
+            val initial = SnapshotTable(1, fill = SnapshotFill.SUBSCRIPTION)
+            checking.rebuilds.prepare(type)
+            checking.rebuilds.replace(type, null, initial).assert().isTrue()
+            checking.save(snapshot("a", 1, aggregate = type)).written.assert().isTrue()
             removeTable(type)
             val logger = LoggerFactory.getLogger(ElasticsearchSnapshotStore::class.java.name) as Logger
             val told = ListAppender<ILoggingEvent>().apply { start() }
@@ -349,7 +355,9 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
                         arrived.onAwait { true }
                         saving.onAwait { false }
                     }.assert().isTrue()
-                    checkNotNull(createStore(context).rebuilds).renew(type, 2)!!.generation.assert().isEqualTo(2)
+                    val renewer = createStore(context).rebuilds
+                    renewer.prepare(type)
+                    renewer.replace(type, initial, initial.renewed(2)).assert().isTrue()
                 } finally {
                     released.countDown()
                 }
@@ -361,7 +369,7 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
             } finally {
                 logger.detachAppender(told)
             }
-            checking.save(snapshot("a", 3, aggregate = type)).assert().isTrue()
+            checking.save(snapshot("a", 3, aggregate = type)).written.assert().isTrue()
         }
 
     /**
@@ -405,14 +413,15 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
         val store = createStore(context)
         val type = AggregateType(context, "aggregate")
         val index = ElasticsearchFixture.names.snapshots(context, "aggregate")
-        checkNotNull(store.rebuilds).claim(type, 1, SnapshotFill.SUBSCRIPTION)
-        store.save(snapshot("a", 1, aggregate = type)).assert().isTrue()
+        store.rebuilds.prepare(type)
+        store.rebuilds.replace(type, null, SnapshotTable(1, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
+        store.save(snapshot("a", 1, aggregate = type)).written.assert().isTrue()
         removeTable(type)
         // The write that misses it writes nothing, and is not a failure: what it held is the log's.
-        store.save(snapshot("a", 2, aggregate = type)).assert().isFalse()
+        store.save(snapshot("a", 2, aggregate = type)).written.assert().isFalse()
         store.saveAll(listOf(snapshot("b", 1, aggregate = type))).assert().containsExactly(SnapshotSaveOutcome.Refused)
         store.load(type.ref("tenant", "a")).assert().isNull()
-        checkNotNull(store.rebuilds).table(type)!!.removed.assert().isTrue()
+        checkNotNull(store.rebuilds.table(type)).removed.assert().isTrue()
         // Not created again under auto.
         ElasticsearchFixture.client.indices().existsAlias { it.name(index) }.get().value().assert().isFalse()
     }
@@ -423,13 +432,14 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
             val context = ElasticsearchFixture.newContext()
             val store = createStore(context)
             val type = AggregateType(context, "aggregate")
-            checkNotNull(store.rebuilds).claim(type, 1, SnapshotFill.SUBSCRIPTION)
+            store.rebuilds.prepare(type)
+            store.rebuilds.replace(type, null, SnapshotTable(1, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
             store.saveAll(listOf(snapshot("a", 1, aggregate = type))).assert()
                 .containsExactly(SnapshotSaveOutcome.Written)
             removeTable(type)
             store.saveAll(listOf(snapshot("a", 2, aggregate = type), snapshot("b", 1, aggregate = type))).assert()
                 .containsExactly(SnapshotSaveOutcome.Refused, SnapshotSaveOutcome.Refused)
-            checkNotNull(store.rebuilds).table(type)!!.removed.assert().isTrue()
+            checkNotNull(store.rebuilds.table(type)).removed.assert().isTrue()
         }
 
     @Test
@@ -441,7 +451,7 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
             val saved = coroutineScope {
                 (1..WRITERS).map { writer ->
                     async(Dispatchers.Default) {
-                        stores[writer % STORES].save(snapshot("w$writer", 1, aggregate = type))
+                        stores[writer % STORES].save(snapshot("w$writer", 1, aggregate = type)).written
                     }
                 }.awaitAll()
             }
@@ -472,7 +482,7 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
         ElasticsearchFixture.client.indices().putSettings {
             it.index(index).withJson(java.io.StringReader("""{"index.routing.allocation.require._name": null}"""))
         }.get()
-        saving.await().assert().isTrue()
+        saving.await().written.assert().isTrue()
         createStore(context).load(type.ref("tenant", "a"))?.version.assert().isEqualTo(1)
     }
 
@@ -490,11 +500,11 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
             }.get()
             val type = AggregateType(context, "aggregate")
             val ref = type.ref("tenant", "a")
-            store.save(snapshot("a", 1, aggregate = type)).assert().isTrue()
+            store.save(snapshot("a", 1, aggregate = type)).written.assert().isTrue()
             store.load(ref)?.version.assert().isEqualTo(1)
             // Each later write is guarded by the document it reads in real time.
-            store.save(snapshot("a", 2, aggregate = type)).assert().isTrue()
-            store.save(snapshot("a", 1, aggregate = type)).assert().isFalse()
+            store.save(snapshot("a", 2, aggregate = type)).written.assert().isTrue()
+            store.save(snapshot("a", 1, aggregate = type)).written.assert().isFalse()
             store.load(ref)?.version.assert().isEqualTo(2)
             store.saveAll(listOf(snapshot("a", 3, aggregate = type), snapshot("b", 1, aggregate = type)))
                 .assert().containsExactly(SnapshotSaveOutcome.Written, SnapshotSaveOutcome.Written)
@@ -514,9 +524,9 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
             val tenant = "t".repeat(LONG_TENANT)
             val ids = listOf("购".repeat(170) + "xx", "😀".repeat(128), "x".repeat(256))
             ids.forEach { id ->
-                store.save(snapshot(id, 1, tenant = tenant, aggregate = type)).assert().isTrue()
-                store.save(snapshot(id, 2, tenant = tenant, aggregate = type)).assert().isTrue()
-                store.save(snapshot(id, 1, tenant = tenant, aggregate = type)).assert().isFalse()
+                store.save(snapshot(id, 1, tenant = tenant, aggregate = type)).written.assert().isTrue()
+                store.save(snapshot(id, 2, tenant = tenant, aggregate = type)).written.assert().isTrue()
+                store.save(snapshot(id, 1, tenant = tenant, aggregate = type)).written.assert().isFalse()
                 store.load(type.ref(tenant, id))?.version.assert().isEqualTo(2)
             }
             store.saveAll(ids.map { snapshot(it, 3, tenant = tenant, aggregate = type) })

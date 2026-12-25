@@ -125,8 +125,9 @@ class ElasticsearchFrozenShapeGuardTest {
 
     @Test
     fun `every Elasticsearch built-in document shape should match the frozen golden JSON`() {
-        val orderType = AggregateType("shop", "order")
-        val ref = orderType.ref("t1", "ord-1")
+        val ref = AggregateType("shop", "order").ref("t1", "ord-1")
+        val access = linkedMapOf("region" to "eu", "tags" to listOf("vip", "gold"), "empty" to null)
+        val op = Operator("u-op", "t1", actedElsewhere = true)
         val snapshot = SnapshotRecord(
             ref = ref,
             version = 4,
@@ -136,15 +137,18 @@ class ElasticsearchFrozenShapeGuardTest {
             deleted = false,
             firstEventTime = 1_760_950_700_000L,
             lastEventTime = 1_760_950_800_000L,
-            access = linkedMapOf("region" to "eu", "tags" to listOf("vip", "gold"), "empty" to null),
-            operator = Operator("u-op", "t1", actedElsewhere = true),
+            access = access,
+            operator = op,
             firstOperator = Operator("u-first", "t1", actedElsewhere = false),
             schedules = linkedMapOf(
                 "expire" to ScheduleRule.After(60_000L),
                 "daily" to ScheduleRule.Cron("0 0 9 * * *", timeZone = "UTC"),
             ),
             stateRevision = 2,
+            epoch = 3,
         )
+        val body = WowJson.mapper.readTree("""{"amount":19.50,"currency":"USD"}""")
+        val paid = StateEventPayload("shop.order.Paid", 1, body)
         val eventRecord = StateEventRecord(
             ref = ref,
             version = 4,
@@ -152,27 +156,24 @@ class ElasticsearchFrozenShapeGuardTest {
             requestId = "req-4",
             commandType = "shop.order.Pay",
             commitTime = 1_760_950_800_000L,
-            events = listOf(
-                StateEventPayload(
-                    "shop.order.Paid",
-                    1,
-                    WowJson.mapper.readTree("""{"amount":19.50,"currency":"USD"}""")
-                ),
-            ),
+            events = listOf(paid),
             scope = Scope("u-owner", "sp-1"),
-            access = linkedMapOf("region" to "eu", "tags" to listOf("vip", "gold"), "empty" to null),
-            operator = Operator("u-op", "t1", actedElsewhere = true),
+            access = access,
+            operator = op,
             accessVersion = 4,
+            accessEpoch = 3,
         )
         val tableRecord = SnapshotTable(
             revision = 2,
+            accessSchema = "region:string",
+            epoch = 3,
             rebuilding = true,
             backfilled = false,
             fill = SnapshotFill.BACKFILL,
             removed = false,
             generation = 1,
+            marks = 2L,
         )
-
         val payload = linkedMapOf<String, Any?>(
             "snapshot_document" to ElasticsearchSnapshotDocuments.document(snapshot, staleVersion = 3),
             "event_stream_document" to ElasticsearchEventDocuments.document(eventRecord),

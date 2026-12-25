@@ -25,6 +25,7 @@ import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.json.query.SnapshotFields
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.exc.InvalidFormatException
@@ -58,6 +59,7 @@ internal object ElasticsearchSnapshotDocuments {
     const val STATE = "state"
     const val SCHEMA_FINGERPRINT = "schema_fingerprint"
     const val STATE_REVISION = "state_revision"
+    const val CLAIM_EPOCH = "claim_epoch"
     const val STALE_VERSION = "stale_version"
 
     /** The stored name of each top-level field of a snapshot record, in the record's order (`SnapshotRecord.toQueryRecord()`). */
@@ -133,6 +135,7 @@ internal object ElasticsearchSnapshotDocuments {
         set(STATE, WowJson.mapper.readTree(snapshot.state))
         put(SCHEMA_FINGERPRINT, snapshot.schemaFingerprint)
         put(STATE_REVISION, snapshot.stateRevision)
+        put(CLAIM_EPOCH, snapshot.epoch)
         staleVersion?.let { put(STALE_VERSION, it) }
     }
 
@@ -168,6 +171,8 @@ internal object ElasticsearchSnapshotDocuments {
             firstOperator = ElasticsearchOperators.of(document.path(FIRST_OPERATOR)),
             schedules = schedules,
             stateRevision = stateRevisionOf(document),
+            epoch = claimEpochOf(document),
+            staleVersion = staleVersionOf(document),
         )
     }
 
@@ -196,8 +201,22 @@ internal object ElasticsearchSnapshotDocuments {
             "A snapshot document names its $STATE_REVISION; this one does not: ${document.path(AGGREGATE_ID)}."
         }.intValue()
 
+    /** The claim epoch of the snapshot [document] holds, which every snapshot document of the format names. */
+    fun claimEpochOf(document: ObjectNode): Int =
+        checkNotNull(document.get(CLAIM_EPOCH)?.takeIf { it.isNumber }) {
+            "A snapshot document names its $CLAIM_EPOCH; this one does not: ${document.path(AGGREGATE_ID)}."
+        }.intValue()
+
     /** The version [document] is marked stale at, or null when it is not marked. */
     fun staleVersionOf(document: ObjectNode): Int? = document.path(STALE_VERSION).takeIf { it.isNumber }?.intValue()
+
+    /** The compare-and-set tag of the snapshot [document] holds. */
+    fun tagOf(document: ObjectNode): SnapshotTag = SnapshotTag(
+        version = versionOf(document),
+        epoch = claimEpochOf(document),
+        schemaFingerprint = document.path(SCHEMA_FINGERPRINT).stringValue(),
+        staleVersion = staleVersionOf(document),
+    )
 
     /**
      * The snapshot record [document] holds, the shape of `SnapshotRecord.toQueryRecord()`: each record field the

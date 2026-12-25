@@ -41,8 +41,18 @@ class ElasticsearchEventSinkStampTest {
     private val index = EventsIndexFake()
     private val sink = sink()
 
-    private fun sink(maxBatch: Int = ElasticsearchEventSink.DEFAULT_MAX_BATCH) =
-        ElasticsearchEventSink(index.client, ElasticsearchNames("p"), type, Ddl.NONE, null, maxBatch = maxBatch)
+    private fun sink(
+        maxBatch: Int = ElasticsearchEventSink.DEFAULT_MAX_BATCH,
+        capacity: Int = ElasticsearchEventSink.DEFAULT_CAPACITY,
+    ) = ElasticsearchEventSink(
+        index.client,
+        ElasticsearchNames("p"),
+        type,
+        Ddl.NONE,
+        null,
+        capacity = capacity,
+        maxBatch = maxBatch,
+    )
 
     private fun access(department: String) =
         AccessValues.ofStream(mapOf("department" to department), Scope("alice"))
@@ -51,6 +61,7 @@ class ElasticsearchEventSinkStampTest {
         version: Int,
         department: String?,
         asOf: Int = version,
+        epoch: Int = 0,
         ref: AggregateRef = this.ref,
     ) = StateEventRecord.of(
         ref,
@@ -63,6 +74,7 @@ class ElasticsearchEventSinkStampTest {
         scope = Scope("alice"),
         access = department?.let(::access),
         accessVersion = asOf.takeIf { department != null },
+        accessEpoch = epoch,
     )
 
     private fun id(version: Int) = "6:tenant:o1@$version"
@@ -83,8 +95,23 @@ class ElasticsearchEventSinkStampTest {
         source.path("access").path("department").stringValue() to source.path("access_version").intValue()
     }
 
-    private suspend fun stamp(department: String, asOf: Int, until: Int, sink: ElasticsearchEventSink = this.sink) =
-        sink.stamp(ref, access(department), asOf, from = 1, until = until)
+    private suspend fun stamp(
+        department: String,
+        asOf: Int,
+        until: Int,
+        sink: ElasticsearchEventSink = this.sink,
+        epoch: Int = 0,
+    ) = sink.stamp(AccessStamp(ref, access(department), asOf, epoch, from = 1, until = until))
+
+    /** The department, version, and claim epoch of the attributes each document of [versions] holds. */
+    private fun stamped(versions: IntRange): List<Triple<String, Int, Int>> = versions.map { version ->
+        val source = index.documents.getValue(id(version)).source
+        Triple(
+            source.path("access").path("department").stringValue(),
+            source.path("access_version").intValue(),
+            source.path("access_as_of_epoch").intValue(),
+        )
+    }
 
     @Test
     fun `a stamp writes back what it read whole by its id, guarded, at most a write's batch at a time`(): Unit =
@@ -123,7 +150,7 @@ class ElasticsearchEventSinkStampTest {
 
     @Test
     fun `an empty stamp sends nothing`(): Unit = runBlocking {
-        sink.stamp(ref, access("eng"), asOf = 3, from = 3, until = 3).assert().isEqualTo(0)
+        sink.stamp(AccessStamp(ref, access("eng"), asOf = 3, epoch = 0, from = 3, until = 3)).assert().isEqualTo(0)
         sink.stampAll(emptyList()).assert().isEqualTo(0)
         index.reads.assert().isEmpty()
         index.bulks.assert().isEmpty()
@@ -273,13 +300,12 @@ class ElasticsearchEventSinkStampTest {
     @Test
     fun `a change stamps every document also when a walk stamped the last of them before`(): Unit = runBlocking {
         val sink = sink()
-        sink.observeWalk { true }
         sink.write(listOf(record(1, "sales")))
         // The walk stamps the log and the index as of 5, two streams at a time, 2 to 4 written in between.
-        sink.stamp(ref, access("eng"), asOf = 5, from = 1, until = 3).assert().isEqualTo(1)
+        sink.stamp(AccessStamp(ref, access("eng"), asOf = 5, epoch = 1, from = 1, until = 3)).assert().isEqualTo(1)
         sink.write((2..4).map { record(it, "sales") })
-        sink.stamp(ref, access("eng"), asOf = 5, from = 3, until = 5).assert().isEqualTo(2)
-        sink.write(listOf(record(5, "eng")))
+        sink.stamp(AccessStamp(ref, access("eng"), asOf = 5, epoch = 1, from = 3, until = 5)).assert().isEqualTo(2)
+        sink.write(listOf(record(5, "eng", epoch = 1)))
         departments(1..5).assert().containsExactly(*Array(5) { "eng" to 5 })
     }
 
@@ -291,9 +317,9 @@ class ElasticsearchEventSinkStampTest {
                 .forEach { (head, records) ->
                     index.documents.clear()
                     hold(1..1)
-                    sink().stamp(ref, access("eng"), asOf = head, from = 1, until = 3)
+                    sink().stamp(AccessStamp(ref, access("eng"), asOf = head, epoch = 0, from = 1, until = 3))
                     hold(2..3)
-                    sink().stamp(ref, access("eng"), asOf = head, from = 3, until = head + 1)
+                    sink().stamp(AccessStamp(ref, access("eng"), asOf = head, epoch = 0, from = 3, until = head + 1))
                     val sink = sink()
                     records.forEach { sink.write(listOf(it)) }
                     departments(1..3).map { it.first }.assert().containsExactly("eng", "eng", "eng")
@@ -416,8 +442,7 @@ class ElasticsearchEventSinkStampTest {
 
     @Test
     fun `a replay into an index looks at one document of a stream the Sink does not remember`(): Unit = runBlocking {
-        // Also while a walk is pending, when it remembers none.
-        val replay = sink().apply { observeWalk { true } }
+        val replay = sink(capacity = 0)
         (1..9).map { record(it, "sales", asOf = 9) }.chunked(3).forEach { replay.write(it) }
         index.bulks.assert().hasSize(3)
         index.looks().assert().containsExactly(listOf(id(3)), listOf(id(6)))
@@ -429,7 +454,10 @@ class ElasticsearchEventSinkStampTest {
         runBlocking {
             hold(1..3)
             index.refusal = { id -> (503 to "unavailable_shards_exception").takeIf { id == id(2) } }
-            val stamps = listOf(AccessStamp(ref, access("eng"), 4, 1, 3), AccessStamp(ref, access("eng"), 4, 3, 4))
+            val stamps = listOf(
+                AccessStamp(ref, access("eng"), asOf = 4, epoch = 0, from = 1, until = 3),
+                AccessStamp(ref, access("eng"), asOf = 4, epoch = 0, from = 3, until = 4),
+            )
             assertThrownBy<StorageUnavailableException> { runBlocking { sink.stampAll(stamps) } }
             departments(1..3).assert().containsExactly("eng" to 4, "sales" to 2, "sales" to 3)
             index.refusal = { null }
@@ -446,12 +474,33 @@ class ElasticsearchEventSinkStampTest {
                 index.put("6:tenant:o2@$version", ElasticsearchEventDocuments.document(record(version, "sales")))
             }
             sink.stampAll(
-                listOf(AccessStamp(ref, access("eng"), 4, 1, 4), AccessStamp(other, access("eng"), 3, 1, 3)),
+                listOf(
+                    AccessStamp(ref, access("eng"), asOf = 4, epoch = 0, from = 1, until = 4),
+                    AccessStamp(other, access("eng"), asOf = 3, epoch = 0, from = 1, until = 3),
+                ),
             ).assert().isEqualTo(5)
             index.replaced().assert().containsExactly(
                 listOf(id(2), id(1), "6:tenant:o2@1"),
                 listOf(id(3), "6:tenant:o2@2"),
             )
+        }
+
+    @Test
+    fun `of two stamps of one version, the later claim's stays and equal-content higher epoch still writes`(): Unit =
+        runBlocking {
+            hold(1..3)
+            stamp("west", asOf = 3, until = 4, epoch = 2).assert().isEqualTo(3)
+            // Lower epoch at the same version is refused even when attributes differ.
+            stamp("east", asOf = 3, until = 4, epoch = 1).assert().isEqualTo(0)
+            stamped(1..3).assert().containsExactly(*Array(3) { Triple("west", 3, 2) })
+            // Exact same (asOf, epoch) with identical attributes skips.
+            stamp("west", asOf = 3, until = 4, epoch = 2).assert().isEqualTo(0)
+            // Strictly higher epoch with identical attributes still writes so access_as_of_epoch advances.
+            stamp("west", asOf = 3, until = 4, epoch = 3).assert().isEqualTo(3)
+            stamped(1..3).assert().containsExactly(*Array(3) { Triple("west", 3, 3) })
+            // Strictly higher version with lower epoch advances lexicographically.
+            stamp("north", asOf = 4, until = 4, epoch = 1).assert().isEqualTo(3)
+            stamped(1..3).assert().containsExactly(*Array(3) { Triple("north", 4, 1) })
         }
 
     @Test

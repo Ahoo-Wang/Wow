@@ -114,11 +114,12 @@ class ElasticsearchEventSinkAccessTest {
         presence().assert().containsExactly(null, null)
         declared().assert().containsExactly(null, null)
         // The wow.access follower's stamp of a change.
-        sink.stamp(ref, shared, asOf = 2, from = 1, until = 3).assert().isEqualTo(2)
+        sink.stamp(AccessStamp(ref, shared, asOf = 2, epoch = 1, from = 1, until = 3)).assert().isEqualTo(2)
         presence().assert().containsExactly(setOf("owner", "sharedWith"), setOf("owner", "sharedWith"))
         declared().assert().containsExactly(DECLARED, DECLARED)
         // The walk's page of stamps: the set is empty now, and still present.
-        sink.stampAll(listOf(AccessStamp(ref, unshared, asOf = 3, from = 1, until = 3))).assert().isEqualTo(2)
+        val unsharedStamp = AccessStamp(ref, unshared, asOf = 3, epoch = 1, from = 1, until = 3)
+        sink.stampAll(listOf(unsharedStamp)).assert().isEqualTo(2)
         presence().assert().containsExactly(setOf("owner", "sharedWith"), setOf("owner", "sharedWith"))
         declared().assert().containsExactly(DECLARED, DECLARED)
         // A stream the Sink writes with its attributes.
@@ -142,7 +143,7 @@ class ElasticsearchEventSinkAccessTest {
             // The built-ins are not named, nor an attribute with a value.
             declared().first().assert().isEqualTo(emptySet<String>())
             val since = before + ("region" to null)
-            sink.stamp(ref, since, asOf = 2, from = 1, until = 3).assert().isEqualTo(2)
+            sink.stamp(AccessStamp(ref, since, asOf = 2, epoch = 1, from = 1, until = 3)).assert().isEqualTo(2)
             declared().assert().containsExactly(setOf("region"), setOf("region"))
         }
 
@@ -174,14 +175,17 @@ class ElasticsearchEventSinkAccessTest {
             sink.write(listOf(record(4, access("west"))))
             documents().map { it.second }.assert().containsExactly(3, 3, 3, 4)
             // A replay of an older change writes nothing, an empty range neither; another type's aggregate is not this Sink's.
-            sink.stamp(ref, access("east"), asOf = 2, from = 1, until = 3).assert().isEqualTo(0)
-            sink.stamp(ref, access("east"), asOf = 9, from = 3, until = 3).assert().isEqualTo(0)
+            sink.stamp(AccessStamp(ref, access("east"), asOf = 2, epoch = 0, from = 1, until = 3)).assert().isEqualTo(0)
+            sink.stamp(AccessStamp(ref, access("east"), asOf = 9, epoch = 0, from = 3, until = 3)).assert().isEqualTo(0)
             assertThrows<IllegalArgumentException> {
-                sink.stamp(AggregateType(type.context, "other").ref("tenant", "x"), access("east"), 9, 1, 2)
+                sink.stamp(
+                    AccessStamp(AggregateType(type.context, "other").ref("tenant", "x"), access("east"), 9, 0, 1, 2),
+                )
             }
             documents().first().assert().isEqualTo(access("west") to 3)
             // A stamp as of the same version writes other attributes again: a new model's.
-            sink.stamp(ref, access("north"), asOf = 4, from = 1, until = 4).assert().isEqualTo(3)
+            val northStamp = AccessStamp(ref, access("north"), asOf = 4, epoch = 0, from = 1, until = 4)
+            sink.stamp(northStamp).assert().isEqualTo(3)
             documents().assert().containsExactly(
                 access("north") to 4,
                 access("north") to 4,
@@ -197,12 +201,13 @@ class ElasticsearchEventSinkAccessTest {
             val other = type.ref("tenant", "a-2")
             sink.write((1..3).map { record(it, null, null) } + (1..2).map { record(it, null, null, other) })
             // A later stamp of a-2's first document stays.
-            sink.stamp(other, access("west"), asOf = 9, from = 1, until = 2).assert().isEqualTo(1)
+            val westStamp = AccessStamp(other, access("west"), asOf = 9, epoch = 0, from = 1, until = 2)
+            sink.stamp(westStamp).assert().isEqualTo(1)
             sink.stampAll(
                 listOf(
-                    AccessStamp(ref, access("east"), asOf = 3, from = 1, until = 3),
-                    AccessStamp(ref, access("east"), asOf = 3, from = 3, until = 4),
-                    AccessStamp(other, access("north"), asOf = 2, from = 1, until = 3),
+                    AccessStamp(ref, access("east"), asOf = 3, epoch = 0, from = 1, until = 3),
+                    AccessStamp(ref, access("east"), asOf = 3, epoch = 0, from = 3, until = 4),
+                    AccessStamp(other, access("north"), asOf = 2, epoch = 0, from = 1, until = 3),
                 ),
             ).assert().isEqualTo(4)
             documents().assert().containsExactly(access("east") to 3, access("east") to 3, access("east") to 3)
@@ -210,8 +215,8 @@ class ElasticsearchEventSinkAccessTest {
             // Stamps of one aggregate of different versions are written one at a time: the later one stays.
             sink.stampAll(
                 listOf(
-                    AccessStamp(ref, access("west"), asOf = 5, from = 1, until = 2),
-                    AccessStamp(ref, access("north"), asOf = 4, from = 2, until = 4),
+                    AccessStamp(ref, access("west"), asOf = 5, epoch = 0, from = 1, until = 2),
+                    AccessStamp(ref, access("north"), asOf = 4, epoch = 0, from = 2, until = 4),
                 ),
             ).assert().isEqualTo(3)
             documents().assert().containsExactly(access("west") to 5, access("north") to 4, access("north") to 4)
@@ -263,9 +268,9 @@ class ElasticsearchEventSinkAccessTest {
         val sink = sink()
         sink.write(listOf(record(1, access("east"))))
         // The walk stamps the log and the index as of 5, two streams at a time, 2 to 4 written in between.
-        sink.stamp(ref, access("west"), asOf = 5, from = 1, until = 3).assert().isEqualTo(1)
+        sink.stamp(AccessStamp(ref, access("west"), asOf = 5, epoch = 1, from = 1, until = 3)).assert().isEqualTo(1)
         sink.write((2..4).map { record(it, access("east")) })
-        sink.stamp(ref, access("west"), asOf = 5, from = 3, until = 5).assert().isEqualTo(2)
+        sink.stamp(AccessStamp(ref, access("west"), asOf = 5, epoch = 1, from = 3, until = 5)).assert().isEqualTo(2)
         sink().write(listOf(record(5, access("west"))))
         documents().assert().containsExactly(*Array(5) { access("west") to 5 })
     }
@@ -276,9 +281,36 @@ class ElasticsearchEventSinkAccessTest {
             val sink = sink()
             sink.write((1..4).map { record(it, access("east")) })
             // The part of the stamp of 5 that was written, over 1 to 3.
-            sink.stamp(ref, access("west"), asOf = 5, from = 1, until = 4).assert().isEqualTo(3)
+            sink.stamp(AccessStamp(ref, access("west"), asOf = 5, epoch = 0, from = 1, until = 4)).assert().isEqualTo(3)
             sink().write(listOf(record(5, access("east"), accessVersion = 6)))
             documents().assert().containsExactly(*Array(5) { access("east") to 6 })
+        }
+
+    @Test
+    fun `of two stamps of one version, the later claim's stays and equal-content higher epoch advances`(): Unit =
+        runBlocking {
+            val sink = sink()
+            sink.write((1..3).map { record(it, access("east")) })
+            sink.stamp(AccessStamp(ref, access("west"), asOf = 3, epoch = 2, from = 1, until = 4)).assert().isEqualTo(3)
+            sink.stamp(AccessStamp(ref, access("east"), asOf = 3, epoch = 1, from = 1, until = 4)).assert().isEqualTo(0)
+            documents().assert().containsExactly(*Array(3) { access("west") to 3 })
+            // Equal-content stamp at higher epoch advances access_as_of_epoch.
+            sink.stamp(AccessStamp(ref, access("west"), asOf = 3, epoch = 3, from = 1, until = 4)).assert().isEqualTo(3)
+            // Exact equal (asOf, epoch) with unchanged content skips.
+            sink.stamp(AccessStamp(ref, access("west"), asOf = 3, epoch = 3, from = 1, until = 4)).assert().isEqualTo(0)
+            val index = ElasticsearchFixture.names.events(type.context, type.name)
+            ElasticsearchFixture.client.indices().refresh { it.index(index) }.await()
+            val epochs = ElasticsearchFixture.client.search({ search ->
+                search.index(index).size(MAX_HITS)
+                    .query { query -> query.term { term -> term.field("aggregate_id").value(ref.id) } }
+                    .sort { it.field { field -> field.field("version").order(SortOrder.Asc) } }
+            }, ObjectNode::class.java).await().hits().hits()
+                .map { checkNotNull(it.source()).path("access_as_of_epoch").intValue() }
+            epochs.assert().containsExactly(3, 3, 3)
+            // Higher version with lower epoch advances lexicographically: (4, 1) replaces (3, 3).
+            val advanced = AccessStamp(ref, access("north"), asOf = 4, epoch = 1, from = 1, until = 4)
+            sink.stamp(advanced).assert().isEqualTo(3)
+            documents().assert().containsExactly(*Array(3) { access("north") to 4 })
         }
 
     @Test

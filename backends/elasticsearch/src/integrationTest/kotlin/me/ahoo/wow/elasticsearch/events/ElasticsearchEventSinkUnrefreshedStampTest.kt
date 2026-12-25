@@ -113,13 +113,13 @@ class ElasticsearchEventSinkUnrefreshedStampTest {
         // Written, and not searchable yet.
         searchable().assert().isEqualTo(0L)
         // The walk read the log's head at 4, the Sink has written up to 2: 3 and 4 are not held, and passed over.
-        sink.stamp(ref, access("west"), asOf = 4, from = 1, until = 5).assert().isEqualTo(2)
+        sink.stamp(AccessStamp(ref, access("west"), asOf = 4, epoch = 1, from = 1, until = 5)).assert().isEqualTo(2)
         documents(1..2).assert().containsExactly(access("west") to 4, access("west") to 4)
         // Nothing was created for them.
         seqNos(3..4).assert().containsExactly(null, null)
         // The same stamp again writes nothing: each document keeps its sequence number.
         val stamped = seqNos(1..2)
-        sink.stamp(ref, access("west"), asOf = 4, from = 1, until = 5).assert().isEqualTo(0)
+        sink.stamp(AccessStamp(ref, access("west"), asOf = 4, epoch = 1, from = 1, until = 5)).assert().isEqualTo(0)
         seqNos(1..2).assert().isEqualTo(stamped)
         // The stamps refreshed nothing.
         searchable().assert().isEqualTo(0L)
@@ -134,16 +134,16 @@ class ElasticsearchEventSinkUnrefreshedStampTest {
                 // Of one version with other attributes, a new model's: the second is written over the first.
                 sink.stampAll(
                     listOf(
-                        AccessStamp(ref, access("north"), asOf = 4, from = 1, until = 3),
-                        AccessStamp(ref, access("west"), asOf = 4, from = 1, until = 3),
+                        AccessStamp(ref, access("north"), asOf = 4, epoch = 1, from = 1, until = 3),
+                        AccessStamp(ref, access("west"), asOf = 4, epoch = 1, from = 1, until = 3),
                     ),
                 ).assert().isEqualTo(4)
                 documents(1..2, ref).assert().containsExactly(access("west") to 4, access("west") to 4)
                 // Of two versions, the later stays.
                 sink.stampAll(
                     listOf(
-                        AccessStamp(ref, access("south"), asOf = 6, from = 1, until = 3),
-                        AccessStamp(ref, access("north"), asOf = 5, from = 1, until = 3),
+                        AccessStamp(ref, access("south"), asOf = 6, epoch = 1, from = 1, until = 3),
+                        AccessStamp(ref, access("north"), asOf = 5, epoch = 1, from = 1, until = 3),
                     ),
                 ).assert().isEqualTo(2)
                 documents(1..2, ref).assert().containsExactly(access("south") to 6, access("south") to 6)
@@ -156,7 +156,7 @@ class ElasticsearchEventSinkUnrefreshedStampTest {
         sink.write(listOf(record(1, access("east"))))
         ElasticsearchFixture.client.indices().delete { it.index(ElasticsearchIndices.concreteOf(index)) }.await()
         val refused = assertThrows<IllegalStateException> {
-            runBlocking { sink.stamp(ref, access("west"), asOf = 1, from = 1, until = 2) }
+            runBlocking { sink.stamp(AccessStamp(ref, access("west"), asOf = 1, epoch = 1, from = 1, until = 2)) }
         }
         refused.message.assert().contains("[$index] does not exist")
         ElasticsearchFixture.client.indices().exists { it.index(index) }.await().value().assert().isFalse()
@@ -170,8 +170,8 @@ class ElasticsearchEventSinkUnrefreshedStampTest {
             (searchable() + searchable(other)).assert().isEqualTo(0L)
             sink.stampAll(
                 listOf(
-                    AccessStamp(ref, access("west"), asOf = 2, from = 1, until = 3),
-                    AccessStamp(other, access("north"), asOf = 3, from = 1, until = 4),
+                    AccessStamp(ref, access("west"), asOf = 2, epoch = 1, from = 1, until = 3),
+                    AccessStamp(other, access("north"), asOf = 3, epoch = 1, from = 1, until = 4),
                 ),
             ).assert().isEqualTo(5)
             documents(1..2).assert().containsExactly(access("west") to 2, access("west") to 2)
