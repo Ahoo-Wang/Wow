@@ -205,6 +205,12 @@ export interface TopologyContext {
 }
 
 
+/** - key: `ops.TopologyReads` */
+export interface TopologyReads {
+  contexts: { context: string; failure?: string | null; lastReadAt?: string | null; }[];
+}
+
+
 /**
  * A bounded context was removed from the topology
  * - key: `ops.topology.TopologyRemoved`

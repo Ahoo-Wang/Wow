@@ -30,6 +30,7 @@ import {
   type TopologyFilters,
   type TopologyRecord,
 } from "./topologyGraph.ts";
+import type { TopologyContextRead } from "./topologyService.ts";
 import type { TopologyWords } from "./topologyWords.ts";
 import type { TopologySelection } from "./types.ts";
 
@@ -39,6 +40,8 @@ interface Props {
   filters: TopologyFilters;
   zoom: number;
   selection: TopologySelection | null;
+  readByContext?: ReadonlyMap<string, TopologyContextRead> | null;
+  readsUnavailable?: boolean;
   words: TopologyWords;
   onSelect: (sel: TopologySelection | null) => void;
   onDrill: (contextName: string) => void;
@@ -105,6 +108,8 @@ export const TopologyL1Canvas = memo(function TopologyL1Canvas({
   filters,
   zoom,
   selection,
+  readByContext = null,
+  readsUnavailable = false,
   words,
   onSelect,
   onDrill,
@@ -485,6 +490,19 @@ export const TopologyL1Canvas = memo(function TopologyL1Canvas({
         const isSelected =
           selection?.type === "context" && selection.id === ctx.name;
         const isDimmed = activeCtxSet !== null && !activeCtxSet.has(ctx.name);
+        const readState = !ctx.placeholder ? readByContext?.get(ctx.name) : undefined;
+        const cardBadge =
+          ctx.placeholder || (readByContext === null && !readsUnavailable)
+            ? null
+            : readsUnavailable
+              ? { label: words.readUnknownShort, failed: false }
+              : !readState
+                ? { label: words.notListedShort, failed: false }
+                : readState.failure
+                  ? { label: words.readFailedShort, failed: true }
+                  : readState.lastReadAt === null
+                    ? { label: words.readUnknownShort, failed: false }
+                    : null;
 
         return (
           <div
@@ -509,8 +527,22 @@ export const TopologyL1Canvas = memo(function TopologyL1Canvas({
               }`}
             >
               <div className="min-w-0">
-                <div title={ctx.name} className="truncate font-mono text-sm font-bold">
-                  {ctx.name}
+                <div className="flex items-center gap-1.5">
+                  <div title={ctx.name} className="truncate font-mono text-sm font-bold">
+                    {ctx.name}
+                  </div>
+                  {cardBadge ? (
+                    <span
+                      data-testid={`topology-card-status-${ctx.name}`}
+                      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                        cardBadge.failed
+                          ? "bg-destructive/15 text-destructive"
+                          : "bg-muted text-muted-foreground"
+                      }`}
+                    >
+                      {cardBadge.label}
+                    </span>
+                  ) : null}
                 </div>
                 <div
                   title={ctx.placeholder ? words.placeholderContext : ctx.service}

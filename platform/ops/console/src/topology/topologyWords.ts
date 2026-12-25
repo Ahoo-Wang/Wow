@@ -123,6 +123,15 @@ export interface TopologyWords {
   eventKicker: string;
   handlerKicker: string;
   versionLabel: string;
+  lastReadLabel: string;
+  freshnessUnknown: string;
+  freshnessFailed: string;
+  freshnessNotListed: string;
+  freshnessUnavailable: string;
+  failingReadsBanner: string;
+  readFailedShort: string;
+  readUnknownShort: string;
+  notListedShort: string;
   creationLabel: string;
   revisionLabel: string;
   httpRoutesHeading: string;
@@ -213,9 +222,9 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     upstreamOnly: "Upstream domain (no subscriptions)",
     noSubscriptions: "No subscriptions in this context",
     loading: "Loading static topology…",
-    emptyTitle: "No bounded contexts synced yet",
+    emptyTitle: "No bounded contexts loaded yet",
     emptyHint:
-      "Configure wow.ops.topology.url (or automatic peer discovery such as wow.peer.discovery=dns / ops-service) on your services so they sync their Manifest on startup, or import local manifest.json files to preview.",
+      "List each service context under wow.peers.<context> with contract: manifest and its internal port url on the ops service (and allow ops pods in each service's internal NetworkPolicy), or import local manifest.json files to preview.",
     loadFailed: "Could not load static topology",
     cutNotice:
       "The map shows the first {count} active contexts by name: the estate holds more than one read takes, and the rest are not shown.",
@@ -226,7 +235,7 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     removeContext: "Remove from topology",
     removeConfirmTitle: "Remove context from topology?",
     removeConfirmBody:
-      "This removes the decommissioned context from Ops topology. It will reappear if the service syncs its Manifest again.",
+      "Remove this context from ops's wow.peers list first; while it remains listed and answers its Manifest, it will reappear on the next read.",
     removeReasonLabel: "Reason (optional)",
     removeReasonPlaceholder: "e.g. Service decommissioned",
     confirmRemove: "Confirm remove",
@@ -259,6 +268,15 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     eventKicker: "EVENT",
     handlerKicker: "HANDLER",
     versionLabel: "version",
+    lastReadLabel: "last read",
+    freshnessUnknown: "not yet read since this ops node started",
+    freshnessFailed: "read failed",
+    freshnessNotListed: "not listed in wow.peers",
+    freshnessUnavailable: "freshness unavailable",
+    failingReadsBanner: "Manifest read failed for: {contexts}",
+    readFailedShort: "Read failed",
+    readUnknownShort: "Unread",
+    notListedShort: "Unlisted",
     creationLabel: "creation",
     revisionLabel: "revision",
     httpRoutesHeading: "HTTP Routes",
@@ -347,9 +365,9 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     upstreamOnly: "纯上游领域（无订阅处理器）",
     noSubscriptions: "该上下文暂无订阅处理器",
     loading: "正在加载静态拓扑…",
-    emptyTitle: "尚未同步任何限界上下文",
+    emptyTitle: "尚未读取到任何限界上下文",
     emptyHint:
-      "在业务服务中配置 wow.ops.topology.url（或启用自动对端发现，如 wow.peer.discovery=dns / ops-service）即可在启动时自动同步 Manifest，也可点击「导入 Manifest」本地预览。",
+      "在运维服务的 wow.peers.<context> 中列出要展示的上下文（设置 contract: manifest 与该服务内部端口 url，并在目标服务的内部 NetworkPolicy 中放行 ops Pod），或点击「导入 Manifest」本地预览。",
     loadFailed: "无法加载静态拓扑",
     cutNotice:
       "地图只显示按名称排序的前 {count} 个活跃上下文：上下文多于一次读取所能读到的数量，其余的未显示。",
@@ -360,7 +378,7 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     removeContext: "从拓扑中移除",
     removeConfirmTitle: "确认从拓扑中移除？",
     removeConfirmBody:
-      "将从运维拓扑中移除已下线的上下文；若该服务再次上报 Manifest，则会重新出现。",
+      "请先将其从运维服务的 wow.peers 列表中移除；只要仍在列表中且服务正常应答，下次读取 Manifest 时会重新出现。",
     removeReasonLabel: "原因（可选）",
     removeReasonPlaceholder: "例如：服务已下线",
     confirmRemove: "确认移除",
@@ -393,6 +411,15 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     eventKicker: "事件",
     handlerKicker: "处理器方法",
     versionLabel: "版本",
+    lastReadLabel: "上次读取",
+    freshnessUnknown: "本节点启动后尚未读取",
+    freshnessFailed: "读取失败",
+    freshnessNotListed: "已不在 wow.peers 列表",
+    freshnessUnavailable: "新鲜度未知",
+    failingReadsBanner: "以下上下文读取 Manifest 失败：{contexts}",
+    readFailedShort: "读取失败",
+    readUnknownShort: "未读",
+    notListedShort: "未列出",
     creationLabel: "创建策略",
     revisionLabel: "版本",
     httpRoutesHeading: "HTTP 路由",

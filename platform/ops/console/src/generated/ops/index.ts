@@ -4,5 +4,6 @@ export * from './client.js';
 export * from './contract.js';
 export * from './manifest.js';
 export * from './parked/index.js';
+export * from './routes.js';
 export * from './topology/index.js';
 export * from './types.js';

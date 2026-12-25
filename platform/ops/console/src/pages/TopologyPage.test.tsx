@@ -238,7 +238,7 @@ describe("TopologyPage", () => {
 
   it("imports local manifest JSON and reports an error when JSON has no contexts", async () => {
     renderTopology([]);
-    expect(await screen.findByText("No bounded contexts synced yet")).toBeVisible();
+    expect(await screen.findByText("No bounded contexts loaded yet")).toBeVisible();
 
     const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]')!;
     const emptyFile = new File([JSON.stringify({ hello: "world" })], "empty.json", {
@@ -387,7 +387,7 @@ describe("TopologyPage", () => {
 
   it("shows empty guidance when no bounded contexts are synced yet", async () => {
     renderTopology([], { locale: "zh-CN" });
-    expect(await screen.findByText("尚未同步任何限界上下文")).toBeVisible();
+    expect(await screen.findByText("尚未读取到任何限界上下文")).toBeVisible();
   });
 
   it("supports toolbar navigation, search selection across all hit kinds, zoom, refresh race guard, filters, exit preview, and mobile inspector", async () => {

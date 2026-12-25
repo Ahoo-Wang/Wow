@@ -113,11 +113,28 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
   );
   const {
     records: serverRecords,
+    reads: serverReads,
+    readsUnavailable,
     cut: serverCut,
     loading,
     load,
     mountedRef,
   } = useTopologyRead(topology, loadFailed);
+  const readByContext = useMemo(
+    () =>
+      importedRecords !== null || (serverReads.length === 0 && !readsUnavailable)
+        ? null
+        : new Map(serverReads.map((read) => [read.context, read])),
+    [importedRecords, serverReads, readsUnavailable],
+  );
+  const failingReads = useMemo(
+    () =>
+      importedRecords !== null
+        ? []
+        : serverReads.filter((read) => read.failure !== null),
+    [importedRecords, serverReads],
+  );
+  const showReadsUnavailable = importedRecords === null && readsUnavailable;
   const [removing, setRemoving] = useState(false);
 
   const [level, setLevel] = useState<"L1" | "L2">("L1");
@@ -1148,6 +1165,27 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
         </div>
       ) : null}
 
+      {failingReads.length > 0 ? (
+        <div className="shrink-0 px-4 pt-3" data-testid="topology-failing-reads">
+          <Alert variant="destructive">
+            <AlertDescription>
+              {words.failingReadsBanner.replace(
+                "{contexts}",
+                failingReads
+                  .map((r) => `${r.context} (${r.failure})`)
+                  .join(", "),
+              )}
+            </AlertDescription>
+          </Alert>
+        </div>
+      ) : showReadsUnavailable ? (
+        <div className="shrink-0 px-4 pt-3" data-testid="topology-reads-unavailable">
+          <Alert>
+            <AlertDescription>{words.freshnessUnavailable}</AlertDescription>
+          </Alert>
+        </div>
+      ) : null}
+
       {/* Workspace: Canvas + Inspector */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -1214,6 +1252,8 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
                         filters={filters}
                         zoom={zoom}
                         selection={effectiveSelection}
+                        readByContext={readByContext}
+                        readsUnavailable={showReadsUnavailable}
                         words={words}
                         onSelect={setSelection}
                         onDrill={(ctxName) => drillIntoContext(ctxName)}
@@ -1325,6 +1365,8 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
             activeContext={resolvedContext}
             records={records}
             crossLinks={crossLinks}
+            readByContext={readByContext}
+            readsUnavailable={showReadsUnavailable}
             ofFirst={ofFirst}
             selection={effectiveSelection}
             canRemove={isOperator(caller)}

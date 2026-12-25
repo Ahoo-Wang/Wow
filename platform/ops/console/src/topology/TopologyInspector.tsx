@@ -20,6 +20,7 @@ import {
   type CrossContextLink,
   type TopologyRecord,
 } from "./topologyGraph.ts";
+import type { TopologyContextRead } from "./topologyService.ts";
 import type { TopologyWords } from "./topologyWords.ts";
 import type { TopologySelection } from "./types.ts";
 
@@ -28,6 +29,10 @@ interface Props {
   activeContext: string | null;
   records: readonly TopologyRecord[];
   crossLinks: readonly CrossContextLink[];
+  /** Latest per-context Manifest read freshness (omitted for local imported preview). */
+  readByContext?: ReadonlyMap<string, TopologyContextRead> | null;
+  /** True when the freshness endpoint could not be read. */
+  readsUnavailable?: boolean;
   /** Set when the estate was read cut: what the counts are the first of (#9105). */
   ofFirst?: string | null;
   selection: TopologySelection | null;
@@ -46,6 +51,8 @@ export const TopologyInspector = memo(function TopologyInspector({
   activeContext,
   records,
   crossLinks,
+  readByContext = null,
+  readsUnavailable = false,
   ofFirst = null,
   selection,
   canRemove,
@@ -84,6 +91,33 @@ export const TopologyInspector = memo(function TopologyInspector({
         {ctx.version ? (
           <div className="font-mono text-xs text-muted-foreground">
             {words.versionLabel}: {ctx.version}
+          </div>
+        ) : null}
+        {!ctx.placeholder && (readByContext !== null || readsUnavailable) ? (
+          <div
+            data-testid="topology-freshness"
+            className={`font-mono text-xs ${
+              readByContext?.get(ctx.name)?.failure
+                ? "text-destructive"
+                : "text-muted-foreground"
+            }`}
+          >
+            {words.lastReadLabel}:{" "}
+            {(() => {
+              if (readsUnavailable) return words.freshnessUnavailable;
+              const read = readByContext?.get(ctx.name);
+              if (!read) return words.freshnessNotListed;
+              const formatted =
+                read.lastReadAt !== null
+                  ? new Date(read.lastReadAt).toISOString()
+                  : null;
+              if (read.failure) {
+                return formatted
+                  ? `${words.freshnessFailed} (${read.failure}) · ${formatted}`
+                  : `${words.freshnessFailed} (${read.failure})`;
+              }
+              return formatted ?? words.freshnessUnknown;
+            })()}
           </div>
         ) : null}
         {level === "L1" && !ctx.placeholder ? (
