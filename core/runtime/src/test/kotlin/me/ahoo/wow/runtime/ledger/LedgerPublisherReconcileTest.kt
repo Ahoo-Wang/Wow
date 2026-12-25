@@ -462,18 +462,18 @@ class LedgerPublisherReconcileTest {
         try {
             // Start only partition 0 of 2 so partition-0 entries are owned while partition-1 entries are not.
             val ids = (1..10).map { "x$it" }
+            val (p0Refs, p1Refs) = ids.map(::cart).partition { Partitioner.partitionOf(it, log.partitions) == 0 }
+            check(p0Refs.size >= 2 && p1Refs.isNotEmpty())
             ids.forEach { appender.append(it) }
             runtime.start(setOf(0))
-            eventually { backingLedger.list(ID).size >= 2 }
+            eventually { backingLedger.list(ID).size == p0Refs.size }
             val ownedViews = ops.list(ID).entries
-            // Park one entry on partition 0 and one on partition 1 directly so both partitions exist in the ledger.
-            val p0Ref = ids.map(::cart).first { Partitioner.partitionOf(it, log.partitions) == 0 }
-            val p1Ref = ids.map(::cart).first { Partitioner.partitionOf(it, log.partitions) == 1 }
+            // Park one partition-1 entry directly so both partitions exist in the ledger.
+            val p0Ref = p0Refs.first()
+            val p1Ref = p1Refs.first()
             ParkedAggregates(backingLedger).park(ParkedAggregate(ID, p1Ref, 1, 1, "partition 1", 1_700_000_000_000L))
             val allViews = ops.list(ID).entries
-            allViews.forEach { view ->
-                ops.owns(view).assert().isEqualTo(ops.owns(view.id, view.entry.ref))
-            }
+            allViews.forEach { ops.owns(it).assert().isEqualTo(ops.owns(it.id, it.entry.ref)) }
             ops.owns(allViews.first { it.entry.ref == p0Ref }).assert().isTrue()
             ops.owns(allViews.first { it.entry.ref == p1Ref }).assert().isFalse()
 
