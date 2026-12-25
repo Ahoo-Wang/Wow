@@ -52,9 +52,9 @@ object RequestContextRules {
             "its body reads the channel the collection, which carries it, fills",
         "$HTTP/query/QueryHandler.kt respond: bodyAndAwait" to
             "its body reads the channel the collection, which carries it, fills",
-        "$HTTP/internal/InternalRoutes.kt routes: async" to
+        "$HTTP/internal/InternalRoutes.kt routes: asyncRecorded" to
             "another node's forward: the command holds what was admitted",
-        "$HTTP/internal/InternalRoutes.kt handleParked: async" to
+        "$HTTP/internal/InternalRoutes.kt handleParked: asyncRecorded" to
             "another node's notification, which names what it is of",
         "$HTTP/internal/FastForwardHandler.kt executeDetached: launch" to
             "another node's forward, on no coroutine",
@@ -81,7 +81,7 @@ object RequestContextRules {
      */
     private val DETACHES = Regex(
         """(?:(?:(?<![\w$])(?:[a-z_]\w*|GlobalScope)|[)\]])\s*(?:\?|!!)?""" +
-            """\.\s*(launch|async|produce|future|promise|actor)""" +
+            """\.\s*(launch|async|asyncRecorded|produce|future|promise|actor)""" +
             """|\.\s*(launchIn|produceIn|shareIn|stateIn|asFlux|asPublisher|bodyAndAwait)""" +
             """|(?<![\w$.])(mono|flux)|(?<!\bfun )(?<![\w$])(subscribe))\s*(?:<[^>(){}]*>\s*)?([({])""",
     )

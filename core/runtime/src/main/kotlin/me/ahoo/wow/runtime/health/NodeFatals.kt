@@ -225,7 +225,7 @@ class NodeFatals(
          * Records [error] on the [NodeFatals] carried by [context] ([contextOf]) when it is a fatal
          * [VirtualMachineError]; does nothing when [context] carries no node loop or [error] is not fatal.
          */
-        internal fun recordIfFatal(context: CoroutineContext, error: Throwable) {
+        fun recordIfFatal(context: CoroutineContext, error: Throwable) {
             val part = context[NodeLoop] ?: return
             if (error is VirtualMachineError) part.fatals.record(part.component, part.name, error)
         }
@@ -263,10 +263,11 @@ data class NodeFatal(
 /**
  * Starts a deferred computation in this scope like [async], recording any fatal [VirtualMachineError] on the scope's
  * [NodeFatals] ([NodeFatals.recordIfFatal]) before rethrowing: unlike `launch`, `async` stores uncaught failures on
- * its [Deferred] and never delivers them to the scope's [CoroutineExceptionHandler] (#11135).
+ * its [Deferred] and never delivers them to the scope's [CoroutineExceptionHandler] (#11135, #11179).
  */
-internal fun <T> CoroutineScope.asyncRecorded(
-    context: CoroutineContext,
+@InternalWowApi
+fun <T> CoroutineScope.asyncRecorded(
+    context: CoroutineContext = EmptyCoroutineContext,
     block: suspend CoroutineScope.() -> T,
 ): Deferred<T> = try {
     async(context) {
