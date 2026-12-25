@@ -35,6 +35,7 @@ import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
@@ -667,6 +668,22 @@ class DatasetAccessSourcesPolicyTest {
             val single = policy.evaluate(queryCaller, contextOf(schemaOf(datasetOf(listOf(primarySource)))))
             DatasetAccess.sourcePredicateOf(single).assert()
                 .isEqualTo("o" to EqualFilter(DatasetAccess.fieldOf(regionAttr), "east"))
+        }
+
+    @Test
+    fun `a source whose policy nobody could decide should refuse the query where a denial masks its columns (#10683)`() =
+        runTest {
+            val maskable = datasetOf(listOf(primarySource.copyRule(AccessRule.Allow), leftMaskSource.copyRule(null)))
+            suspend fun evaluated(decision: SourceAccessDecision) =
+                AccessQueryPolicy(AccessPolicies.NONE, DatasetAccessSourceResolver { _, _, _ -> decision })
+                    .evaluate(callerOf(), contextOf(schemaOf(maskable)))
+
+            val denied = SourceAccessDecision(false, AccessPredicate.Denied, FrameworkCodes.PEER_UNAVAILABLE)
+            (evaluated(denied) as AndFilter).operands.mapNotNull(DatasetAccess::sourcePredicateOf).toMap()["c"]
+                .assert().isEqualTo(MatchNoneFilter)
+            assertThrows<ReadDeniedException> { evaluated(denied.copy(undecided = true)) }
+                .errorCode.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+            assertThrows<IllegalArgumentException> { SourceAccessDecision(authorized = true, undecided = true) }
         }
 
     private fun QueryDatasetAccessSource.copyRule(rule: AccessRule?): QueryDatasetAccessSource =

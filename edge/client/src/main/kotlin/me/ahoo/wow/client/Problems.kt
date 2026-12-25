@@ -303,9 +303,6 @@ object Problems {
         )
     }
 
-    /** The [PeerProblem.serviceCode] of an answer of [status] with [body]. */
-    internal fun serviceCodeOf(status: Int, body: ByteArray): String? = read(status, EMPTY_HEADERS, body).serviceCode
-
     /**
      * The Wow code of a problem's body, its `code`, else the one its `type` names, where the body shows that a Wow
      * service wrote it: it is a framework one, or stands beside a `type` of Wow's or a `retry`, which every problem of a

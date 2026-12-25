@@ -22,12 +22,14 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.client.AccessResolveClient
+import me.ahoo.wow.client.AccessResolveException
 import me.ahoo.wow.client.AccessResolveResult
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.filter.QueryType
+import me.ahoo.wow.query.policy.SourceAccessDecision
 import me.ahoo.wow.spring.boot.http.NodeInternalPort
 import org.junit.jupiter.api.Test
 import org.springframework.web.reactive.function.server.ServerRequest
@@ -63,6 +65,7 @@ class RemoteDatasetAccessSourceResolverTest {
         denied.authorized.assert().isFalse()
         denied.predicate.assert().isSameAs(AccessPredicate.Denied)
         denied.denyCode.assert().isEqualTo("crm.custom.denied")
+        denied.undecided.assert().isFalse()
 
         // Upstream omitting requested aggregate fails closed with PEER_UNAVAILABLE.
         coEvery { client.resolve(alice, any()) } returns emptyMap()
@@ -70,7 +73,52 @@ class RemoteDatasetAccessSourceResolverTest {
         missing.authorized.assert().isFalse()
         missing.predicate.assert().isSameAs(AccessPredicate.Denied)
         missing.denyCode.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+        missing.undecided.assert().isTrue()
+
+        // Explicit upstream AUTH_UNAVAILABLE means the authorizer could not decide: undecided, not denied.
+        coEvery { client.resolve(alice, any()) } returns mapOf(
+            customerType to AccessResolveResult.of(
+                aggregate = customerType,
+                authorized = false,
+                denyCode = FrameworkCodes.AUTH_UNAVAILABLE,
+                policyVersion = "v1",
+                ttlSeconds = 0,
+            ),
+        )
+        resolver.resolve(alice, source, QueryType.LIST).assert().isEqualTo(
+            SourceAccessDecision(false, AccessPredicate.Denied, FrameworkCodes.AUTH_UNAVAILABLE, undecided = true),
+        )
     }
+
+    @Test
+    fun `a failed question should be a denial for who the caller is and undecided for any other reason (#10683)`() =
+        runTest {
+            val client = mockk<AccessResolveClient>()
+            val resolver = RemoteDatasetAccessSourceResolver(client)
+            mapOf(
+                FrameworkCodes.AUTH_UNAUTHENTICATED to false,
+                FrameworkCodes.AUTH_FORBIDDEN to false,
+                FrameworkCodes.AUTH_UNAVAILABLE to true,
+                FrameworkCodes.PEER_UNAVAILABLE to true,
+                FrameworkCodes.NODE_CLOSING to true,
+                FrameworkCodes.ROUTE_NOT_FOUND to true,
+                "crm.broken" to true,
+            ).forEach { (code, undecided) ->
+                coEvery { client.resolve(alice, any()) } throws AccessResolveException(null, code, "failed")
+                resolver.resolve(alice, source, QueryType.LIST).assert().describedAs(code)
+                    .isEqualTo(SourceAccessDecision(false, AccessPredicate.Denied, code, undecided))
+            }
+            // Codeless proxy/mesh 401/403 (peerDecided = false) must stay undecided so LEFT sources are never masked.
+            listOf(
+                401 to FrameworkCodes.AUTH_UNAUTHENTICATED,
+                403 to FrameworkCodes.AUTH_FORBIDDEN,
+            ).forEach { (status, code) ->
+                coEvery { client.resolve(alice, any()) } throws
+                    AccessResolveException(status, code, "proxy", peerDecided = false)
+                resolver.resolve(alice, source, QueryType.LIST).assert().describedAs("proxy $status")
+                    .isEqualTo(SourceAccessDecision(false, AccessPredicate.Denied, code, undecided = true))
+            }
+        }
 
     @Test
     fun `NodeInternalPort accessResolveCallerResolver handles empty, single, and fallback chains`() = runTest {

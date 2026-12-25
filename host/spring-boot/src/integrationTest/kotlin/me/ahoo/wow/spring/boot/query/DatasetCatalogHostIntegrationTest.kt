@@ -342,17 +342,20 @@ class DatasetCatalogHostIntegrationTest {
                     val denied = newResolver().resolve(caller, source, QueryType.COUNT)
                     denied.authorized.assert().isFalse()
                     denied.denyCode.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+                    denied.undecided.assert().isFalse()
 
                     nextBody.set("""{"results":[]}""")
                     val missing = newResolver().resolve(caller, source, QueryType.LIST)
                     missing.authorized.assert().isFalse()
                     missing.denyCode.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+                    missing.undecided.assert().isTrue()
 
                     nextStatus.set(503)
                     nextBody.set("""{"code":"wow.peer.unavailable","title":"down"}""")
                     val failed = newResolver().resolve(caller, source, QueryType.LIST)
                     failed.authorized.assert().isFalse()
                     failed.denyCode.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+                    failed.undecided.assert().isTrue()
                 }
             } finally {
                 authServer.stop(0)

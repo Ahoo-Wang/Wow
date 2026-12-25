@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.spring.boot.query
 
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.currentCoroutineContext
@@ -44,6 +45,8 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.client.AccessResolveClient
+import me.ahoo.wow.client.AccessResolveException
+import me.ahoo.wow.client.AccessResolveResult
 import me.ahoo.wow.client.EndpointResolver
 import me.ahoo.wow.client.ForwardedHeaders
 import me.ahoo.wow.client.Port
@@ -221,6 +224,10 @@ class DatasetPolicyLayersWiringTest {
         field("customer_ssn") { types(QueryValueType.STRING) }
         sensitive("customer_ssn", SensitivityLevel.CONFIDENTIAL, QueryMask.FULL)
     }
+
+    /** The wide dataset with its CRM source joined so that a denial refuses the query, and so that it masks columns. */
+    private val restricted = wideDataset(DatasetJoinAccessMode.RESTRICT, DatasetAccessSourceRole.INNER)
+    private val masked = wideDataset(DatasetJoinAccessMode.MASK_COLUMNS, DatasetAccessSourceRole.LEFT)
 
     private class CapturingBindings : QueryBindings<QueryDataset> {
         var lastFilter: FilterExpression? = null
@@ -409,54 +416,74 @@ class DatasetPolicyLayersWiringTest {
         }
 
     @Test
-    fun `Layer 2 upstream failure fails closed with 403 on RESTRICT and masks to NULL on LEFT MASK_COLUMNS`() =
+    fun `Layer 2 upstream failure refuses the query on RESTRICT and on LEFT MASK_COLUMNS alike (#10683)`() =
         runTest {
-            val deadEndpoints = EndpointResolver { _, _ -> null }
             val client = AccessResolveClient(
                 service = "analytics-service",
-                endpoints = deadEndpoints,
+                endpoints = EndpointResolver { _, _ -> null },
                 identityHeaders = UserCredential.FORWARDED::headers,
             )
-            val sourceResolver = RemoteDatasetAccessSourceResolver(client)
-            val alice = QueryCaller.of(
-                Caller.of(subject = "alice", tenantId = "t1", attributes = mapOf("dept" to listOf("sales"))),
-            )
-            val headers = ForwardedHeaders(mapOf(CoSecIdentity.HEADER to cosecIdentityHeader("alice")))
-
-            // 1. INNER / RESTRICT source fails closed with ReadDeniedException.
-            val restrictEngine = QueryEngine.Builder(Manifest())
-                .datasets(
-                    QueryDatasets(listOf(wideDataset(DatasetJoinAccessMode.RESTRICT, DatasetAccessSourceRole.INNER))),
-                    CapturingBindings(),
-                )
-                .datasetAccessSourceResolver(sourceResolver)
-                .build()
-            val denied = assertThrows<RuntimeException> {
-                withContext(headers) {
-                    restrictEngine.datasets[datasetType]!!.list(ListQuery(MatchAllFilter), alice).toList()
-                }
+            withContext(ForwardedHeaders(mapOf(CoSecIdentity.HEADER to cosecIdentityHeader("alice")))) {
+                refusalOf(client, restricted).assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+                refusalOf(client, masked).assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
             }
-            (denied as QueryError).errorCode.assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
-
-            // 2. LEFT + MASK_COLUMNS masks right-side source to MatchNoneFilter while keeping PRIMARY rows!
-            val maskBindings = CapturingBindings()
-            val maskEngine = QueryEngine.Builder(Manifest())
-                .datasets(
-                    QueryDatasets(
-                        listOf(wideDataset(DatasetJoinAccessMode.MASK_COLUMNS, DatasetAccessSourceRole.LEFT))
-                    ),
-                    maskBindings,
-                )
-                .datasetAccessSourceResolver(sourceResolver)
-                .build()
-            val rows = withContext(headers) {
-                maskEngine.datasets[datasetType]!!.list(ListQuery(MatchAllFilter), alice).toList()
-            }
-            rows.size.assert().isEqualTo(1)
-            val sources = flattenAnd(maskBindings.lastFilter!!)
-                .mapNotNull { DatasetAccess.sourcePredicateOf(it) }.toMap()
-            sources["cust"].assert().isEqualTo(MatchNoneFilter)
+            // A caller without an identity to send is refused, not unanswered: its LEFT source is masked.
+            refusalOf(client, restricted).assert().isEqualTo(FrameworkCodes.AUTH_UNAUTHENTICATED)
+            refusalOf(client, masked).assert().isNull()
         }
+
+    @Test
+    fun `a service that said no masks a LEFT source and one that could not be asked refuses the query (#10683)`() =
+        runTest {
+            val denial = AccessResolveResult.of(customerType, false, "crm.closed", null, "v1", 0)
+            val saidNo = mapOf<String, suspend () -> Map<AggregateType, AccessResolveResult>>(
+                "crm.closed" to { mapOf(customerType to denial) },
+                // The caller has no identity to send, or the service refused it.
+                FrameworkCodes.AUTH_UNAUTHENTICATED to { throw refused(401, FrameworkCodes.AUTH_UNAUTHENTICATED) },
+                FrameworkCodes.AUTH_FORBIDDEN to { throw refused(403, FrameworkCodes.AUTH_FORBIDDEN) },
+            )
+            val notAsked = mapOf<String, suspend () -> Map<AggregateType, AccessResolveResult>>(
+                FrameworkCodes.PEER_UNAVAILABLE to { throw refused(null, FrameworkCodes.PEER_UNAVAILABLE) },
+                FrameworkCodes.NODE_CLOSING to { throw refused(503, FrameworkCodes.NODE_CLOSING) },
+                "crm.broken" to { throw refused(500, "crm.broken") },
+            )
+            (saidNo + notAsked).forEach { (code, answer) ->
+                val client = mockk<AccessResolveClient> { coEvery { resolve(any(), any()) } coAnswers { answer() } }
+                refusalOf(client, restricted).assert().describedAs(code).isEqualTo(code)
+                refusalOf(client, masked).assert().describedAs(code).isEqualTo(code.takeIf { it in notAsked })
+            }
+            // An answer without the aggregate says nothing of it.
+            val silent = mockk<AccessResolveClient> { coEvery { resolve(any(), any()) } returns emptyMap() }
+            refusalOf(silent, restricted).assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+            refusalOf(silent, masked).assert().isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+        }
+
+    private fun refused(status: Int?, code: String) = AccessResolveException(status, code, "refused")
+
+    /**
+     * The code alice's list of the wide [dataset] is refused with, [client] asking for the policy of its CRM source;
+     * null when it answers its row, with that source's columns masked.
+     */
+    private suspend fun refusalOf(client: AccessResolveClient, dataset: QueryDataset): String? {
+        val bindings = CapturingBindings()
+        val engine = QueryEngine.Builder(Manifest())
+            .datasets(QueryDatasets(listOf(dataset)), bindings)
+            .datasetAccessSourceResolver(RemoteDatasetAccessSourceResolver(client))
+            .build()
+        val alice = QueryCaller.of(
+            Caller.of(subject = "alice", tenantId = "t1", attributes = mapOf("dept" to listOf("sales"))),
+        )
+        val rows = try {
+            engine.datasets[datasetType]!!.list(ListQuery(MatchAllFilter), alice).toList()
+        } catch (refusal: RuntimeException) {
+            bindings.lastFilter.assert().isNull()
+            return (refusal as QueryError).errorCode
+        }
+        rows.assert().hasSize(1)
+        flattenAnd(bindings.lastFilter!!).mapNotNull { DatasetAccess.sourcePredicateOf(it) }.toMap()["cust"]
+            .assert().isEqualTo(MatchNoneFilter)
+        return null
+    }
 
     @Test
     @Suppress("LongMethod")

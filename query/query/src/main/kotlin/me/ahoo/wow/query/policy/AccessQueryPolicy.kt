@@ -326,13 +326,22 @@ class AccessPolicies private constructor(
 /**
  * Result of resolving access for one governed source of a wide-table dataset: whether the caller is [authorized]
  * (source `ReadAuthorizer`) and the row-level [predicate] when authorized.
+ *
+ * One not authorized was denied, by who decides the policy or for who the caller is, unless it is [undecided]: nobody
+ * who decides the policy could be asked, or gave an answer. A denial may leave the source's columns empty; an undecided
+ * one never does, since a total over them would go missing as if the service had said no: the whole query is refused.
  */
 @InternalWowApi
 data class SourceAccessDecision(
     val authorized: Boolean,
     val predicate: AccessPredicate = AccessPredicate.Allowed,
     val denyCode: String = FrameworkCodes.AUTH_FORBIDDEN,
-)
+    val undecided: Boolean = false,
+) {
+    init {
+        require(!(authorized && undecided)) { "An undecided access is not authorized." }
+    }
+}
 
 /**
  * Fallback resolver for governed dataset sources whose policy is neither hosted locally in [AccessPolicies] nor
@@ -348,6 +357,10 @@ fun interface DatasetAccessSourceResolver {
 
     @InternalWowApi
     companion object {
+        /**
+         * Fails closed as a denial ([SourceAccessDecision.undecided] is `false`), so direct engine builds without a
+         * remote resolver still mask `LEFT + MASK_COLUMNS` sources.
+         */
         @JvmField
         val FAIL_CLOSED: DatasetAccessSourceResolver = DatasetAccessSourceResolver { _, _, _ ->
             SourceAccessDecision(authorized = false, predicate = AccessPredicate.Denied)
@@ -447,7 +460,8 @@ class AccessQueryPolicy @JvmOverloads constructor(
     /**
      * Evaluates every governed source of a wide-table [dataset]: skips `REFERENCE_ONLY`, resolves local policy ->
      * Layer 1 declarative IR -> [sourceResolver] (fail-closed), throws [ReadDeniedException] on `PRIMARY`/`INNER`/
-     * `RESTRICT` denial, and masks to `MatchNoneFilter` on `LEFT + MASK_COLUMNS` denial.
+     * `RESTRICT` denial and on any [undecided][SourceAccessDecision.undecided] source, and masks to `MatchNoneFilter` on
+     * `LEFT + MASK_COLUMNS` denial.
      */
     private suspend fun datasetSources(
         dataset: QueryDataset,
@@ -469,7 +483,9 @@ class AccessQueryPolicy @JvmOverloads constructor(
         val restrictions = active.map { source ->
             val decision = resolveSource(caller, source, operation)
             if (!decision.authorized) {
-                if (source.role == DatasetAccessSourceRole.LEFT && source.mode == DatasetJoinAccessMode.MASK_COLUMNS) {
+                val masks = source.role == DatasetAccessSourceRole.LEFT &&
+                    source.mode == DatasetJoinAccessMode.MASK_COLUMNS
+                if (masks && !decision.undecided) {
                     DatasetAccess.sourceRestriction(source.alias, MatchNoneFilter)
                 } else {
                     throw ReadDeniedException(
