@@ -141,15 +141,7 @@ internal class ServiceCommandAdmission(
         command: Command<C>,
         acting: String?,
         coordinator: WaitCoordinator,
-        onRefused: (ErrorInfo) -> Nothing,
-    ): Command<C> = admit(model, command, acting, coordinator, lookUpForm = true, onRefused = onRefused)
-
-    suspend inline fun <C : Any> admit(
-        model: AggregateModel<*>,
-        command: Command<C>,
-        acting: String?,
-        coordinator: WaitCoordinator,
-        lookUpForm: Boolean,
+        lookUpForm: Boolean = true,
         onRefused: (ErrorInfo) -> Nothing,
     ): Command<C> {
         malformed(command, acting)?.let { malformed ->

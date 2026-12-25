@@ -350,7 +350,7 @@ internal class DerivedCommands(
         wait: WaitContext?,
         onRefused: (ErrorInfo) -> Nothing,
     ): Pair<Command<*>, Settlement> {
-        val command = admission.admit(model, derived, acting, coordinator, onRefused)
+        val command = admission.admit(model, derived, acting, coordinator, onRefused = onRefused)
         return command to coordinator.forward(model, command, wait)
     }
 

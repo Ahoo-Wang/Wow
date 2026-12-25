@@ -205,6 +205,24 @@ class CallRetriesTest : CommandGatewayFixtures() {
             retry.duplicate.assert().isTrue()
             retry.ref.assert().isEqualTo(ref)
             asked.single().ref.assert().isEqualTo(ref)
+
+            // Ownerless call (Scope.NONE) to an owner-id aggregate: authorizes on the committed aggregate, not UNADDRESSED.
+            val aliceRef = owned.type.ref(TENANT, "alice")
+            val aliceCommit = gateway(owned).execute(called(aggregateId = null, requestId = "r-alice", call = call()))
+            aliceCommit.ref.assert().isEqualTo(aliceRef)
+            val ownerless = call(scope = Scope.NONE)
+            denied = "alice"
+            val refused = gateway.execute(called(aggregateId = null, requestId = "r-alice", call = ownerless))
+            val unused = gateway.execute(called(aggregateId = null, requestId = "r-alice-unused", call = ownerless))
+            refused.assertRefused(FrameworkCodes.COMMAND_MALFORMED)
+            refused.error.assert().isEqualTo(unused.error)
+            refused.ref.assert().isEqualTo(unused.ref)
+
+            denied = null
+            asked.clear()
+            gateway.execute(called(aggregateId = null, requestId = "r-alice", call = ownerless))
+                .assertCommitted(aliceCommit)
+            asked.single().ref.assert().isEqualTo(aliceRef)
         }
 
     @Test

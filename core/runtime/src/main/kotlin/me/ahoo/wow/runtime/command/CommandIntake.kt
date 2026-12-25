@@ -85,7 +85,8 @@ import kotlin.time.Duration.Companion.seconds
  * - its body, read as its command type, and its fields, as the command and its caller take them
  *   ([FrameworkCodes.COMMAND_MALFORMED], #8089);
  * - its tenant, its aggregate id and the node's validators, and a creation that names no aggregate given its id
- *   ([ServiceCommandAdmission.admit]): that id, and the request of a command the validators refuse, are the store reads here.
+ *   ([ServiceCommandAdmission.admit]): that id, the request of a command the validators refuse, and the request of a
+ *   server-owned command refused for its form are the store reads here.
  *
  * For each command, in its aggregate's lane (one aggregate's commands in order, different aggregates in parallel):
  *

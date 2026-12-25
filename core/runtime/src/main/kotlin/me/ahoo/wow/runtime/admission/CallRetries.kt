@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.admission
 
+import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.caller.TargetScope
@@ -45,9 +46,10 @@ internal fun AggregateModel<*>.commandNamed(name: String): CommandType? =
  * It is told of the commit only when it passes what the first attempt did before its body was read: the call is a
  * service's, its caller is admitted ([CallerAdmission.admit]), and [authorizer] allows the command on its aggregate. It
  * is asked first what step 3 asks, unless it was; where the aggregate is not known without the commit (`@AggregateId`
- * in an unread body, or a non-creating command naming no aggregate), it is asked about the one that committed once that
- * is found and before anything is told of it. A denial keeps the refusal of the form, word for word. A command type the
- * node does not have cannot be authorized: with an authorizer, the outcome of one that committed is unknown.
+ * in an unread body, a non-creating command naming no aggregate, or an owner-id aggregate with no owner), it is asked
+ * about the one that committed once that is found and before anything is told of it. A denial keeps the refusal of the
+ * form, word for word. A command type the node does not have cannot be authorized: with an authorizer, the outcome of
+ * one that committed is unknown.
  *
  * A type a transformer takes is [TransformedRetries]' alone, by the input its commit records (adding or dropping a
  * transformer, or dropping its input type, is not matched here). In-flight attempts not yet committed are not looked up.
@@ -162,10 +164,15 @@ internal class CallRetries(
         )
 
         /**
-         * Whether the aggregate is not known before the commit is found: a dropped type, a body id, or a non-creating
-         * command naming none.
+         * Whether the aggregate is not known before the commit is found: a dropped type, a body id, a non-creating
+         * command naming none, or an owner-id aggregate with no owner.
          */
-        val unread: Boolean = !ref.isAssigned && (type == null || model.idFromBody(type.type) || creation == Creation.NONE)
+        val unread: Boolean = !ref.isAssigned && (
+            type == null ||
+                model.idFromBody(type.type) ||
+                creation == Creation.NONE ||
+                model.idSource == AggregateIdSource.OWNER
+            )
 
         /** The command it is, without its body and what a command's build may refuse. */
         fun unreadCommand(coordinator: WaitCoordinator): Command<Unit> = Command(
