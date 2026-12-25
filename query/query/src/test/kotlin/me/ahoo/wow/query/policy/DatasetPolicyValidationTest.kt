@@ -50,6 +50,7 @@ import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.dataset.declaredDefinition
 import me.ahoo.wow.query.descriptor.SearchDescriptor
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.error.QueryRequestException
@@ -83,8 +84,14 @@ class DatasetPolicyValidationTest {
             types(QueryValueType.INTEGER)
             aliases("margin")
         }
+        field("items") {
+            items { property("secret") { types(QueryValueType.INTEGER) } }
+        }
         sensitive("customer_ssn", SensitivityLevel.CONFIDENTIAL, QueryMask.FULL)
     }
+
+    private fun QueryDataset.viewUnder(decision: DatasetPolicyDecision): EffectiveDataset =
+        EffectiveDataset.of(this, decision, declaredDefinition())
 
     @Test
     @Suppress("LongMethod")
@@ -154,8 +161,9 @@ class DatasetPolicyValidationTest {
                 metrics = listOf(AggregationMetric.First(okField, alias = "first_v", orderBy = deniedField)),
             ),
         )
+        val effective = ds.viewUnder(decision)
         cases.forEach { query ->
-            assertThrows<ReadDeniedException> { DatasetPolicyEnforcement.validateQuery(query, decision, ds) }
+            assertThrows<ReadDeniedException> { effective.validateQuery(query) }
         }
     }
 
@@ -186,8 +194,9 @@ class DatasetPolicyValidationTest {
                 metrics = listOf(AggregationMetric.Count("c")),
             ),
         )
+        val effective = ds.viewUnder(decision)
         blocked.forEach { query ->
-            assertThrows<ReadDeniedException> { DatasetPolicyEnforcement.validateQuery(query, decision, ds) }
+            assertThrows<ReadDeniedException> { effective.validateQuery(query) }
         }
         // AggregationQuery.sort names output aliases, so sorting by an alias matching a protected column name succeeds.
         val aggWithCollidingAlias = AggregationQuery(
@@ -201,7 +210,7 @@ class DatasetPolicyValidationTest {
             ),
             sort = listOf(Sort(QueryField("internal_margin"), Sort.Direction.DESC)),
         )
-        DatasetPolicyEnforcement.validateQuery(aggWithCollidingAlias, decision, ds)
+        effective.validateQuery(aggWithCollidingAlias)
     }
 
     @Test
@@ -295,7 +304,8 @@ class DatasetPolicyValidationTest {
                 put("customer_ssn", "already-masked")
                 put("internal_margin", 9)
             }
-            val enforcedRow = DatasetPolicyEnforcement.applyColumnActions(row, decision, ds)
+            val effective = ds.viewUnder(decision)
+            val enforcedRow = effective.applyRecord(row)
             enforcedRow["amount"].asInt().assert().isEqualTo(42)
             enforcedRow["customer_ssn"].asString().assert().isEqualTo("already-masked")
             enforcedRow.has("customer_email").assert().isFalse()
@@ -312,7 +322,7 @@ class DatasetPolicyValidationTest {
                     ),
                 ),
             )
-            val applied = DatasetPolicyEnforcement.applyDescriptor(withSearch, decision, ds)
+            val applied = effective.applyDescriptor(withSearch)
             applied.record.search!!.fields.assert().containsExactly("region")
             applied.fields.single { it.path == "customer_ssn" }.sensitivity!!.level
                 .assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)

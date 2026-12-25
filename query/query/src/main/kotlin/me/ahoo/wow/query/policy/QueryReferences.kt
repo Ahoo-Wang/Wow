@@ -41,14 +41,15 @@ import me.ahoo.wow.api.query.SortCapable
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.query.dataset.QueryDataset
-import me.ahoo.wow.query.schema.DeclarationValue
-import me.ahoo.wow.query.schema.QueryFieldDeclaration
 
 /**
  * The columns a query reads, each by its whole path: a field inside an expanded or matched element is written
  * relative to it.
  */
-internal class QueryReferences(val dataset: QueryDataset) {
+internal class QueryReferences(
+    val dataset: QueryDataset,
+    private val canonical: (String) -> String,
+) {
     /** Each column with the path the query wrote for it, an alias say. */
     private val written: MutableMap<String, String> = LinkedHashMap()
 
@@ -58,19 +59,18 @@ internal class QueryReferences(val dataset: QueryDataset) {
     /** Those of [columns] whose value is read whole, the columns below them with it. */
     val values: MutableSet<String> = LinkedHashSet()
     var unqualifiedSearch: Boolean = false
-    private val aliases: Map<String, String> = aliasMapOf(dataset)
 
     fun add(field: QueryField<*>, scope: String?): String = add(field.path, scope)
 
     fun add(path: String, scope: String?): String {
-        val column = canonicalize(if (scope == null) path else "$scope.$path", aliases)
+        val column = canonical(if (scope == null) path else "$scope.$path")
         written.putIfAbsent(column, if (scope == null) path else "${written[scope] ?: scope}.$path")
         return column
     }
 
     /** The column [field] the dataset keeps for what [reader] says of the query, which names no column: a system field's. */
     fun addImplied(field: QueryField<*>?, reader: String) {
-        field?.let { implied.putIfAbsent(canonicalize(it.path, aliases), reader) }
+        field?.let { implied.putIfAbsent(canonical(it.path), reader) }
     }
 
     fun addValue(field: QueryField<*>, scope: String?) {
@@ -89,36 +89,15 @@ internal class QueryReferences(val dataset: QueryDataset) {
                 ?.let { "A column within [${written[it]}]" }
 }
 
-/** Every alias [dataset] declares, at any depth, and the column it names. */
-internal fun aliasMapOf(dataset: QueryDataset): Map<String, String> = buildMap {
-    dataset.declaration.fields.forEach { (field, declaration) -> putAliases(field.path, declaration) }
-}
-
-private fun MutableMap<String, String>.putAliases(path: String, declaration: QueryFieldDeclaration) {
-    declaration.aliases.orNull().orEmpty().forEach { alias -> put(alias.path, path) }
-    declaration.properties.orNull().orEmpty().forEach { (name, property) -> putAliases("$path.$name", property) }
-    declaration.items.orNull()?.let { putAliases(path, it) }
-    declaration.alternatives.orNull().orEmpty().forEach { putAliases(path, it) }
-}
-
-private fun <T> DeclarationValue<T>.orNull(): T? = (this as? DeclarationValue.Set)?.value
-
-/** [path] with the alias it is, or starts with, replaced by the column it names: `addr.city` → `address.city`. */
-internal fun canonicalize(path: String, aliases: Map<String, String>): String {
-    if (aliases.isEmpty()) return path
-    var end = path.length
-    while (end > 0) {
-        aliases[path.substring(0, end)]?.let { return it + path.substring(end) }
-        end = path.lastIndexOf('.', end - 1)
-    }
-    return path
-}
-
 internal fun matchesProtected(path: String, protected: Set<String>): String? =
     protected.firstOrNull { col -> path == col || path.startsWith("$col.") }
 
-internal fun referencedColumns(query: Any, dataset: QueryDataset): QueryReferences {
-    val refs = QueryReferences(dataset)
+internal fun referencedColumns(
+    query: Any,
+    dataset: QueryDataset,
+    canonical: (String) -> String,
+): QueryReferences {
+    val refs = QueryReferences(dataset, canonical)
     if (query is FilterCapable<*>) collectFilter(query.filter, refs, null)
     // AggregationQuery.sort names output aliases (groupBy/metric aliases), never raw dataset columns.
     if (query is SortCapable && query !is AggregationQuery) query.sort.forEach { refs.add(it.field, null) }

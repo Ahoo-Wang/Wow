@@ -18,13 +18,16 @@ import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
-import me.ahoo.wow.query.dataset.QueryDataset
-import me.ahoo.wow.query.schema.DeclarationValue
-import me.ahoo.wow.query.schema.QueryFieldDeclaration
+import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryFieldSchema
+import me.ahoo.wow.query.schema.QueryMask
+import me.ahoo.wow.query.schema.QuerySensitivityPolicy
+import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.QueryViolation
+import me.ahoo.wow.query.schema.mayHold
 import me.ahoo.wow.query.schema.requireValid
+import me.ahoo.wow.query.schema.toPathTemplate
 
 /**
  * Unified protection verdict for one column across query validation, response shaping, audit reporting, and descriptor
@@ -104,23 +107,16 @@ data class ColumnVerdict(
         /**
          * Dynamic protection verdict of a Layer 3 [ColumnAction].
          *
-         * [ColumnAction.MASK] produces [Shown.MASKED] only for proven scalar text columns ([textValued]); non-text
-         * columns (numbers, booleans, arrays, objects, or untyped fields) resolve to [Shown.NULLED] so responses keep
-         * their declared wire types instead of injecting string literals. When a column already carries a static mask
-         * ([staticallyMasked]), dynamic [ColumnAction.MASK] yields [MASKED_COMPARABLE] so joining with its static
-         * verdict preserves static comparability and mask shape.
+         * [ColumnAction.MASK] is unconditionally non-comparable and yields [Shown.MASKED] only for proven scalar text
+         * columns ([textValued]); non-text columns (numbers, booleans, arrays, objects, or untyped fields) resolve to
+         * [Shown.NULLED] so responses keep their declared wire types instead of injecting string literals.
          */
         fun fromDynamic(
             action: ColumnAction,
             textValued: Boolean,
-            staticallyMasked: Boolean = false,
         ): ColumnVerdict = when (action) {
             ColumnAction.ALLOW -> PLAIN
-            ColumnAction.MASK -> when {
-                staticallyMasked -> MASKED_COMPARABLE
-                textValued -> MASKED
-                else -> NULLED
-            }
+            ColumnAction.MASK -> if (textValued) MASKED else NULLED
             ColumnAction.REDACT -> NULLED
             ColumnAction.DENY -> ABSENT
         }
@@ -144,48 +140,44 @@ internal fun QueryFieldSchema.requireAggregatable(logical: QueryField<*>) {
     requireValid(!staticVerdict(aggregation = true).withheld) { QueryViolation.ProtectedAggregation(logical) }
 }
 
-/**
- * Resolves the [QueryFieldDeclaration] at [canonicalPath] within [dataset], descending through object properties,
- * array items, and union alternatives.
- */
-internal fun fieldDeclarationOf(dataset: QueryDataset, canonicalPath: String): QueryFieldDeclaration? {
-    if (!QueryField.isPath(canonicalPath)) return null
-    dataset.declaration.fields[QueryField(canonicalPath)]?.let { return it }
-    val segments = canonicalPath.split('.')
-    if (segments.size < 2) return null
-    val root = dataset.declaration.fields[QueryField(segments.first())] ?: return null
-    return descendDeclaration(root, segments.drop(1))
+/** [path] with the alias it is, or starts with, replaced by the canonical column path it names. */
+internal fun LogicalQuerySchema.canonicalPath(path: String): String =
+    if (QueryField.isPath(path)) canonical(QueryField(path)).path else path
+
+/** The canonical path of [column], or `null` when no response of this model may hold a value there. */
+internal fun LogicalQuerySchema.columnOf(column: String): String? {
+    if (!QueryField.isPath(column)) return null
+    val path = canonical(QueryField(column)).path
+    val segments = path.split('.')
+    return path.takeIf { root.properties[segments.first()]?.mayHold(segments.drop(1)) == true }
 }
 
-private fun descendDeclaration(declaration: QueryFieldDeclaration, segments: List<String>): QueryFieldDeclaration? {
-    if (segments.isEmpty()) return declaration
-    val head = segments.first()
-    val tail = segments.drop(1)
-    (declaration.properties as? DeclarationValue.Set)?.value?.get(head)?.let { child ->
-        return descendDeclaration(child, tail)
-    }
-    (declaration.items as? DeclarationValue.Set)?.value?.let { item ->
-        descendDeclaration(item, segments)?.let { return it }
-    }
-    (declaration.alternatives as? DeclarationValue.Set)?.value?.forEach { alt ->
-        descendDeclaration(alt, segments)?.let { return it }
-    }
-    return null
+/** The logical value at the canonical [path], or `null` where the model describes none. */
+internal fun LogicalQuerySchema.valueAt(path: String): QueryValueSchema? =
+    if (QueryField.isPath(path)) value(QueryField(path).toPathTemplate()) else null
+
+/** The static protection verdict at the canonical [path] (strictest across union alternatives). */
+internal fun LogicalQuerySchema.staticVerdict(path: String): ColumnVerdict {
+    val node = valueAt(path) ?: return ColumnVerdict.PLAIN
+    return node.staticVerdict(sensitivity)
 }
 
-/**
- * Whether [declaration] proves this column holds only scalar text (`QueryValueType.STRING`). Only a proven text column
- * accepts a masked string literal under dynamic `MASK`; any other column resolves to [ColumnVerdict.Shown.NULLED].
- */
-internal fun isTextValued(declaration: QueryFieldDeclaration?): Boolean {
-    if (declaration == null) return false
-    val kind = (declaration.kind as? DeclarationValue.Set)?.value
-    if (kind != null && kind != QueryValueKind.SCALAR) return false
-    if ((declaration.properties as? DeclarationValue.Set)?.value?.isNotEmpty() == true) return false
-    if ((declaration.items as? DeclarationValue.Set)?.value != null) return false
-    if ((declaration.additionalProperties as? DeclarationValue.Set)?.value != null) return false
-    val alternatives = (declaration.alternatives as? DeclarationValue.Set)?.value
-    if (!alternatives.isNullOrEmpty()) return alternatives.all(::isTextValued)
-    val types = (declaration.valueTypes as? DeclarationValue.Set)?.value ?: return false
-    return types == setOf(QueryValueType.STRING)
+private fun QueryValueSchema.staticVerdict(policy: QuerySensitivityPolicy): ColumnVerdict {
+    if (kind == QueryValueKind.UNION) {
+        return alternatives.map { it.staticVerdict(policy) }.fold(ColumnVerdict.PLAIN, ColumnVerdict::join)
+    }
+    val rule = maskRule ?: return ColumnVerdict.PLAIN
+    return ColumnVerdict.fromStatic(
+        level = rule.level,
+        displayComparable = policy.comparable(rule.level),
+        redacted = rule.mask == QueryMask.REDACT,
+    )
 }
+
+/** Whether this value proves it holds only scalar text (`QueryValueType.STRING`). */
+internal val QueryValueSchema.textValued: Boolean
+    get() = when (kind) {
+        QueryValueKind.SCALAR -> valueTypes == setOf(QueryValueType.STRING)
+        QueryValueKind.UNION -> alternatives.all { it.textValued }
+        else -> false
+    }

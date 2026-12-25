@@ -128,29 +128,6 @@ class DatasetPolicyResolverTest {
     }
 
     @Test
-    fun `static CONFIDENTIAL floor cannot be weakened to plaintext ALLOW`() {
-        val permissive = DatasetPolicyDecision.of(
-            columnActions = mapOf(
-                "customer_ssn" to ColumnAction.ALLOW,
-                "customer_phone" to ColumnAction.ALLOW,
-            ),
-        )
-        val enforced = DatasetPolicyDecisions.enforceConfidentialFloor(permissive, dataset)
-        enforced.columnActions["customer_ssn"].assert().isEqualTo(ColumnAction.REDACT)
-        enforced.columnActions["customer_phone"].assert().isEqualTo(ColumnAction.ALLOW)
-
-        // Stronger DENY on CONFIDENTIAL column is preserved (never downgraded to REDACT).
-        val strict = DatasetPolicyDecision.of(columnActions = mapOf("customer_ssn" to ColumnAction.DENY))
-        DatasetPolicyDecisions.enforceConfidentialFloor(strict, dataset)
-            .columnActions["customer_ssn"].assert().isEqualTo(ColumnAction.DENY)
-
-        // Explicit floor cannot be ALLOW.
-        assertThrownBy<IllegalArgumentException> {
-            DatasetPolicyDecisions.enforceConfidentialFloor(permissive, setOf("customer_ssn"), ColumnAction.ALLOW)
-        }
-    }
-
-    @Test
     fun `DatasetPolicyResolver allOf composes multiple resolvers monotonically`() = runTest {
         val caller = Caller.of(subject = "alice", roles = listOf("analyst"))
         val resolver = DatasetPolicyResolver.allOf(
@@ -211,7 +188,7 @@ class DatasetPolicyResolverTest {
     }
 
     @Test
-    fun `compose, allOf short-circuit, AllOf flattening and empty confidential floor hold invariants`() = runTest {
+    fun `compose, allOf short-circuit, and AllOf flattening hold invariants`() = runTest {
         val caller = Caller.of(subject = "alice")
         val single = DatasetPolicyResolver { _, _, _ -> DatasetPolicyDecision.of(minGroupCount = 3) }
         DatasetPolicyResolver.allOf(listOf(single)).assert().isSameAs(single)
@@ -261,11 +238,5 @@ class DatasetPolicyResolverTest {
             DatasetPolicyDecision.of(rowFilter = AccessPredicate.Denied)
         )
             .assert().isEqualTo(AccessPredicate.Denied)
-
-        // Empty confidential set is a no-op; missing column gets floor applied.
-        val base = DatasetPolicyDecision.ALLOW
-        DatasetPolicyDecisions.enforceConfidentialFloor(base, emptySet()).assert().isSameAs(base)
-        DatasetPolicyDecisions.enforceConfidentialFloor(base, setOf("secret"))
-            .columnActions["secret"].assert().isEqualTo(ColumnAction.REDACT)
     }
 }

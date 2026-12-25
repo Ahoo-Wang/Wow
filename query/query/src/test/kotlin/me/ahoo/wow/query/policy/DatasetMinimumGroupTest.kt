@@ -210,23 +210,32 @@ class DatasetMinimumGroupTest {
     }
 
     @Test
-    fun `a metric's filter that no record of a group meets, or enough of them, keeps the group`(): Unit = runTest {
-        val tens = AggregationMetric.Numeric(
-            AggregationFunction.SUM,
-            AggregationExpression.Field(QueryField("amount")),
-            "tens",
-            EqualFilter(QueryField("amount"), 10),
-        )
-        val query = AggregationQuery(
-            groupBy = listOf(day),
-            metrics = listOf(amount, tens, sumOf("o0", "o0")),
-            sort = listOf(byDay),
-        )
-        val rows = gateway(minGroupCount = 2).aggregate(query, ann).toList()
-        rows.map { it["tens"].asInt() }.assert().containsExactly(20)
-        // Only the metrics asked for, none of the counts the minimum is judged by.
-        rows.single().propertyNames().toList().assert().containsExactlyInAnyOrder("day", "amount", "tens", "o0")
-    }
+    fun `a group is kept only when every metric's filter meets the minimum, hiding zero-count metrics`(): Unit =
+        runTest {
+            val tens = AggregationMetric.Numeric(
+                AggregationFunction.SUM,
+                AggregationExpression.Field(QueryField("amount")),
+                "tens",
+                EqualFilter(QueryField("amount"), 10),
+            )
+            // Including `o0` (0 matching records on the second day) hides that group too.
+            val withEmpty = AggregationQuery(
+                groupBy = listOf(day),
+                metrics = listOf(amount, tens, sumOf("o0", "o0")),
+                sort = listOf(byDay),
+            )
+            gateway(minGroupCount = 2).aggregate(withEmpty, ann).toList().assert().isEmpty()
+
+            val query = AggregationQuery(
+                groupBy = listOf(day),
+                metrics = listOf(amount, tens),
+                sort = listOf(byDay),
+            )
+            val rows = gateway(minGroupCount = 2).aggregate(query, ann).toList()
+            rows.map { it["tens"].asInt() }.assert().containsExactly(20)
+            // Only the metrics asked for, none of the counts the minimum is judged by.
+            rows.single().propertyNames().toList().assert().containsExactlyInAnyOrder("day", "amount", "tens")
+        }
 
     @Test
     fun `a count the query declares is reused, and kept`(): Unit =
@@ -281,14 +290,54 @@ class DatasetMinimumGroupTest {
         // Two match, below a minimum of 3: 0, though the first count stopped at the limit.
         val two = CountQuery(EqualFilter(QueryField("amount"), 10), limit = 1)
         gateway(minGroupCount = 3).count(two, ann).assert().isEqualTo(CountResult(0, exact = false))
-        // None matches: 0, exact, as without a minimum.
+        // None matches: 0, not exact, matching 1..min-1.
         val none = CountQuery(EqualFilter(QueryField("order_id"), "none"), limit = 1)
-        all.count(none, ann).assert().isEqualTo(CountResult(0, exact = true))
+        all.count(none, ann).assert().isEqualTo(CountResult(0, exact = false))
         // A limit at or above the minimum, or none, is counted as asked.
         all.count(CountQuery(MatchAllFilter, limit = 2), ann).assert().isEqualTo(CountResult(2, exact = false))
         all.count(CountQuery(MatchAllFilter), ann).assert().isEqualTo(CountResult(3, exact = true))
         gateway(minGroupCount = null).count(CountQuery(MatchAllFilter, limit = 1), ann).assert()
             .isEqualTo(CountResult(1, exact = false))
+    }
+
+    @Test
+    fun `counts of 0 and 1 to k-1 produce identical answers across count and aggregation`(): Unit = runTest {
+        val gw = gateway(minGroupCount = 2)
+        val zeroFilter = EqualFilter(QueryField("order_id"), "none")
+        val oneFilter = EqualFilter(QueryField("order_id"), "o1")
+
+        // Count: 0 and 1 answer identically without limit, with limit < k, and with limit >= k.
+        listOf(null, 1, 2).forEach { limit ->
+            gw.count(CountQuery(zeroFilter, limit), ann).assert().describedAs("limit=$limit")
+                .isEqualTo(CountResult(0, exact = false))
+                .isEqualTo(gw.count(CountQuery(oneFilter, limit), ann))
+        }
+
+        // Ungrouped aggregation with root filter: 0 and 1 both return no rows.
+        val ungroupedZero = AggregationQuery(filter = zeroFilter, metrics = listOf(AggregationMetric.Count("n")))
+        val ungroupedOne = AggregationQuery(filter = oneFilter, metrics = listOf(AggregationMetric.Count("n")))
+        gw.aggregate(ungroupedZero, ann).toList().assert().isEmpty()
+        gw.aggregate(ungroupedOne, ann).toList().assert().isEmpty()
+
+        // Ungrouped aggregation with filtered metric on a >= k dataset: 0 and 1 both return no rows.
+        val filteredZero = AggregationQuery(metrics = listOf(AggregationMetric.Count("hit", zeroFilter)))
+        val filteredOne = AggregationQuery(metrics = listOf(AggregationMetric.Count("hit", oneFilter)))
+        gw.aggregate(filteredZero, ann).toList().assert().isEmpty()
+        gw.aggregate(filteredOne, ann).toList().assert().isEmpty()
+
+        // Grouped aggregation: a group where a filtered metric matches 0 vs 1 records is hidden in both cases.
+        val groupedZero = AggregationQuery(
+            groupBy = listOf(day),
+            metrics = listOf(amount, sumOf("hit", "none")),
+            sort = listOf(byDay),
+        )
+        val groupedOne = AggregationQuery(
+            groupBy = listOf(day),
+            metrics = listOf(amount, sumOf("hit", "o1")),
+            sort = listOf(byDay),
+        )
+        gw.aggregate(groupedZero, ann).toList().assert().isEmpty()
+        gw.aggregate(groupedOne, ann).toList().assert().isEmpty()
     }
 
     @Test

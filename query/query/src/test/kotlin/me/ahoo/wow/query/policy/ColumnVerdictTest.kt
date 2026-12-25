@@ -96,12 +96,15 @@ import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.dataset.declaredDefinition
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.schema.DeclarationValue
+import me.ahoo.wow.query.schema.MaskRule
 import me.ahoo.wow.query.schema.QueryFieldDeclaration
 import me.ahoo.wow.query.schema.QueryMask
 import me.ahoo.wow.query.schema.QuerySchemaDeclaration
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
@@ -150,6 +153,34 @@ class ColumnVerdictTest {
     }
 
     @Test
+    fun `fromDynamic joined with any static verdict is monotone in action severity and MASK is never comparable`() {
+        val actions = ColumnAction.entries.sortedBy { it.severity }
+        for (static in allVerdicts) {
+            for (textValued in listOf(true, false)) {
+                val joined = actions.map { action ->
+                    val dynamic = ColumnVerdict.fromDynamic(action, textValued)
+                    val combined = static join dynamic
+                    // Never looser than either operand.
+                    if (!static.comparable || !dynamic.comparable) combined.comparable.assert().isFalse()
+                    (combined.shown.rank >= static.shown.rank).assert().isTrue()
+                    (combined.shown.rank >= dynamic.shown.rank).assert().isTrue()
+                    if (action == ColumnAction.MASK) {
+                        combined.comparable.assert().isFalse()
+                    }
+                    combined
+                }
+                // Monotone across ALLOW <= MASK <= REDACT <= DENY.
+                for (i in 0 until joined.lastIndex) {
+                    val looser = joined[i]
+                    val stricter = joined[i + 1]
+                    if (!looser.comparable) stricter.comparable.assert().isFalse()
+                    (stricter.shown.rank >= looser.shown.rank).assert().isTrue()
+                }
+            }
+        }
+    }
+
+    @Test
     fun `static CONFIDENTIAL floor holds even under revealsDisplay and dynamic ALLOW`() {
         ColumnVerdict.fromStatic(
             SensitivityLevel.CONFIDENTIAL,
@@ -183,16 +214,33 @@ class ColumnVerdictTest {
         val effective = EffectiveDataset.of(
             ds,
             DatasetPolicyDecision.of(columnActions = mapOf("secret" to ColumnAction.ALLOW)),
+            ds.declaredDefinition(),
         )
         effective.verdictOf("secret").assert().isEqualTo(ColumnVerdict.MASKED)
         effective.verdictOf("name").assert().isEqualTo(ColumnVerdict.PLAIN)
-        assertThrows<ReadDeniedException> {
-            effective.validateQuery(ListQuery(EqualFilter(QueryField("secret"), "x")))
+        // Static CONFIDENTIAL comparisons are refused by admission even under dynamic ALLOW.
+        val storage = InMemoryDatasetStorage().apply { put("typed", emptyList()) }
+        val engine = QueryEngine.Builder(Manifest())
+            .datasets(QueryDatasets(listOf(ds)), storage)
+            .datasetPolicyResolvers(
+                listOf(
+                    DatasetPolicyResolver { _, _, _ ->
+                        DatasetPolicyDecision.of(columnActions = mapOf("secret" to ColumnAction.ALLOW))
+                    },
+                ),
+            )
+            .build()
+        assertThrows<QuerySchemaValidationException> {
+            kotlinx.coroutines.runBlocking {
+                engine.datasets[ds.name]!!.listResult(
+                    ListQuery(EqualFilter(QueryField("secret"), "x")),
+                    QueryCaller.of(me.ahoo.wow.api.caller.Caller.of(subject = "ann", tenantId = "t1")),
+                )
+            }
         }
     }
 
-    @Test
-    fun `isTextValued and fieldDeclarationOf handle nested properties, maps, unions, and absent paths`() {
+    private fun shapesDataset(): QueryDataset {
         val base = QueryDataset.of(AggregateType("analytics", "shapes")) {
             tenant("tenant_id")
             lineage(QueryDatasetLineage.NONE)
@@ -206,9 +254,17 @@ class ColumnVerdictTest {
         }
         val strDecl = QueryFieldDeclaration(valueTypes = DeclarationValue.Set(setOf(QueryValueType.STRING)))
         val intDecl = QueryFieldDeclaration(valueTypes = DeclarationValue.Set(setOf(QueryValueType.INTEGER)))
+        val maskedStrDecl = QueryFieldDeclaration(
+            valueTypes = DeclarationValue.Set(setOf(QueryValueType.STRING)),
+            maskRule = DeclarationValue.Set(MaskRule(SensitivityLevel.DISPLAY, QueryMask.FULL)),
+        )
         val extraFields = mapOf(
             QueryField("union_text") to QueryFieldDeclaration(alternatives = DeclarationValue.Set(listOf(strDecl, strDecl))),
             QueryField("union_mixed") to QueryFieldDeclaration(alternatives = DeclarationValue.Set(listOf(strDecl, intDecl))),
+            QueryField("union_masked") to QueryFieldDeclaration(
+                alternatives = DeclarationValue.Set(listOf(intDecl, maskedStrDecl)),
+            ),
+            QueryField("extra") to QueryFieldDeclaration(kind = DeclarationValue.Set(QueryValueKind.OBJECT)),
             QueryField("union_obj") to QueryFieldDeclaration(
                 alternatives = DeclarationValue.Set(
                     listOf(
@@ -218,21 +274,46 @@ class ColumnVerdictTest {
                 ),
             ),
         )
-        val ds = base.withDeclaration(QuerySchemaDeclaration(base.declaration.fields + extraFields))
-        isTextValued(fieldDeclarationOf(ds, "scalar_str")).assert().isTrue()
-        isTextValued(fieldDeclarationOf(ds, "map_field")).assert().isFalse()
-        isTextValued(fieldDeclarationOf(ds, "union_text")).assert().isTrue()
-        isTextValued(fieldDeclarationOf(ds, "union_mixed")).assert().isFalse()
-        isTextValued(fieldDeclarationOf(ds, "union_obj.code")).assert().isTrue()
-        isTextValued(fieldDeclarationOf(ds, "union_obj.num")).assert().isFalse()
-        fieldDeclarationOf(ds, "union_obj.missing").assert().isNull()
-        fieldDeclarationOf(ds, "absent.child").assert().isNull()
-        fieldDeclarationOf(ds, "absent").assert().isNull()
+        return base.withDeclaration(QuerySchemaDeclaration(base.declaration.fields + extraFields))
+    }
+
+    @Test
+    fun `LogicalQuerySchema textValued, columnOf, and valueAt handle nested properties, maps, unions, and absent paths`() {
+        val ds = shapesDataset()
+        val definition = ds.declaredDefinition()!!
+        definition.valueAt("scalar_str")!!.textValued.assert().isTrue()
+        definition.valueAt("map_field")!!.textValued.assert().isFalse()
+        definition.valueAt("union_text")!!.textValued.assert().isTrue()
+        definition.valueAt("union_mixed")!!.textValued.assert().isFalse()
+        definition.staticVerdict("union_masked").assert().isEqualTo(ColumnVerdict.MASKED)
+        definition.canonicalPath("").assert().isEqualTo("")
+        definition.valueAt("").assert().isNull()
+        definition.columnOf("").assert().isNull()
+        definition.valueAt("union_obj.code")!!.textValued.assert().isTrue()
+        definition.valueAt("union_obj.num")!!.textValued.assert().isFalse()
+        definition.valueAt("union_obj.missing").assert().isNull()
+        definition.columnOf("absent.child").assert().isNull()
+        definition.columnOf("absent").assert().isNull()
+        val maskStr = DatasetPolicyDecision.of(columnActions = mapOf("scalar_str" to ColumnAction.MASK))
+        assertThrows<ReadDeniedException> { EffectiveDataset.of(ds, maskStr, null) }
+        val openAndMasked = EffectiveDataset.of(
+            ds,
+            DatasetPolicyDecision.of(
+                columnActions = mapOf(
+                    "extra.child" to ColumnAction.MASK,
+                    "union_masked" to ColumnAction.MASK,
+                ),
+            ),
+            definition,
+        )
+        openAndMasked.verdictOf("extra.child").assert().isEqualTo(ColumnVerdict.NULLED)
+        openAndMasked.verdictOf("union_masked").assert().isEqualTo(ColumnVerdict.MASKED)
 
         // Non-dataset system filters and MatchNoneFilter pass without error against denied columns.
         val effective = EffectiveDataset.of(
             ds,
             DatasetPolicyDecision.of(columnActions = mapOf("scalar_str" to ColumnAction.DENY)),
+            definition,
         )
         listOf(
             MatchNoneFilter,
@@ -256,7 +337,7 @@ class ColumnVerdictTest {
                 "untyped" to ColumnAction.MASK,
             ),
         )
-        val effective = EffectiveDataset.of(ds, maskedAll)
+        val effective = EffectiveDataset.of(ds, maskedAll, ds.declaredDefinition())
         effective.verdictOf("name").assert().isEqualTo(ColumnVerdict.MASKED)
         listOf("amount", "rate", "active", "tags", "meta", "untyped").forEach { col ->
             effective.verdictOf(col).assert().describedAs(col).isEqualTo(ColumnVerdict.NULLED)
@@ -285,18 +366,15 @@ class ColumnVerdictTest {
         val base = kotlinx.coroutines.runBlocking {
             engine.datasets[ds.name]!!.describe(QueryEntry.HTTP, QueryCaller.of(null))
         }
-        val allowDesc = EffectiveDataset.of(
+        val definition = ds.declaredDefinition()
+        fun descFor(action: ColumnAction) = EffectiveDataset.of(
             ds,
-            DatasetPolicyDecision.of(columnActions = mapOf("amount" to ColumnAction.ALLOW)),
+            DatasetPolicyDecision.of(columnActions = mapOf("amount" to action)),
+            definition,
         ).applyDescriptor(base)
-        val maskDesc = EffectiveDataset.of(
-            ds,
-            DatasetPolicyDecision.of(columnActions = mapOf("amount" to ColumnAction.MASK)),
-        ).applyDescriptor(base)
-        val denyDesc = EffectiveDataset.of(
-            ds,
-            DatasetPolicyDecision.of(columnActions = mapOf("amount" to ColumnAction.DENY)),
-        ).applyDescriptor(base)
+        val allowDesc = descFor(ColumnAction.ALLOW)
+        val maskDesc = descFor(ColumnAction.MASK)
+        val denyDesc = descFor(ColumnAction.DENY)
 
         allowDesc.version.assert().isNotEqualTo(maskDesc.version)
         maskDesc.version.assert().isNotEqualTo(denyDesc.version)
@@ -320,7 +398,7 @@ class ColumnVerdictTest {
                 "space_id" to ColumnAction.DENY,
             ),
         )
-        val effective = EffectiveDataset.of(ds, decision)
+        val effective = EffectiveDataset.of(ds, decision, ds.declaredDefinition())
 
         val filters: List<FilterExpression> = listOf(
             EqualFilter(field, 1),

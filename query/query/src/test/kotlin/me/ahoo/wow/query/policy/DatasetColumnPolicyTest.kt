@@ -39,6 +39,7 @@ import me.ahoo.wow.api.query.Pagination
 import me.ahoo.wow.api.query.PagingMode
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.SpaceIdFilter
@@ -50,6 +51,7 @@ import me.ahoo.wow.query.dataset.DatasetQueryGateway
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.dataset.declaredDefinition
 import me.ahoo.wow.query.descriptor.ConstraintDescriptor
 import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
 import me.ahoo.wow.query.engine.QueryEngine
@@ -107,6 +109,7 @@ class DatasetColumnPolicyTest {
                 }
             }
         }
+        field("a") { kind(QueryValueKind.OBJECT) }
     }
 
     private fun gateway(
@@ -330,10 +333,12 @@ class DatasetColumnPolicyTest {
         filters.forEach { (filter, column) ->
             val decision = DatasetPolicyDecision.of(columnActions = mapOf(column to ColumnAction.REDACT))
             val query = CountQuery(filter)
+            val scoped = datasetOf(scoped = true)
             assertThrows<ReadDeniedException>(column) {
-                DatasetPolicyEnforcement.validateQuery(query, decision, datasetOf(scoped = true))
+                EffectiveDataset.of(scoped, decision, scoped.declaredDefinition()).validateQuery(query)
             }
-            DatasetPolicyEnforcement.validateQuery(query, decision, datasetOf(scoped = false))
+            val unscoped = datasetOf(scoped = false)
+            EffectiveDataset.of(unscoped, decision, unscoped.declaredDefinition()).validateQuery(query)
         }
     }
 
@@ -345,10 +350,13 @@ class DatasetColumnPolicyTest {
             "region" to ColumnAction.MASK,
             "a.b" to ColumnAction.DENY,
         )
-        fun applied(record: String) = DatasetPolicyEnforcement.applyColumnActions(
-            WowJson.mapper.readTree(record) as ObjectNode,
-            DatasetPolicyDecision.of(columnActions = actions),
+        val effective = EffectiveDataset.of(
             dataset,
+            DatasetPolicyDecision.of(columnActions = actions),
+            dataset.declaredDefinition(),
+        )
+        fun applied(record: String) = effective.applyRecord(
+            WowJson.mapper.readTree(record) as ObjectNode,
         ).toString()
         applied("""{"address":"Lyon","lines":[null,{"price":1},{"sku":null}],"region":null}""").assert()
             .isEqualTo("""{"address":"Lyon","lines":[null,{"price":1},{"sku":null}],"region":null}""")

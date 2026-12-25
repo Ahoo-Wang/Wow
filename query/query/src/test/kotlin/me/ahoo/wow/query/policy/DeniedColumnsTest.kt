@@ -58,7 +58,7 @@ class DeniedColumnsTest {
         identity("order_id")
         lineage(QueryDatasetLineage.NONE)
         storage(InMemoryDatasetStorage.binding("references"))
-        listOf("tenant_id", "currency").forEach { field(it) { types(QueryValueType.STRING) } }
+        listOf("tenant_id", "currency", "tenant").forEach { field(it) { types(QueryValueType.STRING) } }
         field("order_id") {
             types(QueryValueType.STRING)
             reference("sales", "order", tenantField = "tenant_id")
@@ -203,20 +203,20 @@ class DeniedColumnsTest {
     fun `a refusal names a column as the query wrote it`(): Unit = runTest {
         val gateway = gateway(dataset, "shipment.kind", "tenant_id")
         suspend fun refused(filter: FilterExpression) =
-            assertThrows<ReadDeniedException> { gateway.count(CountQuery(filter), caller("ann")) }.message!!
+            assertThrows<ReadDeniedException> { gateway.count(CountQuery(filter), caller("ann")) }.message
         refused(EqualFilter(QueryField("parcel.kind"), "box")).assert().contains("[parcel.kind]")
         refused(
             TenantIdFilter("t1")
         ).assert().contains("The column the tenant filter reads").doesNotContain("tenant_id")
         val any = AggregationQuery(metrics = listOf(AggregationMetric.Any(QueryField("parcel"), "any")))
-        assertThrows<ReadDeniedException> { gateway.aggregate(any, caller("ann")).toList() }.message!!.assert()
+        assertThrows<ReadDeniedException> { gateway.aggregate(any, caller("ann")).toList() }.message.assert()
             .contains("A column within [parcel]").doesNotContain("kind").doesNotContain("shipment")
         assertThrows<ReadDeniedException> {
             gateway.single(
                 SingleQuery(MatchAllFilter, Projection(include = listOf(QueryField("parcel.kind")))),
                 caller("ann"),
             )
-        }.message!!.assert().contains("[parcel.kind]")
+        }.message.assert().contains("[parcel.kind]")
     }
 
     @Test

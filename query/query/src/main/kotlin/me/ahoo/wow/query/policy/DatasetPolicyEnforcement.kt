@@ -23,11 +23,11 @@ import me.ahoo.wow.api.query.RewritableFilter
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.dataset.QueryDataset
-import me.ahoo.wow.query.descriptor.QueryModelDescriptor
 import me.ahoo.wow.query.filter.QueryContext
 import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.mask.MaskedPaths
+import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.spi.auth.Authorization
@@ -41,13 +41,15 @@ import kotlin.coroutines.coroutineContext
  * caller-scoped [EffectiveDataset] projection per operation:
  *
  * - Intersects `rowFilter` strictly via `AND` inside query admission (never loosening source policies).
- * - Enforces the static `CONFIDENTIAL` lineage floor so Layer 3 never downgrades confidential columns to plaintext.
- * - Enforces per-column [ColumnAction] (`DENY`, `REDACT`, `MASK`, `ALLOW`) on query validation, row masking, and
- *   `DESCRIBE` responses, mixing a deterministic column-policy fingerprint into [QueryModelDescriptor.version] so
- *   HTTP `ETag` / `If-None-Match` never bleeds across roles.
+ * - Resolves per-column [ColumnAction] (`DENY`, `REDACT`, `MASK`, `ALLOW`) against the merged [LogicalQuerySchema],
+ *   failing closed on unresolved restrictions and enforcing one [ColumnVerdict] across query validation, row masking,
+ *   audit reporting, and `DESCRIBE` responses, mixing a deterministic column-policy fingerprint into
+ *   [me.ahoo.wow.query.descriptor.QueryModelDescriptor.version] so HTTP `ETag` / `If-None-Match` stays scoped per
+ *   caller policy.
  * - Enforces k-anonymity [DatasetPolicyDecision.minGroupCount] fail-closed on row-level reads (`SINGLE`, `LIST`,
- *   `PAGED`, `CURSOR`, `STREAM`), drops small groups on `AGGREGATION` and `COUNT`, and refuses window metrics whose
- *   values would hold those of hidden groups.
+ *   `PAGED`, `CURSOR`, `STREAM`), normalizes counts below the minimum (`0..minGroupCount-1`) to `0` (`exact = false`),
+ *   drops groups where the group or any metric is computed from fewer than `minGroupCount` records, and refuses window
+ *   metrics whose values would hold those of hidden groups.
  */
 @InternalWowApi
 @OptIn(WowSpi::class)
@@ -59,6 +61,7 @@ internal object DatasetPolicyEnforcement {
     internal class Operation(
         private val resolver: DatasetPolicyResolver,
         private val dataset: QueryDataset,
+        private val definition: suspend () -> LogicalQuerySchema?,
         private val query: Any? = null,
         private val positions: Boolean = false,
     ) : AbstractCoroutineContextElement(Key) {
@@ -80,7 +83,7 @@ internal object DatasetPolicyEnforcement {
 
         suspend fun decide(caller: Caller, action: ReadAction) {
             val decided = evaluate(resolver, dataset, caller, action)
-            val resolved = EffectiveDataset.of(dataset, decided)
+            val resolved = viewOf(dataset, decided, definition)
             if (query != null) {
                 resolved.admitQuery(query, positions)
             } else if (positions) {
@@ -95,6 +98,20 @@ internal object DatasetPolicyEnforcement {
 
         companion object Key : CoroutineContext.Key<Operation>
     }
+
+    /**
+     * Builds the [EffectiveDataset] for [decision], loading [definition] only when [decision] restricts at least one
+     * column beyond [ColumnAction.ALLOW].
+     */
+    internal suspend fun viewOf(
+        dataset: QueryDataset,
+        decision: DatasetPolicyDecision,
+        definition: suspend () -> LogicalQuerySchema?,
+    ): EffectiveDataset = EffectiveDataset.of(
+        dataset = dataset,
+        decision = decision,
+        definition = if (decision.restrictsColumns) definition() else null,
+    )
 
     /**
      * [authorizer], then the Layer 3 policy of the [Operation] under way: a caller [authorizer] refuses is told that
@@ -136,7 +153,7 @@ internal object DatasetPolicyEnforcement {
     internal suspend fun maskedPaths(schema: QueryModelSchema): MaskedPaths =
         coroutineContext[Operation]?.effective?.maskedPaths(schema) ?: MaskedPaths.of(schema)
 
-    /** Evaluates [resolver] for [caller] on [dataset], enforces the static confidential floor, and fails on denial. */
+    /** Evaluates [resolver] for [caller] on [dataset] and fails on denial. */
     suspend fun evaluate(
         resolver: DatasetPolicyResolver,
         dataset: QueryDataset,
@@ -156,54 +173,13 @@ internal object DatasetPolicyEnforcement {
         action: ReadAction,
     ): DatasetPolicyDecision {
         if (caller.service) return DatasetPolicyDecision.ALLOW
-        val enforced = DatasetPolicyDecisions.enforceConfidentialFloor(
-            canonical(resolver.resolve(caller, dataset, action), dataset),
-            dataset,
-        )
-        if (!enforced.authorized) {
+        val decided = resolver.resolve(caller, dataset, action)
+        if (!decided.authorized) {
             throw ReadDeniedException(
-                enforced.denyCode ?: FrameworkCodes.AUTH_FORBIDDEN,
+                decided.denyCode ?: FrameworkCodes.AUTH_FORBIDDEN,
                 "Dataset policy denied ${action.operation} on [${dataset.name}].",
             )
         }
-        return enforced
+        return decided
     }
-
-    /** [decision] with each column under its own name, the strictest action of those it was given under its aliases. */
-    private fun canonical(decision: DatasetPolicyDecision, dataset: QueryDataset): DatasetPolicyDecision {
-        val aliases = aliasMapOf(dataset)
-        if (aliases.isEmpty() || decision.columnActions.keys.all { canonicalize(it, aliases) == it }) return decision
-        val actions = LinkedHashMap<String, ColumnAction>()
-        decision.columnActions.forEach { (column, action) ->
-            actions.merge(canonicalize(column, aliases), action, ColumnAction::stricterOf)
-        }
-        return DatasetPolicyDecision(
-            authorized = decision.authorized,
-            denyCode = decision.denyCode,
-            rowFilter = decision.rowFilter,
-            columnActions = actions,
-            minGroupCount = decision.minGroupCount,
-        )
-    }
-
-    fun protectsPosition(decision: DatasetPolicyDecision, dataset: QueryDataset): Boolean =
-        EffectiveDataset.of(dataset, decision).protectsPosition
-
-    fun deniedColumns(decision: DatasetPolicyDecision, dataset: QueryDataset): DeniedColumns =
-        EffectiveDataset.of(dataset, decision).denied
-
-    fun compileRowFilter(decision: DatasetPolicyDecision, dataset: QueryDataset): FilterExpression =
-        EffectiveDataset.of(dataset, decision).rowFilter
-
-    fun validateQuery(query: Any, decision: DatasetPolicyDecision, dataset: QueryDataset) =
-        EffectiveDataset.of(dataset, decision).validateQuery(query)
-
-    fun applyColumnActions(record: ObjectNode, decision: DatasetPolicyDecision, dataset: QueryDataset): ObjectNode =
-        EffectiveDataset.of(dataset, decision).applyRecord(record)
-
-    fun applyDescriptor(
-        descriptor: QueryModelDescriptor,
-        decision: DatasetPolicyDecision,
-        dataset: QueryDataset,
-    ): QueryModelDescriptor = EffectiveDataset.of(dataset, decision).applyDescriptor(descriptor)
 }

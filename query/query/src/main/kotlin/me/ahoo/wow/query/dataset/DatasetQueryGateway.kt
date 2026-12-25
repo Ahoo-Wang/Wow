@@ -61,9 +61,13 @@ import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.policy.ReadDeniedException
 import me.ahoo.wow.query.policy.allows
 import me.ahoo.wow.query.policy.authorizeOrThrow
+import me.ahoo.wow.query.schema.LogicalQuerySchema
+import me.ahoo.wow.query.schema.PrioritizedQuerySchemaDeclaration
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
+import me.ahoo.wow.query.schema.QuerySchemaDeclaration
+import me.ahoo.wow.query.schema.QuerySchemaMerger
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.unlessUnavailable
 import tools.jackson.databind.node.ObjectNode
@@ -104,6 +108,7 @@ interface DatasetQueryGateway : QueryGateway {
 @OptIn(WowSpi::class)
 class DefaultDatasetQueryGateway private constructor(
     override val dataset: QueryDataset,
+    private val schemaProvider: QueryModelSchemaProvider,
     private val delegate: DefaultQueryGateway,
     private val policyResolver: DatasetPolicyResolver,
 ) : DatasetQueryGateway, QueryGateway by delegate {
@@ -119,6 +124,7 @@ class DefaultDatasetQueryGateway private constructor(
         policyResolver: DatasetPolicyResolver = DatasetPolicyResolver.ALLOW_ALL,
     ) : this(
         dataset = dataset,
+        schemaProvider = schemaProvider,
         delegate = DefaultQueryGateway(
             dataset.name,
             backend,
@@ -157,9 +163,10 @@ class DefaultDatasetQueryGateway private constructor(
     private suspend fun <T> under(
         query: Any?,
         positions: Boolean = false,
+        definition: suspend () -> LogicalQuerySchema? = { schemaProvider.schema().definition },
         block: suspend (DatasetPolicyEnforcement.Operation) -> T,
     ): T {
-        val operation = DatasetPolicyEnforcement.Operation(policyResolver, dataset, query, positions)
+        val operation = DatasetPolicyEnforcement.Operation(policyResolver, dataset, definition, query, positions)
         if (policyResolver === DatasetPolicyResolver.ALLOW_ALL) return block(operation)
         return withContext(operation) { block(operation) }
     }
@@ -171,7 +178,13 @@ class DefaultDatasetQueryGateway private constructor(
         block: () -> Flow<T>,
         read: DatasetPolicyEnforcement.Operation.(T) -> R?,
     ): Flow<R> = flow {
-        val operation = DatasetPolicyEnforcement.Operation(policyResolver, dataset, query, positions)
+        val operation = DatasetPolicyEnforcement.Operation(
+            policyResolver,
+            dataset,
+            { schemaProvider.schema().definition },
+            query,
+            positions,
+        )
         emitAll(block().flowOn(operation).mapNotNull { operation.read(it) })
     }
 
@@ -218,11 +231,12 @@ class DefaultDatasetQueryGateway private constructor(
         }
 
     /**
-     * The count of [query] under the policy's k-anonymity minimum, which its admission decides: a count in
-     * `1..minGroupCount-1` answers 0, not exact. A count that stopped at a [CountQuery.limit] below the minimum is
-     * counted again up to the minimum, then cut to the limit, so a limit never turns a count the minimum lets through
-     * into 0 (#10143). An entry whose count budget is below the minimum refuses that count: it answers 0, not exact, as
-     * a count below the minimum does, so neither the refusal nor its absence tells two counts below it apart.
+     * The count of [query] under the policy's k-anonymity minimum, which its admission decides: every count below the
+     * minimum (`0..minGroupCount-1`) answers `0`, not exact, so zero matches and small matches are indistinguishable.
+     * A count that stopped at a [CountQuery.limit] below the minimum is counted again up to the minimum, then cut to
+     * the limit, so a limit never turns a count the minimum lets through into 0 (#10143). An entry whose count budget
+     * is below the minimum refuses that count: it answers 0, not exact, as a count below the minimum does, so neither
+     * the refusal nor its absence tells two counts below it apart.
      */
     override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult = under(query) { operation ->
         val result = delegate.count(query, caller)
@@ -232,7 +246,7 @@ class DefaultDatasetQueryGateway private constructor(
         val again = min?.takeIf { limit != null && limit < it && !result.exact }
         val whole = again?.let { recount(query, it.toInt(), caller) } ?: result
         when {
-            min != null && whole.count in 1L until min -> CountResult(0L, exact = false)
+            min != null && whole.count < min -> CountResult(0L, exact = false)
             limit != null && whole.count > limit -> CountResult(limit.toLong(), exact = false)
             else -> whole
         }
@@ -277,7 +291,10 @@ class DefaultDatasetQueryGateway private constructor(
     }
 
     override suspend fun effectiveDataset(caller: QueryCaller): EffectiveDataset? = try {
-        under(null) { operation ->
+        under(
+            query = null,
+            definition = { unlessUnavailable { schemaProvider.schema().definition } ?: dataset.declaredDefinition() },
+        ) { operation ->
             if (delegate.allowsDescribe(caller)) operation.effective else null
         }
     } catch (_: ReadDeniedException) {
@@ -496,11 +513,20 @@ internal class UnavailableDatasetQueryGateway(
         if (!authorized) return null
         return try {
             val decision = DatasetPolicyEnforcement.evaluate(policyResolver, dataset, QueryType.DESCRIBE, caller)
-            EffectiveDataset.of(dataset, decision)
+            DatasetPolicyEnforcement.viewOf(dataset, decision) { dataset.declaredDefinition() }
         } catch (_: ReadDeniedException) {
             null
         }
     }
+}
+
+/** Compiles [QueryDataset.declaration] alone into a [LogicalQuerySchema] for unavailable or listing fallbacks. */
+internal fun QueryDataset.declaredDefinition(): LogicalQuerySchema? = unlessUnavailable {
+    QuerySchemaMerger().merge(
+        QuerySchemaDeclaration(emptyMap()),
+        listOf(PrioritizedQuerySchemaDeclaration(0, declaration)),
+        extensionRoots = null,
+    )
 }
 
 /** The binding of [dataset]; a dataset these bindings do not serve fails with an [IllegalArgumentException]. */
