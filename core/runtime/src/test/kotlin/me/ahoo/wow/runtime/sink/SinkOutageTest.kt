@@ -71,6 +71,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -519,13 +520,13 @@ class SinkOutageTest {
         destination.resetPeak()
         val history = SinkHistory(SINK, destination, log)
         val paced = RetryPolicy(maxAttempts = 5, initialBackoff = 80.milliseconds, maxBackoff = 80.milliseconds)
+        val started = System.nanoTime()
         val job = launch(Dispatchers.Default) { history.awaitChecked(0, paced) }
-        eventually { destination.postStartAttempts.get() >= 1 }
-        delay(200.milliseconds)
+        eventually { destination.postStartAttempts.get() >= 3 }
+        val elapsed = (System.nanoTime() - started).nanoseconds
         job.cancelAndJoin()
-        val attempts = destination.postStartAttempts.get()
-        // At 80ms backoff, 200ms allows ~3 attempts; removing delay(wait) spins into hundreds/thousands.
-        attempts.assert().isGreaterThanOrEqualTo(2).isLessThanOrEqualTo(6)
+        // Three attempts require two 80ms backoffs; removing delay(wait) finishes in a few milliseconds.
+        elapsed.assert().isGreaterThanOrEqualTo(140.milliseconds)
     }
 
     @Test
