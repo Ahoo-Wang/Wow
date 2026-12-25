@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.takeWhile
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -347,14 +348,24 @@ internal class StateSourcing(
 /**
  * The log of [ref] handed out a stream of version [actual] where [expected] was next, breaking the `EventLog` contract
  * of contiguous versions from 1. Extends [IllegalStateException]: command execution refuses before deciding, and a state
- * read fails ([StateHistory]), with a message naming the aggregate and both versions and nothing of its data.
+ * read fails ([StateHistory]), with [message] for logs and [detail] for clients naming the aggregate and the missing or
+ * duplicate version and nothing of its data.
  */
-internal class NonContiguousHistoryException(
+@InternalWowApi
+class NonContiguousHistoryException(
     val ref: AggregateRef,
     val expected: Int,
     val actual: Int,
 ) : IllegalStateException("The history of $ref is not contiguous: expected version $expected, got $actual."),
-    AggregateOwnFailure
+    AggregateOwnFailure {
+    /** The client-facing problem detail naming [ref] and the missing or duplicate version, with no domain data. */
+    val detail: String
+        get() = when {
+            actual < expected -> "The history of $ref is inconsistent: version $actual is stored more than once."
+            actual == expected + 1 -> "The history of $ref is incomplete: version $expected is missing."
+            else -> "The history of $ref is incomplete: versions $expected to ${actual - 1} are missing."
+        }
+}
 
 // The kernel's category, which the moved log lines keep.
 private val logger = KotlinLogging.logger(Kernel::class.java.name)

@@ -268,12 +268,13 @@ internal class PartitionPause(
      * already, unless the pause ran out ([SystemicFailureOptions.maxInferredPause]), and when [failure] pauses it: a
      * systemic one, or the recoverable one of the last of [SystemicFailureOptions.failingAggregates] different
      * aggregates within the window. Otherwise it is the aggregate's own: retried within its budget, or, unrecoverable,
-     * parked. A recoverable [AggregateOwnFailure] is always its aggregate's own: it neither ends the pause nor defers its
-     * bound, and leaves the count as it was. [ref] only stands no more for the outage it met before in the pause, for
-     * which a wait would hold on past the bound ([awaitRunning]).
+     * parked. A recoverable [AggregateOwnFailure] (including a `WowProblemException` answered with
+     * `wow.aggregate.history-incomplete`, [AggregateOwnFailure.isOwn]) is always its aggregate's own: it neither ends
+     * the pause nor defers its bound, and leaves the count as it was. [ref] only stands no more for the outage it met
+     * before in the pause, for which a wait would hold on past the bound ([awaitRunning]).
      */
     fun failed(ref: AggregateRef, kind: FailureClass, failure: Throwable, probing: Boolean): Boolean {
-        if (kind == FailureClass.RECOVERABLE && failure is AggregateOwnFailure) {
+        if (kind == FailureClass.RECOVERABLE && AggregateOwnFailure.isOwn(failure)) {
             if (isPaused) {
                 synchronized(this) { pause?.failedAlone(ref) }
             }

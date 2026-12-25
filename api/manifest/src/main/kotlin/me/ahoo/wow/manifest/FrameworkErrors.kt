@@ -147,6 +147,13 @@ object FrameworkErrors {
             "The aggregate is deleted; only RestoreAggregate applies.",
         ),
         ErrorManifest(
+            FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE,
+            500,
+            "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; " +
+                "the problem names the aggregate and the version. A command committed nothing, and a retry fails " +
+                "alike until the log is restored.",
+        ),
+        ErrorManifest(
             FrameworkCodes.COMMAND_BUSY,
             429,
             "The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; " +
@@ -359,6 +366,7 @@ object FrameworkErrors {
         FrameworkCodes.COMMAND_REQUEST_VOIDED to "Request voided",
         FrameworkCodes.COMMAND_CONTENDED to "Command contended",
         FrameworkCodes.AGGREGATE_DELETED to "Aggregate deleted",
+        FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE to "History incomplete",
         FrameworkCodes.COMMAND_BUSY to "Command busy",
         FrameworkCodes.COMMAND_UNKNOWN to "Command outcome unknown",
         FrameworkCodes.COMMAND_FAILED to "Command failed",

@@ -50,6 +50,7 @@ class FrameworkErrorsTest {
                 "wow.command.undeclared-event" to 500,
                 "wow.command.contended" to 409,
                 "wow.aggregate.deleted" to 410,
+                "wow.aggregate.history-incomplete" to 500,
                 "wow.command.busy" to 429,
                 "wow.command.unknown" to 503,
                 "wow.command.decide-timeout" to 504,

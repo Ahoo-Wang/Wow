@@ -43,6 +43,7 @@ import me.ahoo.wow.query.state.StateNotFoundException
 import me.ahoo.wow.query.state.StateNotFoundException.Reason
 import me.ahoo.wow.query.state.StateRead
 import me.ahoo.wow.runtime.state.CommitView
+import me.ahoo.wow.runtime.state.StateHistoryIncompleteException
 import me.ahoo.wow.runtime.state.StateReads
 import me.ahoo.wow.runtime.state.StateReplayLimitException
 import me.ahoo.wow.spi.json.query.SnapshotFields
@@ -95,9 +96,9 @@ import java.time.format.DateTimeParseException
  * which is the log replayed only before the aggregate's first snapshot or with its snapshots off, and, for a
  * `?minVersion=` read of a snapshot below that version, one bounded catch-up of it that does not wait (above); a read
  * of the history on the aggregate at its log's head (below), one bounded catch-up of its snapshot. A caller who may not
- * see the aggregate makes the log be read no further. One case answers every caller before any is checked: an
- * aggregate with no snapshot whose log is longer than the bound, whose latest state is not read at all (400 on the
- * parameter of the read, #7661).
+ * see the aggregate makes the log be read no further. Two cases answer every caller before any is checked: an
+ * aggregate with no snapshot whose log is longer than the bound (400 on the parameter of the read, #7661), and one
+ * whose log lost a version or holds one twice (500 `wow.aggregate.history-incomplete`).
  *
  * The ref's tenant and the scope read in are what [targets] decide, as for a query: the caller's, or
  * the ones `Wow-Scope` names for a caller that may act across scopes or a target the service reserves, which in another
@@ -348,12 +349,14 @@ internal class StateHandler(
 
     /**
      * [read]'s result; a read whose replay is longer than the state reads replay is the client's request asking too
-     * much on [parameter].
+     * much on [parameter], and one whose log lost a version or holds one twice is `wow.aggregate.history-incomplete`.
      */
     private suspend inline fun <T> replaying(parameter: String, read: () -> T): T = try {
         read()
     } catch (tooLong: StateReplayLimitException) {
         throw CommittedStateReads.replayTooLong(tooLong.limit, parameter)
+    } catch (broken: StateHistoryIncompleteException) {
+        throw CommittedStateReads.historyIncomplete(broken)
     }
 
     /**

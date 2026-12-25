@@ -53,6 +53,8 @@ export const FrameworkErrorCodes = {
   COMMAND_CONTENDED: 'wow.command.contended',
   /** 410 Aggregate deleted: The aggregate is deleted; only RestoreAggregate applies. */
   AGGREGATE_DELETED: 'wow.aggregate.deleted',
+  /** 500 History incomplete: The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored. */
+  AGGREGATE_HISTORY_INCOMPLETE: 'wow.aggregate.history-incomplete',
   /** 429 Command busy: The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later. */
   COMMAND_BUSY: 'wow.command.busy',
   /** 503 Command outcome unknown: Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe. */

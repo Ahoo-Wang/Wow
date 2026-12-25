@@ -19,6 +19,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.error.QueryErrors
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.filter.QueryType
 
 /**
@@ -47,9 +48,10 @@ enum class StateRead(val queryType: QueryType) {
  *
  * This is a no-content-disclosure rule, not timing or capacity side-channel resistance: a caller may still distinguish
  * a hidden aggregate from a missing one by response time (for example, `?minVersion=` answers a hidden aggregate at
- * once while a missing aggregate waits, and bounded catch-up duration varies with lag) or by capacity and replay
- * statuses (`429 wow.query.busy` on a full bulkhead, or `400 replay-too-long` when an aggregate has no snapshot and
- * its log exceeds `wow.query.state.max-replay`).
+ * once while a missing aggregate waits, and bounded catch-up duration varies with lag) or by capacity, replay and
+ * history statuses (`429 wow.query.busy` on a full bulkhead, `400 replay-too-long` when an aggregate has no snapshot
+ * and its log exceeds `wow.query.state.max-replay`, or `500 wow.aggregate.history-incomplete` when an aggregate has no
+ * snapshot and its log lost a version or holds one twice).
  */
 @InternalWowApi
 class StateNotFoundException(val ref: AggregateRef, val reason: Reason, detail: String = "No state of $ref.") :
@@ -85,4 +87,16 @@ class InvalidStateReadException(override val message: String, val code: String, 
 
     override val violations: List<Violation>
         get() = listOf(Violation.of(name, code, message))
+}
+
+/**
+ * A state read whose aggregate's log lost a version or holds one twice: [FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE]
+ * (HTTP 500, no retry). [message] names the aggregate and the missing or duplicate version and never its domain data;
+ * [cause] stays server-side.
+ */
+@InternalWowApi
+class IncompleteHistoryException(message: String, cause: Throwable? = null) :
+    QueryExecutionException(message, cause) {
+    override val errorCode: String
+        get() = FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE
 }

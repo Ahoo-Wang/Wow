@@ -28,6 +28,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.NonContiguousHistoryException
 import me.ahoo.wow.kernel.ReplayLimitExceededException
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -196,9 +197,14 @@ class KernelStateReadsTest {
             "a trace" to { lost.trace(cart, 1, 3, 10) },
             "a trace of the lost version" to { lost.trace(cart, 1, 1, 10) },
         ).forEach { (what, read) ->
-            val failure = runCatching { read() }.exceptionOrNull()
-            failure.assert().describedAs(what).isInstanceOf(IllegalStateException::class.java)
-            failure!!.message.assert().describedAs(what).contains(cart.toString()).contains("not contiguous")
+            LoggedEvents.of<KernelStateReads>().use { logged ->
+                val failure = runCatching { read() }.exceptionOrNull()
+                failure.assert().describedAs(what).isInstanceOf(StateHistoryIncompleteException::class.java)
+                failure!!.message.assert().describedAs(what)
+                    .isEqualTo("The history of $cart is incomplete: version 1 is missing.")
+                failure.cause.assert().describedAs(what).isInstanceOf(NonContiguousHistoryException::class.java)
+                logged.messages.filter { "State read of $cart failed:" in it }.assert().describedAs(what).hasSize(1)
+            }
         }
         // An aggregate with no commit is still not found.
         lost.latest(cart.type.ref("t", "none")).assert().isNull()

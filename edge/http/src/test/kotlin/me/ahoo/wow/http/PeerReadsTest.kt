@@ -22,6 +22,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.AggregateIdFilter
 import me.ahoo.wow.api.query.AggregationMetric
@@ -518,6 +519,20 @@ class PeerReadsTest {
             refused.status.assert().isEqualTo(400)
             refused.problemCode().assert().isEqualTo(FrameworkCodes.QUERY_INVALID)
         }
+    }
+
+    @Test
+    fun `a peer state read of an aggregate whose history lost a version answers history-incomplete`(): Unit = runBlocking {
+        val ref = cartType.ref(TENANT, "c-broken")
+        node.http.addItems(ref, 3)
+        node.http.lost = 2
+        val failure = runCatching {
+            client().of(alice).snapshots<Cart>().state("c-broken")
+        }.exceptionOrNull() as WowProblemException
+        failure.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE)
+        failure.status.assert().isEqualTo(500)
+        failure.retry.assert().isEqualTo(RetryAdvice.NONE)
+        failure.message.assert().contains("The history of $ref is incomplete: version 2 is missing.")
     }
 
     private fun Answer.problemCode(): String? = body?.get("code")?.asString()

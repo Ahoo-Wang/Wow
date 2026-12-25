@@ -31,6 +31,7 @@ description: "框架的错误码与 HTTP 状态，以及查询请求被拒时的
 | `wow.command.request-voided` | 409 | `none` | Request voided | The request was voided: its key reservation expired before it committed, and no attempt of it ever commits; send the command again under a new request id. |
 | `wow.command.contended` | 409 | `same-request` | Command contended | Concurrent writers kept winning the version; retrying with the same request id is safe. |
 | `wow.aggregate.deleted` | 410 | `none` | Aggregate deleted | The aggregate is deleted; only RestoreAggregate applies. |
+| `wow.aggregate.history-incomplete` | 500 | `none` | History incomplete | The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored. |
 | `wow.command.busy` | 429 | `same-request` | Command busy | The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later. |
 | `wow.command.unknown` | 503 | `same-request` | Command outcome unknown | Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe. |
 | `wow.command.failed` | 500 | `none` | Command failed | The command's handling failed with an unexpected error; it committed nothing, and a retry fails alike. |

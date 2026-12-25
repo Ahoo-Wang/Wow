@@ -77,13 +77,13 @@ class ErrorResponsesTest {
         ErrorResponses.QUERY.assert().doesNotContain(FrameworkCodes.QUERY_DATASET_NOT_FOUND)
         ErrorResponses.DATASET_QUERY.assert()
             .isEqualTo(ErrorResponses.QUERY + FrameworkCodes.QUERY_DATASET_NOT_FOUND)
-        // An unexpected failure, a 500 whose answer names no code: a state read and a trace list it too.
+        // A broken history (`wow.aggregate.history-incomplete`) and an unexpected failure: a state read and trace list both.
         listOf("/shop/cart/{id}/state", "/shop/cart/{id}/state/trace").forEach { path ->
             responses(operation("get", path))["500"].assert().isEqualTo(ref("responses", "wow.state.500"))
         }
         component("wow.state.500").let {
-            it["description"].assert().isEqualTo(ErrorResponses.UNEXPECTED.second)
-            it.assert().doesNotContainKey("x-wow-error-codes")
+            it["description"].toString().assert().contains(ErrorResponses.UNEXPECTED.second)
+            codes(it).assert().containsExactly(FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE)
         }
         listOf("wow.command.500", "wow.query.500", "wow.descriptor.500").forEach { name ->
             component(name)["description"].toString().assert().describedAs(name)

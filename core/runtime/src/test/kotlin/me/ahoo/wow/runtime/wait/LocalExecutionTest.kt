@@ -22,10 +22,14 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.CommandOutcome
+import me.ahoo.wow.kernel.NonContiguousHistoryException
 import me.ahoo.wow.kernel.UnreadableEventException
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.runtime.Executor
@@ -120,6 +124,48 @@ class LocalExecutionTest {
             error.message.assert()
                 .contains("shop.order.Placed", "revision 1", "version 3", "@Upgrade", "committed nothing")
                 .doesNotContain("unexpected error in")
+        }
+
+    @Test
+    fun `a non-contiguous history should settle as HISTORY_INCOMPLETE naming the aggregate and version`(): Unit =
+        runBlocking {
+            val broken = NonContiguousHistoryException(command.ref, expected = 2, actual = 4)
+            val failingExecutor = mockk<Executor> {
+                coEvery { execute(any(), any(), any()) } throws broken
+            }
+            val local = LocalExecution(failingExecutor, mockk(), Observer.NONE, Clock.systemUTC()) { origin }
+
+            val settlement = local.execute(model, command, null)
+            settlement.cause.assert().isSameAs(broken)
+            settlement.committed.status.assert().isEqualTo(CommandResult.Status.FAILED)
+            val error = settlement.committed.error!!
+            error.code.assert().isEqualTo(ResultCodes.HISTORY_INCOMPLETE)
+            error.message.assert().isEqualTo(
+                "The history of ${command.ref} is incomplete: versions 2 to 3 are missing. " +
+                    "The command committed nothing.",
+            )
+        }
+
+    @Test
+    fun `a WowProblemException with history-incomplete thrown by a decide function stays COMMAND_FAILED`(): Unit =
+        runBlocking {
+            val otherRead = WowProblemException(
+                FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE,
+                500,
+                RetryAdvice.NONE,
+                null,
+                "The history of shop.other/t/x is incomplete: version 2 is missing.",
+                cause = NonContiguousHistoryException(model.type.ref("t", "other"), expected = 2, actual = 3),
+            )
+            val failingExecutor = mockk<Executor> {
+                coEvery { execute(any(), any(), any()) } throws otherRead
+            }
+            val local = LocalExecution(failingExecutor, mockk(), Observer.NONE, Clock.systemUTC()) { origin }
+
+            val settlement = local.execute(model, command, null)
+            settlement.cause.assert().isSameAs(otherRead)
+            settlement.committed.error!!.code.assert().isEqualTo(ResultCodes.FAILED)
+            settlement.committed.error!!.message.assert().contains("unexpected error in", "committed nothing")
         }
 
     @Test

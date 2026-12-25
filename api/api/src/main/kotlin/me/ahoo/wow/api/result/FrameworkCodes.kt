@@ -57,6 +57,12 @@ object FrameworkCodes {
     const val COMMAND_REQUEST_VOIDED: String = "wow.command.request-voided"
     const val COMMAND_CONTENDED: String = "wow.command.contended"
     const val AGGREGATE_DELETED: String = "wow.aggregate.deleted"
+
+    /**
+     * The aggregate's log lost a version or holds one twice, and the command or state read needs it; the problem names
+     * the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored.
+     */
+    const val AGGREGATE_HISTORY_INCOMPLETE: String = "wow.aggregate.history-incomplete"
     const val COMMAND_BUSY: String = "wow.command.busy"
     const val COMMAND_UNKNOWN: String = "wow.command.unknown"
     const val COMMAND_FAILED: String = "wow.command.failed"
@@ -143,6 +149,7 @@ object FrameworkCodes {
         COMMAND_REQUEST_VOIDED,
         COMMAND_CONTENDED,
         AGGREGATE_DELETED,
+        AGGREGATE_HISTORY_INCOMPLETE,
         COMMAND_BUSY,
         COMMAND_UNKNOWN,
         COMMAND_FAILED,

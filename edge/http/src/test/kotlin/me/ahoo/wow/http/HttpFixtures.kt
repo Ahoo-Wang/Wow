@@ -21,6 +21,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
@@ -381,6 +382,14 @@ class HttpNode(
     @Volatile
     var lost: Int? = null
 
+    /** While set, a version every read of [log] yields twice, as a log that stored that stream twice. */
+    @Volatile
+    var twice: Int? = null
+
+    /** While set, every read of [log] throws this failure before touching [log]. */
+    @Volatile
+    var readFailure: RuntimeException? = null
+
     /** The streams read from [log] by [EventLog.read], by the kernel, the state reads and the queries. */
     val streamsRead = AtomicInteger()
 
@@ -388,7 +397,13 @@ class HttpNode(
     private val store: EventLog = object : EventLog by log {
         override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
             ensureAvailable()
-            return log.read(ref, fromVersion, toVersion).filter { it.version != lost }
+            readFailure?.let { throw it }
+            return log.read(ref, fromVersion, toVersion)
+                .filter { it.version != lost }
+                .transform { stream ->
+                    emit(stream)
+                    if (stream.version == twice) emit(stream)
+                }
                 .onEach { streamsRead.incrementAndGet() }
         }
 

@@ -28,10 +28,10 @@ outline: deep
 
 每次状态读取都严格按调用方视角判定可见性：
 
-- **租户与作用域：** 使用调用方租户（具备跨作用域权限时取 `Wow-Scope`）。超出作用域或被访问策略隐藏的状态统一返回 `404 wow.aggregate.not-found` 且不泄露任何内容（仅审计日志记录原因）。需注意，该 `404` 旨在防止内容泄露而非防御时序或容量侧信道：响应耗时（如 `?minVersion=` 对隐藏聚合立即返回而对不存在聚合等待 `wow.query.state.min-version-wait`，且追赶耗时随滞后量变化）或容量/重放错误（`429 wow.query.busy`、`400 wow.query.invalid` / `replay-too-long`）仍可能区分隐藏与不存在的聚合。常规作用域对 `Ownership.OWNER` 校验所有者+空间，对租户级聚合仅校验空间（[谁能读取它](./ownership#who-reads-it)）；配置了访问策略时由策略接管判定（[策略在哪里生效](./ownership#where-a-policy-applies)）。直接拒绝调用方的读取授权器（如角色校验）返回 `403 wow.auth.forbidden`。
+- **租户与作用域：** 使用调用方租户（具备跨作用域权限时取 `Wow-Scope`）。超出作用域或被访问策略隐藏的状态统一返回 `404 wow.aggregate.not-found` 且不泄露任何内容（仅审计日志记录原因）。需注意，该 `404` 旨在防止内容泄露而非防御时序或容量侧信道：响应耗时（如 `?minVersion=` 对隐藏聚合立即返回而对不存在聚合等待 `wow.query.state.min-version-wait`，且追赶耗时随滞后量变化）或容量/重放/历史错误（`429 wow.query.busy`、`400 wow.query.invalid` / `replay-too-long`，或无快照且日志缺失版本或同一版本存在多条时的 `500 wow.aggregate.history-incomplete`）仍可能区分隐藏与不存在的聚合。常规作用域对 `Ownership.OWNER` 校验所有者+空间，对租户级聚合仅校验空间（[谁能读取它](./ownership#who-reads-it)）；配置了访问策略时由策略接管判定（[策略在哪里生效](./ownership#where-a-policy-applies)）。直接拒绝调用方的读取授权器（如角色校验）返回 `403 wow.auth.forbidden`。
 - **历史读取按当前头部鉴权：** `?version=`、`?at=` 与 `/state/trace` 始终基于聚合**此刻**的状态鉴权——将最新状态用日志追赶一次（不等待）后校验调用方。当前有权读取者可见完整历史，无权者任何历史版本均不可见；超出该头部的提交绝不返回。若追赶需重放超过 `wow.query.state.max-replay` 次提交，则退回检查已存储快照：隐藏的调用方返回 `404 wow.aggregate.not-found`，可见调用方返回 `400 wow.query.invalid`（`replay-too-long`，不绑定参数）直至快照追上或重建（遇到状态 schema 不匹配的快照会触发后台重建，不认识新事件字段的旧节点除外）。无快照且日志超过重放上限的聚合，会在鉴权前对所有调用方返回该 `400`。
 - **访问属性实时派生：** 访问策略依据最新状态实时派生的属性判定（与命令一致），因此派生逻辑变更在状态读取上立即生效，而快照查询需待访问遍历重新盖章后生效（[重建与重放](../operate/replay#access-attributes)）。以下三种快照情形在最新状态及已达标 `?minVersion=` 读取时暂保留已存属性：（1）另一状态修订号的快照（待重建或重试停放后更新）；（2）滚动升级期间同修订号但不同 schema 的快照（待下次提交、重建或在认识全部字段的节点重放后更新）；（3）无法解码的快照（每次缓存未命中均重放日志但不重写）。若派生逻辑抛出异常，读取以 `500` 失败。历史读取始终重放至头部并实时派生，因此提升状态修订号并收窄权限时对历史读取立即生效。
-- **脱敏与日志完整性：** 状态与轨迹中的所有事件均遵循与快照查询一致的 `@Sensitive` 脱敏规则（[脱敏与可见性](../reference/masking-and-visibility)）。若状态或轨迹读取在事件日志中间遇到缺失提交，一律返回 `500`，绝不伪装为 `404` 或空轨迹（[故障排查](../operate/troubleshooting#queries-are-refused-or-slow)）。
+- **脱敏与日志完整性：** 状态与轨迹中的所有事件均遵循与快照查询一致的 `@Sensitive` 脱敏规则（[脱敏与可见性](../reference/masking-and-visibility)）。若状态或轨迹读取在事件日志中遇到缺失或重复提交，一律返回 `500 wow.aggregate.history-incomplete` 并写明聚合与版本，绝不伪装为 `404` 或空轨迹（[故障排查](../operate/troubleshooting#queries-are-refused-or-slow)）。
 
 ## 用 ETag 缓存 {#cache-with-etags}
 

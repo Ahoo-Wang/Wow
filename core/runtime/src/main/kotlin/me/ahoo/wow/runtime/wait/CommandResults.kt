@@ -45,6 +45,12 @@ object ResultCodes {
     const val UNKNOWN = FrameworkCodes.COMMAND_UNKNOWN
 
     /**
+     * The aggregate's log lost a version or holds one twice, so its state could not be loaded: the command committed
+     * nothing, and a retry fails alike until the log is restored.
+     */
+    const val HISTORY_INCOMPLETE = FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE
+
+    /**
      * The command's handling threw an unexpected error (a bug in a decide function or an after hook, a missing
      * dependency): it committed nothing, and a retry fails the same way until the service is fixed.
      */

@@ -20,7 +20,9 @@ import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.http.WowPaths
 import me.ahoo.wow.query.engine.CommittedStates
 import me.ahoo.wow.query.engine.ReadFacade
+import me.ahoo.wow.query.state.IncompleteHistoryException
 import me.ahoo.wow.query.state.InvalidStateReadException
+import me.ahoo.wow.runtime.state.StateHistoryIncompleteException
 import me.ahoo.wow.runtime.state.StateReads
 import me.ahoo.wow.runtime.state.StateReplayLimitException
 import tools.jackson.databind.JsonNode
@@ -41,8 +43,13 @@ class CommittedStateReads(
     private val latestTooLong: ((limit: Int) -> InvalidStateReadException)? = { replayTooLong(it) },
     private val reads: () -> StateReads,
 ) : CommittedStates {
-    override suspend fun committed(ref: AggregateRef): Snapshot<JsonNode>? =
-        latestTooLong?.let { bounded(it) { reads().latest(ref) } } ?: reads().latest(ref)
+    override suspend fun committed(ref: AggregateRef): Snapshot<JsonNode>? = try {
+        reads().latest(ref)
+    } catch (replay: StateReplayLimitException) {
+        throw latestTooLong?.invoke(replay.limit) ?: replay
+    } catch (broken: StateHistoryIncompleteException) {
+        throw historyIncomplete(broken)
+    }
 
     override suspend fun committed(ref: AggregateRef, minVersion: Int): Snapshot<JsonNode>? =
         bounded(tooLong) { reads().latest(ref, minVersion) }
@@ -54,7 +61,10 @@ class CommittedStateReads(
             is StateReads.CatchUp.Head -> CommittedStates.CatchUp.Head(result.state)
         }
 
-    /** [read]'s result; a replay past the state reads' bound is [onTooLong] of that bound. */
+    /**
+     * [read]'s result; a replay past the state reads' bound is [onTooLong] of that bound, and an incomplete history is
+     * [historyIncomplete].
+     */
     private inline fun <T> bounded(
         onTooLong: (limit: Int) -> InvalidStateReadException,
         read: () -> T,
@@ -62,6 +72,8 @@ class CommittedStateReads(
         read()
     } catch (replay: StateReplayLimitException) {
         throw onTooLong(replay.limit)
+    } catch (broken: StateHistoryIncompleteException) {
+        throw historyIncomplete(broken)
     }
 
     internal companion object {
@@ -73,5 +85,9 @@ class CommittedStateReads(
                 QueryErrorCodes.REPLAY_TOO_LONG,
                 parameter,
             )
+
+        /** The one failure of a state read whose log lost a version or holds one twice. */
+        fun historyIncomplete(failure: StateHistoryIncompleteException): IncompleteHistoryException =
+            IncompleteHistoryException(failure.message, failure)
     }
 }

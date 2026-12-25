@@ -7285,7 +7285,7 @@
         }
       },
       "eshop-basket.command.500" : {
-        "description" : "`wow.command.failed`: The command's handling failed with an unexpected error; it committed nothing, and a retry fails alike.\n`wow.command.undeclared-event`: The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing.\n`wow.subscription.parked`: A subscription on the wait chain parked the aggregate; the wait cannot be reached until the aggregate is retried.\nInternal Server Error: an unexpected failure, which the answer says nothing of; it is logged.",
+        "description" : "`wow.aggregate.history-incomplete`: The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored.\n`wow.command.failed`: The command's handling failed with an unexpected error; it committed nothing, and a retry fails alike.\n`wow.command.undeclared-event`: The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing.\n`wow.subscription.parked`: A subscription on the wait chain parked the aggregate; the wait cannot be reached until the aggregate is retried.\nInternal Server Error: an unexpected failure, which the answer says nothing of; it is logged.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -7293,7 +7293,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.command.failed", "wow.command.undeclared-event", "wow.subscription.parked" ]
+        "x-wow-error-codes" : [ "wow.aggregate.history-incomplete", "wow.command.failed", "wow.command.undeclared-event", "wow.subscription.parked" ]
       },
       "eshop-basket.command.503" : {
         "description" : "`wow.command.unknown`: Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.\n`wow.node.closing`: The node is shutting down; retry on another node.\n`wow.node.standby`: The node is on standby until the cut-over: it serves reads only.\n`wow.node.starting`: The node is starting: it refuses commands until it is ready to join; retry on another node.\n`wow.storage.unavailable`: A store could not be reached or did not answer in time; retry later, a command with the same request id.\n`wow.peer.unavailable`: A client reached no node of the peer, or lost the connection before a query's answer; nothing was changed, so the request may be sent again.",
@@ -7486,7 +7486,7 @@
         }
       },
       "wow.command.500" : {
-        "description" : "`wow.command.failed`: The command's handling failed with an unexpected error; it committed nothing, and a retry fails alike.\n`wow.command.undeclared-event`: The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing.\n`wow.subscription.parked`: A subscription on the wait chain parked the aggregate; the wait cannot be reached until the aggregate is retried.\nInternal Server Error: an unexpected failure, which the answer says nothing of; it is logged.",
+        "description" : "`wow.aggregate.history-incomplete`: The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored.\n`wow.command.failed`: The command's handling failed with an unexpected error; it committed nothing, and a retry fails alike.\n`wow.command.undeclared-event`: The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing.\n`wow.subscription.parked`: A subscription on the wait chain parked the aggregate; the wait cannot be reached until the aggregate is retried.\nInternal Server Error: an unexpected failure, which the answer says nothing of; it is logged.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -7494,7 +7494,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.command.failed", "wow.command.undeclared-event", "wow.subscription.parked" ]
+        "x-wow-error-codes" : [ "wow.aggregate.history-incomplete", "wow.command.failed", "wow.command.undeclared-event", "wow.subscription.parked" ]
       },
       "wow.command.503" : {
         "description" : "`wow.command.unknown`: Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.\n`wow.node.closing`: The node is shutting down; retry on another node.\n`wow.node.standby`: The node is on standby until the cut-over: it serves reads only.\n`wow.node.starting`: The node is starting: it refuses commands until it is ready to join; retry on another node.\n`wow.storage.unavailable`: A store could not be reached or did not answer in time; retry later, a command with the same request id.\n`wow.peer.unavailable`: A client reached no node of the peer, or lost the connection before a query's answer; nothing was changed, so the request may be sent again.",
@@ -7645,14 +7645,15 @@
         }
       },
       "wow.state.500" : {
-        "description" : "Internal Server Error: an unexpected failure, which the answer says nothing of; it is logged.",
+        "description" : "`wow.aggregate.history-incomplete`: The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored.\nInternal Server Error: an unexpected failure, which the answer says nothing of; it is logged.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
               "$ref" : "#/components/schemas/wow.Problem"
             }
           }
-        }
+        },
+        "x-wow-error-codes" : [ "wow.aggregate.history-incomplete" ]
       },
       "wow.state.503" : {
         "description" : "`wow.storage.unavailable`: A store could not be reached or did not answer in time; retry later, a command with the same request id.",

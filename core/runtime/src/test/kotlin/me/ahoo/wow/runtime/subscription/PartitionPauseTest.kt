@@ -22,6 +22,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.HandlerTimeoutException
 import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.spi.StorageTimeoutException
@@ -119,6 +122,32 @@ class PartitionPauseTest {
         pause.failed(cart("a"), FailureClass.SYSTEMIC, failure, probing = false).assert().isTrue()
         val undecodable = UndecodableEntryException(IllegalArgumentException("Unknown envelope kind future"))
         pause.failed(cart("b"), FailureClass.RECOVERABLE, undecodable, probing = true).assert().isFalse()
+        pause.isPaused.assert().isTrue()
+    }
+
+    @Test
+    fun `incomplete-history problem answers on different aggregates never pause the partition or count as failed probes`() {
+        val pause = pause()
+        listOf("x", "y", "z", "w").forEach {
+            val incomplete = WowProblemException(
+                FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE,
+                500,
+                RetryAdvice.NONE,
+                null,
+                "The history of shop.cart/t/$it is incomplete: version 2 is missing.",
+            )
+            pause.failed(cart(it), FailureClass.RECOVERABLE, incomplete, probing = false).assert().isFalse()
+        }
+        pause.isPaused.assert().isFalse()
+        pause.failed(cart("a"), FailureClass.SYSTEMIC, failure, probing = false).assert().isTrue()
+        val incomplete = WowProblemException(
+            FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE,
+            500,
+            RetryAdvice.NONE,
+            null,
+            "The history of shop.cart/t/b is incomplete: version 2 is missing.",
+        )
+        pause.failed(cart("b"), FailureClass.RECOVERABLE, incomplete, probing = true).assert().isFalse()
         pause.isPaused.assert().isTrue()
     }
 
