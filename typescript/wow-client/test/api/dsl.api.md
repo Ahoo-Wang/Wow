@@ -553,6 +553,9 @@ export interface DistinctCountAggregationMetric<FIELDS extends string = string> 
 }
 
 // @public
+export function doubleHolds(text: string): boolean;
+
+// @public
 export interface DurationSemantic {
     timeUnit: TimeUnit;
     type: typeof QuerySemanticTypes.DURATION;
@@ -813,6 +816,9 @@ export const FilterOperator: {
 export type FilterOperator = (typeof FilterOperator)[keyof typeof FilterOperator];
 
 // @public
+export function finiteNumberOf(text: string): number | undefined;
+
+// @public
 const groupBuilders: {
     terms<FIELDS extends string>(input: FIELDS | AggregationExpression<FIELDS>, alias: string, input2?: TermsAggregationOptions): TermsAggregationGroup<FIELDS>;
     histogram<FIELDS extends string>(input: FIELDS | AggregationExpression<FIELDS>, alias: string, input2: HistogramAggregationOptions): HistogramAggregationGroup<FIELDS>;
@@ -898,6 +904,9 @@ export type HistogramAggregationGroup<FIELDS extends string = string> = {
 export interface HistogramAggregationOptions extends AggregationGroupScopeOptions {
     interval: number;
 }
+
+// @public
+export function isExactNumberText(value: unknown): value is `${number}`;
 
 // @public
 export type KnownQueryErrorCode = (typeof QueryErrorCodes)[keyof typeof QueryErrorCodes];

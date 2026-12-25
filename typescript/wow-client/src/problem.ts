@@ -71,6 +71,14 @@ export interface Problem {
    */
   readonly result?: RefusedResult;
   /**
+   * Set by {@link readProblem} when the response carried a JSON object
+   * `result` that this client could not read (malformed or of a later
+   * format): {@link mayHaveCommitted} treats the command's outcome as open
+   * unless `wow.command.request-voided` settles it alone. Never populated
+   * from a wire member of the same name.
+   */
+  readonly resultUnreadable?: true;
+  /**
    * The aggregate's version the problem answered: a rejection's (the version
    * its events reached, else the one the decision saw, which the next
    * `If-Match` names; none for a creation's), or the current version a state
@@ -590,8 +598,12 @@ export async function readProblem(response: Response): Promise<Problem> {
     const record = body as Record<string, unknown>;
     const code = codeOf(record, response.status);
     const { code: word, detail, retry, result, ...members } = record;
+    delete members.resultUnreadable;
     const told =
       stringOf(detail) ?? (code === undefined ? stringOf(word) : undefined);
+    const hasObjectResult =
+      typeof result === 'object' && result !== null && !Array.isArray(result);
+    const readableResult = hasObjectResult && isReadableResult(result);
     return withExtensions({
       ...members,
       type: stringOf(members.type) ?? 'about:blank',
@@ -599,7 +611,11 @@ export async function readProblem(response: Response): Promise<Problem> {
       status: response.status,
       ...(told === undefined ? {} : { detail: told }),
       ...(typeof retry === 'string' ? { retry } : {}),
-      ...(isReadableResult(result) ? { result } : {}),
+      ...(readableResult
+        ? { result }
+        : hasObjectResult
+          ? { resultUnreadable: true as const }
+          : {}),
       ...(code === undefined ? {} : { code }),
     });
   }

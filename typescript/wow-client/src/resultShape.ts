@@ -11,10 +11,16 @@
  * limitations under the License.
  */
 
-import { CommandResultStatus, type RefusedResult } from './wire.js';
+import { CommandResultStatus, type RefusedResult, Stage } from './wire.js';
 
 /** The `CommandResult` format version this client reads (`CommandResult.FORMAT`, internal). */
 export const COMMAND_RESULT_FORMAT = 1;
+
+/** Context or subscription name grammar matching Kotlin `WaitHeader.isName`. */
+const HOP_NAME = /^[A-Za-z0-9_.-]+$/;
+
+const INT32_MIN = -2_147_483_648;
+const INT32_MAX = 2_147_483_647;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -43,14 +49,24 @@ function isCommandRef(value: unknown): boolean {
 function isHopShape(value: unknown): boolean {
   if (!isRecord(value)) return false;
   const { stage, context, subscription } = value;
+  if (typeof stage !== 'string') return false;
+  if (
+    context !== undefined &&
+    context !== null &&
+    (typeof context !== 'string' || !HOP_NAME.test(context))
+  ) {
+    return false;
+  }
+  if (stage === Stage.HANDLED) {
+    return typeof subscription === 'string' && HOP_NAME.test(subscription);
+  }
+  if (stage === Stage.ACCEPTED || stage === Stage.COMMITTED) {
+    return subscription === undefined || subscription === null;
+  }
   return (
-    typeof stage === 'string' &&
-    (context === undefined ||
-      context === null ||
-      typeof context === 'string') &&
-    (subscription === undefined ||
-      subscription === null ||
-      typeof subscription === 'string')
+    subscription === undefined ||
+    subscription === null ||
+    isNonBlankString(subscription)
   );
 }
 
@@ -104,6 +120,8 @@ export function isReadableResult(value: unknown): value is RefusedResult {
     ref,
     hop,
     function: fn,
+    version,
+    derived,
     signalTime,
     error,
     chainEnded,
@@ -120,6 +138,23 @@ export function isReadableResult(value: unknown): value is RefusedResult {
     !isCommandRef(ref) ||
     !isHopShape(hop) ||
     !isFunctionInfoShape(fn)
+  ) {
+    return false;
+  }
+  if (
+    version !== undefined &&
+    version !== null &&
+    (typeof version !== 'number' ||
+      !Number.isInteger(version) ||
+      version < INT32_MIN ||
+      version > INT32_MAX)
+  ) {
+    return false;
+  }
+  if (
+    derived !== undefined &&
+    (!Array.isArray(derived) ||
+      !derived.every(item => typeof item === 'string'))
   ) {
     return false;
   }

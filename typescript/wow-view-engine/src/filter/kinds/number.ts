@@ -17,7 +17,6 @@ import { issue, readValue, type FieldKind } from '../fieldKind.js';
 import { OPERATOR_TEXT } from '../operatorWords.js';
 import {
   isNumberRange,
-  isNumberValue,
   isOrderedRange,
   readNumber,
   type NumberValue,
@@ -58,11 +57,12 @@ export const numberFieldKind: FieldKind = {
     return null;
   },
 
-  validate({ value, operator, path }) {
+  validate({ value, operator, path, field }) {
     if (isPresenceOperator(operator)) return [];
 
+    const valid = (item: unknown) => readNumber(item, field) !== undefined;
     if (operator === FilterOperators.BETWEEN) {
-      if (!isNumberRange(value))
+      if (!isNumberRange(value) || !value.every(valid))
         return [issue('filter.value.expected-number-range', path)];
       // Two numbers the wrong way round is the same mistake a date range
       // makes, and it reads as the same sentence.
@@ -72,14 +72,13 @@ export const numberFieldKind: FieldKind = {
     }
 
     if (MULTI_VALUE.includes(operator)) {
-      if (!Array.isArray(value) || !value.every(isNumberValue))
+      if (!Array.isArray(value) || !value.every(valid))
         return [issue('filter.value.expected-number-list', path)];
       if (value.length === 0) return [issue('filter.value.required', path)];
       return [];
     }
 
-    if (!isNumberValue(value))
-      return [issue('filter.value.expected-number', path)];
+    if (!valid(value)) return [issue('filter.value.expected-number', path)];
     return [];
   },
 

@@ -11,6 +11,14 @@
  * limitations under the License.
  */
 
+import {
+  doubleHolds,
+  finiteNumberOf,
+  isExactNumberText,
+} from '@ahoo-wang/wow-client/dsl';
+
+export { doubleHolds, finiteNumberOf, isExactNumberText };
+
 /**
  * Whether a list holds a value read from outside — a stored config, a
  * fetched schema, a descriptor — and, when it does, that value as one of
@@ -25,46 +33,24 @@ export function includesValue<T>(
 }
 
 /**
- * Plain decimal text with at most 308 integer digits (guaranteed finite under
- * `Number(text)` in IEEE-754 double) and at most 400 fractional digits,
- * aligned with `MAX_PLAIN_DIGITS` (400) in `@ahoo-wang/wow-client`'s
- * `decimalText.ts` so every expanded small decimal (such as `1E-350`) is
- * recognized without allowing 309+ digit integers to overflow to `Infinity`.
- */
-const EXACT_NUMBER = /^-?(?:0|[1-9]\d{0,307})(?:\.\d{1,400})?$/;
-
-/**
- * Whether a value is a number a source sent as its exact text, to keep its
- * digits: `@ahoo-wang/wow-client` reads an `int64`, a `bigint` or a
- * `decimal` field so, a Kotlin `Long` or `BigDecimal` arriving in plain
- * decimal spelling such as `'9007199254740993'`, `'1234567.50'`, or expanded
- * small decimals like `'0.0000001'`. It accepts digits with an optional
- * fraction up to 308 integer digits (finite in IEEE-754 double) and 400
- * fractional digits (matching `wow-client`'s `MAX_PLAIN_DIGITS`), no exponent
- * and no grouping. Every reader that prints or adds numbers takes it for the
- * number it is: a cell, its text and its file, a page's summary.
- */
-export function isExactNumberText(value: unknown): value is `${number}` {
-  return typeof value === 'string' && EXACT_NUMBER.test(value);
-}
-
-/**
  * The number a reader measures a value by (#9149): a `number` as it is; a
- * number's exact text (`isExactNumberText`) by its double where `text`
- * says the value is a number (every non-value metric, and a value metric
- * whose field has `kind === 'number'`, #9152); anything else nothing. A
- * point drawn from `'9007199254740993'` is drawn at `9007199254740992`, and
- * its tooltip, reading table, data label and gauge value say that number,
- * so a mark and its words agree; a table cell, a card's headline and an
- * export keep the text. Where `text` is false, a digit string is no number:
- * it may be a string field's value, an id or a code.
+ * number's exact text (`isExactNumberText`) by its finite double
+ * (`finiteNumberOf`, returning `undefined` rather than `Infinity` when an
+ * exact integer overflows double range) where `text` says the value is a
+ * number (every non-value metric, and a value metric whose field has
+ * `kind === 'number'`, #9152); anything else nothing. A point drawn from
+ * `'9007199254740993'` is drawn at `9007199254740992`, and its tooltip,
+ * reading table, data label and gauge value say that number, so a mark and
+ * its words agree; a table cell, a card's headline and an export keep the
+ * text. Where `text` is false, a digit string is no number: it may be a
+ * string field's value, an id or a code.
  */
 export function measuredNumber(
   value: unknown,
   text: boolean,
 ): number | undefined {
   if (typeof value === 'number') return value;
-  return text && isExactNumberText(value) ? Number(value) : undefined;
+  return text && isExactNumberText(value) ? finiteNumberOf(value) : undefined;
 }
 
 /**
@@ -96,26 +82,6 @@ function decimalParts(text: string): DecimalParts | null {
     digits: significant,
     exponent: Number(power) - fraction.length + trailing,
   };
-}
-
-/**
- * Whether a double holds a number's exact text: `Number(text)` writes back
- * as the same decimal value, so sending the `number` sends the text's
- * value. `'42'`, `'12.50'` and `'0.1'` are held; `'9007199254740993'` and a
- * decimal of more digits than a double keeps are not (#9015).
- */
-export function doubleHolds(text: `${number}`): boolean {
-  const number = Number(text);
-  if (!Number.isFinite(number)) return false;
-  const typed = decimalParts(text);
-  const held = decimalParts(String(number));
-  return (
-    typed !== null &&
-    held !== null &&
-    typed.negative === held.negative &&
-    typed.digits === held.digits &&
-    typed.exponent === held.exponent
-  );
 }
 
 /**

@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { mayHaveCommitted } from '@ahoo-wang/wow-client/errors';
 import { isNamedError, text } from '../model/index.js';
 import { ABANDONED, FAILED, TIMED_OUT, UNAVAILABLE } from './actions.js';
 import { isCalledOff } from './failure/failures.js';
@@ -27,44 +28,15 @@ export type SettledAction =
 const UNANSWERED = new Set(['AbortError', 'TimeoutError', 'FetchTimeoutError']);
 
 /**
- * Whether the command may have been carried out though its answer says
- * failed or rejected: a subscription parked, which held it back or failed
- * after it committed, or what failed lies past its own commit, a handler's
- * hop or a command that a saga derived from it, whose `commandId` is not the
- * `correlationId` (#10464), or its result has a status or a stage of a newer
- * service's. Read by shape, off a Wow client's error, which a
- * host may have thrown on as the cause of its own.
- */
-function mayBeCarriedOut(error: object): boolean {
-  const { code, result } = error as {
-    code?: unknown;
-    result?: {
-      status?: unknown;
-      hop?: { stage?: unknown } | null;
-      commandId?: unknown;
-      correlationId?: unknown;
-      error?: { code?: unknown } | null;
-    } | null;
-  };
-  if ((code ?? result?.error?.code) === 'wow.subscription.parked') return true;
-  if (typeof result?.status !== 'string' || !result.hop) return false;
-  const { status, hop, commandId, correlationId } = result;
-  return (
-    (status !== 'failed' && status !== 'rejected') ||
-    (hop.stage !== 'accepted' && hop.stage !== 'committed') ||
-    (correlationId ?? commandId) !== commandId
-  );
-}
-
-/**
  * Whether a failure leaves the outcome unknown: the request may have
  * reached the service, and no answer came back — a timeout or an abort (by
  * name, on the error or what caused it), a request the network dropped
  * (fetch's `TypeError`), a wait or a gateway that gave up (504), a Wow
  * client's `wow.command.unknown` (an answer lost after the head) — or the
  * answer says nothing of it: a 5xx without a Wow code, a gateway's own, or
- * `http.<status>`, a peer's that the service passed on (#10539) — or what it
- * says failed came after the command (`mayBeCarriedOut`).
+ * `http.<status>`, a peer's that the service passed on (#10539) — or
+ * `@ahoo-wang/wow-client/errors`'s `mayHaveCommitted` says it may have been
+ * carried out along the cause chain.
  */
 function unanswered(error: unknown, failure: SourceFailure): boolean {
   const { code, status = 0 } = failure;
@@ -78,7 +50,7 @@ function unanswered(error: unknown, failure: SourceFailure): boolean {
     if (cause === null) return false;
     const { name } = cause as { name?: unknown };
     if (typeof name === 'string' && UNANSWERED.has(name)) return true;
-    if (mayBeCarriedOut(cause)) return true;
+    if (mayHaveCommitted(cause)) return true;
     cause = (cause as { cause?: unknown }).cause;
   }
   return false;

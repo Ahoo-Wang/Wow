@@ -617,8 +617,9 @@ describe('problems', () => {
         'utf8',
       ),
     ) as { members: string[] };
-    // Every member of Problem but the extensions it gathers: one the type
-    // lacks, or one it declares beyond them, fails to compile.
+    // Every wire member of Problem (excluding client-derived extensions and
+    // resultUnreadable): one the type lacks, or one it declares beyond them,
+    // fails to compile.
     const declared = {
       type: true,
       title: true,
@@ -629,7 +630,10 @@ describe('problems', () => {
       violations: true,
       result: true,
       version: true,
-    } satisfies Record<Exclude<keyof Problem, 'extensions'>, true>;
+    } satisfies Record<
+      Exclude<keyof Problem, 'extensions' | 'resultUnreadable'>,
+      true
+    >;
     expect(Object.keys(declared).sort()).toEqual([...members].sort());
     // And none of them is read as an extension.
     const written = Object.fromEntries(members.map(member => [member, 1]));
@@ -673,6 +677,23 @@ describe('problems', () => {
     expect(problem.code).toBe('wow.command.busy');
     expect(problem.retry).toBe('same-request');
     expect(problem.result).toBeUndefined();
+    expect(problem.resultUnreadable).toBe(true);
+    expect(problem.extensions).toBeUndefined();
+
+    // Wire `resultUnreadable` key is stripped and never populates extensions or the flag.
+    const spoofed = await readProblem(
+      new Response(
+        JSON.stringify({
+          status: 422,
+          code: 'shop.full',
+          retry: 'none',
+          resultUnreadable: true,
+        }),
+        { status: 422 },
+      ),
+    );
+    expect(spoofed.resultUnreadable).toBeUndefined();
+    expect(spoofed.extensions).toBeUndefined();
   });
 
   it('drops malformed nested results while keeping valid RefusedResults including null ref.id', async () => {

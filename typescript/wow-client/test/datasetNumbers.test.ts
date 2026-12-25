@@ -210,8 +210,8 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
           '{"id":"o-1","member":9007199254740993,"paid":true,"price":1.5}',
         );
       return sseResponse(
-        `data:{"id":"o-1","member":9007199254740993}\n\n` +
-          `data:{"id":"o-2","member":9007199254740992}\n\n` +
+        `event:row\ndata:{"id":"o-1","member":9007199254740993}\n\n` +
+          `event:row\ndata:{"id":"o-2","member":9007199254740992}\n\n` +
           'event:end\ndata:{"reason":"complete"}\n\n',
       );
     });

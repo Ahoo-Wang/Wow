@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { filter } from '../src/dsl.js';
 import {
@@ -18,6 +19,7 @@ import {
   SnapshotQueryClient,
   WowProblemError,
 } from '../src/index.js';
+import { retryDelayMs } from '../src/queryStreams.js';
 import {
   hangUntilAborted,
   jsonResponse,
@@ -761,6 +763,86 @@ describe('resumable query streams (decision D253)', () => {
       expect(only.cancelled()).toBe(true);
     },
   );
+
+  it('fails immediately with non-retryable 502 wow.query.failed when a row event carries non-JSON data', async () => {
+    const only = heldOpen(
+      row('p1') +
+        'id:p2\nevent:row\ndata:sk-secret-not-json\n\n' +
+        end('complete'),
+    );
+    const { requests } = answers(() => only.response);
+    const stream = await new SnapshotQueryClient(PRODUCT, client()).stream(
+      query,
+    );
+    const read: unknown[] = [];
+    const failure = await (async () => {
+      for await (const item of stream) read.push(item);
+    })().catch((e: unknown) => e);
+    expect(ids(read)).toEqual(['p1']);
+    expect(failure).toBeInstanceOf(WowProblemError);
+    expect(failure).toMatchObject({
+      status: 502,
+      code: 'wow.query.failed',
+      retry: 'none',
+    });
+    expect((failure as WowProblemError).message).not.toContain(
+      'sk-secret-not-json',
+    );
+    expect(requests).toHaveLength(1);
+    expect(only.cancelled()).toBe(true);
+  });
+
+  it('skips unnamed SSE events instead of reading them as query rows', async () => {
+    answers(() =>
+      sseResponse(
+        'data:{"id":"ignored"}\n\n' +
+          'data:not-json-at-all\n\n' +
+          row('p1') +
+          'id:p2\ndata:{"id":"p2"}\n\n' +
+          row('p3') +
+          end('complete'),
+      ),
+    );
+    const stream = await new SnapshotQueryClient(PRODUCT, client()).stream(
+      query,
+    );
+    expect(ids(await readAll(stream))).toEqual(['p1', 'p3']);
+  });
+
+  it('matches the shared cross-language retry backoff table', () => {
+    const table = JSON.parse(
+      readFileSync(
+        new URL(
+          '../../../edge/client/src/test/resources/retry-backoff.json',
+          import.meta.url,
+        ),
+        'utf8',
+      ),
+    ) as {
+      readonly cases: readonly {
+        readonly what: string;
+        readonly failures: number;
+        readonly maxAttempts: number;
+        readonly backoffMs: number;
+        readonly maxRetryAfterMs: number;
+        readonly retryAfterMs: number | null;
+        readonly delayMs: number | null;
+      }[];
+    };
+    expect(table.cases.length).toBeGreaterThan(0);
+    for (const row of table.cases) {
+      expect(
+        retryDelayMs(
+          row.failures,
+          row.maxAttempts,
+          row.backoffMs,
+          row.maxRetryAfterMs,
+          row.retryAfterMs ?? undefined,
+        ) ?? null,
+        row.what,
+      ).toBe(row.delayMs);
+    }
+  });
 });
 
 /** What reading `stream` to its end fails with. */

@@ -29,7 +29,8 @@ export function result(
     requestId: 'r1',
     correlationId: 'c1',
     ref: { type: PRODUCT, tenantId: 't', id: 'p1' },
-    hop: { stage },
+    hop:
+      stage === 'handled' ? { stage, subscription: 'wow.snapshot' } : { stage },
     function: {
       kind: 'command',
       context: 'eshop-catalog',

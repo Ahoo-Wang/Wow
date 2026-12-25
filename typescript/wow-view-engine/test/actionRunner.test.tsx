@@ -486,7 +486,10 @@ describe('an outcome nobody knows', () => {
   it.each<[string, object, string, 'unknown' | 'failed']>([
     [
       'its subscription parked after the commit',
-      { status: FAILED, hop: { stage: Stage.HANDLED } },
+      {
+        status: FAILED,
+        hop: { stage: Stage.HANDLED, subscription: 'wow.snapshot' },
+      },
       FrameworkErrorCodes.SUBSCRIPTION_PARKED,
       'unknown',
     ],
@@ -498,7 +501,10 @@ describe('an outcome nobody knows', () => {
     ],
     [
       'a handler of its commit rejected it',
-      { status: REJECTED, hop: { stage: Stage.HANDLED } },
+      {
+        status: REJECTED,
+        hop: { stage: Stage.HANDLED, subscription: 'wow.snapshot' },
+      },
       'billing.no-account',
       'unknown',
     ],
@@ -575,7 +581,7 @@ describe('an outcome nobody knows', () => {
         rejected.push(new CommandRejectedError(result));
       if (result.status === FAILED)
         rejected.push(new CommandFailedError(result));
-      // The engine writes the rule again, importing nothing of the client's.
+      // The engine delegates directly to @ahoo-wang/wow-client/errors's mayHaveCommitted.
       for (const error of rejected)
         expect(mayHaveCommitted(error)).toBe(outcome === 'unknown');
       for (const error of [
@@ -596,6 +602,71 @@ describe('an outcome nobody knows', () => {
       }
     },
   );
+
+  it('treats unreadable or later-format nested results as unknown unless request-voided settles them', async () => {
+    const cases: readonly [string, number, object, 'unknown' | 'failed'][] = [
+      [
+        'malformed nested result missing ref',
+        422,
+        {
+          code: 'shop.full',
+          retry: 'none',
+          result: {
+            status: 'rejected',
+            error: { code: 'shop.full', message: 'Full.' },
+          },
+        },
+        'unknown',
+      ],
+      [
+        'later format 2 nested result',
+        429,
+        {
+          code: FrameworkErrorCodes.COMMAND_BUSY,
+          retry: 'same-request',
+          result: { format: 2, commandId: 'c-1', status: 'failed' },
+        },
+        'unknown',
+      ],
+      [
+        'request-voided with later format 2 nested result settles as failed (not committed)',
+        409,
+        {
+          code: FrameworkErrorCodes.COMMAND_REQUEST_VOIDED,
+          retry: 'none',
+          result: { format: 2, commandId: 'c-1', status: 'rejected' },
+        },
+        'failed',
+      ],
+      [
+        'null result counts as absent',
+        422,
+        { code: 'shop.full', retry: 'none', result: null },
+        'failed',
+      ],
+    ];
+    for (const [label, status, body, outcome] of cases) {
+      const problem = await readProblem(
+        new Response(JSON.stringify(body), { status }),
+      );
+      const error = new WowProblemError(problem);
+      expect(mayHaveCommitted(error), label).toBe(outcome === 'unknown');
+      for (const thrown of [
+        error,
+        Object.assign(new Error('Wrapped'), { cause: error }),
+      ]) {
+        const { result: runner } = renderHook(() => useActionRunner());
+        const picked = selection(['a']);
+        const run = gated();
+        act(() => runner.current.run(picked, run.command));
+        await run.settle('a', thrown);
+        expect(runner.current.outcome?.[outcome], label).toHaveLength(1);
+        expect(picked.select, label).toHaveBeenCalledWith(
+          outcome === 'failed' ? ['a'] : [],
+        );
+      }
+    }
+  });
 
   it('tells the host nothing of an action’s own refusal', async () => {
     const onError = vi.fn();

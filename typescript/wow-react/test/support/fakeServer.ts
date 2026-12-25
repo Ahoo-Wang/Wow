@@ -119,12 +119,15 @@ export function errorEvent(code: string, detail: string): SseEvent {
 
 /** One server-sent event as a Wow service writes it. */
 export interface SseEvent {
-  /** The event name; rows are sent without one. */
+  /** The event name; defaults to `row` when omitted. */
   event?: string;
   data: unknown;
 }
 
-function encodeEvent({ event, data }: SseEvent, id: number): Uint8Array {
+function encodeEvent(
+  { event = 'row', data }: SseEvent,
+  id: number,
+): Uint8Array {
   const lines = [`id:${id}`];
   if (event) lines.push(`event:${event}`);
   lines.push(`data:${JSON.stringify(data)}`, '', '');

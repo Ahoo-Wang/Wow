@@ -17,7 +17,9 @@ import { describe, expect, it } from 'vitest';
 import {
   compareNumbers,
   doubleHolds,
+  finiteNumberOf,
   isExactNumberText,
+  measuredNumber,
 } from '../src/model/values.js';
 import { readNumber } from '../src/filter/values.js';
 import {
@@ -95,8 +97,13 @@ describe('compareNumbers', () => {
 describe('readNumber', () => {
   const exact = { exactNumbers: 'integer' as const };
   it('keeps a text a double cannot hold only on a field read exactly', () => {
+    const digits309 = `2${'0'.repeat(308)}`;
     expect(readNumber('9007199254740993', exact)).toBe('9007199254740993');
     expect(readNumber('9007199254740993', {})).toBe(9007199254740992);
+    expect(readNumber(digits309, exact)).toBe(digits309);
+    expect(readNumber(digits309, {})).toBeUndefined();
+    expect(measuredNumber(digits309, true)).toBeUndefined();
+    expect(finiteNumberOf(digits309)).toBeUndefined();
     expect(readNumber('42', exact)).toBe(42);
     expect(readNumber(7, exact)).toBe(7);
     expect(readNumber('x', exact)).toBeUndefined();
@@ -198,12 +205,16 @@ describe('the digits box of an integer field', () => {
     expect(exactValueOf('-0042')).toBe(-42);
     expect(exactValueOf('9007199254740993')).toBe('9007199254740993');
     expect(exactValueOf('9'.repeat(308))).toBe('9'.repeat(308));
-    expect(exactValueOf('9'.repeat(309))).toBeUndefined();
+    expect(exactValueOf('9'.repeat(309))).toBe('9'.repeat(309));
+    expect(exactValueOf('9'.repeat(400))).toBe('9'.repeat(400));
+    expect(exactValueOf('9'.repeat(401))).toBeUndefined();
     expect(isExactNumberText(`0.${'0'.repeat(349)}1`)).toBe(true);
     expect(isExactNumberText(`0.${'0'.repeat(399)}1`)).toBe(true);
     expect(isExactNumberText(`0.${'0'.repeat(400)}1`)).toBe(false);
     expect(isExactNumberText(`1${'0'.repeat(307)}`)).toBe(true);
-    expect(isExactNumberText(`1${'0'.repeat(308)}`)).toBe(false);
+    expect(isExactNumberText(`1${'0'.repeat(308)}`)).toBe(true);
+    expect(isExactNumberText(`1${'0'.repeat(399)}`)).toBe(true);
+    expect(isExactNumberText(`1${'0'.repeat(400)}`)).toBe(false);
   });
 });
 

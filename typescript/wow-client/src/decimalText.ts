@@ -12,11 +12,46 @@
  */
 
 /**
- * A JSON number's text against a double (internal, #9023): whether a double
- * holds it, and a text kept in plain digits. The view engine has its own
- * `doubleHolds`, which this package cannot import; both answer one table of
- * rows (`test/fixtures/double-holds.json`).
+ * A JSON number's text against a double: plain exact-number recognition,
+ * lossless double check, safe finite conversion, and plain-digit expansion.
  */
+
+/** The most digits a kept text is written out to; past them it keeps its exponent. */
+const MAX_PLAIN_DIGITS = 400;
+
+/**
+ * Plain decimal text with up to 400 integer digits and up to 400 fractional
+ * digits (matching `MAX_PLAIN_DIGITS`), optional leading `-`, no exponent,
+ * no leading zeros, and no grouping.
+ */
+const EXACT_NUMBER = /^-?(?:0|[1-9]\d{0,399})(?:\.\d{1,400})?$/;
+
+/**
+ * Whether `value` is a plain exact number text: optional leading `-`, up to
+ * 400 integer digits and up to 400 fractional digits (matching
+ * `MAX_PLAIN_DIGITS`), with no exponent, no leading zeros, and no grouping.
+ *
+ * Accepts exact integers past IEEE-754 double range (such as 309-digit
+ * numbers); use {@link finiteNumberOf} when a finite `number` is needed.
+ *
+ * @param value - Value to inspect
+ */
+export function isExactNumberText(value: unknown): value is `${number}` {
+  return typeof value === 'string' && EXACT_NUMBER.test(value);
+}
+
+/**
+ * Converts a plain exact number text to a finite IEEE-754 `number`, or
+ * `undefined` when `text` is not an exact number text or overflows `number`
+ * to `±Infinity`.
+ *
+ * @param text - Plain exact number text to convert
+ */
+export function finiteNumberOf(text: string): number | undefined {
+  if (!isExactNumberText(text)) return undefined;
+  const value = Number(text);
+  return Number.isFinite(value) ? value : undefined;
+}
 
 /** A decimal as a sign, its significant digits and the power of ten they are multiplied by. */
 interface DecimalParts {
@@ -46,9 +81,11 @@ function decimalParts(text: string): DecimalParts | null {
 }
 
 /**
- * Whether a double holds a JSON number's text: `Number(text)` writes back as
- * the same decimal value, whatever the spelling (`1E-7`, `1e-7`, `0.0000001`;
- * `1.50` and `1.5`). A float a source wrote as its shortest text always is.
+ * Whether an IEEE-754 double holds a JSON number's text without loss:
+ * `Number(text)` is finite and writes back as the same decimal value, whatever
+ * the spelling (`1E-7`, `1e-7`, `0.0000001`; `1.50` and `1.5`).
+ *
+ * @param text - JSON number text to check
  */
 export function doubleHolds(text: string): boolean {
   const number = Number(text);
@@ -63,9 +100,6 @@ export function doubleHolds(text: string): boolean {
     typed.exponent === held.exponent
   );
 }
-
-/** The most digits a kept text is written out to; past them it keeps its exponent. */
-const MAX_PLAIN_DIGITS = 400;
 
 const EXPONENT = /^(-?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/;
 

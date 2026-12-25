@@ -40,7 +40,7 @@ After a lost answer (gateway 5xx without a Wow problem body, CoSec 5xx/429 witho
 1. **Still unknown (keep the same `Wow-Request-Id`):**
    - Any refusal at admission (`result.hop.stage == ACCEPTED`, including `wow.command.invalid` or `403` at admission), or any error without a `result` (`401`, parse error, gateway 4xx/5xx, `wow.peer.unavailable`, `wow.request.rate-limited`).
    - Any response advising `same-request` (`429`, `503`, `504`).
-   - Any unknown `wow.*` error code or unrecognized status/stage from a newer service.
+   - Any unknown `wow.*` error code, unrecognized status/stage, or unreadable / newer-format JSON object `result` from a newer service (leaves `mayHaveCommitted` true and never settles an earlier attempt, except when `409 wow.command.request-voided` settles alone; a `null`, scalar, or array `result` counts as absent).
    - `wow.aggregate.not-found` under an access policy if the caller's claims may have changed.
 2. **Settled as committed or still pending downstream (NEVER resend under a new ID):**
    - `result.hop.stage == HANDLED`, or `result.commandId != result.correlationId` (what failed was a downstream handler or saga-derived command; the root command already committed).

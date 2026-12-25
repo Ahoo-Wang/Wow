@@ -73,11 +73,14 @@ class CommandAnswersFixtureTest {
             val expectedCode = row["code"].takeUnless { it.isNull }?.asString()
             val expectedRetry = WireNames.entryOf<RetryAdvice>(row["retry"].asString())!!
             val expectedOutcome = row["outcome"].asString()
+            val expectedMayHaveCommitted = row["mayHaveCommitted"].asBoolean()
 
             val problem = Problems.read(status, none, bodyJson.toByteArray())
             (problem.result != null).assert().describedAs("$what: hasResult").isEqualTo(expectedHasResult)
             problem.code.assert().describedAs("$what: code").isEqualTo(expectedCode)
             problem.retry.assert().describedAs("$what: retry").isEqualTo(expectedRetry)
+            problem.mayHaveCommitted.assert().describedAs("$what: mayHaveCommitted")
+                .isEqualTo(expectedMayHaveCommitted)
 
             peer.reply(Reply(status, mapOf("Content-Type" to "application/problem+json"), bodyJson.toByteArray()))
             val thrown = runCatching { user.wait(request()) }.exceptionOrNull()
