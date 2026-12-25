@@ -39,10 +39,15 @@ import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.CallerAnswer
 import me.ahoo.wow.kernel.route.RouteCallRefusals
 import me.ahoo.wow.spi.call.RouteCallRequests
+import me.ahoo.wow.spi.call.RouteCommandNames
 import me.ahoo.wow.spi.read.TenantQueryApi
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.net.URLClassLoader
+import java.nio.file.Files
+import java.nio.file.Path
 
 /** A route handler's test gives it a call Wow builds, and answers the commands it sends. */
 class RouteCallsTest {
@@ -134,7 +139,7 @@ class RouteCallsTest {
 
     /** The id a call of mary under `r-1` in its own scope derives for its first [request] to that target. */
     private fun derived(request: CommandRequest<*>) =
-        RouteCallRequests.requestIdOf("", "t1", "mary", null, "r-1", request, 0)
+        RouteCallRequests.requestIdOf("", "t1", "mary", null, "r-1", request, 0, RouteCommandNames.NONE)
 
     /** A handler called twice with one request id sends the same request ids, as a node's call does (#8973). */
     @Test
@@ -158,6 +163,57 @@ class RouteCallsTest {
             routeCall(commands = anonymous, requestId = "r-1").commands
                 .wait(CommandRequest.of(Reserve("mug"), "mug", type = stock))
             anonymous.calls.single().requestId.assert().isNull()
+        }
+
+    @Test
+    fun `a route call resolves stable command alias names from contracts on the thread class path`(
+        @TempDir dir: Path
+    ): Unit =
+        runBlocking {
+            val contract = dir.resolve(ClassPathCommandTypes.CONTRACT)
+            Files.createDirectories(contract.parent)
+            Files.writeString(
+                contract,
+                """
+                {
+                  "contexts": [{
+                    "name": "inventory",
+                    "aggregates": [{
+                      "name": "stock",
+                      "commands": [{
+                        "name": "Reserve",
+                        "aliases": ["OldReserve"],
+                        "schema": "#/${'$'}defs/Reserve"
+                      }]
+                    }]
+                  }],
+                  "${'$'}defs": {
+                    "Reserve": {"type": "object", "x-wow-class": "${Reserve::class.java.name}"}
+                  }
+                }
+                """.trimIndent(),
+            )
+            val thread = Thread.currentThread()
+            val previous = thread.contextClassLoader
+            URLClassLoader(arrayOf(dir.toUri().toURL()), previous).use { loader ->
+                thread.contextClassLoader = loader
+                try {
+                    val commands = answeringCommandClient { it.committed(ref = stock.ref("t1", "mug")) }
+                    val call = routeCall(caller = mary, commands = commands, requestId = "r-1")
+                    val untyped = CommandRequest.of(Reserve("mug"), "mug")
+                    val typed = CommandRequest.of(Reserve("cup"), "cup", type = stock)
+                    call.commands.wait(untyped)
+                    call.commands.wait(typed)
+                    val aliasNames = RouteCommandNames { _, _ -> "inventory.stock.OldReserve" }
+                    commands.calls.map { it.requestId }.assert().containsExactly(
+                        RouteCallRequests.requestIdOf("", "t1", "mary", null, "r-1", untyped, 0, aliasNames),
+                        RouteCallRequests.requestIdOf("", "t1", "mary", null, "r-1", typed, 0, aliasNames),
+                    )
+                    commands.calls.first().requestId.assert().isNotEqualTo(derived(untyped))
+                } finally {
+                    thread.contextClassLoader = previous
+                }
+            }
         }
 
     @Test

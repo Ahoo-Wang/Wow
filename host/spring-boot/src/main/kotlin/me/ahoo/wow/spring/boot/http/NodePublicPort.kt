@@ -43,6 +43,7 @@ import me.ahoo.wow.query.schema.MaskStrategyResolver
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
 import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.node.NodeRouteCommandNames
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.state.StateReads
 import me.ahoo.wow.spi.SystemCommandGroups
@@ -279,6 +280,7 @@ internal class NodePublicPort {
             mappers.orderedStream().toList(),
             security.schemes,
             includeFallback = false,
+            commandNames = NodeRouteCommandNames(node.registry, node.contracts),
         )
     }
 

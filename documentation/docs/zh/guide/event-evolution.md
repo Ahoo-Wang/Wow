@@ -142,7 +142,7 @@ internal fun withConfigKind(node: ObjectNode): ObjectNode {
 命令与事件默认按简单类名（或 `@Name`）存储与路由。
 
 - **仅重构 Kotlin 类名：** 保留 `@Name("OldName")`，对线上协议和存储零影响。
-- **变更线上/存储名称：** 加上 `@Alias("OldName")`（跨聚合迁移写全限定名 `other-ctx.agg.OldName`）以继续读取历史日志。Saga 推导派生命令请求 ID 时会使用命令的**第一个** `@Alias`（无别名时用当前名称）：多次连续重命名时，务必把新的旧名追加在末尾，绝不重排、前置或删除首个别名（更改首个别名会导致 `checkWowManifest` 失败，且 `updateWowManifestBaseline` 记录时会发出警告）。由于事件改名会影响已发布流与事件查询消费方（命令改名会改变 HTTP 路由），`checkWowManifest` 将其视为破坏性变更，需在下一个主版本发布（[兼容性规则参考](../reference/compatibility-rules)）。
+- **变更线上/存储名称：** 加上 `@Alias("OldName")`（跨聚合迁移写全限定名 `other-ctx.agg.OldName`）以继续读取历史日志。Saga 与自定义路由重试推导派生命令请求 ID 时都会使用命令的**第一个** `@Alias`（无别名时用当前名称）：多次连续重命名时，务必把新的旧名追加在末尾，绝不重排、前置或删除首个别名（更改首个别名会导致 `checkWowManifest` 失败，且 `updateWowManifestBaseline` 记录时会发出警告）。由于事件改名会影响已发布流与事件查询消费方（命令改名会改变 HTTP 路由），`checkWowManifest` 将其视为破坏性变更，需在下一个主版本发布（[兼容性规则参考](../reference/compatibility-rules)）。
 
 ## 退役事件 {#retire-an-event}
 

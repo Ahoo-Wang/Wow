@@ -144,7 +144,13 @@ private class TestRouteCall(
      * names the same aggregate, or again none (#10899). The call names no route, so they are not the ids a node gives
      * the same call.
      */
-    private val requests = RouteCallRequests("", caller, target, requestId)
+    private val requests = RouteCallRequests(
+        "",
+        caller,
+        target,
+        requestId,
+        ClassPathCommandTypes.of().routeCommandNames(),
+    )
 
     override val queries: Queries
         get() {

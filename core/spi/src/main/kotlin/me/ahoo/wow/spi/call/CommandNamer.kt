@@ -35,12 +35,9 @@ fun interface CommandNamer {
         }
 
         /**
-         * What tells [command] from a command of another kind: its name, when a namer finds one, else its class, each
-         * marked as what it is, so a name never reads as a class.
+         * The wire name of [command] when a namer on the classpath names it (such as `wow-client`'s `NamedCommand`),
+         * else null.
          */
-        fun kindOf(command: Any): String {
-            val named = namers.firstNotNullOfOrNull { it.nameOf(command) }
-            return if (named != null) "named:$named" else "class:${command.javaClass.name}"
-        }
+        fun nameOf(command: Any): String? = namers.firstNotNullOfOrNull { it.nameOf(command) }
     }
 }

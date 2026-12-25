@@ -48,7 +48,10 @@ import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.admission.CommandInput
 import me.ahoo.wow.runtime.admission.CommandTarget
 import me.ahoo.wow.runtime.admission.CommandTransformer
+import me.ahoo.wow.runtime.admission.ModelRegistry
 import me.ahoo.wow.runtime.client.InProcessCommandClient
+import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.node.NodeRouteCommandNames
 import me.ahoo.wow.spi.call.RouteCallRequests
 import me.ahoo.wow.spi.call.requestIdOf
 import me.ahoo.wow.spi.tenant.TenantPolicy
@@ -402,6 +405,10 @@ class ServiceRouteCommandsTest {
         node.commands.first().requestId.assert().isEqualTo(routeId("relay", "r-1", "c-1"))
     }
 
+    private val routeNames by lazy {
+        NodeRouteCommandNames(ModelRegistry(listOf(cartModel)), ContractDirectory(manifest))
+    }
+
     /**
      * The id the call [requestId] of [route] by [subject], acting in [target], derives for its [index]-th `AddItem` to
      * one target. That `AddItem` names the cart [cart], or no cart when [cart] is null, and [own] as its target scope.
@@ -423,6 +430,7 @@ class ServiceRouteCommandsTest {
         requestId,
         CommandRequest.of(AddItem("any"), cart, targetScope = own),
         index,
+        routeNames,
     )
 
     private val r2 = mapOf(WowHeaders.REQUEST_ID to "r-2")

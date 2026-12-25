@@ -30,6 +30,7 @@ import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.spi.call.RouteCallRequests
+import me.ahoo.wow.spi.call.RouteCommandNames
 import me.ahoo.wow.spi.call.requestIdOf
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -77,12 +78,14 @@ class RouteCallCommandsTest {
         RouteCallCommands.of(Recording(), mary, target = null).toString().assert().isEqualTo("the node's commands")
     }
 
+    private val names = RouteCommandNames { _, _ -> "inventory.stock.Reserve" }
+
     private fun id(request: CommandRequest<*>, index: Int = 0, target: TargetScope? = null) =
-        RouteCallRequests.requestIdOf("shop.relay", "t1", "mary", target, "r-1", request, index)
+        RouteCallRequests.requestIdOf("shop.relay", "t1", "mary", target, "r-1", request, index, names)
 
     @Test
     fun `with them, every command takes the call's next id, whichever caller it is sent as`(): Unit = runBlocking {
-        val requests = RouteCallRequests("shop.relay", mary, target, "r-1")
+        val requests = RouteCallRequests("shop.relay", mary, target, "r-1", names)
         val commands = RouteCallCommands.of(Recording(), mary, target, requests)
         commands.send(reserve("mug"))
         commands.of(billing).wait(reserve("cup"))
@@ -100,10 +103,20 @@ class RouteCallCommandsTest {
     /** A handler's commands to different targets, sent in another order or concurrently, keep their ids (#8973). */
     @Test
     fun `a call retried with its commands in another order sends each under its first id`(): Unit = runBlocking {
-        val first = RouteCallCommands.of(Recording(), mary, null, RouteCallRequests("shop.relay", mary, null, "r-1"))
+        val first = RouteCallCommands.of(
+            Recording(),
+            mary,
+            null,
+            RouteCallRequests("shop.relay", mary, null, "r-1", names)
+        )
         first.wait(reserve("mug"))
         first.wait(reserve("cup"))
-        val again = RouteCallCommands.of(Recording(), mary, null, RouteCallRequests("shop.relay", mary, null, "r-1"))
+        val again = RouteCallCommands.of(
+            Recording(),
+            mary,
+            null,
+            RouteCallRequests("shop.relay", mary, null, "r-1", names)
+        )
         listOf(async { again.wait(reserve("cup")) }, async { again.wait(reserve("mug")) }).awaitAll()
         sent.size.assert().isEqualTo(4)
         for (aggregate in listOf("mug", "cup")) {
@@ -118,14 +131,24 @@ class RouteCallCommandsTest {
             override fun of(caller: Caller): CommandClient = this
             override fun stream(request: CommandRequest<*>): Flow<CommandResult> = error("refused at once")
         }
-        val commands = RouteCallCommands.of(refusing, mary, null, RouteCallRequests("shop.relay", mary, null, "r-1"))
+        val commands = RouteCallCommands.of(
+            refusing,
+            mary,
+            null,
+            RouteCallRequests("shop.relay", mary, null, "r-1", names)
+        )
         assertThrows<IllegalStateException> { commands.stream(reserve("mug")) }.message.assert()
             .isEqualTo("refused at once")
     }
 
     @Test
     fun `a stream collected again sends its request again under the same id`(): Unit = runBlocking {
-        val commands = RouteCallCommands.of(Recording(), mary, null, RouteCallRequests("shop.relay", mary, null, "r-1"))
+        val commands = RouteCallCommands.of(
+            Recording(),
+            mary,
+            null,
+            RouteCallRequests("shop.relay", mary, null, "r-1", names)
+        )
         val stream = commands.stream(reserve("mug"))
         stream.toList()
         stream.toList()

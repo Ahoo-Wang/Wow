@@ -336,6 +336,57 @@ class ClassPathCommandTypesTest {
         val types = ClassPathCommandTypes.of(URLClassLoader(arrayOf(dir.toUri().toURL()), javaClass.classLoader))
         types.nameOf(stock, Reserve::class.java).assert().isEqualTo("inventory.stock.Reserve")
         types.derivedNameOf(stock, Reserve::class.java).assert().isEqualTo("inventory.stock.OldReserve")
+        val routeNames = types.routeCommandNames()
+        routeNames.nameOf(stock, Reserve::class.java).assert().isEqualTo("inventory.stock.OldReserve")
+        routeNames.nameOf(null, Reserve::class.java).assert().isEqualTo("inventory.stock.OldReserve")
+    }
+
+    @Test
+    fun `ClassPathCommandTypes routeCommandNames ignores peer mounted commands and resolves local mounted aliases`(
+        @TempDir dir: Path
+    ) {
+        val contract = dir.resolve(ClassPathCommandTypes.CONTRACT)
+        Files.createDirectories(contract.parent)
+        val manifestJson = """
+            {
+              "contexts": [{
+                "name": "inventory",
+                "aggregates": [{
+                  "name": "stock",
+                  "commands": [{
+                    "name": "Reserve",
+                    "aliases": ["LegacyReserve"],
+                    "mounted": true,
+                    "schema": "#/${'$'}defs/Reserve"
+                  }]
+                }]
+              }],
+              "${'$'}defs": {
+                "Reserve": {"type": "object", "x-wow-class": "${Reserve::class.java.name}"}
+              }
+            }
+        """.trimIndent()
+        Files.writeString(contract, manifestJson)
+        val types = ClassPathCommandTypes.of(URLClassLoader(arrayOf(dir.toUri().toURL()), javaClass.classLoader))
+        // Peer contracts never expose mounted commands, matching a node's NodeRouteCommandNames.
+        types.aggregatesOf(Reserve::class.java).assert().isEmpty()
+        types.derivedNameOf(stock, Reserve::class.java).assert().isNull()
+        types.routeCommandNames().nameOf(null, Reserve::class.java).assert().isNull()
+        // Local Manifest fragments do expose mounted commands for service-route calls.
+        val parsed = tools.jackson.databind.json.JsonMapper.builder().build()
+            .readValue(manifestJson, Map::class.java)
+        ClassPathCommandTypes.mountedDerivedTypesOf(parsed).assert().containsExactly(
+            Triple(Reserve::class.java.name, "inventory.stock", "inventory.stock.LegacyReserve"),
+        )
+        val localTypes = ClassPathCommandTypes(
+            aggregates = emptyMap(),
+            mountedDerivedByClass = mapOf(
+                Reserve::class.java.name to mapOf("inventory.stock" to "inventory.stock.LegacyReserve"),
+            ),
+        )
+        val routeNames = localTypes.routeCommandNames()
+        routeNames.nameOf(null, Reserve::class.java).assert().isEqualTo("inventory.stock.LegacyReserve")
+        routeNames.nameOf(stock, Reserve::class.java).assert().isEqualTo("inventory.stock.LegacyReserve")
     }
 
     @Test

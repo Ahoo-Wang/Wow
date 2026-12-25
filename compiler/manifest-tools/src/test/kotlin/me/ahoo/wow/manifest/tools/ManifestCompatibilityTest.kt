@@ -167,9 +167,9 @@ class ManifestCompatibilityTest {
                 BASELINE.addItem { it.copyWith(aliases = listOf("Put")) },
                 "ADDITIVE $CART.commands[AddItem].aliases: alias Put added",
                 "BREAKING $CART.commands[AddItem].aliases: derived request name changed from shop.cart.AddItem to " +
-                    "shop.cart.Put: redelivered commits derive new request ids for this command and may commit it " +
-                    "twice. Adding a first @Alias to an unchanged command changes the name derived requests use; " +
-                    "remove the alias or only add aliases when renaming the command",
+                    "shop.cart.Put: redelivered commits and retried service routes derive new request ids for this " +
+                    "command and may commit it twice. Adding a first @Alias to an unchanged command changes the " +
+                    "name derived requests use; remove the alias or only add aliases when renaming the command",
             ),
             row(
                 "command creation narrowed",

@@ -26,15 +26,15 @@ internal const val DERIVED_NAME_CHANGED = "derived request name changed from"
 internal fun derivedCommandName(scope: String, command: CommandManifest): String =
     storedName(scope, command.aliases.firstOrNull() ?: command.name)
 
-private val CommandManifest.isDecidedDomain: Boolean
-    get() = !mounted && !system
+private val CommandManifest.isDomainCommand: Boolean
+    get() = !system
 
 /**
- * Guards derived request id stability across command renames (#10334): a saga derives request ids from the command's
- * first `@Alias` (or its current wire name when it has none), so appending later former names keeps derived ids
- * unchanged while reordering, prepending, dropping the first alias, or adding a first alias to an unchanged command
- * changes every derived request id for it. Checked on every decided domain command of [scope] so the owner's gate
- * protects peer sagas as well as local ones.
+ * Guards derived request id stability across command renames (#10334, #11094): sagas and service-route retries derive
+ * request ids from the command's first `@Alias` (or its current wire name when it has none), so appending later former
+ * names keeps derived ids unchanged while reordering, prepending, dropping the first alias, or adding a first alias to
+ * an unchanged command changes every derived request id for it. Checked on every domain command (decided and mounted)
+ * of [scope] so the owner's gate protects peer sagas and service routes as well as local ones.
  */
 internal fun Changes.compareDerivedCommandName(
     path: String,
@@ -42,7 +42,7 @@ internal fun Changes.compareDerivedCommandName(
     baseline: CommandManifest,
     current: CommandManifest,
 ) {
-    if (!baseline.isDecidedDomain || !current.isDecidedDomain) return
+    if (!baseline.isDomainCommand || !current.isDomainCommand) return
     val was = derivedCommandName(scope, baseline)
     val now = derivedCommandName(scope, current)
     if (was == now) return
@@ -52,18 +52,24 @@ internal fun Changes.compareDerivedCommandName(
     } else {
         "Keep \"${was.removePrefix("$scope.")}\" first in @Alias"
     }
+    val affected = if (current.mounted) {
+        "retried service routes"
+    } else {
+        "redelivered commits and retried service routes"
+    }
     breaking(
         path,
-        "$DERIVED_NAME_CHANGED $was to $now: redelivered commits derive new request ids for this command and may " +
-            "commit it twice. $remedy",
+        "$DERIVED_NAME_CHANGED $was to $now: $affected derive new request ids for this command and may commit it " +
+            "twice. $remedy",
     )
 }
 
 /**
- * When a decided domain command [old] is removed beside one or more newly added decided domain commands in [current],
- * it may be a rename that forgot `@Alias`: names the candidate(s), the `@Alias` values to keep in order (preserving
- * any existing aliases ahead of [old]'s current name), and the duplicate-commit consequence for redelivered sagas.
- * Empty when no new domain command was added, or for mounted/system commands.
+ * When a domain command [old] (decided or mounted) is removed beside one or more newly added domain commands of the
+ * same kind in [current], it may be a rename that forgot `@Alias`: names the candidate(s), the `@Alias` values to keep
+ * in order (preserving any existing aliases ahead of [old]'s current name), and the duplicate-commit consequence for
+ * redelivered sagas and retried service routes. Empty when no matching new domain command was added, or for system
+ * commands.
  */
 internal fun removedCommandHint(
     old: CommandManifest,
@@ -71,17 +77,21 @@ internal fun removedCommandHint(
     current: List<CommandManifest>,
     same: (String, String) -> Boolean,
 ): String {
-    if (old.mounted || old.system) return ""
+    if (old.system) return ""
     val baselineNames = baseline.map { it.name }.toSet()
     val added = current.filter { candidate ->
-        !candidate.mounted && !candidate.system &&
+        candidate.mounted == old.mounted && !candidate.system &&
             candidate.name !in baselineNames &&
             baselineNames.none { oldName -> candidate.aliases.any { same(oldName, it) } }
     }.map { it.name }
     if (added.isEmpty()) return ""
     val candidates = added.joinToString(" or ")
     val aliases = (old.aliases + old.name).joinToString(", ") { "\"$it\"" }
-    return ": if $candidates is ${old.name} renamed, annotate it @Alias($aliases) so clients and redelivered " +
-        "sagas keep the same command name and derived request ids (without it, redelivered commits derive new ids " +
-        "and may commit twice)"
+    val callers = if (old.mounted) {
+        "clients and retried service routes"
+    } else {
+        "clients, redelivered sagas and retried service routes"
+    }
+    return ": if $candidates is ${old.name} renamed, annotate it @Alias($aliases) so $callers keep the same command " +
+        "name and derived request ids (without it, retries derive new ids and may commit twice)"
 }

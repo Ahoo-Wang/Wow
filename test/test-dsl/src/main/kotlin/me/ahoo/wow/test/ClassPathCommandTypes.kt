@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandTypes
 import me.ahoo.wow.kernel.ModelProvider
+import me.ahoo.wow.spi.call.RouteCommandNames
 import me.ahoo.wow.spi.json.BodyAggregateIds
 import tools.jackson.databind.json.JsonMapper
 import java.util.concurrent.ConcurrentHashMap
@@ -55,6 +56,11 @@ internal class ClassPathCommandTypes(
      * type whose contract lists it, matching `CommandIndex.derivedNameOf`.
      */
     private val derivedByClass: Map<String, Map<String, String>> = emptyMap(),
+    /**
+     * The canonical derived name of each mounted command class on each aggregate type whose Manifest fragment lists
+     * it, used by service-route tests (`routeCall`, #11094); excluded from saga [aggregatesOf]/[derivedNameOf].
+     */
+    private val mountedDerivedByClass: Map<String, Map<String, String>> = emptyMap(),
 ) : CommandTypes {
     override fun nameOf(target: AggregateType, command: Class<*>): String? =
         typesByClass[command.name]?.get(target.toString())
@@ -77,6 +83,20 @@ internal class ClassPathCommandTypes(
      * aggregate whose id is its owner's. False for a class no contract on the class path lists.
      */
     fun needsAggregateId(command: Class<*>): Boolean = command.name in addressedById
+
+    /**
+     * Resolves stable command names for service-route calls under test ([routeCall], #11094), covering decided
+     * commands from local Manifest fragments and peer contracts plus mounted commands from local Manifest fragments.
+     */
+    fun routeCommandNames(): RouteCommandNames = RouteCommandNames { type, command ->
+        val target = type?.toString()
+            ?: (aggregatesOf(command).map { it.toString() } + mountedDerivedByClass[command.name]?.keys.orEmpty())
+                .distinct()
+                .singleOrNull()
+            ?: return@RouteCommandNames null
+        derivedByClass[command.name]?.get(target)
+            ?: mountedDerivedByClass[command.name]?.get(target)
+    }
 
     /**
      * The rejection codes the context of [type] declares, by its Manifest on the class path; null when none
@@ -143,6 +163,8 @@ internal class ClassPathCommandTypes(
             val addressedById = LinkedHashSet<String>()
             val typesByClass = LinkedHashMap<String, LinkedHashMap<String, String>>()
             val derivedByClass = LinkedHashMap<String, LinkedHashMap<String, String>>()
+            val mountedDerivedByClass = LinkedHashMap<String, LinkedHashMap<String, String>>()
+            val localFragments = fragments.toSet()
             (fragments + contracts).distinct().forEach { resource ->
                 val manifest = runCatching {
                     resource.openStream().use { mapper.readValue(it.readBytes(), Map::class.java) }
@@ -157,6 +179,11 @@ internal class ClassPathCommandTypes(
                 derivedTypesOf(manifest).forEach { (binary, target, derived) ->
                     derivedByClass.getOrPut(binary, ::LinkedHashMap).putIfAbsent(target, derived)
                 }
+                if (resource in localFragments) {
+                    mountedDerivedTypesOf(manifest).forEach { (binary, target, derived) ->
+                        mountedDerivedByClass.getOrPut(binary, ::LinkedHashMap).putIfAbsent(target, derived)
+                    }
+                }
             }
             return ClassPathCommandTypes(
                 aggregates.mapValues { it.value.toList() },
@@ -165,6 +192,7 @@ internal class ClassPathCommandTypes(
                 addressedById,
                 typesByClass,
                 derivedByClass,
+                mountedDerivedByClass,
             )
         }
 
@@ -210,30 +238,39 @@ internal class ClassPathCommandTypes(
          * with target when it has no dot, else `ctx.agg.Command`).
          */
         internal fun derivedTypesOf(manifest: Map<*, *>): List<Triple<String, String, String>> =
-            decidedCommandsOf(manifest).map { cmd ->
-                val derived = cmd.firstAlias?.let { if ('.' in it) it else "${cmd.target}.$it" }
-                    ?: "${cmd.target}.${cmd.name}"
-                Triple(cmd.binary, cmd.target, derived)
-            }
+            commandsOf(manifest, mounted = false).map(::toDerivedTriple)
 
-        private data class DecidedCommand(
+        internal fun mountedDerivedTypesOf(manifest: Map<*, *>): List<Triple<String, String, String>> =
+            commandsOf(manifest, mounted = true).map(::toDerivedTriple)
+
+        private fun toDerivedTriple(cmd: ManifestCommand): Triple<String, String, String> {
+            val derived = cmd.firstAlias?.let { if ('.' in it) it else "${cmd.target}.$it" }
+                ?: "${cmd.target}.${cmd.name}"
+            return Triple(cmd.binary, cmd.target, derived)
+        }
+
+        private data class ManifestCommand(
             val binary: String,
             val target: String,
             val name: String,
             val firstAlias: String?,
         )
 
-        private fun decidedCommandsOf(manifest: Map<*, *>): List<DecidedCommand> =
+        private fun decidedCommandsOf(manifest: Map<*, *>): List<ManifestCommand> =
+            commandsOf(manifest, mounted = false)
+
+        private fun commandsOf(manifest: Map<*, *>, mounted: Boolean): List<ManifestCommand> =
             manifest.objects("contexts").flatMap { context ->
                 val contextName = context["name"] as? String ?: return@flatMap emptyList()
                 context.objects("aggregates").flatMap { aggregate ->
                     val target = "$contextName.${aggregate["name"] as? String ?: return@flatMap emptyList()}"
-                    aggregate.objects("commands").filterNot { it["mounted"] == true || it["system"] == true }
+                    aggregate.objects("commands")
+                        .filter { (it["mounted"] == true) == mounted && it["system"] != true }
                         .mapNotNull { command ->
                             val binary = classNameOf(manifest, command["schema"] as? String) ?: return@mapNotNull null
                             val name = command["name"] as? String ?: return@mapNotNull null
                             val firstAlias = (command["aliases"] as? List<*>)?.firstOrNull() as? String
-                            DecidedCommand(binary, target, name, firstAlias)
+                            ManifestCommand(binary, target, name, firstAlias)
                         }
                 }
             }
