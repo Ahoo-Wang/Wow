@@ -492,7 +492,8 @@ class AccessResolveClient(
                 val predicate = predicateNode?.let(AccessPredicateJson::fromJsonNode)
                 val policyVersion = node.get("policyVersion")?.takeIf { it.isString }?.asString()
                     ?: throw IllegalArgumentException("Missing 'policyVersion'.")
-                val ttlSeconds = node.get("ttlSeconds")?.takeIf { it.isIntegralNumber }?.intValue()
+                val ttlSeconds = node.get("ttlSeconds")
+                    ?.takeIf { it.isIntegralNumber && it.canConvertToInt() }?.intValue()
                     ?: throw IllegalArgumentException("Missing integer 'ttlSeconds'.")
                 AccessResolveResult(aggregate, authorized, denyCode, predicate, policyVersion, ttlSeconds)
             } catch (ex: IllegalArgumentException) {

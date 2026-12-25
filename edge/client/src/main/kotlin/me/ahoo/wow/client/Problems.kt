@@ -314,9 +314,7 @@ object Problems {
             version = node?.get("version")?.takeIf { it.isInt }?.asInt(),
             title = node?.text("title"),
             violations = node?.get("violations")?.takeIf { it.isArray }?.values()?.map(::violationOf).orEmpty(),
-            extensions = node?.properties()?.filter { it.key !in MEMBERS }
-                ?.associate { (name, value) -> name to ClientJson.mapper.treeToValue(value, Any::class.java) }
-                .orEmpty(),
+            extensions = node?.let(::extensionsOf).orEmpty(),
             challenges = headers.allValues("WWW-Authenticate"),
             serviceCode = written?.takeUnless(RELAYED_STATUS::matches),
         )
@@ -334,6 +332,20 @@ object Problems {
         val code = node.text("code") ?: named
         return code.takeIf {
             named != null || code?.startsWith(FrameworkCodes.PREFIX) == true || node.text(RETRY) != null
+        }
+    }
+
+    /**
+     * The members of [node] that RFC 9457 and Wow do not name. One with a number whose exponent writes out more digits
+     * than a store holds (`1e200000`), which no Wow service writes, is left out: the problem keeps its code and result.
+     */
+    private fun extensionsOf(node: JsonNode): Map<String, Any?> = buildMap {
+        node.properties().filter { it.key !in MEMBERS }.forEach { (name, value) ->
+            try {
+                put(name, ClientJson.mapper.treeToValue(value, Any::class.java))
+            } catch (_: JacksonException) {
+                return@forEach
+            }
         }
     }
 

@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.spi.log.TransportCodec
 import me.ahoo.wow.spi.state.StateEventJson
@@ -122,7 +123,7 @@ object WowJson {
     fun builder(): JsonMapper.Builder = base().addModule(WowEnums.module(tolerant = false))
 
     /** Wow's configuration but for its enumerations ([WowEnums]), which a writer and an older reader read apart. */
-    private fun base(): JsonMapper.Builder = JsonMapper.builder(STORED_JSON_FACTORY)
+    private fun base(factory: JsonFactory = STORED_JSON_FACTORY): JsonMapper.Builder = JsonMapper.builder(factory)
         .addModule(KotlinModule.Builder().enable(KotlinFeature.UseJavaDurationConversion).build())
         .addModule(ValueClasses.module)
         .addModule(MonthNames.module)
@@ -185,6 +186,15 @@ object WowJson {
      * refusing an unknown value: it is newer than its client, and taking a typo for a value would change its meaning.
      */
     fun readerBuilder(): JsonMapper.Builder = base().addModule(WowEnums.module(tolerant = true))
+
+    /**
+     * [readerBuilder] for what another service, or a gateway in its place, answers: a number no `BigDecimal` holds
+     * (`1e2147483648`) fails as malformed JSON on every Jackson minor ([SafeNumberJsonFactory], #11152). It keeps the
+     * digits of a stored decimal, which a peer's results and rows may have, where a request's reader takes 1,000.
+     */
+    @InternalWowApi
+    fun peerReaderBuilder(): JsonMapper.Builder =
+        base(SafeNumberJsonFactory(STORED_JSON_FACTORY)).addModule(WowEnums.module(tolerant = true))
 
     /**
      * The mapper of [readerBuilder], for what a node of the minor version before reads from a newer one: a log entry's
