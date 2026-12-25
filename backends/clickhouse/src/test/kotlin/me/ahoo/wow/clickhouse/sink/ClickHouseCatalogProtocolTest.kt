@@ -85,6 +85,16 @@ internal class ClickHouseCatalogProtocolTest {
         }.message.assert().contains("on MergeTree")
 
         assertThrows<IllegalStateException> {
+            ClickHouseCatalogProtocol.verifyTrustworthy(
+                "analytics",
+                "ReplicatedSharedReplacingMergeTree",
+                true,
+                "MATERIALIZED",
+                "currentUser()",
+            )
+        }.message.assert().contains("on ReplicatedSharedReplacingMergeTree")
+
+        assertThrows<IllegalStateException> {
             ClickHouseCatalogProtocol.verifyTrustworthy("analytics", "ReplacingMergeTree", false, "", "")
         }.message.assert().contains("no `writer` column")
 

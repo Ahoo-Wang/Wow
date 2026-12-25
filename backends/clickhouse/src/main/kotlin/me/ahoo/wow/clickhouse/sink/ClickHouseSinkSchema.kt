@@ -16,6 +16,7 @@ package me.ahoo.wow.clickhouse.sink
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.naming.NameRules
+import me.ahoo.wow.clickhouse.DistributedFinal
 import me.ahoo.wow.clickhouse.sink.ClickHouseSql.identifier
 import me.ahoo.wow.spi.Ddl
 import java.security.MessageDigest
@@ -173,7 +174,7 @@ class ClickHouseSinkSchema(
                 createTable(
                     state,
                     STATE_COLUMNS,
-                    "$REPLACING(${ReplacingOrder.NAME})\nORDER BY (tenant_id, aggregate_id)\n" + settings(),
+                    "${DistributedFinal.REPLACING_MERGE_TREE}(${ReplacingOrder.NAME})\nORDER BY (tenant_id, aggregate_id)\n" + settings(),
                     computed,
                 )
             )
@@ -297,7 +298,7 @@ class ClickHouseSinkSchema(
      * commit or event (the same facts), replaces the one before it.
      */
     private fun mergeTree(order: String): String = buildString {
-        append("ReplacingMergeTree\nPARTITION BY $HISTORY_PARTITION\nORDER BY ($order)\n")
+        append("${DistributedFinal.REPLACING_MERGE_TREE}\nPARTITION BY $HISTORY_PARTITION\nORDER BY ($order)\n")
         historyTtl?.let { append("TTL ").append(it).append('\n') }
         append(settings())
     }
@@ -308,7 +309,7 @@ class ClickHouseSinkSchema(
 
     /** How a history table ordered by [order] keeps its rows. */
     private fun historyEngine(order: String): ClickHouseEngine =
-        ClickHouseEngine(REPLACING, null, order, HISTORY_PARTITION, historyTtl)
+        ClickHouseEngine(DistributedFinal.REPLACING_MERGE_TREE, null, order, HISTORY_PARTITION, historyTtl)
 
     /**
      * The statement that gives the table [name], whose engine is [actual], the TTL [expected] says, a history table's
@@ -434,11 +435,16 @@ class ClickHouseSinkSchema(
             listOf("id", "tenant_id", "aggregate_id", "version", "commit_time", "owner_id", "space_id", "deleted", "access")
                 .map { name -> STATE_COLUMNS.first { it.name == name } }
 
-        private const val REPLACING = "ReplacingMergeTree"
         private const val HISTORY_PARTITION = "toYYYYMM(commit_time)"
 
         /** How `_state` keeps its rows: the latest of each aggregate ([ReplacingOrder]). */
-        private val STATE_ENGINE = ClickHouseEngine(REPLACING, ReplacingOrder.NAME, "tenant_id, aggregate_id", "", null)
+        private val STATE_ENGINE = ClickHouseEngine(
+            DistributedFinal.REPLACING_MERGE_TREE,
+            ReplacingOrder.NAME,
+            "tenant_id, aggregate_id",
+            "",
+            null,
+        )
 
         private const val BASE_ORDER = "tenant_id, aggregate_id, version"
         private const val EVENT_ORDER = "tenant_id, aggregate_id, version, event_index"

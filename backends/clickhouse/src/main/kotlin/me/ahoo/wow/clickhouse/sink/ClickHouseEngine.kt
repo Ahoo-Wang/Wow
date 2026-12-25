@@ -77,9 +77,6 @@ data class ClickHouseEngine(
 
     @InternalWowApi
     companion object {
-        /** The prefixes ClickHouse gives a replicated member of the `MergeTree` family. */
-        private val REPLICATED = listOf("Replicated", "Shared")
-
         /** The arguments a replicated engine takes before the engine's own: the path in Keeper and the replica. */
         private const val REPLICATION_ARGUMENTS = 2
 
@@ -90,11 +87,11 @@ data class ClickHouseEngine(
          * engine's arguments and its clauses, the TTL among them), its [sortingKey] and its [partitionKey].
          */
         fun of(engine: String, engineFull: String, sortingKey: String, partitionKey: String): ClickHouseEngine {
-            val replication = REPLICATED.firstOrNull { engine.startsWith(it) && engine.length > it.length }
+            val base = DistributedFinal.baseEngine(engine)
             val arguments = arguments(engine, engineFull)
-                .let { if (replication == null) it else it.drop(REPLICATION_ARGUMENTS) }
+                .let { if (base == engine) it else it.drop(REPLICATION_ARGUMENTS) }
             return ClickHouseEngine(
-                engine = replication?.let { engine.removePrefix(it) } ?: engine,
+                engine = base,
                 version = arguments.firstOrNull(),
                 sortingKey = sortingKey,
                 partitionKey = partitionKey,
@@ -103,27 +100,8 @@ data class ClickHouseEngine(
         }
 
         /** The arguments [engineFull] gives the engine [engine], split at its top-level commas. */
-        internal fun arguments(engine: String, engineFull: String): List<String> {
-            if (!engineFull.startsWith("$engine(")) return emptyList()
-            var depth = 0
-            val arguments = mutableListOf<String>()
-            val argument = StringBuilder()
-            for (char in engineFull.substring(engine.length + 1)) {
-                when {
-                    char == ')' && depth == 0 -> break
-                    char == ',' && depth == 0 -> {
-                        arguments += argument.toString().trim()
-                        argument.clear()
-                        continue
-                    }
-                    char == '(' -> depth++
-                    char == ')' -> depth--
-                }
-                argument.append(char)
-            }
-            arguments += argument.toString().trim()
-            return arguments.filter { it.isNotEmpty() }
-        }
+        internal fun arguments(engine: String, engineFull: String): List<String> =
+            DistributedFinal.engineArguments(engine, engineFull).orEmpty().filter { it.isNotEmpty() }
 
         /** The `TTL` clause of [engineFull], without its keyword; null when it has none. */
         private fun ttlOf(engineFull: String): String? {

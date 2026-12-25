@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.clickhouse.DistributedFinal
 import me.ahoo.wow.clickhouse.sink.CatalogEntries
 import me.ahoo.wow.clickhouse.sink.CatalogEntry
 import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
@@ -155,17 +156,17 @@ class ClickHouseDatasetSources(
             schema.flatColumns.map { ClickHouseColumn(it.name, it.type) }
         return listOf(
             schema.stateFlat to ClickHouseTable(database, schema.stateFlat, VIEW_ENGINE, flatColumns),
-            schema.state to ClickHouseTable(database, schema.state, REPLACING_ENGINE, stateColumns),
+            schema.state to ClickHouseTable(database, schema.state, DistributedFinal.REPLACING_MERGE_TREE, stateColumns),
             schema.stateEvents to ClickHouseTable(
                 database,
                 schema.stateEvents,
-                REPLACING_ENGINE,
+                DistributedFinal.REPLACING_MERGE_TREE,
                 ClickHouseSinkSchema.BASE_COLUMNS,
             ),
             schema.events to ClickHouseTable(
                 database,
                 schema.events,
-                REPLACING_ENGINE,
+                DistributedFinal.REPLACING_MERGE_TREE,
                 ClickHouseSinkSchema.EVENT_COLUMNS,
             ),
             schema.stateView to ClickHouseTable(database, schema.stateView, MATERIALIZED_VIEW_ENGINE, stateColumns),
@@ -267,7 +268,6 @@ class ClickHouseDatasetSources(
         const val TENANT_ID = "tenant_id"
         private const val VIEW_ENGINE = "View"
         private const val MATERIALIZED_VIEW_ENGINE = "MaterializedView"
-        private const val REPLACING_ENGINE = "ReplacingMergeTree"
         private val logger = KotlinLogging.logger {}
 
         /** The levels this JVM's sources read that this version does not know, each warned of once. */

@@ -40,5 +40,11 @@ internal object FinalReads {
         (ClickHouseDatasetOptions.OVERFLOW_MODES + "timeout_overflow_mode" + "timeout_overflow_mode_leaf")
             .associateWith { ClickHouseDatasetOptions.THROW }
 
-    val SETTINGS: Map<String, String> = MERGE + WHOLE + mapOf("limit" to "0", "offset" to "0", "use_query_cache" to "0")
+    /**
+     * Profile-hardening base shared by [SETTINGS] and `system.*` metadata reads ([ClickHouseMetadata.READ_SETTINGS]):
+     * every overflow mode fails closed, and profile `limit`, `offset`, and `use_query_cache` are disabled.
+     */
+    val BASE: Map<String, String> = WHOLE + mapOf("limit" to "0", "offset" to "0", "use_query_cache" to "0")
+
+    val SETTINGS: Map<String, String> = MERGE + BASE
 }

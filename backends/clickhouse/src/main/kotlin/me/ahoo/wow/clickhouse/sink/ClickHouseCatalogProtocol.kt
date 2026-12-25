@@ -17,6 +17,7 @@ import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseMetadata
+import me.ahoo.wow.clickhouse.DistributedFinal
 
 /**
  * Single source of truth for reading and verifying ClickHouse `wow_catalog` metadata written by [ClickHouseCatalog]:
@@ -101,7 +102,6 @@ object ClickHouseCatalogProtocol {
 
     internal const val MATERIALIZED: String = ClickHouseMetadata.MATERIALIZED
     internal const val WRITER_EXPRESSION: String = "currentUser()"
-    internal const val REPLACING_ENGINE: String = "ReplacingMergeTree"
 
     /** Quotes a ClickHouse SQL identifier with backticks. */
     fun identifier(name: String): String = ClickHouseSql.identifier(name)
@@ -164,7 +164,7 @@ object ClickHouseCatalogProtocol {
         writerKind: String,
         writerExpression: String,
     ) {
-        val ok = engine.endsWith(REPLACING_ENGINE) &&
+        val ok = DistributedFinal.baseEngine(engine) == DistributedFinal.REPLACING_MERGE_TREE &&
             writerKind == MATERIALIZED &&
             writerExpression == WRITER_EXPRESSION
         check(ok) {
@@ -175,8 +175,8 @@ object ClickHouseCatalogProtocol {
                 else -> "`$writer` $writerKind $writerExpression"
             }
             "${identifier(database)}.${ClickHouseCatalog.TABLE} is not read: the analytics catalog reads one whose " +
-                "`$writer` is `$MATERIALIZED $WRITER_EXPRESSION` on a $REPLACING_ENGINE, as the ClickHouse sink " +
-                "creates it, and this one has $found on $engine."
+                "`$writer` is `$MATERIALIZED $WRITER_EXPRESSION` on a ${DistributedFinal.REPLACING_MERGE_TREE}, " +
+                "as the ClickHouse sink creates it, and this one has $found on $engine."
         }
     }
 }

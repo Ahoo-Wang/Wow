@@ -190,7 +190,7 @@ class ClickHouseSink internal constructor(
             if (updates.isEmpty()) {
                 return@withLock 0
             }
-            ClickHouseAccessStamps.forEachBatch(updates, batchSize, maxBatchBytes) { chunk ->
+            ClickHouseRows.forEachBatch(updates, batchSize, maxBatchBytes, { it.bytes.size.toLong() }) { chunk ->
                 val token = ClickHouseAccessStamps.tokenOf(chunk, clock(), stampSeq.incrementAndGet(), instanceId)
                 insertChecked(table, token) { output ->
                     chunk.forEach { output.write(it.bytes) }

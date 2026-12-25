@@ -100,23 +100,8 @@ object ClickHouseMetadata {
      * locks row-level table filters with a setting constraint are not rejected with `SETTING_CONSTRAINT_VIOLATION`;
      * catalog reads of `wow_catalog` add it in `ClickHouseCatalogProtocol.READ_SETTINGS`.
      */
-    val READ_SETTINGS: Map<String, String> = listOf(
-        "read_overflow_mode",
-        "read_overflow_mode_leaf",
-        "group_by_overflow_mode",
-        "sort_overflow_mode",
-        "distinct_overflow_mode",
-        "set_overflow_mode",
-        "join_overflow_mode",
-        "transfer_overflow_mode",
-        "result_overflow_mode",
-        "timeout_overflow_mode",
-        "timeout_overflow_mode_leaf",
-    ).associateWith { "throw" } + mapOf(
-        "use_query_cache" to "0",
+    val READ_SETTINGS: Map<String, String> = FinalReads.BASE + mapOf(
         "final" to "0",
-        "limit" to "0",
-        "offset" to "0",
         "additional_result_filter" to "",
     )
 
