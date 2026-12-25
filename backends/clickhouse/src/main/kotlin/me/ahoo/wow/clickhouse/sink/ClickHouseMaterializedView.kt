@@ -14,6 +14,7 @@
 package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.clickhouse.ClickHouseSql
 
 /**
  * A materialized view of the Sink, as `system.tables` reads it: its [engine] (`MaterializedView`), the qualified

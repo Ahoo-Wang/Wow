@@ -26,6 +26,7 @@ import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.recordOf
 import me.ahoo.wow.manifest.AggregateManifest

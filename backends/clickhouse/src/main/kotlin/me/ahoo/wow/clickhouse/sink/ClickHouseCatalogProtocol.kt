@@ -16,6 +16,7 @@ package me.ahoo.wow.clickhouse.sink
 import com.clickhouse.client.api.query.QuerySettings
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseMetadata
+import me.ahoo.wow.clickhouse.ClickHouseSql
 import me.ahoo.wow.clickhouse.DistributedFinal
 
 /**

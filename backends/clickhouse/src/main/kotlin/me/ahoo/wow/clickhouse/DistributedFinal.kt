@@ -14,7 +14,6 @@
 package me.ahoo.wow.clickhouse
 
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.clickhouse.sink.ClickHouseSql
 
 /**
  * Unified rule for reading ClickHouse tables with `FINAL`, shared by the ClickHouse Sink, dataset query backend, and

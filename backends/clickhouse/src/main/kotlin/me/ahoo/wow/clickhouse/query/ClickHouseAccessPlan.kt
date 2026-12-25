@@ -16,9 +16,9 @@ package me.ahoo.wow.clickhouse.query
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.clickhouse.ClickHouseColumn
+import me.ahoo.wow.clickhouse.ClickHouseSql
 import me.ahoo.wow.clickhouse.sink.AccessColumns
-import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
-import me.ahoo.wow.clickhouse.sink.ClickHouseSql
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.dataset.DatasetAccessPlan
 import me.ahoo.wow.query.dataset.DatasetAccessSql

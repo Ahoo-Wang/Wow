@@ -11,10 +11,10 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.clickhouse
+package me.ahoo.wow.clickhouse.sink
 
 import com.clickhouse.client.api.ServerException
-import me.ahoo.wow.clickhouse.sink.UnheldNumberException
+import me.ahoo.wow.clickhouse.ClickHouseStreamException
 import me.ahoo.wow.spi.subscription.FailureDescriber
 import me.ahoo.wow.spi.subscription.FailureDescription
 import me.ahoo.wow.spi.subscription.FailureDescription.Companion.code

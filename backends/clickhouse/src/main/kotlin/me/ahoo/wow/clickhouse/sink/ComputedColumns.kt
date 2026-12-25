@@ -14,7 +14,8 @@
 package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.clickhouse.sink.ClickHouseSql.identifier
+import me.ahoo.wow.clickhouse.ClickHouseSql
+import me.ahoo.wow.clickhouse.ClickHouseSql.identifier
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.spi.access.AccessValues
 

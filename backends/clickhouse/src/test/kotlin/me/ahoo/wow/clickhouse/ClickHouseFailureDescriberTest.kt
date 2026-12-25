@@ -15,6 +15,7 @@ package me.ahoo.wow.clickhouse
 
 import com.clickhouse.client.api.ServerException
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.clickhouse.sink.ClickHouseFailureDescriber
 import me.ahoo.wow.clickhouse.sink.UnheldNumberException
 import me.ahoo.wow.spi.subscription.FailureDescriber
 import org.junit.jupiter.api.Test

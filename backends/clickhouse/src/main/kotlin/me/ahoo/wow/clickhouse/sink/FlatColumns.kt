@@ -14,6 +14,7 @@
 package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.clickhouse.ClickHouseSql
 import me.ahoo.wow.manifest.SchemaProperties
 import me.ahoo.wow.manifest.SchemaProperty
 import java.math.BigDecimal

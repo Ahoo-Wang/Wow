@@ -18,10 +18,10 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.DistributedFinal
 import me.ahoo.wow.clickhouse.sink.CatalogEntries
 import me.ahoo.wow.clickhouse.sink.CatalogEntry
-import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkOptions
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
 import me.ahoo.wow.clickhouse.sink.FlatColumn

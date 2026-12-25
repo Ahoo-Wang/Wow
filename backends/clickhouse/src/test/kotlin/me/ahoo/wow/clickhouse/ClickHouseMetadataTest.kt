@@ -26,7 +26,6 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.clickhouse.query.ClickHouseExecutor
 import me.ahoo.wow.clickhouse.sink.CatalogRowFreshness
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
-import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import me.ahoo.wow.clickhouse.sink.ClientStatements
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test

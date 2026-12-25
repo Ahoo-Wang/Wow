@@ -11,10 +11,13 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.clickhouse.sink
+package me.ahoo.wow.clickhouse
+
+import me.ahoo.wow.api.annotation.InternalWowApi
 
 /** The quoting and scanning of the names and constants ClickHouse SQL holds. */
-internal object ClickHouseSql {
+@InternalWowApi
+object ClickHouseSql {
     /** [name] as a quoted identifier. */
     fun identifier(name: String): String = "`" + name.replace("\\", "\\\\").replace("`", "\\`") + "`"
 

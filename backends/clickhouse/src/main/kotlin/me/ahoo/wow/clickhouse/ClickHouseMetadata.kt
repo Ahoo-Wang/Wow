@@ -17,7 +17,6 @@ import com.clickhouse.client.api.query.GenericRecord
 import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import tools.jackson.databind.JsonNode
 
 /**

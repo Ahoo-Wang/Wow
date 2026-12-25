@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.clickhouse.sink
 
+import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.spi.sink.SinkRefusedException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds

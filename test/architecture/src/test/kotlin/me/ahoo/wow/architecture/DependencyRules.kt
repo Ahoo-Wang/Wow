@@ -14,6 +14,7 @@
 package me.ahoo.wow.architecture
 
 import me.ahoo.wow.architecture.ArchitectureRules.API
+import me.ahoo.wow.architecture.ArchitectureRules.CLICKHOUSE
 import me.ahoo.wow.architecture.ArchitectureRules.CLIENT
 import me.ahoo.wow.architecture.ArchitectureRules.COSEC
 import me.ahoo.wow.architecture.ArchitectureRules.HTTP
@@ -305,6 +306,28 @@ object DependencyRules {
         forbidden = SPRING + REACTOR_TYPES + HTTP_TYPES + DRIVERS + listOf("org.testcontainers"),
     )
 
+    /**
+     * `wow-clickhouse` is layered `root <- sink <- query`: the shared root package (`me.ahoo.wow.clickhouse`) holds
+     * lexical helpers, failure classification, metadata protocols, and `DistributedFinal`, and imports nothing from
+     * `sink` or `query`.
+     */
+    val CLICKHOUSE_ROOT_IS_LAYER_FREE = DependencyRule(
+        name = "wow-clickhouse's root package imports nothing from its sink or query packages",
+        modules = listOf(CLICKHOUSE.dir),
+        forbidden = listOf("me.ahoo.wow.clickhouse.sink", "me.ahoo.wow.clickhouse.query"),
+        appliesToPackage = { it == "me.ahoo.wow.clickhouse" },
+    )
+
+    /**
+     * `wow-clickhouse`'s sink package depends only on the root package, never on the dataset query package.
+     */
+    val CLICKHOUSE_SINK_IGNORES_QUERY = DependencyRule(
+        name = "wow-clickhouse's sink package imports nothing from its query package",
+        modules = listOf(CLICKHOUSE.dir),
+        forbidden = listOf("me.ahoo.wow.clickhouse.query"),
+        appliesToPackage = { it == "me.ahoo.wow.clickhouse.sink" || it.startsWith("me.ahoo.wow.clickhouse.sink.") },
+    )
+
     val DEPENDENCY_RULES = listOf(
         CORE_IS_FRAMEWORK_FREE,
         CLIENT_IS_FRAMEWORK_FREE,
@@ -324,5 +347,7 @@ object DependencyRules {
         SCHEMA_GENERATION_AT_BUILD_TIME,
         MANIFEST_TOOLS_WITHOUT_KERNEL,
         API_STANDS_ALONE,
+        CLICKHOUSE_ROOT_IS_LAYER_FREE,
+        CLICKHOUSE_SINK_IGNORES_QUERY,
     )
 }
