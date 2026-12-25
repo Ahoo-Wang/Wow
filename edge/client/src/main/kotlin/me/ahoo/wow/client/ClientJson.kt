@@ -19,11 +19,11 @@ import tools.jackson.databind.json.JsonMapper
 /**
  * The JSON of the clients and of the wire grammar both ends share: Wow's one configuration ([WowJson]),
  * as the public port's, so a decimal in a peer's results or a rejection's extensions keeps its exact value. It reads
- * as a reader older than its peer may be ([WowJson.readerBuilder]): a peer upgraded first answers values this client
- * reads as `UNKNOWN`.
+ * as a reader older than its peer may be ([WowJson.peerReaderBuilder]): a peer upgraded first answers values this
+ * client reads as `UNKNOWN`, and a number no decimal holds is malformed JSON (#11152).
  */
 internal object ClientJson {
-    val mapper: JsonMapper = WowJson.readerBuilder().build()
+    val mapper: JsonMapper = WowJson.peerReaderBuilder().build()
 
     fun write(value: Any): ByteArray = mapper.writeValueAsBytes(value)
 }
