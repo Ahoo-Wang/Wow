@@ -90,10 +90,9 @@ import kotlin.time.Duration.Companion.seconds
  * `wow.command.malformed`, #11023) and its expected version (`If-Match`). A problem the peer answers is a
  * [CommandRejectedException] when the command was rejected, a [me.ahoo.wow.api.problem.WowProblemException] otherwise,
  * with the retry of its code; one a retry with the same request id may get past is retried first, as the transport's
- * same request id may get past is retried first, as the transport's [RetryPolicy] says (never a 504). A connection that
- * cannot be made is `wow.peer.unavailable` once the retries are spent, one lost before the answer `wow.command.unknown`;
- * so is an answer too large to read, and a user-mode [stream] whose connection is lost after its head, that passes its
- * bound, whose event holds no result, or that ends, however cleanly, without the `end` event its peer writes after the
+ * [RetryPolicy] says (never a 504). A connection that cannot be made is `wow.peer.unavailable` once the retries are
+ * spent, one lost before the answer `wow.command.unknown`; so is an answer too large to read, and a user-mode [stream]
+ * whose connection is lost after its head, that passes its bound, whose event holds no result, or that ends, however cleanly, without the `end` event its peer writes after the
  * last result once the stream is whole (#6808): the client reads results until `end` and emits results alone, never
  * inferring the end from the plan. A context the endpoints give no URL is an [IllegalStateException].
  *
