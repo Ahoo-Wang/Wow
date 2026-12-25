@@ -63,6 +63,7 @@ import java.util.UUID
 /** The dataset TCK on PostgreSQL, plus read-only views, schema validation, timeout and cancellation checks. */
 class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
     override val matrixColumn: String = "postgres"
+    override val storesInfiniteTimes: Boolean = true
 
     private val schema: String = "tck_ds_" + UUID.randomUUID().toString().replace("-", "").take(12)
 
@@ -293,6 +294,8 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
             is Double -> statement.setDouble(index, value)
             is Float -> statement.setDouble(index, value.toDouble())
             is BigDecimal -> statement.setBigDecimal(index, value)
+            Instant.MAX -> statement.setObject(index, OffsetDateTime.MAX)
+            Instant.MIN -> statement.setObject(index, OffsetDateTime.MIN)
             is Instant -> statement.setObject(index, OffsetDateTime.ofInstant(value, ZoneOffset.UTC))
             is List<*> -> statement.setArray(
                 index,

@@ -268,7 +268,7 @@ A backend's correctness is the contract, not its own tests. The TCK holds at lea
 | `TopicTransportSpec` | `wow-tck` | `producer`, `source`, `newTopic(partitions)` | `readTimeout`, `provided()` |
 | `QueryBackendSpec` | `wow-query-tck` | `store(snapshots)`, `binding(type)` | `semanticDivergences`, `matrixColumn` |
 | `EventQueryBackendSpec` | `wow-query-tck` | `store(streams)`, `binding(type)` | `matrixColumn` |
-| `DatasetQueryBackendSpec` | `wow-query-tck` | `createDatasetBindings()`, `createTable(table)` | `semanticDivergences`, `matrixColumn` |
+| `DatasetQueryBackendSpec` | `wow-query-tck` | `createDatasetBindings()`, `createTable(table)` | `semanticDivergences`, `matrixColumn`, `storesInfiniteTimes` |
 | `AccessFilterSpec` | `wow-query-tck` | `store(type, records)`, `binding(type)` | `keepsUnstamped` |
 | `DatasetAccessSpec` | `wow-query-tck` | `createDatasetBindings()`, `createTable(table)`, `storeAccess(…)` | |
 | `RemovedSnapshotTableSpec` | `wow-query-tck` | `open(ddl)`, `openUnused()`, `structures(unused)`, `recordLater(unused)`, `remove(type)`, `record(type)`: the table's record as stored | `refusing` |
