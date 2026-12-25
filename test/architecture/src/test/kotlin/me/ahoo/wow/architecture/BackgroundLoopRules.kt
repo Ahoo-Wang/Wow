@@ -23,9 +23,8 @@ import java.io.File
  *   the functions of [BOUNDED], each a loop that ends of itself, and not a background loop of the node. A new
  *   background loop written as such a `while` is caught here, and goes through `launchLoop` instead.
  * - [unhandledScopes]: each `CoroutineScope(...)` names the node's handler on its line (`contextOf(`), builds on a
- *   parent scope's context (`.coroutineContext`), or is one of [GIVEN]: one whose context the node assembly gives with
- *   the handler, or one that launches no loop. A loop launched in any other has the node's `NodeFatals` to record its
- *   end.
+ *   parent scope's context (`.coroutineContext`), or is one of [GIVEN]: one whose context the node assembly or default
+ *   context gives with the handler. A loop launched in any other has the node's `NodeFatals` to record its end.
  */
 object BackgroundLoopRules {
     /** The `while`s of a loop that never ends of its own condition. */
@@ -67,8 +66,7 @@ object BackgroundLoopRules {
 
     /**
      * The scopes, by file under the runtime's sources, whose context the node assembly gives with its handler
-     * (`NodeFatals.contextOf` or `NodeWiring.contextOf`), or whose default context carries it: where it comes from; or
-     * which launch no loop, and why.
+     * (`NodeFatals.contextOf` or `NodeWiring.contextOf`), or whose default context carries it: where it comes from.
      */
     val GIVEN: Map<String, String> = mapOf(
         "cluster/ServiceMembership.kt" to "NodeMemberships's membership, `fatals.contextOf(MEMBERSHIP, service)`",
@@ -77,7 +75,7 @@ object BackgroundLoopRules {
         "log/PartitionAppendQueue.kt" to "ContextAssembly's `wiring.contextOf(APPEND_QUEUE, context)`",
         "schedule/PartitionJobs.kt" to "ContextAssembly's `wiring.contextOf(TIMER, \"jobs:<context>\")`",
         "admission/CommandGateway.kt" to "NodeAssembly's `wiring.contextOf(NODE, \"gateway\")`",
-        "wait/WaitCoordinator.kt" to "launches no loop: its detached executions are one-shots, settled by the executor",
+        "wait/WaitCoordinator.kt" to "ContextAssembly's `wiring.contextOf(EXECUTOR, context)`",
         "health/NodeHealth.kt" to "its default context, `node.fatals.contextOf(NODE, \"health\")`",
         "node/NodeSampler.kt" to "its default context, `node.fatals.contextOf(NODE, \"sampler\")`",
         "log/HandoffLog.kt" to "ContextHandoff's `contextOf(NODE, \"tail-probe:<context>\")`",

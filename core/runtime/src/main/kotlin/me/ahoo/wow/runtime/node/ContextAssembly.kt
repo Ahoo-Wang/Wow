@@ -529,11 +529,11 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
                 options.wait,
                 waitIds = admission.ids.global::next,
                 router = router,
+                executionContext = wiring.contextOf(Component.EXECUTOR, context),
                 topicRouter = topicRouterOf(context, backends),
                 observer = observer,
                 clock = clock,
-                deadlines = wiring.deadlines,
-                accepted = accepted,
+                deadlines = wiring.deadlines, accepted = accepted,
             )
             val endpoint = ForwardEndpoint(coordinator, models, listOf(ownership), clock, observer = observer)
             return ContextNode(

@@ -17,7 +17,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.decide.Command
@@ -26,6 +25,7 @@ import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.runtime.cluster.TopicRouter
+import me.ahoo.wow.runtime.health.asyncRecorded
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.observation.traceContext
@@ -84,7 +84,7 @@ internal class RelayedSends(
                     "not having answered them; the command was not sent. Retry it later.",
             )
         }
-        val sending = executions.async(currentCoroutineContext().traceContext) { relay.send(command, wait) }
+        val sending = executions.asyncRecorded(currentCoroutineContext().traceContext) { relay.send(command, wait) }
         val sent = try {
             withTimeoutOrNull((deadline - clock.millis()).coerceAtLeast(0).milliseconds) { sending.await() }
         } catch (cancelled: CancellationException) {
