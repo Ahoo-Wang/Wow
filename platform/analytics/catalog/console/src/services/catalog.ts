@@ -41,6 +41,7 @@ import {
 import { CallerStore, callerHeaders, forgetOnChange } from "./caller.ts";
 import {
   DEFAULT_CONSOLE_CONFIG,
+  REQUEST_TIMEOUT,
   withCoSec,
   type ConsoleConfig,
 } from "@ahoo-wang/wow-console-kit";
@@ -124,7 +125,7 @@ export interface CatalogServices {
 export function createCatalogServices(
   tokens: TokenStorage = new TokenStorage(),
   callers: CallerStore = new CallerStore(undefined, tokens),
-  fetcher: Fetcher = new Fetcher({ baseURL: "" }),
+  fetcher: Fetcher = new Fetcher({ baseURL: "", timeout: REQUEST_TIMEOUT }),
   config: ConsoleConfig = DEFAULT_CONSOLE_CONFIG,
 ): CatalogServices {
   // A 401 signs out only the caller whose credentials the refused request

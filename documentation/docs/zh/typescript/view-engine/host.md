@@ -111,7 +111,7 @@ export const engine = new ViewEngine({
 - **数据源就是一个查询路由。** `wow-generator` 为快照、事件或数据集查询模型生成的客户端本身就是数据源：它执行视图需要的分页、游标和聚合查询，并读取模型的实时描述，所以引擎只提供这次部署允许的东西。
 - **每个应用一个引擎**，绝不是每个页面或每种语言一个：页面共享它的查询缓存、描述和偏好，切换语言只是重画。
 - **调用者变了就调 `engine.forgetCaller()`**：换了用户登录，或者读者切换了空间，而应用仍用同一个引擎。它丢掉为前一个调用者读到的列表、偏好与引用名称，以及每个未了结的写入，仍在途中的也一样；还没有发出任何东西的命令会被拒绝（`view.write.caller-changed`）。视图也要重新画，给每个界面一个调用者的 `key`：打开着的视图留着它读到的行。用一个 fetcher 嵌入 `QuickAnalysis` 或 `QuickTable` 的宿主，还要调 `invalidateDatasetDirectoryCache(fetcher)`；列出数据集的宿主，把调用者作为 `useDatasets` 的 `key`，并调它的 `DatasetResources` 的 `forgetCaller()`。`createWowViewApp` 建的应用留着为一个调用者探测到的东西：换了调用者就另建一个。
-- **给 fetcher 设一个超时。** 否则一个接受了连接却永不回答的服务端，会占住引擎的查询名额，让仪表盘的其他面板饿死。
+- **给 fetcher 设一个超时。** 否则一个接受了连接却永不回答的服务端，会占住引擎的查询名额，让仪表盘的其他面板饿死。这需要 `@ahoo-wang/fetcher` 6 或更高版本：请求带有 `signal` 时，fetcher 5 不应用超时，而引擎的每个查询都带 `signal`。
 - **不要改上限。** 查询队列会自己为仪表盘的面板腾出空间，描述也会提供服务端的预算。
 - 在没有 `onIssue` 的开发构建中，引擎按资源打印准入发现。它们应当放进定义的 [`admit`](./definitions#_7-check-it-with-admit) 测试。
 

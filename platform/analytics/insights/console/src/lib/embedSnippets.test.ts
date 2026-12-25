@@ -15,6 +15,21 @@ import { describe, expect, it } from "vitest";
 import { generateEmbedSnippet } from "./embedSnippets.ts";
 
 describe("generateEmbedSnippet", () => {
+  it.each(["quick-analysis", "quick-table", "view-host", "view-app"] as const)(
+    "gives the fetcher of %s a timeout",
+    (mode) => {
+      const code = generateEmbedSnippet({
+        mode,
+        datasetName: "orders.sales_summary",
+        height: 480,
+        interactive: true,
+        locale: "en",
+        rolePreset: "viewer",
+      });
+      expect(code).toContain("new Fetcher({ baseURL: '', timeout: 30_000 })");
+    },
+  );
+
   it("generates QuickAnalysis snippet with height, interaction, and locale", () => {
     const code = generateEmbedSnippet({
       mode: "quick-analysis",

@@ -112,7 +112,7 @@ wow:
   - **L1 上下文协作地图：** 呈现全部上下文、读取状态徽标及跨上下文连线（事件流、异步命令 `derives`、同步调用 `calls`、回执与定时调度），右侧面板查看契约详情与上次读取时间。
   - **L2 上下文内部拓扑：** 点击「展开内部」查看按对端分组的流入/流出边界（支持一键跳转对端）、聚合卡片（命令 → `produces` → 事件）、`SAGA`/`Projection`/`Reactor` 处理器、搜索与图层过滤，选中任意节点即高亮处理器级因果链。
   - `ops.operator` 可移除已下线上下文——请先从 ops 的 `wow.peers` 列表中删去该上下文，否则下一次读取会重新恢复；支持在浏览器导入本地 `manifest.json` 离线预览。
-- **跨浏览器共享视图（`view-store-service`）：** 默认（`wow.console.view-store.enabled: false`）保存的视图仅留在本地浏览器。在 ops 服务端开启 `wow.console.view-store.enabled: true`（前端通过 `GET /console-config.json` 读取），再经网关转发 `/view-store/**`（可选前缀 `wow.console.view-store.base-path`）或设置 `wow.console.view-store.upstream-url` 启用服务端中继（超时 `wow.console.view-store.timeout`，默认 15 秒）。
+- **跨浏览器共享视图（`view-store-service`）：** 默认（`wow.console.view-store.enabled: false`）保存的视图仅留在本地浏览器。在 ops 服务端开启 `wow.console.view-store.enabled: true`（前端通过 `GET /console-config.json` 读取），再经网关转发 `/view-store/**`（可选前缀 `wow.console.view-store.base-path`）或设置 `wow.console.view-store.upstream-url` 启用服务端中继（超时 `wow.console.view-store.timeout`，默认 15 秒）。控制台前方的网关须允许匿名访问 `GET /console-config.json`：除 `404` 外的任何读取失败都会阻止控制台启动。
 
 ## 不用 ops 服务 {#without-the-ops-service}
 

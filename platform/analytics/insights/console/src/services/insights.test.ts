@@ -13,7 +13,11 @@
 
 import { Fetcher } from "@ahoo-wang/fetcher";
 import { describe, expect, it, vi } from "vitest";
-import { DEFAULT_CONSOLE_CONFIG, loadConsoleConfig } from "@ahoo-wang/wow-console-kit";
+import {
+  DEFAULT_CONSOLE_CONFIG,
+  loadConsoleConfig,
+  REQUEST_TIMEOUT,
+} from "@ahoo-wang/wow-console-kit";
 import { createInsightsServices, INSIGHTS_DASHBOARD_ID } from "./insights.ts";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -37,22 +41,29 @@ describe("loadConsoleConfig", () => {
     });
   });
 
-  it("falls back to DEFAULT_CONSOLE_CONFIG on HTTP error or network failure", async () => {
-    const failingFetch = vi.fn(async () => new Response(null, { status: 404 }));
-    expect(await loadConsoleConfig(failingFetch)).toEqual(
-      DEFAULT_CONSOLE_CONFIG,
-    );
-
-    const throwingFetch = vi.fn(async () => {
-      throw new Error("offline");
-    });
-    expect(await loadConsoleConfig(throwingFetch)).toEqual(
-      DEFAULT_CONSOLE_CONFIG,
-    );
+  it("gives the default configuration on 404 alone", async () => {
+    await expect(
+      loadConsoleConfig(vi.fn(async () => new Response(null, { status: 404 }))),
+    ).resolves.toEqual(DEFAULT_CONSOLE_CONFIG);
+    await expect(
+      loadConsoleConfig(vi.fn(async () => new Response(null, { status: 502 }))),
+    ).rejects.toMatchObject({ failure: "status", status: 502 });
+    await expect(
+      loadConsoleConfig(vi.fn(async () => Promise.reject(new Error("offline")))),
+    ).rejects.toMatchObject({ failure: "unreachable" });
   });
 });
 
 describe("createInsightsServices", () => {
+  it("waits for an answer no longer than the request timeout", () => {
+    const services = createInsightsServices();
+    try {
+      expect(services.fetcher.timeout).toBe(REQUEST_TIMEOUT);
+    } finally {
+      services.dispose();
+    }
+  });
+
   it("automatically falls back to local store when view-store capabilities return 501", async () => {
     const fetcher = new Fetcher({
       baseURL: "http://insights.test",

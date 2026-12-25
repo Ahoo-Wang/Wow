@@ -21,7 +21,11 @@ import {
   type WowViewApp,
 } from "@ahoo-wang/wow-view-engine/ui/workbench";
 import { WowDatasetWordings, WowViewStore } from "@ahoo-wang/wow-view-store";
-import { DEFAULT_CONSOLE_CONFIG, type ConsoleConfig } from "@ahoo-wang/wow-console-kit";
+import {
+  DEFAULT_CONSOLE_CONFIG,
+  REQUEST_TIMEOUT,
+  type ConsoleConfig,
+} from "@ahoo-wang/wow-console-kit";
 
 export const INSIGHTS_DASHBOARD_ID = "insights.boards";
 
@@ -68,7 +72,7 @@ export function createInsightsServices(
   options: CreateInsightsServicesOptions = {},
 ): InsightsServices {
   const config = options.config ?? DEFAULT_CONSOLE_CONFIG;
-  const fetcher = options.fetcher ?? new Fetcher({ baseURL: "" });
+  const fetcher = options.fetcher ?? new Fetcher({ baseURL: "", timeout: REQUEST_TIMEOUT });
   const viewStoreBasePath = config.viewStore.basePath || undefined;
 
   const remoteStore = config.viewStore.enabled

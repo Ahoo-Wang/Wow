@@ -81,7 +81,7 @@ wow:
       # base-path: /api
 ```
 
-- The Insights SPA reads this setting at startup from `GET /console-config.json`.
+- The Insights SPA reads this setting at startup from `GET /console-config.json`. Keep `GET /console-config.json` reachable without authentication on any gateway in front of the portal: the console refuses to start if that read fails with anything other than `404`.
 - Setting `upstream-url` activates `platform/console-relay`, which proxies `/view-store/**` same-origin to `view-store-service` without exposing the view store directly to browsers.
 - Leave `upstream-url` blank and set `base-path` if your API gateway already routes `/view-store/**` under a same-origin prefix.
 

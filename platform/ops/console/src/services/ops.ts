@@ -28,6 +28,7 @@ import { parkedCommands, type ParkedCommands } from "@/views/parkedCommands.ts";
 import { CallerStore, callerHeaders, forgetOnChange } from "./caller.ts";
 import {
   DEFAULT_CONSOLE_CONFIG,
+  REQUEST_TIMEOUT,
   withCoSec,
   type ConsoleConfig,
 } from "@ahoo-wang/wow-console-kit";
@@ -43,13 +44,6 @@ export interface OpsServices {
   /** Active bounded-context static topologies and operator removal. */
   topology: TopologyService;
 }
-
-/**
- * How long a request is waited for, in milliseconds: a service that stops
- * answering ends in an error the page says, rather than a page that reads
- * 「正在查询」 for ever. An action waits for its snapshot inside it too.
- */
-export const REQUEST_TIMEOUT = 30_000;
 
 /**
  * The console's services on one fetcher, same-origin: the ops server serves

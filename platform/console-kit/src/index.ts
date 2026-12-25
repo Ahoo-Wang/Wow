@@ -14,11 +14,14 @@
 export { cn } from "./lib/utils.js";
 export {
   CONSOLE_CONFIG_PATH,
+  ConsoleConfigError,
   DEFAULT_CONSOLE_CONFIG,
   loadConsoleConfig,
   type ConsoleConfig,
+  type ConsoleConfigFailure,
   type ConsoleViewStoreConfig,
 } from "./services/config.js";
+export { REQUEST_TIMEOUT } from "./services/requestTimeout.js";
 export {
   noRefresh,
   SignOutOnUnauthorized,
