@@ -286,29 +286,33 @@ class MongoMissingCounterRestartTest : MongoLogFixtures() {
 
     @Test
     fun `start checks recorded format of counters and registry before reading them`() {
+        val countersOnly = AggregateType(MongoLogFixture.newContext("future-ctrs"), ORDER)
         val database = MongoLogFixture.newContext("future_fmt")
         val db = MongoLogFixture.client.getDatabase(database)
-        val countersOnly = MongoLogFixture.newContext("future-ctrs")
-        MongoEventLog(MongoLogFixture.client, database, countersOnly, 1).createSchema()
-        val countersName = countersCollection(countersOnly)
+        commit(countersOnly, database = database)
+        val countersName = countersCollection(countersOnly.context)
+        // Deleting the counter leaves surviving entries so checkNoSurvivingEntries would refuse first without checkRecorded.
+        db.getCollection(countersName).deleteMany(Filters.empty()).deletedCount.assert().isPositive()
         db.getCollection(MongoFormat.COLLECTION).replaceOne(
             Filters.eq("_id", countersName),
             Document("_id", countersName).append("version", MongoEventLog.FORMAT + 1),
         )
         assertThrows<IllegalStateException> {
-            MongoEventLog(MongoLogFixture.client, database, countersOnly, 1).createSchema()
+            MongoEventLog(MongoLogFixture.client, database, countersOnly.context, 1).createSchema()
         }.message.assert().contains("$countersName is stored in format 2")
 
-        val registryFuture = MongoLogFixture.newContext("future-reg")
+        val registryFuture = AggregateType(MongoLogFixture.newContext("future-reg"), ORDER)
         val registryDb = MongoLogFixture.newContext("future_reg_db")
         val regDb = MongoLogFixture.client.getDatabase(registryDb)
-        MongoEventLog(MongoLogFixture.client, registryDb, registryFuture, 1).createSchema()
+        commit(registryFuture, database = registryDb)
+        regDb.getCollection(countersCollection(registryFuture.context)).deleteMany(Filters.empty())
+            .deletedCount.assert().isPositive()
         regDb.getCollection(MongoFormat.COLLECTION).replaceOne(
             Filters.eq("_id", MongoEventLog.REGISTRY),
             Document("_id", MongoEventLog.REGISTRY).append("version", MongoEventLog.FORMAT + 1),
         )
         assertThrows<IllegalStateException> {
-            MongoEventLog(MongoLogFixture.client, registryDb, registryFuture, 1).createSchema()
+            MongoEventLog(MongoLogFixture.client, registryDb, registryFuture.context, 1).createSchema()
         }.message.assert().contains("${MongoEventLog.REGISTRY} is stored in format 2")
     }
 
