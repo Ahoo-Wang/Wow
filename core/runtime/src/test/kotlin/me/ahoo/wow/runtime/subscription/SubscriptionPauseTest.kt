@@ -13,8 +13,10 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.ledger.Recoverable
@@ -435,6 +437,65 @@ class SubscriptionPauseTest {
 
         pauses.events.assert().isEmpty()
     }
+
+    @Test
+    fun `aggregates waiting for a pause's probe run as soon as an earlier attempt resumes the partition`(): Unit =
+        runBlocking {
+            val earlyEntered = CompletableDeferred<Unit>()
+            val releaseEarly = CompletableDeferred<Unit>()
+            val probeEntered = CompletableDeferred<Unit>()
+            val releaseProbe = CompletableDeferred<Unit>()
+            val probeFailedOnce = AtomicBoolean(false)
+            val handled = Handled()
+            val projection = Subscription("projection", SubscriptionFilter("shop")) { entry ->
+                when (entry.ref.id) {
+                    "early" -> {
+                        earlyEntered.complete(Unit)
+                        releaseEarly.await()
+                    }
+                    "probe" -> {
+                        if (probeFailedOnce.compareAndSet(false, true)) {
+                            throw StorageUnavailableException("The view store is unavailable.")
+                        }
+                        probeEntered.complete(Unit)
+                        releaseProbe.await()
+                    }
+                }
+                handled.record(entry)
+            }
+            val runtime = runtime(
+                projection,
+                options = options.copyWith(
+                    retry = RetryPolicy(maxAttempts = MAX_ATTEMPTS, timeout = 30.seconds),
+                    systemic = SystemicFailureOptions(initialBackoff = 1.milliseconds, maxBackoff = 5.milliseconds),
+                ),
+            )
+            appender.append("early")
+            runtime.start(setOf(0))
+            withTimeout(10.seconds) { earlyEntered.await() }
+
+            // `probe` fails systemically (pausing the partition), then takes the probe and hangs in its handler.
+            appender.append("probe")
+            withTimeout(10.seconds) { probeEntered.await() }
+            runtime.paused().assert().hasSize(1)
+
+            // `waiter` arrives while paused and queues behind `probe` in PartitionPause.admit.
+            appender.append("waiter")
+            delay(50.milliseconds)
+            handled.versionsOf("waiter").assert().isEmpty()
+
+            // `early` (begun before the pause) succeeds and resumes the partition while `probe` is still hung.
+            releaseEarly.complete(Unit)
+            eventually { runtime.paused().isEmpty() }
+            // `waiter` must proceed immediately without waiting for `probe` to finish.
+            eventually { handled.versionsOf("waiter") == listOf(1) }
+            handled.versionsOf("probe").assert().isEmpty()
+
+            releaseProbe.complete(Unit)
+            eventually { handled.versionsOf("probe") == listOf(1) }
+            runtime.stop()
+            ledger.parks.assert().isEmpty()
+        }
 
     private class CarrierDownException : RuntimeException("The carrier is unreachable.")
 
