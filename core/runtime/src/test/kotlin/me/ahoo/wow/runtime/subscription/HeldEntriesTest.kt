@@ -583,6 +583,49 @@ class HeldEntriesTest {
         handled.versionsOf("x").assert().containsExactly(1, 2, 3)
     }
 
+    @Test
+    fun `#10958 a park whose earlier parking or lost write was resolved records a later failure time`(): Unit =
+        runBlocking {
+            // 1) Another writer's parking ahead of the clock is resolved before hold: re-parked strictly after it.
+            failing += 2
+            val first = runtime(recording(Handled()))
+            appender.append("x")
+            first.start(setOf(0))
+            passed(first)
+            val ahead = System.currentTimeMillis() + 1.hours.inWholeMilliseconds
+            ParkedAggregates(inner).park(
+                ParkedAggregate(ID, cart("x"), 0, fromVersion = 1, reason = "ahead", failedAt = ahead),
+            )
+            beforeHold.set { resolvedElsewhere() }
+            appender.append("x")
+            passed(first)
+            parked()!!.let {
+                it.fromVersion.assert().isEqualTo(2)
+                it.failedAt.assert().isEqualTo(ahead + 1)
+            }
+            first.stop()
+
+            // 2) A park whose answer is lost and whose entry is resolved meanwhile re-parks strictly later.
+            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
+            failing.clear()
+            failing += 3
+            val second = runtime(recording(Handled()))
+            second.start(setOf(0))
+            var firstFailedAt: Long? = null
+            afterPark.set { changed ->
+                changed.assert().isTrue()
+                firstFailedAt = checkNotNull(ParkedAggregates(inner).resolveAnywhere(ID, cart("x")).removedOrNull)
+                    .failedAt
+                error("The connection broke before the answer.")
+            }
+            appender.append("x")
+            passed(second)
+            parked()!!.let {
+                it.fromVersion.assert().isEqualTo(3)
+                it.failedAt.assert().isGreaterThan(checkNotNull(firstFailedAt))
+            }
+        }
+
     private companion object {
         const val NAME = "held"
         val ID = SubscriptionId("shop", NAME)
