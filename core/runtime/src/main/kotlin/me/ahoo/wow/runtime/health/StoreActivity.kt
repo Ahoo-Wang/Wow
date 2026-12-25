@@ -417,13 +417,24 @@ private class TrackedWalksLog<L>(
     // Told once at assembly, before any call: nothing to track.
     override fun serve(schemas: Map<AggregateType, String>) = walks.serve(schemas)
 
-    override suspend fun <T> afterClaim(type: AggregateType, block: suspend (AccessWalk?) -> T): T =
-        activity.failing(::unavailable) {
+    @Suppress("TooGenericExceptionCaught") // Recorded before block starts, then rethrown unchanged.
+    override suspend fun <T> afterClaim(type: AggregateType, block: suspend (AccessWalk?) -> T): T {
+        var insideBlock = false
+        return try {
             walks.afterClaim(type) { walk ->
                 activity.succeeded()
+                insideBlock = true
                 block(walk)
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            if (!insideBlock && unavailable(failure)) {
+                activity.failed(failure)
+            }
+            throw failure
         }
+    }
 }
 
 private class TrackedLeaseStore(val leases: LeaseStore, val activity: StoreActivity) : LeaseStore {

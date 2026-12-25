@@ -42,5 +42,10 @@ class ClaimEpochs<K : Any>(private val held: () -> Boolean = { true }) {
         return entries[key]?.takeIf { it.own }?.epoch ?: 0
     }
 
+    /** Drops all cached claim epochs (e.g. when re-entering model membership after a lapse). */
+    fun clear() {
+        entries.clear()
+    }
+
     private class Entry(val epoch: Int, val own: Boolean)
 }

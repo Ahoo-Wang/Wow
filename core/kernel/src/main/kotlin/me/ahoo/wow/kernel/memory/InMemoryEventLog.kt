@@ -65,7 +65,7 @@ class InMemoryEventLog(
     private val lock = Mutex()
     private val streams = HashMap<AggregateRef, MutableList<EventStreamRecord>>()
 
-    /** The walk of each type, as [claim] and [advance] recorded it, or its first append ([serve]). */
+    /** The walk of each type, as [replace] recorded it, or its first append ([serve]). */
     private val walks = HashMap<AggregateType, AccessWalk>()
 
     /** The types the log holds a stream of: their stores exist. */

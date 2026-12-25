@@ -22,10 +22,11 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * The generations of a context's snapshot tables ([SnapshotTable.generation]), as [SnapshotMaintenance] claims them:
  * a table whose configured generation ([SnapshotTargets.generationOf], `wow.aggregates.[<context>.<aggregate>]
- * .snapshot.generation`, or `.query.snapshot.generation` for a copy) is above its record's is renewed
- * ([SnapshotRebuildStore.renew]), so filled again from the log's beginning by a backfill of that generation; one below
- * leaves the record's, as a sink's lowered generation does. What it tells, it tells once a node: a renewal, a lowered
- * or a store that cannot renew, and a table found removed, with the step that fills it again.
+ * .snapshot.generation`, or `.query.snapshot.generation` for a copy) is above its record's is renewed via
+ * [SnapshotRebuildStore.prepare] and [SnapshotRebuildStore.replace] with [SnapshotTable.renewed], so filled again from
+ * the log's beginning by a backfill of that generation; one below leaves the record's, as a sink's lowered generation
+ * does. What it tells, it tells once a node: a renewal, a lowered generation, and a table found removed, with the step
+ * that fills it again.
  *
  * It keeps the round in which this node first saw each table's generation ([seen]): a table's backfill is checked only
  * against heads read in a later round ([checkable]). A node not yet restarted when another renewed the table passed

@@ -19,8 +19,9 @@ import me.ahoo.wow.api.annotation.WowSpi
 
 /**
  * How the save of one snapshot of a [SnapshotStore.save] or [SnapshotStore.saveAll] ended:
- * - [Written]: replaced the stored one (or inserted), nothing left to a rebuild;
- * - [WrittenPending]: replaced the stored one at a lower claim epoch and marked it stale, so the table must be marked
+ * - [Written]: replaced the stored one (or inserted) with no stale mark remaining;
+ * - [WrittenPending]: replaced the stored one (or inserted), and the stored row still carries a stale mark (from an
+ *   incomplete snapshot, a lower-epoch write over a higher-epoch row, or an earlier higher stale mark): mark the table
  *   rebuilding before the entry passes;
  * - [Refused]: refused by the version guard, nothing left to a rebuild;
  * - [RefusedPending]: refused by the version guard, and the stored row is left to a rebuild (higher state revision,
@@ -42,8 +43,9 @@ sealed interface SnapshotSaveOutcome {
     }
 
     /**
-     * The snapshot replaced the stored one, but carried a lower claim epoch than the stored row and left it marked
-     * stale: mark the table rebuilding before the entry passes.
+     * The snapshot was written, and the stored row still carries a stale mark (an incomplete snapshot, a lower-epoch
+     * write over a higher-epoch row, or an earlier higher stale mark): mark the table rebuilding before the entry
+     * passes.
      */
     data object WrittenPending : SnapshotSaveOutcome {
         override val written: Boolean get() = true

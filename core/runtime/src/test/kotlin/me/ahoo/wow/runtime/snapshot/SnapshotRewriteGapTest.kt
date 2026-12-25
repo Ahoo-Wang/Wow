@@ -121,7 +121,6 @@ class SnapshotRewriteGapTest {
         leases,
         listOf(LogProgress(GROUP, log, InMemoryCheckpointStore(), skipsLedger)),
         SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
-        observer = observer,
         skips = MaintenanceSkips(
             CONTEXT,
             Work.SNAPSHOT_REWRITE,

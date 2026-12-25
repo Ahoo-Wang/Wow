@@ -58,41 +58,42 @@ class InMemorySnapshotStore : SnapshotStore, SnapshotRebuildStore {
         val clean = snapshot.copyWith(staleVersion = null)
         var outcome: SnapshotSaveOutcome = SnapshotSaveOutcome.Refused
         snapshots.compute(clean.ref) { _, stored ->
-            when {
-                stored == null -> {
-                    outcome = SnapshotSaveOutcome.Written
-                    Stored(clean, staleOf(clean))
-                }
-
-                clean.version > stored.snapshot.version && clean.stateRevision >= stored.snapshot.stateRevision -> {
-                    if (clean.epoch < stored.snapshot.epoch) {
-                        outcome = SnapshotSaveOutcome.WrittenPending
-                        Stored(clean, maxOf(stored.staleVersion ?: 0, clean.version))
-                    } else {
-                        outcome = SnapshotSaveOutcome.Written
-                        stored.replacedBy(clean)
-                    }
-                }
-
-                clean.version > stored.snapshot.version && clean.stateRevision < stored.snapshot.stateRevision -> {
-                    outcome = SnapshotSaveOutcome.RefusedPending
-                    stored.copy(staleVersion = maxOf(stored.staleVersion ?: 0, stored.snapshot.version, clean.version))
-                }
-
-                stored.staleVersion != null ||
-                    (clean.epoch > 0 && stored.snapshot.epoch < clean.epoch) -> {
-                    outcome = SnapshotSaveOutcome.RefusedPending
-                    stored.copy(staleVersion = maxOf(stored.staleVersion ?: 0, stored.snapshot.version, clean.version))
-                }
-
-                else -> {
-                    outcome = SnapshotSaveOutcome.Refused
-                    stored
-                }
+            val (next, result) = if (stored == null) {
+                val inserted = Stored(clean, staleOf(clean))
+                inserted to writtenOutcome(inserted)
+            } else {
+                applySave(stored, clean)
             }
+            outcome = result
+            next
         }
         return outcome
     }
+
+    private fun applySave(stored: Stored, clean: SnapshotRecord): Pair<Stored, SnapshotSaveOutcome> = when {
+        clean.version > stored.snapshot.version && clean.stateRevision >= stored.snapshot.stateRevision -> {
+            val next = if (clean.epoch < stored.snapshot.epoch) {
+                Stored(clean, maxOf(stored.staleVersion ?: 0, clean.version))
+            } else {
+                stored.replacedBy(clean)
+            }
+            next to writtenOutcome(next)
+        }
+
+        clean.version > stored.snapshot.version ||
+            stored.staleVersion != null ||
+            (clean.epoch > 0 && stored.snapshot.epoch < clean.epoch) -> {
+            val marked = stored.copy(
+                staleVersion = maxOf(stored.staleVersion ?: 0, stored.snapshot.version, clean.version),
+            )
+            marked to SnapshotSaveOutcome.RefusedPending
+        }
+
+        else -> stored to SnapshotSaveOutcome.Refused
+    }
+
+    private fun writtenOutcome(stored: Stored): SnapshotSaveOutcome =
+        if (stored.staleVersion != null) SnapshotSaveOutcome.WrittenPending else SnapshotSaveOutcome.Written
 
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = snapshots[ref]?.record()
 

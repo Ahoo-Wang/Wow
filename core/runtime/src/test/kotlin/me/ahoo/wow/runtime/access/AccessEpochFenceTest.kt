@@ -14,9 +14,13 @@
 package me.ahoo.wow.runtime.access
 
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Decision
@@ -27,11 +31,15 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.health.StoreActivity
 import me.ahoo.wow.runtime.health.trackedLog
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -162,4 +170,73 @@ class AccessEpochFenceTest : AccessWalkingFixtures() {
         m1.foreignAccess(type).assert().isFalse()
         m2.foreignAccess(type).assert().isFalse()
     }
+
+    @Test
+    fun `claim change between log read and stamp aborts the walk without writing a stale epoch stamp`(): Unit =
+        runBlocking {
+            val backing = InMemoryEventLog()
+            val leases = InMemoryLeaseStore()
+            unstamped(backing, listOf("d-1"), "sales")
+            val ref = type.ref("tenant", "d-1")
+            val stamps = AtomicInteger()
+            var moveClaim = false
+            val hooked = object : EventLog by backing, AccessWalks by backing {
+                override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+                    backing.read(ref, fromVersion, toVersion).onCompletion {
+                        if (moveClaim) {
+                            moveClaim = false
+                            val current = checkNotNull(backing.walk(type))
+                            backing.replace(
+                                type,
+                                current,
+                                current.claimed(AccessSchema.of(accessRev2Model), current.heads)
+                            )
+                            backing.stamp(AccessStamp(ref, access("SALES"), asOf = 1, epoch = 2, from = 1, until = 2))
+                        }
+                    }
+
+                override suspend fun stamp(stamp: AccessStamp): Int {
+                    stamps.incrementAndGet()
+                    return backing.stamp(stamp)
+                }
+            }
+            val walker = walkingNode("old-1", model, hooked, leases)
+            walker.enter(noHeartbeats)
+            moveClaim = true
+            walker.maintain().assert().isFalse()
+            stamps.get().assert().isZero()
+            backing.read(ref).toList().single().let {
+                it.accessEpoch.assert().isEqualTo(2)
+                it.access.assert().isEqualTo(access("SALES"))
+            }
+        }
+
+    @Test
+    fun `stampRetried advances equal-content streams from a lower epoch to the current walk epoch`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog()
+            val leases = InMemoryLeaseStore()
+            unstamped(log, listOf("d-1"), "sales")
+            val ref = type.ref("tenant", "d-1")
+            log.stamp(AccessStamp(ref, access("sales"), asOf = 1, epoch = 0, from = 1, until = 2)).assert().isEqualTo(1)
+            log.replace(type, null, AccessWalk.first(AccessSchema.of(model), mapOf(0 to 1L), completed = true))
+                .assert().isTrue()
+            val walker = walkingNode("n-1", model, log, leases)
+            walker.enter(noHeartbeats)
+            walker.stampRetried(ref)
+            log.read(ref).toList().single().accessEpoch.assert().isEqualTo(1)
+        }
+
+    @Test
+    fun `StoreActivity afterClaim does not attribute a target failure inside block to the log store`(): Unit =
+        runBlocking {
+            val backing = InMemoryEventLog()
+            val activity = StoreActivity(StoreActivity.LOG, "office")
+            val tracked = trackedLog(backing, activity) as AccessWalks
+            assertThrows<StorageUnavailableException> {
+                tracked.afterClaim(type) { throw StorageUnavailableException("Target sink is down.") }
+            }
+            activity.failingSince.assert().isEqualTo(StoreActivity.NONE)
+            activity.lastError.assert().isNull()
+        }
 }

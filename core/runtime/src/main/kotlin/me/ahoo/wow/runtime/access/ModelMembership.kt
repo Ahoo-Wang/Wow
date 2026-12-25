@@ -70,6 +70,20 @@ class ModelMembership(
     @Volatile
     private var left: Boolean = false
 
+    @Volatile
+    private var entered: Boolean = false
+
+    @Volatile
+    private var onReenter: (suspend () -> Unit)? = null
+
+    /** Whether this membership has completed at least one successful heartbeat. */
+    internal val hasEntered: Boolean get() = entered
+
+    /** Registers [action] to run after a heartbeat recovers from a lapse, before [held] returns `true` again. */
+    internal fun onReenter(action: suspend () -> Unit) {
+        onReenter = action
+    }
+
     /**
      * Whether this node's model membership is live: false before the first successful heartbeat, after [leave], or once
      * two thirds of [ttl] have elapsed without a successful heartbeat.
@@ -84,18 +98,28 @@ class ModelMembership(
 
     /** Sends one heartbeat synchronously and keeps it running in [scope] every third of [ttl] until [leave]. */
     suspend fun enter(scope: CoroutineScope) {
+        left = false
         heartbeat()
         keep(scope)
     }
 
-    /** Sends one heartbeat synchronously, updating [held] only if the call succeeds. */
+    /**
+     * Sends one heartbeat synchronously, updating [held] only if the call succeeds. A heartbeat recovering from a lapse
+     * runs [onReenter] after the lease store confirms membership and before [held] turns `true` again.
+     */
     suspend fun heartbeat() {
-        if (served.isEmpty()) return
-        left = false
+        if (served.isEmpty() || left) return
+        val wasLapsed = entered && !held
         val asked = time.markNow()
         try {
             leases.heartbeat(group.service, node, address(), ttl, served, membership)
-            lastHeartbeatSucceeded = asked
+            if (wasLapsed) {
+                onReenter?.invoke()
+            }
+            if (!left) {
+                lastHeartbeatSucceeded = asked
+                entered = true
+            }
         } finally {
             lastHeartbeatStart = asked
         }

@@ -677,6 +677,7 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             val service = Service()
             repeat(3) { service.followed("d-1", "sales") }
             service.walkedAs(raised)
+            service.log.stamp(AccessStamp(ref("d-1"), access("eng"), asOf = 3, epoch = 1, from = 1, until = 4))
             service.retries(service.stamping, "d-1")
             service.logStamps.assert().isEmpty()
 

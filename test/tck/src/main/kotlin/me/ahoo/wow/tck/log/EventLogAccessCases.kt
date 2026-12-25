@@ -169,6 +169,11 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
             versions(c).assert().containsExactly(7, 7, 7)
             log.read(c).toList().map { it.accessEpoch }.distinct().assert().containsExactly(2)
             log.read(c).toList().map { it.access }.distinct().assert().containsExactly(west)
+            // Lexicographic (asOf, epoch): a higher asOf beats a higher epoch at a lower asOf.
+            stamps.stamp(AccessStamp(c, east, asOf = 8, epoch = 1, from = 1, until = 4)).assert().isEqualTo(3)
+            versions(c).assert().containsExactly(8, 8, 8)
+            log.read(c).toList().map { it.accessEpoch }.distinct().assert().containsExactly(1)
+            log.read(c).toList().map { it.access }.distinct().assert().containsExactly(east)
             stamps.stampAll(emptyList()).assert().isEqualTo(0)
         }
 

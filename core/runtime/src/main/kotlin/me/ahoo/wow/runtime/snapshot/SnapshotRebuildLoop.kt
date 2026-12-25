@@ -20,6 +20,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.lacksLessThan
 import me.ahoo.wow.runtime.access.AccessSchema
 import me.ahoo.wow.runtime.access.ClaimedRun
 import me.ahoo.wow.runtime.access.ModelMembership
@@ -118,7 +119,7 @@ internal class SnapshotRebuildLoop(
                     return null
                 }
                 if (scan.after == null) {
-                    scan.beginClean(table)
+                    scan.beginClean(table, membership.foreign(type))
                 }
                 return table
             }
@@ -260,7 +261,7 @@ internal class SnapshotRebuildLoop(
                 is Rederivation.Derived ->
                     if (rebuilds.rewrite(derived.record, pending.tag)) Rewrite.WRITTEN else Rewrite.SKIPPED
 
-                Rederivation.Replay -> replayAndRewrite(rebuilds, model, claim, pending)
+                Rederivation.Replay -> replayAndRewrite(target, model, claim, pending)
             }
         }
         val done = skips?.attempt(ref, resolves = { ended.resolves }, work) ?: run {
@@ -276,32 +277,23 @@ internal class SnapshotRebuildLoop(
     }
 
     private suspend fun replayAndRewrite(
-        rebuilds: me.ahoo.wow.spi.snapshot.SnapshotRebuildStore,
+        target: SnapshotStore,
         model: AggregateModel<*>,
         claim: SnapshotTable,
         pending: PendingSnapshot,
     ): Rewrite {
+        val rebuilds = target.rebuilds
         val record = recordOf(model, pending.ref)?.copyWith(epoch = claim.epoch) ?: return Rewrite.NO_STREAM
         if (!record.incomplete) {
             return if (rebuilds.rewrite(record, pending.tag)) Rewrite.WRITTEN else Rewrite.SKIPPED
         }
-        val improves = pending.tag.version < record.version ||
-            pending.tag.epoch != claim.epoch ||
-            fewerLeftOut(record.schemaFingerprint, pending.tag.schemaFingerprint)
+        val stored = target.load(pending.ref) ?: return Rewrite.LEFT_INCOMPLETE
+        if (stored.tag != pending.tag) return Rewrite.SKIPPED
+        val improves = stored.version < record.version ||
+            stored.stateRevision != record.stateRevision ||
+            record.lacksLessThan(stored)
         val written = improves && rebuilds.rewrite(record, pending.tag)
         return if (written) Rewrite.WRITTEN_INCOMPLETE else Rewrite.LEFT_INCOMPLETE
-    }
-
-    private fun fewerLeftOut(candidateFingerprint: String, storedFingerprint: String): Boolean {
-        val candidate = leftOutNames(candidateFingerprint)
-        val stored = leftOutNames(storedFingerprint)
-        return candidate != stored && candidate != MANY_LEFT_OUT &&
-            (stored == MANY_LEFT_OUT || stored.containsAll(candidate))
-    }
-
-    private fun leftOutNames(fingerprint: String): Set<String> {
-        val at = fingerprint.indexOf(SnapshotRecord.WITHOUT)
-        return if (at < 0) emptySet() else fingerprint.substring(at + SnapshotRecord.WITHOUT.length).split(", ").toSet()
     }
 
     /** How the rewrite of one pending snapshot ended. */
@@ -330,15 +322,17 @@ internal class SnapshotRebuildLoop(
 
         private var cleanEpoch: Int = 0
         private var cleanMarks: Long = -1L
+        private var cleanForeign: Boolean = false
 
-        fun beginClean(table: SnapshotTable) {
+        fun beginClean(table: SnapshotTable, foreign: Boolean) {
             cleanEpoch = table.epoch
             cleanMarks = table.marks
+            cleanForeign = foreign
             parkedOnly = true
         }
 
         fun isCleanFor(table: SnapshotTable): Boolean =
-            parkedOnly && cleanEpoch == table.epoch && cleanMarks == table.marks
+            !cleanForeign && parkedOnly && cleanEpoch == table.epoch && cleanMarks == table.marks
 
         fun met(ref: AggregateRef, ended: Rewrite) {
             after = ref
@@ -352,6 +346,7 @@ internal class SnapshotRebuildLoop(
             parkedOnly = true
             cleanEpoch = 0
             cleanMarks = -1L
+            cleanForeign = false
         }
 
         fun resumesAt(epoch: Long): Boolean = this.leaseEpoch == epoch || incomplete > 0
@@ -359,6 +354,5 @@ internal class SnapshotRebuildLoop(
 
     private companion object {
         val logger = KotlinLogging.logger(SnapshotMaintenance::class.java.name)
-        val MANY_LEFT_OUT = setOf("*")
     }
 }

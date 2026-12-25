@@ -121,13 +121,17 @@ internal class AccessWalkClaims(
      */
     suspend fun markCrossed(type: AggregateType, walk: AccessWalk) {
         val schema = schemas[type] ?: return
-        if (walk.schema == schema || walk.crossings > 0) return
         val walks = walksOf(type) ?: return
-        val next = walk.joined()
-        if (walks.replace(type, walk, next)) {
-            recorded(type, next)
-        } else {
-            walks.walk(type)?.let { recorded(type, it) }
+        var current: AccessWalk = walk
+        repeat(CAS_ATTEMPTS) {
+            if (current.schema == schema || current.crossings > 0) return
+            val next = current.joined()
+            if (walks.replace(type, current, next)) {
+                recorded(type, next)
+                return
+            }
+            current = walks.walk(type) ?: return
+            recorded(type, current)
         }
     }
 

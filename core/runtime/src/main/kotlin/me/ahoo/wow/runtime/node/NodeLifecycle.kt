@@ -176,21 +176,16 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                 applicationSubscriptions.getValue(context).forEach { subscription ->
                     context.logGroups.forEach { it.subscriptions.add(subscription) }
                 }
+            }
+            if (!standby) {
+                RestoredLogs.requireNoneBehind(applicationSubscriptions)
+                enterWalks()
+            }
+            contexts.values.forEach { context ->
                 context.snapshotMaintenance?.prepare()?.forEach { backfill ->
                     context.logGroups.forEach { it.subscriptions.add(backfill.subscription) }
                 }
                 intakes[context]?.takeIf { context in running }?.let { context.intake!!.add(it.subscription) }
-            }
-            if (!standby) {
-                RestoredLogs.requireNoneBehind(applicationSubscriptions)
-            }
-            // Ready to join: the standby decided, the schemas created, the topics prepared and checked, the
-            // subscriptions registered. A member of its access walks first, so a node of another schema reads it
-            // among them before it appends (#9779); then the gateway admits, unless on standby (#7310): a command of a
-            // partition the node does not own yet goes where any node's goes, so its own handlers are not refused while
-            // it joins.
-            if (!standby) {
-                enterWalks()
             }
             gateway.gate.started = true
             if (!standby) {

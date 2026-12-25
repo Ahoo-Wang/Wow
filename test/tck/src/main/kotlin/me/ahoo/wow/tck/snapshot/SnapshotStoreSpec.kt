@@ -218,7 +218,7 @@ abstract class SnapshotStoreSpec : SnapshotTableCases() {
             snapshot("b", 6).copyWith(stateRevision = 2, epoch = 2),
             snapshot("c", 4).copyWith(stateRevision = 2, epoch = 2),
         )
-        store.saveAll(batch).assert().containsExactly(SnapshotSaveOutcome.Written, SnapshotSaveOutcome.Written)
+        store.saveAll(batch).assert().containsExactly(SnapshotSaveOutcome.Written, SnapshotSaveOutcome.WrittenPending)
         store.rebuild.pending(type, 2, limit = 10).map { it.ref }.assert().containsExactly(c)
         store.load(c).assertSameAs(batch[1].copyWith(staleVersion = 6))
     }
@@ -449,7 +449,7 @@ abstract class SnapshotStoreSpec : SnapshotTableCases() {
                 store.save(snapshot(id, mark).copyWith(epoch = 1))
                     .assert().isEqualTo(SnapshotSaveOutcome.RefusedPending)
                 store.save(snapshot(id, 4).copyWith(stateRevision = 2, epoch = 2).lacking())
-                    .assert().isEqualTo(SnapshotSaveOutcome.Written)
+                    .assert().isEqualTo(SnapshotSaveOutcome.WrittenPending)
             }
             val high = type.ref("tenant", "high")
             store.rebuild.pending(type, 2, limit = 10).map { it.ref }
@@ -482,7 +482,16 @@ abstract class SnapshotStoreSpec : SnapshotTableCases() {
             snapshot("f", 1).lacking().copyWith(epoch = 2),
             snapshot("f", 2).copyWith(epoch = 2),
         )
-        store.saveAll(batch).forEach { it.assert().isEqualTo(SnapshotSaveOutcome.Written) }
+        store.saveAll(batch).assert().containsExactly(
+            SnapshotSaveOutcome.Written,
+            SnapshotSaveOutcome.WrittenPending,
+            SnapshotSaveOutcome.Written,
+            SnapshotSaveOutcome.WrittenPending,
+            SnapshotSaveOutcome.WrittenPending,
+            SnapshotSaveOutcome.WrittenPending,
+            SnapshotSaveOutcome.WrittenPending,
+            SnapshotSaveOutcome.Written,
+        )
         store.rebuild.pending(type, 2, limit = 10).map { it.ref.id }.assert().containsExactly("b", "c", "d", "e")
         store.saveAll(
             listOf(
@@ -491,7 +500,12 @@ abstract class SnapshotStoreSpec : SnapshotTableCases() {
                 snapshot("d", 5).copyWith(epoch = 2),
                 snapshot("e", 3).copyWith(epoch = 2),
             ),
-        ).forEach { it.assert().isEqualTo(SnapshotSaveOutcome.Written) }
+        ).assert().containsExactly(
+            SnapshotSaveOutcome.Written,
+            SnapshotSaveOutcome.Written,
+            SnapshotSaveOutcome.WrittenPending,
+            SnapshotSaveOutcome.Written,
+        )
         store.rebuild.pending(type, 2, limit = 10).map { it.ref.id }.assert().containsExactly("d")
         store.saveAll(
             listOf(snapshot("d", 6).copyWith(epoch = 2))

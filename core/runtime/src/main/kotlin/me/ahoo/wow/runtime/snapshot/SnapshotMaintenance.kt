@@ -26,6 +26,7 @@ import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.lacksLessThan
 import me.ahoo.wow.runtime.access.AccessSchema
 import me.ahoo.wow.runtime.access.ClaimEpochs
 import me.ahoo.wow.runtime.access.ModelMembership
@@ -39,7 +40,6 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventLog
-import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildRequested
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
@@ -77,8 +77,6 @@ class SnapshotMaintenance(
     private val progress: List<LogProgress>,
     private val options: SnapshotOptions = SnapshotOptions(),
     private val address: () -> String = { node },
-    @Suppress("UnusedPrivateProperty")
-    private val observer: Observer = Observer.NONE,
     private val gate: ReplayGate = ReplayGate.OPEN,
     val skips: MaintenanceSkips? = null,
     private val time: TimeSource = TimeSource.Monotonic,
@@ -129,6 +127,15 @@ class SnapshotMaintenance(
     /** The in-place rebuild of the tables claimed at this node's model, one table at a time. */
     private val rebuilds = SnapshotRebuildLoop(node, leases, options, skips, kernel, membership, time) { model, ref ->
         records.recordOf(model, ref)
+    }
+
+    init {
+        if (ownsMembership) {
+            membership.onReenter {
+                epochs.clear()
+                bumpForeign()
+            }
+        }
     }
 
     /** This node's maintenance rounds so far: [prepare] is round 0, each [maintain] the next. */
@@ -390,11 +397,12 @@ class SnapshotMaintenance(
         val record = once()?.copyWith(epoch = table.epoch) ?: return true
         if (stored == null) {
             val outcome = store.save(record)
-            if (leavesRebuildPending(outcome, record)) {
+            if (outcome === SnapshotSaveOutcome.WrittenPending || outcome === SnapshotSaveOutcome.RefusedPending) {
                 SnapshotTableMarks.markTable(storeRebuilds, ref.type, table)?.let { tables[name to ref.type] = it }
             }
             return !record.incomplete
         }
+        if (record.incomplete && keepsFrom(stored, record) && stored.access == record.access) return false
         if (stored.tag.epoch > table.epoch) return false
         val rewritten = storeRebuilds.rewrite(record, stored.tag)
         if (record.incomplete) {
@@ -403,10 +411,9 @@ class SnapshotMaintenance(
         return rewritten && !record.incomplete
     }
 
-    private fun leavesRebuildPending(outcome: SnapshotSaveOutcome, record: SnapshotRecord): Boolean =
-        outcome === SnapshotSaveOutcome.WrittenPending ||
-            outcome === SnapshotSaveOutcome.RefusedPending ||
-            outcome.written && record.incomplete
+    private fun keepsFrom(stored: SnapshotRecord, candidate: SnapshotRecord): Boolean =
+        stored.lacksLessThan(candidate) && stored.version >= candidate.version &&
+            stored.stateRevision >= candidate.stateRevision
 
     private suspend fun rewriteBeforeClaim(
         store: SnapshotStore,
@@ -420,6 +427,7 @@ class SnapshotMaintenance(
             store.save(record)
             return !record.incomplete
         }
+        if (record.incomplete && keepsFrom(stored, record) && stored.access == record.access) return false
         if (stored.tag.epoch > 0) {
             storeRebuilds.markStale(ref)
             return false
@@ -484,7 +492,8 @@ class SnapshotMaintenance(
             }
             if (table.removed || matchesModel(type, table)) return table
             rebuilds.startOver(store, type)
-            val canClaim = revision > table.revision || !membership.serves(type, table.revision, table.accessSchema, members)
+            val canClaim = revision > table.revision ||
+                !membership.serves(type, table.revision, table.accessSchema, membership.members())
             if (!canClaim) return table
             if (revision < table.revision) {
                 logger.info { "No node of state revision ${table.revision} of $type is left: rolling back to $revision." }

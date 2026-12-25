@@ -401,6 +401,183 @@ class SnapshotEpochFenceTest {
             store.table(type)!!.rebuilding.assert().isFalse()
         }
 
+    @Test
+    fun `incomplete rebuild never overwrites a complete snapshot at the same version and state revision`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog(1)
+            val store = InMemorySnapshotStore()
+            val m1 = model(revision = 1)
+            val ref = commit(log, m1, "a", "sales")
+            val complete = codec.snapshotOf(
+                m1,
+                ref,
+                Document("a").apply { department = "sales" },
+                1,
+                Scope("alice"),
+                0,
+                0
+            )
+            store.save(complete).assert().isEqualTo(SnapshotSaveOutcome.Written)
+            val table = SnapshotTable.of(
+                revision = 1,
+                accessSchema = me.ahoo.wow.runtime.access.AccessSchema.of(m1),
+                epoch = 2,
+                rebuilding = true,
+                backfilled = true,
+                fill = SnapshotFill.SUBSCRIPTION,
+            )
+            store.replace(type, null, table).assert().isTrue()
+            val incomplete = complete.copyWith(schemaFingerprint = "${complete.schemaFingerprint} without Move:field")
+            val loop = SnapshotRebuildLoop(
+                "node-old",
+                InMemoryLeaseStore(),
+                SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
+                skips = null,
+                kernel = Kernel(log, codec),
+                membership = ModelMembership(GROUP, "node-old", listOf(m1), InMemoryLeaseStore(), 2.hours),
+                time = TestTimeSource(),
+            ) { _, _ -> incomplete }
+            val lease = LeaseGroup.of(GROUP.service, "${GROUP.name}#snapshot-rebuild/default/document")
+            loop.run("default", type, lease, store, m1) {}
+            store.load(ref)!!.let {
+                it.incomplete.assert().isFalse()
+                it.schemaFingerprint.assert().isEqualTo(complete.schemaFingerprint)
+            }
+        }
+
+    @Test
+    fun `a clean scan begun while a foreign member is alive never seals even if that member leaves mid-scan`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog(1)
+            val backing = InMemorySnapshotStore()
+            val leases = InMemoryLeaseStore()
+            val m1 = model(revision = 1)
+            val m2 = model(revision = 2)
+            val a = commit(log, m1, "a", "sales")
+            val oldMember = ModelMembership(GROUP, "old-1", listOf(m1), leases, 2.hours)
+            oldMember.heartbeat()
+            var leaveDuringScan = true
+            val hooked = object : SnapshotStore by backing, me.ahoo.wow.spi.snapshot.SnapshotRebuildStore by backing {
+                override val rebuilds: me.ahoo.wow.spi.snapshot.SnapshotRebuildStore get() = this
+
+                override suspend fun pending(
+                    type: AggregateType,
+                    epoch: Int,
+                    after: AggregateRef?,
+                    limit: Int,
+                ): List<PendingSnapshot> {
+                    if (leaveDuringScan && after == null) {
+                        leaveDuringScan = false
+                        // Old node inserts a row at epoch 0 and leaves mid-scan while new's scan is already running.
+                        backing.save(
+                            codec.snapshotOf(
+                                m1,
+                                a,
+                                Document("a").apply { department = "sales" },
+                                1,
+                                Scope("alice"),
+                                0,
+                                0
+                            )
+                        )
+                        oldMember.leave()
+                        return emptyList()
+                    }
+                    return backing.pending(type, epoch, after, limit)
+                }
+            }
+            val maint = maintenanceOf(log, hooked, leases, m2)
+            maint.prepare()
+            // Because old-1 was alive when the scan began, the scan must NOT seal on the empty result; it restarts,
+            // finds a, rewrites it to revision 2 / epoch 1, and only seals after a clean scan with no foreign member.
+            maint.maintain()
+            backing.table(type)!!.rebuilding.assert().isFalse()
+            backing.load(a)!!.let {
+                it.stateRevision.assert().isEqualTo(2)
+                it.epoch.assert().isEqualTo(1)
+            }
+        }
+
+    @Test
+    fun `a heartbeat ending a lapse clears ClaimEpochs and bumps foreign claims before held turns true`(): Unit =
+        runBlocking {
+            val time = TestTimeSource()
+            val store = InMemorySnapshotStore()
+            val leases = InMemoryLeaseStore()
+            val m1 = model(revision = 1)
+            val m2 = model(revision = 2)
+            val epochs = ClaimEpochs<Pair<String, AggregateType>>()
+            val membership = ModelMembership(GROUP, "node-1", listOf(m1), leases, ttl = 30.seconds, time = time)
+            val maint = SnapshotMaintenance(
+                CONTEXT, GROUP, "node-1", listOf(m1), SnapshotTargets.single(store), Kernel(InMemoryEventLog(1), codec),
+                codec, InMemoryEventLog(1), leases,
+                listOf(LogProgress(GROUP, InMemoryEventLog(1), InMemoryCheckpointStore(), InMemoryFailureLedger())),
+                SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 30.seconds),
+                time = time, membership = membership, epochs = epochs, ownsMembership = true,
+            )
+            maint.prepare()
+            epochs.get("default" to type).assert().isEqualTo(1)
+            // Pause past 2/3 TTL; meanwhile node-2 claims revision 2 (epoch 2) and finishes it.
+            time += 21.seconds
+            membership.held.assert().isFalse()
+            val table1 = checkNotNull(store.table(type))
+            store.replace(type, table1, table1.claimed(2, me.ahoo.wow.runtime.access.AccessSchema.of(m2)).finished())
+                .assert().isTrue()
+
+            // Heartbeat recovers from lapse: clears ClaimEpochs and bumps foreign table's marks BEFORE held turns true!
+            var heldDuringReenter: Boolean? = null
+            membership.onReenter {
+                heldDuringReenter = membership.held
+                epochs.clear()
+                maint.bumpForeign()
+            }
+            membership.heartbeat()
+            heldDuringReenter.assert().isFalse()
+            membership.held.assert().isTrue()
+            epochs.get("default" to type).assert().isEqualTo(0)
+            store.table(type)!!.let {
+                it.rebuilding.assert().isTrue()
+                it.marks.assert().isGreaterThan(0L)
+            }
+        }
+
+    @Test
+    fun `failed mark after an epoch 0 insert still marks the table rebuilding on retry when save is refused`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog(1)
+            val backing = InMemorySnapshotStore()
+            val m1 = model(revision = 1)
+            val ref = commit(log, m1, "a", "sales")
+            backing.prepare(type)
+            backing.replace(
+                type,
+                null,
+                SnapshotTable.of(1, rebuilding = false, backfilled = true, fill = SnapshotFill.SUBSCRIPTION)
+            )
+                .assert().isTrue()
+            val failMarks = AtomicInteger(1)
+            val flaky = object : SnapshotStore by backing, me.ahoo.wow.spi.snapshot.SnapshotRebuildStore by backing {
+                override val rebuilds: me.ahoo.wow.spi.snapshot.SnapshotRebuildStore get() = this
+
+                override suspend fun replace(type: AggregateType, before: SnapshotTable?, after: SnapshotTable): Boolean {
+                    if (failMarks.getAndDecrement() > 0) throw StorageUnavailableException("Mark failed.")
+                    return backing.replace(type, before, after)
+                }
+            }
+            val writes0 = SnapshotWrites(flaky, maxBatch = 8, epochOf = { 0 })
+            val snap = codec.snapshotOf(m1, ref, Document("a").apply { department = "sales" }, 1, Scope("alice"), 0, 0)
+            assertThrows<StorageUnavailableException> { writes0.save(snap) }
+            backing.load(ref).assert().isNotNull()
+            backing.table(type)!!.rebuilding.assert().isFalse()
+
+            // Retry gets Refused (row already exists at v1, epoch 0), yet SnapshotTableMarks still marks the table!
+            writes0.save(snap).assert().isFalse()
+            backing.table(type)!!.let {
+                it.rebuilding.assert().isTrue()
+                it.marks.assert().isGreaterThan(0L)
+            }
+        }
+
     private companion object {
         const val CONTEXT = "office"
         val GROUP = LeaseGroup.of("svc", "office")

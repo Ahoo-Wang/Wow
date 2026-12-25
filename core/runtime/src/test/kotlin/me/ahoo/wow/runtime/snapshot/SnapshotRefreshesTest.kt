@@ -50,8 +50,6 @@ import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.StorageUnavailableException
-import me.ahoo.wow.spi.observation.ObservedEvent
-import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
@@ -98,7 +96,6 @@ class SnapshotRefreshesTest {
     private val kernel = Kernel(log, codec)
     private val leases = InMemoryLeaseStore()
     private val memory = InMemorySnapshotStore()
-    private val fallbacks = AtomicInteger()
     private val replays = CopyOnWriteArrayList<AggregateRef>()
     private val gate = object : ReplayGate {
         override suspend fun <T> replay(ref: AggregateRef, read: suspend () -> T): T {
@@ -318,11 +315,6 @@ class SnapshotRefreshesTest {
             leases,
             listOf(LogProgress(GROUP, log, InMemoryCheckpointStore(), InMemoryFailureLedger())),
             SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
-            observer = object : Observer {
-                override fun observed(event: ObservedEvent) {
-                    if (event is ObservedEvent.StoreFellBack) fallbacks.incrementAndGet()
-                }
-            },
             gate = gate,
             refreshes = refreshes,
         )

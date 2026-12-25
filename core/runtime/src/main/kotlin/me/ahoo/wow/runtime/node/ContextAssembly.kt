@@ -205,6 +205,12 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         val maintenance = maintenanceOf(snaps, group, backends, progress, rewrite, membership)
         val walk = skipsOf(context, WALK, ledgers)
         val stamping = stampingOf(context, models, kernel, parts, progress, backends, walk, membership, accessEpochs)
+        membership.onReenter {
+            accessEpochs.clear()
+            snapshotEpochs.clear()
+            maintenance?.bumpForeign()
+            stamping.walking?.bumpForeign()
+        }
         val builtIns = snapshots.map { it.subscription } + stamping.subscription +
             listOfNotNull(maintenance?.rebuildSubscription, keys?.subscription)
         val logGroups = groups.mapIndexed { index, part ->

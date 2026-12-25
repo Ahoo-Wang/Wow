@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.snapshot
 
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.StorageBusyException
@@ -22,6 +23,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import kotlin.random.Random
 
 /**
  * The marks that bump [SnapshotTable.marks] and set a table rebuilding for snapshots a snapshot subscription leaves to
@@ -87,10 +89,12 @@ internal class SnapshotTableMarks(private val store: SnapshotStore) {
     private fun concerns(snapshot: SnapshotRecord, outcome: SnapshotSaveOutcome): Boolean =
         outcome === SnapshotSaveOutcome.RefusedPending ||
             outcome === SnapshotSaveOutcome.WrittenPending ||
-            outcome.written && (snapshot.incomplete || snapshot.epoch == 0)
+            snapshot.epoch == 0
 
     internal companion object {
         private const val MAX_CAS_ATTEMPTS = 64
+        private const val RETRY_MIN_MILLIS = 1L
+        private const val RETRY_MAX_MILLIS = 5L
 
         /**
          * Atomically bumps [SnapshotTable.marks] and sets `rebuilding = true` on [type]'s table record via
@@ -103,7 +107,10 @@ internal class SnapshotTableMarks(private val store: SnapshotStore) {
             predicate: (SnapshotTable) -> Boolean = { true },
         ): SnapshotTable? {
             var current = initial ?: rebuilds.table(type)
-            repeat(MAX_CAS_ATTEMPTS) {
+            repeat(MAX_CAS_ATTEMPTS) { attempt ->
+                if (attempt > 0) {
+                    delay(Random.nextLong(RETRY_MIN_MILLIS, RETRY_MAX_MILLIS))
+                }
                 val table = current?.takeUnless { it.removed } ?: return null
                 if (!predicate(table)) return table
                 val marked = table.marked()

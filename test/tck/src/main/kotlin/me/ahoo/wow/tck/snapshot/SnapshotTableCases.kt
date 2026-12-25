@@ -305,12 +305,14 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
     fun `an incomplete snapshot is pending from its save on until a complete one follows`(): Unit = runBlocking {
         val store = createStore()
         val lacking = snapshot("a", 3).lacking().copyWith(epoch = 1)
-        store.save(lacking).assert().isEqualTo(SnapshotSaveOutcome.Written)
+        store.save(lacking).assert().isEqualTo(SnapshotSaveOutcome.WrittenPending)
         store.load(lacking.ref).assertSameAs(lacking.copyWith(staleVersion = 3))
         val complete = snapshot("b", 3).copyWith(epoch = 1)
         store.save(complete).assert().isEqualTo(SnapshotSaveOutcome.Written)
         store.rebuild.pending(type, 1, limit = 10).map { it.ref }.assert().containsExactly(lacking.ref)
-        store.save(snapshot("a", 4).lacking().copyWith(epoch = 1)).assert().isEqualTo(SnapshotSaveOutcome.Written)
+        store.save(
+            snapshot("a", 4).lacking().copyWith(epoch = 1)
+        ).assert().isEqualTo(SnapshotSaveOutcome.WrittenPending)
         store.rebuild.pending(type, 1, limit = 10).map { it.ref }.assert().containsExactly(lacking.ref)
         store.save(snapshot("a", 5).copyWith(epoch = 1)).assert().isEqualTo(SnapshotSaveOutcome.Written)
         store.rebuild.pending(type, 1, limit = 10).assert().isEmpty()

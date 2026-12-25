@@ -44,7 +44,6 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
@@ -88,7 +87,6 @@ class SnapshotMaintenanceTest {
         options: SnapshotOptions =
             SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
         progressLog: EventLog = log,
-        observer: Observer = Observer.NONE,
         targets: SnapshotTargets = SnapshotTargets.single(store),
         rebuildLog: EventLog = log,
     ) = SnapshotMaintenance(
@@ -103,7 +101,6 @@ class SnapshotMaintenanceTest {
         leases,
         listOf(LogProgress(GROUP, progressLog, checkpoints, InMemoryFailureLedger())),
         options,
-        observer = observer,
     )
 
     private suspend fun commit(id: String, amount: Int = 1): AggregateRef {

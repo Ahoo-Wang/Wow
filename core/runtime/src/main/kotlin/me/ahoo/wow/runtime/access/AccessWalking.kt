@@ -99,6 +99,15 @@ class AccessWalking(
     /** The claims and cached walks of each type, tracking epochs, schema crossings, and absent stores. */
     private val claims = AccessWalkClaims(schemas, logOf, membership, epochs)
 
+    init {
+        if (ownsMembership) {
+            membership.onReenter {
+                epochs.clear()
+                bumpForeign()
+            }
+        }
+    }
+
     /** The other stores of each type's history ([target]): the indices of its streams. */
     private val targets = AccessWalkTargets(options.stampBatch, skips)
 
@@ -262,12 +271,27 @@ class AccessWalking(
         }
         val access = if (skipped) replaying(ref, deriveAccess) else deriveAccess()
         val head = replayed.last.version
+        if (epoch > 0 && !claimStillHeld(ref.type, epoch)) {
+            return null
+        }
         val stamp = AccessStamp(ref, access, head, epoch, 1, head + 1)
         val written = applyStamp(log, stamps, copy, seen, stamp)
         recordTargets(targetStamps, copy, stamp)
         val millis = started.elapsedNow().inWholeMilliseconds
         observer.observed(ObservedEvent.AccessStamped(ref.type, cause, written, millis))
         return Stamped(head, access, epoch)
+    }
+
+    private suspend fun claimStillHeld(type: AggregateType, epoch: Int): Boolean {
+        if ((!ownsMembership || membership.hasEntered) && !membership.held) {
+            return false
+        }
+        val verified = walksOf(type)?.walk(type)
+        if (verified == null || verified.epoch != epoch) {
+            verified?.let { claims.recorded(type, it) }
+            return false
+        }
+        return true
     }
 
     private suspend fun applyStamp(
@@ -278,7 +302,7 @@ class AccessWalking(
         stamp: AccessStamp,
     ): Int = when {
         copy != null && copy !== log -> copy.stampAllIn(listOf(stamp), options.stampBatch)
-        seen?.alreadyCurrent(stamp.access) == true -> 0
+        seen?.alreadyCurrent(stamp) == true -> 0
         else -> stamps.stampIn(stamp, options.stampBatch)
     }
 
@@ -291,24 +315,6 @@ class AccessWalking(
             targetStamps != null -> targetStamps += stamp
             copy == null -> targets.stamp(stamp)
         }
-    }
-
-    private class HistoryStampState {
-        private var firstAccess: Map<String, Any?>? = null
-        private var seenAny = false
-        private var uniformAccess = true
-
-        fun observe(stream: me.ahoo.wow.spi.log.EventStreamRecord) {
-            if (!seenAny) {
-                firstAccess = stream.access
-                seenAny = true
-            } else if (stream.access != firstAccess) {
-                uniformAccess = false
-            }
-        }
-
-        fun alreadyCurrent(access: Map<String, Any?>): Boolean =
-            seenAny && uniformAccess && firstAccess == access
     }
 
     /**
@@ -399,8 +405,13 @@ class AccessWalking(
         }
 
         override suspend fun visit(claim: AccessWalk, row: AggregateRef): Boolean {
-            if (stampPaced(model, row, claim.epoch, paced, pageStamps)) {
-                pageStamped++
+            when (stampPaced(model, row, claim.epoch, paced, pageStamps)) {
+                StampOutcome.STAMPED -> pageStamped++
+                StampOutcome.SKIPPED -> Unit
+                StampOutcome.ABORTED -> {
+                    claimMoved = true
+                    return false
+                }
             }
             return true
         }
@@ -428,7 +439,10 @@ class AccessWalking(
             if (moved.isEmpty()) return true
             val restamps = ArrayList<AccessStamp>(moved.size)
             for (ref in moved) {
-                stampPaced(model, ref, claim.epoch, paced, restamps)
+                if (stampPaced(model, ref, claim.epoch, paced, restamps) == StampOutcome.ABORTED) {
+                    claimMoved = true
+                    return false
+                }
                 if (!held.keep()) return false
             }
             if (targets.flush(type, restamps) && !held.keep()) return false
@@ -492,18 +506,37 @@ class AccessWalking(
     private suspend fun movedOn(ref: AggregateRef, version: Int): Boolean =
         logOf(ref.type)?.positionOf(ref, version + 1) != null
 
+    private enum class StampOutcome { STAMPED, SKIPPED, ABORTED }
+
     private suspend fun stampPaced(
         model: AggregateModel<*>,
         ref: AggregateRef,
         epoch: Int,
         run: PacedWalk,
         targetStamps: MutableList<AccessStamp>,
-    ): Boolean = run.stamping {
-        attempt(ref) { stampCurrentInClaim(model, ref, Cause.WALK, epoch, skipped = true, targetStamps) }
+    ): StampOutcome {
+        var aborted = false
+        val done = run.stamping {
+            attempt(ref, resolves = { !aborted }) {
+                val stamped = stampCurrentInClaim(model, ref, Cause.WALK, epoch, skipped = true, targetStamps)
+                if (stamped == null && epoch > 0 && claimLostLocally(ref.type, epoch)) {
+                    aborted = true
+                }
+            }
+        }
+        return when {
+            aborted -> StampOutcome.ABORTED
+            done -> StampOutcome.STAMPED
+            else -> StampOutcome.SKIPPED
+        }
     }
 
-    private suspend fun attempt(ref: AggregateRef, work: suspend () -> Unit): Boolean =
-        skips?.attempt(ref, work = work) ?: run {
+    private fun claimLostLocally(type: AggregateType, epoch: Int): Boolean =
+        ((!ownsMembership || membership.hasEntered) && !membership.held) ||
+            claims.ownWalk(type)?.epoch != epoch
+
+    private suspend fun attempt(ref: AggregateRef, resolves: () -> Boolean = { true }, work: suspend () -> Unit): Boolean =
+        skips?.attempt(ref, resolves = resolves, work = work) ?: run {
             work()
             true
         }

@@ -104,7 +104,7 @@ class IncompleteSnapshotMarkTest : IncompleteSnapshotFixtures() {
         store.failing = 1
         val outcomes = SnapshotTableMarks(store).after(
             written.map { SnapshotWrites.Write(it, partition = 0) },
-            written.map { SnapshotSaveOutcome.Written },
+            listOf(SnapshotSaveOutcome.Written, SnapshotSaveOutcome.WrittenPending),
         )
         outcomes.first().assert().isSameAs(SnapshotSaveOutcome.Written)
         (outcomes.last() as SnapshotSaveOutcome.Failed).cause.assert().hasMessage("The mark failed.")
