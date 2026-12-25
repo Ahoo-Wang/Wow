@@ -235,36 +235,116 @@ class StateViewLateCommitTest {
         }
 
     @Test
-    fun `commits under five seconds old write normally and commits at five seconds evict`() = runBlocking<Unit> {
+    fun `commits under five seconds from writtenAt write normally and commits at five seconds evict`() =
+        runBlocking<Unit> {
+            val caches = cachesOn()
+            val sink = sinkOn(caches)
+            val reader = cachesOn().of<OrderView>()
+            val commitTime = clock.nowMillis()
+
+            // Literal 4,999 ms behind: state and delete write normally for the owner's full TTL (1 hour).
+            clock.advance(Duration.ofMillis(4_999L))
+            sink.write(listOf(recordOf(ref, 1, """{"item":"on-time"}""", commitTime = commitTime)))
+            reader.get(key).assert().isEqualTo(OrderView("on-time"))
+            coVerify(exactly = 0) { snapshots.state("o-1") }
+            val onTimeDeleted = StateKey("t", "o-del-1")
+            sink.write(listOf(recordOf(ORDER.ref("t", "o-del-1"), 1, null, commitTime = commitTime)))
+            reader.get(onTimeDeleted).assert().isNull()
+            coVerify(exactly = 0) { snapshots.state("o-del-1") }
+
+            // Literal 5,000 ms behind: state and delete evict instead of writing.
+            val lateKey = StateKey("t", "o-2")
+            val lateRef = ORDER.ref("t", "o-2")
+            clock.advance(Duration.ofMillis(1L))
+            coEvery { snapshots.state("o-2") } returns stateOf("o-2", 5, "from-owner")
+            sink.write(listOf(recordOf(lateRef, 1, """{"item":"at-bound"}""", commitTime = commitTime)))
+            reader.get(lateKey).assert().isEqualTo(OrderView("from-owner"))
+            coVerify(exactly = 1) { snapshots.state("o-2") }
+            val lateDeleted = StateKey("t", "o-del-2")
+            coEvery { snapshots.state("o-del-2") } returns stateOf("o-del-2", 5, "still-live")
+            sink.write(listOf(recordOf(ORDER.ref("t", "o-del-2"), 1, null, commitTime = commitTime)))
+            reader.get(lateDeleted).assert().isEqualTo(OrderView("still-live"))
+            coVerify(exactly = 1) { snapshots.state("o-del-2") }
+        }
+
+    @Test
+    fun `freshness uses writtenAt header over declared commitTime`() = runBlocking<Unit> {
         val caches = cachesOn()
         val sink = sinkOn(caches)
         val reader = cachesOn().of<OrderView>()
-        val commitTime = clock.nowMillis()
+        clock.advance(Duration.ofMinutes(10))
+        val now = clock.nowMillis()
 
-        // 4,999 ms old: state and delete write normally for the owner's full TTL (1 hour).
-        clock.advance(StateViewSink.LATE.minusMillis(1))
-        sink.write(listOf(recordOf(ref, 1, """{"item":"on-time"}""", commitTime = commitTime)))
-        reader.get(key).assert().isEqualTo(OrderView("on-time"))
-        coVerify(exactly = 0) { snapshots.state("o-1") }
-        val onTimeDeleted = StateKey("t", "o-del-1")
-        sink.write(listOf(recordOf(ORDER.ref("t", "o-del-1"), 1, null, commitTime = commitTime)))
-        reader.get(onTimeDeleted).assert().isNull()
-        coVerify(exactly = 0) { snapshots.state("o-del-1") }
+        // Declared @OccurredAt / imported commitTime is 10 minutes old, but writtenAt is fresh -> writes.
+        val occurredKey = StateKey("t", "o-occ")
+        sink.write(
+            listOf(
+                recordOf(
+                    ORDER.ref("t", "o-occ"),
+                    1,
+                    """{"item":"occurred-fresh"}""",
+                    commitTime = now - 600_000L,
+                    headers = mapOf(EventStreamRecord.WRITTEN_AT to now.toString()),
+                ),
+            ),
+        )
+        reader.get(occurredKey).assert().isEqualTo(OrderView("occurred-fresh"))
+        coVerify(exactly = 0) { snapshots.state("o-occ") }
 
-        // 5,000 ms old: state and delete evict instead of writing.
-        val lateKey = StateKey("t", "o-2")
-        val lateRef = ORDER.ref("t", "o-2")
-        clock.advance(Duration.ofMillis(1))
-        coEvery { snapshots.state("o-2") } returns stateOf("o-2", 5, "from-owner")
-        sink.write(listOf(recordOf(lateRef, 1, """{"item":"at-bound"}""", commitTime = commitTime)))
-        reader.get(lateKey).assert().isEqualTo(OrderView("from-owner"))
-        coVerify(exactly = 1) { snapshots.state("o-2") }
-        val lateDeleted = StateKey("t", "o-del-2")
-        coEvery { snapshots.state("o-del-2") } returns stateOf("o-del-2", 5, "still-live")
-        sink.write(listOf(recordOf(ORDER.ref("t", "o-del-2"), 1, null, commitTime = commitTime)))
-        reader.get(lateDeleted).assert().isEqualTo(OrderView("still-live"))
-        coVerify(exactly = 1) { snapshots.state("o-del-2") }
+        // Old writtenAt header evicts even when commitTime is current.
+        val staleHeaderKey = StateKey("t", "o-stale-hdr")
+        coEvery { snapshots.state("o-stale-hdr") } returns stateOf("o-stale-hdr", 5, "from-owner")
+        sink.write(
+            listOf(
+                recordOf(
+                    ORDER.ref("t", "o-stale-hdr"),
+                    1,
+                    """{"item":"stale-header"}""",
+                    commitTime = now,
+                    headers = mapOf(EventStreamRecord.WRITTEN_AT to (now - 5_000L).toString()),
+                ),
+            ),
+        )
+        reader.get(staleHeaderKey).assert().isEqualTo(OrderView("from-owner"))
     }
+
+    @Test
+    fun `commits five seconds or more ahead of the clock evict while nearer future commits write`() =
+        runBlocking<Unit> {
+            val caches = cachesOn()
+            val sink = sinkOn(caches)
+            val reader = cachesOn().of<OrderView>()
+            val now = clock.nowMillis()
+
+            // Future-dated commit (e.g. simulated schedule run): +4,999 ms writes, +5,000 ms evicts.
+            val nearFutureKey = StateKey("t", "o-fut-ok")
+            sink.write(
+                listOf(
+                    recordOf(
+                        ORDER.ref("t", "o-fut-ok"),
+                        1,
+                        """{"item":"near-future"}""",
+                        commitTime = now + 4_999L,
+                    ),
+                ),
+            )
+            reader.get(nearFutureKey).assert().isEqualTo(OrderView("near-future"))
+            coVerify(exactly = 0) { snapshots.state("o-fut-ok") }
+
+            val farFutureKey = StateKey("t", "o-fut-evict")
+            coEvery { snapshots.state("o-fut-evict") } returns stateOf("o-fut-evict", 5, "from-owner")
+            sink.write(
+                listOf(
+                    recordOf(
+                        ORDER.ref("t", "o-fut-evict"),
+                        1,
+                        """{"item":"far-future"}""",
+                        commitTime = now + 5_000L,
+                    ),
+                ),
+            )
+            reader.get(farFutureKey).assert().isEqualTo(OrderView("from-owner"))
+        }
 
     @Test
     fun `a late unreadable state still fails view validation rather than evicting silently`() = runBlocking<Unit> {
@@ -351,6 +431,7 @@ class StateViewLateCommitTest {
 
     @Test
     fun `auto-configuration falls back to UTC system clock when no unique Clock bean exists`() {
+        coEvery { snapshots.state("o-1") } returns stateOf("o-1", 5, "from-owner")
         ApplicationContextRunner()
             .withClassLoader(ContractClassLoader(javaClass.classLoader, ORDER_VIEWS))
             .withConfiguration(
@@ -364,7 +445,34 @@ class StateViewLateCommitTest {
             .withPropertyValues("cocache.backend=memory", "wow.cocache.publish=shop.order")
             .run { context ->
                 context.startupFailure.assert().isNull()
-                context.getBean(PublishedSinks::class.java).assert().isNotNull()
+                val published = context.getBean(PublishedSinks::class.java)
+                val caches = context.getBean(StateViewCaches::class.java)
+                val backends = InMemoryBackends(partitions = 1)
+                runBlocking {
+                    appendPlaced(backends, 1, "epoch-late", 0L)
+                    val node = ServiceNode(
+                        "shop-service",
+                        "node-fallback",
+                        "node.internal:9090",
+                        listOf(order),
+                        manifest,
+                        backends,
+                        LoopbackClusterChannel(),
+                        options = fastNodeOptions(),
+                        subscriptions = published.factory,
+                    ).also { nodes += it }
+                    val markSink = StateViewSink(
+                        OrderView::class.java,
+                        caches.writerOf(OrderView::class.java),
+                        null,
+                        EPOCH_CLOCK,
+                    )
+                    node.start()
+                    withTimeout(10.seconds) {
+                        while (markSink.markIn(0)?.version != 1) delay(5)
+                    }
+                    caches.of<OrderView>().get(key).assert().isEqualTo(OrderView("from-owner"))
+                }
             }
     }
 }

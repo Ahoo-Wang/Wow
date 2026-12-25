@@ -212,6 +212,7 @@ fun recordOf(
     state: String?,
     schemaFingerprint: String = "f",
     commitTime: Long = 0,
+    headers: Map<String, String> = emptyMap(),
 ): me.ahoo.wow.spi.state.StateEventRecord =
     me.ahoo.wow.spi.state.StateEventRecord.of(
         ref = ref,
@@ -231,6 +232,7 @@ fun recordOf(
             )
         },
         deleted = state == null,
+        headers = headers,
     )
 
 /** The state masks of a node whose types mask nothing, as a test context without the query side declares them. */
