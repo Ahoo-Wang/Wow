@@ -31,7 +31,15 @@ fun interface HeldLogs {
     /**
      * Where the history of [type] is, when the store holds a stream of it; null when it holds none, whatever it
      * recorded of the type before its first commit. Two stores' places are equal when both read the one table or
-     * collection, however each reaches it. It creates nothing, on a store that never held a log too.
+     * collection, however each reaches it. It creates nothing, on a store that never held a log too. An account that
+     * may not read what tells is a [HeldLogsDeniedException].
      */
     suspend fun placeOf(type: AggregateType): Any?
 }
+
+/**
+ * The store's account may not read which logs the store holds ([HeldLogs]). Its [message] is for an operator: it names
+ * what the account may not read and the grant that lets it.
+ */
+@InternalWowApi
+class HeldLogsDeniedException(override val message: String, cause: Throwable) : IllegalStateException(message, cause)

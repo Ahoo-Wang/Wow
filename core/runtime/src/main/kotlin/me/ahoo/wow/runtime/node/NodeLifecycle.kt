@@ -161,7 +161,8 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         // Decided now; the gateway refuses every command until the node is ready to join (#7310).
         gateway.standby = standby
         try {
-            // First of all: a node refused for a log moved away from its commits has started nothing (#10783).
+            // Before the node creates, joins or admits anything itself: a Spring Boot host has prepared its stores'
+            // schemas and query indexes by now, which commits nothing to a log (#10783).
             MovedLogs.requireNone(contexts.values)
             // The schemas of what the stores opened, before anything reads or writes them.
             withContext(Dispatchers.IO) { placedStores.forEach(Store::createSchemas) }

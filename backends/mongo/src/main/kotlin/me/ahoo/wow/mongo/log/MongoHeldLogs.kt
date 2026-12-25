@@ -13,11 +13,13 @@
 
 package me.ahoo.wow.mongo.log
 
+import com.mongodb.MongoException
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Projections
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.AGGREGATE
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.CONTEXT
@@ -28,6 +30,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.store.HeldLogs
+import me.ahoo.wow.spi.store.HeldLogsDeniedException
 import org.bson.Document
 import org.bson.types.Binary
 import java.nio.ByteBuffer
@@ -40,6 +43,9 @@ import java.util.UUID
  * A type's place is the UUID of its collection, which MongoDB gives it when it creates it: two clients of one database
  * answer the same under any address. A copy has another, unless it is made of the data files or restored with
  * `--preserveUUID`.
+ *
+ * MongoDB checks a privilege before it looks for a collection, so an account scoped to the snapshots is refused where no
+ * log ever was too: by the grant's name.
  */
 internal class MongoHeldLogs(
     private val database: MongoDatabase,
@@ -52,11 +58,30 @@ internal class MongoHeldLogs(
             Filters.eq(CONTEXT, type.context),
             Filters.eq(AGGREGATE, type.name),
         )
-        when {
-            database.getCollection(REGISTRY).find(registered).projection(ID_ONLY).first() == null -> null
-            committed(database.getCollection(name)).find(FIRST_STREAM).projection(ID_ONLY).first() == null -> null
-            else -> uuidOf(name)
+        val record = granted(type, "read the registry $REGISTRY", "find on $REGISTRY") {
+            database.getCollection(REGISTRY).find(registered).projection(ID_ONLY).first()
         }
+        val stream = record?.let {
+            granted(type, "read the log collection $name", "find on $name") {
+                committed(database.getCollection(name)).find(FIRST_STREAM).projection(ID_ONLY).first()
+            }
+        }
+        stream?.let {
+            val here = "the database ${database.name}"
+            granted(type, "list the collections of $here", "listCollections on $here") { uuidOf(name) }
+        }
+    }
+
+    /** [read], its `Unauthorized` refusal to do [what] thrown as the one that names the [grant]. */
+    private inline fun <T> granted(type: AggregateType, what: String, grant: String, read: () -> T): T = try {
+        read()
+    } catch (failure: MongoException) {
+        if (failure.code != MongoFailures.UNAUTHORIZED) throw failure
+        throw HeldLogsDeniedException(
+            "This store's account may not $what (${MongoFailures.summaryOf(failure)}), which tells whether the store " +
+                "holds commits of $type. Grant the store's account $grant.",
+            failure,
+        )
     }
 
     /** The UUID of the collection [name], however its client decodes one (`uuidRepresentation`). */

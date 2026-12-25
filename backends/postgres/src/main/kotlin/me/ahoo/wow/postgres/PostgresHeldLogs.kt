@@ -17,7 +17,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.store.HeldLogs
+import me.ahoo.wow.spi.store.HeldLogsDeniedException
 import java.sql.Connection
+import java.sql.SQLException
 import javax.sql.DataSource
 
 /**
@@ -26,6 +28,9 @@ import javax.sql.DataSource
  * A type's place is its table, by the server's start, the database and the table's oid: two pools on one database and
  * schema answer the same, another schema another one. The oids alone would not do, as two servers set up alike give the
  * same ones; nor would the cluster's system identifier, which a physical copy keeps, whose streams may be behind.
+ *
+ * Finding the registry takes no privilege, reading it and the type's table takes `SELECT`, which a role of a store that
+ * keeps snapshots alone may lack: it is refused by the grant's name.
  */
 internal class PostgresHeldLogs(
     private val dataSource: DataSource,
@@ -42,8 +47,21 @@ internal class PostgresHeldLogs(
             }
             registry = true
             val table = PostgresEventLogTables(type.context).aggregate(type.name)
-            placeOf(connection, type, table)?.takeIf { holdsStream(connection, table) }
+            granted(type, "the registry", PostgresEventLogTables.REGISTRY) { placeOf(connection, type, table) }
+                ?.takeIf { granted(type, "the log table", table.base) { holdsStream(connection, table) } }
         }
+    }
+
+    /** [read] of the [kind] of table named [table], its `42501` refusal thrown as the one that names the grant. */
+    private inline fun <T> granted(type: AggregateType, kind: String, table: String, read: () -> T): T = try {
+        read()
+    } catch (failure: SQLException) {
+        if (failure.sqlState != PostgresLogAccess.INSUFFICIENT_PRIVILEGE) throw failure
+        throw HeldLogsDeniedException(
+            "This store's account may not read $kind $table (${failure.message}), which tells whether the store holds " +
+                "commits of $type. Grant the store's account SELECT on $table.",
+            failure,
+        )
     }
 
     /** Where [type]'s [table] is, null when it is not registered as the type's or was dropped since. */

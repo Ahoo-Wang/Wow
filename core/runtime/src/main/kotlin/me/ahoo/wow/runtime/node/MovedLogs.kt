@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.store.HeldLogs
+import me.ahoo.wow.spi.store.HeldLogsDeniedException
 import me.ahoo.wow.spi.store.Store
 
 /**
@@ -49,11 +50,17 @@ class LogPlacements(
         facet(HeldLogs::class.java)?.placeOf(type)
     } catch (cancelled: CancellationException) {
         throw cancelled
+    } catch (denied: HeldLogsDeniedException) {
+        throw IllegalStateException(
+            "The store $name cannot say whether it holds commits of $type, which a start asks of every store that can " +
+                "hold a log, one kept for snapshots alone too. ${denied.message}",
+            denied,
+        )
     } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
         throw IllegalStateException(
-            "The store $name does not say whether it holds commits of $type, so the node cannot tell whether the " +
-                "type's log was moved away from them. Start again once it answers, or take it out of wow.stores when " +
-                "no log was ever on it.",
+            "The store $name cannot say whether it holds commits of $type, so the node cannot tell whether the type's " +
+                "log was moved away from them. Start again once it answers; take it out of wow.stores only when the " +
+                "service uses it for nothing and no log was ever on it.",
             failure,
         )
     }

@@ -44,6 +44,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.store.HeldLogs
+import me.ahoo.wow.spi.store.HeldLogsDeniedException
 import me.ahoo.wow.spi.store.Opened
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.StoreConfig
@@ -58,8 +59,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * A type's log store changed after its first commit (#10783): the node's start asks every other store that may hold
- * logs for a stream of each type it serves, and is refused before anything is created, joined or admitted while one
- * holds any. Compared are the databases, not the names.
+ * logs for a stream of each type it serves, and is refused while one holds any, before the node creates, joins or
+ * admits anything itself (a Spring Boot host has prepared its stores' schemas before it starts its node). Compared are
+ * the databases, not the names.
  */
 class MovedLogsTest {
     private val nodes = CopyOnWriteArrayList<ServiceNode>()
@@ -167,7 +169,7 @@ class MovedLogsTest {
         assertThrows<WowConfigurationException> { runBlocking { start() } }
 
     @Test
-    fun `a type's own log store moved away from its commits is refused before anything is created, joined or admitted`() {
+    fun `a type's own log store moved away from its commits is refused before the node creates, joins or admits anything`() {
         val main = DatabaseStore("main", Database())
         val archive = DatabaseStore("archive", Database())
         commit(main.database)
@@ -342,6 +344,22 @@ class MovedLogsTest {
         failure.message.assert().contains("archive", "bank.account", "wow.stores").doesNotContain("10.0.0.1")
         failure.cause!!.message.assert().contains("no route")
     }
+
+    @Test
+    fun `a store whose account may not tell refuses the start with the grant it lacks, not with its removal`(): Unit =
+        runBlocking {
+            val refusal = HeldLogsDeniedException("Grant the store's account SELECT on it.", Exception("42501"))
+            val denied = object : DatabaseStore("snapshots", Database()) {
+                override suspend fun placeOf(type: AggregateType): Any? = throw refusal
+            }
+            val failure = assertThrows<IllegalStateException> {
+                runBlocking { node(DatabaseStore("main", Database()), denied, log = "main").start() }
+            }
+            failure.message.assert().contains("The store snapshots cannot say", "bank.account")
+                .endsWith("Grant the store's account SELECT on it.")
+                .doesNotContain("wow.stores")
+            failure.cause.assert().isSameAs(refusal)
+        }
 
     @Test
     fun `a cancelled start stays a cancellation`(): Unit = runBlocking {

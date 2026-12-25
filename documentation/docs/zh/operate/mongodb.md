@@ -274,7 +274,12 @@ db.getCollection("wow_log__<context>__<aggregate>").countDocuments({ void: true 
 
 ## 多个数据库 {#several-databases}
 
-与 PostgreSQL 一样，命名的存储实例把各聚合类型放到不同的数据库或集群上：`wow.stores.<name>.type: mongo`，并指定每个实例使用的 `client` Bean 和 `database`（[PostgreSQL](./postgresql#several-databases)）。两个日志存储不能共用一个数据库。[在一个类型第一次提交之前选定它的日志存储](./postgresql#several-databases)：另一个日志存储里还有这个类型的提交时，节点拒绝启动；为此它读取那里的 `wow_log_aggregate` 和该类型的日志集合（`find`），以及集合的 UUID（`listCollections`），内置的 `readWrite` 角色包含这些权限。
+与 PostgreSQL 一样，命名的存储实例把各聚合类型放到不同的数据库或集群上：`wow.stores.<name>.type: mongo`，并指定每个实例使用的 `client` Bean 和 `database`（[PostgreSQL](./postgresql#several-databases)）。两个日志存储不能共用一个数据库。[在一个类型第一次提交之前选定它的日志存储](./postgresql#several-databases)：另一个存储里还有这个类型的提交时，节点拒绝启动。为此它会问这个类型的日志不在其上的每个 MongoDB 存储，只保存快照的存储也会被问到，所以这些存储的账号都需要以下权限，内置的 `read` 和 `readWrite` 角色均已包含：
+
+- 对 `wow_log_aggregate` 的 `find`，无论数据库里有没有这个集合：MongoDB 先检查权限；
+- 登记表列出服务所服务的类型时，对该类型的日志集合（`wow_log__<context>__<aggregate>`）的 `find`，以及对数据库的 `listCollections`，用来读取集合的 UUID。
+
+无论 `wow.ddl` 取什么值，缺少其中任何一项的账号都会让节点拒绝启动，并写明缺的权限。丢失了 `wow_log_aggregate` 中的记录的存储，不会被认出保存着提交。
 
 ## 备份 {#backups}
 
