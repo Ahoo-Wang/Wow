@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.client
 
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -22,6 +23,8 @@ import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.spi.call.OutgoingCall
 import org.junit.jupiter.api.Test
@@ -184,6 +187,32 @@ class FailureMessageValuesTest {
             problem.message.assert().contains("The Manifest of mail").contains("IllegalArgumentException")
                 .doesNotContain(SECRET)
             FailureReasons.DEFAULT.reasonOf(problem).assert().doesNotContain(SECRET)
+        } finally {
+            peer.close()
+        }
+    }
+
+    @Test
+    fun `a 200 query answer that is no JSON names Jackson's class, never body tokens (#11174)`() {
+        val peer = FakePeer()
+        try {
+            // A bare identifier token is quoted verbatim by Jackson's StreamReadException message.
+            val token = "hunter2token"
+            peer.reply(Reply(200, mapOf("Content-Type" to "application/json"), token.toByteArray()))
+            val client = WowClient.openService(
+                "basket-service",
+                EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+            )
+            val problem = runCatching {
+                runBlocking {
+                    client.queries.of(Caller.of(tenantId = "t")).snapshots(box).list(ListQuery(MatchAllFilter)).toList()
+                }
+            }.exceptionOrNull() as WowProblemException
+            problem.message.assert()
+                .contains("The query of /mail/box/snapshot/query")
+                .contains("StreamReadException")
+                .doesNotContain(token)
+            FailureReasons.DEFAULT.reasonOf(problem).assert().doesNotContain(token)
         } finally {
             peer.close()
         }

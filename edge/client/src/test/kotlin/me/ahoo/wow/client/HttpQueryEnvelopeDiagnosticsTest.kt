@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
@@ -26,9 +28,11 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import tools.jackson.core.JacksonException
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -373,10 +377,101 @@ class HttpQueryEnvelopeDiagnosticsTest {
                 .contains("'list'")
                 .contains("got array")
                 .doesNotContain(SECRET)
+
+            // Blank 200 bodies remain IllegalStateException ("got missing") across whole-body reads.
+            val blankCalls: List<Pair<String, suspend () -> Any?>> = listOf(
+                SNAPSHOT_PATH to { boxes.single(SingleQuery(MatchAllFilter)) },
+                SNAPSHOT_PATH to { boxes.paged(PagedQuery(MatchAllFilter)) },
+                SNAPSHOT_PATH to { boxes.cursor(CursorQuery(MatchAllFilter)) },
+                SNAPSHOT_PATH to { boxes.count(CountQuery(MatchAllFilter)) },
+                SNAPSHOT_PATH to { boxes.aggregate(aggregation, Map::class.java).toList() },
+                "The state of mail.box/t1/b-1" to { boxes.state("b-1") },
+            )
+            blankCalls.forEach { (expectedWhat, call) ->
+                peer.reply(rawJson("   "))
+                caught<IllegalStateException> { runBlocking { call() } }.message
+                    .assert().contains(expectedWhat).contains("got missing")
+            }
         }
+
+    @Test
+    fun `unreadable 200 bodies translate to non-retryable 502 wow-query-failed without leaking values (#11174)`() {
+        val signIn = Reply(200, mapOf("Content-Type" to "text/html"), "<html>Sign in $TOKEN</html>".toByteArray())
+        val payloads = listOf(
+            "html sign-in page" to signIn,
+            "bare token" to rawJson(TOKEN),
+            "truncated json" to rawJson("""{"list":[{"secret":"$TOKEN"""),
+            "trailing text" to rawJson("""{"list":[],"limited":false} $TOKEN"""),
+        )
+        val eventsPath = "/mail/box/events/query"
+        val datasetPath = "/wow/dataset/mail/orders/query"
+        val stateRef = BOX.ref("t1", "b-1")
+        val stateWhat = "The state of $stateRef"
+        val orders = queries.datasets(DatasetName.of("mail", "orders"), Map::class.java)
+        val reads: List<Pair<String, suspend () -> Any?>> = listOf(
+            "The query of $SNAPSHOT_PATH" to { boxes.single(SingleQuery(MatchAllFilter)) },
+            "The query of $SNAPSHOT_PATH" to { boxes.list(ListQuery(MatchAllFilter)).toList() },
+            "The query of $SNAPSHOT_PATH" to { boxes.paged(PagedQuery(MatchAllFilter)) },
+            "The query of $SNAPSHOT_PATH" to { boxes.cursor(CursorQuery(MatchAllFilter)) },
+            "The query of $SNAPSHOT_PATH" to { boxes.count(CountQuery(MatchAllFilter)) },
+            "The query of $SNAPSHOT_PATH" to { boxes.aggregate(aggregation, Map::class.java).toList() },
+            stateWhat to { boxes.state("b-1") },
+            stateWhat to { boxes.state(stateRef) },
+            stateWhat to { boxes.state("b-1", 1) },
+            "The query of $eventsPath" to { queries.events(BOX).list(ListQuery(MatchAllFilter)).toList() },
+            "The query of $datasetPath" to { orders.list(ListQuery(MatchAllFilter)).toList() },
+        )
+        reads.forEach { (expectedWhat, call) ->
+            payloads.forEach { (label, reply) ->
+                peer.taken.clear()
+                peer.reply(reply)
+                val problem = caught<WowProblemException> { runBlocking { call() } }
+                val desc = "$expectedWhat / $label"
+                problem.status.assert().describedAs(desc).isEqualTo(502)
+                problem.code.assert().describedAs(desc).isEqualTo(FrameworkCodes.QUERY_FAILED)
+                problem.retry.assert().describedAs(desc).isEqualTo(RetryAdvice.NONE)
+                problem.cause.assert().describedAs(desc).isInstanceOf(JacksonException::class.java)
+                problem.message.assert().describedAs(desc)
+                    .contains(expectedWhat)
+                    .contains(problem.cause!!.javaClass.name)
+                    .doesNotContain(TOKEN)
+                peer.taken.assert().describedAs(desc).hasSize(1)
+            }
+        }
+    }
+
+    @Test
+    fun `unreadable SSE row or end event fails stream with non-retryable 502 wow-query-failed without retrying (#11174)`() {
+        val goodRow = "event: row\nid: p-1\ndata: ${WowJson.mapper.writeValueAsString(record("b-1"))}\n\n"
+        val badEvents = listOf(
+            "bad row" to "${goodRow}event: row\nid: p-2\ndata: $TOKEN\n\n",
+            "bad end" to "${goodRow}event: end\ndata: <html>$TOKEN</html>\n\n",
+        )
+        badEvents.forEach { (label, sse) ->
+            peer.taken.clear()
+            peer.reply(Reply.events(sse))
+            val emitted = mutableListOf<String>()
+            val problem = caught<WowProblemException> {
+                runBlocking {
+                    boxes.stream(ListQuery(MatchAllFilter)).collect { emitted += it.row.ref.id }
+                }
+            }
+            emitted.assert().describedAs(label).containsExactly("b-1")
+            problem.status.assert().describedAs(label).isEqualTo(502)
+            problem.code.assert().describedAs(label).isEqualTo(FrameworkCodes.QUERY_FAILED)
+            problem.retry.assert().describedAs(label).isEqualTo(RetryAdvice.NONE)
+            problem.cause.assert().describedAs(label).isInstanceOf(JacksonException::class.java)
+            problem.message.assert().describedAs(label)
+                .contains("The query of $SNAPSHOT_PATH")
+                .contains(problem.cause!!.javaClass.name)
+                .doesNotContain(TOKEN)
+            peer.taken.assert().describedAs(label).hasSize(1)
+        }
+    }
 
     private companion object {
         const val SNAPSHOT_PATH = "/mail/box/snapshot/query"
         const val SECRET = "secret-bearer-token-8675"
+        const val TOKEN = "hunter2secret"
     }
 }

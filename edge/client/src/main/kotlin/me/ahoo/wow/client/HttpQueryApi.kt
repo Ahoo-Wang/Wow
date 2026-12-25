@@ -195,7 +195,7 @@ internal class HttpQueryApi(
         override suspend fun single(query: SingleQuery): R? {
             check(query)
             return when (val answer = post(KIND_SINGLE, query)) {
-                is Answer.Ok -> row(envelopes.envelopeObject(tree(answer.value), KIND_SINGLE))
+                is Answer.Ok -> row(envelopes.envelopeObject(envelopes.tree(answer.value), KIND_SINGLE))
                 // Only a query that matched nothing is no row; a 404 of another code (a dataset or a route that
                 // does not exist, a context this peer does not serve) is a mistake the caller must hear of.
                 is Answer.Problem -> if (answer.problem.isNotFound(FrameworkCodes.QUERY_NOT_FOUND)) {
@@ -271,7 +271,7 @@ internal class HttpQueryApi(
                                 !full()
                             }
                             END -> {
-                                val end = tree(event.data)
+                                val end = envelopes.tree(event.data)
                                 complete = end[REASON]?.asString() == COMPLETE
                                 if (!complete) stop = ended(end)
                                 false
@@ -294,7 +294,8 @@ internal class HttpQueryApi(
                         }
                     }
                     .collect { event ->
-                        collector.emit(Positioned.of(row(envelopes.rowObject(tree(event.data), KIND_STREAM)), event.id))
+                        val parsed = envelopes.rowObject(envelopes.tree(event.data), KIND_STREAM)
+                        collector.emit(Positioned.of(row(parsed), event.id))
                         event.id?.let { position = it }
                         emitted++
                         failures = 0
@@ -414,7 +415,7 @@ internal class HttpQueryApi(
             list.elements().map { row(envelopes.rowObject(it, kind)) }
 
         fun ok(answer: Answer<ByteArray>): JsonNode = when (answer) {
-            is Answer.Ok -> tree(answer.value)
+            is Answer.Ok -> envelopes.tree(answer.value)
             is Answer.Problem -> throw answer.problem.exception(what())
         }
 
@@ -458,17 +459,18 @@ internal class HttpQueryApi(
             val query = minVersion?.let { "?$MIN_VERSION=$it" }.orEmpty()
             val path = statePath(type, ref.id, query)
             val request = PeerRequest(type.context, path, scoped.caller, scoped.root(), scoped.headers())
+            val what = "The state of $ref"
             val view = when (val answer = transport.exchange(request, Exchange.QUERY)) {
-                is Answer.Ok -> tree(answer.value)
+                is Answer.Ok -> QueryEnvelopes(what).tree(answer.value)
                 is Answer.Problem -> when {
                     answer.problem.isNotFound(FrameworkCodes.AGGREGATE_NOT_FOUND) -> return null
                     minVersion != null && answer.problem.code == FrameworkCodes.QUERY_MIN_VERSION_NOT_REACHED ->
                         throw MinVersionNotReachedException(ref, minVersion, answer.problem.version ?: 0)
-                    else -> throw answer.problem.exception("The state of $ref")
+                    else -> throw answer.problem.exception(what)
                 }
             }
             // The snapshot record's shape, a snapshot query's row.
-            val snapshot = requireObject(view, "The state of $ref").toSnapshot(type, stateType)
+            val snapshot = requireObject(view, what).toSnapshot(type, stateType)
             return snapshot.takeUnless { tenantId != null && it.ref.tenantId != tenantId }
         }
     }
@@ -549,10 +551,6 @@ internal class HttpQueryApi(
             "/wow/dataset/${HttpTransport.segmentOf(
                 context
             )}/${HttpTransport.segmentOf(dataset)}/${QueryRoutes.SEGMENT}"
-
-        private fun tree(body: ByteArray): JsonNode = ClientJson.mapper.readTree(body)
-
-        private fun tree(body: String): JsonNode = ClientJson.mapper.readTree(body)
 
         private fun requireObject(node: JsonNode, what: String): ObjectNode =
             node as? ObjectNode ?: throw IllegalStateException(

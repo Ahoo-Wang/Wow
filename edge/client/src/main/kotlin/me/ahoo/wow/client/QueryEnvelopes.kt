@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.client
 
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.result.FrameworkCodes
+import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
@@ -22,6 +25,30 @@ import tools.jackson.databind.node.ObjectNode
  * kind is refused, naming the member and never a value of the answer.
  */
 internal class QueryEnvelopes(private val what: String) {
+    /**
+     * Parses a 2xx response [body] as JSON; a non-JSON body (such as a proxy sign-in page or truncated payload) fails
+     * as a non-retryable `502 wow.query.failed` problem naming only the failure class, never raw body tokens (#11174).
+     */
+    fun tree(body: ByteArray): JsonNode = parsed { ClientJson.mapper.readTree(body) }
+
+    /** Parses an SSE event [data] payload as JSON, translating parse failures into `502 wow.query.failed` (#11174). */
+    fun tree(data: String): JsonNode = parsed { ClientJson.mapper.readTree(data) }
+
+    private inline fun parsed(read: () -> JsonNode): JsonNode = try {
+        read()
+    } catch (invalid: JacksonException) {
+        throw PeerProblem(
+            status = PeerProblem.BAD_GATEWAY,
+            code = FrameworkCodes.QUERY_FAILED,
+            detail = "The answer is no JSON this client reads (${invalid.javaClass.name}): a proxy or a sign-in page " +
+                "may have answered in the peer's place, or the answer was cut short.",
+            result = null,
+            retry = RetryAdvice.NONE,
+            retryAfter = null,
+            cause = invalid,
+        ).exception(what)
+    }
+
     /**
      * The response [node] of a [kind] query as an [ObjectNode], naming only the query path, expected field (if
      * any) and received JSON kind — never any response value — when the payload is another JSON kind.
