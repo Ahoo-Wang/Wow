@@ -14,6 +14,7 @@
 package me.ahoo.wow.kernel
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.naming.Escapes
 import me.ahoo.wow.spi.snapshot.SnapshotRecord.Companion.WITHOUT
 import tools.jackson.core.JsonParser
@@ -28,6 +29,10 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** An [event] read without the fields of its record that [leftOut] names ([LeftOutFields]). */
 internal class PartlyRead(val event: Any, val leftOut: Set<String>)
+
+/** The field [name] of a record, which [owner], the class its event or a value in it is read into, neither knows nor gives up. */
+@InternalWowApi
+data class UnreadField(val owner: Class<*>, val name: String)
 
 /**
  * The fields this node left out of the events it read because their classes do not know them: a node of a later
@@ -63,6 +68,15 @@ internal class LeftOutFields(private val mapper: JsonMapper) {
             nameOf(event, owner, field.name).also { warnOnce(it, type, owner, field.name) }
         }
         return PartlyRead(read.value, names)
+    }
+
+    /** The fields [read] would leave out of the event of [type] in [body], for a tool: this node warns of none, nor keeps it. */
+    fun unread(type: EventType, body: String): Set<UnreadField> {
+        val read: Any = readerFor(type.type).readValue(body)
+        if (read !is Noted) {
+            return emptySet()
+        }
+        return read.fields.mapTo(LinkedHashSet()) { UnreadField(it.owner ?: type.type, it.name) }
     }
 
     private fun readerFor(type: Class<*>): ObjectReader = readers[type] ?: readers.computeIfAbsent(type) {

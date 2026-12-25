@@ -22,10 +22,12 @@ import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.FailureReasons
+import me.ahoo.wow.kernel.UnreadField
 import me.ahoo.wow.kernel.UnreadableEventException
 import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.log.EventRecord
 import tools.jackson.core.JacksonException
+import java.util.TreeSet
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -47,8 +49,38 @@ internal data class DecodeFailure(
 }
 
 /**
- * The decoding of the events of one 9.x [aggregate] ([DecodeCheck]): the [streams] and [events] it read, and how many
- * events of each 9.x type [failed], with the [unconverted] streams; not [decoded] when it converted them alone.
+ * The fields that no class of the V10 model reads of the events of one 9.x type, each as its class's full name and its own
+ * (`shop.Item.gift`), sorted: the first [MAX_NAMES], and whether there are more, as of a class that has the keys of a map
+ * as its fields.
+ */
+internal class UnreadFields {
+    private val names = TreeSet<String>()
+    private var more = false
+
+    /** These with [fields]; the caller adds to them from one thread at a time. */
+    fun plus(fields: Set<UnreadField>): UnreadFields = apply {
+        fields.forEach { names += "${it.owner.name}.${it.name}" }
+        while (names.size > MAX_NAMES) {
+            names.pollLast()
+            more = true
+        }
+    }
+
+    /** The names a class has to say something of, never a value. */
+    fun render(type: NineXEventType): String =
+        "WARNING decode: no class of the V10 model reads these fields of the 9.x event $type: ${names.joinToString()}" +
+            "${if (more) " and more" else ""}. The import stores them whole, but every read loses their values without a " +
+            "word. Before the import, give each a property that reads it, or name it in @JsonIgnoreProperties on its class"
+
+    private companion object {
+        const val MAX_NAMES = 128
+    }
+}
+
+/**
+ * The decoding of the events of one 9.x [aggregate] ([DecodeCheck]): the [streams] and [events] it read, how many
+ * events of each 9.x type [failed], and the fields of each that are [unread], which fail nothing, with the [unconverted]
+ * streams; not [decoded] when it converted them alone.
  */
 internal data class DecodeReport(
     val aggregate: NineXAggregate,
@@ -57,6 +89,7 @@ internal data class DecodeReport(
     val failed: Map<NineXEventType, Long>,
     val unconverted: Long,
     val decoded: Boolean = true,
+    val unread: Map<NineXEventType, UnreadFields> = emptyMap(),
 ) {
     /** Whether every event read. */
     val passed: Boolean get() = failed.isEmpty() && unconverted == 0L
@@ -79,6 +112,7 @@ internal data class DecodeReport(
                 append("; $unconverted streams do not convert")
             }
         }
+        unread.entries.sortedBy { it.key.toString() }.forEach { (type, fields) -> append("\n${fields.render(type)}") }
     }
 }
 
@@ -86,7 +120,7 @@ internal data class DecodeReport(
  * Reads every 9.x event of an aggregate the map imports as its V10 model reads it (`check --decode`): each stream
  * converted as the import converts it ([StreamConverter.converted]), then each of its V10 records decoded by the
  * aggregate's model, through its upgrades, as the service decodes it when it loads the aggregate
- * ([EventCodec.decodeUnlessRetired]). It writes nothing.
+ * ([EventCodec.unreadFields]). It writes nothing.
  *
  * Without [models] it converts alone: what `check`, and `import` before an aggregate's first stream, ask of the streams.
  * No query of MongoDB's finds what the conversion refuses, such as a text at any depth of a payload that PostgreSQL does
@@ -97,6 +131,12 @@ internal data class DecodeReport(
  * and the walk goes on, so one pass lists all of them: the models' Kotlin module refuses some shapes 9.x events
  * stored, such as a null element of a list of non-null strings, and each type that fails needs an `@Upgrade` that
  * cleans its old shape.
+ *
+ * The fields of the events that read which no class of the model does ([UnreadFields]) are listed by 9.x type once all are
+ * read, what an upgrade leaves over among them, and fail nothing: the import stores the payload whole. A field its class
+ * names in `@JsonIgnoreProperties` is not listed. Two kinds are missed, as Jackson tells of neither: a value 9.x stored of a
+ * property the V10 class computes, and a field beside an `@JsonUnwrapped` member of a class read through its constructor.
+ *
  * Instances are walked as the import walks them, in [ImportOptions.readParallelism] ranges of ids and
  * [ImportOptions.concurrency] at a time; an instance the map excludes ([MigrationPlan.excludes]) is passed over. It records no position: once [running] says the stop signal came, it stops
  * after its page ([stopIfAsked]), and the next check reads them from the first.
@@ -128,6 +168,7 @@ internal class DecodeCheck(
             stats.failed.toMap(),
             stats.unconverted.get(),
             decoded = model != null,
+            unread = stats.unread.toMap(),
         )
     }
 
@@ -212,7 +253,9 @@ internal class DecodeCheck(
         }
         events.forEach { (event, records) ->
             val type = NineXEventType(event.name, event.revision)
-            val unreadable = records.mapNotNull { record -> failureOf(model, record)?.let { record to it } }
+            val unreadable = records.mapNotNull { record ->
+                failureOf(model, type, record, stats)?.let { record to it }
+            }
             if (unreadable.isNotEmpty()) {
                 stats.failed.merge(type, 1, Long::plus)
             }
@@ -223,9 +266,20 @@ internal class DecodeCheck(
         }
     }
 
-    /** What [model] throws reading [record], an upgrade that refuses it among them, as the kernel catches it; null when it reads. */
-    private fun failureOf(model: AggregateModel<Any>, record: EventRecord): RuntimeException? = try {
-        codec.decodeUnlessRetired(model, record)
+    /**
+     * What [model] throws reading [record], an upgrade that refuses it among them, as the kernel catches it; null when it
+     * reads, and [stats] then has the fields of the 9.x [type] that it reads into no class.
+     */
+    private fun failureOf(
+        model: AggregateModel<Any>,
+        type: NineXEventType,
+        record: EventRecord,
+        stats: Stats,
+    ): RuntimeException? = try {
+        val unread = codec.unreadFields(model, record)
+        if (unread.isNotEmpty()) {
+            stats.unread.compute(type) { _, held -> (held ?: UnreadFields()).plus(unread) }
+        }
         null
     } catch (@Suppress("TooGenericExceptionCaught") unreadable: RuntimeException) {
         unreadable
@@ -236,6 +290,7 @@ internal class DecodeCheck(
         val events = AtomicLong()
         val unconverted = AtomicLong()
         val failed = ConcurrentHashMap<NineXEventType, Long>()
+        val unread = ConcurrentHashMap<NineXEventType, UnreadFields>()
     }
 }
 

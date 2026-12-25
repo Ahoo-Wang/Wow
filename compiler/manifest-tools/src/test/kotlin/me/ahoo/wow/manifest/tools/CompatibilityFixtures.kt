@@ -47,6 +47,16 @@ internal object CompatibilityFixtures {
     fun schema(vararg properties: Pair<String, Any?>, required: List<String> = emptyList()) =
         mapOf("type" to "object", "properties" to mapOf(*properties), "required" to required)
 
+    /**
+     * The [schema] of [properties], one of no schema a field its class lost and gives up (`@JsonIgnoreProperties`), as the
+     * class of a stored body has to (#10338).
+     */
+    fun givingUp(vararg properties: Pair<String, Any?>, required: List<String> = emptyList()): Map<String, Any?> {
+        val (lost, held) = properties.partition { it.second == null }
+        val schema = schema(*held.toTypedArray(), required = required)
+        return if (lost.isEmpty()) schema else schema + ("x-wow-given-up" to lost.map { it.first })
+    }
+
     val ADD_ITEM = CommandManifest(
         name = "AddItem",
         schema = Manifest.schemaRef("shop.AddItem"),

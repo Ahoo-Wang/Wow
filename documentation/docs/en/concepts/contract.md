@@ -93,7 +93,7 @@ Because clients, peer services, and stored history all depend on the contract, *
 | --- | --- | --- |
 | **Additive** | New command, new optional field, or retiring an event while preserving its name | Allowed once recorded in the baseline |
 | **Breaking** | Removing a command, adding a required field, or removing/retyping an exposed event or state field | **Fails** on the current major line; allowed only when cutting the next major version |
-| **Unreadable** | Deleting an event without retiring it, dropping `@Alias`, lowering a revision, or renaming an aggregate/context storage key | **Always fails**—no version bump can make stored history readable again |
+| **Unreadable** | Deleting an event without retiring it, dropping `@Alias`, lowering a revision, no longer reading a stored field, or renaming an aggregate/context storage key | **Always fails**—no version bump can make stored history readable again; a service that gives that history up records it with `-Pwow.manifest.discardHistory`, all but a change to what a stored event, or a command that timers hold, reads ([The compatibility check](../guide/manifest#the-compatibility-check)) |
 
 Event revisions protect your service's internal log replay, while the Manifest compatibility gate protects every external reader (queries, state traces, published streams, and clients) from silent breaking changes.
 

@@ -38,7 +38,7 @@ import javax.inject.Inject
  * version) unless [allowBreaking] (`-Pwow.manifest.allowBreaking`), which its [report] then records. It refuses to
  * record a change that leaves the service's own stored history unreadable, on any version, unless [discardHistory]
  * (`-Pwow.manifest.discardHistory`), and logs each one it records; a change to what a stored event reads at its
- * revision is refused all the same. It runs in an isolated worker with the tools, like [MergeManifest].
+ * revision, or a command that timers hold, is refused all the same. It runs in an isolated worker with the tools, like [MergeManifest].
  */
 @DisableCachingByDefault(because = "Writes one file into the project's sources")
 internal abstract class UpdateManifestBaseline @Inject constructor(

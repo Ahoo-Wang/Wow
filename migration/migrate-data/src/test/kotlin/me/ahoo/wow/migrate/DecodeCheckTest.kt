@@ -13,17 +13,32 @@
 
 package me.ahoo.wow.migrate
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.migrate.example.AddressChanged
+import me.ahoo.wow.migrate.example.CartItem
+import me.ahoo.wow.migrate.example.CartItemAdded
+import me.ahoo.wow.migrate.example.CartQuantityChanged
+import me.ahoo.wow.migrate.example.CartState
 import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.migrate.example.OrderCreated
+import me.ahoo.wow.migrate.example.OrderPaid
+import me.ahoo.wow.migrate.example.OrderReceived
+import me.ahoo.wow.migrate.example.OrderShipped
+import me.ahoo.wow.migrate.example.OrderState
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.function.ThrowingSupplier
+import tools.jackson.databind.node.NullNode
+import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
+import kotlin.random.Random
 
 class DecodeCheckTest {
     private data class PinEvent(val pin: Int)
@@ -33,7 +48,11 @@ class DecodeCheckTest {
     private val models = MigrationModels(listOf(NineXExample.orderModel, NineXExample.cartModel))
     private val reported = mutableListOf<DecodeFailure>()
 
-    private fun decoding(source: NineXEventSource, plan: MigrationPlan = NineXExample.plan) =
+    private fun decoding(
+        source: NineXEventSource,
+        plan: MigrationPlan = NineXExample.plan,
+        models: MigrationModels = this.models,
+    ) =
         DecodeCheck(
             source,
             plan,
@@ -41,6 +60,37 @@ class DecodeCheckTest {
             ImportOptions(pageSize = 1, streamBatch = 2, readParallelism = 1),
             { reported += it }
         )
+
+    /** The event `CartItemRemoved` of a class that gives `note` up. */
+    @JsonIgnoreProperties("note")
+    private data class RemovedGiven(val productIds: Set<String>)
+
+    /** That event of a class that names no field, whatever it holds. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private data class RemovedUnnamed(val productIds: Set<String>)
+
+    /** The example's models, the cart's event `CartItemRemoved` read by [E]. */
+    private inline fun <reified E : Any> removing(): MigrationModels {
+        val model = aggregate<CartState>(NineXExample.CONTEXT, "cart") {
+            initial { CartState(it.id) }
+            evolve<CartItemAdded> { items = items + it.added }
+            evolve<CartQuantityChanged> { }
+            evolve<E>("example.cart.CartItemRemoved") { }
+        }
+        return MigrationModels(listOf(NineXExample.orderModel, model))
+    }
+
+    /** These streams, each 9.x event [type] holding [body] (JSON). */
+    private fun List<NineXStream>.holding(type: String, body: String): List<NineXStream> = map { stream ->
+        stream.copy(
+            events = stream.events.map {
+                if (it.name == type) it.copy(body = WowJson.mapper.readTree(body)) else it
+            },
+        )
+    }
+
+    /** What the report warns of, a line for each 9.x event type that holds a field no class reads. */
+    private val DecodeReport.warned: List<String> get() = render().lines().filter { it.startsWith("WARNING ") }
 
     @Test
     fun `every 9x event of the example should read with the V10 models`() = runTest {
@@ -51,8 +101,106 @@ class DecodeCheckTest {
             it.events.assert().isEqualTo(4)
             it.render().assert().isEqualTo("example-service.order decoded: 4 streams, 4 events, every one read")
         }
-        decoding.check(cart).passed.assert().isTrue()
+        decoding.check(cart).also {
+            it.passed.assert().isTrue()
+            it.render().assert().isEqualTo("example-service.cart decoded: 4 streams, 4 events, every one read")
+        }
         reported.assert().isEmpty()
+    }
+
+    /** The import keeps a payload whole, so such a field stops nothing: a person names it, or a class gets it. */
+    @Test
+    fun `the fields no class reads should be listed by event type, once each, with the class that lacks it`() = runTest {
+        val streams = listOf("cart-1", "cart-2", "cart-3").flatMap { NineXExample.cartAs(it) }
+            .holding(
+                "cart_item_added",
+                """{"added":{"productId":"p","quantity":1,"gift":"secret-1"},"source":"secret-2"}""",
+            )
+            .holding("cart_quantity_changed", """{"changed":{"productId":"p","quantity":2,"note":"secret-3"}}""")
+        val report = decoding(InMemoryNineXEventSource(streams)).check(cart)
+
+        val item = CartItem::class.java.name
+        report.warned.assert().hasSize(2)
+        report.warned.single { "cart_item_added@0.0.1" in it }.assert()
+            .containsOnlyOnce("$item.gift").containsOnlyOnce("${CartItemAdded::class.java.name}.source")
+            .doesNotContain("$item.note")
+        report.warned.single { "cart_quantity_changed@0.0.1" in it }.assert()
+            .containsOnlyOnce("$item.note").doesNotContain("gift", "source")
+        // The names alone, as a failure gives them (#8115).
+        report.render().assert().contains("example-service.cart decoded: 12 streams, 12 events")
+            .doesNotContain("secret", "cart_item_removed")
+        report.passed.assert().isTrue()
+        reported.assert().isEmpty()
+    }
+
+    @Test
+    fun `a field its class gives up by name should not be listed`() = runTest {
+        val source = InMemoryNineXEventSource(
+            NineXExample.streams().holding("cart_item_removed", """{"productIds":["p"],"note":"n"}"""),
+        )
+        decoding(source, models = removing<RemovedGiven>()).check(cart).also {
+            it.passed.assert().isTrue()
+            it.render().assert().isEqualTo("example-service.cart decoded: 4 streams, 4 events, every one read")
+        }
+    }
+
+    /** Only the name says that a value is given up: a blanket would pass over a field no one has thought of. */
+    @Test
+    fun `a field a class ignores with every other should be listed, as it names none`() = runTest {
+        val source = InMemoryNineXEventSource(
+            NineXExample.streams().holding("cart_item_removed", """{"productIds":["p"],"note":"n"}"""),
+        )
+        decoding(source, models = removing<RemovedUnnamed>()).check(cart).also {
+            it.passed.assert().isTrue()
+            it.warned.assert().hasSize(1)
+            it.warned.single().assert().contains("cart_item_removed@0.0.1", "${RemovedUnnamed::class.java.name}.note")
+        }
+    }
+
+    /** `orderId` the upgrade takes out of the 9.x shape; `channel` it leaves over, and no class has it. */
+    @Test
+    fun `a field an event's upgrade leaves over should be listed, one it takes out not`() = runTest {
+        val created = NineXExample.stream("order-stream-v1.json").events.single().body as ObjectNode
+        created.has("orderId").assert().isTrue()
+        val source = InMemoryNineXEventSource(
+            NineXExample.streams().holding("order_created", created.deepCopy().put("channel", "app").toString()),
+        )
+        decoding(source).check(order).also {
+            it.passed.assert().isTrue()
+            it.warned.assert().hasSize(1)
+            it.warned.single().assert()
+                .contains("order_created@0.0.1", "${OrderCreated::class.java.name}.channel")
+                // `totalPrice` the item computes, as 9.x did.
+                .doesNotContain("orderId", "totalPrice")
+        }
+    }
+
+    /** A class that has the keys of a map as its fields leaves out as many names as the map has keys. */
+    @Test
+    fun `more fields than a person reads should be cut to the first by name, whatever was read first`() = runTest {
+        val keys = (1..200).map { "k%03d".format(it) }.shuffled(Random(10338))
+        val streams = keys.chunked(50).flatMapIndexed { index, some ->
+            NineXExample.cartAs("cart-$index")
+                .holding("cart_item_removed", """{"productIds":[],${some.joinToString { "\"$it\":1" }}}""")
+        }
+        decoding(InMemoryNineXEventSource(streams)).check(cart).also {
+            it.passed.assert().isTrue()
+            it.warned.single().assert().contains(".k001, ", ".k128 and more. The import").doesNotContain(".k129")
+        }
+    }
+
+    @Test
+    fun `an event that does not read should be reported beside the fields no class reads`() = runTest {
+        val source = InMemoryNineXEventSource(
+            NineXExample.streams().holding("cart_quantity_changed", """{"changed":{"productId":"p","quantity":2,"note":"n"}}""") +
+                NineXExample.cartRemoving("cart-null", "[null]"),
+        )
+        decoding(source).check(cart).also {
+            it.passed.assert().isFalse()
+            it.failed.assert().isEqualTo(mapOf(NineXEventType("cart_item_removed", "0.0.1") to 1L))
+            it.warned.assert().hasSize(1)
+            it.warned.single().assert().contains("cart_quantity_changed@0.0.1", "${CartItem::class.java.name}.note")
+        }
     }
 
     @Test
@@ -243,6 +391,28 @@ class DecodeCheckTest {
             it.unconverted.assert().isEqualTo(1)
         }
         reported.single().reason.assert().contains("both become amount")
+    }
+
+    @Test
+    fun `an event whose payload decodes as JSON null should fail check --decode`() = runTest {
+        val model = aggregate<OrderState>(NineXExample.CONTEXT, "order") {
+            initial { OrderState(it.id) }
+            evolve<OrderCreated>(revision = 2) { }
+            upgrade<OrderCreated>(1) { NullNode.instance }
+            evolve<AddressChanged> { }
+            evolve<OrderPaid> { }
+            evolve<OrderShipped> { }
+            evolve<OrderReceived> { }
+            retired(NineXExample.ORDER_ARCHIVED)
+        }
+        val report = decoding(
+            InMemoryNineXEventSource(NineXExample.streams()),
+            models = MigrationModels(listOf(model, NineXExample.cartModel)),
+        ).check(order)
+        report.passed.assert().isFalse()
+        report.failed.assert().isEqualTo(mapOf(NineXEventType("order_created", "0.0.1") to 1L))
+        report.warned.assert().isEmpty()
+        reported.assert().hasSize(1)
     }
 
     @Test

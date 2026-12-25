@@ -191,7 +191,7 @@ private fun Comparison.sameSubtypes(
  * Which of [attempts], a baseline's alternative compared with each current one, accepts its values: an unchanged one
  * first, then the first that breaks nothing (of `[number, integer]`, `integer` is matched with `integer`, not with
  * `number`, which accepts it too, #6880), else its [own] ([sameSubtypes]), when its class breaks only by fields
- * that the stored snapshots stay without ([snapshotsStay]), or reads an event's record otherwise ([EventRead]): each
+ * that the stored snapshots stay without ([snapshotsStay]), or reads a stored value otherwise ([EventRead]): each
  * is named, breaking as it is, rather than the alternative reported as no longer accepted (#10332). Null for none.
  */
 private fun matching(attempts: List<Comparison>, own: Comparison?): Comparison? {

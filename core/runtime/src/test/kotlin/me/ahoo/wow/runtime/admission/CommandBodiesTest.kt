@@ -19,9 +19,14 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.schedule.CancelSchedule
 import me.ahoo.wow.api.schedule.SetSchedule
+import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
@@ -57,6 +62,12 @@ class CommandBodiesTest {
     }
 
     data class AddItems(val items: List<Item>)
+
+    /** A command that timers hold: it gives up `note`, which those stored before hold, and `label`, which it computes. */
+    @JsonIgnoreProperties(value = ["note", "label"], allowGetters = true)
+    data class RemindOwner(val ownerId: String) {
+        val label: String get() = "remind $ownerId"
+    }
 
     private val bodies = CommandBodies(WowJson.mapper)
 
@@ -142,6 +153,30 @@ class CommandBodiesTest {
         val forwarded = """{"items":[{"sku":"a","note":null}]}""".toByteArray()
         (between.decode(CommandBody.Bytes(forwarded), AddItems::class.java) as Decoded).value.assert()
             .isEqualTo(AddItems(listOf(Item("a"))))
+    }
+
+    /** What a timer's body drops without a word (`ClusterCodec.storedCommand`), a caller is told of. */
+    @Test
+    fun `a name a scheduled command gives up for its timers should be refused at the port, in a text and in a tree`() {
+        fun decode(json: String) = listOf(
+            CommandBody.Bytes(json.toByteArray()),
+            CommandBody.Tree(JsonMapper.builder().build().readTree(json)),
+        ).map { bodies.decode(it, RemindOwner::class.java) }
+        decode("""{"ownerId":"o","note":"gift"}""").forEach {
+            (it as Undecodable).violations.assert()
+                .containsExactly(Violation.of("note", "unknown-property", "Not a property of its type."))
+        }
+        decode("""{"ownerId":"o","label":"stale"}""").forEach {
+            (it as Decoded).value.assert().isEqualTo(RemindOwner("o"))
+        }
+        // A timer's stored body drops the given-up field without a word, unlike the port above.
+        val model = aggregate<Unit>("shop", "order") {
+            initial { }
+            decide<RemindOwner>(Creation.ALLOWED) { _, _ -> Decision.events() }
+        }
+        val wire = ClusterCodec.wire(model, Command("c-1", "r-1", model.type.ref("t", "o-1"), RemindOwner("o")))
+            .copyWith(body = ClusterCodec.mapper.readTree("""{"ownerId":"o","note":"gift"}"""))
+        ClusterCodec.storedCommand(model, wire)!!.body.assert().isEqualTo(RemindOwner("o"))
     }
 
     @Test

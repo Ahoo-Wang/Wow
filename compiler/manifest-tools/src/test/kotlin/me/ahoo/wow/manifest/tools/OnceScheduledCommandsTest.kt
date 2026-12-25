@@ -24,7 +24,7 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.STRING
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.addItem
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.cart
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
-import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.givingUp
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.subscription
 import me.ahoo.wow.manifest.tools.compat.Baseline
 import me.ahoo.wow.manifest.tools.compat.StoredCommand
@@ -178,8 +178,8 @@ class OnceScheduledCommandsTest {
 
         /**
          * The service: the cart schedules `AddItem` when [scheduled] (its saga does, [bySaga]), whose name is [name]
-         * with [aliases], whose body holds `productId` and [properties] ([required] among them), and which is gone
-         * when [gone].
+         * with [aliases], whose body holds `productId` and [properties] ([required] among them; one of no schema
+         * it gives up), and which is gone when [gone].
          */
         private fun release(
             scheduled: Boolean,
@@ -200,7 +200,7 @@ class OnceScheduledCommandsTest {
             .subscription { it.copyWith(schedules = listOf("shop.cart.$name").takeIf { scheduled && bySaga }) }
             .def(
                 "shop.AddItem",
-                schema("productId" to STRING, *properties, required = listOf("productId") + required) +
+                givingUp("productId" to STRING, *properties, required = listOf("productId") + required) +
                     (CLASS_KEYWORD to "shop.AddItem"),
             )
 
@@ -262,14 +262,14 @@ class OnceScheduledCommandsTest {
                     "'note' was previously removed from AddItem, so timers stored before its removal",
                 release(scheduled = true, NOTE to NULLABLE_STRING),
                 release(scheduled = false, NOTE to NULLABLE_STRING),
-                release(scheduled = false),
+                release(scheduled = false, NOTE to null),
                 release(scheduled = false, NOTE to NOTE_OBJECT),
             ),
             row(
                 "reader F2: unscheduled as it lost a field, then removed",
                 "$CART.commands[AddItem]: formerly scheduled command removed: $FORMER $KEY can no longer decode",
                 release(scheduled = true, NOTE to NULLABLE_STRING),
-                release(scheduled = false),
+                release(scheduled = false, NOTE to null),
                 release(scheduled = false, gone = true),
             ),
             row(
@@ -303,7 +303,7 @@ class OnceScheduledCommandsTest {
                 "still scheduled with an entry, then removed: refused in the words of a scheduled command",
                 "$CART.commands[AddItem]: scheduled command removed: pending timers holding $KEY can no longer decode",
                 release(scheduled = true, NOTE to NULLABLE_STRING),
-                release(scheduled = true),
+                release(scheduled = true, NOTE to null),
                 release(scheduled = true, gone = true),
             ),
             row(

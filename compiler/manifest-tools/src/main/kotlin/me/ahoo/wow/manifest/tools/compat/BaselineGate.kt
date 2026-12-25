@@ -200,6 +200,7 @@ internal object BaselineGate {
      * Refuses what the next build, unchanged, is refused for: a field held again whose value lost one of its own. Over
      * one that does not say how a class is read ([carried]), also what it recorded below a property computed now, or
      * below one that was removed with it, which the next build passes, as the record says that the property always was.
+     * It asks both of a stored event and of a command that timers hold (#10338).
      */
     private fun requirePassing(
         recorded: Baseline,
@@ -209,15 +210,21 @@ internal object BaselineGate {
         owner: String,
     ) {
         val built = recorded.manifest
-        fun lost(tombstones: Map<String, EventTombstone>, untold: Boolean) =
-            ManifestCompatibility.compare(built, built, peers, name, name, tombstones, untold = untold)
+        fun lost(events: Map<String, EventTombstone>, commands: Map<String, StoredCommand>, untold: Boolean) =
+            ManifestCompatibility.compare(built, built, peers, name, name, events, commands, untold = untold)
                 .unreadable.filter { it.pinned }
-        val had = carried?.takeIf { it.generatorRevision < JsonReading.SINCE }
-            ?.eventTombstones?.values?.flatMap { it.fields.keys }.orEmpty().toSet()
-        val asked = recorded.eventTombstones
-            .mapValues { (_, event) -> event.copy(fields = event.fields.filterKeys { had.any(it::isUnder) }) }
+        val earlier = carried?.takeIf { it.generatorRevision < JsonReading.SINCE }
+        val hadOfEvents = earlier?.eventTombstones?.values?.flatMap { it.fields.keys }.orEmpty().toSet()
+        val hadOfCommands = earlier?.storedCommands?.values?.flatMap { it.fields.keys }.orEmpty().toSet()
+        fun Map<String, Any?>.under(had: Set<String>) = filterKeys { had.any(it::isUnder) }
+        val events = recorded.eventTombstones
+            .mapValues { (_, event) -> event.copy(fields = event.fields.under(hadOfEvents)) }
             .filterValues { it.fields.isNotEmpty() }
-        val lost = (lost(recorded.eventTombstones, untold = false) + lost(asked, untold = true)).distinctBy { it.path }
+        val commands = recorded.storedCommands
+            .mapValues { (_, command) -> command.copy(fields = command.fields.under(hadOfCommands)) }
+            .filterValues { it.fields.isNotEmpty() }
+        val next = lost(recorded.eventTombstones, recorded.storedCommands, untold = false)
+        val lost = (next + lost(events, commands, untold = true)).distinctBy { it.path }
         check(lost.isEmpty()) { unreadableText("$owner refuses to record", lost, null) }
     }
 
@@ -289,16 +296,16 @@ internal object BaselineGate {
         }
     }
 
-    /** What of [unreadable] is not recorded: with [discardHistory] still what an event reads at its revision (#10338). */
+    /** What of [unreadable] is not recorded: with [discardHistory] still what a stored event or command reads (#10338). */
     private fun refused(unreadable: List<ManifestChange>, discardHistory: Boolean): List<ManifestChange> =
         if (discardHistory) unreadable.filter { it.pinned } else unreadable
 
-    /** The failure's lines of the [unreadable] changes, none for none: what stored events read otherwise, then the rest. */
+    /** The failure's lines of the [unreadable] changes, none for none: what is read otherwise than stored, then the rest. */
     private fun unreadableText(lead: String, unreadable: List<ManifestChange>, update: String?): String {
         val (pinned, changes) = unreadable.partition { it.pinned }
-        val events = "$lead ${pinned.size} change(s) to what its stored events read at their revision, which no version and " +
-            "no flag allows:\n" + pinned.joinToString("") { "  - ${it.path}: ${it.description}\n" }
-        return events.takeIf { pinned.isNotEmpty() }.orEmpty() + historyText(lead, changes, update)
+        val reads = "$lead ${pinned.size} change(s) to what its stored events and scheduled commands read, which no version " +
+            "and no flag allows:\n" + pinned.joinToString("") { "  - ${it.path}: ${it.description}\n" }
+        return reads.takeIf { pinned.isNotEmpty() }.orEmpty() + historyText(lead, changes, update)
     }
 
     /**

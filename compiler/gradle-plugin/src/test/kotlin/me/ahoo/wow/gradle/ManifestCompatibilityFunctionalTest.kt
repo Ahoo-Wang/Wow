@@ -319,6 +319,7 @@ class ManifestCompatibilityFunctionalTest {
             revision: Int = 1,
             includeUpgrade: Boolean = false,
             line: String = "data class Line(val sku: String, val note: String = \"\")",
+            cancelReading: String = "",
         ) {
             val revisionAnn = if (revision > 1) "@Revision($revision)" else ""
             val upgrade = if (includeUpgrade) {
@@ -350,6 +351,7 @@ class ManifestCompatibilityFunctionalTest {
 
                 @CreateAggregate
                 data class PlaceOrder(val orderId: String)
+                $cancelReading
                 data class CancelOrder($cancelFields)
 
                 $line
@@ -391,7 +393,7 @@ class ManifestCompatibilityFunctionalTest {
         writeOrder("val reason: String", counted, line = "data class Line(val sku: String)")
         runner(WowPlugin.UPDATE_BASELINE_TASK, "-P$ALLOW_BREAKING", "-P$DISCARD_HISTORY").buildAndFail().output.assert()
             .contains(
-                "refuses to record 2 change(s) to what its stored events read at their revision",
+                "refuses to record 2 change(s) to what its stored events and scheduled commands read, which no version",
                 "  - $events[OrderPlaced].schema.line.note: ",
                 "  - $events[OrderCancelled].schema.line.note: ",
                 "or name \"note\" in @JsonIgnoreProperties on that class",
@@ -445,21 +447,30 @@ class ManifestCompatibilityFunctionalTest {
 
         // #8837: a field removed from the scheduled CancelOrder keeps its name in the baseline (storedCommands)...
         val event = "val orderId: String, val count: String? = null"
-        val revised = { cancelFields: String ->
-            writeOrder(cancelFields, event, revision = 2, includeUpgrade = true, line = named)
+        val revised = { cancelFields: String, reading: String ->
+            writeOrder(cancelFields, event, revision = 2, includeUpgrade = true, line = named, cancelReading = reading)
         }
-        revised("val reason: String, val note: String? = null")
+        revised("val reason: String, val note: String? = null", "")
         runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
             .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
         build.writeText(build.readText().replace("""version = "4.0.0"""", """version = "5.0.0""""))
-        revised("val reason: String")
+        // (#10338) ...once its class names it: the timers stored before hold a value no flag lets it drop unsaid.
+        revised("val reason: String", "")
+        runner(WowPlugin.UPDATE_BASELINE_TASK, "-P$ALLOW_BREAKING", "-P$DISCARD_HISTORY").buildAndFail().output.assert()
+            .contains(
+                "refuses to record 1 change(s) to what its stored events and scheduled commands read, which no version",
+                "  - contexts[shop].aggregates[order].commands[CancelOrder].schema.note: pending timers holding " +
+                    "shop.order.CancelOrder store 'note'",
+                "add a new command for the new shape, or name \"note\" in @JsonIgnoreProperties on that class",
+            )
+        revised("val reason: String", "@JsonIgnoreProperties(\"note\")")
         runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
             .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
         baseline.readText().assert().contains("\"storedCommands\"", "\"shop.order.CancelOrder\"")
 
         // ...so it cannot come back at another type, even on a new major: the timers stored before hold a string.
         build.writeText(build.readText().replace("""version = "5.0.0"""", """version = "6.0.0""""))
-        revised("val reason: String, val note: Int? = null")
+        revised("val reason: String, val note: Int? = null", "")
         runner("check").buildAndFail().output.assert().contains(
             "leave the service's own stored history unreadable, which no version allows",
             "contexts[shop].aggregates[order].commands[CancelOrder].schema.note",

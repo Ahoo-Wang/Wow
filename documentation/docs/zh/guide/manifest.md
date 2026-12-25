@@ -93,7 +93,7 @@ wow {
 | --- | --- | --- |
 | **增量（Additive）** | 新增命令、事件、聚合、路由或安全可选字段（如命令上的 `val note: String? = null`、计算 getter、放宽命令约束） | 查看 `build/wow/manifest-compatibility.txt`，运行 `./gradlew updateWowManifestBaseline`，将更新后的 `manifest/baseline.json` 一同提交。 |
 | **破坏性（Breaking）** | 移除/改类型字段、收紧命令约束、新增必填字段、命令新增非 `null` 默认值（`Int = 0`）、修改领域命令的首个 `@Alias`、重命名状态/事件字段、修改归属或访问属性 | 优先采用非破坏方案（如命令先加 `Int? = null` 下一版再给默认值，连续重命名命令时将新旧名追加到 `@Alias` 末尾，或并行新增命令/事件）。确需破坏时，升级服务主版本号后运行 `updateWowManifestBaseline`（若经明确批准在同线内放行，可加 `-Pwow.manifest.allowBreaking`）。 |
-| **不可读（Unreadable）** | 移除事件未入 `retiredEvents`、降低 `@Revision`、同修订号修改/删改事件字段、将 `List` 改为 `Set` 或改为不兼容的字符串类型（`LocalTime`→`OffsetTime`、`Duration`→`Period`、`URI`→`URL`、`OffsetDateTime`→`LocalDateTime`；`OffsetDateTime`/`ZonedDateTime`→`Instant` 属有意放行）而未升版或未用 `@JsonIgnoreProperties`/`@JsonAlias`、移除或收窄定时命令、重命名上下文/聚合 | **升主版本也无法解决**——服务自身日志或定时器将无法加载。请按任务输出提示修复（`@Revision` + `@Upgrade`、`retiredEvents`、`@Alias`、`@Name`）。仅在确认无历史数据需保留时才传 `-Pwow.manifest.discardHistory`。 |
+| **不可读（Unreadable）** | 移除事件未入 `retiredEvents`、降低 `@Revision`、同修订号修改/删改事件字段、将 `List` 改为 `Set` 或改为不兼容的字符串类型（`LocalTime`→`OffsetTime`、`Duration`→`Period`、`URI`→`URL`、`OffsetDateTime`→`LocalDateTime`；`OffsetDateTime`/`ZonedDateTime`→`Instant` 属有意放行）而未升版或未用 `@JsonIgnoreProperties`/`@JsonAlias`、移除或收窄定时命令、定时命令不再读取已存字段却未用 `@JsonIgnoreProperties`/`@JsonAlias`、重命名上下文/聚合 | **升主版本也无法解决**——服务自身日志或定时器将无法加载。请按任务输出提示修复（`@Revision` + `@Upgrade`、`retiredEvents`、`@Alias`、`@Name`，定时命令则另立新命令）。仅在确认无历史数据需保留时才传 `-Pwow.manifest.discardHistory`；它从不记录对存储的事件或定时器持有的命令读取什么的改变。 |
 | **生成器修订号不匹配** | 升级 Wow 提升了 schema 生成器的 `generatorRevision` | 在改动任何领域模型*之前*，先单独通过 `./gradlew updateWowManifestBaseline` 提交一次仅含升级基线的改动，避免模型差异隐藏在生成器差异中。 |
 
 ### 改动领域模型时的核心准则 {#key-rules-to-remember-when-editing-domain-models}
@@ -102,6 +102,7 @@ wow {
 - **命令与状态/事件的约束方向相反**：放宽*命令*上的 Bean Validation 约束是增量的（兼容更多客户端输入）；放宽*状态或事件*上的约束反而是破坏性的（下游读取方预期更严格的结构）。
 - **重命名**：事件上的 `@Alias` 保证本服务日志可读，状态上的 `@QueryAlias` 保证查询过滤兼容——但两者仍会**破坏**发布流与快照的下游消费者。请先让下游升级契约，或用 `@Name("OldName")` 保持线上名称不变。
 - **发布流与升级函数**：发布事件流的聚合应将 `@Upgrade` 写在事件类的伴生对象中（位于 `*-api` 模块），让强类型 JVM 消费者自动升级旧修订号记录（见[随契约流转的升级](./event-evolution#an-upgrade-that-travels)）。
+- **定时命令的字段**：定时器一直持有命令体直到触发，读取时既没有修订号也没有 `@Upgrade`，所以它读取什么也是固定的，规则与存储的事件相同，而且一直有效。类不再读取的字段，要么由类点名放弃（`@JsonIgnoreProperties("note")`，字段改为计算属性时加上 `allowGetters = true`），要么由唯一一个同类型的新属性接管（`@JsonAlias("note")`）；其他改变已存名称读法的做法，都需要为新的结构使用一个新命令，没有标志能以别的方式记录它。已离开 `schedules` 的命令同样如此。这条规则不判定给这种命令新增的字段（[兼容性规则](../reference/compatibility-rules#unreadable-history-eventtombstones-and-storedcommands)）。
 - **只写机密字段**：`writeOnly` 仅支持在命令上使用（读取全剔除，状态、事件及定时命令均禁止）。详见[脱敏与可见性](../reference/masking-and-visibility#write-only-writeonly-properties)。
 
 完整的兼容性矩阵——包括数值宽度（`Int`/`Long`/`BigDecimal`/无符号）、`eventTombstones`、`storedCommands`、多态子类型墓碑、开放/封闭 schema 与框架文案豁免——见[Manifest 兼容性规则](../reference/compatibility-rules)。

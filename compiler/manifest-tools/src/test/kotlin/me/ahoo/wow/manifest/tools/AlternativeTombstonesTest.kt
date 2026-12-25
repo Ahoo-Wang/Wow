@@ -23,8 +23,10 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.CART
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.STRING
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.cart
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.givingUp
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
 import me.ahoo.wow.manifest.tools.compat.Baseline
+import me.ahoo.wow.manifest.tools.compat.StoredCommand
 import me.ahoo.wow.manifest.tools.compat.TombstoneAlternatives
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -45,8 +47,16 @@ class AlternativeTombstonesTest {
     /** The stored body that holds `payment`: an event's, or a command's that the cart schedules. */
     enum class Member { EVENT, COMMAND }
 
-    /** One release: its version, `payment`'s schema, and any definitions it refers to. */
-    class Release(val version: String, val payment: Any?, val defs: Map<String, Map<String, Any?>> = emptyMap())
+    /**
+     * One release: its version, `payment`'s schema, any definitions it refers to, and whether it is recorded with
+     * `-PdiscardHistory`, as one that removes an alternative its stored values were read as has to be.
+     */
+    class Release(
+        val version: String,
+        val payment: Any?,
+        val defs: Map<String, Map<String, Any?>> = emptyMap(),
+        val discards: Boolean = false,
+    )
 
     /** The gate's refusal: the path it reports at, and the field's key in the baseline. */
     class Refusal(val at: String, val field: String)
@@ -69,7 +79,14 @@ class AlternativeTombstonesTest {
         val report = File(directory, "build/report/compatibility.txt")
         val recordReport = File(directory, "build/report/baseline.txt")
 
-        fun record() = ManifestTools.recordBaseline(current, baseline, allowBreaking = true, recordReport, OWNER)
+        fun record(discardHistory: Boolean = false) = ManifestTools.recordBaseline(
+            current,
+            baseline,
+            allowBreaking = true,
+            recordReport,
+            OWNER,
+            discardHistory = discardHistory,
+        )
 
         fun check() = ManifestTools.checkCompatibility(baseline, current, report, OWNER)
 
@@ -87,7 +104,7 @@ class AlternativeTombstonesTest {
         val build = Build(directory)
         releases.forEachIndexed { index, release ->
             ManifestJson.write(manifest(release), build.current)
-            if (index < releases.lastIndex) build.record()
+            if (index < releases.lastIndex) build.record(release.discards)
         }
         return build
     }
@@ -116,17 +133,31 @@ class AlternativeTombstonesTest {
         assertThrows<IllegalStateException> { build.record() }.message.assert().contains(at)
     }
 
+    /** Which alternative a stored value was of cannot be told, so no field is kept, and the whole one is what is refused. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("unnamed")
+    fun `an alternative no type id names should keep no field it lost, and be refused whole when it reads it again`(
+        @Suppress("UNUSED_PARAMETER") row: String,
+        releases: List<Release>,
+        @TempDir directory: File,
+    ) {
+        val build = Member.COMMAND.releases(directory, releases)
+        build.fields(Member.COMMAND).assert().isEmpty()
+        val refused = "$CART.commands[AddItem].schema.payment.anyOf[0]: alternative no longer accepted: pending timers"
+        assertThrows<IllegalStateException> { build.check() }.message.assert().contains(UNREADABLE, refused)
+        assertThrows<IllegalStateException> { build.record() }.message.assert().contains(refused)
+    }
+
     @Test
     fun `a field back at its former type in its alternative clears the alternative's key`(@TempDir directory: File) {
-        // A command's: an event's class gives the field up, and never reads it again at that revision (#10338).
+        // As a Wow of before #10338 recorded it: no class gives the field up, which would never read it again.
+        val lost = Member.COMMAND.manifest(Release("11.0.0", anyOf(card(), BANK)))
+        val stored = mapOf(KEY to StoredCommand(mapOf(CARD_NUMBER to STRING)))
         val build = Member.COMMAND.releases(
             directory,
-            listOf(
-                Release("10.1.0", anyOf(card("number" to STRING), BANK)),
-                Release("11.0.0", anyOf(card(), BANK)),
-                Release("11.1.0", anyOf(card("number" to STRING), BANK)),
-            ),
+            listOf(Release("11.1.0", anyOf(card("number" to STRING), BANK))),
         )
+        Baseline.of(lost, 11, storedCommands = stored).write(build.baseline)
         build.fields(Member.COMMAND).assert().containsExactly(CARD_NUMBER)
         build.record()
         build.fields(Member.COMMAND).assert().isEmpty()
@@ -144,7 +175,7 @@ class AlternativeTombstonesTest {
                 Release("11.0.0", anyOf(BANK, OPEN)),
             ),
         )
-        build.record()
+        build.record(discardHistory = true)
         build.fields(Member.COMMAND).assert().containsExactlyInAnyOrder(
             CARD_NUMBER,
             "payment.anyOf[kind=\"card\"].holder",
@@ -176,7 +207,7 @@ class AlternativeTombstonesTest {
                 ),
             ),
         )
-        build.record()
+        build.record(discardHistory = true)
         build.fields(Member.COMMAND).assert().containsExactlyInAnyOrder(
             "payment.array.anyOf[[0]=\"card\"][1].number",
             "payment.object.anyOf[\"card\"].card.number",
@@ -252,12 +283,7 @@ class AlternativeTombstonesTest {
 
         private val NULLABLE_OBJECT = mapOf("type" to listOf("object", "null"), "properties" to mapOf("text" to STRING))
 
-        /** A class of [properties], one of no schema a field it lost and gives up, as an event's class has to (#10338). */
-        private fun body(vararg properties: Pair<String, Any?>): Map<String, Any?> {
-            val (lost, held) = properties.partition { it.second == null }
-            val body = mapOf("type" to "object", "properties" to held.toMap())
-            return if (lost.isEmpty()) body else body + ("x-wow-given-up" to lost.map { it.first })
-        }
+        private fun body(vararg properties: Pair<String, Any?>): Map<String, Any?> = givingUp(*properties) - "required"
 
         /** A subtype as the generator writes `include = PROPERTY`: its class's schema and its type id beside it. */
         private fun alternative(id: String, vararg properties: Pair<String, Any?>, discriminator: String = "kind") =
@@ -306,6 +332,28 @@ class AlternativeTombstonesTest {
 
         @JvmStatic
         fun table(): List<Arguments> = members() + includes() + positions() + typeIds() + generatedTypeIds() + controls()
+
+        /** Unions whose alternatives are not told apart by a type id. */
+        @JvmStatic
+        fun unnamed(): List<Arguments> = listOf(
+            Arguments.of(
+                "alternatives with no type id",
+                lostAndBack { anyOf((it["allOf"] as List<*>).first(), mapOf("type" to "string")) },
+            ),
+            Arguments.of(
+                "a union whose type id property cannot be told",
+                lostAndBack {
+                    anyOf(
+                        mapOf("allOf" to listOf(it, alternative("v1", discriminator = "version"))),
+                        mapOf("allOf" to listOf(BANK, alternative("v2", discriminator = "version"))),
+                    )
+                },
+            ),
+            Arguments.of(
+                "a hand-written union with two distinct consts and no allOf type-id part (#8981)",
+                handWrittenConstUnion(withSecondConst = true),
+            ),
+        )
 
         private fun members() = listOf(
             row("B: an event", Member.EVENT, lostAndBack(), Refusal("payment.anyOf[0].number", CARD_NUMBER)),
@@ -391,7 +439,7 @@ class AlternativeTombstonesTest {
                 Member.COMMAND,
                 listOf(
                     Release("10.1.0", anyOf(wrapperObject("card", "number" to STRING), wrapperObject("bank"))),
-                    Release("11.0.0", anyOf(wrapperObject("card"), wrapperObject("bank"))),
+                    Release("11.0.0", anyOf(wrapperObject("card", "number" to null), wrapperObject("bank"))),
                     Release("11.1.0", anyOf(wrapperObject("card", "number" to NULLABLE_OBJECT), wrapperObject("bank"))),
                 ),
                 Refusal("payment.anyOf[0].card.number", "payment.anyOf[\"card\"].card.number"),
@@ -448,7 +496,7 @@ class AlternativeTombstonesTest {
                 Member.COMMAND,
                 listOf(
                     Release("10.1.0", anyOf(card("number" to STRING), BANK, OPEN)),
-                    Release("11.0.0", anyOf(BANK, OPEN)),
+                    Release("11.0.0", anyOf(BANK, OPEN), discards = true),
                     Release("12.0.0", anyOf(card("number" to NULLABLE_OBJECT), BANK, OPEN)),
                 ),
                 Refusal("payment.anyOf[0].number", CARD_NUMBER),
@@ -506,12 +554,6 @@ class AlternativeTombstonesTest {
                 handWrittenConstUnion(withSecondConst = false),
                 Refusal("payment.anyOf[0].number", CARD_NUMBER),
             ),
-            row(
-                "control: hand-written union with two distinct consts and no allOf type-id part is not entered (#8981)",
-                Member.COMMAND,
-                handWrittenConstUnion(withSecondConst = true),
-                null,
-            ),
         )
 
         private fun enumBesideTypeId(existing: Boolean): List<Release> =
@@ -562,24 +604,8 @@ class AlternativeTombstonesTest {
             row(
                 "control: a new field name in the alternative",
                 Member.COMMAND,
-                lostAndBack().dropLast(1) + Release("11.1.0", anyOf(card("memo" to NULLABLE_OBJECT), BANK)),
-                null,
-            ),
-            row(
-                "control: alternatives with no type id are not entered",
-                Member.COMMAND,
-                lostAndBack { anyOf((it["allOf"] as List<*>).first(), mapOf("type" to "string")) },
-                null,
-            ),
-            row(
-                "control: a union whose type id property cannot be told is not entered",
-                Member.COMMAND,
-                lostAndBack {
-                    anyOf(
-                        mapOf("allOf" to listOf(it, alternative("v1", discriminator = "version"))),
-                        mapOf("allOf" to listOf(BANK, alternative("v2", discriminator = "version"))),
-                    )
-                },
+                lostAndBack().dropLast(1) +
+                    Release("11.1.0", anyOf(card("number" to null, "memo" to NULLABLE_OBJECT), BANK)),
                 null,
             ),
         )

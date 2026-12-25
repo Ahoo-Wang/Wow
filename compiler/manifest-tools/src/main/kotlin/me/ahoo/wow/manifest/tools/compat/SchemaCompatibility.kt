@@ -62,7 +62,7 @@ import me.ahoo.wow.manifest.tools.schema.WireTypes
  * the bounds, `pattern` and `multipleOf`, which are additive whichever way they move, and but that what refuses a
  * value a stored record holds is [unreadable][ChangeKind.UNREADABLE] rather than breaking: Wow's JSON does not read
  * that record into the class (#8431). A name the class no longer has is not refused, since Wow's JSON ignores it: a
- * field removed or an object closed stays breaking, for the readers; for an event's records, see [EventRead].
+ * field removed or an object closed stays breaking, for the readers; for what an event's records or a command's timers hold, see [EventRead].
  *
  * | Change | Kind |
  * | --- | --- |
@@ -149,7 +149,7 @@ internal class SchemaCompatibility(
      * [commandBody], it is a command's body, which a node of the release before reads during a rollout. With
      * [rewriteRevision], it is the state of stored snapshots that stay as they are, and that is the state revision that
      * would have them written again: a property added whose value they then lack says so ([snapshotsStay]). With
-     * [event], it is an event's, whose records are stored at the revision both sides have.
+     * [event], it is an event's, whose records are stored at the revision both sides have, or a command's that timers hold.
      */
     fun compare(
         path: String,
@@ -229,7 +229,7 @@ internal class SchemaCompatibility(
          * stored record ([SchemaDirection.STORED]), unreadable, since Wow's JSON refuses to read a stored value of
          * that shape into the class, or reads it as another value (a number rounded) (#8431). A name the class no
          * longer has is not one: Wow's JSON ignores an unknown property at every level (`WowJson`), which an event
-         * answers for by [compareReads].
+         * and a command that timers hold answer for by [compareReads].
          */
         fun refused(path: String, description: String) =
             if (direction == SchemaDirection.STORED) unreadable(path, description) else breaking(path, description)

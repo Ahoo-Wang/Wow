@@ -11,7 +11,7 @@ Judge behavior before style. Each finding: file and line, what goes wrong, when 
 - A check of the command's own shape in decide (a quantity not positive, a blank name, an empty list) with an error code, instead of a Jakarta constraint on the command class; a constraint on a nested value without `@field:Valid` on its property; a service with constraints but no Bean Validation provider (they are then never checked).
 - A tenant or owner in a command body; an aggregate id field the route also carries (`@AggregateId` when the body is meant to name the aggregate, else `command.ref.id`); a `CommandTransformer` that only copies an id out of the body (`@AggregateId` does it); the caller's identity read from a raw header instead of the `Caller`.
 - A unique key that does not include the tenant without meaning to be global; uniqueness checked by a query instead of `DecideScope.reserve`.
-- An event changed after release without `@Revision` and an `@Upgrade` chain (a field removed or renamed whole at the same revision needs at least its name in the class's `@JsonIgnoreProperties`, or `@JsonAlias` on its one successor), an event deleted instead of retired, or the Manifest baseline updated to hide a break.
+- An event changed after release without `@Revision` and an `@Upgrade` chain (a field removed or renamed whole at the same revision needs at least its name in the class's `@JsonIgnoreProperties`, or `@JsonAlias` on its one successor), a scheduled command's field dropped without either, an event deleted instead of retired, or the Manifest baseline updated to hide a break.
 - A state property without an initial value; personal data in events.
 
 ## Processes

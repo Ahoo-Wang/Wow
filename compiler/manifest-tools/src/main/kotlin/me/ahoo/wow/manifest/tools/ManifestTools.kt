@@ -382,7 +382,7 @@ object ManifestTools {
      * unreadable ([ChangeKind.UNREADABLE]), on any version, unless [discardHistory] (`-Pwow.manifest.discardHistory`),
      * the person's word that that history is given up (#8431): each one it records is told to [warn], by its path, and
      * to [report]. Neither flag stands for the other, and neither records a change to what a stored event reads at its
-     * revision (#10338). [warn] is also told of each field added to a state that the stored
+     * revision, or a command that timers hold (#10338). [warn] is also told of each field added to a state that the stored
      * snapshots stay without and a query then misses, with the state revision that has them written again (#10332), and
      * of each stored name that an earlier generator's baseline does not say was read by `@JsonAlias` already (#10338).
      * [classpath] is the class path the Manifest was merged from, read as [checkCompatibility] reads it.

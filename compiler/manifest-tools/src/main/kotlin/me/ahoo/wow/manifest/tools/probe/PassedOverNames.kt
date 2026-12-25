@@ -19,8 +19,10 @@ import tools.jackson.databind.JavaType
 import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
 
 /**
- * The build's check that Jackson passes over no name that the Manifest says an event reads, since what the log holds under it
- * is lost without a word, and no change of the class tells it (#10338). It may where:
+ * The build's check that Jackson passes over no name that the Manifest says an event or a command reads, since what the log
+ * or a timer holds under it, or a caller sends, is lost without a word, and no change of the class tells it (#10338). It
+ * asks every command an aggregate decides, not those it schedules alone: a build sees neither that a timer of an earlier
+ * one may hold the command, which the baseline tells, nor that another context schedules it. It may where:
  * - an `@JsonIncludeProperties` list, the class's or that of the property holding it, leaves out a former name
  *   (`@JsonAlias`): 3.1 reads it, and 3.2 reads it into a property set after construction, not into a constructor's parameter;
  * - such a list is on what takes any name, a map or a class with an any-setter: it gets those of the list alone;
@@ -30,16 +32,16 @@ import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
  * refused ([EventRead][me.ahoo.wow.manifest.tools.compat.EventRead]).
  */
 internal object PassedOverNames {
-    /** Fails, naming each, on such a name of an event of [fragment], of the classes [types] holds by schema key. */
+    /** Fails, naming each, on such a name of an event or a command of [fragment], of the classes [types] holds by schema key. */
     fun refuse(fragment: Manifest, types: Map<String, Class<*>>, models: WrittenModels) {
-        val found = eventsOf(fragment, types).flatMap { (label, event) ->
-            models.of(event, StateJson.mapper, StateJson.mapper).objects
+        val found = (eventsOf(fragment, types) + commandsOf(fragment, types)).flatMap { (label, read) ->
+            models.of(read, StateJson.mapper, StateJson.mapper).objects
                 .filter { it.readsProperties && !UnheldEventMembers.isPlatform(it.type.rawClass) }
                 .flatMap(::of).distinct().map { "$label: $it" }
         }
         check(found.isEmpty()) {
-            "Events whose classes have names that Jackson passes over, or one version of it does, so that what the log holds " +
-                "under them is lost without a word: ${found.joinToString("; ")}."
+            "Events or commands whose classes have names that Jackson passes over, or one version of it does, so that what " +
+                "the log or a timer holds, or a caller sends, under them is lost without a word: ${found.joinToString("; ")}."
         }
     }
 
@@ -76,6 +78,17 @@ internal fun eventsOf(fragment: Manifest, types: Map<String, Class<*>>): List<Pa
             aggregate.events.mapNotNull { event ->
                 types[Manifest.schemaKey(event.schema)]
                     ?.let { "${context.name}.${aggregate.name} event ${event.name} (${it.name})" to it }
+            }
+        }
+    }
+
+/** Each command an aggregate of [fragment] decides itself, as [eventsOf] gives the events. */
+private fun commandsOf(fragment: Manifest, types: Map<String, Class<*>>): List<Pair<String, Class<*>>> =
+    fragment.contexts.flatMap { context ->
+        context.aggregates.flatMap { aggregate ->
+            aggregate.commands.filter { !it.mounted && !it.system }.mapNotNull { command ->
+                types[Manifest.schemaKey(command.schema)]
+                    ?.let { "${context.name}.${aggregate.name} command ${command.name} (${it.name})" to it }
             }
         }
     }

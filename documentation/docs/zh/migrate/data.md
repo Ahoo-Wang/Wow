@@ -132,6 +132,7 @@ Job 重试策略可依据退出码：校验失败、参数错误与比对差异�
   1. *新增访问权限：* 9.x 曾拒绝用户路径访问这类无所有者实例；若实例 ID 恰与另一真实用户 ID 撞号（如共用序列），该用户会获得访问权，务必逐条核查警告列表。
   2. *回滚写回：* `export` 会把补填的所有者写回 9.x，回滚后该用户仍可访问。
 - **全量解码校验（`check --decode`）。** V10 使用 Jackson 3 Kotlin 模块，拒绝非空集合中的 `null` 元素（如含 `null` 的 `List<String>`）。运行 `check --decode` 用 V10 模型一次扫完所有 9.x 事件。切勿为旧数据放宽领域模型类型：请从 `toRevision`（9.x 形状为 `1`）编写 `@Upgrade` 清洗 `null` 元素、补全缺失默认值或转换旧 Wow 查询类型（[事件与状态](./source#events-and-state)），并将 `@Revision` 提升到其上，重跑直至零错误。
+- **V10 不读取的字段（`check --decode`）。** 对读得出的事件，`check --decode` 还会列出 V10 模型中没有任何类读取的字段，`@Upgrade` 留下的也包括在内：每个 9.x 事件类型打印一行 `WARNING`，每个字段连同它的类只列一次。它们不会让检查失败，因为导入会完整保存载荷；但 V10 每次读取都会略去这些值，而没有任何提示。导入之前逐个决定：在类上增加一个读取它的属性，或者在那个类上用 `@JsonIgnoreProperties("field")` 点名它；点名后它不再列出，这个名称以后也不会被挪作他用（[放弃或重命名字段](../guide/event-evolution#a-field-given-up-or-renamed)）。`@JsonIgnoreProperties(ignoreUnknown = true)` 没有点名任何字段，所以仍会列出。有两种字段 Jackson 不会说明，需要自己查找：V10 的类改为计算得出的属性在 9.x 存储的值；以及通过构造函数读取的类中，与 `@JsonUnwrapped` 成员并列的字段。
 - **9.x 代码已删除的历史。** 按事件当年实际产生的作用映射（`draft-map` 无法自动分辨）：
   - *已删聚合（9.x 从不加载）：* 在 `excluded` 中排除（连同其 `PrepareKey`）。
   - *删除聚合事件（`AggregateDeleted` 或移除事件）：* 加上 `lifecycle: { "to": "wow.lifecycle.AggregateDeleted" }`（类已删除时直接映射到 `wow.lifecycle.AggregateDeleted`）。绝不可 `retire`，否则聚合会保持存活。

@@ -46,6 +46,9 @@ internal data class EventTombstone(
     val defs: Map<String, Any?> = emptyMap(),
 )
 
+/** The fields a stored body lost, as the baseline keeps them of an event ([EventTombstone]) or a command ([StoredCommand]). */
+internal class LostFields(val fields: Map<String, Any?>, val defs: Map<String, Any?>)
+
 /**
  * Tracks, serializes and checks per-event removed-field tombstones in a service's [Baseline] (#8486): when a field is
  * removed from an event at the same revision, Wow's JSON ignores the unknown name in older stored records, so its class
@@ -264,20 +267,31 @@ internal object EventTombstones {
         }
         val comparator = SchemaCompatibility(tombstone.defs, currentDefs, baselineSource, currentSource)
         val bodies = baseline.schema to baselineDefs
-        // A name that another property takes over stays recorded, so no flag gets past it.
-        val fields = tombstone.fields
-        val taken = EventRead(baseline.revision, past = true)
-        return listOf(null, taken).flatMap { event ->
-            readded("$path.schema", bodies, current.schema, fields, comparator, event) { fieldPath, change ->
-                if (change.pinned) return@readded change
-                change.copy(
-                    description = "${change.description}: field '$fieldPath' was previously removed from " +
-                        "${baseline.name} at revision ${baseline.revision}, so records stored before its removal " +
-                        "still hold its earlier value and no longer read as written. Raise the event's " +
-                        "@Revision, with its @Upgrade from revision ${baseline.revision}, or use a new field name",
-                    pinned = event != null,
-                )
-            }
+        val held = HeldBy.records(baseline.revision)
+        return heldAgain("$path.schema", bodies, current.schema, tombstone.fields, comparator, held) { fieldPath ->
+            "field '$fieldPath' was previously removed from ${baseline.name} at revision ${baseline.revision}, so " +
+                "records stored before its removal still hold its earlier value and no longer read as written. Raise " +
+                "the event's @Revision, with its @Upgrade from revision ${baseline.revision}, or use a new field name"
+        }
+    }
+
+    /**
+     * What the values [held] still hold of the [removed] fields that the body of [currentSchema] reads again no longer reads,
+     * by [readded]: under the field's own name, then as another property that takes the name over (`@JsonAlias`). [why]
+     * follows each change with the field it is of. A name taken over stays recorded, so no flag gets past it.
+     */
+    fun heldAgain(
+        schemaPath: String,
+        baseline: Pair<String, Map<String, Any?>>,
+        currentSchema: String,
+        removed: Map<String, Any?>,
+        comparator: SchemaCompatibility,
+        held: HeldBy,
+        why: (String) -> String,
+    ): List<ManifestChange> = listOf(null, EventRead(held, past = true)).flatMap { takenOver ->
+        readded(schemaPath, baseline, currentSchema, removed, comparator, takenOver) { fieldPath, change ->
+            if (change.pinned) return@readded change
+            change.copy(description = "${change.description}: ${why(fieldPath)}", pinned = takenOver != null)
         }
     }
 
@@ -291,13 +305,13 @@ internal object EventTombstones {
      * each that a property of another name reads instead (`@JsonAlias`), compared with that property by its rule: one the
      * baseline has too is compared with itself besides, so what [removed] does not say of its aliases it had already.
      */
-    fun readded(
+    private fun readded(
         schemaPath: String,
         baseline: Pair<String, Map<String, Any?>>,
         currentSchema: String,
         removed: Map<String, Any?>,
         comparator: SchemaCompatibility,
-        takenOver: EventRead? = null,
+        takenOver: EventRead?,
         describe: (String, ManifestChange) -> ManifestChange,
     ): List<ManifestChange> {
         if (removed.isEmpty()) return emptyList()

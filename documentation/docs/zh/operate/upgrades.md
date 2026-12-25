@@ -104,8 +104,8 @@ ClickHouse 展平视图遵循同样的单调规则：写入者只会用更新的
 - **为命令新增属性时的发布顺序：** 任何外部入口传入未知命令属性都会被服务拒绝（返回 `wow.command.malformed` 及 `unknown-property` 违规项），包括 HTTP 端口、对端调用、命令主题与节点间转发。
   - 始终先升级**接收方**节点，再升级发送新属性的调用方、对端服务或命令主题生产者。
   - 同一服务内部亦如此：旧节点会拒绝新节点转发或从主题读到的含新属性命令（并将 `wow.command.malformed` 返回给等待方及 Saga 的 `@OnRejected` 处理器）。若同服务内 Saga 需要派生该命令，请在版本 1 新增属性，待全量上线后在版本 2 再填充发送。
-  - 本上下文的定时命令按存储事件方式宽松读取（移除的属性自动忽略）；跨上下文定时命令到期时发送到目标入口，若目标已移除某属性则会被目标拒绝为 `wow.command.malformed`。
-- **新节点设置、旧节点触发的定时命令：** 本上下文定时命令因宽松反序列化且不带修订号，混跑期间旧节点触发新节点存下的定时命令时，会丢弃不认识的新属性并静默提交（不停放、不记日志）。请等滚动完成后再定时带新属性的命令，或提前一个版本新增属性。反之，新节点触发旧节点存下的定时命令时，可空或带默认值的属性取默认值，而必填属性或 Java 创建者基本类型会读取失败、重试并停放（[Java 创建者接收的基本类型](#a-primitive-a-java-creator-takes)）。
+  - 本上下文的定时命令按存储事件方式宽松读取（之后的发布放弃的属性会被略去）；而发布若不声明就去掉属性，`checkWowManifest` 会拒绝：由命令的类在 `@JsonIgnoreProperties` 里点名它，或由唯一一个同类型的新属性接管它（`@JsonAlias`），或者为新的结构使用一个新命令（[Manifest 与兼容](../guide/manifest#the-compatibility-check)）；跨上下文定时命令到期时发送到目标入口，若目标已移除某属性则会被目标拒绝为 `wow.command.malformed`。
+- **新节点设置、旧节点触发的定时命令：** 本上下文定时命令因宽松反序列化且不带修订号，混跑期间旧节点触发新节点存下的定时命令时，会略去自己的类不认识的属性并静默提交（不停放、不记日志）。请等滚动完成后再定时带新属性的命令，或提前一个版本新增属性。反之，新节点触发旧节点存下的定时命令时，可空或带默认值的属性取默认值，而必填属性或 Java 创建者基本类型会读取失败、重试并停放（[Java 创建者接收的基本类型](#a-primitive-a-java-creator-takes)）。
 
 ## 发布期间的订阅 {#subscriptions-during-a-rollout}
 
@@ -200,7 +200,7 @@ configurations.matching { it.isCanBeResolved && !it.isCanBeConsumed && it.name !
 
 ### Manifest 与构建 {#the-manifest-and-the-build}
 
-- **重新记录 `manifest/baseline.json`：** 升至 10.0.0 正式版后运行 `updateWowManifestBaseline`（生成器修订号已升至 `2`，补充了 Jackson 读取方式与 Map 键 `propertyNames` 检查）并评审差异。基线 `eventTombstones` 中记录的同修订号已删改事件字段会被拒绝，直至显式退役、由单个同类型 `@JsonAlias` 接管或升级事件修订号（[演进事件](../guide/event-evolution#a-field-given-up-or-renamed)、[Manifest 与兼容](../guide/manifest#the-compatibility-check)）。如果包含该字段的属性现在由类计算得出，构建会要求放弃该计算属性的名字，因为较早的基线没有写明它以前是否存储过（从未存储过的，以 `allowGetters = true` 放弃其名字不会改变任何事）。如果它下面没有记录过任何字段，构建无法分辨也不会要求——记录基线之前，请自行排查事件中是否存在较早版本存储过、现由类计算得出的属性，并放弃其名字。
+- **重新记录 `manifest/baseline.json`：** 升至 10.0.0 正式版后运行 `updateWowManifestBaseline`（生成器修订号已升至 `2`，补充了 Jackson 读取方式与 Map 键 `propertyNames` 检查）并评审差异。基线 `eventTombstones` 中记录的同修订号已删改事件字段会被拒绝，直至显式退役、由单个同类型 `@JsonAlias` 接管或升级事件修订号（[演进事件](../guide/event-evolution#a-field-given-up-or-renamed)、[Manifest 与兼容](../guide/manifest#the-compatibility-check)）。定时器持有的命令丢失的字段，即列在 `storedCommands` 下的，也是如此，直到它的类采用前两种做法之一；没有标志能记录它们。如果包含该字段的属性现在由类计算得出，构建会要求放弃该计算属性的名字，因为较早的基线没有写明它以前是否存储过（从未存储过的，以 `allowGetters = true` 放弃其名字不会改变任何事）。如果它下面没有记录过任何字段，构建无法分辨也不会要求——记录基线之前，请自行排查事件和定时器持有的命令中是否存在较早版本存储过、现由类计算得出的属性，并放弃其名字。
 - **重新生成客户端与对端 API：** 使用匹配版本的 `@ahoo-wang/wow-generator` 重新生成 TypeScript 客户端并重建对端 `api` 模块，在编译期捕获契约变动。
 - **按编译与测试提示调整：** 对照 [注解](../reference/annotations)、[API 级别](../reference/api-levels) 与 [TypeScript 参考](../reference/typescript/) 修复 Kotlin 或 `wow-test` 编译错误。
 

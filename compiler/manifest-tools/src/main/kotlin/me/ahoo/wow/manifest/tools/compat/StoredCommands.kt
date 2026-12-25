@@ -23,7 +23,8 @@ import java.io.File
  * last had, the `$defs` those schemas reach snapshotted in [defs], as an event's [EventTombstone] keeps them (#8486). A
  * timer reads the body it stored when it fires, with no revision and no `@Upgrade` (`ClusterCodec.storedCommand`), so a
  * field removed in one release and added back at another shape in a later one leaves every timer stored before the
- * removal holding a value of the former shape (#8837). A command that leaves `schedules` gets an entry, with no field
+ * removal holding a value of the former shape (#8837). Its class has to name each such field besides: it gives the field
+ * up, or one new property takes it over ([EventRead], #10338). A command that leaves `schedules` gets an entry, with no field
  * if it lost none, since the timers stored while it was scheduled still fire (#8943). Nothing clears an entry while its
  * command exists: a field leaves [fields] only once it is back at a shape its earlier value reads as, and an entry with
  * no field left still says that timers stored the command's body, which keeps #8482's checks on it (`Changes.isStored`).
