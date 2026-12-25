@@ -34,8 +34,10 @@ import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
@@ -301,25 +303,33 @@ class PostgresFloatGuardTest {
     }
 
     @Test
-    fun `ordinary views fence raising guards with OFFSET 0 while unguarded view queries stay unfenced`() {
+    fun `ordinary views fence raising guards with OFFSET 0 while pushing non-float filters inside`() {
         val span = AggregationExpression.DateDiff(
             QueryField("started_at"),
             QueryField("right_valid_to"),
             DateDiffUnit.DAY,
         )
-        val admitted = QueryAdmission.Trusted.list(
-            ListQuery(ExpressionFilter(span, ComparisonOperator.GT, 30.0)),
-            schema(),
+        val filter = AndFilter(
+            listOf(
+                EqualFilter(QueryField("id"), "s1"),
+                ExpressionFilter(span, ComparisonOperator.GT, 30.0),
+            ),
         )
+        val admitted = QueryAdmission.Trusted.list(ListQuery(filter), schema())
         val viewTable = PostgresDatasetTable(table.schema, table.name, table.columns.values.toList(), isView = true)
-        val viewPlan = PostgresDatasetAccessPlan.of(
-            dataset,
-            admitted,
-            viewTable,
-            SqlParameters(),
-            admitted.query.filter
+        val params = SqlParameters()
+        val viewPlan = PostgresDatasetAccessPlan.of(dataset, admitted, viewTable, params, admitted.query.filter)
+        viewPlan.fromSource.assert().contains(
+            "SELECT \"id\", \"tenant_id\", \"score\", \"right_score\", \"started_at\", \"right_valid_to\" " +
+                "FROM \"analytics\".\"scores_wide\" WHERE ",
+            "OFFSET 0) AS _wow_view",
         )
-        viewPlan.fromSource.assert().contains("SELECT * FROM \"analytics\".\"scores_wide\" OFFSET 0) AS _wow_view")
+        viewPlan.fromSource.assert().doesNotContain("SELECT *")
+        viewPlan.where.assert().doesNotContain("\"id\"")
+        viewPlan.where.assert().contains("NOT isfinite(_wow_view.\"right_valid_to\")")
+        (viewPlan.fromSource + viewPlan.where).count { it == '?' }.assert().isEqualTo(
+            params.statement("").parameters.size,
+        )
 
         val unguardedView = PostgresDatasetAccessPlan.of(
             dataset,
@@ -328,5 +338,40 @@ class PostgresFloatGuardTest {
             SqlParameters(),
         )
         unguardedView.fromSource.assert().doesNotContain("OFFSET 0")
+    }
+
+    @Test
+    fun `masked ordinary view without row restrictions fences with OFFSET 0 and pushes unmasked filters inside`() {
+        val span = AggregationExpression.DateDiff(
+            QueryField("started_at"),
+            QueryField("right_valid_to"),
+            DateDiffUnit.DAY,
+        )
+        val filter = AndFilter(
+            listOf(
+                EqualFilter(QueryField("id"), "s1"),
+                IsNotNullFilter(QueryField("right_valid_to")),
+                ExpressionFilter(span, ComparisonOperator.GT, 30.0),
+            ),
+        )
+        val admitted = admitList(
+            filter,
+            AndFilter(
+                listOf(
+                    DatasetAccess.sourceRestriction("ord", MatchAllFilter),
+                    DatasetAccess.sourceRestriction("cust", EqualFilter(QueryField("region"), "east")),
+                ),
+            ),
+        )
+        val viewTable = PostgresDatasetTable(table.schema, table.name, table.columns.values.toList(), isView = true)
+        val params = SqlParameters()
+        val plan = PostgresDatasetAccessPlan.of(dataset, admitted, viewTable, params, admitted.query.filter)
+        plan.fromSource.assert().contains("WHERE ((\"id\" COLLATE \"C\") = ?) OFFSET 0) AS _wow_masked")
+        plan.where.assert().doesNotContain("\"id\"")
+        plan.where.assert().contains("_wow_masked.\"right_valid_to\" IS NOT NULL")
+        plan.where.assert().contains("NOT isfinite(_wow_masked.\"right_valid_to\")")
+        (plan.fromSource + plan.where).count { it == '?' }.assert().isEqualTo(
+            params.statement("").parameters.size,
+        )
     }
 }

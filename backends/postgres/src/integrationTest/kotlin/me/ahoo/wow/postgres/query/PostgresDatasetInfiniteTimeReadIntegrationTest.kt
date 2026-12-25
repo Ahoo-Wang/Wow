@@ -39,6 +39,7 @@ import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.admission.QueryAdmission
@@ -227,6 +228,21 @@ class PostgresDatasetInfiniteTimeReadIntegrationTest {
         assertThrows<QueryExecutionException> {
             backend.aggregate(QueryAdmission.Trusted.aggregate(part, modelSchema)).toList()
         }.message.assert().isEqualTo("Aggregation group [part] must be finite.")
+        val span = AggregationExpression.DateDiff(QueryField("valid_to"), QueryField("valid_to"), DateDiffUnit.DAY)
+        val diffAgg = AggregationQuery(
+            metrics = listOf(AggregationMetric.Numeric(AggregationFunction.MIN, span, "span")),
+        )
+        assertThrows<QueryExecutionException> {
+            backend.aggregate(QueryAdmission.Trusted.aggregate(diffAgg, modelSchema)).toList()
+        }.message.assert().isEqualTo("Aggregation metric [span] must be finite.")
+        assertThrows<QueryExecutionException> {
+            backend.list(
+                QueryAdmission.Trusted.list(
+                    ListQuery(ExpressionFilter(span, ComparisonOperator.GT, -1.0)),
+                    modelSchema,
+                ),
+            ).toList()
+        }.message.assert().isEqualTo("Query expression over [valid_to] must be finite.")
     }
 
     private fun seedMaskedTimesTable(relation: String): QueryDataset {
@@ -412,62 +428,197 @@ class PostgresDatasetInfiniteTimeReadIntegrationTest {
             connection.createStatement().use { statement ->
                 statement.execute(
                     "CREATE TABLE \"$schema\".\"contracts\" (id text NOT NULL, tenant_id text NOT NULL, " +
-                        "started_at timestamptz NOT NULL, valid_to timestamptz NOT NULL)",
+                        "started_at timestamptz NOT NULL, valid_to timestamptz NOT NULL, raw_amount text NOT NULL)",
                 )
                 statement.execute("CREATE TABLE \"$schema\".\"invoices\" (id text NOT NULL, contract_id text NOT NULL)")
                 statement.execute(
                     "INSERT INTO \"$schema\".\"contracts\" VALUES " +
-                        "('c1', 't1', '2025-01-01 00:00:00+00', '2025-06-01 00:00:00+00'), " +
-                        "('c2', 't1', '2025-01-01 00:00:00+00', 'infinity')",
+                        "('c1', 't1', '2025-01-01 00:00:00+00', '2025-06-01 00:00:00+00', '10'), " +
+                        "('c2', 't1', '2025-01-01 00:00:00+00', 'infinity', '20'), " +
+                        "('c3', 't2', '2025-01-01 00:00:00+00', '2025-06-01 00:00:00+00', 'n/a'), " +
+                        "('c4', 't1', '2025-01-01 00:00:00+00', 'infinity', '30')",
                 )
-                statement.execute("INSERT INTO \"$schema\".\"invoices\" VALUES ('inv1', 'c1')")
                 statement.execute(
-                    "CREATE VIEW \"$schema\".\"joined_contracts\" AS SELECT c.id, c.tenant_id, c.started_at, c.valid_to " +
+                    "INSERT INTO \"$schema\".\"invoices\" VALUES ('inv1', 'c1'), ('inv3', 'c3')",
+                )
+                statement.execute(
+                    "CREATE VIEW \"$schema\".\"joined_contracts\" AS " +
+                        "SELECT c.id, c.tenant_id, c.started_at, c.valid_to, (c.raw_amount)::numeric AS amount " +
                         "FROM \"$schema\".\"contracts\" c INNER JOIN \"$schema\".\"invoices\" i ON i.contract_id = c.id",
                 )
                 statement.execute(
                     "CREATE VIEW \"$schema\".\"filtered_contracts\" AS " +
-                        "SELECT id, tenant_id, started_at, valid_to FROM \"$schema\".\"contracts\" WHERE id = 'c1'",
+                        "SELECT id, tenant_id, started_at, valid_to, (raw_amount)::numeric AS amount " +
+                        "FROM \"$schema\".\"contracts\" WHERE id IN ('c1', 'c3')",
+                )
+                statement.execute(
+                    "CREATE VIEW \"$schema\".\"visible_inf_contracts\" AS " +
+                        "SELECT id, tenant_id, started_at, valid_to, (raw_amount)::numeric AS amount " +
+                        "FROM \"$schema\".\"contracts\" WHERE id IN ('c1', 'c3', 'c4')",
                 )
             }
         }
     }
 
+    private fun contractViewDataset(viewName: String): QueryDataset = QueryDataset.of(
+        AggregateType(CONTEXT, viewName)
+    ) {
+        tenant("tenant_id")
+        identity("id")
+        storage(WowJson.mapper.createObjectNode().put("table", "$schema.$viewName"))
+        field("id") { types(QueryValueType.STRING) }
+        field("tenant_id") { types(QueryValueType.STRING) }
+        field("started_at") {
+            types(QueryValueType.STRING)
+            semantic(Temporal.Date)
+        }
+        field("valid_to") {
+            types(QueryValueType.STRING)
+            semantic(Temporal.Date)
+        }
+        field("amount") { types(QueryValueType.DECIMAL) }
+    }
+
     @Test
-    fun `view join and filter exclude infinite base rows without failing date computations`(): Unit = runBlocking {
-        seedContractViews()
-        val span = AggregationExpression.DateDiff(QueryField("started_at"), QueryField("valid_to"), DateDiffUnit.DAY)
-        listOf("joined_contracts", "filtered_contracts").forEach { viewName ->
-            val ds = QueryDataset.of(AggregateType(CONTEXT, viewName)) {
-                tenant("tenant_id")
-                identity("id")
-                storage(WowJson.mapper.createObjectNode().put("table", "$schema.$viewName"))
-                field("id") { types(QueryValueType.STRING) }
-                field("tenant_id") { types(QueryValueType.STRING) }
-                field("started_at") {
-                    types(QueryValueType.STRING)
-                    semantic(Temporal.Date)
-                }
-                field("valid_to") {
-                    types(QueryValueType.STRING)
-                    semantic(Temporal.Date)
-                }
+    fun `view fence pushes tenant filter into view while blocking guard pushdown onto excluded rows`(): Unit =
+        runBlocking {
+            seedContractViews()
+            val span = AggregationExpression.DateDiff(
+                QueryField("started_at"),
+                QueryField("valid_to"),
+                DateDiffUnit.DAY
+            )
+            val tenantFilter = TenantIdFilter("t1")
+            listOf("joined_contracts", "filtered_contracts").forEach { viewName ->
+                val ds = contractViewDataset(viewName)
+                val modelSchema = schemaOf(ds)
+                val backend = checkNotNull(bindings.binding(ds)).backend
+                val agg = AggregationQuery(
+                    filter = tenantFilter,
+                    groupBy = listOf(
+                        AggregationGroup.DateHistogram(QueryField("valid_to"), "bucket", AggregationDateUnit.MONTH),
+                    ),
+                    metrics = listOf(
+                        AggregationMetric.Numeric(
+                            AggregationFunction.SUM,
+                            AggregationExpression.Field(QueryField("amount")),
+                            "total",
+                        ),
+                        AggregationMetric.Numeric(AggregationFunction.MIN, span, "span"),
+                    ),
+                )
+                val row = backend.aggregate(QueryAdmission.Trusted.aggregate(agg, modelSchema)).toList().single()
+                row.path("total").decimalValue().compareTo(java.math.BigDecimal.TEN).assert().isEqualTo(0)
+                row.path("span").doubleValue().assert().isEqualTo(151.0)
+                val listFilter = AndFilter(listOf(tenantFilter, ExpressionFilter(span, ComparisonOperator.GT, 100.0)))
+                backend.list(QueryAdmission.Trusted.list(ListQuery(listFilter), modelSchema))
+                    .toList().map { it.path("id").stringValue() }.assert().containsExactly("c1")
             }
-            val modelSchema = schemaOf(ds)
-            val backend = checkNotNull(bindings.binding(ds)).backend
-            val agg = AggregationQuery(
+            val visibleDs = contractViewDataset("visible_inf_contracts")
+            val visibleSchema = schemaOf(visibleDs)
+            val visibleBackend = checkNotNull(bindings.binding(visibleDs)).backend
+            val visibleAgg = AggregationQuery(
+                filter = tenantFilter,
                 groupBy = listOf(
                     AggregationGroup.DateHistogram(QueryField("valid_to"), "bucket", AggregationDateUnit.MONTH),
                 ),
-                metrics = listOf(AggregationMetric.Numeric(AggregationFunction.MIN, span, "span")),
+                metrics = listOf(AggregationMetric.Count("count")),
             )
-            backend.aggregate(QueryAdmission.Trusted.aggregate(agg, modelSchema))
-                .toList().single().path("span").doubleValue().assert().isEqualTo(151.0)
-            val listQuery = ListQuery(ExpressionFilter(span, ComparisonOperator.GT, 100.0))
-            backend.list(QueryAdmission.Trusted.list(listQuery, modelSchema))
-                .toList().map { it.path("id").stringValue() }.assert().containsExactly("c1")
+            assertThrows<QueryExecutionException> {
+                visibleBackend.aggregate(QueryAdmission.Trusted.aggregate(visibleAgg, visibleSchema)).toList()
+            }.message.assert().isEqualTo("Aggregation group [bucket] must be finite.")
+        }
+
+    private fun seedMaskedTimesView(): QueryDataset {
+        seedMaskedTimesTable("masked_view_base")
+        PostgresFixture.dataSource.connection.use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute(
+                    "ALTER TABLE \"$schema\".\"masked_view_base\" ADD COLUMN raw_amount text NOT NULL DEFAULT '10'",
+                )
+                statement.execute(
+                    "INSERT INTO \"$schema\".\"masked_view_base\" VALUES " +
+                        "('other_tenant', 't2', '2025-01-01 00:00:00+00', '2025-06-01 00:00:00+00', " +
+                        "'sales', '{\"department\":\"sales\"}', 'east', '{\"region\":\"east\"}', 'n/a')",
+                )
+                statement.execute(
+                    "CREATE VIEW \"$schema\".\"masked_times_view\" AS " +
+                        "SELECT id, tenant_id, started_at, right_valid_to, (raw_amount)::numeric AS amount, " +
+                        "__access_cust_region, __access_cust__raw " +
+                        "FROM \"$schema\".\"masked_view_base\" WHERE id <> 'hidden_row'",
+                )
+            }
+        }
+        return QueryDataset.of(AggregateType(CONTEXT, "masked_times_view")) {
+            tenant("tenant_id")
+            identity("id")
+            storage(WowJson.mapper.createObjectNode().put("table", "$schema.masked_times_view"))
+            accessSource(
+                QueryDatasetAccessSource(
+                    alias = "cust",
+                    aggregate = AggregateType("crm", "customer"),
+                    role = DatasetAccessSourceRole.LEFT,
+                    mode = DatasetJoinAccessMode.MASK_COLUMNS,
+                    accessColumnPrefix = "__access_cust_",
+                    rawAccessColumn = "__access_cust__raw",
+                    dependentColumns = setOf("right_valid_to"),
+                ),
+            )
+            field("id") { types(QueryValueType.STRING) }
+            field("tenant_id") { types(QueryValueType.STRING) }
+            field("started_at") {
+                types(QueryValueType.STRING)
+                semantic(Temporal.Date)
+            }
+            field("right_valid_to") {
+                types(QueryValueType.STRING)
+                semantic(Temporal.Date)
+                nullable(true)
+            }
+            field("amount") { types(QueryValueType.DECIMAL) }
         }
     }
+
+    @Test
+    fun `masked ordinary view without row restrictions pushes tenant filter and fences masked infinity`(): Unit =
+        runBlocking {
+            val viewDs = seedMaskedTimesView()
+            val modelSchema = schemaOf(viewDs)
+            val span = AggregationExpression.DateDiff(
+                QueryField("started_at"),
+                QueryField("right_valid_to"),
+                DateDiffUnit.DAY,
+            )
+            fun maskGateway(region: String) = DefaultDatasetQueryGateway(
+                dataset = viewDs,
+                backend = checkNotNull(bindings.binding(viewDs)).backend,
+                schemaProvider = object : QueryModelSchemaProvider {
+                    override suspend fun schema(): QueryModelSchema = modelSchema
+                },
+                policies = listOf(
+                    QueryPolicy { _, _ ->
+                        DatasetAccess.sourceRestriction("cust", EqualFilter(QueryField("region"), region))
+                    },
+                ),
+            )
+            val alice = QueryCaller.of(Caller.of(subject = "alice", tenantId = "t1"))
+            val agg = maskGateway("east").aggregate(
+                AggregationQuery(
+                    groupBy = listOf(
+                        AggregationGroup.DateHistogram(
+                            QueryField("right_valid_to"),
+                            "bucket",
+                            AggregationDateUnit.MONTH,
+                        ),
+                    ),
+                    metrics = listOf(AggregationMetric.Numeric(AggregationFunction.MIN, span, "span")),
+                ),
+                alice,
+            ).toList()
+            agg.single().path("span").doubleValue().assert().isEqualTo(151.0)
+            val bob = QueryCaller.of(Caller.of(subject = "bob", tenantId = "t1"))
+            assertVisibleInfiniteComputationsFail(maskGateway("west"), bob, span)
+        }
 
     @Test
     fun `BC leap day read fails with named QueryExecutionException and temporal arrays are refused at schema compile`(): Unit =
@@ -507,7 +658,6 @@ class PostgresDatasetInfiniteTimeReadIntegrationTest {
             assertThrows<QuerySchemaValidationException> {
                 schemaOf(arrDs)
             }
-            Unit
         }
 
     fun cases(): List<ColumnCase> = CASES
