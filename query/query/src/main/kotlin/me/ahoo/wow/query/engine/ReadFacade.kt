@@ -207,10 +207,11 @@ class ReadFacade(
      *    it see; shown there, it reads the history, whatever the snapshot hid. The entry reads no version after that
      *    state's.
      * 2. A catch-up longer than the node replays (from a snapshot that lags its log by more, or from version 1 past
-     *    one that no longer fits the model) reaches no head the node can read, so the caller is checked on the latest
-     *    state as stored, the one state it can: hidden there, it is not found, never told how far the log runs; shown
-     *    there, it is refused with the catch-up's [InvalidStateReadException] (`replay-too-long`, the bound in its
-     *    detail), never answered on the snapshot's word.
+     *    one that no longer fits the model) or meeting an incomplete history reaches no head the node can read, so the
+     *    caller is checked on the latest state as stored, the one state it can: hidden there, it is not found, never
+     *    told how far the log runs or which version is missing; shown there, it is refused with the catch-up's
+     *    [InvalidStateReadException] (`replay-too-long`, the bound in its detail) or [IncompleteHistoryException],
+     *    never answered on the snapshot's word.
      *
      * A caller who may not see the aggregate makes the node read at most one bounded catch-up beyond the latest state.
      * With no snapshot, the latest state is the log replayed, so a log longer than the node replays answers
@@ -247,7 +248,7 @@ class ReadFacade(
         null
     } catch (hidden: StateNotFoundException) {
         if (latest.version >= minVersion) throw hidden
-        // With no snapshot to catch up from, an empty log, or past the bound, the head stays hidden.
+        // With no snapshot to catch up from, an empty log, past the bound, or a broken history, the head stays hidden.
         visible(caller, head(states, latest.ref) { throw hidden }.state, check)
     }
 

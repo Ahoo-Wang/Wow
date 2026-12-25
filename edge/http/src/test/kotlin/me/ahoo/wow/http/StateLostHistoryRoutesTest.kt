@@ -156,13 +156,6 @@ class StateLostHistoryRoutesTest {
     }
 
     @Test
-    fun `a missing aggregate loads its snapshot only once`() {
-        node.snapshotsLoaded.set(0)
-        node.get("/shop/cart/c-missing/state").status.assert().isEqualTo(NOT_FOUND)
-        node.snapshotsLoaded.get().assert().isEqualTo(1)
-    }
-
-    @Test
     fun `an unexpected storage failure keeps a plain 500 with no framework code`() {
         node.readFailure = IllegalStateException("unexpected storage corruption detail")
         val answer = node.get("/shop/cart/c-1/state")

@@ -215,6 +215,16 @@ class StateMinVersionAgreementTest {
     }
 
     @Test
+    fun `an in-process read of a missing aggregate loads its snapshot only once`() {
+        val caller = Caller(tenantId = TENANT, scope = Scope("alice", null), subject = "alice")
+        node.snapshotsLoaded.set(0)
+        runBlocking {
+            api.of(caller).snapshots<Cart>().state("c-missing").assert().isNull()
+        }
+        node.snapshotsLoaded.get().assert().isEqualTo(1)
+    }
+
+    @Test
     fun `a read over HTTP below its version is the caller's to retry, logged at debug without a stack trace`() {
         behind("c-http")
         val logged = queryLog { overHttp("c-http", "alice", 4).assert().isEqualTo(Outcome.NotReached(3)) }
