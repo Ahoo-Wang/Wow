@@ -90,7 +90,7 @@ class AccountSpec {
 1. 命令函数直接修改了 `state`，而非通过返回事件演化状态。
 2. 从已提交事件重算出的状态 JSON 与当前不一致（立即揪出非确定性的 `Instant.now()` 或随机数）。
 3. 提交的事件或状态不符合编译期 Manifest Schema，或在未标注路径泄露了 `@Sensitive` 值。
-4. 演化或命令逻辑依赖映射的键序，或在两个成员中共享同一个可变对象：事件与交给决策的状态都按 PostgreSQL `jsonb` 的键序读回（[JSON 中的值](../reference/json-values)）。
+4. 演化逻辑依赖映射的键序，或在两个状态成员间共享同一个可变对象：事件按 PostgreSQL `jsonb` 的键序保存（[JSON 中的值](../reference/json-values)），每条命令也基于按该顺序读回的状态做决定（因此针对结果的断言会捕获假定写入顺序的命令逻辑）。
 :::
 
 ### 直接从给定状态开始 {#start-from-a-state}

@@ -90,7 +90,7 @@ Even without explicit assertions, `aggregateSpec` automatically fails your test 
 1. A command function mutates `state` directly instead of returning events.
 2. Rebuilding state from the committed events produces different JSON (catches non-deterministic `Instant.now()` or random reads).
 3. Any committed event or state disagrees with the compiled Manifest schema or leaks a `@Sensitive` value outside marked paths.
-4. Sourcing or command logic depends on a map's key order or shares one mutable object across two members: events and the state handed to `decide` are read back with map keys in PostgreSQL `jsonb` order ([JSON Values](../reference/json-values)).
+4. Sourcing depends on a map's key order or shares one mutable object across two state members: events are kept with map keys in PostgreSQL `jsonb` order ([JSON Values](../reference/json-values)), and each command decides on the state read back in that order (so assertions on its outcome catch command logic that assumes insertion order).
 :::
 
 ### Start from a state
