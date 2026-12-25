@@ -35,7 +35,9 @@ import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.wait
 import me.ahoo.wow.api.problem.WowProblemException
 import org.springframework.context.SmartLifecycle
+import java.time.Clock
 import java.time.Duration
+import java.time.Instant
 
 /**
  * The change detection of the catalog: every [interval], it lists each database's tables and
@@ -57,18 +59,36 @@ class CatalogWatcher(
     private val sources: CatalogSources,
     private val maxBackoff: Duration = DEFAULT_MAX_BACKOFF,
     private val clock: () -> Long = System::nanoTime,
+    private val wallClock: Clock = Clock.systemUTC(),
 ) : SmartLifecycle {
     constructor(
         catalog: WarehouseCatalog,
         commands: () -> CommandClient,
         interval: Duration,
         sources: CatalogSources,
-    ) : this(catalog, commands, interval, sources, DEFAULT_MAX_BACKOFF, System::nanoTime)
+    ) : this(catalog, commands, interval, sources, DEFAULT_MAX_BACKOFF, System::nanoTime, Clock.systemUTC())
+
+    /** Health state of the warehouse watcher, read concurrently by Actuator without touching the warehouse. */
+    data class HealthSnapshot(
+        /** Wall-clock time of the last look at which every configured database answered, or null before one has. */
+        val lastAllSucceededAt: Instant? = null,
+        /** Configured databases that failed at the latest look, mapped to problem code or exception class name. */
+        val failingDatabases: Map<String, String> = emptyMap(),
+        /** Tables (`<database>.<table>`) currently failing to sync, mapped to problem code or exception class name. */
+        val failingTables: Map<String, String> = emptyMap(),
+    )
 
     private data class FailureBackoff(
         val listing: String?,
         val attempts: Int,
         val nextAttemptAtNanos: Long,
+        val error: String,
+    )
+
+    private data class SyncFailure(
+        val error: String,
+        val logDetail: String,
+        val cause: Throwable? = null,
     )
 
     /** Each table's listing as of its last successful sync, by `<database>\u0000<table>`. */
@@ -77,8 +97,15 @@ class CatalogWatcher(
     /** Per-table failure backoff while a failing table's listing stays unchanged, by `<database>\u0000<table>`. */
     private val backoffs = HashMap<String, FailureBackoff>()
 
+    /** Failing databases from the latest look, by database name to problem code or exception class name. */
+    private val databaseFailures = LinkedHashMap<String, String>()
+
     /** The databases whose sources the catalog holds were read into [seen]: once each, at their first look. */
     private val reconciled = HashSet<String>()
+    private var lastAllSucceededAt: Instant? = null
+
+    @Volatile
+    private var health: HealthSnapshot = HealthSnapshot()
     private var scope: CoroutineScope? = null
     private var job: Job? = null
 
@@ -87,29 +114,96 @@ class CatalogWatcher(
         require(!maxBackoff.isNegative) { "The catalog watch max backoff is never negative." }
     }
 
+    /** Returns the latest immutable health snapshot of this watcher. */
+    fun healthSnapshot(): HealthSnapshot = health
+
     /** Looks at the warehouse once: the tables whose listing changed since the last look are synced. */
     suspend fun look(): Int {
         if (catalog.databases.isEmpty()) {
+            lastAllSucceededAt = wallClock.instant()
+            publishHealth()
             return 0
         }
-        val snapshots = catalog.watchSnapshot()
+        val snapshots = readSnapshots()
         var synced = 0
         var firstFailure: Exception? = null
-        catalog.databases.forEach { database ->
-            val snapshot = snapshots[database] ?: DatabaseWatchSnapshot(emptyList(), emptyMap())
-            val failure = snapshot.failure
-            if (failure != null) {
-                if (firstFailure == null) {
-                    firstFailure = failure
-                } else if (failure !== firstFailure) {
-                    firstFailure.addSuppressed(failure)
+        try {
+            catalog.databases.forEach { database ->
+                val snapshot = snapshots[database] ?: DatabaseWatchSnapshot(emptyList(), emptyMap())
+                val (count, failure) = lookDatabase(database, snapshot)
+                synced += count
+                if (failure != null) {
+                    firstFailure = collectFailure(firstFailure, failure)
                 }
-                return@forEach
+                publishHealth()
             }
-            synced += syncDatabase(database, snapshot)
+            if (firstFailure == null) {
+                lastAllSucceededAt = wallClock.instant()
+            }
+        } finally {
+            publishHealth()
         }
         firstFailure?.let { throw it }
         return synced
+    }
+
+    private suspend fun readSnapshots(): Map<String, DatabaseWatchSnapshot> = try {
+        catalog.watchSnapshot()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // A whole-pass warehouse failure marks every database failing.
+        failure: Exception,
+    ) {
+        val error = errorOf(failure)
+        catalog.databases.forEach { database -> databaseFailures[database] = error }
+        publishHealth()
+        throw failure
+    }
+
+    private suspend fun lookDatabase(database: String, snapshot: DatabaseWatchSnapshot): Pair<Int, Exception?> {
+        val snapshotFailure = snapshot.failure
+        if (snapshotFailure != null) {
+            if (snapshotFailure is CancellationException) {
+                throw snapshotFailure
+            }
+            databaseFailures[database] = errorOf(snapshotFailure)
+            return 0 to snapshotFailure
+        }
+        return try {
+            val count = syncDatabase(database, snapshot)
+            databaseFailures.remove(database)
+            count to null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // One failing database never stops the remaining ones.
+            failure: Exception,
+        ) {
+            databaseFailures[database] = errorOf(failure)
+            0 to failure
+        }
+    }
+
+    private fun collectFailure(first: Exception?, next: Exception): Exception {
+        if (first == null) {
+            return next
+        }
+        if (next !== first) {
+            first.addSuppressed(next)
+        }
+        return first
+    }
+
+    private fun publishHealth() {
+        health = HealthSnapshot(
+            lastAllSucceededAt = lastAllSucceededAt,
+            failingDatabases = databaseFailures.toSortedMap().toMap(),
+            failingTables = backoffs.entries
+                .associate { (key, backoff) -> key.replace('\u0000', '.') to backoff.error }
+                .toSortedMap()
+                .toMap(),
+        )
     }
 
     private suspend fun syncDatabase(database: String, snapshot: DatabaseWatchSnapshot): Int {
@@ -123,17 +217,18 @@ class CatalogWatcher(
             keyOf(database, table.name) to
                 "${table.uuid}|${table.modifiedAt}|${table.columns}|${table.readState}|${changes[table.name].orEmpty()}"
         }
-        backoffs.keys.removeIf { it.startsWith(prefix) && it !in now && it !in seen }
+        if (backoffs.keys.removeIf { it.startsWith(prefix) && it !in now && it !in seen }) {
+            publishHealth()
+        }
         val gone = seen.keys.filter { it.startsWith(prefix) && it !in now }
-        val changed = now.filter { (key, listing) -> seen[key] != listing }.keys + gone
+        val changed = now.filter { (key, listing) -> seen[key] != listing || key in backoffs }.keys + gone
         return changed.count { key -> syncIfDue(database, key, now[key]) }
     }
 
     private suspend fun syncIfDue(database: String, key: String, listing: String?): Boolean {
         val backoff = backoffs[key]
-        if (backoff != null && backoff.listing != listing) {
-            backoffs.remove(key)
-        } else if (backoff != null && clock() - backoff.nextAttemptAtNanos < 0) {
+        val listingChanged = backoff != null && backoff.listing != listing
+        if (backoff != null && !listingChanged && clock() - backoff.nextAttemptAtNanos < 0) {
             return false
         }
         val table = key.substringAfter('\u0000')
@@ -141,8 +236,11 @@ class CatalogWatcher(
         if (failure == null) {
             listing?.let { seen[key] = it } ?: seen.remove(key)
             backoffs.remove(key)?.let { previous ->
-                logger.info {
-                    "SyncSource of $database.$table recovered after ${previous.attempts} failed attempt(s)."
+                publishHealth()
+                if (!listingChanged) {
+                    logger.info {
+                        "SyncSource of $database.$table recovered after ${previous.attempts} failed attempt(s)."
+                    }
                 }
             }
             return true
@@ -151,18 +249,20 @@ class CatalogWatcher(
         return false
     }
 
-    private fun recordFailure(database: String, table: String, key: String, listing: String?, failure: String) {
-        val attempts = (backoffs[key]?.attempts ?: 0) + 1
+    private fun recordFailure(database: String, table: String, key: String, listing: String?, failure: SyncFailure) {
+        val existing = backoffs[key]
+        val attempts = if (existing != null && existing.listing == listing) existing.attempts + 1 else 1
         val delay = backoffDelay(attempts)
-        backoffs[key] = FailureBackoff(listing, attempts, clock() + delay.toNanos())
+        backoffs[key] = FailureBackoff(listing, attempts, clock() + delay.toNanos(), failure.error)
+        publishHealth()
         if (attempts == 1) {
-            logger.warn {
-                "SyncSource of $database.$table $failure; backing off for $delay " +
+            logger.warn(failure.cause) {
+                "SyncSource of $database.$table ${failure.logDetail}; backing off for $delay " +
                     "(retries immediately if the table changes)."
             }
         } else {
-            logger.debug {
-                "SyncSource of $database.$table $failure (attempt $attempts); backing off for $delay."
+            logger.debug(failure.cause) {
+                "SyncSource of $database.$table ${failure.logDetail} (attempt $attempts); backing off for $delay."
             }
         }
     }
@@ -182,16 +282,33 @@ class CatalogWatcher(
 
     private fun keyOf(database: String, table: String): String = "$database\u0000$table"
 
+    private fun errorOf(failure: Exception): String = when (failure) {
+        is CommandRejectedException -> failure.code
+        is WowProblemException -> failure.code
+        else -> failure.javaClass.name
+    }
+
     /** Sends `SyncSource` of [database]'s [table]; null when it succeeded, else why it was rejected or failed. */
-    private suspend fun sync(database: String, table: String): String? {
+    private suspend fun sync(database: String, table: String): SyncFailure? {
         val id = AnalyticsCatalogContext.sourceIdOf(catalog.connection, database, table)
         return try {
             commands().of(CALLER).wait(SyncSource(database, table), id)
             null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (rejected: CommandRejectedException) {
-            "was rejected: ${rejected.code} ${rejected.error.message}"
+            SyncFailure(rejected.code, "was rejected: ${rejected.code} ${rejected.error.message}")
         } catch (failed: WowProblemException) {
-            "did not succeed: ${failed.code} ${failed.message}"
+            SyncFailure(failed.code, "did not succeed: ${failed.code} ${failed.message}")
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Any per-table failure backs off without stopping later tables.
+            failure: Exception,
+        ) {
+            SyncFailure(
+                error = failure.javaClass.name,
+                logDetail = "failed: ${failure.javaClass.name} ${failure.message.orEmpty()}".trimEnd(),
+                cause = failure,
+            )
         }
     }
 

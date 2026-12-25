@@ -93,6 +93,8 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 | `wow.analytics.catalog.datasets.publication.lag` | Gauge | | 节点应用的最新一次发布从发布到提供所用的时间 |
 | `wow.analytics.catalog.datasets.refused` | Gauge | | 节点拒绝提供服务的已发布数据集数量 |
 
+启用仓库监听（`wow.analytics.catalog.watch.enabled`）时，它的 `catalogWatch` 健康组件在任意数据库或表同步失败、无法读取 ClickHouse 插入权限，或存在不受信任的账号可向 `wow_catalog` 插入时报告 `DEGRADED`（从不 `DOWN`），其余情况报告 `UP`。
+
 ## Span {#spans}
 
 tracer 名为 `me.ahoo.wow`，版本为 Wow 的版本。从到达的东西开始的阶段，即请求的 trace 或消息的传播字段，是它们所指明的 Span 的子 Span；其他阶段是当前 Span 的子 Span。准入的父 Span 是当前 Span（若有），即请求的 server span。每个 Span 都以它的 `wow.outcome` 结束。失败只以它的完整类名记录在 Span 上，作为 `error.type` 和 Span 的状态描述：从不记录它的消息或堆栈，也没有异常事件，因为消息可能带有失败所涉及的值，而 Span 会离开节点去往追踪后端。消息和堆栈留在记录这次失败的地方，即节点的日志中。失败所答复的调用方收到的是问题（problem）：它的代码、详情和违规项，从不带堆栈。订阅由它的组和名字共同确定，即 `wow.group` 与 `wow.subscription`：每个上下文都有自己的 `wow.snapshot`。主题给出它的 id 时，`process <topic>` Span 带 `wow.incarnation`。

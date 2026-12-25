@@ -53,22 +53,51 @@ class CatalogInserterWatcher(
     private val trusted: Set<String>,
     private val interval: Duration = DEFAULT_INTERVAL,
 ) : SmartLifecycle {
+    /** Health state of the insert-grants watcher, read concurrently by Actuator without querying ClickHouse. */
+    data class HealthSnapshot(
+        /** Whether `system.grants` and `system.role_grants` could be read, or null when grants were not read yet. */
+        val grantsReadable: Boolean? = null,
+        /** Error code or exception class name when [grantsReadable] is false, never a raw exception message. */
+        val grantsError: String? = null,
+        /** Configured databases whose `wow_catalog` has untrusted accounts with INSERT access, sorted. */
+        val warnedDatabases: List<String> = emptyList(),
+    )
+
     /** What was last warned of each database, and why the grants could not be read at the last look, if they were not. */
     private val warned = HashMap<String, Map<String, InsertGrants.Access>>()
+    private var activeWarnedDatabases: List<String> = emptyList()
     private var unread: Unread? = null
+
+    @Volatile
+    private var health: HealthSnapshot = HealthSnapshot()
 
     private enum class Unread { DENIED, FAILED }
     private var scope: CoroutineScope? = null
     private var job: Job? = null
 
+    /** Returns the latest immutable health snapshot of this watcher. */
+    fun healthSnapshot(): HealthSnapshot = health
+
     /** Looks at the grants once, and answers what it warned of: nothing that it warned of before. */
     suspend fun look(): List<String> {
         if (trusted.isEmpty()) return emptyList()
         val said = try {
-            others().mapNotNull { (database, accounts) ->
-                val before = warned.put(database, accounts) ?: emptyMap()
-                if (accounts.isEmpty() || accounts == before) null else warning(database, accounts)
-            }.also { unread = null }
+            val found = others()
+            if (found == null) {
+                unread = null
+                activeWarnedDatabases = emptyList()
+                publishHealth(grantsReadable = null, grantsError = null)
+                emptyList()
+            } else {
+                activeWarnedDatabases = found.filterValues { it.isNotEmpty() }.keys.sorted()
+                found.mapNotNull { (database, accounts) ->
+                    val before = warned.put(database, accounts) ?: emptyMap()
+                    if (accounts.isEmpty() || accounts == before) null else warning(database, accounts)
+                }.also {
+                    unread = null
+                    publishHealth(grantsReadable = true, grantsError = null)
+                }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (
@@ -76,6 +105,8 @@ class CatalogInserterWatcher(
             failure: Exception,
         ) {
             val why = if (denied(failure)) Unread.DENIED else Unread.FAILED
+            val error = if (why == Unread.DENIED) ACCESS_DENIED_CODE else failure.javaClass.name
+            publishHealth(grantsReadable = false, grantsError = error)
             if (unread == why) return emptyList()
             unread = why
             val needs = "its ClickHouse account needs SELECT on system.grants and system.role_grants"
@@ -89,14 +120,22 @@ class CatalogInserterWatcher(
         return said
     }
 
-    /** By database that has a `wow_catalog`, the accounts that may insert into it and are no trusted writers. */
-    private suspend fun others(): Map<String, Map<String, InsertGrants.Access>> {
-        if (databases.isEmpty()) return emptyMap()
+    private fun publishHealth(grantsReadable: Boolean?, grantsError: String?) {
+        health = HealthSnapshot(
+            grantsReadable = grantsReadable,
+            grantsError = grantsError,
+            warnedDatabases = activeWarnedDatabases,
+        )
+    }
+
+    /** By database that has a `wow_catalog`, the accounts that may insert into it and are no trusted writers; null if unchecked. */
+    private suspend fun others(): Map<String, Map<String, InsertGrants.Access>>? {
+        if (databases.isEmpty()) return null
         val catalogDatabases = rows(
             ClickHouseCatalogProtocol.CATALOG_DATABASES_SQL,
             mapOf("databases" to databases),
         ).mapNotNull { it.name("database") }
-        if (catalogDatabases.isEmpty()) return emptyMap()
+        if (catalogDatabases.isEmpty()) return null
         val grants = InsertGrants(
             rows(ClickHouseCatalogProtocol.INSERT_GRANTS_SQL).map {
                 InsertGrants.Grant(
@@ -175,6 +214,7 @@ class CatalogInserterWatcher(
         @JvmField
         val DEFAULT_INTERVAL: Duration = Duration.ofMinutes(5)
         private const val ACCESS_DENIED = 497
+        private const val ACCESS_DENIED_CODE = "ACCESS_DENIED"
         private const val MAX_CAUSES = 10
         private const val TABLE = ClickHouseCatalog.TABLE
         private val logger = KotlinLogging.logger {}

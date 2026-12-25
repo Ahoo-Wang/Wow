@@ -14,12 +14,16 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.ServerException
 import com.clickhouse.client.api.query.QueryResponse
+import com.clickhouse.client.api.query.QuerySettings
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContract
+import me.ahoo.wow.analytics.catalog.api.source.SyncSource
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouse
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableInfo
@@ -35,6 +39,7 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.platform.console.ConsoleProperties
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.test.answeringCommandClient
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.ObjectProvider
@@ -43,7 +48,10 @@ import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.web.reactive.function.client.WebClient
 import java.io.ByteArrayInputStream
+import java.time.Clock
 import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.concurrent.CompletableFuture
 
 @OptIn(InternalWowApi::class) // The host's settings, as the configuration reads them.
@@ -215,6 +223,154 @@ class AnalyticsCatalogConfigurationTest {
         listOf(provider<WebClient.Builder>(null), provider(WebClient.builder())).forEach { builder ->
             configuration.analyticsCatalogConsoleViewStoreRouter(ConsoleProperties(), builder, StandardEnvironment())
                 .assert().isNotNull()
+        }
+    }
+
+    @Test
+    fun `catalogWatch health indicator reports DEGRADED for failing databases and tables and recovers to UP`(): Unit =
+        runBlocking {
+            var nowNanos = 0L
+            val fixedAt = Instant.parse("2026-12-25T14:00:00Z")
+            var failDbA = true
+            var failTables = false
+            var rev = "1"
+            val catalog = object : WarehouseCatalog by WarehouseCatalog.NONE {
+                override val connection: String = "ch"
+                override val databases: List<String> = listOf("db_a", "db_b")
+
+                override suspend fun tables(database: String): List<WarehouseTableInfo> {
+                    if (database == "db_a" && failDbA) throw IllegalStateException("raw db_a secret message")
+                    return listOf("bad", "boom").map { WarehouseTableInfo(it, "u-$it-$database", "MergeTree", rev) }
+                }
+            }
+            val commands = answeringCommandClient { call ->
+                val cmd = call.request.command as SyncSource
+                val ref = AnalyticsCatalogContract.Source.ref(call.caller!!.tenantId, call.request.aggregateId!!)
+                when {
+                    failTables && cmd.database == "db_b" && cmd.table == "bad" ->
+                        call.rejected("analytics.source.bad", ref = ref)
+                    failTables && cmd.database == "db_b" && cmd.table == "boom" ->
+                        throw IllegalStateException("raw table secret message")
+                    else -> call.committed(ref = ref)
+                }
+            }
+            val watcher = CatalogWatcher(
+                catalog = catalog,
+                commands = { commands },
+                interval = Duration.ofSeconds(1),
+                sources = CatalogSources { _, _ -> emptySet() },
+                clock = { nowNanos },
+                wallClock = Clock.fixed(fixedAt, ZoneOffset.UTC),
+            )
+            val indicator = configuration.catalogWatchHealthIndicator(watcher, provider<CatalogInserterWatcher>(null))
+            indicator.health(true)!!.status.assert().isEqualTo(Status.UP)
+
+            assertThrows<IllegalStateException> { runBlocking { watcher.look() } }
+            val dbFailed = indicator.health(true)!!
+            dbFailed.status.assert().isEqualTo(AnalyticsCatalogConfiguration.DEGRADED)
+            dbFailed.details["failingDatabases"].assert().isEqualTo(
+                mapOf("db_a" to IllegalStateException::class.java.name),
+            )
+            dbFailed.details.toString().assert().doesNotContain("raw db_a secret message")
+            dbFailed.details.containsKey("lastSuccess").assert().isFalse()
+
+            failDbA = false
+            failTables = true
+            rev = "2"
+            watcher.look()
+            val tableFailed = indicator.health(true)!!
+            tableFailed.status.assert().isEqualTo(AnalyticsCatalogConfiguration.DEGRADED)
+            tableFailed.details["lastSuccess"].assert().isEqualTo(fixedAt.toString())
+            tableFailed.details["failingTables"].assert().isEqualTo(
+                mapOf("db_b.bad" to "analytics.source.bad", "db_b.boom" to IllegalStateException::class.java.name),
+            )
+            tableFailed.details.toString().assert().doesNotContain("raw table secret message")
+
+            failTables = false
+            nowNanos += Duration.ofSeconds(1).toNanos()
+            watcher.look()
+            val recovered = indicator.health(true)!!
+            recovered.status.assert().isEqualTo(Status.UP)
+            recovered.details["lastSuccess"].assert().isEqualTo(fixedAt.toString())
+            recovered.details.containsKey("failingTables").assert().isFalse()
+            recovered.details.containsKey("grantsReadable").assert().isFalse()
+        }
+
+    @Test
+    fun `catalogWatch health indicator reports DEGRADED for unreadable grants or untrusted inserters and recovers to UP`(): Unit =
+        runBlocking {
+            val watcher = CatalogWatcher(
+                WarehouseCatalog.NONE,
+                { mockk<CommandClient>() },
+                Duration.ofSeconds(1),
+                CatalogSources { _, _ -> emptySet() },
+            )
+            val cleanGrant =
+                """{"user_name":"sink","role_name":null,"database":"db_a","table":null,"column":null,"is_partial_revoke":0}"""
+            val rogueGrant =
+                """{"user_name":"rogue","role_name":null,"database":"db_a","table":null,"column":null,"is_partial_revoke":0}"""
+            var grantsFailure: Exception? = null
+            var grantsBody = cleanGrant
+            val clickHouse = mockk<Client> {
+                every { query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+                    val sql = firstArg<String>()
+                    grantsFailure?.let { return@answers CompletableFuture.failedFuture(it) }
+                    val body = when {
+                        "system.grants" in sql -> grantsBody
+                        "system.role_grants" in sql -> ""
+                        else -> """{"database":"db_a"}"""
+                    }
+                    val response = mockk<QueryResponse>(relaxed = true)
+                    every { response.inputStream } returns ByteArrayInputStream(body.toByteArray())
+                    CompletableFuture.completedFuture(response)
+                }
+            }
+            val inserterWatcher = CatalogInserterWatcher(clickHouse, listOf("db_a"), setOf("sink"))
+            val indicator = configuration.catalogWatchHealthIndicator(watcher, provider(inserterWatcher))
+
+            indicator.health(true)!!.let { health ->
+                health.status.assert().isEqualTo(Status.UP)
+                health.details.containsKey("grantsReadable").assert().isFalse()
+            }
+
+            grantsFailure = IllegalStateException(
+                "secret grant failure",
+                ServerException(497, "secret privilege msg", 403, "q"),
+            )
+            inserterWatcher.look()
+            val unreadable = indicator.health(true)!!
+            unreadable.status.assert().isEqualTo(AnalyticsCatalogConfiguration.DEGRADED)
+            unreadable.details["grantsReadable"].assert().isEqualTo(false)
+            unreadable.details["grantsError"].assert().isEqualTo("ACCESS_DENIED")
+            unreadable.details.toString().assert().doesNotContain("secret grant failure")
+            unreadable.details.toString().assert().doesNotContain("secret privilege msg")
+
+            grantsFailure = null
+            grantsBody = "$cleanGrant\n$rogueGrant"
+            inserterWatcher.look()
+            val untrusted = indicator.health(true)!!
+            untrusted.status.assert().isEqualTo(AnalyticsCatalogConfiguration.DEGRADED)
+            untrusted.details["grantsReadable"].assert().isEqualTo(true)
+            untrusted.details.containsKey("grantsError").assert().isFalse()
+            untrusted.details["untrustedInserterDatabases"].assert().isEqualTo(listOf("db_a"))
+
+            grantsBody = cleanGrant
+            inserterWatcher.look()
+            val recovered = indicator.health(true)!!
+            recovered.status.assert().isEqualTo(Status.UP)
+            recovered.details["grantsReadable"].assert().isEqualTo(true)
+            recovered.details.containsKey("untrustedInserterDatabases").assert().isFalse()
+        }
+
+    @Test
+    fun `catalogWatch health indicator is absent when watch is disabled and present when enabled`() {
+        startCatalog("wow.analytics.catalog.watch.enabled" to false).use { node ->
+            node.context.containsBean("catalogWatcher").assert().isFalse()
+            node.context.containsBean("catalogWatchHealthIndicator").assert().isFalse()
+        }
+        startCatalog("wow.analytics.catalog.watch.enabled" to true).use { node ->
+            node.context.containsBean("catalogWatcher").assert().isTrue()
+            node.context.containsBean("catalogWatchHealthIndicator").assert().isTrue()
         }
     }
 }
