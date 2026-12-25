@@ -14,15 +14,19 @@
 package me.ahoo.wow.kernel
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.Fatals
 import java.util.function.LongSupplier
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.resume
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -236,7 +240,7 @@ class AttemptWatch(
      * ([AttemptSlot.outcome]). Inline, so the caller's [block] is not a lambda of its own on every entry.
      */
     suspend inline fun <T : Any> run(slot: AttemptSlot, crossinline block: suspend () -> T): T? =
-        watched(slot, nanos, block)
+        watched(slot, nanos, block = block)
 
     /** Times out each attempt of [slots] that has run [timeout] or longer by [now] ([nanos]). */
     fun sweep(slots: Collection<AttemptSlot>, now: Long = nanos.asLong) {
@@ -266,14 +270,18 @@ class AttemptWatch(
          * launched on its context, threw it ([AttemptSlot.outcome]). What [run] does, for a lane whose watch is not at
          * hand where its attempt runs: an executor's, whose decisions the kernel runs and whose node sweeps it. Where
          * no watch sweeps [slot], the attempt is recorded as running all the same, and nothing times it out.
+         *
+         * The attempt's scope holds [context] besides the lane's own: one scope for both, so that what [block] launches
+         * is the attempt's child, and its failure leaves no second scope, which would throw a copy of it.
          */
         @Suppress("TooGenericExceptionCaught") // Each failure is the attempt's, rethrown as it is unless it timed out.
         suspend inline fun <T : Any> watched(
             slot: AttemptSlot,
             nanos: LongSupplier = SYSTEM_NANOS,
+            context: CoroutineContext = EmptyCoroutineContext,
             crossinline block: suspend () -> T,
         ): T? = try {
-            coroutineScope {
+            val attempt: suspend CoroutineScope.() -> T = {
                 val job = coroutineContext.job
                 slot.begin(job, nanos.asLong)
                 try {
@@ -285,6 +293,7 @@ class AttemptWatch(
                     throw failure
                 }
             }
+            if (context === EmptyCoroutineContext) coroutineScope(attempt) else withContext(context, attempt)
         } catch (failure: Throwable) {
             val ended = slot.ended(failure)
             currentCoroutineContext().ensureActive()
@@ -305,13 +314,13 @@ class TimedOutAttempt(internal val attempt: Job? = null) : CancellationException
 
 /**
  * An executor's lane as the kernel sees it: the [AttemptSlot] its commands' decisions run in, bounded by [timeout], the
- * aggregate type's `decide-timeout` ([Duration.INFINITE] for none: then the kernel runs its decisions unrecorded). A
- * decision that runs [timeout] or longer is ended by the watch that sweeps the executor's lanes ([sweep]), and its
- * command is answered `wow.command.decide-timeout` ([DecideTimeoutException]).
+ * aggregate type's `decide-timeout` ([Duration.INFINITE] for none: its decisions run in it alike, and no sweep ends
+ * them, #11165). A decision that runs [timeout] or longer is ended by the watch that sweeps the executor's lanes
+ * ([sweep]), and its command is answered `wow.command.decide-timeout` ([DecideTimeoutException]).
  */
 @InternalWowApi
 open class DecideSlot(
-    val timeout: Duration,
+    val timeout: Duration = Duration.INFINITE,
     /**
      * The monotonic clock decisions are timed by: [AttemptWatch.SYSTEM_NANOS]; a test's own to time them by hand.
      */
@@ -339,6 +348,6 @@ open class DecideSlot(
  */
 @InternalWowApi
 fun interface DecideBound {
-    /** The slot the decision runs in, made on its first use; null when the lane bounds none. */
+    /** The slot the decision runs in, made on its first use; null when the lane bounds none: the kernel makes one. */
     fun slot(): DecideSlot?
 }

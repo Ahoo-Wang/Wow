@@ -258,26 +258,34 @@ internal class Decisions(private val blocking: CoroutineContext) {
 
     /**
      * What [cancelled], ending the [function] of the command [body], is: the caller's cancellation, thrown on as it is,
-     * when this coroutine is cancelled; else one of the function's own: a call it bounded with `withTimeout`, a decision
-     * that did not finish in time ([DecideTimeoutException.own]), or another, a plain failure of the command, never the
-     * caller's cancellation.
+     * when this coroutine is cancelled (by the function itself, say: [Preparation] tells the two apart once the
+     * decision's scope ended); else one of the function's own: a call it bounded with `withTimeout`, a decision that did
+     * not finish in time ([DecideTimeoutException.own]), or another, a plain failure of the command, never the caller's
+     * cancellation.
      */
     private suspend fun cancellationOf(cancelled: CancellationException, body: Any, function: String): Exception =
         when {
             !currentCoroutineContext().isActive -> cancelled
             cancelled is TimeoutCancellationException -> DecideTimeoutException.own(body.javaClass, function, cancelled)
             // A cancellation of its own that is no timeout, a cancelled Deferred it awaited, say: a plain failure.
-            else -> RuntimeException(
+            else -> cancelledItself(cancelled, body, function)
+        }
+
+    internal companion object {
+        private val LIFECYCLE_EVENTS: Set<Class<*>> = Lifecycle.EVENTS.values.toSet()
+
+        /** The schedule events, which only the kernel commits ([scheduledByHand]). */
+        private val SCHEDULE_EVENTS: Set<Class<*>> = Schedules.EVENTS.values.toSet()
+
+        /**
+         * The plain failure of the command [body] whose [function], or whole decision, [cancelled] ended while its
+         * caller waits: a cancellation of its own, never the caller's.
+         */
+        fun cancelledItself(cancelled: CancellationException, body: Any, function: String): RuntimeException =
+            RuntimeException(
                 "The $function of ${body.javaClass.simpleName} was cancelled by a cancellation of its own while its " +
                     "caller waits: ${cancelled.message}.",
                 cancelled,
             )
-        }
-
-    private companion object {
-        val LIFECYCLE_EVENTS: Set<Class<*>> = Lifecycle.EVENTS.values.toSet()
-
-        /** The schedule events, which only the kernel commits ([scheduledByHand]). */
-        val SCHEDULE_EVENTS: Set<Class<*>> = Schedules.EVENTS.values.toSet()
     }
 }

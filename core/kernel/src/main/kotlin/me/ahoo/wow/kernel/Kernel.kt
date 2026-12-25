@@ -198,9 +198,9 @@ class Kernel(
      * [bound], the executor's lane of the aggregate, bounds each decision of a command that is not pure: its decide
      * function and after hooks run in the lane's slot ([DecideBound.slot], [AttemptWatch.watched]), and once the lane's
      * watch ends them for running past [DecideSlot.timeout], the command fails with [DecideTimeoutException] having
-     * appended nothing (#8484). The append,
-     * the after-append actions and the compensations run past it: never cut, so a command is never answered timed out
-     * once it committed. A pure command's decision, which does no I/O and no cancellation could end, is not bounded.
+     * appended nothing (#8484). With no bound they run in a slot nothing sweeps (#11165). The append, the after-append
+     * actions and the compensations run past it: never cut, so a command is never answered timed out once it
+     * committed. A pure command's decision, which does no I/O and no cancellation could end, is not bounded.
      */
     suspend fun <S : Any> execute(
         model: AggregateModel<S>,
@@ -360,7 +360,7 @@ class Kernel(
         val requests = checks.of(model, decider, command, commandType, lease)
         command.schedule?.let { schedule -> slots.awaitSlot(command, schedule.due, requests)?.let { return it } }
         // A pure decision does no I/O, and nothing would end it: it is not bounded, and asks for no slot.
-        val bounding = if (requests.pure) null else bound?.slot()?.takeIf { it.bounded }
+        val bounding = if (requests.pure) null else bound?.slot() ?: DecideSlot()
         return runAdmitted(model, decider, command, commandType, requests, wait, appending, bounding)
     }
 

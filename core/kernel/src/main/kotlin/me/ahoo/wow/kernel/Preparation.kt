@@ -14,6 +14,9 @@
 package me.ahoo.wow.kernel
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
@@ -61,7 +64,8 @@ internal class Preparation(
     /**
      * Decides, runs the after hooks and evolves: either an outcome needing no append, or the stream to append.
      * [deciding] is the execution's, every attempt's: the commands a client sends while deciding take request ids
-     * derived from the command's, the same in every attempt, and a call decided again must be the same call.
+     * derived from the command's, the same in every attempt, and a call decided again must be the same call. [bound] is
+     * the slot the decision runs in, null for a pure one alone ([bounded]).
      *
      * The decision is observed ([Observer.deciding]) and its observation ended once it returns or fails. A batch's
      * decision of a command ([trial], [Batching]) is kept only when it appends a stream: its observation is ended once
@@ -94,8 +98,8 @@ internal class Preparation(
             }
         } else {
             observation.observe {
-                bounded(bound, command) {
-                    withContext(deciding) { decisions.decideAll(model, decider, scope, state, command.body, deciding) }
+                bounded(bound, command, deciding) {
+                    decisions.decideAll(model, decider, scope, state, command.body, deciding)
                 }
             }
         }
@@ -139,18 +143,28 @@ internal class Preparation(
     }
 
     /**
-     * The decision [decide] makes of [command]: within [bound] when given, ended by the lane's watch once it runs past
-     * it, the command then failing with nothing appended (#8484).
+     * The decision [decide] makes of [command], [deciding] in its context: in [bound], ended by the lane's watch once it
+     * runs past it, the command then failing with nothing appended (#8484). A pure one, which is given none, launches
+     * nothing and is not watched.
+     *
+     * The coroutines a decision launches on its context are part of it, bounded or not (#11165): it ends once they
+     * ended, and one that fails fails the command with that failure as it was thrown, a fatal error of any of them
+     * first. The caller's own cancellation comes before what the decision, or one of them, made of it. A decision that
+     * cancels its own context fails its command: that never passes for the caller's cancellation ([Decisions]).
      */
     private suspend inline fun bounded(
         bound: DecideSlot?,
         command: Command<*>,
+        deciding: DecidingCommand,
         crossinline decide: suspend () -> Decision,
-    ): Decision = if (bound == null) {
-        decide()
-    } else {
-        AttemptWatch.watched(bound, bound.nanos) { decide() }
-            ?: throw DecideTimeoutException.bound(command.body.javaClass, bound.timeout)
+    ): Decision {
+        if (bound == null) return withContext(deciding) { decide() }
+        return try {
+            AttemptWatch.watched(bound, bound.nanos, deciding) { decide() }
+        } catch (cancelled: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            throw Decisions.cancelledItself(cancelled, command.body, "decision")
+        } ?: throw DecideTimeoutException.bound(command.body.javaClass, bound.timeout)
     }
 
     /**
