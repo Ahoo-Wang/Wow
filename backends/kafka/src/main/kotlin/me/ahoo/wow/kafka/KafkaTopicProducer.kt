@@ -19,7 +19,6 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.causesOf
@@ -29,6 +28,7 @@ import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.apache.kafka.clients.producer.KafkaProducer
 import org.apache.kafka.clients.producer.Producer
 import org.apache.kafka.clients.producer.ProducerRecord
+import org.apache.kafka.common.errors.InterruptException
 import org.apache.kafka.common.errors.TimeoutException
 import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.slf4j.LoggerFactory
@@ -49,10 +49,12 @@ import kotlin.time.toJavaDuration
  * message in a call carries a distinct key ([allKeysDistinct]), [sendDistinct] dispatches the whole batch in one
  * virtual-thread handoff without grouping or per-key coroutines; otherwise the first message of every key is handed
  * at once, in the call's order, on a virtual thread since a send may block while the producer fetches metadata or its
- * buffer is full, and each key then goes on as its own acknowledgements come, whatever the others wait for. A failure
- * stops its key: its later messages of the call are not sent, while the other keys' go on. [send] returns once every
- * key is done, and throws the failure of the earliest message of the call that failed, Kafka being unreachable or
- * refusing a record for good as the SPI's typed failure ([KafkaFailures]).
+ * buffer is full, and each key then goes on as its own acknowledgements come, whatever the others wait for. Blocking
+ * hand-offs run inside [interruptibly] so coroutine cancellation interrupts `producer.send` immediately instead of
+ * waiting out `max.block.ms` per record. A record refusal stops its key while the other keys go on; an unavailable or
+ * auth failure stops submitting further records in the batch so an unreachable broker fails after one timeout rather
+ * than one per message. [send] returns once every submitted record is settled, and throws an unavailable failure over
+ * any per-record refusal (else the earliest-index failure), translated as the SPI's typed failure ([KafkaFailures]).
  * Messages of distinct keys go at once; a key costs one acknowledged step per message it has after its first, the
  * producer's `linger.ms` (5 ms by default) plus the round trip. Multi-message calls come from both published-stream
  * sinks (`TopicSink`, which batches up to 512 records per call with 4 batches in flight steadily and 8 during
@@ -86,7 +88,7 @@ class KafkaTopicProducer(
         }
         ensureTopicExists(topic)
         if (messages.size == 1) {
-            withContext(dispatcher) { write(topic, messages[0]) }.await()?.let { throw it }
+            dispatcher.interruptibly { write(topic, messages[0], 0, null) }.await()?.let { throw it }
             return
         }
         if (allKeysDistinct(messages)) {
@@ -94,11 +96,23 @@ class KafkaTopicProducer(
             return
         }
         val keys = messages.withIndex().groupBy { it.value.key }.values
-        val firsts = withContext(dispatcher) { keys.map { write(topic, it.first().value) } }
-        val failures = coroutineScope {
-            keys.zip(firsts) { chain, first -> async { failureOf(topic, chain, first) } }.awaitAll()
+        val batch = BatchFailure()
+        val firsts = dispatcher.interruptibly {
+            val handed = ArrayList<Deferred<Throwable?>>(keys.size)
+            for (chain in keys) {
+                if (batch.stopped) {
+                    break
+                }
+                checkNotInterrupted()
+                val head = chain.first()
+                handed += write(topic, head.value, head.index, batch)
+            }
+            handed
         }
-        failures.filterNotNull().minByOrNull { it.index }?.let { throw it.value }
+        coroutineScope {
+            keys.zip(firsts) { chain, first -> async { followChain(topic, chain, first, batch) } }.awaitAll()
+        }
+        batch.failure()?.let { throw it }
     }
 
     /** Whether no key appears more than once in [messages] (at least two messages). */
@@ -116,21 +130,33 @@ class KafkaTopicProducer(
     }
 
     /**
-     * Distinct-key fast path: hands every message to the producer in one [dispatcher] dispatch without grouping or
-     * per-key coroutines, waits for every acknowledgement through a single completion barrier, and throws the
-     * earliest-index failure if any failed.
+     * Distinct-key fast path: hands every message to the producer in one interruptible [dispatcher] dispatch without
+     * grouping or per-key coroutines, stops submitting once an unavailable or auth failure is observed, waits for every
+     * submitted acknowledgement through a single completion barrier, and throws the winning failure if any failed.
      */
     private suspend fun sendDistinct(topic: String, messages: List<TopicMessage>) {
-        val remaining = AtomicInteger(messages.size)
+        // Guard token (+1) keeps the barrier open until the dispatch loop exits, even if stopped early.
+        val remaining = AtomicInteger(1)
         val done = CompletableDeferred<Unit>()
-        val earliestFailure = AtomicReference<IndexedFailure?>(null)
-        withContext(dispatcher) {
-            for (index in messages.indices) {
-                writeIntoBatch(topic, messages[index], index, remaining, done, earliestFailure)
+        val batch = BatchFailure()
+        dispatcher.interruptibly {
+            try {
+                for (index in messages.indices) {
+                    if (batch.stopped) {
+                        break
+                    }
+                    checkNotInterrupted()
+                    remaining.incrementAndGet()
+                    writeIntoBatch(topic, messages[index], index, remaining, done, batch)
+                }
+            } finally {
+                if (remaining.decrementAndGet() == 0) {
+                    done.complete(Unit)
+                }
             }
         }
         done.await()
-        earliestFailure.get()?.let { throw it.failure }
+        batch.failure()?.let { throw it }
     }
 
     @Suppress("TooGenericExceptionCaught") // A synchronous producer failure ends this send, as a callback's does.
@@ -140,7 +166,7 @@ class KafkaTopicProducer(
         index: Int,
         remaining: AtomicInteger,
         done: CompletableDeferred<Unit>,
-        earliestFailure: AtomicReference<IndexedFailure?>,
+        batch: BatchFailure,
     ) {
         val record = ProducerRecord(
             topic,
@@ -152,34 +178,57 @@ class KafkaTopicProducer(
         try {
             producer.send(record) { _, failure ->
                 if (failure != null) {
-                    evictIfUncertain(topic, failure)
-                    recordEarliestFailure(earliestFailure, index, KafkaFailures.translate(failure))
+                    batch.record(index, translateFailure(topic, failure))
                 }
                 if (remaining.decrementAndGet() == 0) {
                     done.complete(Unit)
                 }
             }
+        } catch (interrupted: InterruptException) {
+            verifiedTopics.remove(topic)
+            // Guard token (+1) is still held by sendDistinct's finally, so remaining cannot reach 0 here.
+            remaining.decrementAndGet()
+            throw interrupted
         } catch (failure: Exception) {
-            evictIfUncertain(topic, failure)
-            recordEarliestFailure(earliestFailure, index, KafkaFailures.translate(failure))
+            batch.record(index, translateFailure(topic, failure))
             if (remaining.decrementAndGet() == 0) {
                 done.complete(Unit)
             }
         }
     }
 
-    private fun recordEarliestFailure(
-        slot: AtomicReference<IndexedFailure?>,
-        index: Int,
-        failure: Throwable,
-    ) {
-        while (true) {
-            val current = slot.get()
-            if (current != null && current.index <= index) {
-                return
+    /**
+     * Tracks the winning failure of a multi-message send: any [TransportUnavailableException] (which stops submitting
+     * further records in the batch) outranks per-record refusals so callers never fall back to per-record retries
+     * against an unreachable broker; ties break by earliest message index.
+     */
+    private class BatchFailure {
+        private val winner = AtomicReference<IndexedFailure?>(null)
+
+        val stopped: Boolean get() = winner.get()?.failure is TransportUnavailableException
+
+        fun record(index: Int, failure: Throwable) {
+            val candidate = IndexedFailure(index, failure)
+            while (true) {
+                val current = winner.get()
+                if (current != null && !outranks(candidate, current)) {
+                    return
+                }
+                if (winner.compareAndSet(current, candidate)) {
+                    return
+                }
             }
-            if (slot.compareAndSet(current, IndexedFailure(index, failure))) {
-                return
+        }
+
+        fun failure(): Throwable? = winner.get()?.failure
+
+        private fun outranks(candidate: IndexedFailure, current: IndexedFailure): Boolean {
+            val candidateUnavailable = candidate.failure is TransportUnavailableException
+            val currentUnavailable = current.failure is TransportUnavailableException
+            return if (candidateUnavailable != currentUnavailable) {
+                candidateUnavailable
+            } else {
+                candidate.index < current.index
             }
         }
     }
@@ -205,29 +254,33 @@ class KafkaTopicProducer(
     }
 
     /**
-     * The failure of [chain], one key's messages with their places in the call, whose first was handed as [first]: each
-     * next one is handed once the previous one was acknowledged, until one fails.
+     * Advances [chain], one key's messages with their places in the call, whose first was handed as [first]: each next
+     * message is handed once the previous one was acknowledged, until one fails or [batch] stops on an unavailable
+     * failure.
      */
-    private suspend fun failureOf(
+    private suspend fun followChain(
         topic: String,
         chain: List<IndexedValue<TopicMessage>>,
         first: Deferred<Throwable?>,
-    ): IndexedValue<Throwable>? {
+        batch: BatchFailure,
+    ) {
         var outcome = first.await()
-        var index = chain.first().index
         for (next in chain.drop(1)) {
-            if (outcome != null) {
+            if (outcome != null || batch.stopped) {
                 break
             }
-            outcome = withContext(dispatcher) { write(topic, next.value) }.await()
-            index = next.index
+            outcome = dispatcher.interruptibly { write(topic, next.value, next.index, batch) }.await()
         }
-        return outcome?.let { IndexedValue(index, it) }
     }
 
     /** Hands [message] to the producer: its outcome is null once the broker acknowledged it, else its failure. */
     @Suppress("TooGenericExceptionCaught") // A synchronous producer failure ends this send, as a callback's does.
-    private fun write(topic: String, message: TopicMessage): Deferred<Throwable?> {
+    private fun write(
+        topic: String,
+        message: TopicMessage,
+        index: Int,
+        batch: BatchFailure?,
+    ): Deferred<Throwable?> {
         val outcome = CompletableDeferred<Throwable?>()
         val record = ProducerRecord(
             topic,
@@ -239,17 +292,33 @@ class KafkaTopicProducer(
         try {
             producer.send(record) { _, failure ->
                 if (failure != null) {
-                    evictIfUncertain(topic, failure)
-                    outcome.complete(KafkaFailures.translate(failure))
+                    val translated = translateFailure(topic, failure)
+                    batch?.record(index, translated)
+                    outcome.complete(translated)
                 } else {
                     outcome.complete(null)
                 }
             }
+        } catch (interrupted: InterruptException) {
+            verifiedTopics.remove(topic)
+            throw interrupted
         } catch (failure: Exception) {
-            evictIfUncertain(topic, failure)
-            outcome.complete(KafkaFailures.translate(failure))
+            val translated = translateFailure(topic, failure)
+            batch?.record(index, translated)
+            outcome.complete(translated)
         }
         return outcome
+    }
+
+    private fun checkNotInterrupted() {
+        if (Thread.interrupted()) {
+            throw InterruptedException()
+        }
+    }
+
+    private fun translateFailure(topic: String, failure: Throwable): Throwable {
+        evictIfUncertain(topic, failure)
+        return KafkaFailures.translate(failure)
     }
 
     /** Evicts [topic] from [verifiedTopics] when [failure] may mean the topic was deleted or is absent from metadata. */

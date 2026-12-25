@@ -55,10 +55,9 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * A command topic whose producer cannot hand a record over (#7496): Kafka's `send` blocks its thread while it has no
- * metadata for the topic or its buffer is full, up to `max.block.ms` (60 seconds), and a coroutine that hands the
- * record over inside `withContext`, as `KafkaTopicProducer` does, is not released by a cancellation until it returns.
- * The wait's deadline still answers the command, FAILED at ACCEPTED, and releases its registration, while the hand-off
- * blocks on.
+ * metadata for the topic or its buffer is full, up to `max.block.ms` (60 seconds), and [RelayedSends] runs the send
+ * apart from its waiter without cancelling it so the wait's deadline answers the command at once, FAILED at ACCEPTED,
+ * and releases its registration, while the hand-off finishes on its own.
  *
  * The producer's send blocks the thread it is called on until [handOff] opens, which happens only once the answer was
  * taken. A coordinator that joined the send would block its own wait's thread there before any deadline could end it,
