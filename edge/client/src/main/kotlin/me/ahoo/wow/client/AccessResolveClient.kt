@@ -30,6 +30,8 @@ import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.spi.access.AccessPredicateJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.core.JacksonException
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
@@ -37,6 +39,7 @@ import java.net.http.HttpConnectTimeoutException
 import java.net.http.HttpTimeoutException
 import java.security.MessageDigest
 import java.util.Collections
+import java.util.HexFormat
 import java.util.Locale
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -553,28 +556,38 @@ class AccessResolveClient(
 
         /**
          * Deterministic lowercase SHA-256 hex digest of [caller]'s full identity (tenant, scope, subject, crossScope,
-         * service, and sorted attributes including roles and claims) used to isolate cache keys without storing raw
-         * claims.
+         * service, and sorted attributes including roles and claims) using length-prefixed framing so distinct caller
+         * identities have distinct cache keys without storing raw claims.
          */
         @JvmStatic
         fun callerDigestOf(caller: Caller): String {
-            val canonical = buildString {
-                append(caller.tenantId).append('\u0000')
-                append(caller.scope.ownerId.orEmpty()).append('\u0000')
-                append(caller.scope.spaceId.orEmpty()).append('\u0000')
-                append(caller.subject.orEmpty()).append('\u0000')
-                append(caller.crossScope).append('\u0000')
-                append(caller.service)
-                caller.attributes.entries.sortedBy { it.key }.forEach { (key, values) ->
-                    append('\u0001').append(key).append('=')
-                    values.forEachIndexed { idx, value ->
-                        if (idx > 0) append('\u0002')
-                        append(value)
-                    }
+            val buffer = ByteArrayOutputStream()
+            val out = DataOutputStream(buffer)
+            out.writeFramed(caller.tenantId)
+            out.writeFramed(caller.scope.ownerId)
+            out.writeFramed(caller.scope.spaceId)
+            out.writeFramed(caller.subject)
+            out.writeBoolean(caller.crossScope)
+            out.writeBoolean(caller.service)
+            val entries = caller.attributes.entries.sortedBy { it.key }
+            out.writeInt(entries.size)
+            for ((key, values) in entries) {
+                out.writeFramed(key)
+                out.writeInt(values.size)
+                for (value in values) {
+                    out.writeFramed(value)
                 }
             }
-            val bytes = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
-            return bytes.joinToString("") { "%02x".format(it) }
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(buffer.toByteArray()))
+        }
+
+        private fun DataOutputStream.writeFramed(value: String?) {
+            if (value == null) {
+                writeInt(-1)
+            } else {
+                writeInt(value.length)
+                writeChars(value)
+            }
         }
     }
 }
