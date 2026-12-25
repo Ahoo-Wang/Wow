@@ -215,8 +215,8 @@ class TopicPlacementTest : TopicSubscriptionsFixtures() {
             ParkedAggregates(
                 ledger
             ).park(ParkedAggregate(BOARD_ID, ref, Partitioner.partitionOf(ref, LOG), 1, "failed", 0, 7))
-            // Routed where its later entries are, then retried: nothing from its offset on, so it resolves.
-            eventually { ledger.parked(BOARD_ID, ref) == null }
+            // Routed where its later entries are, then retried: refused there, since nothing holds what it parked at.
+            eventually { ledger.parked(BOARD_ID, ref)?.skipOnly == true }
         }
 
     private companion object {

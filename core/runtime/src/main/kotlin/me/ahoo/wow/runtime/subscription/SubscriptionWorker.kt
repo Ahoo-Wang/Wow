@@ -230,8 +230,8 @@ internal class SubscriptionWorker(
     /** Of a source whose aggregates' entries come at every version, the last version seen of each. Under the monitor. */
     private val gaps: VersionGaps? = if (source.contiguous) VersionGaps() else null
 
-    /** The sequence [hasReadTo] found for what each aggregate is parked from: it never changes, so it is asked once. */
-    private val parkedAt = recentlySeen<Pair<Pair<Int, Long?>, Long>>()
+    /** Of the log, the sequence [hasReadTo] found for the version each aggregate is parked from: it never changes. */
+    private val parkedAt = if (source.topic == null) recentlySeen<Pair<Int, Long>>() else null
 
     /** Parked recovery, retries, skips, and resolved-elsewhere replays under this worker's monitor. */
     internal val parkCoordinator = WorkerParkCoordinator(this)
@@ -331,10 +331,10 @@ internal class SubscriptionWorker(
      */
     suspend fun hasReadTo(parked: ParkedAggregate): Boolean {
         if (parked.skipOnly || parked.partition != partition || source.ofAnotherIncarnation(parked)) return true
-        val from = parked.fromVersion to parked.fromPosition
-        val known = synchronized(this) { parkedAt[parked.ref] }?.takeIf { it.first == from }?.second
+        val from = parked.fromVersion
+        val known = synchronized(this) { parkedAt?.get(parked.ref) }?.takeIf { it.first == from }?.second
         val sequence = known ?: source.sequenceOf(parked, cursor) ?: return true
-        synchronized(this) { parkedAt[parked.ref] = from to sequence }
+        synchronized(this) { parkedAt?.put(parked.ref, from to sequence) }
         return cursor >= sequence
     }
 
