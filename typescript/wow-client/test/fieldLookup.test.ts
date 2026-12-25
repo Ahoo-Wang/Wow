@@ -542,4 +542,116 @@ describe('fieldLookupOf & resolveModelField', () => {
       aggregatable: false,
     });
   });
+
+  it('derives element scopes for dynamic {key} patterns from descriptor.elements and caches resolveModelField per descriptor', () => {
+    const desc = descriptorOf(
+      [
+        field('state.items', {
+          kind: QueryValueKind.ARRAY,
+          aliases: ['state.lines'],
+        }),
+      ],
+      {
+        elements: [
+          { path: 'state.items', filter: true, aggregate: true },
+          { path: 'state.items.parts', filter: true, aggregate: true },
+        ],
+        dynamic: [
+          dynamic('state.labels.{key}'),
+          dynamic('state.items.attrs.{key}', {
+            sensitivity: {
+              level: SensitivityLevel.CONFIDENTIAL,
+              comparable: false,
+              aggregationFilterable: false,
+            },
+          }),
+          dynamic('state.items.parts.meta.{key}'),
+          // Overlaps with state.items.attrs.{key} at root to cover differing-scope fieldAt merge
+          dynamic('state.{key}.attrs.{key}'),
+        ],
+      },
+    );
+
+    const lookup = fieldLookupOf(desc);
+
+    // Element-scoped dynamic pattern resolves in its exact element scope (canonical or aliased)
+    expect(lookup.resolve('state.items.attrs.k', 'state.items')).toMatchObject({
+      path: 'state.items.attrs.k',
+      scope: 'state.items',
+      dynamic: true,
+      sensitivity: {
+        level: SensitivityLevel.CONFIDENTIAL,
+        comparable: false,
+        aggregationFilterable: false,
+      },
+    });
+    expect(lookup.resolve('state.lines.attrs.k', 'state.lines')).toMatchObject({
+      path: 'state.items.attrs.k',
+      scope: 'state.items',
+      dynamic: true,
+    });
+
+    // Root dynamic pattern does not resolve inside element scope
+    expect(lookup.resolve('state.labels.k', 'state.items')).toBeUndefined();
+    expect(lookup.resolve('state.labels.k')).toMatchObject({
+      path: 'state.labels.k',
+      dynamic: true,
+    });
+
+    // Doubly-nested element dynamic pattern resolves only in its innermost element scope
+    expect(
+      lookup.resolve('state.items.parts.meta.k', 'state.items'),
+    ).toBeUndefined();
+    expect(lookup.resolve('state.items.parts.meta.k')).toBeUndefined();
+    expect(
+      lookup.resolve('state.items.parts.meta.k', 'state.items.parts'),
+    ).toMatchObject({
+      path: 'state.items.parts.meta.k',
+      scope: 'state.items.parts',
+      dynamic: true,
+    });
+
+    // fieldAt resolves across all element scopes
+    expect(lookup.fieldAt('state.items.parts.meta.k')).toMatchObject({
+      path: 'state.items.parts.meta.k',
+      scope: 'state.items.parts',
+      dynamic: true,
+    });
+    // When fieldAt hits patterns from differing scopes, scope is omitted while strictest sensitivity wins
+    const mixed = lookup.fieldAt('state.items.attrs.k');
+    expect(mixed).toMatchObject({
+      path: 'state.items.attrs.k',
+      dynamic: true,
+      sensitivity: {
+        level: SensitivityLevel.CONFIDENTIAL,
+        comparable: false,
+        aggregationFilterable: false,
+      },
+    });
+    expect(mixed?.scope).toBeUndefined();
+
+    // Element-scoped dynamic pattern without root overlap does not resolve at root
+    const singleElemDesc = descriptorOf([], {
+      elements: [{ path: 'state.items', filter: true, aggregate: true }],
+      dynamic: [
+        dynamic('state.items.attrs.{key}', {
+          sensitivity: {
+            level: SensitivityLevel.CONFIDENTIAL,
+            comparable: false,
+            aggregationFilterable: false,
+          },
+        }),
+      ],
+    });
+    expect(
+      resolveModelField(singleElemDesc, 'state.items.attrs.k'),
+    ).toBeUndefined();
+    expect(
+      resolveModelField(singleElemDesc, 'state.items.attrs.k', 'state.items'),
+    ).toMatchObject({
+      path: 'state.items.attrs.k',
+      scope: 'state.items',
+      dynamic: true,
+    });
+  });
 });

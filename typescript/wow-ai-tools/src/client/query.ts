@@ -48,7 +48,7 @@ import {
 } from './querySchema.js';
 import { executeDirectStateMode } from './queryStateModes.js';
 import { unreadQueryArguments } from './readArguments.js';
-import { confidentialPathsOf } from './redact.js';
+import { confidentialPathMatcherOf } from './redact.js';
 import { withUncheckedWarning } from './registryErrors.js';
 import { type ToolArgRule, validateToolArgs } from './schemaIssues.js';
 import {
@@ -323,7 +323,7 @@ export function createWowQueryTool(
         );
         activeDescriptor = descriptor;
         const lookup = fieldLookupOf(descriptor);
-        const confidential = confidentialPathsOf(descriptor);
+        const confidential = confidentialPathMatcherOf(descriptor, lookup);
 
         if (args.filter !== undefined) {
           const filterIssues = validateFilterExpression(

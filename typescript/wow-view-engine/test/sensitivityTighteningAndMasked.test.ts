@@ -121,7 +121,7 @@ describe('monotonic sensitivity tightening (TB-1)', () => {
       comparable: false,
     });
 
-    // A live server level spelled 'public' is unknown on the wire and reads as confidential, never below display.
+    // A live server level spelled 'public' is unknown on the wire and reads as confidential with comparable clamped false.
     const livePublic: QueryModelDescriptor = {
       ...base,
       fields: base.fields.map(entry =>
@@ -140,7 +140,60 @@ describe('monotonic sensitivity tightening (TB-1)', () => {
       narrowedPublic.fields.find(f => f.name === 'warehouse')?.sensitivity,
     ).toEqual({
       level: SensitivityLevel.CONFIDENTIAL,
-      comparable: true,
+      comparable: false,
+    });
+
+    // An unknown live level clamps comparable, aggregationFilterable, and aggregatable to false.
+    const liveSealed: QueryModelDescriptor = {
+      ...base,
+      fields: base.fields.map(entry =>
+        entry.path === 'warehouse'
+          ? describedField('warehouse', {
+              sensitivity: {
+                level: 'sealed',
+                comparable: true,
+                aggregationFilterable: true,
+                aggregatable: true,
+              },
+            })
+          : entry,
+      ),
+    };
+    const { definition: narrowedSealed } = narrow(def, liveSealed);
+    expect(
+      narrowedSealed.fields.find(f => f.name === 'warehouse')?.sensitivity,
+    ).toEqual({
+      level: SensitivityLevel.CONFIDENTIAL,
+      comparable: false,
+      aggregationFilterable: false,
+      aggregatable: false,
+    });
+
+    // Tightening a permissive hand-written DISPLAY sensitivity against a live unknown level clamps all flags false.
+    const permissiveDef: DataViewDefinition = {
+      ...ordersDefinition(),
+      fields: ordersDefinition().fields.map(field =>
+        field.name === 'warehouse'
+          ? {
+              ...field,
+              sensitivity: {
+                level: SensitivityLevel.DISPLAY,
+                comparable: true,
+                aggregationFilterable: true,
+                aggregatable: true,
+              },
+            }
+          : field,
+      ),
+    };
+    const { definition: tightenedSealed } = narrow(permissiveDef, liveSealed);
+    expect(
+      tightenedSealed.fields.find(f => f.name === 'warehouse')?.sensitivity,
+    ).toEqual({
+      level: SensitivityLevel.CONFIDENTIAL,
+      comparable: false,
+      aggregationFilterable: false,
+      aggregatable: false,
     });
   });
 

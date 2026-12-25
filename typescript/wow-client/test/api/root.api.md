@@ -1387,7 +1387,7 @@ export function isCommandFailedError(error: unknown): error is CommandFailedErro
 export function isCommandRejectedError(error: unknown): error is CommandRejectedError;
 
 // @public
-export function isComputed(schema: unknown, defs: ManifestSchemaDefs, seen?: ReadonlySet<string>): boolean;
+export function isComputed(schema: unknown, defs: ManifestSchemaDefs): boolean;
 
 // @public
 export function isNotFoundProblem(error: unknown): boolean;
@@ -2045,7 +2045,7 @@ export interface ScheduleSet {
 }
 
 // @public
-export function schemaPartsOf(schema: unknown, defs: ManifestSchemaDefs, met?: Set<string>): ManifestSchemaObject[];
+export function schemaPartsOf(schema: unknown, defs: ManifestSchemaDefs): ManifestSchemaObject[];
 
 // @public
 interface SearchDescriptor {

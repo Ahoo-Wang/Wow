@@ -69,6 +69,15 @@ function markOf(
   return marks.size === 1 ? [...marks][0] : 'mixed';
 }
 
+function withoutSeen(
+  definitionOf: DefinitionOf,
+  seen: ReadonlySet<string>,
+): DefinitionOf {
+  return seen.size === 0
+    ? definitionOf
+    : key => (seen.has(key) ? undefined : definitionOf(key));
+}
+
 /**
  * The names of an object that are write-only: those a part of it marks. Its
  * parts are one object, as the reader merges them: its own `properties`, its
@@ -80,7 +89,7 @@ export function writeOnlyNames(
   seen: ReadonlySet<string> = new Set(),
   into: Set<string> = new Set(),
 ): Set<string> {
-  for (const part of schemaPartsOf(schema, definitionOf, new Set(seen))) {
+  for (const part of schemaPartsOf(schema, withoutSeen(definitionOf, seen))) {
     if (!isObject(part.properties)) continue;
     for (const [name, property] of Object.entries(part.properties)) {
       if (isWriteOnly(property, definitionOf)) into.add(name);
@@ -99,7 +108,7 @@ export function declaredNames(
   seen: ReadonlySet<string> = new Set(),
   into: Set<string> = new Set(),
 ): Set<string> {
-  for (const part of schemaPartsOf(schema, definitionOf, new Set(seen))) {
+  for (const part of schemaPartsOf(schema, withoutSeen(definitionOf, seen))) {
     if (!isObject(part.properties)) continue;
     Object.keys(part.properties).forEach(name => into.add(name));
   }

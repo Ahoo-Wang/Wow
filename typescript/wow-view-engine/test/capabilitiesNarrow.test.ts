@@ -156,16 +156,26 @@ describe('the metrics a definition predefines', () => {
 });
 
 describe('what the source marks more strictly than the definition does', () => {
-  const said = (level: string, mask?: string) => ({
+  const said = (level: string, mask?: string, comparable = true) => ({
     level,
-    comparable: true,
+    comparable,
     ...(mask === undefined ? {} : { mask }),
   });
 
   it.each([
-    ['a level', said('display'), said('confidential'), said('confidential')],
+    [
+      'a level',
+      said('display'),
+      said('confidential'),
+      said('confidential', undefined, false),
+    ],
     ['a mask', said('internal'), said('display', '*'), said('internal', '*')],
-    ['a weaker level', said('pii'), said('internal'), said('pii')],
+    [
+      'a weaker level',
+      said('pii'),
+      said('internal'),
+      said('pii', undefined, false),
+    ],
     ['neither', said('internal'), said('display'), said('internal')],
   ])('is as strict in the field, by %s', (_by, own, source, held) => {
     const { definition } = narrow(

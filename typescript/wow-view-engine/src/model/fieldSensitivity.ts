@@ -114,22 +114,29 @@ export function isWithheldField(
 /**
  * Copies a live server `SensitivityDescriptor` into a `FieldSensitivity`,
  * normalizing any unrecognized level (including a live `'public'`) fail-closed
- * to `confidential`.
+ * to `confidential` and clamping `comparable`, `aggregationFilterable`, and
+ * `aggregatable` whenever the normalized level is not `'display'`.
  */
 export function fieldSensitivityOf(
   described: SensitivityDescriptor,
 ): FieldSensitivity {
   const level =
     sensitivityLevelOf(described.level) ?? SensitivityLevel.CONFIDENTIAL;
+  const isDisplay = level === SensitivityLevel.DISPLAY;
+  const comparable = isDisplay && described.comparable;
+  const aggregationFilterable =
+    described.aggregationFilterable === undefined
+      ? undefined
+      : comparable && described.aggregationFilterable;
+  const aggregatable =
+    described.aggregatable === undefined
+      ? undefined
+      : isDisplay && described.aggregatable;
   return {
     level,
-    comparable: described.comparable,
-    ...(described.aggregationFilterable === undefined
-      ? {}
-      : { aggregationFilterable: described.aggregationFilterable }),
-    ...(described.aggregatable === undefined
-      ? {}
-      : { aggregatable: described.aggregatable }),
+    comparable,
+    ...(aggregationFilterable === undefined ? {} : { aggregationFilterable }),
+    ...(aggregatable === undefined ? {} : { aggregatable }),
     ...(described.mask === undefined ? {} : { mask: described.mask }),
   };
 }
@@ -138,9 +145,10 @@ export function fieldSensitivityOf(
  * Monotonically tightens an existing `FieldSensitivity` against a live
  * `SensitivityDescriptor` (or another `FieldSensitivity`): normalizes the live
  * level fail-closed via `sensitivityLevelOf` before ranking, keeps the stricter
- * level, tightens `comparable` (`&&`), tightens `aggregationFilterable` and
- * `aggregatable` (refusing unless both explicitly grant `true`), and preserves
- * any non-empty `mask`.
+ * level, clamps `comparable`/`aggregationFilterable`/`aggregatable` to `false`
+ * when the resulting level is `confidential`, tightens `comparable` (`&&`),
+ * tightens `aggregationFilterable` and `aggregatable` (refusing unless both
+ * explicitly grant `true`), and preserves any non-empty `mask`.
  */
 export function tightenSensitivity(
   own: FieldSensitivity | undefined,
@@ -152,12 +160,14 @@ export function tightenSensitivity(
     sensitivityRank(normalized.level) > sensitivityRank(own.level)
       ? normalized.level
       : own.level;
-  const comparable = own.comparable && normalized.comparable;
+  const isConfidential = level === SensitivityLevel.CONFIDENTIAL;
+  const comparable = !isConfidential && own.comparable && normalized.comparable;
   const aggregationFilterable =
     own.aggregationFilterable === false ||
     normalized.aggregationFilterable === false
       ? false
-      : own.aggregationFilterable === true &&
+      : !isConfidential &&
+          own.aggregationFilterable === true &&
           normalized.aggregationFilterable === true &&
           comparable
         ? true
@@ -165,7 +175,9 @@ export function tightenSensitivity(
   const aggregatable =
     own.aggregatable === false || normalized.aggregatable === false
       ? false
-      : own.aggregatable === true && normalized.aggregatable === true
+      : !isConfidential &&
+          own.aggregatable === true &&
+          normalized.aggregatable === true
         ? true
         : undefined;
   const mask = hasNonEmptyMask(own)

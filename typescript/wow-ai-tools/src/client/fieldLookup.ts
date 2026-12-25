@@ -30,7 +30,7 @@ export function isNonBlankString(value: unknown): value is string {
 
 /**
  * Qualifies a field `path` written inside element `scope` into its full logical
- * path (matching Kotlin `QueryField.absoluteTo`).
+ * path (matching Kotlin `absoluteLogicalField` in `QuerySchemaBindings.kt`).
  */
 export function scopedFieldPath(path: string, scope?: string): string {
   if (scope === undefined) return path;
@@ -47,6 +47,22 @@ export function resolveScopedField(
   scope?: string,
 ): ModelField | undefined {
   return lookup.resolve(scopedFieldPath(path, scope), scope);
+}
+
+/**
+ * Resolves `path` in exact element `scope`, falling back to any-scope
+ * `lookup.fieldAt(scopedFieldPath(path, scope))` strictly for sensitivity /
+ * protection checks so addressing a protected element field at root
+ * (`state.items.card` with `scope = undefined`) is still refused preflight
+ * without ever falling back from an element scope to a root field.
+ */
+export function resolveFieldForProtection(
+  lookup: FieldLookup,
+  path: string,
+  scope?: string,
+): ModelField | undefined {
+  const qualified = scopedFieldPath(path, scope);
+  return lookup.resolve(qualified, scope) ?? lookup.fieldAt(qualified);
 }
 
 /**
@@ -184,7 +200,7 @@ export function checkAggregatableField(
   if (isScopedMasked(lookup, path, scope)) {
     return `Field "${path}" is masked by access policy and cannot be aggregated.`;
   }
-  const desc = resolveScopedField(lookup, path, scope);
+  const desc = resolveFieldForProtection(lookup, path, scope);
   if (!desc) return undefined;
   if (!isSensitivityAggregatable(desc.sensitivity)) {
     return `Field "${path}" is protected (${desc.sensitivity!.level}) and cannot be aggregated.`;

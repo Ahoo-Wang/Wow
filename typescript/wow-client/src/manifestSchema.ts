@@ -62,41 +62,41 @@ export function isNullAlternative(node: unknown): boolean {
   );
 }
 
-/**
- * Every schema part that holds together at `schema`: itself, its `#/$defs/`
- * `$ref` target, and each of its `allOf` parts, with cycle protection via
- * `met`.
- */
-export function schemaPartsOf(
+function collectSchemaParts(
   schema: unknown,
   defs: ManifestSchemaDefs,
-  met: Set<string> = new Set(),
+  met: Set<string>,
 ): ManifestSchemaObject[] {
   if (!isRecord(schema)) return [];
   const parts: ManifestSchemaObject[] = [schema];
   const key = definitionKey(schema);
   if (key !== undefined && !met.has(key)) {
     met.add(key);
-    parts.push(...schemaPartsOf(resolveDefinition(defs, key), defs, met));
+    parts.push(...collectSchemaParts(resolveDefinition(defs, key), defs, met));
   }
   if (Array.isArray(schema.allOf)) {
     for (const part of schema.allOf) {
-      parts.push(...schemaPartsOf(part, defs, met));
+      parts.push(...collectSchemaParts(part, defs, met));
     }
   }
   return parts;
 }
 
 /**
- * Whether a property's schema is computed (`readOnly: true`): written by the
- * service and never read back, resolved through `$ref`, `allOf`, and a single
- * non-null `anyOf` or `oneOf` alternative (matching Kotlin
- * `SchemaProperties.readOnly`).
+ * Every schema part that holds together at `schema`: itself, its `#/$defs/`
+ * `$ref` target, and each of its `allOf` parts, with cycle protection.
  */
-export function isComputed(
+export function schemaPartsOf(
   schema: unknown,
   defs: ManifestSchemaDefs,
-  seen: ReadonlySet<string> = new Set(),
+): ManifestSchemaObject[] {
+  return collectSchemaParts(schema, defs, new Set());
+}
+
+function isComputedInner(
+  schema: unknown,
+  defs: ManifestSchemaDefs,
+  seen: ReadonlySet<string>,
 ): boolean {
   if (!isRecord(schema)) return false;
   if (schema.readOnly === true) return true;
@@ -105,13 +105,13 @@ export function isComputed(
     const nextSeen = new Set(seen);
     nextSeen.add(key);
     const target = resolveDefinition(defs, key);
-    if (target !== undefined && isComputed(target, defs, nextSeen)) {
+    if (target !== undefined && isComputedInner(target, defs, nextSeen)) {
       return true;
     }
   }
   if (
     Array.isArray(schema.allOf) &&
-    schema.allOf.some(part => isComputed(part, defs, seen))
+    schema.allOf.some(part => isComputedInner(part, defs, seen))
   ) {
     return true;
   }
@@ -119,11 +119,21 @@ export function isComputed(
     const alternatives = schema[keyword];
     if (!Array.isArray(alternatives)) continue;
     const nonNull = alternatives.filter(alt => !isNullAlternative(alt));
-    if (nonNull.length === 1 && isComputed(nonNull[0], defs, seen)) {
+    if (nonNull.length === 1 && isComputedInner(nonNull[0], defs, seen)) {
       return true;
     }
   }
   return false;
+}
+
+/**
+ * Whether a property's schema is computed (`readOnly: true`): written by the
+ * service and never read back, resolved through `$ref`, `allOf`, and a single
+ * non-null `anyOf` or `oneOf` alternative (matching Kotlin
+ * `SchemaProperties.readOnly`).
+ */
+export function isComputed(schema: unknown, defs: ManifestSchemaDefs): boolean {
+  return isComputedInner(schema, defs, new Set());
 }
 
 /**

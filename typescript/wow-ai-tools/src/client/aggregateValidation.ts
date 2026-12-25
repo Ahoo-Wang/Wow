@@ -30,8 +30,10 @@ import {
   validateFilterExpression,
 } from './descriptorValidation.js';
 import {
+  isConfidentialSensitivity,
   isNonBlankString,
   isScopedMasked,
+  resolveFieldForProtection,
   resolveScopedField,
 } from './fieldLookup.js';
 
@@ -196,8 +198,11 @@ function isProtectedSourcePath(
   if (confidential.has(path)) return true;
   if (scope !== undefined && confidential.has(`${scope}.${path}`)) return true;
   if (path.split('.').some(segment => isSensitiveKey(segment))) return true;
-  const desc = resolveScopedField(lookup, path, scope);
-  return desc !== undefined && confidential.has(desc.path);
+  const desc = resolveFieldForProtection(lookup, path, scope);
+  return (
+    desc !== undefined &&
+    (confidential.has(desc.path) || isConfidentialSensitivity(desc.sensitivity))
+  );
 }
 
 /**

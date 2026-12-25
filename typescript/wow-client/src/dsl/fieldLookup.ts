@@ -219,6 +219,7 @@ function toDynamicModelField(
   matched: readonly DynamicFieldDescriptor[],
   inherited: SensitivityDescriptor | undefined,
   masked: boolean,
+  scope?: string,
 ): ModelField {
   const sensitivity = mergeSensitivities([
     ...matched.map(entry => entry.sensitivity),
@@ -237,6 +238,7 @@ function toDynamicModelField(
       filter: blocked ? { operators: [] } : first.filter,
       sort: blocked ? { paged: false, cursor: false } : first.sort,
       ...(blocked || !first.aggregate ? {} : { aggregate: first.aggregate }),
+      ...(scope !== undefined ? { scope } : {}),
       aliases: [],
       dynamic: true,
       masked,
@@ -289,6 +291,7 @@ function toDynamicModelField(
           cursor: matched.every(e => e.sort.cursor),
         },
     ...(aggregate ? { aggregate } : {}),
+    ...(scope !== undefined ? { scope } : {}),
     aliases: [],
     dynamic: true,
     masked,
@@ -360,20 +363,52 @@ export function fieldLookupOf(descriptor: QueryModelDescriptor): FieldLookup {
     return canonical === path ? undefined : byPath.get(canonical);
   };
 
+  const elementScopes = (descriptor.elements ?? [])
+    .map(element => canonicalizePath(element.path, aliases))
+    .sort((a, b) => b.length - a.length);
+
+  const scopeOfPattern = (pattern: string): string | undefined => {
+    const canonicalPattern = canonicalizePath(pattern, aliases);
+    for (const elementScope of elementScopes) {
+      if (canonicalPattern.startsWith(`${elementScope}.`)) return elementScope;
+    }
+    return undefined;
+  };
+
+  const dynamicEntries = dynamic.map(entry => ({
+    entry,
+    scope: scopeOfPattern(entry.pattern),
+  }));
+
   const resolveDynamic = (
     path: string,
     canonical: string,
+    exactScope: string | undefined,
+    filterByScope: boolean,
   ): ModelField | undefined => {
-    if (dynamic.length === 0) return undefined;
-    const matched = dynamic.filter(entry =>
-      matchesDynamicPattern(entry.pattern, canonical, entry.excludedKeys),
+    if (dynamicEntries.length === 0) return undefined;
+    const matched = dynamicEntries.filter(
+      item =>
+        (!filterByScope || item.scope === exactScope) &&
+        matchesDynamicPattern(
+          item.entry.pattern,
+          canonical,
+          item.entry.excludedKeys,
+        ),
     );
     if (matched.length === 0) return undefined;
+    const firstScope = matched[0].scope;
+    const resolvedScope = filterByScope
+      ? exactScope
+      : matched.every(item => item.scope === firstScope)
+        ? firstScope
+        : undefined;
     return toDynamicModelField(
       canonical,
-      matched,
+      matched.map(item => item.entry),
       ancestorSensitivity(canonical),
       isMasked(path) || isMasked(canonical),
+      resolvedScope,
     );
   };
 
@@ -387,26 +422,43 @@ export function fieldLookupOf(descriptor: QueryModelDescriptor): FieldLookup {
           ? toStaticModelField(hit)
           : undefined;
       }
-      if (scope !== undefined) return undefined;
-      return resolveDynamic(path, canonicalizePath(path, aliases));
+      return resolveDynamic(
+        path,
+        canonicalizePath(path, aliases),
+        canonicalScope,
+        true,
+      );
     },
     fieldAt(path: string): ModelField | undefined {
       const hit = resolveStatic(path);
       if (hit !== undefined) return toStaticModelField(hit);
-      return resolveDynamic(path, canonicalizePath(path, aliases));
+      return resolveDynamic(
+        path,
+        canonicalizePath(path, aliases),
+        undefined,
+        false,
+      );
     },
     isMasked,
   };
 }
 
+const descriptorLookupCache = new WeakMap<QueryModelDescriptor, FieldLookup>();
+
 /**
  * Convenience single-shot wrapper around {@link fieldLookupOf} for resolving
  * one full logical `path` in an exact `scope` (`undefined` for root).
+ * Reuses a cached index per `descriptor` reference.
  */
 export function resolveModelField(
   descriptor: QueryModelDescriptor,
   path: string,
   scope?: string,
 ): ModelField | undefined {
-  return fieldLookupOf(descriptor).resolve(path, scope);
+  let lookup = descriptorLookupCache.get(descriptor);
+  if (lookup === undefined) {
+    lookup = fieldLookupOf(descriptor);
+    descriptorLookupCache.set(descriptor, lookup);
+  }
+  return lookup.resolve(path, scope);
 }

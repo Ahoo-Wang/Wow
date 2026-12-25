@@ -12,6 +12,7 @@
  */
 
 import {
+  type FieldLookup,
   fieldLookupOf,
   type QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
@@ -21,6 +22,7 @@ import { maskConditions, type WithholdsPath } from '../core/maskConditions.js';
 import { isConfidentialSensitivity } from './fieldLookup.js';
 
 export {
+  type ConfidentialPathMatcher,
   FORBIDDEN_OVERRIDE_KEYS,
   REDACTED_VALUE,
   findForbiddenOverrideKeys,
@@ -50,6 +52,22 @@ export function confidentialPathsOf(
     paths.add(masked);
   }
   return paths;
+}
+
+/**
+ * Path predicate for row/record redaction covering static confidential fields,
+ * masked columns, and dynamic `{key}` confidential patterns (at any scope).
+ */
+export function confidentialPathMatcherOf(
+  descriptor: QueryModelDescriptor,
+  lookup: FieldLookup = fieldLookupOf(descriptor),
+): (path: string) => boolean {
+  const staticPaths = confidentialPathsOf(descriptor);
+  return (path: string): boolean => {
+    if (staticPaths.has(path) || lookup.isMasked(path)) return true;
+    const field = lookup.fieldAt(path);
+    return field !== undefined && isConfidentialSensitivity(field.sensitivity);
+  };
 }
 
 /**

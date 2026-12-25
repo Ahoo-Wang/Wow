@@ -14,7 +14,7 @@
 import {
   isComputed,
   requiredInputNames,
-  schemaPartsOf,
+  schemaPartsOf as clientSchemaPartsOf,
   type ManifestSchemaObject,
 } from '@ahoo-wang/wow-client';
 import { toToolJsonValue } from '../core/budget.js';
@@ -22,7 +22,24 @@ import type { ToolJsonValue } from '../core/contract.js';
 import { ownValue, setOwnKey } from '../core/ownKeys.js';
 import { isPlainObject } from './descriptorValidation.js';
 
-export { isComputed, schemaPartsOf };
+export { isComputed };
+
+/**
+ * Delegates to `@ahoo-wang/wow-client`'s `schemaPartsOf`, optionally sharing a
+ * caller-owned `met` cycle-tracking set across nested `anyOf`/`oneOf` branches.
+ */
+export function schemaPartsOf(
+  schema: unknown,
+  defs: ManifestDefinitions,
+  met?: Set<string>,
+): SchemaPart[] {
+  if (met === undefined) return clientSchemaPartsOf(schema, defs);
+  return clientSchemaPartsOf(schema, key => {
+    if (met.has(key)) return undefined;
+    met.add(key);
+    return ownValue(defs, key);
+  });
+}
 
 /**
  * What this package knows of the dialect a Manifest's `$defs` are written in

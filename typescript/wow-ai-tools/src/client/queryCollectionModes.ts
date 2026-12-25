@@ -29,7 +29,11 @@ import { buildQueryWarnings, containsRedactedMarker } from './errorHints.js';
 import { clampSize } from './querySchema.js';
 import { fitSinglePayload } from './queryStateModes.js';
 import { readOptions } from './readOptions.js';
-import { REDACTED_VALUE, redactToolValue } from './redact.js';
+import {
+  type ConfidentialPathMatcher,
+  REDACTED_VALUE,
+  redactToolValue,
+} from './redact.js';
 import {
   type ListedModel,
   toolError,
@@ -55,7 +59,7 @@ export async function executeModelQueryMode(params: {
       }
     | undefined;
   readonly paginationRaw: ToolJsonObject | undefined;
-  readonly confidential: ReadonlySet<string>;
+  readonly confidential: ConfidentialPathMatcher;
   readonly defaultSize: number;
   readonly maxSize: number;
   readonly maxBytes: number;

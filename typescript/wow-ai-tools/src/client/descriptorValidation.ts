@@ -30,7 +30,7 @@ import {
   isScopedMasked,
   isSensitivityAggregationFilterable,
   isSensitivityComparable,
-  resolveScopedField,
+  resolveFieldForProtection,
 } from './fieldLookup.js';
 
 export {
@@ -76,7 +76,7 @@ function checkFilterableField(
     );
     return;
   }
-  const desc = resolveScopedField(lookup, fieldPath, scope);
+  const desc = resolveFieldForProtection(lookup, fieldPath, scope);
   if (!desc) return;
   const admitted = aggregation
     ? isSensitivityAggregationFilterable(desc.sensitivity)
@@ -272,7 +272,7 @@ export function validateSortList(
       );
       continue;
     }
-    const fieldDesc = lookup.resolve(field);
+    const fieldDesc = resolveFieldForProtection(lookup, field);
     if (
       fieldDesc !== undefined &&
       !isSensitivityComparable(fieldDesc.sensitivity)

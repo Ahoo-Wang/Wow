@@ -49,8 +49,11 @@ import {
 } from '../../src/client/fieldLookup.js';
 import { resolveManifestSchema } from '../../src/client/manifestSchema.js';
 import {
+  confidentialPathMatcherOf,
   confidentialPathsOf,
   readableMetrics,
+  REDACTED_VALUE,
+  redactToolValue,
 } from '../../src/client/redact.js';
 import {
   elementScopesOf,
@@ -437,7 +440,7 @@ describe('FieldLookup dynamic patterns and enclosing prefix aliases (TB-5)', () 
 
   const lookup = fieldLookupOf(descriptor);
 
-  it('resolves enclosing prefix aliases and chained aliases without leaking root fields into element scopes (L11)', () => {
+  it('resolves enclosing prefix aliases and chained aliases and does not resolve root fields inside an element scope (L11)', () => {
     expect(resolveScopedField(lookup, 'secret', 'state.lines')?.path).toBe(
       'state.items.secret',
     );
@@ -779,5 +782,186 @@ describe('M4/M5 aggregationFilterable, dynamic sensitivity, and H5 nullable read
       'input',
     ) as Record<string, unknown>;
     expect(resolved.required).toEqual(['name']);
+  });
+
+  it('refuses element-scoped dynamic confidential fields, static confidential element fields addressed at root, and redacts dynamic confidential aliases and rows', () => {
+    const desc: QueryModelDescriptor = {
+      ...TEST_DESCRIPTOR,
+      fields: [
+        ...TEST_DESCRIPTOR.fields,
+        field('state.items.card', {
+          scope: 'state.items',
+          sensitivity: {
+            level: SensitivityLevel.CONFIDENTIAL,
+            comparable: false,
+            aggregationFilterable: false,
+          },
+          filter: { operators: [] },
+          sort: { paged: false, cursor: false },
+        }),
+      ],
+      elements: [{ path: 'state.items', filter: true, aggregate: true }],
+      dynamic: [
+        {
+          pattern: 'state.rootConf.{key}',
+          types: [QueryValueTypes.STRING],
+          kind: QueryValueKind.SCALAR,
+          nullable: false,
+          sensitivity: {
+            level: SensitivityLevel.CONFIDENTIAL,
+            comparable: false,
+            aggregationFilterable: false,
+          },
+          filter: { operators: [] },
+          sort: { paged: false, cursor: false },
+          excludedKeys: [],
+        },
+        {
+          pattern: 'state.items.attrs.{key}',
+          types: [QueryValueTypes.STRING],
+          kind: QueryValueKind.SCALAR,
+          nullable: false,
+          sensitivity: {
+            level: SensitivityLevel.CONFIDENTIAL,
+            comparable: false,
+            aggregationFilterable: false,
+          },
+          filter: { operators: [] },
+          sort: { paged: false, cursor: false },
+          excludedKeys: [],
+        },
+      ],
+    };
+    const lookup = fieldLookupOf(desc);
+
+    // B1(a): Element-scoped dynamic confidential pattern does not match at root in exact resolve,
+    // and is refused inside element-match, element filters, metric filters, and element groupBy.
+    expect(lookup.resolve('state.items.attrs.k')).toBeUndefined();
+    expect(
+      validateFilterExpression(
+        {
+          op: FilterOperator.ELEMENT_MATCH,
+          field: 'state.items',
+          predicate: { op: FilterOperator.EQ, field: 'attrs.k', value: 'v' },
+        },
+        desc,
+        lookup,
+      ),
+    ).toEqual([
+      'Field "attrs.k" is protected (confidential) and cannot be filtered.',
+    ]);
+    expect(
+      validateAggregationAgainstDescriptor(
+        {
+          elements: [
+            {
+              path: 'state.items',
+              filter: { op: FilterOperator.EQ, field: 'attrs.k', value: 'v' },
+            },
+          ],
+          groupBy: [
+            {
+              type: AggregationGroupType.TERMS,
+              field: 'attrs.k',
+              alias: 'g',
+            },
+          ],
+          metrics: [
+            {
+              type: AggregationMetricType.COUNT,
+              alias: 'c',
+              filter: { op: FilterOperator.EQ, field: 'attrs.k', value: 'v' },
+            },
+          ],
+        },
+        desc,
+        lookup,
+      ),
+    ).toEqual([
+      'Field "attrs.k" is protected (confidential) and cannot be filtered.',
+      'Field "attrs.k" is protected (confidential) and cannot be aggregated.',
+      'Field "attrs.k" is protected (confidential) and cannot be filtered.',
+    ]);
+
+    // B1(b): Static confidential element field addressed at root is still refused preflight
+    // across filter, sort, metric filter, and groupBy while resolve remains exact.
+    expect(lookup.resolve('state.items.card')).toBeUndefined();
+    expect(
+      validateFilterExpression(
+        { op: FilterOperator.EQ, field: 'state.items.card', value: '4111' },
+        desc,
+        lookup,
+      ),
+    ).toEqual([
+      'Field "state.items.card" is protected (confidential) and cannot be filtered.',
+    ]);
+    expect(
+      validateSortList(
+        [{ field: 'state.items.card', direction: SortDirection.ASC }],
+        desc,
+        lookup,
+      ),
+    ).toEqual({
+      ok: false,
+      issues: [
+        'Field "state.items.card" is protected (confidential) and cannot be sorted.',
+      ],
+    });
+    expect(checkAggregatableField('state.items.card', lookup)).toBe(
+      'Field "state.items.card" is protected (confidential) and cannot be aggregated.',
+    );
+
+    // Blocking #2: buildEffectiveConfidentialPaths captures root and element-scoped dynamic
+    // confidential fields even with non-sensitive key names.
+    const confidential = confidentialPathsOf(desc);
+    const effective = buildEffectiveConfidentialPaths(
+      {
+        elements: [{ path: 'state.items' }],
+        groupBy: [
+          {
+            type: AggregationGroupType.TERMS,
+            field: 'state.rootConf.k',
+            scope: 'root',
+            alias: 'rootAlias',
+          },
+          {
+            type: AggregationGroupType.TERMS,
+            field: 'attrs.k',
+            alias: 'elemAlias',
+          },
+        ],
+        metrics: [
+          {
+            type: AggregationMetricType.ANY,
+            field: 'attrs.m',
+            alias: 'metricAlias',
+          },
+        ],
+      },
+      confidential,
+      lookup,
+    );
+    expect(effective.has('rootAlias')).toBe(true);
+    expect(effective.has('elemAlias')).toBe(true);
+    expect(effective.has('metricAlias')).toBe(true);
+
+    // N1: Row redaction masks root and element-scoped dynamic confidential fields with non-sensitive key names.
+    const matcher = confidentialPathMatcherOf(desc, lookup);
+    expect(
+      redactToolValue(
+        {
+          state: {
+            rootConf: { k: 'secret-root' },
+            items: [{ attrs: { k: 'secret-item' }, sku: 'A1' }],
+          },
+        },
+        matcher,
+      ),
+    ).toEqual({
+      state: {
+        rootConf: { k: REDACTED_VALUE },
+        items: [{ attrs: { k: REDACTED_VALUE }, sku: 'A1' }],
+      },
+    });
   });
 });
