@@ -26,10 +26,10 @@ import me.ahoo.wow.runtime.cluster.ClusterChannel
 import me.ahoo.wow.runtime.cluster.ClusterChannelException
 import me.ahoo.wow.runtime.cluster.NodeAddress
 import me.ahoo.wow.runtime.cluster.ParkedNotification
+import me.ahoo.wow.runtime.subscription.ParkTries
 import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
-import me.ahoo.wow.runtime.subscription.isOf
 import me.ahoo.wow.runtime.subscription.notifyQuietly
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -82,11 +82,12 @@ internal class DerivingPark(
     private val answered = Remembered<Pair<Key, LogPosition?>, Unit>()
 
     /**
-     * The failure time of each park made for a receipt not answered yet, by the same key: the ledger may have applied it
-     * and not said so. The receipt, handled again until the ledger answers, parks at the same time, and so tells its own
-     * entry from another writer's (#10879). A restart forgets it, as it does [answered].
+     * The tries made for each receipt not answered yet, by the same key: the ledger may have applied an earlier try
+     * and not said so. Each retry of the receipt parks at a failure time later than every parking it knows of (#10958)
+     * while remembering its earlier times so it still tells its own standing entry from another writer's (#10879). A
+     * restart forgets it, as it does [answered].
      */
-    private val unanswered = Remembered<Pair<Key, LogPosition?>, Long>()
+    private val unanswered = Remembered<Pair<Key, LogPosition?>, ParkTries>()
 
     private data class Key(val subscription: SubscriptionId, val ref: AggregateRef, val version: Int)
 
@@ -124,24 +125,27 @@ internal class DerivingPark(
         runtime.awaitRetry(targetSubscription, partition, source)
         val key = Key(subscription, source, execution.version)
         val receipt = key to position
-        val now = synchronized(unanswered) { unanswered[receipt] } ?: clock.millis()
         val retries = synchronized(attempts) { attempts[key] ?: 0 }
-        val entry = ParkedAggregate(
-            subscription = subscription,
-            ref = source,
-            partition = partition,
-            fromVersion = execution.version,
-            reason = classification.reasonOf(failure),
-            failedAt = now,
-            retries = retries,
-            lastRetryAt = if (retries > 0) now else null,
-            recoverable = Recoverable.UNKNOWN,
-        )
+        val reason = classification.reasonOf(failure)
+        val entryAt = { at: Long ->
+            ParkedAggregate(
+                subscription = subscription,
+                ref = source,
+                partition = partition,
+                fromVersion = execution.version,
+                reason = reason,
+                failedAt = at,
+                retries = retries,
+                lastRetryAt = if (retries > 0) at else null,
+                recoverable = Recoverable.UNKNOWN,
+            )
+        }
         logger.warn(failure) {
             "Subscription $subscription parks $source from version ${execution.version} after a rejection from " +
                 "${rejected.ref}."
         }
-        if (!placed(runtime.ledger, entry, receipt)) {
+        val placed = placed(runtime.ledger, entryAt, receipt)
+        if (placed == null) {
             remember(receipt)
             return true
         }
@@ -149,12 +153,12 @@ internal class DerivingPark(
         // placed is not parked in memory again (#9781).
         val (read, elsewhere) = runtime.parkedStanding(subscription, source)
         remember(receipt)
-        val stored = read ?: entry
+        val stored = read ?: placed
         if (elsewhere) {
             notifyOwner(stored)
         }
         synchronized(attempts) { attempts[key] = retries + 1 }
-        tell(runtime.shown(), stored, retries, now)
+        tell(runtime.shown(), stored, retries, placed.failedAt)
         return true
     }
 
@@ -184,48 +188,45 @@ internal class DerivingPark(
     }
 
     /**
-     * Parks [entry]'s aggregate in [ledger]: true when the ledger took [entry] (the aggregate was not parked, or is now
-     * parked from [entry]'s earlier version), now or as [receipt] was handled before ([unanswered]). When the ledger
-     * kept the entry that parks it from [entry]'s version or an earlier one, a receipt that is no copy parks it anew in
-     * its place: the same version and position, at a failure time later than its own, written while the entry is still
-     * that parking ([ParkedAggregates.repark] naming it), so a retry's resolve or repark naming the parking it ran from
-     * leaves it standing (#8834). Its reason is [entry]'s at [entry]'s version, its own at an earlier one; its retry
-     * state stays, and an operator's request made for the parking it replaces is cleared, as for any parking of another
-     * failure time. It is read again when another writer changed it first. An entry that can only be skipped is left as
-     * it is.
+     * Parks the aggregate of [entryAt] in [ledger]: returns the placed entry when the ledger took it (the aggregate was
+     * not parked, or is now parked from its earlier version), now or as [receipt] was handled before ([unanswered]),
+     * and null when another writer's parking stood. When the ledger kept an entry that parks it from the same version
+     * or an earlier one, a receipt that is no copy parks it anew in its place: the same version and position, at a
+     * failure time later than its own, written while the entry is still that parking ([ParkedAggregates.repark] naming
+     * it), so a retry's resolve or repark naming the parking it ran from leaves it standing (#8834). Its reason is
+     * [entryAt]'s at its version, its own at an earlier one; its retry state stays, and an operator's request made for
+     * the parking it replaces is cleared, as for any parking of another failure time. It is tried again at a later
+     * failure time when another writer changed or resolved it first. An entry that can only be skipped is left as it
+     * is.
      */
     private suspend fun placed(
         ledger: FailureLedger,
-        entry: ParkedAggregate,
+        entryAt: (Long) -> ParkedAggregate,
         receipt: Pair<Key, LogPosition?>,
-    ): Boolean {
+    ): ParkedAggregate? {
         val entries = ParkedAggregates(ledger)
+        val tries = synchronized(unanswered) { unanswered.getOrPut(receipt) { ParkTries(clock) } }
         while (true) {
-            val again = synchronized(unanswered) { unanswered.put(receipt, entry.failedAt) } != null
-            val stored = when (val parked = entries.park(entry)) {
-                is Parking.Changed -> return true
+            val stored = when (val parked = tries.park(entries, entryAt)) {
+                is Parking.Changed -> return checkNotNull(parked.after)
                 is Parking.Refused -> parked.held
                 Parking.Absent -> error("ParkedAggregates.park never returns Parking.Absent.")
             }
-            if (again && stored.isOf(entry)) {
-                return true
-            }
-            // Another writer's, if any: what parks the aggregate anew in its place is not this park.
-            synchronized(unanswered) { unanswered -= receipt }
             if (isCopy(receipt) || stored.skipOnly) {
-                return false
+                return null
             }
-            if (stored.fromVersion <= entry.fromVersion &&
-                entries.repark(stored.reparkedAnew(entry), stored.partition, stored.failedAt).changed
+            val anew = entryAt(tries.later())
+            if (stored.fromVersion <= anew.fromVersion &&
+                entries.repark(stored.reparkedAnew(anew), stored.partition, stored.failedAt).changed
             ) {
-                return false
+                return null
             }
         }
     }
 
     private fun ParkedAggregate.reparkedAnew(entry: ParkedAggregate): ParkedAggregate = copyWith(
         reason = if (fromVersion == entry.fromVersion) entry.reason else reason,
-        failedAt = maxOf(entry.failedAt, failedAt + 1),
+        failedAt = entry.failedAt,
     )
 
     /**

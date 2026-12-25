@@ -121,12 +121,13 @@ internal class ParkWrites(
         // left to end the pause, this wait does, at its bound (#10762); the write is then retried until it is stored.
         pause.awaitRunning()
         replaceEarlierIncarnation(stream.ref)
-        var changed: Boolean
+        val tries = ParkTries(clock, entry.failedAt)
+        var stored: ParkedAggregate?
         do {
-            changed = retryForever(readRetry, { "park ${stream.ref} for $subscription" }) { parks(entry) != null }
+            stored = retryForever(readRetry, { "park ${stream.ref} for $subscription" }) { parks(entry, tries) }
             // Unchanged, another parking holds the failed entry back, unless it was resolved since: then it parks anew.
-        } while (!changed && !holds(stream.ref))
-        return entry to changed
+        } while (stored == null && !holds(stream.ref))
+        return (stored ?: entry) to (stored != null)
     }
 
     /**
@@ -161,10 +162,11 @@ internal class ParkWrites(
             nextAttemptAt = null,
             revision = 0,
         )
+        val tries = ParkTries(clock, entry.failedAt)
         val stored = if (once) {
             ledger.parkOnce(entry)
         } else {
-            retryForever(readRetry, { "park ${entry.ref} again for $subscription" }) { parks(entry) }
+            retryForever(readRetry, { "park ${entry.ref} again for $subscription" }) { parks(entry, tries) }
         } ?: return null
         workerLogger.warn {
             "Subscription ${subscription.name} in partition $partition has no ledger entry of ${stored.ref} any more, " +
@@ -324,12 +326,9 @@ internal class ParkWrites(
         }
     }
 
-    /** Parks [entry]'s aggregate, tried again after an attempt that threw: the stored entry if parked by [entry]. */
-    private suspend fun parks(entry: ParkedAggregate): ParkedAggregate? = when (val outcome = entries.park(entry)) {
-        is Parking.Changed -> outcome.after
-        is Parking.Refused -> outcome.held.takeIf { it.isOf(entry) }
-        Parking.Absent -> null
-    }
+    /** Parks [entry]'s aggregate across lost answers and concurrent resolutions: the stored entry if parked by it. */
+    private suspend fun parks(entry: ParkedAggregate, tries: ParkTries): ParkedAggregate? =
+        tries.park(entries) { entry.copyWith(failedAt = it) }.afterOrNull
 
     private companion object {
         /** Named as before the rename, so that the lines a retry writes keep their log category. */

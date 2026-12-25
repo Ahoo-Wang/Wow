@@ -24,6 +24,7 @@ import me.ahoo.wow.runtime.node.CommandOutcomeStatus
 import me.ahoo.wow.runtime.node.TimerTriggerResult
 import me.ahoo.wow.runtime.node.TriggerStatus
 import me.ahoo.wow.runtime.node.TriggeredCommand
+import me.ahoo.wow.runtime.subscription.ParkTries
 import me.ahoo.wow.runtime.subscription.retryForever
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -376,11 +377,10 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
      * it that the entry stands, though the partition is handed off meanwhile.
      */
     suspend fun park(part: TimerRunner.Part, timer: Timer, attempts: Int, reason: String, now: Long) {
-        val entry = entryOf(timer, reason, now)
-        if (runner.quietly("record the parked target of the timer ${timer.id}") {
-                ParkedAggregates(runner.ledger).park(entry)
-            } == null
-        ) {
+        val entries = ParkedAggregates(runner.ledger)
+        val tries = ParkTries(runner.clock, first = now)
+        val record: suspend () -> Parking = { tries.park(entries) { entryOf(timer, reason, it) } }
+        if (runner.quietly("record the parked target of the timer ${timer.id}") { record() } == null) {
             // Never parked without its entry: its last attempt is made again after the backoff, and parks then.
             val backoff = runner.options.retry.backoff(attempts)
             logger.error { "The timer ${timer.id} is not parked without its ledger entry; attempting it again in $backoff." }
@@ -401,34 +401,38 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
         )
         withContext(NonCancellable) {
             val written = runner.quietly("park the timer ${timer.id}") { runner.store.settle(listOf(parked)).single() }
-            if (written != false) keepEntry(entry, parked.takeIf { written == null })
+            if (written != false) keepEntry(timer.target, parked.takeIf { written == null }, record)
         }
         part.sending.remove(timer.id)
     }
 
     /**
-     * Gives [entry]'s parking its next revision, a timer of the target just written PARKED: an operator's retry or skip
-     * that read the PARKED timers before takes the entry off only at the revision it read ([release]). One that took it
-     * off already left the timer without: the entry is recorded again, while a timer of the target is PARKED, or may be,
-     * the write [unanswered]. A ledger that fails is tried until it answers, on the loop's scope, whoever owns the
-     * partition by then (#10898); only a node that stops before it does leaves it undone. An operator may have settled
-     * the target by a later try: that one, finding the entry gone, writes [unanswered] again before it asks the store
-     * whether a timer is left, so none is PARKED behind the answer.
+     * Gives [target]'s parking its next revision, a timer of the target just written PARKED: an operator's retry or
+     * skip that read the PARKED timers before takes the entry off only at the revision it read ([release]). One that
+     * took it off already left the timer without: the entry is recorded again through [record] at a later failure time
+     * (an equal one would be taken by ops for a late record of the parking resolved, #10958), while a timer of the
+     * target is PARKED, or may be, the write [unanswered]. A ledger that fails is tried until it answers, on the loop's
+     * scope, whoever owns the partition by then (#10898); only a node that stops before it does leaves it undone. An
+     * operator may have settled the target by a later try: that one, finding the entry gone, writes [unanswered] again
+     * before it asks the store whether a timer is left, so none is PARKED behind the answer.
      */
-    private suspend fun keepEntry(entry: ParkedAggregate, unanswered: TimerChange?) {
-        val action = "keep the ledger entry of the parked timers of ${entry.ref}"
-        val entries = ParkedAggregates(runner.ledger)
+    private suspend fun keepEntry(
+        target: AggregateRef,
+        unanswered: TimerChange?,
+        record: suspend () -> Parking,
+    ) {
+        val action = "keep the ledger entry of the parked timers of $target"
         suspend fun keep(timerLeft: suspend () -> Boolean) {
-            while (!runner.ledger.hold(entry.subscription, entry.ref) && timerLeft()) {
-                entries.park(entry)
+            while (!runner.ledger.hold(runner.parkedSubscription, target) && timerLeft()) {
+                record()
             }
         }
-        runner.quietly(action) { keep { unanswered != null || runner.store.parked(entry.ref).isNotEmpty() } }
+        runner.quietly(action) { keep { unanswered != null || runner.store.parked(target).isNotEmpty() } }
             ?: runner.scope.launch {
                 retryForever(runner.options.retry, { action }) {
                     keep {
                         unanswered?.let { runner.store.settle(listOf(it)) }
-                        runner.store.parked(entry.ref).isNotEmpty()
+                        runner.store.parked(target).isNotEmpty()
                     }
                 }
             }

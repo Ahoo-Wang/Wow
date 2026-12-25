@@ -203,8 +203,8 @@ class ParkedSpec {
                 }
             }
             whenCommand(RecordParked(entry("failedAt" to 300, "recordedAt" to 310))) { expectUnchanged() }
-            // A parking after it opens the entry again.
-            val again = entry("failedAt" to 600, "recordedAt" to 610)
+            // A parking even 1 ms after the resolved failure time opens the entry again (#10958).
+            val again = entry("failedAt" to 301, "recordedAt" to 311)
             whenCommand(RecordParked(again)) {
                 expectEvents(ParkedRecorded(again))
                 expectState { resolved.assert().isFalse() }

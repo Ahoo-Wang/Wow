@@ -285,6 +285,29 @@ class LostLedgerAnswerTest {
         handlesOnly(runtime, version = 3)
     }
 
+    @Test
+    fun `#10958 a second skip that meets another parking leaves it standing after an unanswered skip`(): Unit =
+        runBlocking {
+            val runtime = runtime()
+            val parking = parked(runtime)
+            runtime.skipLosesItsAnswer(parking)
+
+            // Another parking lands before the second skip runs; the second skip's reads still see the first parking,
+            // so it reaches ParkedSkipRun, whose resolve meets the new parking and must leave it standing.
+            val newer = parking.copyWith(failedAt = parking.failedAt + 1)
+            ParkedAggregates(inner).park(newer).changed.assert().isTrue()
+            removed = parking
+            unseen.set(Int.MAX_VALUE)
+            runtime.operatorSkips(parking).assert().isEqualTo(ParkedOps.Outcome.STALE)
+
+            appender.append("x")
+            passed(runtime)
+            handled.versionsOf("x").assert().isEmpty()
+            inner.parked(ID, X)!!.failedAt.assert().isEqualTo(newer.failedAt)
+            runtime.retry(NAME, X).assert().isEqualTo(RetryOutcome.RESOLVED)
+            handled.versionsOf("x").assert().containsExactly(1, 2, 3)
+        }
+
     /** What an operator's retry reads of the entry: [reads] times that it stands, then that it is gone, or nothing. */
     enum class RetryReads(val reads: Int, val fails: Boolean = false) {
         GONE(0),
