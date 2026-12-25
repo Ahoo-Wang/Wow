@@ -64,6 +64,7 @@ outline: deep
 
 - **决策不改状态**：每次命令函数和 `@AfterCommand` 钩子前后比对状态，直接修改状态即失败。
 - **确定性重放（禁止读时钟/随机数）**：每次提交后等待 JVM 时钟前进（< 1 ms），从历史/给定状态重算并比对 JSON，不同即失败（捕获毫秒级时钟/随机源；日期级读取配合 detekt 规则拦下）。
+- **映射键序（`jsonb` 存储形式）**：事件中的映射按 PostgreSQL `jsonb` 的键序保存（[JSON 中的值](./json-values)），每条命令也基于从 JSON 按该顺序读回的状态决策（`expectState` 检查命令留下的状态，上述重放检查只依据事件）。依赖写入顺序的演化或命令逻辑，以及在两个成员间共享同一个可变对象的状态，都会让规格失败。
 - **Manifest Schema 一致性**：类路径含补全后的 Manifest 时，逐次校验提交的状态与事件是否符合 schema，且无 `@Sensitive` 值漏出标记路径。
 - **`@WowTestDsl` 接收者作用域**：内层块不能隐式访问外层接收者（请先绑定 `val` 或使用 `this@whenEvent`）。在 `expectEvent<E> { }` 内，事件字段名会遮蔽测试类的同名属性。
 - **定时器模拟**：沿用节点默认设置（`wow.timers.max-attempts = 10`、退避、跨上下文目标直接记为 `FIRED`，跳过准入校验器与租户拒绝；同上下文跨聚合定时会按名报错——请用 `expectScheduled` 校验并在目标聚合自己的 spec 中测试）。
@@ -71,7 +72,7 @@ outline: deep
 
 ## `sagaSpec`、`projectionSpec` 与 `reactorSpec` {#sagaspec-projectionspec-and-reactorspec}
 
-向 `sagaSpec`、`projectionSpec` 或 `reactorSpec`（及其 `*Tests` 孪生函数）传入编译器生成的 `<processor>Handlers(services…)`。每个处理器收到的状态与事件均为独立的 JSON 往返副本（无法序列化或反序列化时立即失败）。
+向 `sagaSpec`、`projectionSpec` 或 `reactorSpec`（及其 `*Tests` 孪生函数）传入编译器生成的 `<processor>Handlers(services…)`。每个处理器收到的状态与事件均为独立的 JSON 往返副本，映射键按 PostgreSQL `jsonb` 顺序排列（无法序列化或反序列化时立即失败）。
 
 ### 处理器步骤 {#processor-steps}
 

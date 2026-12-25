@@ -232,7 +232,7 @@ data class EventView(val name: String, val revision: Int, val body: JsonNode) {
  * [maxReplay] too, and waits at most [minVersionWait] for a version not committed yet; [caughtUp] catches it up
  * once, and does not wait. An aggregate whose model [registry] does
  * not know, or whose context has no [ContextReads], is not found, and so is one with no commit. States are trees of
- * Wow's JSON, so a decimal keeps its digits and its scale.
+ * Wow's JSON, so a decimal keeps its digits and its scale, one of negative scale as the integer it is ([WowJson]).
  */
 @InternalWowApi
 class KernelStateReads(

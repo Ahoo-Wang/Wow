@@ -27,8 +27,16 @@ import kotlin.time.Duration.Companion.milliseconds
  * millisecond, or a random source, makes the two differ every time; one that reads a date, or compares with a
  * deadline, only across its boundary, which a detekt rule catches instead. There is nothing to allow: a state that
  * its events do not determine differs between the nodes that rebuild it.
+ *
+ * [replay] goes by the events alone, as the log gives them back, and never reads the state from its JSON: the state the
+ * commit left was decided on and evolved from one read back so ([AggregateSpec]), and a rebuild that took the same way
+ * would hide what that way changes, the order of a map's keys (#10418) or one object held twice (#10694).
  */
-internal class ReplayCheck(private val codec: EventCodec, private val replay: (Int) -> Any) {
+internal class ReplayCheck(
+    private val codec: EventCodec,
+    private val stored: StoredForm,
+    private val replay: (Int) -> Any,
+) {
     private class Left(val command: String, val version: Int, val state: JsonNode, val writtenAt: Long)
 
     private val left = mutableListOf<Left>()
@@ -37,8 +45,14 @@ internal class ReplayCheck(private val codec: EventCodec, private val replay: (I
     fun record(command: Command<*>, outcome: CommandOutcome) {
         if (outcome !is CommandOutcome.Committed) return
         val name = "${command.body.javaClass.simpleName} (${command.id})"
-        left += Left(name, outcome.stream.version, codec.stateTree(outcome.state), System.currentTimeMillis())
+        left += Left(name, outcome.stream.version, treeOf(outcome.state), System.currentTimeMillis())
     }
+
+    /**
+     * The JSON of [state] as a store gives it back, read as a tree: a number's own class (a small `Long` in an `Any`
+     * member, which reads back as an `Int`) is no difference between two states.
+     */
+    private fun treeOf(state: Any): JsonNode = codec.mapper.readTree(stored.of(codec.stateText(state)))
 
     /**
      * Rebuilds each state [record] wrote, once the clock has moved past the time it was written at, and fails, by
@@ -52,7 +66,7 @@ internal class ReplayCheck(private val codec: EventCodec, private val replay: (I
         left.clear()
         awaitTick(written)
         checked.forEach {
-            val differences = StructuralDiff.of(it.state, codec.stateTree(replay(it.version)))
+            val differences = StructuralDiff.of(it.state, treeOf(replay(it.version)))
             if (differences.isNotEmpty()) {
                 throw located(AssertionError(MESSAGE + StructuralDiff.lines(differences) + "\n" + WAY_OUT), it.command)
             }
@@ -90,6 +104,7 @@ internal class ReplayCheck(private val codec: EventCodec, private val replay: (I
             "command left (expected the command's, was the rebuilt one's):"
         private const val WAY_OUT = "A state is a function of its events: take the time from the event, its commit " +
             "or the command's @OccurredAt, not the clock; a random value is made in the command function and carried " +
-            "by the event."
+            "by the event. A map's keys come back in another order: go by the key, sort them, or keep the order in a " +
+            "list. One mutable object held in two members comes back as two: keep it in one, and its id in the other."
     }
 }

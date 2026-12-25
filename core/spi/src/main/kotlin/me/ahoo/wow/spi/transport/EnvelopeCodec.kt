@@ -30,8 +30,8 @@ import tools.jackson.databind.JsonNode
 
 /**
  * Reads and writes [Envelope]s as the JSON value of a topic's message, with Wow's
- * mapper ([WowJson]): every number of a payload or a state keeps its exact value and scale, and the
- * modules are fixed, so the wire form does not depend on what a host brings.
+ * mapper ([WowJson]): every number of a payload or a state keeps its exact value and scale, one of negative
+ * scale as the integer it is, and the modules are fixed, so the wire form does not depend on what a host brings.
  *
  * - **Value**: `{"format":1,"kind":"state-event","id":…,"type":…,"payload":{…},"transport":{…}}`; `transport` is
  *   null when there is none, and holds the `wait` context and the `trace`, in the one form of a transport

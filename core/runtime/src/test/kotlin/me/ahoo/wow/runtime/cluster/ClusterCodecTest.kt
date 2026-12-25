@@ -226,6 +226,7 @@ class ClusterCodecTest {
             .assert().containsExactly(
                 KotlinModule.Builder().build().moduleName,
                 "wow-month-names",
+                "wow-whole-decimals",
                 "wow-kotlin-durations",
                 "wow-transport",
                 "wow-state-event",

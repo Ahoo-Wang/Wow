@@ -100,9 +100,10 @@ internal class ExecutionTracker : Observer {
 /**
  * The log of an [AggregateSpec] whose aggregate starts in a given state ([AggregateSpec.givenState]) at version
  * [offset]: the streams after it are kept in [delegate] from version 1, and read back at their own versions, so the
- * log holds no stream before the given state's.
+ * log holds no stream before the given state's. Each event is kept as a store gives it back ([stored]), so a replay
+ * reads a map's keys in another order than the commit wrote them in.
  */
-internal class GivenStateLog(private val delegate: EventLog) : EventLog by delegate {
+internal class GivenStateLog(private val delegate: EventLog, private val stored: StoredForm) : EventLog by delegate {
     /** The version of the given state; 0 without one. */
     var offset: Int = 0
 
@@ -121,7 +122,8 @@ internal class GivenStateLog(private val delegate: EventLog) : EventLog by deleg
         if (stream.version <= offset) {
             return AppendOutcome.Conflict(offset)
         }
-        return when (val outcome = delegate.append(stream.shifted(-offset), transport)) {
+        val kept = stream.shifted(-offset).copyWith(events = stream.events.map(stored::of))
+        return when (val outcome = delegate.append(kept, transport)) {
             is AppendOutcome.Conflict -> AppendOutcome.Conflict(outcome.currentVersion + offset)
             is AppendOutcome.AlreadyCommitted -> AppendOutcome.AlreadyCommitted(outcome.existing.shifted(offset))
             else -> outcome

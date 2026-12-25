@@ -39,7 +39,7 @@ import java.math.BigDecimal
 internal class NineXNonFiniteNumbersTest : MigrateDataFixtures() {
     /**
      * A row, [name]: the 9.x [stored] amount, the JSON number it reads as, and the text Wow's JSON writes for it, which
-     * for a finite one is the zero a `BigDecimal` field reads.
+     * for a finite one is the zero a `BigDecimal` field reads, one of negative scale as `0`.
      */
     class Row(
         private val name: String,
@@ -103,7 +103,9 @@ internal class NineXNonFiniteNumbersTest : MigrateDataFixtures() {
         reading.amount.compareTo(if (row.finite) 0.0 else row.stored.toDouble()).assert().isZero()
         if (row.finite) {
             val paid = EventCodec().decode(NineXExample.orderModel, record)
-            paid.toString().assert().contains("amount=${row.written},")
+            // The record's text keeps the exponent of `0E+3`, which reads as the integer it is, on every store (#10418).
+            val zero = BigDecimal(row.written)
+            paid.toString().assert().contains("amount=${zero.setScale(maxOf(zero.scale(), 0))},")
         } else {
             assertThrows<RuntimeException> { EventCodec().decode(NineXExample.orderModel, record) }
         }

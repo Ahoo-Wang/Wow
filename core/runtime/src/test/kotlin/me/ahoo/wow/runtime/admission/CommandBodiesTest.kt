@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.function.ThrowingSupplier
 import org.slf4j.LoggerFactory
 import tools.jackson.databind.json.JsonMapper
+import java.math.BigDecimal
 import java.time.Duration
 
 /**
@@ -54,6 +55,8 @@ class CommandBodiesTest {
     }
 
     data class ChangePin(val pin: Int)
+
+    data class SetPrice(val price: BigDecimal)
 
     /** Gives `note` up, which stored events hold, and reads neither `code`, a property of its own, nor `label`. */
     @JsonIgnoreProperties(value = ["note", "code", "label"], allowGetters = true)
@@ -95,6 +98,21 @@ class CommandBodiesTest {
             ThrowingSupplier { bodies.decode(CommandBody.Bytes("""{"sku":"a"}""".toByteArray()), Looping::class.java) },
         )
         read.assert().isInstanceOf(Undecodable::class.java)
+    }
+
+    @Test
+    fun `a decimal's exponent should read as the integer it stands for, up to the digits a request may write`() {
+        fun read(number: String): List<BodyRead> {
+            val json = """{"price":$number}""".toByteArray()
+            return listOf(CommandBody.Bytes(json), CommandBody.Tree(WowJson.mapper.readTree(json)))
+                .map { bodies.decode(it, SetPrice::class.java) }
+        }
+        read("1e3").forEach { (it as Decoded).value.assert().isEqualTo(SetPrice(BigDecimal("1000"))) }
+        read("1e999").forEach { (it as Decoded).value.assert().isEqualTo(SetPrice(BigDecimal.TEN.pow(999))) }
+        // As its 1,001 digits are refused: no value to name, and never written out.
+        for (huge in listOf("1e1000", "1e10000", "1e2147483647")) {
+            read(huge).forEach { (it as Undecodable).violations.assert().isEmpty() }
+        }
     }
 
     @Test

@@ -18,6 +18,7 @@ import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
+import java.math.BigDecimal
 import java.math.BigInteger
 
 /*
@@ -37,6 +38,8 @@ internal fun newRecord(): ObjectNode = jsonNodes.objectNode()
 internal fun Any?.jsonValue(): JsonNode = when (this) {
     null -> jsonNodes.nullNode()
     is JsonNode -> this
+    // As it is: WowJson writes a negative scale's every digit (#10418), which the operand's own bound refuses unwritten.
+    is BigDecimal -> jsonNodes.numberNode(this)
     else -> WowJson.mapper.valueToTree(this)
 }
 

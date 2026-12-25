@@ -14,7 +14,7 @@ The JSON examples are written by Wow itself: a test encodes each one and fails w
 
 - **Facts, views and transport data are kept apart.** A fact, the event stream of a commit, is written once and never changed. A view, such as a state or a snapshot, is derived from facts and can be rebuilt. Transport data, an open wait or trace context, only helps delivery, and nothing correct depends on it: domain code and queries never see it, and migration and replay drop it.
 - **Names, not classes.** Commands, events and error codes are identified by the model's stable names. Classes can be renamed or moved without affecting history.
-- **JSON on the wire.** Payloads are JSON, and their schemas are in the Manifest. Numbers keep their exact value and scale: `2.50` stays `2.50`.
+- **JSON on the wire.** Payloads are JSON, and their schemas are in the Manifest. Numbers keep their exact value and scale: `2.50` stays `2.50`; a negative scale alone is written as the integer it is.
 - **Every structure has a format version.** See [Format versions](#format-versions).
 
 ## Names

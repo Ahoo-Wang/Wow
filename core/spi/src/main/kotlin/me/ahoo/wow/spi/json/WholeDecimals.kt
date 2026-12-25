@@ -1,0 +1,107 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.spi.json
+
+import tools.jackson.core.JsonGenerator
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.BeanDescription
+import tools.jackson.databind.DeserializationConfig
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.deser.ValueDeserializerModifier
+import tools.jackson.databind.deser.std.DelegatingDeserializer
+import tools.jackson.databind.module.SimpleModule
+import tools.jackson.databind.ser.jdk.NumberSerializer
+import java.math.BigDecimal
+import java.math.BigInteger
+
+/**
+ * A decimal of negative scale is the integer it is, written and read (#10418): `1E+3` is written `1000`, and `1e3` reads
+ * as a `BigDecimal` of scale 0, or, where nothing says a decimal is meant (`Number`, `Any`), as the integer that `1000`
+ * reads as. PostgreSQL's `jsonb` keeps no exponent, so a value kept with one would not be the value read back, and
+ * `BigDecimal.equals` tells the two apart. Every other scale is kept.
+ *
+ * An exponent writes many digits in a few characters, so they are counted before they are made: a write refuses more
+ * than PostgreSQL's `numeric` holds before the point ([WowJson.MAX_STORED_INTEGER_DIGITS]), and a read more than its
+ * reader takes written out (`maxNumberLength`: 1,000 in a request's body, [JsonReadFailures.requestReader]).
+ *
+ * A tree keeps the exponent it was read with, since its number may be a `Double`'s (`1.0E300`), and so does what a
+ * serializer of the domain's own writes.
+ */
+internal object WholeDecimals {
+    val module: SimpleModule = SimpleModule("wow-whole-decimals")
+        .addSerializer(BigDecimal::class.java, Writer)
+        .setDeserializerModifier(Reads)
+
+    /** The digits of [decimal], one of negative scale, written out: a `Long`, as a scale takes the whole of an `Int`. */
+    private fun digitsOf(decimal: BigDecimal): Long =
+        if (decimal.signum() == 0) 1 else decimal.precision().toLong() - decimal.scale()
+
+    /** Jackson's writer of a decimal, a string-shaped one and the format it describes included. */
+    private object Writer : NumberSerializer(BigDecimal::class.java) {
+        override fun serialize(value: Number, g: JsonGenerator, ctxt: SerializationContext) {
+            val decimal = value as BigDecimal
+            if (decimal.scale() >= 0) {
+                g.writeNumber(decimal)
+                return
+            }
+            val digits = digitsOf(decimal)
+            if (digits > WowJson.MAX_STORED_INTEGER_DIGITS) {
+                ctxt.reportMappingProblem(
+                    "A decimal of $digits digits before its point: a store holds at most " +
+                        "${WowJson.MAX_STORED_INTEGER_DIGITS}.",
+                )
+            }
+            g.writeNumber(decimal.setScale(0))
+        }
+    }
+
+    private object Reads : ValueDeserializerModifier() {
+        override fun modifyDeserializer(
+            config: DeserializationConfig,
+            beanDesc: BeanDescription.Supplier,
+            deserializer: ValueDeserializer<*>,
+        ): ValueDeserializer<*> = when (beanDesc.beanClass) {
+            // Jackson's reader of an untyped value reads its numbers by the reader of `Number`.
+            BigDecimal::class.java, Number::class.java -> Reader(deserializer)
+            else -> deserializer
+        }
+    }
+
+    private class Reader(delegate: ValueDeserializer<*>) : DelegatingDeserializer(delegate) {
+        override fun newDelegatingInstance(newDelegatee: ValueDeserializer<*>): ValueDeserializer<*> =
+            Reader(newDelegatee)
+
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Any? {
+            val value = super.deserialize(p, ctxt)
+            if (value !is BigDecimal || value.scale() >= 0) {
+                return value
+            }
+            // The mapper's own limit: a tree's parser has none to give.
+            ctxt.streamReadConstraints().validateIntegerLength(digitsOf(value).coerceAtMost(MOST_DIGITS).toInt())
+            val whole = value.setScale(0)
+            return if (handledType() == BigDecimal::class.java) whole else narrowest(whole.unscaledValue())
+        }
+    }
+
+    /** [integer] as Jackson reads its digits: an `Int`, a `Long` or a `BigInteger`, the first that holds it. */
+    private fun narrowest(integer: BigInteger): Number = when {
+        integer.bitLength() < Int.SIZE_BITS -> integer.toInt()
+        integer.bitLength() < Long.SIZE_BITS -> integer.toLong()
+        else -> integer
+    }
+
+    private const val MOST_DIGITS = Int.MAX_VALUE.toLong()
+}

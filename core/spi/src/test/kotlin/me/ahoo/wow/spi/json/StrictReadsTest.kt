@@ -205,7 +205,7 @@ internal object StrictReadsTable {
         reads(Number::class.java, "9007199254740993")
         reads(Number::class.java, "12345678901234567890123")
         reads(Number::class.java, "1.5")
-        reads(Number::class.java, "1e400", "1E+400")
+        reads(Number::class.java, "1e3", "1000")
         wrongKind(Number::class.java, "\"1.5\"", "a number", "a string")
         wrongKind(Number::class.java, "\"NaN\"", "a number", "a string")
         // Floats: no string but the three Wow writes; a number beyond the range reads as IEEE 754 rounds it.
@@ -215,7 +215,9 @@ internal object StrictReadsTable {
         }
         reads(float, "1e39", "\"Infinity\"")
         reads(double, "1e400", "\"Infinity\"")
-        reads(BigDecimal::class.java, "1e400", "1E+400")
+        // A negative scale reads as the integer it is, in the scale jsonb gives it back in (#10418).
+        reads(BigDecimal::class.java, "1e3", "1000")
+        reads(BigDecimal::class.java, "1e400", "1" + "0".repeat(400))
         wrongKind(BigDecimal::class.java, "\"2.50\"", "a number", "a string")
         // Instants and offset date-times: text, and the decimal of epoch seconds Wow 1.x to 6.x wrote.
         reads(Instant::class.java, "\"2026-01-02T03:04:05+08:00\"", "\"2026-01-01T19:04:05Z\"")
