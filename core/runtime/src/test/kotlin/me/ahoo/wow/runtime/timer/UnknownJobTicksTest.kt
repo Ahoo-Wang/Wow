@@ -32,6 +32,7 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryTimerStore
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import me.ahoo.wow.kernel.schedule.UnknownScheduleJobException
+import me.ahoo.wow.runtime.CommandBusyException
 import me.ahoo.wow.runtime.node.TriggerStatus
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.eventually
@@ -300,6 +301,67 @@ class UnknownJobTicksTest {
             after.attempts.assert().isEqualTo(0)
             ledger.parked(runner.parkedSubscription, ref).assert().isNull()
             runner.unknownJobNames().assert().isEmpty()
+        }
+
+    @Test
+    fun `claim preserves expireFrom across retries while busy, ordinary retry, and ordinary park clear it`(): Unit =
+        runBlocking {
+            val ref = ScheduleJobModel.refOf(SHOP, "expiry", "acme")
+            val actions = CopyOnWriteArrayList(
+                listOf("unknown", "busy", "unknown", "ordinary", "unknown", "ordinary"),
+            )
+            val seenClaimExpiry = CopyOnWriteArrayList<Long?>()
+            val calls = AtomicInteger()
+            val runner = runner(
+                firer = TimerFirer { timer ->
+                    seenClaimExpiry += store.find(timer.owner, ScheduleJobs.TICK_KEY)?.expireFrom
+                    val step = actions[calls.getAndIncrement()]
+                    when (step) {
+                        "unknown" -> throw UnknownJobTickException(ref, "expiry", decidedHere = true, "No job expiry.")
+                        "busy" -> throw CommandBusyException(ref, timer.requestId, "Busy")
+                        else -> error("Ordinary failure")
+                    }
+                },
+                expiresAfter = 30.seconds,
+            )
+            val t1 = at("2026-01-15T00:00:01Z")
+            store.put(tickTimer(ref, ScheduleRule.Cron("* * * * * *", misfire = Misfire.CATCH_UP)))
+            runner.startPartition(0)
+
+            // 1) Unknown job sets expireFrom = t1.
+            clock.advance(1.seconds)
+            eventually { calls.get() == 1 && store.find(ref, ScheduleJobs.TICK_KEY)?.status == TimerStatus.PENDING }
+            checkNotNull(store.find(ref, ScheduleJobs.TICK_KEY)).expireFrom.assert().isEqualTo(t1)
+
+            // 2) Next claim preserves expireFrom = t1 on the FIRING row; CommandBusyException clears it on PENDING.
+            clock.advance(1.seconds)
+            eventually { calls.get() == 2 && store.find(ref, ScheduleJobs.TICK_KEY)?.status == TimerStatus.PENDING }
+            seenClaimExpiry[1].assert().isEqualTo(t1)
+            checkNotNull(store.find(ref, ScheduleJobs.TICK_KEY)).expireFrom.assert().isNull()
+
+            // 3) Unknown job sets expireFrom again (now anchored at the retry's dueAt), then ordinary retry clears it.
+            val afterBusyDue = checkNotNull(store.find(ref, ScheduleJobs.TICK_KEY)).dueAt
+            clock.advance(1.seconds)
+            eventually { calls.get() == 3 && store.find(ref, ScheduleJobs.TICK_KEY)?.status == TimerStatus.PENDING }
+            checkNotNull(store.find(ref, ScheduleJobs.TICK_KEY)).expireFrom.assert().isEqualTo(afterBusyDue)
+
+            clock.advance(2.seconds)
+            eventually { calls.get() == 4 && store.find(ref, ScheduleJobs.TICK_KEY)?.status == TimerStatus.PENDING }
+            seenClaimExpiry[3].assert().isEqualTo(afterBusyDue)
+            val afterOrdinary = checkNotNull(store.find(ref, ScheduleJobs.TICK_KEY))
+            afterOrdinary.attempts.assert().isEqualTo(1)
+            afterOrdinary.expireFrom.assert().isNull()
+
+            // 4) Unknown job sets expireFrom again at attempts = 1, then final ordinary failure parks with expireFrom = null.
+            val afterOrdinaryDue = afterOrdinary.dueAt
+            clock.advance(1.seconds)
+            eventually { calls.get() == 5 && store.find(ref, ScheduleJobs.TICK_KEY)?.status == TimerStatus.PENDING }
+            checkNotNull(store.find(ref, ScheduleJobs.TICK_KEY)).expireFrom.assert().isEqualTo(afterOrdinaryDue)
+
+            clock.advance(4.seconds)
+            eventually { calls.get() == 6 && store.find(ref, ScheduleJobs.TICK_KEY)?.status == TimerStatus.PARKED }
+            seenClaimExpiry[5].assert().isEqualTo(afterOrdinaryDue)
+            checkNotNull(store.find(ref, ScheduleJobs.TICK_KEY)).expireFrom.assert().isNull()
         }
 
     @Test
