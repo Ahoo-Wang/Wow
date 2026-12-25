@@ -43,12 +43,10 @@ import me.ahoo.wow.query.backend.KeysetPlan
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
-import me.ahoo.wow.query.backend.parseIsoInstantOrNull
 import me.ahoo.wow.query.dataset.DatasetFloatPlan
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.query.error.QueryExecutionException
-import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
@@ -59,18 +57,11 @@ import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.SQLException
-import java.sql.Timestamp
 import java.time.Duration
-import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.OffsetDateTime
-import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.sql.DataSource
 import java.sql.Array as SqlArray
-import java.sql.Date as SqlDate
 
 /**
  * The read-only PostgreSQL dataset backend: binds each declared [QueryDataset] to the table, view, or materialized
@@ -469,18 +460,10 @@ internal class PostgresDatasetQueryBackend(
             }
         }
 
-        private fun bindPosition(column: PostgresDatasetColumn, value: Any): String {
-            if (!column.temporal) return filters.bindScalar(column, value)
-            return when (value) {
-                INFINITY -> parameters.bind(SqlParameter.TimestampTz.INFINITY)
-                NEGATIVE_INFINITY -> parameters.bind(SqlParameter.TimestampTz.NEGATIVE_INFINITY)
-                is String -> {
-                    val parameter = parseIsoInstantOrNull(value)?.let(SqlParameter.TimestampTz::ofOrNull)
-                        ?: throw QueryViolation.InvalidCursor.rejection()
-                    parameters.bind(parameter)
-                }
-                else -> throw QueryViolation.InvalidCursor.rejection()
-            }
+        private fun bindPosition(column: PostgresDatasetColumn, value: Any): String = if (column.temporal) {
+            parameters.bind(PostgresDatasetTimes.parameterOf(value))
+        } else {
+            filters.bindScalar(column, value)
         }
 
         private fun selectedColumns(projection: Projection): List<String> {
@@ -490,9 +473,6 @@ internal class PostgresDatasetQueryBackend(
     }
 
     internal companion object {
-        const val INFINITY = "infinity"
-        const val NEGATIVE_INFINITY = "-infinity"
-
         /** PostgreSQL SQLSTATEs indicating cached dataset table/column metadata drifted from the database schema. */
         private val SCHEMA_DRIFT_SQL_STATES = setOf(
             PostgresQueryBackend.UNDEFINED_TABLE, // 42P01
@@ -502,22 +482,15 @@ internal class PostgresDatasetQueryBackend(
         )
         val nodes: JsonNodeFactory = JsonNodeFactory.instance
 
-        fun readColumn(row: ResultSet, column: PostgresDatasetColumn): JsonNode = when (column.family) {
-            PostgresDatasetTypeFamily.DATE -> row.getObject(column.name, LocalDate::class.java)
-                ?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toString()?.let(nodes::stringNode) ?: nodes.nullNode()
-            PostgresDatasetTypeFamily.TIMESTAMP -> if (column.typeName == "timestamptz") {
-                row.getObject(column.name, OffsetDateTime::class.java)
-                    ?.toInstant()?.toString()?.let(nodes::stringNode) ?: nodes.nullNode()
-            } else {
-                row.getObject(column.name, LocalDateTime::class.java)
-                    ?.toInstant(ZoneOffset.UTC)?.toString()?.let(nodes::stringNode) ?: nodes.nullNode()
-            }
-            else -> row.getObject(column.name).toJsonNode()
+        fun readColumn(row: ResultSet, column: PostgresDatasetColumn): JsonNode = if (column.temporal) {
+            PostgresDatasetTimes.read(row, column)
+        } else {
+            row.getObject(column.name).toJsonNode()
         }
 
         fun readPosition(row: ResultSet, alias: String, column: PostgresDatasetColumn): Any? {
             if (column.temporal) {
-                return row.getObject(alias, OffsetDateTime::class.java)?.let { timePosition(column, it) }
+                return PostgresDatasetTimes.readPosition(row, alias, column)
             }
             return when (val value = row.getObject(alias)) {
                 null, is String, is Boolean, is BigDecimal -> value
@@ -532,19 +505,6 @@ internal class PostgresDatasetQueryBackend(
             }
         }
 
-        private fun timePosition(column: PostgresDatasetColumn, time: OffsetDateTime): String = when (time) {
-            OffsetDateTime.MAX -> INFINITY
-            OffsetDateTime.MIN -> NEGATIVE_INFINITY
-            else -> time.toInstant().also { instant ->
-                if (instant < SqlParameter.TimestampTz.EARLIEST) {
-                    throw QueryExecutionException(
-                        "Query result [${column.name}] is before the earliest timestamp the driver can bind.",
-                    )
-                }
-            }.toString()
-        }
-
-        @Suppress("CyclomaticComplexMethod")
         fun Any?.toJsonNode(): JsonNode = when (this) {
             null -> nodes.nullNode()
             is String -> nodes.stringNode(this)
@@ -554,12 +514,6 @@ internal class PostgresDatasetQueryBackend(
             is Int, is Long, is Short, is Byte -> nodes.numberNode((this as Number).toLong())
             is Double -> nodes.numberNode(this)
             is Float -> nodes.numberNode(toDouble())
-            is OffsetDateTime -> nodes.stringNode(toInstant().toString())
-            is Instant -> nodes.stringNode(toString())
-            is Timestamp -> nodes.stringNode(toInstant().toString())
-            is SqlDate -> nodes.stringNode(toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant().toString())
-            is LocalDate -> nodes.stringNode(atStartOfDay(ZoneOffset.UTC).toInstant().toString())
-            is LocalDateTime -> nodes.stringNode(toInstant(ZoneOffset.UTC).toString())
             is SqlArray -> nodes.arrayNode().apply {
                 try {
                     val elements = array as? Array<*> ?: emptyArray<Any?>()

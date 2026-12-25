@@ -23,6 +23,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.GroupWindow
+import me.ahoo.wow.query.dataset.DatasetFloatPlan
 import me.ahoo.wow.query.dataset.QueryDataset
 
 /**
@@ -91,23 +92,13 @@ internal class PostgresDatasetAggregationCompiler(
         private fun groupFloatGuards(
             query: AggregationQuery,
             compiler: PostgresDatasetFilterCompiler,
-        ): List<Pair<PostgresDatasetColumn, String>> = buildList {
-            query.groupBy.forEach { group ->
-                val message = "Aggregation group [${group.alias}] must be finite."
-                val cols = when (group) {
-                    is AggregationGroup.Terms -> group.expression?.let(compiler::floatColumnsIn)
-                        ?: listOfNotNull(
-                            group.field?.let(compiler::columnOf)?.takeIf { it.family == PostgresDatasetTypeFamily.FLOAT },
-                        )
-                    is AggregationGroup.Histogram -> group.expression?.let(compiler::floatColumnsIn)
-                        ?: listOfNotNull(
-                            group.field?.let(compiler::columnOf)?.takeIf { it.family == PostgresDatasetTypeFamily.FLOAT },
-                        )
-                    is AggregationGroup.DateHistogram, is AggregationGroup.DatePart -> emptyList()
-                }
-                cols.forEach { add(it to message) }
-            }
-        }
+        ): List<Pair<PostgresDatasetColumn, String>> = DatasetFloatPlan.groupFloatGuards(
+            query,
+            compiler::columnOf,
+            { it.family == PostgresDatasetTypeFamily.FLOAT },
+            PostgresDatasetColumn::temporal,
+            PostgresDatasetColumn::name,
+        )
 
         private fun MutableList<String>.addMetricFilterFloatGuards(metric: AggregationMetric, message: String) {
             if (metric.filter === MatchAllFilter) return
@@ -118,7 +109,7 @@ internal class PostgresDatasetAggregationCompiler(
                 val nonFloatSql = if (nonFloat === MatchAllFilter) null else filters.compile(nonFloat)
                 val cond = listOfNotNull(
                     nonFloatSql,
-                    PostgresQueryBackend.nonFiniteFloatSql(filters.raw(col)),
+                    filters.nonFiniteSql(col),
                 ).joinToString(" AND ")
                 add(
                     "(CASE WHEN (count(*) FILTER (WHERE $cond) > 0) " +
@@ -135,7 +126,7 @@ internal class PostgresDatasetAggregationCompiler(
                 val cond = listOfNotNull(
                     filterSql,
                     extraGuard,
-                    PostgresQueryBackend.nonFiniteFloatSql(filters.raw(col)),
+                    filters.nonFiniteSql(col),
                 ).joinToString(" AND ")
                 add(
                     "(CASE WHEN (count(*) FILTER (WHERE $cond) > 0) " +
@@ -145,27 +136,13 @@ internal class PostgresDatasetAggregationCompiler(
         }
 
         private fun metricFloatInputs(metric: AggregationMetric): List<Pair<PostgresDatasetColumn, String?>> =
-            when (metric) {
-                is AggregationMetric.Numeric -> filters.floatColumnsIn(metric.expression).map { it to null }
-                is AggregationMetric.DistinctCount -> filters.floatColumnsIn(metric.expression).map { it to null }
-                is AggregationMetric.Percentile -> filters.floatColumnsIn(metric.expression).map { it to null }
-                is AggregationMetric.Any -> listOfNotNull(
-                    filters.columnOf(metric.field).takeIf { it.family == PostgresDatasetTypeFamily.FLOAT }
-                        ?.let { it to null },
-                )
-                is AggregationMetric.Edge -> buildList {
-                    val orderBy = checkNotNull(metric.orderBy) { "Admission names every FIRST / LAST orderBy." }
-                    val orderCol = filters.columnOf(orderBy)
-                    val valueCol = filters.columnOf(metric.field)
-                    if (orderCol.family == PostgresDatasetTypeFamily.FLOAT) {
-                        add(orderCol to "${filters.raw(valueCol)} IS NOT NULL")
-                    }
-                    if (valueCol.family == PostgresDatasetTypeFamily.FLOAT) {
-                        add(valueCol to "${filters.raw(orderCol)} IS NOT NULL")
-                    }
-                }
-                is AggregationMetric.Count, is AggregationMetric.Derived -> emptyList()
-            }
+            DatasetFloatPlan.metricFloatInputs(
+                metric,
+                filters::columnOf,
+                { it.family == PostgresDatasetTypeFamily.FLOAT },
+                PostgresDatasetColumn::temporal,
+                PostgresDatasetColumn::name,
+            ).map { (col, sibling) -> col to sibling?.let { "${filters.raw(filters.columnOf(it))} IS NOT NULL" } }
 
         override fun filterSql(filter: FilterExpression): String = filters.compile(filter)
 

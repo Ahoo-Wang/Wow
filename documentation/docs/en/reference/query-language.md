@@ -204,7 +204,7 @@ A window whose bound the field cannot hold is refused (`value-mismatch`): an off
 }
 ```
 
-Instants travel as instants: an epoch number, or an ISO-8601 string with its offset (`2026-10-21T08:00:00Z`). Where a day's boundaries matter, the request names its zone; the TypeScript DSL sends `timeZone` whenever the caller gives one.
+Instants travel as instants: an epoch number, or an ISO-8601 string with its offset (`2026-10-21T08:00:00Z`); PostgreSQL dataset columns storing `'infinity'` or `'-infinity'` return `"infinity"` or `"-infinity"` on record reads and fail with `500 wow.query.failed` in date computations (`date-histogram`, `date-part`, `date-diff`). Where a day's boundaries matter, the request names its zone; the TypeScript DSL sends `timeZone` whenever the caller gives one.
 
 ### System fields
 

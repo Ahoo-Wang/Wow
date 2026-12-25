@@ -337,6 +337,57 @@ class DatasetPlanningTest {
     }
 
     @Test
+    fun `DatasetFloatPlan guards computed date columns only when holdsInfiniteTimes is enabled`() {
+        val started = QueryField("started_at")
+        val validTo = QueryField("valid_to")
+        val id = QueryField("id")
+        val isFloat = { _: String -> false }
+        val holdsInfinite = { col: String -> col == "started_at" || col == "valid_to" }
+        val span = me.ahoo.wow.api.query.AggregationExpression.DateDiff(
+            started,
+            validTo,
+            me.ahoo.wow.api.query.DateDiffUnit.DAY,
+        )
+        val filter = AndFilter(
+            listOf(
+                GreaterThanFilter(validTo, "2025-01-01T00:00:00Z"),
+                ExpressionFilter(span, ComparisonOperator.GT, 30.0),
+            ),
+        )
+        DatasetFloatPlan.floatColumnsIn(filter, QueryField<*>::path, isFloat, { it }).assert().isEmpty()
+        val (gate, guarded) = DatasetFloatPlan.splitFloatConjuncts(
+            filter,
+            QueryField<*>::path,
+            isFloat,
+            holdsInfinite,
+        ) { it }
+        gate.assert().isEqualTo(GreaterThanFilter(validTo, "2025-01-01T00:00:00Z"))
+        DatasetFloatPlan.floatColumnsIn(guarded, QueryField<*>::path, isFloat, holdsInfinite) { it }
+            .assert().containsExactly("started_at", "valid_to")
+
+        val agg = AggregationQuery(
+            groupBy = listOf(
+                AggregationGroup.DateHistogram(validTo, "bucket", me.ahoo.wow.api.query.AggregationDateUnit.DAY),
+                AggregationGroup.DatePart(validTo, "part", me.ahoo.wow.api.query.AggregationDatePart.MONTH_OF_YEAR),
+            ),
+            metrics = listOf(
+                AggregationMetric.Numeric(AggregationFunction.MIN, span, "span"),
+                AggregationMetric.First(id, "earliest", orderBy = validTo),
+            ),
+        )
+        DatasetFloatPlan.groupFloatGuards(agg, QueryField<*>::path, isFloat) { it }.assert().isEmpty()
+        DatasetFloatPlan.groupFloatGuards(agg, QueryField<*>::path, isFloat, holdsInfinite) { it }
+            .assert().containsExactly(
+                "valid_to" to "Aggregation group [bucket] must be finite.",
+                "valid_to" to "Aggregation group [part] must be finite.",
+            )
+        DatasetFloatPlan.metricFloatInputs(agg.metrics[0], QueryField<*>::path, isFloat, holdsInfinite) { it }
+            .assert().containsExactly("started_at" to null, "valid_to" to null)
+        DatasetFloatPlan.metricFloatInputs(agg.metrics[1], QueryField<*>::path, isFloat, holdsInfinite) { it }
+            .assert().isEmpty()
+    }
+
+    @Test
     fun `DatasetSchemaBinding validates column types, nullability, keys and masked capabilities`() {
         val masked = QueryDatasetAccessSource.of(
             "c",

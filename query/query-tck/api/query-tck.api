@@ -145,9 +145,13 @@ public abstract class me/ahoo/wow/query/tck/DatasetDateBucketCases : me/ahoo/wow
 	public final fun an hourly bucket on the day of an offset change before 1970 starts at its local hour ()V
 	public final fun an hourly bucket starts where its local hour does, a repeated hour twice and a half-hour zone at its own ()V
 	public final fun date part groups extract day of week, day of month, hour of day and month of year in the requested zone ()V
+	public final fun date-diff refuses infinite times in metrics and filters while ordering and filtered-out rows succeed ()V
+	public final fun date-histogram and date-part refuse infinite times with named group failures ()V
+	public final fun infinite dates return infinity and -infinity in list, page and single reads ()V
 }
 
 public final class me/ahoo/wow/query/tck/DatasetDateBucketCases$Companion {
+	public final fun getINFINITE_PERIODS ()Lme/ahoo/wow/query/tck/DatasetTable;
 	public final fun getZONED ()Lme/ahoo/wow/query/tck/DatasetTable;
 }
 

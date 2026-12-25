@@ -97,17 +97,27 @@ object DatasetFloatPlan {
         return nearest
     }
 
-    /** Splits top-level `AND` conjuncts of [filter] into `(nonFloatGate, floatConjuncts)`. */
+    /** Splits top-level `AND` conjuncts of [filter] into `(nonFloatGate, guardedConjuncts)`. */
     fun <C : Any> splitFloatConjuncts(
         filter: FilterExpression,
         columnOf: (QueryField<*>) -> C,
         isFloat: (C) -> Boolean,
         columnName: (C) -> String,
+    ): Pair<FilterExpression, FilterExpression> =
+        splitFloatConjuncts(filter, columnOf, isFloat, { false }, columnName)
+
+    /** Splits top-level `AND` conjuncts of [filter] into `(nonFloatGate, guardedConjuncts)`. */
+    fun <C : Any> splitFloatConjuncts(
+        filter: FilterExpression,
+        columnOf: (QueryField<*>) -> C,
+        isFloat: (C) -> Boolean,
+        holdsInfiniteTimes: (C) -> Boolean,
+        columnName: (C) -> String,
     ): Pair<FilterExpression, FilterExpression> {
         val conjuncts = ArrayList<FilterExpression>()
         flattenAnd(filter, conjuncts)
         val (floatSide, nonFloatSide) = conjuncts.partition {
-            floatColumnsIn(it, columnOf, isFloat, columnName).isNotEmpty()
+            floatColumnsIn(it, columnOf, isFloat, holdsInfiniteTimes, columnName).isNotEmpty()
         }
         return combineAnd(nonFloatSide) to combineAnd(floatSide)
     }
@@ -118,9 +128,18 @@ object DatasetFloatPlan {
         columnOf: (QueryField<*>) -> C,
         isFloat: (C) -> Boolean,
         columnName: (C) -> String,
+    ): List<C> = floatColumnsIn(filter, columnOf, isFloat, { false }, columnName)
+
+    /** Distinct float or computed-temporal columns guarded in [filter], in encounter order. */
+    fun <C : Any> floatColumnsIn(
+        filter: FilterExpression,
+        columnOf: (QueryField<*>) -> C,
+        isFloat: (C) -> Boolean,
+        holdsInfiniteTimes: (C) -> Boolean,
+        columnName: (C) -> String,
     ): List<C> {
         val found = LinkedHashMap<String, C>()
-        collectFilter(filter, columnOf, isFloat, columnName, found)
+        collectFilter(filter, columnOf, isFloat, columnName, holdsInfiniteTimes, found)
         return found.values.toList()
     }
 
@@ -130,9 +149,18 @@ object DatasetFloatPlan {
         columnOf: (QueryField<*>) -> C,
         isFloat: (C) -> Boolean,
         columnName: (C) -> String,
+    ): List<C> = floatColumnsIn(expression, columnOf, isFloat, { false }, columnName)
+
+    /** Distinct float or computed-temporal columns referenced by [expression], in encounter order. */
+    fun <C : Any> floatColumnsIn(
+        expression: AggregationExpression,
+        columnOf: (QueryField<*>) -> C,
+        isFloat: (C) -> Boolean,
+        holdsInfiniteTimes: (C) -> Boolean,
+        columnName: (C) -> String,
     ): List<C> {
         val found = LinkedHashMap<String, C>()
-        collectExpression(expression, columnOf, isFloat, columnName, found)
+        collectExpression(expression, columnOf, isFloat, columnName, holdsInfiniteTimes, found)
         return found.values.toList()
     }
 
@@ -147,44 +175,63 @@ object DatasetFloatPlan {
         .distinctBy(columnName)
         .map { it to "Query result [${columnName(it)}] must be finite." }
 
-    /** Float columns read by `Terms` and `Histogram` groups of [query], paired with their group refusal messages. */
+    /** Float columns read by groups of [query], paired with their group refusal messages. */
     fun <C : Any> groupFloatGuards(
         query: AggregationQuery,
         columnOf: (QueryField<*>) -> C,
         isFloat: (C) -> Boolean,
+        columnName: (C) -> String,
+    ): List<Pair<C, String>> = groupFloatGuards(query, columnOf, isFloat, { false }, columnName)
+
+    /** Float or computed-temporal columns read by groups of [query], paired with their group refusal messages. */
+    fun <C : Any> groupFloatGuards(
+        query: AggregationQuery,
+        columnOf: (QueryField<*>) -> C,
+        isFloat: (C) -> Boolean,
+        holdsInfiniteTimes: (C) -> Boolean,
         columnName: (C) -> String,
     ): List<Pair<C, String>> = buildList {
         query.groupBy.forEach { group ->
             val message = "Aggregation group [${group.alias}] must be finite."
             val cols = when (group) {
                 is AggregationGroup.Terms -> group.expression?.let {
-                    floatColumnsIn(it, columnOf, isFloat, columnName)
+                    floatColumnsIn(it, columnOf, isFloat, holdsInfiniteTimes, columnName)
                 } ?: listOfNotNull(group.field?.let(columnOf)?.takeIf(isFloat))
                 is AggregationGroup.Histogram -> group.expression?.let {
-                    floatColumnsIn(it, columnOf, isFloat, columnName)
+                    floatColumnsIn(it, columnOf, isFloat, holdsInfiniteTimes, columnName)
                 } ?: listOfNotNull(group.field?.let(columnOf)?.takeIf(isFloat))
-                is AggregationGroup.DateHistogram, is AggregationGroup.DatePart -> emptyList()
+                is AggregationGroup.DateHistogram -> listOfNotNull(columnOf(group.field).takeIf(holdsInfiniteTimes))
+                is AggregationGroup.DatePart -> listOfNotNull(columnOf(group.field).takeIf(holdsInfiniteTimes))
             }
             cols.forEach { add(it to message) }
         }
     }
 
-    /**
-     * Float columns read by [metric]'s input expression, field, or `FIRST`/`LAST` order key, paired with the optional
-     * sibling field that must be non-null for the edge metric to read that column.
-     */
+    /** Float columns read by [metric]'s input expression, field, or `FIRST`/`LAST` order key. */
     fun <C : Any> metricFloatInputs(
         metric: AggregationMetric,
         columnOf: (QueryField<*>) -> C,
         isFloat: (C) -> Boolean,
         columnName: (C) -> String,
+    ): List<Pair<C, QueryField<*>?>> = metricFloatInputs(metric, columnOf, isFloat, { false }, columnName)
+
+    /**
+     * Float or computed-temporal columns read by [metric]'s input expression, field, or `FIRST`/`LAST` order key,
+     * paired with the optional sibling field that must be non-null for the edge metric to read that column.
+     */
+    fun <C : Any> metricFloatInputs(
+        metric: AggregationMetric,
+        columnOf: (QueryField<*>) -> C,
+        isFloat: (C) -> Boolean,
+        holdsInfiniteTimes: (C) -> Boolean,
+        columnName: (C) -> String,
     ): List<Pair<C, QueryField<*>?>> = when (metric) {
-        is AggregationMetric.Numeric -> floatColumnsIn(metric.expression, columnOf, isFloat, columnName)
-            .map { it to null }
-        is AggregationMetric.DistinctCount -> floatColumnsIn(metric.expression, columnOf, isFloat, columnName)
-            .map { it to null }
-        is AggregationMetric.Percentile -> floatColumnsIn(metric.expression, columnOf, isFloat, columnName)
-            .map { it to null }
+        is AggregationMetric.Numeric ->
+            floatColumnsIn(metric.expression, columnOf, isFloat, holdsInfiniteTimes, columnName).map { it to null }
+        is AggregationMetric.DistinctCount ->
+            floatColumnsIn(metric.expression, columnOf, isFloat, holdsInfiniteTimes, columnName).map { it to null }
+        is AggregationMetric.Percentile ->
+            floatColumnsIn(metric.expression, columnOf, isFloat, holdsInfiniteTimes, columnName).map { it to null }
         is AggregationMetric.Any -> listOfNotNull(
             columnOf(metric.field).takeIf(isFloat)?.let { it to null },
         )
@@ -198,18 +245,27 @@ object DatasetFloatPlan {
         is AggregationMetric.Count, is AggregationMetric.Derived -> emptyList()
     }
 
+    @Suppress("LongParameterList")
     private fun <C : Any> collectFilter(
         filter: FilterExpression,
         columnOf: (QueryField<*>) -> C,
         isFloat: (C) -> Boolean,
         columnName: (C) -> String,
+        holdsInfiniteTimes: (C) -> Boolean,
         target: MutableMap<String, C>,
     ) {
         when (filter) {
-            is AndFilter -> filter.operands.forEach { collectFilter(it, columnOf, isFloat, columnName, target) }
-            is OrFilter -> filter.operands.forEach { collectFilter(it, columnOf, isFloat, columnName, target) }
-            is NorFilter -> filter.operands.forEach { collectFilter(it, columnOf, isFloat, columnName, target) }
-            is ExpressionFilter -> collectExpression(filter.expression, columnOf, isFloat, columnName, target)
+            is AndFilter -> filter.operands.forEach {
+                collectFilter(it, columnOf, isFloat, columnName, holdsInfiniteTimes, target)
+            }
+            is OrFilter -> filter.operands.forEach {
+                collectFilter(it, columnOf, isFloat, columnName, holdsInfiniteTimes, target)
+            }
+            is NorFilter -> filter.operands.forEach {
+                collectFilter(it, columnOf, isFloat, columnName, holdsInfiniteTimes, target)
+            }
+            is ExpressionFilter ->
+                collectExpression(filter.expression, columnOf, isFloat, columnName, holdsInfiniteTimes, target)
             is EqualFilter, is NotEqualFilter, is InFilter, is NotInFilter,
             is GreaterThanFilter, is GreaterThanOrEqualFilter, is LessThanFilter, is LessThanOrEqualFilter,
             is BetweenFilter,
@@ -230,11 +286,13 @@ object DatasetFloatPlan {
         }
     }
 
+    @Suppress("LongParameterList")
     private fun <C : Any> collectExpression(
         expression: AggregationExpression,
         columnOf: (QueryField<*>) -> C,
         isFloat: (C) -> Boolean,
         columnName: (C) -> String,
+        holdsInfiniteTimes: (C) -> Boolean,
         target: MutableMap<String, C>,
     ) {
         when (expression) {
@@ -243,10 +301,16 @@ object DatasetFloatPlan {
                 if (isFloat(col)) target.putIfAbsent(columnName(col), col)
             }
             is AggregationExpression.Binary -> {
-                collectExpression(expression.left, columnOf, isFloat, columnName, target)
-                collectExpression(expression.right, columnOf, isFloat, columnName, target)
+                collectExpression(expression.left, columnOf, isFloat, columnName, holdsInfiniteTimes, target)
+                collectExpression(expression.right, columnOf, isFloat, columnName, holdsInfiniteTimes, target)
             }
-            is AggregationExpression.Constant, is AggregationExpression.DateDiff -> Unit
+            is AggregationExpression.DateDiff -> {
+                listOf(expression.from, expression.to).forEach { field ->
+                    val col = columnOf(field)
+                    if (holdsInfiniteTimes(col)) target.putIfAbsent(columnName(col), col)
+                }
+            }
+            is AggregationExpression.Constant -> Unit
         }
     }
 

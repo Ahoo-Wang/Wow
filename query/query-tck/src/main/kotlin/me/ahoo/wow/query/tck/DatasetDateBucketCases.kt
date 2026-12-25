@@ -18,16 +18,35 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
+import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.ComparisonOperator
+import me.ahoo.wow.api.query.DateDiffUnit
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExpressionFilter
+import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
+import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.InFilter
+import me.ahoo.wow.api.query.LessThanFilter
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.aggregate
+import me.ahoo.wow.query.backend.paged
+import me.ahoo.wow.query.backend.single
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.ID
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
 import java.time.Instant
 
@@ -193,9 +212,156 @@ abstract class DatasetDateBucketCases internal constructor() : DatasetAggregatio
             Unit
         }
 
+    @Test
+    fun `infinite dates return infinity and -infinity in list, page and single reads`() = blocking {
+        Assumptions.assumeTrue(storesInfiniteTimes, "Backend does not store infinite times.")
+        val target = target(INFINITE_PERIODS)
+        val byId = listOf(Sort(QueryField(ID), Sort.Direction.ASC))
+        val expected = listOf("-infinity", "2025-06-01T00:00:00Z", "infinity", null)
+        fun read(row: ObjectNode): String? = row.path(VALID_TO.path).takeIf { !it.isNull }?.stringValue()
+
+        target.list(ListQuery(MatchAllFilter, sort = byId)).map(::read).assert().isEqualTo(expected)
+        target.backend.paged(QueryAdmission.Trusted.paged(PagedQuery(MatchAllFilter, sort = byId), target.schema)).list
+            .map(::read).assert().isEqualTo(expected)
+        target.backend.single(
+            QueryAdmission.Trusted.single(SingleQuery(EqualFilter(QueryField(ID), "p1")), target.schema)
+        )
+            ?.let(::read).assert().isEqualTo("-infinity")
+        target.backend.single(
+            QueryAdmission.Trusted.single(SingleQuery(EqualFilter(QueryField(ID), "p3")), target.schema)
+        )
+            ?.let(::read).assert().isEqualTo("infinity")
+        Unit
+    }
+
+    @Test
+    fun `date-histogram and date-part refuse infinite times with named group failures`() = blocking {
+        Assumptions.assumeTrue(storesInfiniteTimes, "Backend does not store infinite times.")
+        val periods = target(INFINITE_PERIODS)
+
+        assertThrows<QueryExecutionException> {
+            periods.aggregate(
+                AggregationQuery(
+                    groupBy = listOf(AggregationGroup.DateHistogram(VALID_TO, "bucket", AggregationDateUnit.DAY)),
+                    metrics = listOf(AggregationMetric.Count("count")),
+                ),
+            )
+        }.message.assert().isEqualTo("Aggregation group [bucket] must be finite.")
+
+        assertThrows<QueryExecutionException> {
+            periods.aggregate(
+                AggregationQuery(
+                    groupBy = listOf(AggregationGroup.DatePart(VALID_TO, "part", AggregationDatePart.MONTH_OF_YEAR)),
+                    metrics = listOf(AggregationMetric.Count("count")),
+                ),
+            )
+        }.message.assert().isEqualTo("Aggregation group [part] must be finite.")
+        Unit
+    }
+
+    @Test
+    fun `date-diff refuses infinite times in metrics and filters while ordering and filtered-out rows succeed`() =
+        blocking {
+            Assumptions.assumeTrue(storesInfiniteTimes, "Backend does not store infinite times.")
+            val periods = target(INFINITE_PERIODS)
+            val span = AggregationExpression.DateDiff(STARTED_AT, VALID_TO, DateDiffUnit.DAY)
+            val finiteOnly = AndFilter(
+                listOf(
+                    GreaterThanOrEqualFilter(VALID_TO, "2000-01-01T00:00:00Z"),
+                    LessThanFilter(VALID_TO, "2100-01-01T00:00:00Z"),
+                ),
+            )
+            listOf(
+                AggregationMetric.Numeric(AggregationFunction.MIN, span, "span"),
+                AggregationMetric.Percentile(span, 0.5, "span"),
+                AggregationMetric.DistinctCount(span, "span"),
+            ).forEach { metric ->
+                val query = AggregationQuery(
+                    groupBy = listOf(AggregationGroup.Terms(QueryField(ID), "g")),
+                    metrics = listOf(metric),
+                    having = HavingExpression.Condition.of("span", ComparisonOperator.LT, 0.0),
+                    limit = 1,
+                )
+                assertThrows<QueryExecutionException> { periods.aggregate(query) }
+                    .message.assert().isEqualTo("Aggregation metric [span] must be finite.")
+            }
+            val filterMetric = AggregationMetric.Count(
+                "c",
+                filter = ExpressionFilter(span, ComparisonOperator.GT, 30.0)
+            )
+            assertThrows<QueryExecutionException> {
+                periods.aggregate(
+                    AggregationQuery(metrics = listOf(filterMetric))
+                )
+            }
+                .message.assert().isEqualTo("Aggregation metric [c] must be finite.")
+            assertThrows<QueryExecutionException> {
+                periods.list(ListQuery(ExpressionFilter(span, ComparisonOperator.GT, 30.0)))
+            }.message.assert().isEqualTo("Query expression over [valid_to] must be finite.")
+            val edge = periods.aggregate(
+                AggregationQuery(
+                    metrics = listOf(
+                        AggregationMetric.First(QueryField(ID), "earliest", orderBy = VALID_TO),
+                        AggregationMetric.Last(QueryField(ID), "latest", orderBy = VALID_TO),
+                    ),
+                ),
+            ).single()
+            edge.path("earliest").stringValue().assert().isEqualTo("p1")
+            edge.path("latest").stringValue().assert().isEqualTo("p3")
+            val ok = periods.aggregate(
+                AggregationQuery(
+                    filter = finiteOnly,
+                    groupBy = listOf(AggregationGroup.DatePart(VALID_TO, "part", AggregationDatePart.MONTH_OF_YEAR)),
+                    metrics = listOf(AggregationMetric.Numeric(AggregationFunction.MIN, span, "span")),
+                ),
+            ).single()
+            ok.path("part").intValue().assert().isEqualTo(6)
+            ok.path("span").doubleValue().assert().isEqualTo(151.0)
+            Unit
+        }
+
     companion object {
         private val CREATED_AT = QueryField("created_at")
+        private val STARTED_AT = QueryField("started_at")
+        private val VALID_TO = QueryField("valid_to")
         private const val TENANT = "tenant_id"
+
+        /** Rows with finite start dates and `-infinity`, finite, `infinity`, and `null` end dates (#11163). */
+        val INFINITE_PERIODS = DatasetTable(
+            name = "infinite_periods",
+            columns = listOf(
+                DatasetColumn(ID, DatasetColumn.Type.STRING),
+                DatasetColumn(TENANT, DatasetColumn.Type.STRING),
+                DatasetColumn(STARTED_AT.path, DatasetColumn.Type.DATE),
+                DatasetColumn(VALID_TO.path, DatasetColumn.Type.DATE, nullable = true),
+            ),
+            rows = listOf(
+                mapOf(
+                    ID to "p1",
+                    TENANT to "t1",
+                    STARTED_AT.path to Instant.parse("2025-01-01T00:00:00Z"),
+                    VALID_TO.path to Instant.MIN,
+                ),
+                mapOf(
+                    ID to "p2",
+                    TENANT to "t1",
+                    STARTED_AT.path to Instant.parse("2025-01-01T00:00:00Z"),
+                    VALID_TO.path to Instant.parse("2025-06-01T00:00:00Z"),
+                ),
+                mapOf(
+                    ID to "p3",
+                    TENANT to "t1",
+                    STARTED_AT.path to Instant.parse("2025-01-01T00:00:00Z"),
+                    VALID_TO.path to Instant.MAX,
+                ),
+                mapOf(
+                    ID to "p4",
+                    TENANT to "t1",
+                    STARTED_AT.path to Instant.parse("2025-01-01T00:00:00Z"),
+                    VALID_TO.path to null,
+                ),
+            ),
+        )
 
         /**
          * The case id of an hourly bucket on the day of an offset change before 1970 by part of an hour (Asia/Shanghai's
