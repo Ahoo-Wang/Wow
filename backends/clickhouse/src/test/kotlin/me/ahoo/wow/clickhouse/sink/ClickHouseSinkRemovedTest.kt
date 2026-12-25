@@ -559,7 +559,7 @@ class ClickHouseSinkRemovedTest {
         // Under ddl=validate, a grant-hidden table reports missing visibility rather than "does not exist / drop them".
         val hiddenError = assertThrows<SinkRefusedException> { sink.prepare() }
         hiddenError.message.assert()
-            .contains(sink.schema.stateView, "not visible", "SHOW TABLES")
+            .contains(sink.schema.stateView, "not visible", "SHOW TABLES", "SHOW COLUMNS")
             .doesNotContain("does not exist", "drop them")
     }
 }

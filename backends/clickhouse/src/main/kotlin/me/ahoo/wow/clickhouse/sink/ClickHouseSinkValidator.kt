@@ -153,8 +153,8 @@ internal class ClickHouseSinkValidator(
         val extra = if (problems.isEmpty()) "" else "; other issues: ${problems.joinToString("; ")}"
         return SinkRefusedException(
             "The ClickHouse tables of ${schema.type} in ${schema.database} are not visible to this Sink account " +
-                "($hiddenList)$extra. Grant SHOW TABLES (or SELECT) on them so ddl=validate can inspect them, " +
-                "or switch to ddl=none.",
+                "($hiddenList)$extra. Grant SHOW TABLES and SHOW COLUMNS (or SELECT) on them (and SHOW TABLES on " +
+                "local tables on a cluster) so ddl=validate can inspect them, or switch to ddl=none.",
         )
     }
 

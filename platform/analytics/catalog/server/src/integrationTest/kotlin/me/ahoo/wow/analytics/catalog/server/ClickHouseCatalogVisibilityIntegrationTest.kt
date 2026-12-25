@@ -183,12 +183,21 @@ class ClickHouseCatalogVisibilityIntegrationTest {
                 "ENGINE = Distributed('default', 'vis_dist', 'shop__rand__state_local', rand()) COMMENT '$fmt'",
             "CREATE VIEW vis_dist.shop__rand__state_flat DEFINER = `${container.username}` SQL SECURITY DEFINER AS " +
                 "(SELECT tenant_id, aggregate_id, version FROM vis_dist.shop__rand__state FINAL) COMMENT '$fmt'",
+            "CREATE TABLE vis_dist.shop__plain__state_local (tenant_id String, aggregate_id String, version UInt32) " +
+                "ENGINE = MergeTree ORDER BY (tenant_id, aggregate_id) COMMENT '$fmt'",
+            "CREATE TABLE vis_dist.shop__plain__state AS vis_dist.shop__plain__state_local " +
+                "ENGINE = Distributed('default', 'vis_dist', 'shop__plain__state_local', sipHash64(tenant_id, aggregate_id)) " +
+                "COMMENT '$fmt'",
+            "CREATE VIEW vis_dist.shop__plain__state_flat DEFINER = `${container.username}` SQL SECURITY DEFINER AS " +
+                "(SELECT tenant_id, aggregate_id, version FROM vis_dist.shop__plain__state) COMMENT '$fmt'",
             ClickHouseCatalog.ddl("vis_dist"),
             "CREATE USER dist_reader IDENTIFIED BY 'pw'",
             "GRANT SELECT ON vis_dist.shop__ok__state_flat TO dist_reader",
             "GRANT SELECT ON vis_dist.shop__rand__state_flat TO dist_reader",
+            "GRANT SELECT ON vis_dist.shop__plain__state_flat TO dist_reader",
             "GRANT SHOW TABLES ON vis_dist.shop__ok__state TO dist_reader",
             "GRANT SHOW TABLES ON vis_dist.shop__rand__state TO dist_reader",
+            "GRANT SHOW TABLES ON vis_dist.shop__plain__state TO dist_reader",
             "GRANT SHOW TABLES ON vis_dist.wow_catalog TO dist_reader",
         )
     }
@@ -214,12 +223,16 @@ class ClickHouseCatalogVisibilityIntegrationTest {
                 execute(
                     "GRANT SHOW TABLES ON vis_dist.shop__ok__state_local TO dist_reader",
                     "GRANT SHOW TABLES ON vis_dist.shop__rand__state_local TO dist_reader",
+                    "GRANT SHOW TABLES ON vis_dist.shop__plain__state_local TO dist_reader",
                 )
                 checkNotNull(catalog.table("vis_dist", "shop__ok__state_flat")).readMode.assert()
                     .isEqualTo(TableReadMode.DIRECT)
                 val randVerified = checkNotNull(catalog.table("vis_dist", "shop__rand__state_flat"))
                 randVerified.readMode.assert().isEqualTo(TableReadMode.UNSUPPORTED)
                 randVerified.readProblem.assert().contains("shop__rand__state", "rand()")
+                val plainVerified = checkNotNull(catalog.table("vis_dist", "shop__plain__state_flat"))
+                plainVerified.readMode.assert().isEqualTo(TableReadMode.UNSUPPORTED)
+                plainVerified.readProblem.assert().contains("shop__plain__state", "does not support FINAL")
 
                 // 3. Drop _state_local while SHOW TABLES holds -> UNSUPPORTED "does not exist" (distinct from hidden).
                 execute("DROP TABLE vis_dist.shop__ok__state_local SYNC")

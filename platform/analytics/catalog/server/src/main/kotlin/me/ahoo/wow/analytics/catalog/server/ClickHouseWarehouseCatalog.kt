@@ -261,8 +261,8 @@ class ClickHouseWarehouseCatalog(
             logger.warn {
                 "ClickHouse account lacks metadata visibility on [$database.$table]; skipping backing _state " +
                     "FINAL verification and relying on Sink DDL validation or operator DDL. Run " +
-                    "`GRANT SHOW TABLES ON ${ClickHouseSql.qualified(database, table)} TO <account>` to let the " +
-                    "catalog verify it."
+                    "`GRANT SHOW TABLES ON ${ClickHouseSql.qualified(database, table)} TO <account>` (and, if " +
+                    "Distributed, on its local table) to let the catalog verify it."
             }
         }
     }
