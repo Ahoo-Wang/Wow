@@ -364,7 +364,11 @@ internal class ElasticsearchStateMappings(
 
         private fun container(path: String, kind: Property.Kind, value: QueryValueSchema): ObjectNode? {
             val mapped = existing.fields[path]
-            if (mapped != null && mapped.kind != kind) invalid += path
+            if (mapped != null && mapped.kind != kind) {
+                invalid += path
+                // Elasticsearch maps no object over a value: it would refuse the request, every other field with it.
+                if (mapped.kind !in CONTAINERS) return null
+            }
             val children = properties(path, value)
             val hasChildren = !children.path("properties").isEmpty
             return when {
@@ -441,6 +445,7 @@ internal class ElasticsearchStateMappings(
         private val nodes: JsonNodeFactory = JsonNodeFactory.instance
         private val NUMBERS = setOf(QueryValueType.INTEGER, QueryValueType.DECIMAL)
         private val FLATTENED: Property.Kind = Property.Kind.Flattened
+        private val CONTAINERS = setOf(Property.Kind.Object, Property.Kind.Nested)
 
         private fun typed(type: String): ObjectNode = nodes.objectNode().put("type", type)
 

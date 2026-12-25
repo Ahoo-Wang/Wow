@@ -52,7 +52,7 @@
 
 ## Elasticsearch (`wow-elasticsearch`)
 
-- **Indices, aliases and mappings:** Each snapshot or events index uses an alias pointing to a concrete index (`<name>--1`). Under `ddl: validate`, add new `@Access` or searchable field mappings before deploying nodes; retyping an existing mapped field refuses startup even under `auto` until the index is recreated.
+- **Indices, aliases and mappings:** Each snapshot or events index uses an alias pointing to a concrete index (`<name>--1`). Under `ddl: validate`, add new `@Access` or searchable field mappings before deploying nodes; retyping an existing mapped field refuses startup under `validate`, and under `auto` starts the node with readiness `DOWN` until the index is recreated.
 - **External index changes require restart:** Each node caches a query model's index mapping and `max_result_window` on first compile until restart. Manual mapping or setting changes in Elasticsearch only take effect in Wow after rolling-restarting the service nodes.
 - **Rebuild:** Delete the concrete index (`<name>--1`, never via alias) and raise `snapshot.generation` (or `query.snapshot.generation` for a query copy) and rolling-restart nodes.
 - **Outage behavior:** When Elasticsearch is a secondary query/search store, outages mark `secondaryStores` down/degraded without failing node readiness (`stores` stays `UP`); commands and primary reads continue unaffected.
