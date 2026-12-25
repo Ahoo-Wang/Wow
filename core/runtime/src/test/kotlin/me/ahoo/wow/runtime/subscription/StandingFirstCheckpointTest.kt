@@ -125,6 +125,8 @@ class StandingFirstCheckpointTest {
             return if (start == SubscriptionStart.Beginning) 0L else headOf(partition)
         }
 
+        override suspend fun retainedFrom(start: SubscriptionStart.At, found: Long, partition: Int): Long = found
+
         override suspend fun headOf(partition: Int): Long =
             if (partition == 0) feed.lastOrNull()?.position?.sequence ?: 0L else 0L
 

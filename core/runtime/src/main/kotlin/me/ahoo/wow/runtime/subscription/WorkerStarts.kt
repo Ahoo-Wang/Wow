@@ -56,9 +56,10 @@ internal class WorkerStarts(
     /** Per partition, the sequence up to which the log holds imported history ([cutover]); 0 for none. */
     private val importedThrough = ConcurrentHashMap<Int, Long>()
 
-    private val searches = StartSearches(source, options, startSearches) { run, partition, workers, starts ->
-        placeWorkers(run, partition, workers, starts)
-    }
+    private val searches =
+        StartSearches(group, source, checkpoints, options, startSearches) { run, partition, workers, starts ->
+            placeWorkers(run, partition, workers, starts)
+        }
 
     /** Heads read by [checkAll] before the node opens its gateway, consumed once by the next [requireWithinHead]. */
     private var checkedHeads: Map<Int, Long>? = null
@@ -345,7 +346,7 @@ internal class WorkerStarts(
         precomputed: Map<String, Checkpoint> = emptyMap(),
         askedBeginning: MutableMap<String, MutableSet<Checkpoint>>? = null,
         recordBeginning: ((SubscriptionWorker, Checkpoint) -> Unit)? = null,
-    ) {
+    ): Map<String, Checkpoint> {
         val joined = run.joined[partition].orEmpty()
         val missing = workers.map { it.subscription }.filter { it.name !in precomputed }
         val missingStarts = missing.associate { it.name to startOf(it, joined) }
@@ -366,6 +367,7 @@ internal class WorkerStarts(
             }
             moveWorkerTo(run, worker, partition, checkpoint)
         }
+        return standing
     }
 
     /**

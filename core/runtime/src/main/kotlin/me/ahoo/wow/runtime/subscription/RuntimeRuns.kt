@@ -100,7 +100,7 @@ internal class PartitionRun(
      * Workers placed at the beginning by this start, with every checkpoint this start stored or tried to store for
      * each before the partition opened (#10855). Cleared once the partition reads.
      */
-    private val beginnings = ConcurrentHashMap<SubscriptionWorker, MutableSet<Checkpoint>>()
+    internal val beginnings = FirstCheckpoints()
 
     /** Whether the partition reads: not held back, nor waiting for a catch-up permit. */
     val reading: Boolean get() = runner.reading
@@ -118,16 +118,12 @@ internal class PartitionRun(
     /** Records [checkpoint] as one this start stored or tried to store for [worker] from the beginning. */
     fun recordBeginning(worker: SubscriptionWorker, checkpoint: Checkpoint) {
         if (!reading) {
-            beginnings.computeIfAbsent(worker) { ConcurrentHashMap.newKeySet() } += checkpoint
+            beginnings.record(worker, checkpoint)
         }
     }
 
     /** Snapshot of workers this start placed at the beginning. */
-    fun beginningStarts(): List<SubscriptionWorker> = beginnings.keys.toList()
-
-    /** Whether [checkpoint] is one this start stored or tried to store for [worker] from the beginning. */
-    fun wasTriedBeginning(worker: SubscriptionWorker, checkpoint: Checkpoint): Boolean =
-        beginnings[worker]?.contains(checkpoint) == true
+    fun beginningStarts(): List<SubscriptionWorker> = beginnings.workers()
 
     /** Clears beginning tracking once the partition has opened and begun reading. */
     fun clearBeginnings() {

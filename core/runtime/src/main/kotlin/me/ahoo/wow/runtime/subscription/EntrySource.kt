@@ -113,6 +113,13 @@ internal interface EntrySource {
     suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long
 
     /**
+     * The first retained offset of [partition] at or past [found], when [found] was found for a first read starting at
+     * [start]: [found] itself when the source drops nothing or still retains [found]; otherwise the earliest offset
+     * still retained, warned and observed as a trimmed start (#11056).
+     */
+    suspend fun retainedFrom(start: SubscriptionStart.At, found: Long, partition: Int): Long
+
+    /**
      * How far [partition] reaches now, 0 when it holds nothing: a figure, what a partition opening behind catches up to
      * ([PartitionRunner]), never a start: a log's head may lie above a sequence that can still commit (#8429).
      */
@@ -265,6 +272,8 @@ internal class LogSource(private val log: EventLog) : EntrySource {
         log,
         partition
     )
+
+    override suspend fun retainedFrom(start: SubscriptionStart.At, found: Long, partition: Int): Long = found
 
     override suspend fun headOf(partition: Int): Long = log.head(partition) ?: 0L
 

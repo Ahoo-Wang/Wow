@@ -104,6 +104,9 @@ internal class MessageEntries private constructor(
         else -> beginnings.checkpointIn(partition)
     }
 
+    override suspend fun retainedFrom(start: SubscriptionStart.At, found: Long, partition: Int): Long =
+        maxOf(found, beginnings.checkpointIn(partition))
+
     override suspend fun headOf(partition: Int): Long = source.offsets(topic, partition).end
 
     override suspend fun offsetsOf(partitions: Collection<Int>): Map<Int, PartitionOffsets> =
