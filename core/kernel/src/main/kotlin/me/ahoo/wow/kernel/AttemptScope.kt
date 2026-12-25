@@ -203,27 +203,24 @@ internal class AttemptScope(
     }
 
     /**
-     * Runs the compensations, latest first; their failures join [cause] when there is one, else they are logged.
-     * They run whether or not the attempt is cancelled: an attempt cancelled while deciding, say a
-     * saga's lane stopped by a handover, must still undo what its decide functions did outside the log. A fatal error
-     * of the JVM one of them meets ([isFatal]) is thrown once they all ran, [cause] joining it: it is the node's, never a
-     * failure to log and go on from.
+     * Runs the compensations, latest first, each in its own coroutine scope so a failing child launched on
+     * `currentCoroutineContext()` cannot cancel remaining compensations (#11061); their failures join [cause] when
+     * there is one, else they are logged. They run whether or not the attempt is cancelled: an attempt cancelled while
+     * deciding, say a saga's lane stopped by a handover, must still undo what its decide functions did outside the
+     * log. A fatal error of the JVM one of them meets ([isFatal]) is thrown once they all ran, [cause] joining it: it
+     * is the node's, never a failure to log and go on from.
      */
-    @Suppress("TooGenericExceptionCaught")
     suspend fun compensate(cause: Throwable? = null) {
         val registered = compensations ?: return
         var fatal: Throwable? = null
         withContext(NonCancellable) {
             registered.asReversed().forEach { compensation ->
-                try {
-                    compensation()
-                } catch (failure: Throwable) {
-                    if (isFatal(failure)) {
-                        fatal = fatal ?: failure
-                        return@forEach
-                    }
-                    cause?.addSuppressed(failure) ?: logger.warn(failure) { "A compensation failed." }
+                val failure = isolatedFailure(compensation) ?: return@forEach
+                if (isFatal(failure)) {
+                    fatal = fatal ?: failure
+                    return@forEach
                 }
+                cause?.addSuppressed(failure) ?: logger.warn(failure) { "A compensation failed." }
             }
         }
         fatal?.let { error ->
@@ -233,16 +230,17 @@ internal class AttemptScope(
     }
 
     /**
-     * Runs the after-append actions: a failure of one is logged, the events being committed; a fatal error of the JVM
-     * one meets ([isFatal]) is thrown once they all ran.
+     * Runs the after-append actions uncancelled, each in its own coroutine scope so a failing child launched on
+     * `currentCoroutineContext()` cannot cancel sibling hooks or fail the committed command (#11061): a failure of one
+     * is logged, the events being committed; a fatal error of the JVM one meets ([isFatal]) is thrown once they all
+     * ran.
      */
-    @Suppress("TooGenericExceptionCaught")
     suspend fun afterAppend() {
+        val registered = afterAppendActions ?: return
         var fatal: Throwable? = null
-        afterAppendActions?.forEach { action ->
-            try {
-                action()
-            } catch (failure: Throwable) {
+        withContext(NonCancellable) {
+            registered.forEach { action ->
+                val failure = isolatedFailure(action) ?: return@forEach
                 if (isFatal(failure)) {
                     fatal = fatal ?: failure
                 } else {

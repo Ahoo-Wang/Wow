@@ -154,6 +154,26 @@ fun failureOf(job: Job, failure: Throwable): Throwable {
 }
 
 /**
+ * Runs [block] in its own [coroutineScope], isolating any coroutine launched on `currentCoroutineContext()` so a
+ * failing child cannot cancel the caller's scope or sibling callbacks (#11061). Returns the failure [block] or a child
+ * ended with — the original instance, with any fatal error surfaced first ([failureOf]) — or null on normal completion.
+ */
+@InternalWowApi
+@Suppress("TooGenericExceptionCaught") // Every failure of the isolated callback is returned for its caller to handle.
+suspend fun isolatedFailure(block: suspend () -> Unit): Throwable? {
+    lateinit var scope: Job
+    return try {
+        coroutineScope {
+            scope = coroutineContext.job
+            block()
+        }
+        null
+    } catch (failure: Throwable) {
+        failureOf(scope, failure)
+    }
+}
+
+/**
  * Waits, in the scope of [job], until every coroutine launched on its context ended, those launched meanwhile too, and
  * throws what cancelled the scope if anything did. The scope waits for them anyway as it ends, but then keeps only the
  * failure that wins: of a timeout, and a child that wrapped its cancellation in a failure of its own, the child's.

@@ -14,8 +14,13 @@
 package me.ahoo.wow.runtime.node
 
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -694,6 +699,37 @@ class DerivingParkTest {
         node.context(SALES).ownership.refreshRoutes()
         val r2 = rejected(source = ref2, commandId = "c-fail")
         failParker.park(r2, UnhandledReceiptRejectionException(SALES, r2)).assert().isTrue()
+    }
+
+    @Test
+    fun `DerivingPark returns true when its notifier launches a failing child on currentCoroutineContext (#11061)`():
+        Unit = runBlocking {
+        val backends = InMemoryBackends(partitions = 4)
+        val node = startedSalesNode(backends)
+        val heard = CopyOnWriteArrayList<String>()
+        val parker = DerivingPark(
+            node.context(SALES),
+            ParkedRetryOptions(ParkedRetrySpec(maxRetries = 3, initialBackoff = 1.seconds, claimTtl = 1.seconds)),
+            RuntimeFailures.DEFAULT,
+            TestClock(),
+            ParkedNotifier.of(
+                listOf(
+                    ParkedNotifier {
+                        CoroutineScope(currentCoroutineContext()).launch(start = CoroutineStart.UNDISPATCHED) {
+                            yield()
+                            throw IllegalStateException("notifier child boom")
+                        }
+                    },
+                    ParkedNotifier {
+                        yield()
+                        heard += "second"
+                    },
+                ),
+            ),
+        )
+        val first = rejected()
+        parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT).assert().isTrue()
+        heard.assert().containsExactly("second")
     }
 }
 
