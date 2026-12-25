@@ -145,7 +145,6 @@ class StateViewLateCommitTest {
         }
 
         val ownerCaches = cachesOn()
-        val sink = sinkOn(ownerCaches)
         val node = ServiceNode(
             "shop-service",
             "node-1",
@@ -167,11 +166,8 @@ class StateViewLateCommitTest {
         ).also { nodes += it }
 
         node.start()
-        withTimeout(10.seconds) {
-            while (sink.markIn(0)?.version != 5) {
-                delay(5)
-            }
-        }
+        // Wait for the checkpoint (saved after StateViewSink.write completes), not the pre-write CommitMark.
+        awaitCheckpoint(backends, node, position = 5L)
         seen += reader.get(key)
         seen.assert().hasSize(6)
         seen.forEach { view -> view.assert().isEqualTo(OrderView("v5")) }
@@ -357,6 +353,16 @@ class StateViewLateCommitTest {
         }
     }
 
+    private suspend fun awaitCheckpoint(backends: InMemoryBackends, node: ServiceNode, position: Long) {
+        val group = node.context("shop").subscriptions.group
+        val checkpoints = backends.backends("shop").checkpoints
+        withTimeout(10.seconds) {
+            while (checkpoints.loadCheckpoint(group, SINK_SUBSCRIPTION, 0)?.position != position) {
+                delay(5)
+            }
+        }
+    }
+
     private suspend fun appendPlaced(
         backends: InMemoryBackends,
         version: Int,
@@ -414,16 +420,8 @@ class StateViewLateCommitTest {
                         options = fastNodeOptions(),
                         subscriptions = published.factory,
                     ).also { nodes += it }
-                    val markSink = StateViewSink(
-                        OrderView::class.java,
-                        caches.writerOf(OrderView::class.java),
-                        null,
-                        clockOf(autoClock),
-                    )
                     node.start()
-                    withTimeout(10.seconds) {
-                        while (markSink.markIn(0)?.version != 1) delay(5)
-                    }
+                    awaitCheckpoint(backends, node, position = 1L)
                     caches.of<OrderView>().get(key).assert().isEqualTo(OrderView("from-owner"))
                 }
             }
@@ -461,18 +459,14 @@ class StateViewLateCommitTest {
                         options = fastNodeOptions(),
                         subscriptions = published.factory,
                     ).also { nodes += it }
-                    val markSink = StateViewSink(
-                        OrderView::class.java,
-                        caches.writerOf(OrderView::class.java),
-                        null,
-                        EPOCH_CLOCK,
-                    )
                     node.start()
-                    withTimeout(10.seconds) {
-                        while (markSink.markIn(0)?.version != 1) delay(5)
-                    }
+                    awaitCheckpoint(backends, node, position = 1L)
                     caches.of<OrderView>().get(key).assert().isEqualTo(OrderView("from-owner"))
                 }
             }
+    }
+
+    private companion object {
+        const val SINK_SUBSCRIPTION = "${WowCoCacheAutoConfiguration.PROCESSOR}.order"
     }
 }
