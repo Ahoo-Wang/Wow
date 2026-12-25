@@ -63,6 +63,16 @@ internal class ClickHouseCatalogProtocolTest {
             .contains("FROM `analytics`.wow_catalog")
             .contains("LIMIT 1 BY `table`, fingerprint, writer")
             .contains("GROUP BY `table`")
+
+        val freshnessSql = ClickHouseCatalogProtocol.catalogFreshnessSql("analytics")
+        freshnessSql.assert()
+            .contains("FROM `analytics`.wow_catalog")
+            .contains("WHERE `database` = {database:String} AND writer = currentUser()")
+            .contains("AND `table` IN {names:Array(String)}")
+            .contains("toInt64(toUnixTimestamp64Milli(now64(3)) - toUnixTimestamp64Milli(written_at)) AS age_ms")
+            .contains("ORDER BY written_at DESC")
+            .contains("LIMIT 1 BY `table`, fingerprint, table_uuid, format")
+            .doesNotContain(" FINAL ")
     }
 
     @Test
