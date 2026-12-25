@@ -7,16 +7,25 @@
       "id": "ops",
       "statements": [
         {
-          "name": "the parked entries read",
+          "name": "the parked entries and topologies read",
           "effect": "allow",
           "action": "http:GET",
-          "resource": "http:path:/ops/parked/*/state"
+          "resource": [
+            "http:path:/ops/parked/*/state",
+            "http:path:/ops/topology/*/state",
+            "http:path:/ops/topology-reads"
+          ]
         },
         {
-          "name": "the parked entries listed, retried and skipped (ops decides which role may)",
+          "name": "the parked entries and topologies listed, retried and skipped (ops decides which role may)",
           "effect": "allow",
           "action": "http:POST",
-          "resource": ["http:path:/ops/parked/snapshot/query", "http:path:/ops/parked/*/retry", "http:path:/ops/parked/*/skip"]
+          "resource": [
+            "http:path:/ops/parked/snapshot/query",
+            "http:path:/ops/parked/*/retry",
+            "http:path:/ops/parked/*/skip",
+            "http:path:/ops/topology/snapshot/query"
+          ]
         }
       ]
     }

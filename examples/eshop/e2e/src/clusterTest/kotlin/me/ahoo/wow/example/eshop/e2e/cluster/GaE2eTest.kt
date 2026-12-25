@@ -290,6 +290,27 @@ class GaE2eTest {
         scenario("security", "internal mesh (steady)") { network.mesh("steady") }
 
     @Test
+    @Order(19)
+    fun `ops reads every eShop context's Manifest through the cluster's network policies`() =
+        scenario("ops", "topology pulled from eShop Manifests") {
+            val expected = listOf(
+                "eshop-catalog",
+                "eshop-basket",
+                "eshop-ordering",
+                "eshop-inventory",
+                "eshop-payment",
+            ).filterNot { "$it$SERVICE" in excluded }.toSet()
+            flows.eventually("ops topology includes $expected", Duration.ofSeconds(120)) {
+                val active = ops.activeTopologies()
+                val reads = ops.topologyReads()
+                expected.all { ctx ->
+                    ctx in active && reads[ctx]?.let { (at, failure) -> at != null && failure == null } == true
+                }
+            }
+            "ops read the Manifest of every deployed eShop context ($expected) cleanly over the internal port"
+        }
+
+    @Test
     @Order(20)
     fun `a parked payment reaches ops and is retried there`() = scenario("ops", "parked, retried from ops") {
         scenarios.parkedRetriedFromOps("olga")
