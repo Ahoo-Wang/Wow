@@ -139,7 +139,6 @@ class DatasetKeepsNullTest {
                 DatasetColumn("not_test_and_ten", expression = "(not (o.channel = 'TEST')) + 10"),
             ),
             filters = filters,
-            identity = "order_id",
         )
         val compiled = DatasetCompiler.compile(definition, mapOf(ORDERS_ID to ORDERS), "shop", "keeps_null", ++version)
         val artifact = (compiled as DatasetCompilation.Compiled).artifact
