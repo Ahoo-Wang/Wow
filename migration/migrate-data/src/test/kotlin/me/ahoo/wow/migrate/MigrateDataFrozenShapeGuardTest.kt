@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.migrate
 
+import com.mongodb.ClientSessionOptions
 import com.mongodb.MongoNamespace
 import com.mongodb.client.ClientSession
 import com.mongodb.client.FindIterable
@@ -165,6 +166,7 @@ class MigrateDataFrozenShapeGuardTest {
                 every { name } returns "wow_migrate"
                 every { withWriteConcern(any()) } returns this
                 every { withReadConcern(any()) } returns this
+                every { withReadPreference(any()) } returns this
                 every { withTimeout(any(), any()) } returns this
                 every { withCodecRegistry(any()) } returns this
                 every { listCollectionNames() } answers { filterableCollectionNames(existing.toList()) }
@@ -184,7 +186,7 @@ class MigrateDataFrozenShapeGuardTest {
             }
             return mockk(relaxed = true) {
                 every { getDatabase("wow_migrate") } returns database
-                every { startSession() } returns session
+                every { startSession(any<ClientSessionOptions>()) } returns session
             }
         }
 

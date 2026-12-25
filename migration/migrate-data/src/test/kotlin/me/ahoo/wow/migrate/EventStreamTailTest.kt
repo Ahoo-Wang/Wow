@@ -31,11 +31,64 @@ internal class EventStreamTailTest : EventStreamImporterFixtures() {
         streams.filter { it.version > 2 }.forEach(source::add)
         val created = copyOf(streams.first(), "late", createTime = streams.last().createTime + 1)
         source.add(created)
+        now = created.createTime
         importer(source).tailOnce(order).also {
             it.imported.assert().isEqualTo(3)
         }
         checkpoints.load().of(order)!!.tailedTo.assert().isEqualTo(created.createTime)
         importer(source).tailOnce(order).imported.assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `a stream stamped ahead of the tool's clock takes no later pass past what 9x commits (#10688)`(): Unit = runTest {
+        val first = NineXExample.stream("order-stream-v1.json")
+        val source = InMemoryNineXEventSource(listOf(first))
+        now = first.createTime
+        importer(source).importAll(order)
+        // A 9.x node whose clock ran a day ahead committed it.
+        source.add(copyOf(first, "ahead", createTime = now + DAY))
+        importer(source).tailOnce(order).imported.assert().isEqualTo(1)
+
+        // Committed now, by a right clock, longer after that pass than the look-back reaches.
+        now += HOUR
+        source.add(copyOf(first, "now", createTime = now))
+        importer(source).tailOnce(order).also {
+            it.imported.assert().isEqualTo(1)
+            it.skipped.assert().describedAs("the first, in the look-back, and the one stamped ahead").isEqualTo(2)
+        }
+        checkpoints.load().of(order)!!.tailedTo.assert().isEqualTo(now)
+        // An import run again reads on from where the tail stands, and so does the final pass.
+        now += HOUR
+        source.add(copyOf(first, "import", createTime = now))
+        importer(source).importAll(order).imported.assert().isEqualTo(1)
+        source.add(copyOf(first, "final", createTime = now))
+        importer(source, ImportOptions(lookbackMillis = 0)).tailOnce(order).imported.assert().isEqualTo(1)
+        // Once its time has come, the tail passes it as any other.
+        now += DAY
+        source.add(copyOf(first, "after", createTime = now))
+        importer(source).tailOnce(order).imported.assert().isEqualTo(1)
+        checkpoints.load().of(order)!!.tailedTo.assert().isEqualTo(now)
+    }
+
+    @Test
+    fun `a tail an earlier version took ahead of its clock reads again from the import's start (#10688)`(): Unit = runTest {
+        val first = NineXExample.stream("order-stream-v1.json")
+        val source = InMemoryNineXEventSource(listOf(first))
+        val start = first.createTime
+        now = start
+        importer(source).importAll(order)
+        now = start + 2 * HOUR
+        val ahead = checkpoints.load().of(order)!!.copy(tailedTo = start + DAY, tailedAt = now)
+        listOf<suspend (EventStreamImporter) -> ImportProgress>(
+            { it.importAll(order) },
+            { it.tailOnce(order) },
+        ).forEachIndexed { run, pass ->
+            checkpoints.update { it.with(order, ahead) }
+            // Committed while the tail stood a day ahead: no pass has read it.
+            source.add(copyOf(first, "unread-$run", createTime = start + HOUR))
+            pass(importer(source)).imported.assert().isEqualTo(1)
+        }
+        checkpoints.load().of(order)!!.tailedTo.assert().isEqualTo(start + HOUR)
     }
 
     @Test
@@ -105,7 +158,8 @@ internal class EventStreamTailTest : EventStreamImporterFixtures() {
             val written = (1..WRITES).map { copyOf(first, "written-$it", createTime = start + it * TICK) }
             // Committed between the fifth and the sixth, it becomes visible only once the tail's cursor is past it.
             val late = copyOf(first, "late", createTime = start + 5 * TICK + TICK / 2)
-            val source = SteadyWrites(InMemoryNineXEventSource(listOf(first)), written, late)
+            // The tool's clock goes on with 9.x's: behind it, each pass would read all again and need no look-back.
+            val source = SteadyWrites(InMemoryNineXEventSource(listOf(first)), written, late) { now = it }
             val options = ImportOptions(pageSize = 1, concurrency = 1, lookbackMillis = 10 * TICK)
             now = start
             importer(source, options).importAll(order)
@@ -113,7 +167,9 @@ internal class EventStreamTailTest : EventStreamImporterFixtures() {
             // look-backs long; then one more.
             var passes = 0
             while (source.writing) {
+                val committedTo = now
                 importer(source, options).tailOnce(order)
+                checkpoints.load().of(order)!!.tailedTo.assert().isEqualTo(committedTo)
                 passes++
             }
             importer(source, options).tailOnce(order)
@@ -131,13 +187,15 @@ internal class EventStreamTailTest : EventStreamImporterFixtures() {
         }
 
     /**
-     * A 9.x store under steady writes: each read by commit time first commits the next of [written]; [late], committed
-     * early, becomes visible only at the first read whose cursor is past its commit time, [lateDelay] after it.
+     * A 9.x store under steady writes: each read by commit time first commits the next of [written], telling
+     * [committed] its time; [late], committed early, becomes visible only at the first read whose cursor is past its
+     * commit time, [lateDelay] after it.
      */
     private class SteadyWrites(
         private val nineX: InMemoryNineXEventSource,
         written: List<NineXStream>,
         private val late: NineXStream,
+        private val committed: (Long) -> Unit,
     ) : NineXEventSource by nineX {
         private val pending = ArrayDeque(written)
         private var committedTo = 0L
@@ -157,6 +215,7 @@ internal class EventStreamTailTest : EventStreamImporterFixtures() {
             pending.removeFirstOrNull()?.let {
                 nineX.add(it)
                 committedTo = it.createTime
+                committed(committedTo)
             }
             if (lateDelay == null && after != null && after.createTime > late.createTime) {
                 nineX.add(late)
@@ -169,23 +228,26 @@ internal class EventStreamTailTest : EventStreamImporterFixtures() {
     @Test
     fun `the final pass is the tail only when the tail followed 9x until it stopped`(): Unit = runTest {
         val source = InMemoryNineXEventSource(NineXExample.streams().filter { it.aggregate == order })
-        importer(
-            source
-        ).finalProblem(order, MAX_TAIL_AGE).assert().isEqualTo("the full import of $order has not completed")
+        suspend fun problem(startedAt: Long = now) = importer(source).finalProblem(order, MAX_TAIL_AGE, startedAt)
+        problem().assert().isEqualTo("the full import of $order has not completed")
         checkpoints.save(ImportCheckpoints.EMPTY.with(order, AggregateCheckpoint(startedAt = 1)))
-        importer(source).finalProblem(order, MAX_TAIL_AGE).assert()
-            .isEqualTo("the full import of $order has not completed")
+        problem().assert().isEqualTo("the full import of $order has not completed")
         importer(source).importAll(order)
-        importer(source).finalProblem(order, MAX_TAIL_AGE).assert().isEqualTo("the tail of $order never ran")
+        problem().assert().isEqualTo("the tail of $order never ran")
         importer(source).tailOnce(order)
-        checkpoints.load().of(order)!!.tailedAt.assert().isEqualTo(now)
-        importer(source).finalProblem(order, MAX_TAIL_AGE).assert().isNull()
-        now += MAX_TAIL_AGE + 1
-        importer(source).finalProblem(order, MAX_TAIL_AGE).assert()
-            .isEqualTo(
-                "the tail of $order last ended ${MAX_TAIL_AGE + 1} ms ago, more than $MAX_TAIL_AGE ms: it did not " +
-                    "follow 9.x continuously",
-            )
+        val tailedAt = now
+        checkpoints.load().of(order)!!.tailedAt.assert().isEqualTo(tailedAt)
+        problem().assert().isNull()
+        // #10688: recent when the command started, however long its own check and its wait for the lease then took; and
+        // a pass that ended while the command waited for it is recent too.
+        now += 10 * MAX_TAIL_AGE
+        problem(startedAt = tailedAt + MAX_TAIL_AGE).assert().isNull()
+        problem(startedAt = tailedAt - 1).assert().isNull()
+        // Too old when the command started.
+        problem(startedAt = tailedAt + MAX_TAIL_AGE + 1).assert().isEqualTo(
+            "the tail of $order last ended ${MAX_TAIL_AGE + 1} ms before this command started, more than " +
+                "$MAX_TAIL_AGE ms: it did not follow 9.x continuously",
+        )
     }
 
     @Test
@@ -243,5 +305,7 @@ internal class EventStreamTailTest : EventStreamImporterFixtures() {
         const val MAX_TAIL_AGE = 60_000L
         const val WRITES = 40
         const val TICK = 100L
+        const val HOUR = 3_600_000L
+        const val DAY = 24 * HOUR
     }
 }

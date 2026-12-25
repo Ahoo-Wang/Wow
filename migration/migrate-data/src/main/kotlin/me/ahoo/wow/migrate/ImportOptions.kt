@@ -27,10 +27,11 @@ package me.ahoo.wow.migrate
  *   extended to every payload.
  * - [restart] walks every instance again, ignoring where the last full import stopped: the final complete pass once
  *   9.x has stopped writing (step 3).
- * - [lookbackMillis] is how far before the last commit time it read the tail scans again: 9.x nodes' clocks differ and
- *   a stream becomes visible after its `createTime`, so a stream committed earlier may appear later. A pass ends at the
- *   latest stream committed when it starts ([EventStreamImporter.tailOnce]), so a stream is read by a later pass when
- *   it becomes visible within the look-back of its commit time, the 9.x nodes' clock differences included.
+ * - [lookbackMillis] is how far before the last commit time it read, or before its last pass started where that is
+ *   earlier, the tail scans again: 9.x nodes' clocks differ and a stream becomes visible after its `createTime`, so a
+ *   stream committed earlier may appear later. A pass ends at the latest stream committed when it starts
+ *   ([EventStreamImporter.tailOnce]), so a stream is read by a later pass when it becomes visible within the look-back
+ *   of its commit time, the 9.x nodes' clock differences included.
  * - [maxUnknownRetries] is how often an append whose outcome is unknown is tried again.
  * - [readParallelism] is how many ranges of ids the full import, and the check of the streams before it
  *   ([DecodeCheck]), walk at once, each its own scan of the 9.x store,

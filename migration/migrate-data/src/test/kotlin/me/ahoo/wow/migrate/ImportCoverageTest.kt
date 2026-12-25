@@ -46,21 +46,30 @@ class ImportCoverageTest {
     )
     private val source = InMemoryNineXEventSource(streams.take(2))
 
+    /** The tool's clock: a tail's checkpoint goes no further than it. */
+    private var now = START
+
+    /** 9.x commits [stream] now, by the tool's clock too. */
+    private fun commit(stream: NineXStream) {
+        source.add(stream)
+        now = stream.createTime
+    }
+
     private fun importer(
         options: ImportOptions = ImportOptions(lookbackMillis = LOOKBACK),
         plan: MigrationPlan = NineXExample.plan,
-    ) = EventStreamImporter(source, plan, { log }, checkpoints, options, { START })
+    ) = EventStreamImporter(source, plan, { log }, checkpoints, options, { now })
 
     private fun coverage(
         options: CoverageOptions = CoverageOptions(lookbackMillis = LOOKBACK, marginMillis = 0),
         plan: MigrationPlan = NineXExample.plan,
-        now: Long = START,
+        now: Long = this.now,
     ) = ImportCoverage(source, plan, { log }, checkpoints, options, { printed += it }, clock = { now })
 
     /** The full import, then the tail bringing in versions 3 and 4. */
     private suspend fun tailed() {
         importer().importAll(order)
-        streams.drop(2).forEach(source::add)
+        streams.drop(2).forEach(::commit)
         importer().tailOnce(order).imported.assert().isEqualTo(2)
     }
 
@@ -79,7 +88,7 @@ class ImportCoverageTest {
                 "to ${at(START + 2_000)}, of 1 instances; the log holds the latest of each",
         )
         checkpoints.load().coverageOf(order).assert().isEqualTo(CoverageCheckpoint(START + 2_000))
-        source.add(fifth)
+        commit(fifth)
         importer().tailOnce(order).imported.assert().isEqualTo(1)
         // From where the last check ended, less the look-back: version 4 again, and version 5.
         coverage().check(order).also {
@@ -179,7 +188,7 @@ class ImportCoverageTest {
             // Neither of its two streams was committed since the import started, less the look-back.
             it.streams.assert().isEqualTo(0)
         }
-        streams.drop(2).forEach(source::add)
+        streams.drop(2).forEach(::commit)
         importer().tailOnce(order)
         // Within the margin before the tail's checkpoint, the tail may still be reading what is visible late.
         coverage(CoverageOptions(lookbackMillis = LOOKBACK, marginMillis = 2_000)).check(order).also {

@@ -13,10 +13,13 @@
 
 package me.ahoo.wow.migrate
 
+import com.mongodb.ClientSessionOptions
 import com.mongodb.ErrorCategory
 import com.mongodb.MongoCommandException
 import com.mongodb.MongoWriteException
+import com.mongodb.ReadConcern
 import com.mongodb.ReadPreference
+import com.mongodb.TransactionOptions
 import com.mongodb.WriteConcern
 import com.mongodb.client.ClientSession
 import com.mongodb.client.MongoClient
@@ -29,6 +32,7 @@ import com.mongodb.client.model.Updates
 import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoIndexDefinition
+import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.postgres.PostgresConnections
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.spi.Ddl
@@ -37,6 +41,7 @@ import org.bson.Document
 import org.bson.types.ObjectId
 import java.sql.Connection
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import javax.sql.DataSource
 
 /**
@@ -260,6 +265,9 @@ internal class PostgresCheckpointTable(
  * Its collections follow the target's [ddl], as the stores' do: `auto` creates them, `validate` only checks that both
  * collections and the keys' index exist, and `none` does neither. Both are recorded in `wow_format` at [FORMAT], as
  * the stores' are ([MongoFormat.claim]): a collection that exists without its record is refused.
+ *
+ * Its database is opened as the stores' are, whatever the client's defaults ([MongoDatabases.of]): majority writes and
+ * primary reads. An identity lost on a failover would be recorded anew, and refuse every checkpoint.
  */
 internal class MongoCheckpointTable(
     private val client: MongoClient,
@@ -267,7 +275,7 @@ internal class MongoCheckpointTable(
     private val clock: () -> Long = System::currentTimeMillis,
     private val ddl: Ddl = Ddl.AUTO,
 ) : CheckpointTable {
-    private val database = MongoDatabases.plainDocuments(client.getDatabase(databaseName))
+    private val database = MongoDatabases.of(client, databaseName)
     private val checkpoints: MongoCollection<Document> = database.getCollection(CHECKPOINTS)
     private val keys: MongoCollection<Document> = database.getCollection(KEYS)
 
@@ -396,9 +404,6 @@ internal class MongoCheckpointTable(
                     "the migration tool. The target's identity, which the checkpoints record, is kept there.",
             )
         }
-        // Majority and primary: an identity lost on a failover would be recorded anew, and refuse every checkpoint.
-        val checkpoints = checkpoints.withWriteConcern(WriteConcern.MAJORITY)
-            .withReadPreference(ReadPreference.primary())
         try {
             checkpoints.insertOne(
                 Document(ID, CheckpointTable.IDENTITY)
@@ -416,9 +421,10 @@ internal class MongoCheckpointTable(
     /**
      * Runs [write] in a transaction with [admit] of the fences, which also writes the checkpoints' document (when
      * there is one): a concurrent write of it then conflicts, and the transaction runs again, reading the new fences.
+     * All its runs together are bounded by [FENCED]'s timeout.
      */
     private fun fenced(name: String, admit: (Map<String, Long>) -> Unit, write: (ClientSession) -> Unit) {
-        client.startSession().use { session ->
+        client.startSession(FENCED).use { session ->
             session.withTransaction<Unit> {
                 val stored = checkpoints.find(session, Filters.eq(ID, name)).first()
                 admit(stored?.let(::fencesOf).orEmpty())
@@ -451,6 +457,20 @@ internal class MongoCheckpointTable(
         private const val PREPARE_KEY = "prepare_key"
         private const val IMPORTED_KEY = "imported_key"
         private const val TARGET = "target"
+
+        /**
+         * A transaction takes its settings from its session, not from the collections, and what a session does not name
+         * from the client: a read preference or a read concern no transaction may have among them. Without a timeout of
+         * its own the driver refuses the calls of the collections, which have one.
+         */
+        private val FENCED: ClientSessionOptions = ClientSessionOptions.builder().defaultTransactionOptions(
+            TransactionOptions.builder()
+                .readPreference(ReadPreference.primary())
+                .readConcern(ReadConcern.MAJORITY)
+                .writeConcern(WriteConcern.MAJORITY)
+                .timeout(MongoTimeouts.OPERATION.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+                .build(),
+        ).build()
         private val KEYS_INDEX_DEF = MongoIndexDefinition(
             Indexes.ascending(CHECKPOINT, PREPARE_KEY, ID),
             IndexOptions().name(KEYS_INDEX),

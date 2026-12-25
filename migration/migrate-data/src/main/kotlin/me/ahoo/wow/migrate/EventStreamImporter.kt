@@ -123,7 +123,7 @@ internal class EventStreamImporter(
         checkpoint: AggregateCheckpoint,
         stats: ImportStats,
     ) {
-        val from = (checkpoint.tailedTo ?: checkpoint.startedAt) - options.lookbackMillis
+        val from = checkpoint.tailFrom() - options.lookbackMillis
         val changed = stats.timed(stats.read) {
             blocking { source.changedSince(aggregate, from, plan.excludedIds(aggregate)) }
         }
@@ -277,7 +277,11 @@ internal class EventStreamImporter(
     /**
      * One pass of the tail of [aggregate]: imports what 9.x committed since the last pass, less the look-back window,
      * up to the latest stream committed when the pass starts, and moves the tail's checkpoint to the latest commit time
-     * it read. Its full import must be complete.
+     * it read, or to when the pass started, by the tool's clock, where that is earlier. Its full import must be complete.
+     *
+     * The checkpoint goes no further than that because 9.x's nodes stamp a stream by their own clocks: past one a clock
+     * a day ahead stamped, the later passes, the import's and the final one's too, would read nothing 9.x commits that
+     * day (#10688). The streams stamped ahead are read by each pass until their time has come.
      *
      * The pass ends there because, read to the end, a pass would not end while 9.x writes steadily, and its cursor only
      * goes forward: a stream that becomes visible after the cursor went past its commit time is left to the next pass,
@@ -288,15 +292,16 @@ internal class EventStreamImporter(
      * each pass reads ([NineXEventSource.unplaced]).
      */
     suspend fun tailOnce(aggregate: NineXAggregate): ImportProgress {
+        val passStartedAt = clock()
         val aggregatePlan = plan.of(aggregate)
         val checkpoint = checkpoints.load().of(aggregate)
         if (checkpoint == null || !checkpoint.completed) {
             throw MigrationException("The full import of $aggregate has not completed: run the import before the tail.")
         }
-        val stats = ImportStats(aggregate, clock(), clock)
+        val stats = ImportStats(aggregate, passStartedAt, clock)
         val reached = HashMap<NineXAggregateId, Int>()
-        val from = (checkpoint.tailedTo ?: checkpoint.startedAt) - options.lookbackMillis
-        var latest = checkpoint.tailedTo ?: checkpoint.startedAt
+        var latest = checkpoint.tailFrom()
+        val from = latest - options.lookbackMillis
         val excluded = plan.excludedIds(aggregate)
         val until = stats.timed(stats.read) { blocking { source.lastCommitted(aggregate, excluded) } }
         val unplaced = blocking { source.unplaced(aggregate, options.pageSize, excluded) }
@@ -317,7 +322,7 @@ internal class EventStreamImporter(
         }
         stats.timed(stats.checkpoint) {
             cutover?.record()
-            save(aggregate, checkpoint.copy(tailedTo = latest, tailedAt = clock()))
+            save(aggregate, checkpoint.copy(tailedTo = minOf(latest, passStartedAt), tailedAt = clock()))
         }
         return stats.report(done = true).also(progress)
     }
@@ -371,18 +376,20 @@ internal class EventStreamImporter(
 
     /**
      * Why the final pass of [aggregate] cannot be its tail (step 3): its full import has not completed,
-     * the tail never ran, or its last pass ended more than [maxTailAgeMillis] ago, so it did not follow 9.x
-     * continuously; null when it can. A final pass that cannot be the tail is `import --restart`.
+     * the tail never ran, or its last pass ended more than [maxTailAgeMillis] before [commandStartedAt], so it did not
+     * follow 9.x continuously; null when it can. A final pass that cannot be the tail is `import --restart`. The age is
+     * the tail's when the command started: what the command itself then took, its mapping check over the whole store and
+     * its wait for the checkpoints' lease, is no time the tail did not follow (#10688).
      */
-    suspend fun finalProblem(aggregate: NineXAggregate, maxTailAgeMillis: Long): String? {
+    suspend fun finalProblem(aggregate: NineXAggregate, maxTailAgeMillis: Long, commandStartedAt: Long): String? {
         val checkpoint = checkpoints.load().of(aggregate)
         val tailedAt = checkpoint?.tailedAt
         return when {
             checkpoint == null || !checkpoint.completed -> "the full import of $aggregate has not completed"
             tailedAt == null -> "the tail of $aggregate never ran"
-            clock() - tailedAt > maxTailAgeMillis ->
-                "the tail of $aggregate last ended ${clock() - tailedAt} ms ago, more than $maxTailAgeMillis ms: it " +
-                    "did not follow 9.x continuously"
+            commandStartedAt - tailedAt > maxTailAgeMillis ->
+                "the tail of $aggregate last ended ${commandStartedAt - tailedAt} ms before this command started, more " +
+                    "than $maxTailAgeMillis ms: it did not follow 9.x continuously"
 
             else -> null
         }

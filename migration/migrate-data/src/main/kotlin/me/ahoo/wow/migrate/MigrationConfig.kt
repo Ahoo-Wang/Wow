@@ -278,8 +278,8 @@ internal data class MigrationConfig(
  * - [lookbackMillis] is how far before the tail's checkpoint the pass reads again (60 s by default): it covers the
  *   clocks of 9.x's nodes and the commits in flight when 9.x stopped, whose `createTime` is set before the write is
  *   visible. Size it as twice the larger of the measured clock skew and the slowest 9.x commit latency.
- * - [maxTailAgeMillis] is how recent the tail's last pass must be for it to count as following 9.x continuously; an
- *   older one, or none, fails the pass: run `import --restart` then.
+ * - [maxTailAgeMillis] is how recent the tail's last pass must be, when the command starts, for it to count as
+ *   following 9.x continuously; an older one, or none, fails the pass: run `import --restart` then.
  */
 internal data class FinalPassConfig(val lookbackMillis: Long = 60_000, val maxTailAgeMillis: Long = 600_000) {
     init {

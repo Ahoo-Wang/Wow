@@ -28,8 +28,9 @@ import java.util.concurrent.ConcurrentHashMap
  *   look-back window, so nothing committed while the full import ran is missed;
  * - [ranges] are the ranges of ids the full import walks at once ([ImportOptions.readParallelism]), chosen when it
  *   first starts and kept until it completes, each with where it stands; [completed] is set once every range is;
- * - [tailedTo] is the latest commit time the tail has read, and [tailedAt] when its last pass ended, by the tool's
- *   clock: the final pass (`import --final`) takes the tail as continuous only when that pass is recent.
+ * - [tailedTo] is the latest commit time the tail has read, no later than its last pass started, and [tailedAt] when
+ *   that pass ended, by the tool's clock: the final pass (`import --final`) takes the tail as continuous only when that
+ *   pass is recent.
  *
  * Resuming repeats, in each range, at most the pages of instances the import had in flight (two, and the one it had
  * read ahead), whose streams the import finds already in the log and skips.
@@ -41,6 +42,13 @@ internal data class AggregateCheckpoint(
     val tailedAt: Long? = null,
     val ranges: List<RangeCheckpoint>? = null,
 ) {
+    /**
+     * The commit time up to which every stream 9.x committed was read, but for the look-back: [tailedTo], or [startedAt]
+     * where no tail ran, or where [tailedTo] is later than [tailedAt]. An earlier version's tail recorded it so once it
+     * had read a stream stamped ahead of its clock, and may have read nothing 9.x committed since (#10688).
+     */
+    fun tailFrom(): Long = tailedTo?.takeIf { it <= (tailedAt ?: it) } ?: startedAt
+
     /** This checkpoint with its range [index] moved to [range]. */
     fun withRange(index: Int, range: RangeCheckpoint): AggregateCheckpoint =
         copy(ranges = ranges!!.toMutableList().also { it[index] = range })

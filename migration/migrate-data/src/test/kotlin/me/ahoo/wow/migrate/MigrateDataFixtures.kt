@@ -137,8 +137,12 @@ internal abstract class MigrateDataFixtures {
     /** How a command forces the files it writes itself, the map draft. */
     protected var files: DurableFiles = DurableFiles()
 
+    /** The clock a command reads when it starts. */
+    protected var clock: () -> Long = System::currentTimeMillis
+
     protected fun run(vararg args: String, running: () -> Boolean = { true }): Int =
-        MigrateData(PrintStream(output, true), { _, _ -> connections }, running, files = files).run(args.toList())
+        MigrateData(PrintStream(output, true), { _, _ -> connections }, running, files = files, clock = clock)
+            .run(args.toList())
 
     protected val printed: String get() = output.toString()
 
