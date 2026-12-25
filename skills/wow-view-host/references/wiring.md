@@ -55,7 +55,7 @@ export async function datasetBindings(
 
 Call `refresh` at start and again on the host's own schedule; keep the bindings in React state so the navigation follows.
 
-Set a timeout on that fetcher (`fetcher.timeout = 60_000`, or `new Fetcher({ timeout })`): `@ahoo-wang/fetcher` has none by default and the engine times no query, so a server that takes the connection and never answers leaves a view opening for ever and holds the engine's query slots, starving the other panels of a board. A query past the timeout fails like any other, with its retry. 
+Set a timeout on that fetcher (`fetcher.timeout = 60_000`, or `new Fetcher({ timeout })`): `@ahoo-wang/fetcher` has none by default and the engine times no query, so a server that takes the connection and never answers leaves a view opening for ever and holds the engine's query slots, starving the other panels of a board. A query past the timeout fails like any other, with its retry. This needs `@ahoo-wang/fetcher` 6 or later: fetcher 5 ignores its timeout when a request carries a `signal`, and every query of the engine carries one.
 
 ## The engine: once, at the application's start
 

@@ -31,6 +31,7 @@ import {
   CONSOLE_CONFIG_PATH,
   DEFAULT_CONSOLE_CONFIG,
   loadConsoleConfig,
+  REQUEST_TIMEOUT,
 } from "@ahoo-wang/wow-console-kit";
 
 function jsonResponse(status: number, body: string): Response {
@@ -54,6 +55,7 @@ describe("loadConsoleConfig", () => {
     expect(fetchMock).toHaveBeenCalledWith(CONSOLE_CONFIG_PATH, {
       cache: "no-store",
       headers: { Accept: "application/json" },
+      signal: expect.any(AbortSignal),
     });
     expect(config).toEqual({
       viewStore: { enabled: true, basePath: "/api/v1" },
@@ -74,57 +76,95 @@ describe("loadConsoleConfig", () => {
     });
   });
 
-  it("falls back to default config on 404, network error, malformed JSON, or external basePath", async () => {
+  it("gives the default configuration on 404 alone", async () => {
     await expect(
-      loadConsoleConfig(vi.fn(async () => new Response("Not Found", { status: 404 }))),
+      loadConsoleConfig(vi.fn(async () => new Response("no", { status: 404 }))),
     ).resolves.toEqual(DEFAULT_CONSOLE_CONFIG);
+  });
 
+  it.each([401, 403, 500, 502, 503])("fails on %i", async (status) => {
+    await expect(
+      loadConsoleConfig(vi.fn(async () => new Response("no", { status }))),
+    ).rejects.toMatchObject({ failure: "status", status });
+  });
+
+  it("fails when the server cannot be reached", async () => {
     await expect(
       loadConsoleConfig(vi.fn(async () => Promise.reject(new Error("offline")))),
-    ).resolves.toEqual(DEFAULT_CONSOLE_CONFIG);
+    ).rejects.toMatchObject({ failure: "unreachable" });
+  });
 
-    await expect(
-      loadConsoleConfig(vi.fn(async () => jsonResponse(200, "{not-json"))),
-    ).resolves.toEqual(DEFAULT_CONSOLE_CONFIG);
+  it.each([
+    ["a page", "<html>sign in, secret</html>"],
+    ["null", "null"],
+    ["no view store", "{}"],
+    ["enabled as text", '{"viewStore":{"enabled":"true","basePath":""}}'],
+    ...["https://evil.example", "//evil.example", "/\\evil.example"].map(
+      (basePath) => [
+        `the base path ${basePath}`,
+        JSON.stringify({ viewStore: { enabled: true, basePath } }),
+      ],
+    ),
+  ])("fails on an unreadable body, quoting none of it: %s", async (_what, body) => {
+    const error = await loadConsoleConfig(
+      vi.fn(async () => jsonResponse(200, body)),
+    ).catch((caught: unknown) => caught);
+    expect(error).toMatchObject({
+      failure: "unreadable",
+      message: "GET /console-config.json: unreadable",
+    });
+    expect((error as Error).cause).toBeUndefined();
+  });
 
-    await expect(
-      loadConsoleConfig(
-        vi.fn(async () =>
-          jsonResponse(
-            200,
-            JSON.stringify({
-              viewStore: { enabled: true, basePath: "https://evil.example" },
+  it("gives up after the request timeout", async () => {
+    // Vitest's fake timers do not drive AbortSignal.timeout.
+    const limit = new AbortController();
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(limit.signal);
+    try {
+      const read = loadConsoleConfig(
+        vi.fn<typeof fetch>(
+          (_input, init) =>
+            new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener("abort", () =>
+                reject(new DOMException("timed out", "TimeoutError")),
+              );
             }),
-          ),
         ),
-      ),
-    ).resolves.toEqual(DEFAULT_CONSOLE_CONFIG);
+      );
+      limit.abort();
+      await expect(read).rejects.toMatchObject({ failure: "timeout" });
+      expect(timeout).toHaveBeenCalledWith(REQUEST_TIMEOUT);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
 
-    await expect(
-      loadConsoleConfig(
-        vi.fn(async () =>
-          jsonResponse(
-            200,
-            JSON.stringify({
-              viewStore: { enabled: true, basePath: "//evil.example" },
+  it("gives up when the response body stalls past the request timeout", async () => {
+    const limit = new AbortController();
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(limit.signal);
+    try {
+      const read = loadConsoleConfig(
+        vi.fn<typeof fetch>(async (_input, init) => ({
+          ok: true,
+          status: 200,
+          text: () =>
+            new Promise<string>((_resolve, reject) => {
+              init?.signal?.addEventListener("abort", () =>
+                reject(new DOMException("timed out", "TimeoutError")),
+              );
             }),
-          ),
-        ),
-      ),
-    ).resolves.toEqual(DEFAULT_CONSOLE_CONFIG);
-
-    await expect(
-      loadConsoleConfig(
-        vi.fn(async () =>
-          jsonResponse(
-            200,
-            JSON.stringify({
-              viewStore: { enabled: true, basePath: "/\\evil.example" },
-            }),
-          ),
-        ),
-      ),
-    ).resolves.toEqual(DEFAULT_CONSOLE_CONFIG);
+        }) as Response),
+      );
+      await Promise.resolve();
+      limit.abort();
+      await expect(read).rejects.toMatchObject({ failure: "timeout" });
+    } finally {
+      timeout.mockRestore();
+    }
   });
 });
 

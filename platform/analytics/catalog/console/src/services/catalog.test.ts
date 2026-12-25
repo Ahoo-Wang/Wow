@@ -15,7 +15,7 @@ import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
 import { DatasetResources } from "@ahoo-wang/wow-view-engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CallerStore, type CatalogCaller } from "./caller.ts";
-import { noRefresh } from "@ahoo-wang/wow-console-kit";
+import { noRefresh, REQUEST_TIMEOUT } from "@ahoo-wang/wow-console-kit";
 import { SOURCES } from "@/views/sources.ts";
 import { createCatalogServices } from "./catalog.ts";
 import { accessToken } from "@ahoo-wang/wow-console-kit/testing";
@@ -70,6 +70,11 @@ describe("the catalog services", () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     localStorage.clear();
+  });
+
+  it("wait for an answer no longer than the request timeout", () => {
+    const { fetcher } = createCatalogServices(new TokenStorage(), new CallerStore(null));
+    expect(fetcher.timeout).toBe(REQUEST_TIMEOUT);
   });
 
   it("send the CoSec token signed in, and no CoSec-App-Id: the app is the token's", async () => {

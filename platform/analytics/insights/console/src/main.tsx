@@ -18,31 +18,30 @@ import "./index.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
+import { Bootstrap } from "@/app/Bootstrap.tsx";
 import { InsightsProvider } from "@/app/InsightsContext.tsx";
 import { I18nProvider } from "@/i18n.tsx";
 import { insightsRoutes } from "@/router.tsx";
-import { loadConsoleConfig } from "@ahoo-wang/wow-console-kit";
+import type { ConsoleConfig } from "@ahoo-wang/wow-console-kit";
 import { createInsightsServices } from "@/services/insights.ts";
 
-async function bootstrap() {
-  const config = await loadConsoleConfig();
+const root = document.getElementById("root");
+if (!root) throw new Error("Root container #root not found.");
+
+function start(config: ConsoleConfig) {
   const services = createInsightsServices({ config });
   const router = createBrowserRouter(insightsRoutes);
-
-  const rootElement = document.getElementById("root");
-  if (!rootElement) {
-    throw new Error("Root container #root not found.");
-  }
-
-  createRoot(rootElement).render(
-    <StrictMode>
-      <I18nProvider>
-        <InsightsProvider services={services}>
-          <RouterProvider router={router} />
-        </InsightsProvider>
-      </I18nProvider>
-    </StrictMode>,
+  return (
+    <InsightsProvider services={services}>
+      <RouterProvider router={router} />
+    </InsightsProvider>
   );
 }
 
-void bootstrap();
+createRoot(root).render(
+  <StrictMode>
+    <I18nProvider>
+      <Bootstrap start={start} />
+    </I18nProvider>
+  </StrictMode>,
+);

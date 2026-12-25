@@ -16,37 +16,33 @@ import { createRoot } from "react-dom/client";
 import { createHashRouter, RouterProvider } from "react-router";
 import "@ahoo-wang/wow-view-engine/styles.css";
 import "./index.css";
+import { Bootstrap } from "@/app/Bootstrap.tsx";
 import { ErrorBoundary } from "@/app/ErrorBoundary.tsx";
 import { ServicesProvider } from "@/app/services.tsx";
 import { I18nProvider } from "@/i18n.tsx";
 import { ROUTES } from "@/router.tsx";
 import { createCatalogServices } from "@/services/catalog.ts";
-import { loadConsoleConfig } from "@ahoo-wang/wow-console-kit";
+import type { ConsoleConfig } from "@ahoo-wang/wow-console-kit";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("The console's root element #root was not found.");
 
-async function start(): Promise<void> {
-  const config = await loadConsoleConfig();
-  const services = createCatalogServices(
-    undefined,
-    undefined,
-    undefined,
-    config,
-  );
+function start(config: ConsoleConfig) {
+  const services = createCatalogServices(undefined, undefined, undefined, config);
   const router = createHashRouter(ROUTES);
-
-  createRoot(root!).render(
-    <StrictMode>
-      <ErrorBoundary>
-        <I18nProvider>
-          <ServicesProvider services={services}>
-            <RouterProvider router={router} />
-          </ServicesProvider>
-        </I18nProvider>
-      </ErrorBoundary>
-    </StrictMode>,
+  return (
+    <ServicesProvider services={services}>
+      <RouterProvider router={router} />
+    </ServicesProvider>
   );
 }
 
-void start();
+createRoot(root).render(
+  <StrictMode>
+    <ErrorBoundary>
+      <I18nProvider>
+        <Bootstrap start={start} />
+      </I18nProvider>
+    </ErrorBoundary>
+  </StrictMode>,
+);

@@ -14,7 +14,7 @@
 import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CallerStore, type OpsCaller } from "./caller.ts";
-import { noRefresh } from "@ahoo-wang/wow-console-kit";
+import { noRefresh, REQUEST_TIMEOUT } from "@ahoo-wang/wow-console-kit";
 import { createOpsServices } from "./ops.ts";
 import { accessToken } from "@ahoo-wang/wow-console-kit/testing";
 import { DevelopmentCallerHeaders } from "@ahoo-wang/wow-client";
@@ -69,6 +69,11 @@ describe("the ops services", () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     localStorage.clear();
+  });
+
+  it("wait for an answer no longer than the request timeout", () => {
+    const { fetcher } = createOpsServices(new TokenStorage(), new CallerStore(null));
+    expect(fetcher.timeout).toBe(REQUEST_TIMEOUT);
   });
 
   it("send the CoSec token signed in, and no CoSec-App-Id: the app is the token's", async () => {

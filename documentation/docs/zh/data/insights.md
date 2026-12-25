@@ -81,7 +81,7 @@ wow:
       # base-path: /api
 ```
 
-- Insights 前端在启动时从 `GET /console-config.json` 读取该配置。
+- Insights 前端在启动时从 `GET /console-config.json` 读取该配置。门户前方的网关须允许匿名访问 `GET /console-config.json`：除 `404` 外的任何读取失败都会阻止控制台启动。
 - 设置 `upstream-url` 会启用 `platform/console-relay`，同源代理 `/view-store/**` 到 `view-store-service`，无需将视图存储直接暴露给浏览器。
 - 若网关已将 `/view-store/**` 路由在同一域名下，留空 `upstream-url` 并按需配置 `base-path` 即可。
 

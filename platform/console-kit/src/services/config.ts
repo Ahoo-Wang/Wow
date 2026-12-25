@@ -11,6 +11,8 @@
  * limitations under the License.
  */
 
+import { REQUEST_TIMEOUT } from "./requestTimeout.js";
+
 /** Runtime view store settings served by `GET /console-config.json`. */
 export interface ConsoleViewStoreConfig {
   readonly enabled: boolean;
@@ -22,7 +24,7 @@ export interface ConsoleConfig {
   readonly viewStore: ConsoleViewStoreConfig;
 }
 
-/** Backwards-compatible default: keep saved views in browser storage. */
+/** What a server that has no such route (404) gives: saved views stay in browser storage. */
 export const DEFAULT_CONSOLE_CONFIG: ConsoleConfig = {
   viewStore: {
     enabled: false,
@@ -51,43 +53,82 @@ function normalizeBasePath(value: unknown): string | null {
   return trimmed.replace(/\/+$/, "");
 }
 
-function parseConsoleConfig(raw: unknown): ConsoleConfig {
-  if (typeof raw !== "object" || raw === null) return DEFAULT_CONSOLE_CONFIG;
-  const viewStore = (raw as { viewStore?: unknown }).viewStore;
-  if (typeof viewStore !== "object" || viewStore === null) {
-    return DEFAULT_CONSOLE_CONFIG;
+/**
+ * Why the configuration could not be read: the server answered with an error
+ * (`status`), did not answer within {@link REQUEST_TIMEOUT} (`timeout`) or at
+ * all (`unreachable`), or answered something that is no configuration
+ * (`unreadable`).
+ */
+export type ConsoleConfigFailure =
+  | "status"
+  | "timeout"
+  | "unreachable"
+  | "unreadable";
+
+/** The configuration could not be read. Its message quotes nothing of the answer's body. */
+export class ConsoleConfigError extends Error {
+  override readonly name = "ConsoleConfigError";
+
+  constructor(
+    readonly failure: ConsoleConfigFailure,
+    /** The answer's status, for a `status` failure. */
+    readonly status?: number,
+    options?: ErrorOptions,
+  ) {
+    super(
+      `GET ${CONSOLE_CONFIG_PATH}: ${failure}${status === undefined ? "" : ` ${status}`}`,
+      options,
+    );
   }
-  const { enabled, basePath } = viewStore as {
+}
+
+function parseConsoleConfig(body: string): ConsoleConfig {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(body);
+  } catch {
+    // The SyntaxError quotes the body, which may be a gateway's own page.
+    throw new ConsoleConfigError("unreadable");
+  }
+  const viewStore = (raw as { viewStore?: unknown } | null)?.viewStore;
+  const { enabled, basePath } = (viewStore ?? {}) as {
     enabled?: unknown;
     basePath?: unknown;
   };
   const normalizedBasePath = normalizeBasePath(basePath);
-  if (normalizedBasePath === null) return DEFAULT_CONSOLE_CONFIG;
-  return {
-    viewStore: {
-      enabled: enabled === true,
-      basePath: normalizedBasePath,
-    },
-  };
+  if (typeof enabled !== "boolean" || normalizedBasePath === null)
+    throw new ConsoleConfigError("unreadable");
+  return { viewStore: { enabled, basePath: normalizedBasePath } };
 }
 
 /**
- * Reads runtime console configuration from `GET /console-config.json` before
- * mounting the app. Falls back to {@link DEFAULT_CONSOLE_CONFIG} on 404,
- * network error, or malformed JSON so local development without a server stays
- * backwards-compatible.
+ * Reads the runtime console configuration from `GET /console-config.json`,
+ * before the console starts. Only a 404 gives {@link DEFAULT_CONSOLE_CONFIG}:
+ * the console's own server always answers this route, so any other failure is
+ * a {@link ConsoleConfigError} and never "there is no view store".
  */
 export async function loadConsoleConfig(
   fetchImpl: typeof fetch = fetch,
 ): Promise<ConsoleConfig> {
+  // Over the body too, not the head alone.
+  const signal = AbortSignal.timeout(REQUEST_TIMEOUT);
+  let response: Response;
+  let body: string;
   try {
-    const response = await fetchImpl(CONSOLE_CONFIG_PATH, {
+    response = await fetchImpl(CONSOLE_CONFIG_PATH, {
       cache: "no-store",
       headers: { Accept: "application/json" },
+      signal,
     });
-    if (!response.ok) return DEFAULT_CONSOLE_CONFIG;
-    return parseConsoleConfig(await response.json());
-  } catch {
-    return DEFAULT_CONSOLE_CONFIG;
+    body = response.ok ? await response.text() : "";
+  } catch (cause) {
+    throw new ConsoleConfigError(
+      signal.aborted ? "timeout" : "unreachable",
+      undefined,
+      { cause },
+    );
   }
+  if (response.status === 404) return DEFAULT_CONSOLE_CONFIG;
+  if (!response.ok) throw new ConsoleConfigError("status", response.status);
+  return parseConsoleConfig(body);
 }

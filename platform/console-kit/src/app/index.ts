@@ -12,6 +12,10 @@
  */
 
 export {
+  ConsoleBootstrap,
+  type ConsoleBootstrapProps,
+} from "./ConsoleBootstrap.js";
+export {
   ConsoleCallerForm,
   type CallerFormLabels,
   type ConsoleCallerFormProps,
