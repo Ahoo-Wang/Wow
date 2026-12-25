@@ -18,24 +18,11 @@ import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
-import me.ahoo.wow.api.query.AndFilter
-import me.ahoo.wow.api.query.BetweenFilter
-import me.ahoo.wow.api.query.EqualFilter
-import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.FilterExpression
-import me.ahoo.wow.api.query.GreaterThanFilter
-import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
-import me.ahoo.wow.api.query.InFilter
-import me.ahoo.wow.api.query.LessThanFilter
-import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.MatchAllFilter
-import me.ahoo.wow.api.query.NorFilter
-import me.ahoo.wow.api.query.NotEqualFilter
-import me.ahoo.wow.api.query.NotInFilter
-import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.query.dataset.DatasetAccessSql
+import me.ahoo.wow.query.dataset.DatasetFloatPlan
 import me.ahoo.wow.query.dataset.SqlAccessDialect
-import me.ahoo.wow.query.filter.predicateField
 
 /**
  * ClickHouse non-finite float guards (#10747): detects float columns read by filters, sorts, groups, and metrics, and
@@ -124,23 +111,12 @@ internal object ClickHouseFloatGuards {
     fun groupGuards(
         query: AggregationQuery,
         compiler: ClickHouseFilterCompiler,
-    ): List<Pair<TypedColumn, String>> = buildList {
-        query.groupBy.forEach { group ->
-            val message = "Aggregation group [${group.alias}] must be finite."
-            val cols = when (group) {
-                is AggregationGroup.Terms -> group.expression?.let { floatColumnsIn(compiler, it) }
-                    ?: listOfNotNull(
-                        group.field?.let(compiler::columnOf)?.takeIf { it.family == ClickHouseTypeFamily.FLOAT },
-                    )
-                is AggregationGroup.Histogram -> group.expression?.let { floatColumnsIn(compiler, it) }
-                    ?: listOfNotNull(
-                        group.field?.let(compiler::columnOf)?.takeIf { it.family == ClickHouseTypeFamily.FLOAT },
-                    )
-                is AggregationGroup.DateHistogram, is AggregationGroup.DatePart -> emptyList()
-            }
-            cols.forEach { add(it to message) }
-        }
-    }
+    ): List<Pair<TypedColumn, String>> = DatasetFloatPlan.groupFloatGuards(
+        query,
+        compiler::columnOf,
+        { it.family == ClickHouseTypeFamily.FLOAT },
+        TypedColumn::name,
+    )
 
     /**
      * Per-metric inner `HAVING` guards, evaluated on every group BEFORE outer `HAVING` and `LIMIT`:
@@ -169,26 +145,30 @@ internal object ClickHouseFloatGuards {
     fun splitFloatConjuncts(
         compiler: ClickHouseFilterCompiler,
         filter: FilterExpression,
-    ): Pair<FilterExpression, FilterExpression> {
-        val conjuncts = ArrayList<FilterExpression>()
-        flattenAnd(filter, conjuncts)
-        val (floatSide, nonFloatSide) = conjuncts.partition { floatColumnsIn(compiler, it).isNotEmpty() }
-        return combineAnd(nonFloatSide) to combineAnd(floatSide)
-    }
+    ): Pair<FilterExpression, FilterExpression> = DatasetFloatPlan.splitFloatConjuncts(
+        filter,
+        compiler::columnOf,
+        { it.family == ClickHouseTypeFamily.FLOAT },
+        TypedColumn::name,
+    )
 
     /** Distinct `FLOAT` columns whose numeric values are compared or computed by [filter]. */
-    fun floatColumnsIn(compiler: ClickHouseFilterCompiler, filter: FilterExpression): List<TypedColumn> {
-        val found = LinkedHashMap<String, TypedColumn>()
-        collectFloatColumns(compiler, filter, found)
-        return found.values.toList()
-    }
+    fun floatColumnsIn(compiler: ClickHouseFilterCompiler, filter: FilterExpression): List<TypedColumn> =
+        DatasetFloatPlan.floatColumnsIn(
+            filter,
+            compiler::columnOf,
+            { it.family == ClickHouseTypeFamily.FLOAT },
+            TypedColumn::name,
+        )
 
     /** Distinct `FLOAT` columns referenced by [expression]. */
-    fun floatColumnsIn(compiler: ClickHouseFilterCompiler, expression: AggregationExpression): List<TypedColumn> {
-        val found = LinkedHashMap<String, TypedColumn>()
-        collectFloatColumns(compiler, expression, found)
-        return found.values.toList()
-    }
+    fun floatColumnsIn(compiler: ClickHouseFilterCompiler, expression: AggregationExpression): List<TypedColumn> =
+        DatasetFloatPlan.floatColumnsIn(
+            expression,
+            compiler::columnOf,
+            { it.family == ClickHouseTypeFamily.FLOAT },
+            TypedColumn::name,
+        )
 
     private fun MutableList<String>.addMetricFilterGuards(
         compiler: ClickHouseFilterCompiler,
@@ -230,25 +210,13 @@ internal object ClickHouseFloatGuards {
     private fun metricFloatInputs(
         compiler: ClickHouseFilterCompiler,
         metric: AggregationMetric,
-    ): List<Pair<TypedColumn, String?>> = when (metric) {
-        is AggregationMetric.Numeric -> floatColumnsIn(compiler, metric.expression).map { it to null }
-        is AggregationMetric.DistinctCount -> floatColumnsIn(compiler, metric.expression).map { it to null }
-        is AggregationMetric.Percentile -> floatColumnsIn(compiler, metric.expression).map { it to null }
-        is AggregationMetric.Any -> listOfNotNull(
-            compiler.columnOf(metric.field).takeIf { it.family == ClickHouseTypeFamily.FLOAT }?.let { it to null },
-        )
-        is AggregationMetric.Edge -> buildList {
-            val orderBy = checkNotNull(metric.orderBy) { "Admission names every FIRST / LAST orderBy." }
-            val orderCol = compiler.columnOf(orderBy)
-            val valueCol = compiler.columnOf(metric.field)
-            if (orderCol.family == ClickHouseTypeFamily.FLOAT) {
-                add(orderCol to "isNotNull(${compiler.column(metric.field)})")
-            }
-            if (valueCol.family == ClickHouseTypeFamily.FLOAT) {
-                add(valueCol to "isNotNull(${compiler.column(orderBy)})")
-            }
-        }
-        is AggregationMetric.Count, is AggregationMetric.Derived -> emptyList()
+    ): List<Pair<TypedColumn, String?>> = DatasetFloatPlan.metricFloatInputs(
+        metric,
+        compiler::columnOf,
+        { it.family == ClickHouseTypeFamily.FLOAT },
+        TypedColumn::name,
+    ).map { (col, requiredNotNullField) ->
+        col to requiredNotNullField?.let { "isNotNull(${compiler.column(it)})" }
     }
 
     private fun isFloatingOutput(compiler: ClickHouseFilterCompiler, metric: AggregationMetric): Boolean =
@@ -261,57 +229,4 @@ internal object ClickHouseFloatGuards {
             is AggregationMetric.Percentile -> true
             else -> false
         }
-
-    private fun collectFloatColumns(
-        compiler: ClickHouseFilterCompiler,
-        filter: FilterExpression,
-        target: MutableMap<String, TypedColumn>,
-    ) {
-        when (filter) {
-            is AndFilter -> filter.operands.forEach { collectFloatColumns(compiler, it, target) }
-            is OrFilter -> filter.operands.forEach { collectFloatColumns(compiler, it, target) }
-            is NorFilter -> filter.operands.forEach { collectFloatColumns(compiler, it, target) }
-            is ExpressionFilter -> collectFloatColumns(compiler, filter.expression, target)
-            is EqualFilter, is NotEqualFilter, is InFilter, is NotInFilter,
-            is GreaterThanFilter, is GreaterThanOrEqualFilter, is LessThanFilter, is LessThanOrEqualFilter,
-            is BetweenFilter,
-            -> {
-                val col = compiler.columnOf(checkNotNull(filter.predicateField()))
-                if (col.family == ClickHouseTypeFamily.FLOAT) target.putIfAbsent(col.name, col)
-            }
-            else -> Unit
-        }
-    }
-
-    private fun collectFloatColumns(
-        compiler: ClickHouseFilterCompiler,
-        expression: AggregationExpression,
-        target: MutableMap<String, TypedColumn>,
-    ) {
-        when (expression) {
-            is AggregationExpression.Field -> {
-                val col = compiler.columnOf(expression.field)
-                if (col.family == ClickHouseTypeFamily.FLOAT) target.putIfAbsent(col.name, col)
-            }
-            is AggregationExpression.Binary -> {
-                collectFloatColumns(compiler, expression.left, target)
-                collectFloatColumns(compiler, expression.right, target)
-            }
-            is AggregationExpression.Constant, is AggregationExpression.DateDiff -> Unit
-        }
-    }
-
-    private fun flattenAnd(filter: FilterExpression, target: MutableList<FilterExpression>) {
-        when (filter) {
-            MatchAllFilter -> Unit
-            is AndFilter -> filter.operands.forEach { flattenAnd(it, target) }
-            else -> target += filter
-        }
-    }
-
-    private fun combineAnd(operands: List<FilterExpression>): FilterExpression = when (operands.size) {
-        0 -> MatchAllFilter
-        1 -> operands.single()
-        else -> AndFilter(operands)
-    }
 }

@@ -13,9 +13,13 @@
 
 package me.ahoo.wow.postgres.query
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
@@ -23,28 +27,41 @@ import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ComparisonOperator
+import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NOT_NULL
 import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NULLABLE
+import me.ahoo.wow.query.QueryCaller
+import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.query.backend.BackendPage
+import me.ahoo.wow.query.backend.CursorPositionCodec
 import me.ahoo.wow.query.backend.GroupWindow
+import me.ahoo.wow.query.backend.PageWindow
+import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.dataset.DatasetAccess
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
+import me.ahoo.wow.query.dataset.DefaultDatasetQueryGateway
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QueryModelSchema
+import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QueryValueType
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.node.ObjectNode
 
 /** Unit tests for PostgreSQL non-finite float guard SQL, masked `OFFSET 0` fence, and materialized `HAVING` (#10747). */
 class PostgresFloatGuardTest {
@@ -137,6 +154,36 @@ class PostgresFloatGuardTest {
         sql.count { it == '?' }.assert().isEqualTo(parameters.statement(sql).parameters.size)
     }
 
+    private fun admitList(filter: FilterExpression, policyFilter: FilterExpression): AdmittedQuery<ListQuery> {
+        var captured: AdmittedQuery<ListQuery>? = null
+        val schema = schema()
+        val backend = object : QueryBackend {
+            override val aggregateType: AggregateType = dataset.name
+            override val cursorPositions: CursorPositionCodec = CursorPositionCodec.EXACT
+            override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> {
+                captured = query
+                return emptyFlow()
+            }
+            override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage =
+                error("unused")
+            override suspend fun count(query: AdmittedQuery<CountQuery>): Long = error("unused")
+            override fun aggregate(query: AdmittedQuery<AggregationQuery>, window: GroupWindow): Flow<ObjectNode> =
+                error("unused")
+        }
+        val gw = DefaultDatasetQueryGateway(
+            dataset = dataset,
+            backend = backend,
+            schemaProvider = object : QueryModelSchemaProvider {
+                override suspend fun schema(): QueryModelSchema = schema
+            },
+            policies = listOf(QueryPolicy { _, _ -> policyFilter }),
+        )
+        runBlocking {
+            gw.list(ListQuery(filter), QueryCaller.of(Caller.of(subject = "alice", tenantId = "t1"))).toList()
+        }
+        return checkNotNull(captured)
+    }
+
     @Test
     fun `masked access plan fences inner row restrictions with OFFSET 0 only when float guards are active`() {
         val restrictions = AndFilter(
@@ -145,27 +192,12 @@ class PostgresFloatGuardTest {
                 DatasetAccess.sourceRestriction("cust", EqualFilter(QueryField("region"), "east")),
             ),
         )
-        val guardedQuery = ListQuery(LessThanFilter(QueryField("score"), 100.0))
-        val guardedAdmitted = QueryAdmission.Trusted.list(guardedQuery, schema())
-        val guardedParams = SqlParameters()
-        val guardedPlan = PostgresDatasetAccessPlan.of(
-            dataset,
-            guardedAdmitted,
-            table,
-            guardedParams,
-            AndFilter(listOf(restrictions, guardedAdmitted.query.filter)),
-        )
+        val guardedAdmitted = admitList(LessThanFilter(QueryField("score"), 100.0), restrictions)
+        val guardedPlan = PostgresDatasetAccessPlan.of(dataset, guardedAdmitted, table, SqlParameters())
         guardedPlan.fromSource.assert().contains("OFFSET 0) AS _wow_masked")
 
-        val unguardedAdmitted = QueryAdmission.Trusted.list(ListQuery(NotEqualFilter(QueryField("id"), "s1")), schema())
-        val unguardedParams = SqlParameters()
-        val unguardedPlan = PostgresDatasetAccessPlan.of(
-            dataset,
-            unguardedAdmitted,
-            table,
-            unguardedParams,
-            AndFilter(listOf(restrictions, unguardedAdmitted.query.filter)),
-        )
+        val unguardedAdmitted = admitList(NotEqualFilter(QueryField("id"), "s1"), restrictions)
+        val unguardedPlan = PostgresDatasetAccessPlan.of(dataset, unguardedAdmitted, table, SqlParameters())
         unguardedPlan.fromSource.assert().doesNotContain("OFFSET 0")
     }
 

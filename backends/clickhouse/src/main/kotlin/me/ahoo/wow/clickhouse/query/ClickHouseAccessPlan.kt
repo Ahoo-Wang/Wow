@@ -15,16 +15,16 @@ package me.ahoo.wow.clickhouse.query
 
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.MatchAllFilter
-import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.clickhouse.sink.AccessColumns
 import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import me.ahoo.wow.clickhouse.sink.ClickHouseSql
 import me.ahoo.wow.query.admission.AdmittedQuery
+import me.ahoo.wow.query.dataset.DatasetAccessPlan
 import me.ahoo.wow.query.dataset.DatasetAccessSql
-import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
+import me.ahoo.wow.query.dataset.SourceGrant
 import me.ahoo.wow.query.dataset.SqlAccessDialect
 
 /**
@@ -63,10 +63,8 @@ internal class ClickHouseAccessPlan(
                 emptyList()
             },
         ): ClickHouseAccessPlan {
-            val sources = dataset?.scope?.accessSources
-                ?.filter { it.mode != DatasetJoinAccessMode.REFERENCE_ONLY }
-                .orEmpty()
-            if (sources.isEmpty()) {
+            val accessPlan = DatasetAccessPlan.of(dataset, admitted, filter)
+            if (accessPlan.isEmpty) {
                 val compiler = ClickHouseFilterCompiler(admitted, table, parameters, access)
                 val where = ClickHouseFloatGuards.compileGuarded(
                     compiler,
@@ -76,19 +74,23 @@ internal class ClickHouseAccessPlan(
                 )
                 return ClickHouseAccessPlan(baseSource, table, where, hasMaskedColumns = false)
             }
-            val (predicatesByAlias, remainingFilter) = DatasetAccessSql.extractSourceRestrictions(filter)
-            val rowConditions = mutableListOf<String>()
             val withGuards = mutableListOf<Pair<String, String>>()
             val guardRefsByAlias = linkedMapOf<String, String>()
-            sources.forEach { source ->
-                val predicate = predicatesByAlias[source.alias] ?: MatchAllFilter
-                compileSource(source, predicate, table, parameters, rowConditions, withGuards, guardRefsByAlias)
+            accessPlan.masks.forEach { (source, grant) ->
+                compileMaskGuard(source, grant, table, parameters)?.let { expr ->
+                    val alias = quoteIdentifier(table.ownName("_wow_g_${withGuards.size}"))
+                    withGuards += alias to expr
+                    guardRefsByAlias[source.alias] = alias
+                }
+            }
+            val rowConditions = accessPlan.rows.map { (source, grant) ->
+                compileRowCondition(source, grant, table, parameters)
             }
             if (guardRefsByAlias.isEmpty()) {
                 val compiler = ClickHouseFilterCompiler(admitted, table, parameters, access)
                 val where = ClickHouseFloatGuards.compileGuarded(
                     compiler,
-                    remainingFilter,
+                    accessPlan.residual,
                     gatePrefix = rowConditions,
                     postConditions = postConditions(compiler),
                     postGuards = postFloatGuards(table, compiler),
@@ -102,11 +104,11 @@ internal class ClickHouseAccessPlan(
                 baseSource = baseSource,
                 parameters = parameters,
                 access = access,
-                sources = sources,
+                sources = accessPlan.masks.map { it.first },
                 withGuards = withGuards,
                 guardRefsByAlias = guardRefsByAlias,
                 rowConditions = rowConditions,
-                remainingFilter = remainingFilter,
+                remainingFilter = accessPlan.residual,
                 postConditions = postConditions,
                 postFloatGuards = postFloatGuards,
             )
@@ -185,37 +187,40 @@ internal class ClickHouseAccessPlan(
             return ClickHouseAccessPlan(fromSource, effectiveTable, outerWhere, hasMaskedColumns = true)
         }
 
-        private fun compileSource(
+        private fun compileMaskGuard(
             source: QueryDatasetAccessSource,
-            predicate: FilterExpression,
+            grant: SourceGrant,
             table: ClickHouseTable,
             parameters: SqlParameters,
-            rowConditions: MutableList<String>,
-            withGuards: MutableList<Pair<String, String>>,
-            guardRefsByAlias: MutableMap<String, String>,
-        ) {
+        ): String? {
             val access = hiddenAccessOf(source, table)
-            val compiledPredicate = when (predicate) {
-                MatchAllFilter, MatchNoneFilter -> null
-                else -> access.compile(predicate, parameters)
+            val compiledPredicate = when (grant) {
+                SourceGrant.Trusted, SourceGrant.Denied -> null
+                is SourceGrant.Restricted -> access.compile(grant.predicate, parameters)
             }
-            if (DatasetAccessSql.isMaskSource(source)) {
-                DatasetAccessSql.maskGuardOf(
-                    predicate,
-                    access.rawNullable,
-                    access.raw,
-                    compiledPredicate,
-                    SqlAccessDialect.CLICKHOUSE,
-                )?.let { expr ->
-                    val alias = quoteIdentifier(table.ownName("_wow_g_${withGuards.size}"))
-                    withGuards += alias to expr
-                    guardRefsByAlias[source.alias] = alias
-                }
-                return
+            return DatasetAccessSql.maskGuardOf(
+                grant,
+                access.rawNullable,
+                access.raw,
+                compiledPredicate,
+                SqlAccessDialect.CLICKHOUSE,
+            )
+        }
+
+        private fun compileRowCondition(
+            source: QueryDatasetAccessSource,
+            grant: SourceGrant,
+            table: ClickHouseTable,
+            parameters: SqlParameters,
+        ): String {
+            val access = hiddenAccessOf(source, table)
+            val compiledPredicate = when (grant) {
+                SourceGrant.Trusted, SourceGrant.Denied -> null
+                is SourceGrant.Restricted -> access.compile(grant.predicate, parameters)
             }
-            rowConditions += DatasetAccessSql.rowConditionOf(
+            return DatasetAccessSql.rowConditionOf(
                 source,
-                predicate,
+                grant,
                 access.rawNullable,
                 access.raw,
                 compiledPredicate,

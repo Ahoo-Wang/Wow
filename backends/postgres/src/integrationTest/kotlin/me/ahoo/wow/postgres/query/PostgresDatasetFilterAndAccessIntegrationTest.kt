@@ -325,8 +325,8 @@ class PostgresDatasetFilterAndAccessIntegrationTest {
             listIds(engine, dataset, ContainsAllFilter(tags, listOf("vip", "east"))).assert().containsExactly("r1")
             listIds(engine, dataset, ContainsAllFilter(tags, listOf("vip\u0000"))).assert().isEmpty()
             listIds(engine, dataset, IsEmptyFilter(tags)).assert().containsExactly("r2")
-            listIds(engine, dataset, IsNotNullFilter(tags)).assert().containsExactly("r1", "r2")
-            listIds(engine, dataset, IsNullFilter(tags)).assert().isEmpty()
+            listIds(engine, dataset, IsNotNullFilter(tags)).assert().containsExactly("r1")
+            listIds(engine, dataset, IsNullFilter(tags)).assert().containsExactly("r2")
 
             // Typed IN across boolean, integer (exact + decimal), decimal, float, date, timestamp, timestamptz, char
             listIds(engine, dataset, InFilter(QueryField("active"), listOf(true))).assert().containsExactly("r1")

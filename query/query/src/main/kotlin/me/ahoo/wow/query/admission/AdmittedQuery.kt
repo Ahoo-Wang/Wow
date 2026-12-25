@@ -19,12 +19,14 @@ import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.FilterCapable
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.backend.withUniqueSort
+import me.ahoo.wow.query.dataset.SourceGrant
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.resolve.QueryResolver
 import me.ahoo.wow.query.resolve.ResolvedField
@@ -65,6 +67,8 @@ class AdmittedQuery<out Q : Any> internal constructor(
     internal val clientFilter: FilterExpression = MatchAllFilter,
     /** The trusted conjuncts admission appended, resolved as one filter and never shifted by client transforms. */
     private val trustedFilter: FilterExpression = MatchAllFilter,
+    /** Explicit per-source access grants populated by admission for governed dataset sources. */
+    private val sourceGrants: Map<String, SourceGrant> = emptyMap(),
     /** Per-query override set by a backend: `true` if answered provisionally from a missing table, `false` if present. */
     private val observedRebuilding: AtomicReference<Boolean?> = AtomicReference(null),
 ) {
@@ -101,6 +105,22 @@ class AdmittedQuery<out Q : Any> internal constructor(
     }
 
     /**
+     * Explicit access decision for governed dataset source [alias]; fails closed when admission recorded no decision
+     * for that source.
+     */
+    @InternalWowApi
+    fun grantOf(alias: String): SourceGrant =
+        sourceGrants[alias] ?: throw QueryExecutionException("Source [$alias] has no access decision.")
+
+    /**
+     * The tenants every record [query] matches must belong to, or `null` when its filter does not constrain the
+     * tenant. An empty set means contradictory tenant conjuncts match no record.
+     */
+    @InternalWowApi
+    val requiredTenants: Set<String>?
+        get() = (query as? FilterCapable<*>)?.filter?.let(::tenantsRequiredBy)
+
+    /**
      * The one tenant every record [query] matches belongs to, or `null` when its filter does not pin one. Its filter
      * pins a tenant when it requires a [TenantIdFilter]: alone, or among the operands of an `AND` (at any depth of
      * `AND`s), as admission ANDs a caller's scope, all of one value. Any other shape (an `OR`, a `NOT`, several values)
@@ -109,16 +129,28 @@ class AdmittedQuery<out Q : Any> internal constructor(
      */
     @InternalWowApi
     val pinnedTenant: String?
-        get() {
-            val filter = (query as? FilterCapable<*>)?.filter ?: return null
-            return tenantsRequiredBy(filter).distinct().singleOrNull()
-        }
+        get() = requiredTenants?.singleOrNull()
 
-    /** The tenants [filter] requires of every record it matches: its own, and those of the operands it ANDs. */
-    private fun tenantsRequiredBy(filter: FilterExpression): List<String> = when (filter) {
-        is TenantIdFilter -> listOf(filter.value)
-        is AndFilter -> filter.operands.flatMap(::tenantsRequiredBy)
-        else -> emptyList()
+    /**
+     * The tenants [filter] requires of every record it matches: a single tenant, the union of an `OR` whose every
+     * branch constrains the tenant, or the intersection of all tenant-constraining operands of an `AND`; `null` when
+     * unconstrained.
+     */
+    private fun tenantsRequiredBy(filter: FilterExpression): Set<String>? = when (filter) {
+        is TenantIdFilter -> setOf(filter.value)
+        is OrFilter -> {
+            val union = LinkedHashSet<String>()
+            for (operand in filter.operands) {
+                val branch = tenantsRequiredBy(operand) ?: return null
+                union.addAll(branch)
+            }
+            union
+        }
+        is AndFilter ->
+            filter.operands
+                .mapNotNull(::tenantsRequiredBy)
+                .reduceOrNull { left, right -> left intersect right }
+        else -> null
     }
 
     /**
@@ -191,8 +223,17 @@ class AdmittedQuery<out Q : Any> internal constructor(
      */
     internal fun <D : Any> withQuery(
         derived: D
-    ): AdmittedQuery<D> =
-        AdmittedQuery(derived, schema, entry, fields, timeout, clientFilter, trustedFilter, observedRebuilding)
+    ): AdmittedQuery<D> = AdmittedQuery(
+        derived,
+        schema,
+        entry,
+        fields,
+        timeout,
+        clientFilter,
+        trustedFilter,
+        sourceGrants,
+        observedRebuilding,
+    )
 
     /**
      * The same admission with the client's filter replaced by [client] and the trusted admission conjuncts re-applied
@@ -211,6 +252,7 @@ class AdmittedQuery<out Q : Any> internal constructor(
             timeout,
             client,
             trustedFilter,
+            sourceGrants,
             observedRebuilding,
         )
     }
@@ -222,7 +264,17 @@ class AdmittedQuery<out Q : Any> internal constructor(
     fun withTimeout(timeout: Duration?): AdmittedQuery<Q> = if (timeout == this.timeout) {
         this
     } else {
-        AdmittedQuery(query, schema, entry, fields, timeout, clientFilter, trustedFilter, observedRebuilding)
+        AdmittedQuery(
+            query,
+            schema,
+            entry,
+            fields,
+            timeout,
+            clientFilter,
+            trustedFilter,
+            sourceGrants,
+            observedRebuilding,
+        )
     }
 
     override fun toString(): String = "AdmittedQuery(entry=$entry, model=$model, query=$query)"

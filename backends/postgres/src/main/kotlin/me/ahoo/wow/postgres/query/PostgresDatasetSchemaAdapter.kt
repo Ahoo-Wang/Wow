@@ -14,30 +14,21 @@
 package me.ahoo.wow.postgres.query
 
 import kotlinx.coroutines.CancellationException
-import me.ahoo.wow.api.query.QueryField
-import me.ahoo.wow.api.query.QueryValueKind
-import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
-import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
+import me.ahoo.wow.query.dataset.DatasetColumnSpec
+import me.ahoo.wow.query.dataset.DatasetSchemaBinding
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.schema.AbsentValues
 import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.PagingSupport
 import me.ahoo.wow.query.schema.QueryCapability
-import me.ahoo.wow.query.schema.QueryFieldBindingTemplate
-import me.ahoo.wow.query.schema.QueryPathSegment
 import me.ahoo.wow.query.schema.QuerySchemaException
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
-import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryStorageAdapter
 import me.ahoo.wow.query.schema.QueryStorageFacts
-import me.ahoo.wow.query.schema.QueryStorageType
-import me.ahoo.wow.query.schema.QueryValueBindings
-import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.StorageSupport
 import me.ahoo.wow.query.schema.SupportMode
-import me.ahoo.wow.query.schema.Temporal
 
 /**
  * What a PostgreSQL table or view proves about a [QueryDataset] declaration, read from `pg_catalog`.
@@ -76,36 +67,16 @@ internal class PostgresDatasetSchemaAdapter(
         throw QuerySchemaUnavailableException("Failed to resolve PostgreSQL dataset [${dataset.name}].", error)
     }
 
-    @Suppress("ThrowsCount")
     private fun facts(
         logicalSchema: LogicalQuerySchema,
         table: PostgresDatasetTable,
     ): QueryStorageFacts {
-        val keys = dataset.scope.fields + listOfNotNull(dataset.identity)
-        val paths = logicalSchema.values.filterKeys { it.segments.isNotEmpty() && it.segments.last() != ITEM }
-        if (paths.keys.any { it.segments.size > 1 }) {
-            throw invalid("declares a nested field; a dataset declares root columns only")
-        }
-        val maskedColumns = maskedColumnsOf(dataset)
-        val bindings = paths.mapValues { (path, value) ->
-            val name = (path.segments.single() as QueryPathSegment.Property).name
-            val column = table.columns[name]
-                ?: throw invalid("declares [$name], which relation [${table.schema}.${table.name}] has no column for")
-            column.requireDeclared(value)
-            if (QueryField(name) in keys) {
-                if (column.nullability == PostgresDatasetNullability.NULLABLE) {
-                    throw invalid("keys on the nullable column [$name]")
-                }
-                if (column.array) throw invalid("keys on the array column [$name]")
-            }
-            val native = QueryFieldBindingTemplate(path, setOf(QueryStorageType(column.family.name)))
-            val capabilities = if (name in maskedColumns && !column.array) {
-                (column.capabilities() - QueryCapability.CURSOR_SORT) + QueryCapability.PRESENCE
-            } else {
-                column.capabilities()
-            }
-            QueryValueBindings(capabilities.associateWith { native }, path, path)
-        }
+        val bindings = DatasetSchemaBinding.bind(
+            dataset = dataset,
+            logicalSchema = logicalSchema,
+            tableDescription = "relation [${table.schema}.${table.name}]",
+            columnOf = { name -> table.columns[name]?.toSpec() },
+        )
         // The inlined access columns of governed sources are read; the current access record of an aggregate the rows
         // are bound to is not, so a policy of that aggregate reads none of them.
         val datasetSources = if (dataset.scope.accessSources.isNotEmpty()) SupportMode.NATIVE else SupportMode.NONE
@@ -115,51 +86,28 @@ internal class PostgresDatasetSchemaAdapter(
         )
     }
 
-    private fun maskedColumnsOf(dataset: QueryDataset): Set<String> = dataset.scope.accessSources
-        .filter { it.role == DatasetAccessSourceRole.LEFT && it.mode == DatasetJoinAccessMode.MASK_COLUMNS }
-        .flatMapTo(linkedSetOf()) { it.dependentColumns }
-
-    @Suppress("ThrowsCount", "CyclomaticComplexMethod")
-    private fun PostgresDatasetColumn.requireDeclared(value: QueryValueSchema) {
-        if (family == PostgresDatasetTypeFamily.UNSUPPORTED) {
-            throw invalid("declares [$name] of the unsupported PostgreSQL type [$typeName]")
-        }
-        if (nullability == PostgresDatasetNullability.NULLABLE && !value.nullable) {
-            throw invalid("declares [$name] non-null, but its PostgreSQL column is nullable")
-        }
-        if (array) return requireDeclaredArray(value)
-        if (value.kind != QueryValueKind.SCALAR) {
-            throw invalid("declares [$name] as ${value.kind}; column [$typeName] is scalar")
-        }
-        val expected = when (family) {
-            PostgresDatasetTypeFamily.STRING -> QueryValueType.STRING
+    private fun PostgresDatasetColumn.toSpec(): DatasetColumnSpec = DatasetColumnSpec(
+        name = name,
+        typeName = typeName,
+        storageType = family.name,
+        scalarValueType = when (family) {
+            PostgresDatasetTypeFamily.STRING,
+            PostgresDatasetTypeFamily.DATE,
+            PostgresDatasetTypeFamily.TIMESTAMP,
+            -> QueryValueType.STRING
             PostgresDatasetTypeFamily.INTEGER -> QueryValueType.INTEGER
             PostgresDatasetTypeFamily.FLOAT, PostgresDatasetTypeFamily.DECIMAL -> QueryValueType.DECIMAL
             PostgresDatasetTypeFamily.BOOLEAN -> QueryValueType.BOOLEAN
-            PostgresDatasetTypeFamily.DATE, PostgresDatasetTypeFamily.TIMESTAMP -> QueryValueType.STRING
-            PostgresDatasetTypeFamily.STRING_ARRAY, PostgresDatasetTypeFamily.UNSUPPORTED ->
-                throw invalid("declares [$name] of the unsupported PostgreSQL type [$typeName]")
-        }
-        if (value.valueTypes != setOf(expected)) {
-            throw invalid("declares [$name] as ${value.valueTypes}, but column type [$typeName] holds $expected")
-        }
-        if (temporal && value.semanticType != Temporal.Date) {
-            throw invalid("must declare the temporal column [$name] with the TEMPORAL_DATE semantic")
-        }
-    }
-
-    private fun PostgresDatasetColumn.requireDeclaredArray(value: QueryValueSchema) {
-        val strings = value.items?.takeIf { it.kind == QueryValueKind.SCALAR }?.valueTypes == setOf(QueryValueType.STRING)
-        if (value.kind != QueryValueKind.ARRAY || !strings) {
-            throw invalid("must declare the column [$name] of type [$typeName] as an array of strings")
-        }
-    }
-
-    private fun invalid(message: String): QuerySchemaValidationException =
-        QuerySchemaValidationException("Dataset [${dataset.name}] $message.")
+            PostgresDatasetTypeFamily.STRING_ARRAY, PostgresDatasetTypeFamily.UNSUPPORTED -> null
+        },
+        array = array,
+        supported = family != PostgresDatasetTypeFamily.UNSUPPORTED,
+        temporal = temporal,
+        declaredNullable = nullability == PostgresDatasetNullability.NULLABLE,
+        capabilities = capabilities(),
+    )
 
     companion object {
-        private val ITEM = QueryPathSegment.Item
 
         fun storageSupport(
             maxOffsetWindow: Int? = PostgresDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW,

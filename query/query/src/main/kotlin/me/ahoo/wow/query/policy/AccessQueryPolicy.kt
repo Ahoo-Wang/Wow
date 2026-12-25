@@ -384,10 +384,13 @@ class AccessQueryPolicy @JvmOverloads constructor(
 
     override suspend fun evaluate(caller: QueryCaller, context: QueryContext<*>): FilterExpression {
         val acting = caller.caller
+        val profile = context.schema.profile
         if (acting == null || acting.service) {
+            if (profile is DatasetQueryModelProfile && context.schema.storage.datasetSources != SupportMode.NONE) {
+                return trustedDatasetSources(profile.dataset)
+            }
             return MatchAllFilter
         }
-        val profile = context.schema.profile
         if (profile is DatasetQueryModelProfile) {
             val storage = context.schema.storage
             return both(
@@ -400,6 +403,18 @@ class AccessQueryPolicy @JvmOverloads constructor(
         // Any model of an aggregate other than its events is its snapshots'.
         val fields = if (context.schema.model == QueryModel.EVENTS) STREAMS else SNAPSHOTS
         return compile(type, policy.read(acting, access.ownershipOf(type)), fields)
+    }
+
+    /** Explicitly grants every non-`REFERENCE_ONLY` source to trusted in-process and service callers. */
+    private fun trustedDatasetSources(dataset: QueryDataset): FilterExpression {
+        val restrictions = dataset.scope.accessSources
+            .filter { it.mode != DatasetJoinAccessMode.REFERENCE_ONLY }
+            .map { DatasetAccess.sourceRestriction(it.alias, MatchAllFilter) }
+        return when (restrictions.size) {
+            0 -> MatchAllFilter
+            1 -> restrictions.single()
+            else -> AndFilter(restrictions)
+        }
     }
 
     /** [predicate] of [type] on the records whose attributes are under [fields], each with its attributes recorded. */

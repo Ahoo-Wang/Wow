@@ -35,11 +35,13 @@ import me.ahoo.wow.query.backend.BackendPage
 import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.CursorPositionCodec
 import me.ahoo.wow.query.backend.GroupWindow
+import me.ahoo.wow.query.backend.KeysetPlan
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.RebuildingAware
 import me.ahoo.wow.query.backend.RebuildingTracker
 import me.ahoo.wow.query.dataset.DatasetAccessSql
+import me.ahoo.wow.query.dataset.DatasetFloatPlan
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.error.QueryExecutionException
@@ -182,7 +184,7 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
     }
 
     override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage {
-        if (window is PageWindow.Offset) requireOffsetWindow(window)
+        if (window is PageWindow.Offset) DatasetFloatPlan.requireOffsetWindow(window, maxOffsetWindow)
         val table = tableOrMissing(query) ?: return emptyPage(window)
         val select = Select(query, table)
         return guarded {
@@ -224,15 +226,6 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
             }
         }
         return BackendPage(rows.map(select::record), total)
-    }
-
-    private fun requireOffsetWindow(window: PageWindow.Offset) {
-        val max = maxOffsetWindow?.toLong() ?: return
-        val limit = window.limit.toLong()
-        if (window.offset > max - limit) {
-            val end = if (window.offset <= Long.MAX_VALUE - limit) window.offset + limit else Long.MAX_VALUE
-            throw QueryViolation.SizeOutOfRange("Storage", "page window", end, null, max, PAGINATION).rejection()
-        }
     }
 
     override suspend fun count(query: AdmittedQuery<CountQuery>): Long {
@@ -295,10 +288,12 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
             access,
             query.filter,
             postFloatGuards = { _, compiler ->
-                query.sort.map { compiler.columnOf(it.field) }
-                    .filter { it.family == ClickHouseTypeFamily.FLOAT }
-                    .distinctBy(TypedColumn::name)
-                    .map { it to "Query result [${it.name}] must be finite." }
+                DatasetFloatPlan.sortFloatGuards(
+                    query.sort,
+                    compiler::columnOf,
+                    { it.family == ClickHouseTypeFamily.FLOAT },
+                    TypedColumn::name,
+                )
             },
         )
         private val filters = ClickHouseFilterCompiler(
@@ -336,10 +331,7 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
         }
 
         fun keyset(window: PageWindow.Keyset): ClickHouseStatement {
-            val after = window.after?.let { position ->
-                if (position.values.size != sort.size) throw QueryExecutionException("Cursor does not match its sort.")
-                after(position.values)
-            }
+            val after = window.after?.let { position -> after(position.values) }
             val where = listOfNotNull(plan.where, after).joinToString(" AND ") { "($it)" }
             return statement(where, window.limit, 0, positions = true)
         }
@@ -399,16 +391,35 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
             return parameters.statement(sql, floats)
         }
 
-        /** Rows strictly after [values] in the sort: the first differing field decides, as a tuple comparison would. */
-        private fun after(values: List<Any?>): String = sort.indices.joinToString(" OR ") { index ->
-            buildList {
-                repeat(index) { equal ->
-                    add(position(equal, ComparisonOperator.EQ, values[equal]))
-                }
-                val (column, direction) = sort[index]
+        /** Rows strictly after [values] in the sort, planned via [KeysetPlan]. */
+        private fun after(values: List<Any?>): String {
+            val keys = sort.map { (column, direction) -> KeysetPlan.Key(direction, column.nullable) }
+            val plan = KeysetPlan.of(keys, values)
+            if (plan.branches.isEmpty()) return "0"
+            return plan.branches.joinToString(" OR ") { branch ->
+                buildList {
+                    branch.ties.forEach { tie ->
+                        add(
+                            if (tie.isNull) {
+                                "isNull(${sort[tie.key].first.compared})"
+                            } else {
+                                position(tie.key, ComparisonOperator.EQ, values[tie.key])
+                            },
+                        )
+                    }
+                    add(printStep(branch.step, values))
+                }.joinToString(" AND ", "(", ")")
+            }
+        }
+
+        private fun printStep(step: KeysetPlan.Step, values: List<Any?>): String = when (step) {
+            is KeysetPlan.Step.NotNull -> "isNotNull(${sort[step.key].first.compared})"
+            is KeysetPlan.Step.After -> {
+                val (column, direction) = sort[step.key]
                 val operator = if (direction == Sort.Direction.ASC) ComparisonOperator.GT else ComparisonOperator.LT
-                add(position(index, operator, values[index]))
-            }.joinToString(" AND ", "(", ")")
+                val comparison = position(step.key, operator, values[step.key])
+                if (step.orNull) "($comparison OR isNull(${column.compared}))" else comparison
+            }
         }
 
         /** The column of [index] in the sort [operator] [value], its part of a cursor's position. */
@@ -435,8 +446,6 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
     }
 
     private companion object {
-        const val PAGINATION = "pagination"
-
         fun positionExpression(column: TypedColumn): String {
             val quoted = quoteIdentifier(column.name)
             return when (column.family) {

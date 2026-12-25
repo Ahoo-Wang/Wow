@@ -148,14 +148,28 @@ internal fun ordered(value: String, direction: Sort.Direction): String =
     if (direction == Sort.Direction.ASC) "$value ASC NULLS FIRST" else "$value DESC NULLS LAST"
 
 /**
- * A time zone the query protocol already validated as a `ZoneId`, as a quoted SQL string in the IANA name ClickHouse
- * loads: a region as is, a zero offset (`Z`) as `UTC`, and a whole-hour offset as `Etc/GMT∓h`, whose POSIX sign is
- * inverted. An offset of a fraction of an hour has no such name.
+ * How ClickHouse applies a validated `ZoneId`:
+ * - [Named]: an IANA zone or whole-hour `Etc/GMT±h` name that ClickHouse loads natively;
+ * - [FixedOffset]: a fixed offset without an IANA `Etc/GMT` name (such as `+05:30`, `-03:30`, `+18:00`), applied by
+ *   shifting the UTC instant by [FixedOffset.totalSeconds].
  */
-internal fun String.sqlTimeZone(): String {
+internal sealed interface ClickHouseTimeZone {
+    data class Named(val sqlLiteral: String) : ClickHouseTimeZone
+    data class FixedOffset(val totalSeconds: Int) : ClickHouseTimeZone
+}
+
+/** Resolves this validated `ZoneId` string into a [ClickHouseTimeZone]. */
+internal fun String.clickHouseTimeZone(): ClickHouseTimeZone {
     val zone = ZoneId.of(this).normalized()
-    val name = if (zone is ZoneOffset) zone.ianaName() else zone.id
-    return "'" + name.replace("\\", "\\\\").replace("'", "\\'") + "'"
+    if (zone !is ZoneOffset) {
+        return ClickHouseTimeZone.Named("'" + zone.id.replace("\\", "\\\\").replace("'", "\\'") + "'")
+    }
+    val iana = zone.ianaNameOrNull()
+    return if (iana != null) {
+        ClickHouseTimeZone.Named("'$iana'")
+    } else {
+        ClickHouseTimeZone.FixedOffset(zone.totalSeconds)
+    }
 }
 
 /**
@@ -193,10 +207,10 @@ private const val SECONDS_PER_HOUR = 3600
 private const val MAX_ETC_EAST = 14
 private const val MAX_ETC_WEST = 12
 
-private fun ZoneOffset.ianaName(): String {
+private fun ZoneOffset.ianaNameOrNull(): String? {
     val hours = totalSeconds / SECONDS_PER_HOUR
     val whole = totalSeconds % SECONDS_PER_HOUR == 0 && hours in -MAX_ETC_WEST..MAX_ETC_EAST
-    if (!whole) throw QueryViolation.StorageUnsupported("the time zone offset $id").rejection()
+    if (!whole) return null
     return when {
         hours == 0 -> "UTC"
         hours > 0 -> "Etc/GMT-$hours"

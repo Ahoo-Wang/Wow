@@ -261,7 +261,17 @@ class InMemoryDatasetSourcesTest {
     @Test
     fun `each restriction a policy gives a source is read as the SQL backends read it`() = runTest {
         suspend fun read(source: QueryDatasetAccessSource, predicate: FilterExpression) =
-            gatewayOf(datasetOf(orders, source), { _, _ -> DatasetAccess.sourceRestriction("c", predicate) }).read()
+            gatewayOf(
+                datasetOf(orders, source),
+                { _, _ ->
+                    AndFilter(
+                        listOf(
+                            DatasetAccess.sourceRestriction("o", MatchAllFilter),
+                            DatasetAccess.sourceRestriction("c", predicate),
+                        ),
+                    )
+                },
+            ).read()
         val all = setOf("o1", "o2", "o3", "o4", "o5")
         val owner = QueryField(AccessValues.OWNER)
         // RESTRICT, unmatched rows allowed: every row, or the unmatched ones alone.
@@ -282,8 +292,22 @@ class InMemoryDatasetSourcesTest {
         read(customers(), AndFilter(listOf(EqualFilter(owner, "u-1"), NorFilter(listOf(MatchNoneFilter)))))
             .named().assert().containsExactlyInAnyOrder("o1", "o3")
         // The primary source refusing every row: none read.
-        gatewayOf(datasetOf(orders, customers()), { _, _ -> DatasetAccess.sourceRestriction("o", MatchNoneFilter) })
-            .read().assert().isEmpty()
+        gatewayOf(
+            datasetOf(orders, customers()),
+            { _, _ ->
+                AndFilter(
+                    listOf(
+                        DatasetAccess.sourceRestriction("o", MatchNoneFilter),
+                        DatasetAccess.sourceRestriction("c", MatchAllFilter),
+                    ),
+                )
+            },
+        ).read().assert().isEmpty()
+        // An access plan compiles only when every governed source has a grant.
+        assertThrows<me.ahoo.wow.query.error.QueryExecutionException> {
+            gatewayOf(datasetOf(orders, customers()), { _, _ -> DatasetAccess.sourceRestriction("o", MatchAllFilter) })
+                .read()
+        }.message.assert().contains("Source [c] has no access decision.")
         // A reference-only source restricts nothing and inlines nothing.
         gatewayOf(datasetOf(orders, customers(), reference)).read().keys.assert()
             .containsExactlyInAnyOrder("o1", "o2", "o4", "o5")
@@ -295,7 +319,14 @@ class InMemoryDatasetSourcesTest {
             val owner = QueryField(AccessValues.OWNER)
             fun masking(predicate: FilterExpression, rows: List<ObjectNode>) = gatewayOf(
                 datasetOf(orders, customers()),
-                { _, _ -> DatasetAccess.sourceRestriction("c", predicate) },
+                { _, _ ->
+                    AndFilter(
+                        listOf(
+                            DatasetAccess.sourceRestriction("o", MatchAllFilter),
+                            DatasetAccess.sourceRestriction("c", predicate),
+                        ),
+                    )
+                },
                 rows,
             )
             // A record whose owner is NULL: it has none, so EXISTS fails and IS_NULL holds.

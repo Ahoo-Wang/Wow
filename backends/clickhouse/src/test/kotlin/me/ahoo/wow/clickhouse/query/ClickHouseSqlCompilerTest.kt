@@ -306,11 +306,19 @@ class ClickHouseSqlCompilerTest {
             .contains("fromUnixTimestamp64Milli(toInt64(`epoch_ms`), 'UTC')")
         grouped(AggregationGroup.DateHistogram(EPOCH_S, "g", AggregationDateUnit.DAY)).assert()
             .contains("fromUnixTimestamp64Milli(toInt64(`epoch_s`) * 1000, 'UTC')")
-        assertThrows<RuntimeException> {
-            grouped(
-                AggregationGroup.DateHistogram(EPOCH_US, "g", AggregationDateUnit.DAY)
+        grouped(AggregationGroup.DateHistogram(EPOCH_US, "g", AggregationDateUnit.DAY)).assert()
+            .contains(
+                "fromUnixTimestamp64Milli(" +
+                    "intDiv(toInt64(`epoch_us`), 1000) - toInt64(toInt64(`epoch_us`) < 0 " +
+                    "AND modulo(toInt64(`epoch_us`), 1000) != 0), 'UTC')",
             )
-        }
+        grouped(AggregationGroup.DateHistogram(DAY, "g", AggregationDateUnit.DAY, "+05:30")).assert()
+            .contains("addSeconds(toStartOfSecond(toDateTime64(`day`, 0, 'UTC')), 19800)")
+            .contains("- (19800000)")
+        grouped(AggregationGroup.DateHistogram(DAY, "g", AggregationDateUnit.SECOND, "+05:30")).assert()
+            .contains("toUnixTimestamp64Milli(toDateTime64(toStartOfSecond(toDateTime64(`day`, 0, 'UTC')), 3, 'UTC'))")
+        grouped(AggregationGroup.DatePart(DAY, "g", AggregationDatePart.HOUR_OF_DAY, "+05:30")).assert()
+            .contains("toHour(addSeconds(toTimeZone(toDateTime64(`day`, 0, 'UTC'), 'UTC'), 19800))")
         grouped(AggregationGroup.Terms(CITY, "g")).assert().contains("SELECT `city` AS __g0")
             .doesNotContain("isNotNull(__g0)")
         grouped(AggregationGroup.Terms(NOTE, "g", missingKey = "none")).assert()

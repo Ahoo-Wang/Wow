@@ -18,7 +18,6 @@ import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExistsFilter
-import me.ahoo.wow.api.query.FilterCapable
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.IsEmptyFilter
@@ -30,12 +29,12 @@ import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.StartsWithFilter
-import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.clickhouse.sink.AccessColumns
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.dataset.DatasetAccess
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.SourceGrant
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
 
@@ -121,16 +120,21 @@ internal class ClickHouseDatasetAccess(
     }
 
     /**
-     * The restriction of [predicate] on [table]: direct pushdown when [allowInlinedAccess] and [hasInlinedAccess],
+     * The restriction of [grant] on [table]: direct pushdown when [allowInlinedAccess] and [hasInlinedAccess],
      * else one semi-join against `_state FINAL`.
      */
     fun compile(
-        predicate: FilterExpression,
+        grant: SourceGrant,
         admitted: AdmittedQuery<*>,
         table: ClickHouseTable,
         parameters: SqlParameters,
         allowInlinedAccess: Boolean = true,
     ): String {
+        val predicate = when (grant) {
+            SourceGrant.Trusted -> MatchAllFilter
+            SourceGrant.Denied -> MatchNoneFilter
+            is SourceGrant.Restricted -> grant.predicate
+        }
         if (allowInlinedAccess &&
             hasInlinedAccess(table) &&
             AccessPredicates.hasColumns(predicate, table, AccessColumns.PREFIX)
@@ -145,7 +149,10 @@ internal class ClickHouseDatasetAccess(
             if (tenant == null) {
                 add("tenant_id = ${parameters.bind(Caller.DEFAULT_TENANT, STRING)}")
             } else {
-                tenantsOf(admitted)?.let { tenants ->
+                admitted.requiredTenants?.let { tenants ->
+                    if (tenants.isEmpty()) {
+                        return "0"
+                    }
                     add(tenants.joinToString(", ", "tenant_id IN (", ")") { parameters.bind(it, STRING) })
                 }
             }
@@ -158,23 +165,6 @@ internal class ClickHouseDatasetAccess(
         } else {
             val tenantColumn = quoteIdentifier(table.column(tenant.path).name)
             "($tenantColumn, $key) IN (SELECT tenant_id, aggregate_id FROM $source WHERE $where)"
-        }
-    }
-
-    /**
-     * The tenants the root of [admitted]'s filter restricts every row to: a conjunct that pins one tenant, or one of
-     * several; null when none does. Every row the query reads is of one of them, so the records of no other are read.
-     */
-    private fun tenantsOf(admitted: AdmittedQuery<*>): List<String>? {
-        val root = (admitted.query as? FilterCapable<*>)?.filter ?: return null
-        val conjuncts = if (root is AndFilter) root.operands else listOf(root)
-        return conjuncts.firstNotNullOfOrNull { conjunct ->
-            when (conjunct) {
-                is TenantIdFilter -> listOf(conjunct.value)
-                is OrFilter -> conjunct.operands.takeIf { all -> all.all { it is TenantIdFilter } }
-                    ?.map { (it as TenantIdFilter).value }
-                else -> null
-            }
         }
     }
 

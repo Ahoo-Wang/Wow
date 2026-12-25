@@ -53,6 +53,8 @@ import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.parseIsoInstant
 import me.ahoo.wow.query.backend.toBigDecimalOrNull
 import me.ahoo.wow.query.dataset.DatasetAccess
+import me.ahoo.wow.query.dataset.DatasetFloatPlan
+import me.ahoo.wow.query.dataset.SourceGrant
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.filter.predicateField
 import me.ahoo.wow.query.resolve.ignoreCase
@@ -128,7 +130,7 @@ internal class ClickHouseFilterCompiler(
         is ElementMatchFilter -> {
             val predicate = DatasetAccess.predicateOf(filter)
             if (predicate == null || access == null) throw unsupported(filter)
-            access.compile(predicate, admitted, table, parameters, allowInlinedAccess)
+            access.compile(SourceGrant.of(predicate), admitted, table, parameters, allowInlinedAccess)
         }
         // Admission never lets the others through: a dataset's storage grants no capability they need.
         else -> throw unsupported(filter)
@@ -238,7 +240,8 @@ internal class ClickHouseFilterCompiler(
         }
 
     /**
-     * [field] as a `DateTime64`: a native date column at its own precision, an epoch column converted from its unit.
+     * [field] as a `DateTime64`: a native date column at its own precision, an epoch column converted from its unit
+     * (all [TimeUnit]s supported; sub-millisecond units floor exact integer division so pre-1970 timestamps stay exact).
      * Admission admits a date group or date difference only on a field with one of these encodings.
      */
     fun instant(field: QueryField<*>): String {
@@ -247,10 +250,15 @@ internal class ClickHouseFilterCompiler(
         if (typed.temporal) return "toDateTime64($column, ${typed.scale}, 'UTC')"
         val epoch = admitted.field(field).temporal as? Temporal.Epoch
             ?: throw QueryExecutionException("Field [${field.path}] stores no instant.")
-        val millis = when (epoch.timeUnit) {
-            TimeUnit.SECONDS -> "toInt64($column) * 1000"
-            TimeUnit.MILLISECONDS -> "toInt64($column)"
-            else -> throw QueryViolation.StorageUnsupported("epochs in ${epoch.timeUnit}", field).rejection()
+        val raw = "toInt64($column)"
+        val perUnit = epoch.timeUnit.toNanos(1)
+        val millis = when {
+            epoch.timeUnit == TimeUnit.MILLISECONDS -> raw
+            perUnit > NANOS_PER_MILLI -> "$raw * ${perUnit / NANOS_PER_MILLI}"
+            else -> {
+                val divisor = NANOS_PER_MILLI / perUnit
+                "intDiv($raw, $divisor) - toInt64($raw < 0 AND modulo($raw, $divisor) != 0)"
+            }
         }
         return "fromUnixTimestamp64Milli($millis, 'UTC')"
     }
@@ -325,18 +333,16 @@ internal class ClickHouseFilterCompiler(
      * (#7009).
      */
     private fun float(operand: Any, column: TypedColumn, field: QueryField<*>): String {
-        val single = column.baseType == "Float32"
+        if (column.baseType == "Float32") {
+            val single = DatasetFloatPlan.coerceFloat32(operand, field)
+            return "reinterpretAsFloat32(${parameters.bind(single.toRawBits().toUInt().toString(), "UInt32")})"
+        }
         // A cursor position past a long is its text.
         val exact = toBigDecimalOrNull(operand) ?: operand.toString().toBigDecimalOrNull()
-        val nearest = (if (single) exact?.toFloat()?.toDouble() else exact?.toDouble())?.takeIf {
-            // Every 32-bit float but zero is a normal double.
-            it.isFinite() && (exact?.signum() == 0 || abs(it) >= java.lang.Double.MIN_NORMAL)
+        val nearest = exact?.toDouble()?.takeIf {
+            it.isFinite() && (exact.signum() == 0 || abs(it) >= java.lang.Double.MIN_NORMAL)
         } ?: throw QueryViolation.StorageUnsupported("a numeric operand beyond the column's range", field).rejection()
-        return if (single) {
-            "reinterpretAsFloat32(${parameters.bind(nearest.toFloat().toRawBits().toUInt().toString(), "UInt32")})"
-        } else {
-            "reinterpretAsFloat64(${parameters.bind(nearest.toRawBits().toULong().toString(), "UInt64")})"
-        }
+        return "reinterpretAsFloat64(${parameters.bind(nearest.toRawBits().toULong().toString(), "UInt64")})"
     }
 
     private fun instant(operand: Any, column: TypedColumn, field: QueryField<*>): String = when (operand) {
@@ -450,6 +456,7 @@ internal class ClickHouseFilterCompiler(
 
         private const val NANO_DIGITS = 9
         private const val MILLI_DIGITS = 3
+        private const val NANOS_PER_MILLI = 1_000_000L
 
         /** The digits a `Decimal256` holds, and so an `Int256`'s too (76 of its 77). */
         private const val MAX_DECIMAL_DIGITS = 76

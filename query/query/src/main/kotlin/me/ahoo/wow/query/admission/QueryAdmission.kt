@@ -22,6 +22,7 @@ import me.ahoo.wow.api.query.FilterCapable
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.RewritableFilter
 import me.ahoo.wow.api.query.SingleQuery
@@ -34,6 +35,10 @@ import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.paged
 import me.ahoo.wow.query.backend.single
+import me.ahoo.wow.query.dataset.DatasetAccessSql
+import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
+import me.ahoo.wow.query.dataset.DatasetQueryModelProfile
+import me.ahoo.wow.query.dataset.SourceGrant
 import me.ahoo.wow.query.filter.QueryContext
 import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.query.filter.QueryType
@@ -317,17 +322,17 @@ class QueryAdmission @InternalWowApi constructor(
         @JvmStatic
         @JvmOverloads
         fun single(query: SingleQuery, schema: QueryModelSchema, entry: QueryEntry = QueryEntry.IN_PROCESS) =
-            single(query, schema, entry, emptyList())
+            resolve(schema, entry, emptyList(), trustedSources = true) { single(query) }
 
         @JvmStatic
         @JvmOverloads
         fun list(query: ListQuery, schema: QueryModelSchema, entry: QueryEntry = QueryEntry.IN_PROCESS) =
-            list(query, schema, entry, emptyList())
+            resolve(schema, entry, emptyList(), trustedSources = true) { list(query) }
 
         @JvmStatic
         @JvmOverloads
         fun paged(query: PagedQuery, schema: QueryModelSchema, entry: QueryEntry = QueryEntry.IN_PROCESS) =
-            paged(query, schema, entry, emptyList())
+            resolve(schema, entry, emptyList(), trustedSources = true) { paged(query) }
 
         /**
          * Appends the model's unique key ([QueryModelProfile.cursorUniqueKey]: a snapshot's tenant, then its
@@ -336,13 +341,19 @@ class QueryAdmission @InternalWowApi constructor(
         @JvmStatic
         @JvmOverloads
         fun cursor(query: CursorQuery, schema: QueryModelSchema, entry: QueryEntry = QueryEntry.IN_PROCESS) =
-            cursor(query, schema, entry, emptyList(), query.size ?: QueryGateway.DEFAULT_STREAM_CHUNK_SIZE)
+            resolve(schema, entry, emptyList(), trustedSources = true) {
+                cursor(
+                    query.withCanonicalSort(schema),
+                    schema.cursorUniqueKey(),
+                    query.size ?: QueryGateway.DEFAULT_STREAM_CHUNK_SIZE,
+                )
+            }
 
         /** A count with the query's own limit; `null` counts exactly. */
         @JvmStatic
         @JvmOverloads
         fun count(query: CountQuery, schema: QueryModelSchema, entry: QueryEntry = QueryEntry.IN_PROCESS) =
-            count(query, schema, entry, emptyList(), query.limit)
+            resolve(schema, entry, emptyList(), trustedSources = true) { count(query, query.limit) }
 
         /** Resolves every relative time of the aggregation's filters against [now], one moment for all of them. */
         @JvmStatic
@@ -352,7 +363,9 @@ class QueryAdmission @InternalWowApi constructor(
             schema: QueryModelSchema,
             entry: QueryEntry = QueryEntry.IN_PROCESS,
             now: Instant = Instant.now(),
-        ) = resolve(schema, entry, emptyList(), now) { AggregationResolution(this).aggregate(query) }
+        ) = resolve(schema, entry, emptyList(), now, trustedSources = true) {
+            AggregationResolution(this).aggregate(query)
+        }
 
         internal fun single(
             query: SingleQuery,
@@ -407,10 +420,12 @@ class QueryAdmission @InternalWowApi constructor(
             entry: QueryEntry,
             trusted: Collection<FilterExpression>,
             now: Instant = Instant.now(),
+            trustedSources: Boolean = false,
             resolve: QueryResolver.() -> Q,
         ): AdmittedQuery<Q> {
             val resolver = QueryResolver(schema, now, trusted)
             val query = resolver.resolve()
+            val grants = grantsOf(schema, resolver.trustedFilter, trustedSources)
             return AdmittedQuery(
                 query,
                 schema,
@@ -418,7 +433,33 @@ class QueryAdmission @InternalWowApi constructor(
                 resolver.fields,
                 clientFilter = resolver.clientFilter,
                 trustedFilter = resolver.trustedFilter,
+                sourceGrants = grants,
             )
+        }
+
+        /**
+         * Derives explicit [SourceGrant] decisions for governed dataset sources:
+         * - trusted entry points ([Trusted]) explicitly grant [SourceGrant.Trusted] to every active source;
+         * - governed admission derives grants strictly from policy-appended restrictions (or [SourceGrant.Denied] when
+         *   a trusted policy simplified the entire trusted filter to [MatchNoneFilter]); any source omitted from
+         *   policies has no grant and fails closed at [AdmittedQuery.grantOf].
+         */
+        private fun grantsOf(
+            schema: QueryModelSchema,
+            trustedFilter: FilterExpression,
+            trustedSources: Boolean,
+        ): Map<String, SourceGrant> {
+            val dataset = (schema.profile as? DatasetQueryModelProfile)?.dataset ?: return emptyMap()
+            val active = dataset.scope.accessSources.filter { it.mode != DatasetJoinAccessMode.REFERENCE_ONLY }
+            if (active.isEmpty()) return emptyMap()
+            if (trustedSources) {
+                return active.associate { it.alias to SourceGrant.Trusted }
+            }
+            if (trustedFilter === MatchNoneFilter) {
+                return active.associate { it.alias to SourceGrant.Denied }
+            }
+            val (byAlias, _) = DatasetAccessSql.extractSourceRestrictions(trustedFilter)
+            return byAlias.mapValues { (_, predicate) -> SourceGrant.of(predicate) }
         }
 
         /** The cursor's sort with aliases replaced, so the identity tie-breaker is found under any name. */

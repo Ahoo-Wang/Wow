@@ -33,10 +33,11 @@ import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.TRUE
 import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.escapeLike
 import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.holdsNul
 import me.ahoo.wow.query.admission.AdmittedQuery
+import me.ahoo.wow.query.dataset.DatasetAccessPlan
 import me.ahoo.wow.query.dataset.DatasetAccessSql
-import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
+import me.ahoo.wow.query.dataset.SourceGrant
 import me.ahoo.wow.query.dataset.SqlAccessDialect
 import me.ahoo.wow.query.schema.QueryViolation
 
@@ -84,8 +85,8 @@ internal class PostgresDatasetAccessPlan(
             postConditions: List<String> = emptyList(),
             postFloatGuards: PostgresPostFloatGuards = { _, _ -> emptyList() },
         ): PostgresDatasetAccessPlan {
-            val sources = dataset.scope.accessSources.filter { it.mode != DatasetJoinAccessMode.REFERENCE_ONLY }
-            if (sources.isEmpty()) {
+            val accessPlan = DatasetAccessPlan.of(dataset, admitted, filter)
+            if (accessPlan.isEmpty) {
                 val baseFrom = tableAlias?.let { "${table.qualifiedName} AS $it" } ?: table.qualifiedName
                 val compiler = PostgresDatasetFilterCompiler(admitted, table, parameters, tableAlias)
                 val compiled = compiler.compileGuarded(
@@ -95,14 +96,12 @@ internal class PostgresDatasetAccessPlan(
                 )
                 return PostgresDatasetAccessPlan(baseFrom, table, compiled, hasMaskedColumns = false)
             }
-            val (byAlias, remainingFilter) = DatasetAccessSql.extractSourceRestrictions(filter)
-            // Separate LEFT + MASK_COLUMNS sources from row-filtering sources so SQL parameters are bound in exact
-            // left-to-right SQL order: LATERAL mask guards first, inner WHERE row conditions second, outer WHERE third.
-            val (maskSources, rowSources) = sources.partition(DatasetAccessSql::isMaskSource)
+            // Bind LATERAL mask guards first, inner WHERE row conditions second, outer WHERE third, matching exact
+            // left-to-right SQL parameter order.
             val lateralGuards = ArrayList<Pair<String, String>>()
             val guardColsByAlias = LinkedHashMap<String, String>()
-            for (source in maskSources) {
-                val guardExpr = compileMaskGuard(source, byAlias[source.alias] ?: MatchAllFilter, table, parameters)
+            for ((source, grant) in accessPlan.masks) {
+                val guardExpr = compileMaskGuard(source, grant, table, parameters)
                 if (guardExpr != null) {
                     val guardCol = "_wow_g_${lateralGuards.size}"
                     lateralGuards += guardCol to guardExpr
@@ -115,29 +114,29 @@ internal class PostgresDatasetAccessPlan(
                     table = table,
                     parameters = parameters,
                     compileRowConditions = {
-                        rowSources.map { source ->
-                            compileRowCondition(source, byAlias[source.alias] ?: MatchAllFilter, table, parameters)
+                        accessPlan.rows.map { (source, grant) ->
+                            compileRowCondition(source, grant, table, parameters)
                         }
                     },
-                    remainingFilter = remainingFilter,
+                    remainingFilter = accessPlan.residual,
                     tableAlias = tableAlias,
                     postConditions = postConditions,
                     postFloatGuards = postFloatGuards,
                 )
             }
-            val rowConditions = rowSources.map { source ->
-                compileRowCondition(source, byAlias[source.alias] ?: MatchAllFilter, table, parameters)
+            val rowConditions = accessPlan.rows.map { (source, grant) ->
+                compileRowCondition(source, grant, table, parameters)
             }
             return buildMaskedPlan(
                 dataset = dataset,
                 admitted = admitted,
                 table = table,
                 parameters = parameters,
-                maskSources = maskSources,
+                maskSources = accessPlan.masks.map { it.first },
                 lateralGuards = lateralGuards,
                 guardColsByAlias = guardColsByAlias,
                 rowConditions = rowConditions,
-                remainingFilter = remainingFilter,
+                remainingFilter = accessPlan.residual,
                 tableAlias = tableAlias,
                 postConditions = postConditions,
                 postFloatGuards = postFloatGuards,
@@ -224,17 +223,18 @@ internal class PostgresDatasetAccessPlan(
 
         private fun compileMaskGuard(
             source: QueryDatasetAccessSource,
-            predicate: FilterExpression,
+            grant: SourceGrant,
             table: PostgresDatasetTable,
             parameters: SqlParameters,
         ): String? {
             val (_, prefix, rawColumn) = resolveSourceColumns(source, table)
-            val compiledPredicate = when (predicate) {
-                MatchAllFilter, MatchNoneFilter -> null
-                else -> PostgresAccessPredicates(parameters, table, prefix, rawColumn).compile(predicate)
+            val compiledPredicate = when (grant) {
+                SourceGrant.Trusted, SourceGrant.Denied -> null
+                is SourceGrant.Restricted -> PostgresAccessPredicates(parameters, table, prefix, rawColumn)
+                    .compile(grant.predicate)
             }
             return DatasetAccessSql.maskGuardOf(
-                predicate,
+                grant,
                 rawColumn.mayHoldNull,
                 rawColumn.quoted,
                 compiledPredicate,
@@ -244,18 +244,19 @@ internal class PostgresDatasetAccessPlan(
 
         private fun compileRowCondition(
             source: QueryDatasetAccessSource,
-            predicate: FilterExpression,
+            grant: SourceGrant,
             table: PostgresDatasetTable,
             parameters: SqlParameters,
         ): String {
             val (_, prefix, rawColumn) = resolveSourceColumns(source, table)
-            val compiledPredicate = when (predicate) {
-                MatchAllFilter, MatchNoneFilter -> null
-                else -> PostgresAccessPredicates(parameters, table, prefix, rawColumn).compile(predicate)
+            val compiledPredicate = when (grant) {
+                SourceGrant.Trusted, SourceGrant.Denied -> null
+                is SourceGrant.Restricted -> PostgresAccessPredicates(parameters, table, prefix, rawColumn)
+                    .compile(grant.predicate)
             }
             return DatasetAccessSql.rowConditionOf(
                 source,
-                predicate,
+                grant,
                 rawColumn.mayHoldNull,
                 rawColumn.quoted,
                 compiledPredicate,

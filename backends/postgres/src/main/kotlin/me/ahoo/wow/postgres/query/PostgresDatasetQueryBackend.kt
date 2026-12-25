@@ -39,10 +39,12 @@ import me.ahoo.wow.query.backend.CachedQueryBindings
 import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.CursorPositionCodec
 import me.ahoo.wow.query.backend.GroupWindow
+import me.ahoo.wow.query.backend.KeysetPlan
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.backend.parseIsoInstantOrNull
+import me.ahoo.wow.query.dataset.DatasetFloatPlan
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.query.error.QueryExecutionException
@@ -205,7 +207,7 @@ internal class PostgresDatasetQueryBackend(
     }
 
     override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage {
-        if (window is PageWindow.Offset) requireOffsetWindow(window)
+        if (window is PageWindow.Offset) DatasetFloatPlan.requireOffsetWindow(window, options.maxOffsetWindow)
         val table = table()
         val select = Select(query, table)
         return when (window) {
@@ -298,15 +300,6 @@ internal class PostgresDatasetQueryBackend(
         )
     }
 
-    private fun requireOffsetWindow(window: PageWindow.Offset) {
-        val max = options.maxOffsetWindow?.toLong() ?: return
-        val limit = window.limit.toLong()
-        if (window.offset > max - limit) {
-            val end = if (window.offset <= Long.MAX_VALUE - limit) window.offset + limit else Long.MAX_VALUE
-            throw QueryViolation.SizeOutOfRange("Storage", "page window", end, null, max, PAGINATION).rejection()
-        }
-    }
-
     private suspend fun <T> readTransaction(
         timeout: Duration?,
         block: (Connection) -> T,
@@ -320,6 +313,9 @@ internal class PostgresDatasetQueryBackend(
                     }
                 }
             } catch (error: SQLException) {
+                if (error.sqlState in SCHEMA_DRIFT_SQL_STATES) {
+                    metadata.invalidate()
+                }
                 throw if (error.sqlState == PostgresQueryBackend.UNDEFINED_TABLE) {
                     PostgresTableMissingException(storage.schema, storage.table).unavailable()
                 } else {
@@ -366,10 +362,12 @@ internal class PostgresDatasetQueryBackend(
             parameters,
             query.filter,
             postFloatGuards = { _, compiler ->
-                query.sort.map { compiler.columnOf(it.field) }
-                    .filter { it.family == PostgresDatasetTypeFamily.FLOAT }
-                    .distinctBy(PostgresDatasetColumn::name)
-                    .map { it to "Query result [${it.name}] must be finite." }
+                DatasetFloatPlan.sortFloatGuards(
+                    query.sort,
+                    compiler::columnOf,
+                    { it.family == PostgresDatasetTypeFamily.FLOAT },
+                    PostgresDatasetColumn::name,
+                )
             },
         )
         private val effectiveTable = plan.effectiveTable
@@ -388,10 +386,7 @@ internal class PostgresDatasetQueryBackend(
         }
 
         fun keyset(window: PageWindow.Keyset): SqlStatement {
-            val after = window.after?.let { position ->
-                if (position.values.size != sort.size) throw QueryExecutionException("Cursor does not match its sort.")
-                after(position.values)
-            }
+            val after = window.after?.let { position -> after(position.values) }
             val where = listOfNotNull(plan.where, after).joinToString(" AND ") { "($it)" }
             return statement(where, window.limit, 0, positions = true, order = sort)
         }
@@ -440,40 +435,38 @@ internal class PostgresDatasetQueryBackend(
         }
 
         /**
-         * The rows after [values] in [sort], each field honoring its direction and the protocol's null order (a NULL
-         * sorts first ascending and last descending), as the snapshot compiler's keyset does.
+         * The rows after [values] in [sort], planned via [KeysetPlan] so each field honors its direction and the
+         * protocol's null order (a NULL sorts first ascending and last descending).
          */
         private fun after(values: List<Any?>): String {
-            sort.forEachIndexed { index, (column, _) ->
-                // A column that holds no NULL has no row at a NULL position.
-                if (values[index] == null && !column.mayHoldNull) {
-                    throw QueryExecutionException("Cursor position holds a null value.")
-                }
+            val keys = sort.map { (column, direction) -> KeysetPlan.Key(direction, column.mayHoldNull) }
+            val plan = KeysetPlan.of(keys, values)
+            if (plan.branches.isEmpty()) return FALSE
+            return plan.branches.joinToString(" OR ") { branch ->
+                buildList {
+                    branch.ties.forEach { tie ->
+                        val col = sort[tie.key].first
+                        add(
+                            if (tie.isNull) {
+                                "${filters.compared(col)} IS NULL"
+                            } else {
+                                "${filters.compared(col)} = ${bindPosition(col, checkNotNull(values[tie.key]))}"
+                            },
+                        )
+                    }
+                    add(printStep(branch.step, values))
+                }.joinToString(" AND ", "(", ")")
             }
-            // Nothing sorts after a NULL descending, so that field contributes no term.
-            val terms = sort.indices.filterNot { sort[it].second == Sort.Direction.DESC && values[it] == null }
-                .map { index ->
-                    buildList {
-                        repeat(index) { tie -> add(tied(sort[tie].first, values[tie])) }
-                        val (column, direction) = sort[index]
-                        add(later(column, direction, values[index]))
-                    }.joinToString(" AND ", "(", ")")
-                }
-            return if (terms.isEmpty()) FALSE else terms.joinToString(" OR ")
         }
 
-        private fun tied(column: PostgresDatasetColumn, value: Any?): String =
-            value?.let { "${filters.compared(column)} = ${bindPosition(column, it)}" }
-                ?: "${filters.compared(column)} IS NULL"
-
-        /** The values of [column] after [position] in [direction]; a NULL sorts first ascending, last descending. */
-        private fun later(column: PostgresDatasetColumn, direction: Sort.Direction, position: Any?): String {
-            val compared = filters.compared(column)
-            return when {
-                position == null -> "$compared IS NOT NULL"
-                direction == Sort.Direction.ASC -> "$compared > ${bindPosition(column, position)}"
-                !column.mayHoldNull -> "$compared < ${bindPosition(column, position)}"
-                else -> "($compared < ${bindPosition(column, position)} OR $compared IS NULL)"
+        private fun printStep(step: KeysetPlan.Step, values: List<Any?>): String = when (step) {
+            is KeysetPlan.Step.NotNull -> "${filters.compared(sort[step.key].first)} IS NOT NULL"
+            is KeysetPlan.Step.After -> {
+                val (column, direction) = sort[step.key]
+                val compared = filters.compared(column)
+                val operator = if (direction == Sort.Direction.ASC) ">" else "<"
+                val comparison = "$compared $operator ${bindPosition(column, checkNotNull(values[step.key]))}"
+                if (step.orNull) "($comparison OR $compared IS NULL)" else comparison
             }
         }
 
@@ -499,7 +492,6 @@ internal class PostgresDatasetQueryBackend(
     }
 
     internal companion object {
-        const val PAGINATION = "pagination"
         const val INFINITY = "infinity"
         const val NEGATIVE_INFINITY = "-infinity"
 
@@ -508,6 +500,14 @@ internal class PostgresDatasetQueryBackend(
         val MIN_FINITE_POSITION: Instant = OffsetDateTime.of(-4712, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC).toInstant()
         val MAX_FINITE_POSITION: Instant =
             OffsetDateTime.of(294_276, 12, 31, 23, 59, 59, 999_999_000, ZoneOffset.UTC).toInstant()
+
+        /** PostgreSQL SQLSTATEs indicating cached dataset table/column metadata drifted from the database schema. */
+        private val SCHEMA_DRIFT_SQL_STATES = setOf(
+            PostgresQueryBackend.UNDEFINED_TABLE, // 42P01
+            "42703", // undefined_column
+            "42804", // datatype_mismatch
+            "42883", // undefined_function
+        )
         val nodes: JsonNodeFactory = JsonNodeFactory.instance
 
         fun readColumn(row: ResultSet, column: PostgresDatasetColumn): JsonNode = when (column.family) {

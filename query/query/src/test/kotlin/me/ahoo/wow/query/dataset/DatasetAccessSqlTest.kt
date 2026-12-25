@@ -19,7 +19,6 @@ import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.MatchAllFilter
-import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import org.junit.jupiter.api.Test
@@ -107,10 +106,10 @@ class DatasetAccessSqlTest {
         DatasetAccessSql.presenceOf(true, "`raw`", SqlAccessDialect.CLICKHOUSE)
             .assert().isEqualTo("isNotNull(`raw`) AND `raw` != ''")
 
-        val pred = EqualFilter(QueryField("owner"), "u1")
-        DatasetAccessSql.maskGuardOf(MatchAllFilter, true, "\"raw\"", null, SqlAccessDialect.POSTGRES)
+        val pred = SourceGrant.Restricted(EqualFilter(QueryField("owner"), "u1"))
+        DatasetAccessSql.maskGuardOf(SourceGrant.Trusted, true, "\"raw\"", null, SqlAccessDialect.POSTGRES)
             .assert().isNull()
-        DatasetAccessSql.maskGuardOf(MatchNoneFilter, true, "\"raw\"", null, SqlAccessDialect.POSTGRES)
+        DatasetAccessSql.maskGuardOf(SourceGrant.Denied, true, "\"raw\"", null, SqlAccessDialect.POSTGRES)
             .assert().isEqualTo("FALSE")
         DatasetAccessSql.maskGuardOf(pred, false, "`raw`", "`a` = 'u1'", SqlAccessDialect.CLICKHOUSE)
             .assert().isEqualTo("(`raw` != '' AND (`a` = 'u1'))")
@@ -121,20 +120,20 @@ class DatasetAccessSqlTest {
         val leftAllow = source("c", role = DatasetAccessSourceRole.LEFT, allowUnmatched = true)
         val leftStrict = source("c", role = DatasetAccessSourceRole.LEFT, allowUnmatched = false)
         val primary = source("o", role = DatasetAccessSourceRole.PRIMARY)
-        val pred = EqualFilter(QueryField("owner"), "u1")
+        val pred = SourceGrant.Restricted(EqualFilter(QueryField("owner"), "u1"))
 
-        DatasetAccessSql.rowConditionOf(leftAllow, MatchAllFilter, true, "\"r\"", null, SqlAccessDialect.POSTGRES)
+        DatasetAccessSql.rowConditionOf(leftAllow, SourceGrant.Trusted, true, "\"r\"", null, SqlAccessDialect.POSTGRES)
             .assert().isEqualTo("TRUE")
-        DatasetAccessSql.rowConditionOf(leftAllow, MatchNoneFilter, true, "\"r\"", null, SqlAccessDialect.POSTGRES)
+        DatasetAccessSql.rowConditionOf(leftAllow, SourceGrant.Denied, true, "\"r\"", null, SqlAccessDialect.POSTGRES)
             .assert().isEqualTo("\"r\" IS NULL")
         DatasetAccessSql.rowConditionOf(leftAllow, pred, true, "`r`", "p", SqlAccessDialect.CLICKHOUSE)
             .assert().isEqualTo("(isNull(`r`) OR (`r` != '' AND (p)))")
 
-        DatasetAccessSql.rowConditionOf(leftStrict, MatchAllFilter, true, "\"r\"", null, SqlAccessDialect.POSTGRES)
+        DatasetAccessSql.rowConditionOf(leftStrict, SourceGrant.Trusted, true, "\"r\"", null, SqlAccessDialect.POSTGRES)
             .assert().isEqualTo("\"r\" IS NOT NULL")
-        DatasetAccessSql.rowConditionOf(primary, MatchAllFilter, false, "`r`", null, SqlAccessDialect.CLICKHOUSE)
+        DatasetAccessSql.rowConditionOf(primary, SourceGrant.Trusted, false, "`r`", null, SqlAccessDialect.CLICKHOUSE)
             .assert().isEqualTo("1")
-        DatasetAccessSql.rowConditionOf(primary, MatchNoneFilter, false, "`r`", null, SqlAccessDialect.CLICKHOUSE)
+        DatasetAccessSql.rowConditionOf(primary, SourceGrant.Denied, false, "`r`", null, SqlAccessDialect.CLICKHOUSE)
             .assert().isEqualTo("0")
         DatasetAccessSql.rowConditionOf(primary, pred, false, "\"r\"", "p", SqlAccessDialect.POSTGRES)
             .assert().isEqualTo("(\"r\" <> '' AND (p))")

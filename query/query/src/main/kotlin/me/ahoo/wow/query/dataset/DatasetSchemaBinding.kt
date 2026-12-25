@@ -1,0 +1,153 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.query.dataset
+
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.query.schema.LogicalQuerySchema
+import me.ahoo.wow.query.schema.QueryCapability
+import me.ahoo.wow.query.schema.QueryFieldBindingTemplate
+import me.ahoo.wow.query.schema.QueryPathSegment
+import me.ahoo.wow.query.schema.QueryPathTemplate
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
+import me.ahoo.wow.query.schema.QueryStorageType
+import me.ahoo.wow.query.schema.QueryValueBindings
+import me.ahoo.wow.query.schema.QueryValueSchema
+import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.Temporal
+
+/**
+ * Storage-neutral description of one flat dataset table/view column used by [DatasetSchemaBinding] to validate a
+ * [QueryDataset] declaration and build its [QueryValueBindings].
+ */
+@InternalWowApi
+class DatasetColumnSpec(
+    val name: String,
+    val typeName: String,
+    val storageType: String,
+    /** Expected logical scalar [QueryValueType], or `null` when the column is an array or unsupported. */
+    val scalarValueType: QueryValueType?,
+    val array: Boolean,
+    val supported: Boolean,
+    val temporal: Boolean,
+    /** Whether the store's catalog declares the column nullable (refusing non-null declarations and keys). */
+    val declaredNullable: Boolean,
+    val capabilities: Set<QueryCapability>,
+)
+
+/**
+ * Shared flat-column schema binder for SQL dataset backends (PostgreSQL and ClickHouse).
+ *
+ * Enforces the flat dataset contract: root columns only, every declared field backed by a compatible column,
+ * non-null declarations and scope/identity keys backed by non-nullable scalar columns, temporal columns carrying
+ * [Temporal.Date], and `LEFT + MASK_COLUMNS` dependent scalar columns dropping [QueryCapability.CURSOR_SORT] while
+ * gaining [QueryCapability.PRESENCE].
+ */
+@InternalWowApi
+object DatasetSchemaBinding {
+    private val ITEM = QueryPathSegment.Item
+
+    /** Columns of [dataset] that may be masked by a `LEFT + MASK_COLUMNS` governed source. */
+    fun maskedColumnsOf(dataset: QueryDataset): Set<String> = dataset.scope.accessSources
+        .filter(DatasetAccessSql::isMaskSource)
+        .flatMapTo(LinkedHashSet()) { it.dependentColumns }
+
+    /**
+     * Validates [logicalSchema] against the flat columns provided by [columnOf] and produces their
+     * [QueryValueBindings].
+     */
+    @Suppress("LongParameterList", "ThrowsCount")
+    fun bind(
+        dataset: QueryDataset,
+        logicalSchema: LogicalQuerySchema,
+        tableDescription: String,
+        columnOf: (String) -> DatasetColumnSpec?,
+        nullableLabel: String = "nullable",
+        extraCheck: (String, DatasetColumnSpec) -> Unit = { _, _ -> },
+    ): Map<QueryPathTemplate, QueryValueBindings> {
+        val keys = dataset.scope.fields + listOfNotNull(dataset.identity)
+        val paths = logicalSchema.values.filterKeys { it.segments.isNotEmpty() && it.segments.last() != ITEM }
+        if (paths.keys.any { it.segments.size > 1 }) {
+            throw invalid(dataset, "declares a nested field; a dataset declares root columns only")
+        }
+        val maskedColumns = maskedColumnsOf(dataset)
+        return paths.mapValues { (path, value) ->
+            val name = (path.segments.single() as QueryPathSegment.Property).name
+            val column = columnOf(name)
+                ?: throw invalid(dataset, "declares [$name], which $tableDescription has no column for")
+            validateColumn(dataset, column, value, nullableLabel)
+            if (QueryField(name) in keys) {
+                if (column.declaredNullable) {
+                    throw invalid(dataset, "keys on the $nullableLabel column [$name]")
+                }
+                if (column.array) {
+                    throw invalid(dataset, "keys on the array column [$name]")
+                }
+            }
+            extraCheck(name, column)
+            val native = QueryFieldBindingTemplate(path, setOf(QueryStorageType(column.storageType)))
+            val capabilities = if (name in maskedColumns && !column.array) {
+                (column.capabilities - QueryCapability.CURSOR_SORT) + QueryCapability.PRESENCE
+            } else {
+                column.capabilities
+            }
+            QueryValueBindings(capabilities.associateWith { native }, path, path)
+        }
+    }
+
+    @Suppress("ThrowsCount")
+    private fun validateColumn(
+        dataset: QueryDataset,
+        column: DatasetColumnSpec,
+        value: QueryValueSchema,
+        nullableLabel: String,
+    ) {
+        if (!column.supported) {
+            throw invalid(dataset, "declares [${column.name}] of the unsupported type [${column.typeName}]")
+        }
+        if (column.declaredNullable && !value.nullable) {
+            throw invalid(dataset, "declares [${column.name}] non-null, but its column is $nullableLabel")
+        }
+        if (column.array) {
+            val strings = value.items?.takeIf { it.kind == QueryValueKind.SCALAR }?.valueTypes ==
+                setOf(QueryValueType.STRING)
+            if (value.kind != QueryValueKind.ARRAY || !strings) {
+                throw invalid(
+                    dataset,
+                    "must declare the column [${column.name}] of type [${column.typeName}] as an array of strings",
+                )
+            }
+            return
+        }
+        if (value.kind != QueryValueKind.SCALAR) {
+            throw invalid(dataset, "declares [${column.name}] as ${value.kind}; column [${column.typeName}] is scalar")
+        }
+        val expected = checkNotNull(column.scalarValueType) {
+            "Supported scalar column [${column.name}] must declare a scalarValueType."
+        }
+        if (value.valueTypes != setOf(expected)) {
+            throw invalid(
+                dataset,
+                "declares [${column.name}] as ${value.valueTypes}, but column type [${column.typeName}] holds $expected",
+            )
+        }
+        if (column.temporal && value.semanticType != Temporal.Date) {
+            throw invalid(dataset, "must declare the temporal column [${column.name}] with the TEMPORAL_DATE semantic")
+        }
+    }
+
+    private fun invalid(dataset: QueryDataset, message: String): QuerySchemaValidationException =
+        QuerySchemaValidationException("Dataset [${dataset.name}] $message.")
+}

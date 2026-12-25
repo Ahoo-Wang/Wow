@@ -492,11 +492,26 @@ class PostgresDatasetAccessPlanTest {
         val missingAttr = admitList(
             dataset,
             schemaOf(dataset),
-            DatasetAccess.sourceRestriction("o", EqualFilter(QueryField("nonexistent"), "x")),
+            AndFilter(
+                listOf(
+                    DatasetAccess.sourceRestriction("o", EqualFilter(QueryField("nonexistent"), "x")),
+                    DatasetAccess.sourceRestriction("c", MatchAllFilter),
+                ),
+            ),
         )
         assertThrows<RuntimeException> {
             PostgresDatasetAccessPlan.of(dataset, missingAttr, wideTable, SqlParameters())
         }.message.assert().contains("__access_o_nonexistent")
+
+        // An access plan compiles only when every governed source has a grant.
+        val missingGrant = admitList(
+            dataset,
+            schemaOf(dataset),
+            DatasetAccess.sourceRestriction("o", MatchAllFilter),
+        )
+        assertThrows<me.ahoo.wow.query.error.QueryExecutionException> {
+            PostgresDatasetAccessPlan.of(dataset, missingGrant, wideTable, SqlParameters())
+        }.message.assert().contains("Source [c] has no access decision.")
 
         // MatchAllFilter on LEFT + MASK_COLUMNS produces zero mask overhead (hasMaskedColumns = false).
         val openAdmitted = admitList(

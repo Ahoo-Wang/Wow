@@ -151,7 +151,7 @@ class InMemoryQueryBackend internal constructor(
 
     /** The records [filter] reads, as its caller sees them, and what is left of [filter] to evaluate on them. */
     private suspend fun view(query: AdmittedQuery<*>, filter: FilterExpression): InMemoryDatasetSources.View =
-        sources?.view(records(), filter, InMemoryFilters(query, access))
+        sources?.view(records(), query, filter, InMemoryFilters(query, access))
             ?: InMemoryDatasetSources.View(records(), filter)
 
     private suspend fun matched(query: AdmittedQuery<Queryable<*>>): List<ObjectNode> {

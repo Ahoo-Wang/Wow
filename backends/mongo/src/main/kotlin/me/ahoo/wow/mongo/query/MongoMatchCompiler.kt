@@ -29,7 +29,6 @@ import me.ahoo.wow.api.query.EndsWithFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.ExpressionFilter
-import me.ahoo.wow.api.query.FilterCapable
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
@@ -302,7 +301,7 @@ internal object MongoMatchCompiler {
         scope: String?,
     ): Bson? {
         val attribute = accessAttribute(field, admitted, scope) ?: return null
-        val tenants = requiredTenantsOf(admitted) ?: return null
+        val tenants = admitted.requiredTenants ?: return null
         val perTenant = encodeAll(tenants, values.map { it.operandValue() }) ?: return null
         val keys = perTenant.flatten().distinct()
         val path = "${MongoEventLog.ACCESS_KEY}.$attribute"
@@ -323,7 +322,7 @@ internal object MongoMatchCompiler {
     ): Bson? {
         if (values.size == 1) return tenantKeyed(field, values, admitted, scope)
         val attribute = accessAttribute(field, admitted, scope) ?: return null
-        val tenants = requiredTenantsOf(admitted) ?: return null
+        val tenants = admitted.requiredTenants ?: return null
         val perTenant = encodeAll(tenants, values.map { it.operandValue() }) ?: return null
         if (perTenant.isEmpty()) return MATCH_NONE_FILTER
         val path = "${MongoEventLog.ACCESS_KEY}.$attribute"
@@ -351,7 +350,7 @@ internal object MongoMatchCompiler {
         scope: String?,
     ): Bson? {
         val attribute = accessAttribute(filter.field, admitted, scope) ?: return null
-        val tenants = requiredTenantsOf(admitted) ?: return null
+        val tenants = admitted.requiredTenants ?: return null
         if (tenants.isEmpty()) return MATCH_NONE_FILTER
         val path = "${MongoEventLog.ACCESS_KEY}.$attribute"
         val branches = tenants.map { tenant ->
@@ -372,23 +371,6 @@ internal object MongoMatchCompiler {
         val path = field.resolve(admitted, scope)
         val name = path.removePrefix(MongoEventLog.ACCESS + ".")
         return name.takeIf { it != path && it.isNotEmpty() && '.' !in it }
-    }
-
-    private fun requiredTenantsOf(admitted: AdmittedQuery<*>): Set<String>? =
-        (admitted.query as? FilterCapable<*>)?.filter?.let(::requiredTenants)
-
-    /**
-     * The tenants every record [filter] matches belongs to, as admission requires them: a tenant's equality, an `OR`
-     * of tenants (a cross-tenant query of several), or those an `AND` requires of all its operands; null when it
-     * requires none.
-     */
-    private fun requiredTenants(filter: FilterExpression): Set<String>? = when (filter) {
-        is TenantIdFilter -> setOf(filter.value)
-        is OrFilter -> filter.operands.map { (it as? TenantIdFilter)?.value ?: return null }.toSet()
-        is AndFilter -> filter.operands.mapNotNull(
-            ::requiredTenants
-        ).reduceOrNull { left, right -> left intersect right }
-        else -> null
     }
 
     /**

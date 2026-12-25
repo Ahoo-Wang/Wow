@@ -423,7 +423,7 @@ class ClickHouseInlinedAccessSqlTest {
         compileRestrict(false, MatchAllFilter).assert().contains("isNotNull(`__access_c__raw`)")
         compileRestrict(false, MatchNoneFilter).assert().isEqualTo("0")
 
-        // Empty predicatesByAlias (e.g., unrestricted / service caller) still enforces LEFT + RESTRICT allowUnmatched=false.
+        // An access plan compiles only when every governed source has a grant.
         val restrictDataset = wideDataset(
             QueryDatasetAccessSource.of(
                 alias = "c",
@@ -436,14 +436,30 @@ class ClickHouseInlinedAccessSqlTest {
                 dependentColumns = setOf("vip_level"),
             ),
         )
-        val noSourceRestrictions = admitList(
+        val noSourceGrant = admitList(
             dataset = restrictDataset,
             schema = schemaOf(restrictDataset, wideTable),
             policyFilter = MatchAllFilter,
         )
+        assertThrows<me.ahoo.wow.query.error.QueryExecutionException> {
+            ClickHouseAccessPlan.of(
+                restrictDataset,
+                noSourceGrant,
+                wideTable,
+                wideTable.qualifiedName,
+                SqlParameters(),
+                null,
+            )
+        }.message.assert().contains("Source [c] has no access decision.")
+
+        // Explicit trusted admission grants every active source while enforcing LEFT + RESTRICT allowUnmatched = false.
+        val trusted = me.ahoo.wow.query.admission.QueryAdmission.Trusted.list(
+            ListQuery(MatchAllFilter),
+            schemaOf(restrictDataset, wideTable),
+        )
         ClickHouseAccessPlan.of(
             restrictDataset,
-            noSourceRestrictions,
+            trusted,
             wideTable,
             wideTable.qualifiedName,
             SqlParameters(),
@@ -651,7 +667,7 @@ class ClickHouseInlinedAccessSqlTest {
         )
         assertThrows<RuntimeException> {
             ClickHouseAccessPlan.of(dataset, allowAll, brokenTable, brokenTable.qualifiedName, SqlParameters(), null)
-        }.message.assert().contains("__access_o__raw")
+        }.message.assert().contains("__access_c__raw")
     }
 
     @Test

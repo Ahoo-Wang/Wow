@@ -529,6 +529,21 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
             GreaterThanFilter(SCORE, 20.0 / 7) to 0L,
             LessThanFilter(SCORE, 1.14) to 0L,
         ).forEach { (filter, count) -> doubles.count(filter).assert().describedAs("$filter").isEqualTo(count) }
+
+        // A 32-bit float column rounds each numeric operand to the nearest IEEE-754 Float32 value across every store.
+        val singles = target(SINGLES)
+        mapOf(
+            EqualFilter(SCORE, 0.1) to 2L,
+            EqualFilter(SCORE, 0.7) to 2L,
+            EqualFilter(SCORE, 12.0 / 7) to 2L,
+            InFilter(SCORE, listOf(0.1, 0.7)) to 4L,
+            GreaterThanFilter(SCORE, 0.1) to 4L,
+            LessThanFilter(SCORE, 0.7) to 2L,
+            LessThanFilter(SCORE, 0.1) to 0L,
+            GreaterThanFilter(SCORE, 12.0 / 7) to 0L,
+        ).forEach { (filter, count) ->
+            singles.count(filter).assert().describedAs("FLOAT32 $filter").isEqualTo(count)
+        }
         Unit
     }
 

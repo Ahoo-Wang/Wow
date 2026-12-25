@@ -42,6 +42,7 @@ import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.dataset.DatasetAccess
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.SourceGrant
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
@@ -341,7 +342,12 @@ class ClickHouseDatasetAccessSqlTest {
         val admitted = QueryAdmission.Trusted.list(ListQuery(root), ClickHouseQueryFixtures.SCHEMA)
         val access = ClickHouseDatasetAccess(dataset, "wow", ClickHouseTableMetadata(Duration.ofMinutes(1)) { STATE })
         runBlocking { access.load() }
-        return access.compile(predicate, admitted, TABLE, SqlParameters())
+        val grant = when (predicate) {
+            MatchAllFilter -> SourceGrant.Trusted
+            MatchNoneFilter -> SourceGrant.Denied
+            else -> SourceGrant.Restricted(predicate)
+        }
+        return access.compile(grant, admitted, TABLE, SqlParameters())
     }
 
     private companion object {

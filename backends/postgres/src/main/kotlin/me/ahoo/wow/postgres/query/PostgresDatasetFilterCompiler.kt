@@ -54,6 +54,7 @@ import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.parseInstantOperand
 import me.ahoo.wow.query.backend.toLongExactOrNull
 import me.ahoo.wow.query.dataset.DatasetAccessSql
+import me.ahoo.wow.query.dataset.DatasetFloatPlan
 import me.ahoo.wow.query.dataset.SqlAccessDialect
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.resolve.operandValue
@@ -165,74 +166,31 @@ internal class PostgresDatasetFilterCompiler(
     }
 
     /** Splits top-level `AND` conjuncts into non-float-reading conjuncts (the row gate) and float-reading conjuncts. */
-    fun splitFloatConjuncts(filter: FilterExpression): Pair<FilterExpression, FilterExpression> {
-        val conjuncts = ArrayList<FilterExpression>()
-        flattenAnd(filter, conjuncts)
-        val (floatSide, nonFloatSide) = conjuncts.partition { floatColumnsIn(it).isNotEmpty() }
-        return combineAnd(nonFloatSide) to combineAnd(floatSide)
-    }
+    fun splitFloatConjuncts(filter: FilterExpression): Pair<FilterExpression, FilterExpression> =
+        DatasetFloatPlan.splitFloatConjuncts(
+            filter,
+            ::columnOf,
+            { it.family == PostgresDatasetTypeFamily.FLOAT },
+            PostgresDatasetColumn::name,
+        )
 
     /** Distinct `FLOAT` columns whose numeric values are compared or computed by [filter]. */
-    fun floatColumnsIn(filter: FilterExpression): List<PostgresDatasetColumn> {
-        val found = LinkedHashMap<String, PostgresDatasetColumn>()
-        collectFloatColumns(filter, found)
-        return found.values.toList()
-    }
+    fun floatColumnsIn(filter: FilterExpression): List<PostgresDatasetColumn> =
+        DatasetFloatPlan.floatColumnsIn(
+            filter,
+            ::columnOf,
+            { it.family == PostgresDatasetTypeFamily.FLOAT },
+            PostgresDatasetColumn::name,
+        )
 
     /** Distinct `FLOAT` columns referenced by [expression]. */
-    fun floatColumnsIn(expression: AggregationExpression): List<PostgresDatasetColumn> {
-        val found = LinkedHashMap<String, PostgresDatasetColumn>()
-        collectFloatColumns(expression, found)
-        return found.values.toList()
-    }
-
-    private fun collectFloatColumns(filter: FilterExpression, target: MutableMap<String, PostgresDatasetColumn>) {
-        when (filter) {
-            is AndFilter -> filter.operands.forEach { collectFloatColumns(it, target) }
-            is OrFilter -> filter.operands.forEach { collectFloatColumns(it, target) }
-            is NorFilter -> filter.operands.forEach { collectFloatColumns(it, target) }
-            is ExpressionFilter -> collectFloatColumns(filter.expression, target)
-            is EqualFilter, is NotEqualFilter, is InFilter, is NotInFilter,
-            is GreaterThanFilter, is GreaterThanOrEqualFilter, is LessThanFilter, is LessThanOrEqualFilter,
-            is BetweenFilter,
-            -> {
-                val col = columnOf(filter.field)
-                if (col.family == PostgresDatasetTypeFamily.FLOAT) target.putIfAbsent(col.name, col)
-            }
-            else -> Unit
-        }
-    }
-
-    private fun collectFloatColumns(
-        expression: AggregationExpression,
-        target: MutableMap<String, PostgresDatasetColumn>,
-    ) {
-        when (expression) {
-            is AggregationExpression.Field -> {
-                val col = columnOf(expression.field)
-                if (col.family == PostgresDatasetTypeFamily.FLOAT) target.putIfAbsent(col.name, col)
-            }
-            is AggregationExpression.Binary -> {
-                collectFloatColumns(expression.left, target)
-                collectFloatColumns(expression.right, target)
-            }
-            is AggregationExpression.Constant, is AggregationExpression.DateDiff -> Unit
-        }
-    }
-
-    private fun flattenAnd(filter: FilterExpression, target: MutableList<FilterExpression>) {
-        when (filter) {
-            MatchAllFilter -> Unit
-            is AndFilter -> filter.operands.forEach { flattenAnd(it, target) }
-            else -> target += filter
-        }
-    }
-
-    private fun combineAnd(operands: List<FilterExpression>): FilterExpression = when (operands.size) {
-        0 -> MatchAllFilter
-        1 -> operands.single()
-        else -> AndFilter(operands)
-    }
+    fun floatColumnsIn(expression: AggregationExpression): List<PostgresDatasetColumn> =
+        DatasetFloatPlan.floatColumnsIn(
+            expression,
+            ::columnOf,
+            { it.family == PostgresDatasetTypeFamily.FLOAT },
+            PostgresDatasetColumn::name,
+        )
 
     fun compared(column: PostgresDatasetColumn): String = when (column.family) {
         PostgresDatasetTypeFamily.STRING -> if (column.typeName == "text" || column.typeName == "varchar") {
@@ -367,9 +325,8 @@ internal class PostgresDatasetFilterCompiler(
                     "($col @> ${parameters.bind(SqlParameter.Array("text", strings))}::text[])"
                 }
             }
-            is IsEmptyFilter -> "($col IS NOT NULL AND cardinality($col) = 0)"
-            is IsNullFilter, is NotExistsFilter -> "($col IS NULL)"
-            is IsNotNullFilter, is ExistsFilter -> "($col IS NOT NULL)"
+            is IsEmptyFilter, is IsNullFilter, is NotExistsFilter -> "($col IS NULL OR cardinality($col) = 0)"
+            is IsNotNullFilter, is ExistsFilter -> "($col IS NOT NULL AND cardinality($col) > 0)"
             else -> throw unsupported(filter)
         }
     }
@@ -443,22 +400,27 @@ internal class PostgresDatasetFilterCompiler(
                     )}))"
                 }
             }
-            PostgresDatasetTypeFamily.FLOAT -> {
-                val floats = operands.mapNotNull { (it as? Number)?.toDouble()?.takeIf(Double::isFinite) }
-                if (floats.isEmpty()) {
-                    FALSE
-                } else {
-                    "($col = ANY(${parameters.bind(
-                        SqlParameter.Array("float8", floats)
-                    )}))"
-                }
-            }
+            PostgresDatasetTypeFamily.FLOAT -> floatInPredicate(col, column, operands, field)
             PostgresDatasetTypeFamily.DATE, PostgresDatasetTypeFamily.TIMESTAMP -> {
                 val placeholders = operands.joinToString(", ") { bindScalar(column, it, field) }
                 "($col IN ($placeholders))"
             }
             else -> throw unsupported(InFilter(field, values))
         }
+    }
+
+    private fun floatInPredicate(
+        col: String,
+        column: PostgresDatasetColumn,
+        operands: List<Any>,
+        field: QueryField<*>,
+    ): String {
+        val (type, floats) = if (column.typeName == FLOAT4) {
+            FLOAT4 to operands.filterIsInstance<Number>().map { DatasetFloatPlan.coerceFloat32(it, field) }
+        } else {
+            "float8" to operands.mapNotNull { (it as? Number)?.toDouble()?.takeIf(Double::isFinite) }
+        }
+        return if (floats.isEmpty()) FALSE else "($col = ANY(${parameters.bind(SqlParameter.Array(type, floats))}))"
     }
 
     private fun literal(
@@ -498,10 +460,13 @@ internal class PostgresDatasetFilterCompiler(
             }
             PostgresDatasetTypeFamily.DECIMAL -> parameters.bind(SqlParameter.Numeric(toBigDecimalOrNull(operand)))
             PostgresDatasetTypeFamily.FLOAT -> {
-                val number = (operand as? Number)?.toDouble()
-                if (number == null) {
+                if (operand !is Number) {
                     parameters.bind(SqlParameter.Numeric(null))
+                } else if (column.typeName == FLOAT4) {
+                    val single = DatasetFloatPlan.coerceFloat32(operand, field)
+                    "${parameters.bind(SqlParameter.Float8(single.toDouble()))}::$FLOAT4"
                 } else {
+                    val number = operand.toDouble()
                     if (!number.isFinite()) {
                         throw QueryViolation.StorageUnsupported("a non-finite numeric operand", field).rejection()
                     }
@@ -524,6 +489,8 @@ internal class PostgresDatasetFilterCompiler(
         QueryViolation.StorageUnsupported("filter [${filter.operator}]").rejection()
 
     companion object {
+        private const val FLOAT4 = "float4"
+
         fun toBigDecimalOrNull(value: Any?): BigDecimal? = coerceBigDecimalOrNull(value)
 
         fun parseInstant(operand: Any, field: QueryField<*>): Instant = parseInstantOperand(operand, field)
