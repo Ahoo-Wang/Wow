@@ -42,7 +42,10 @@ interface SnapshotRebuildStore {
     /** Makes [type]'s structure when it is missing: before a first claim and before a renewal. */
     suspend fun prepare(type: AggregateType)
 
-    /** The record of [type]'s table; null before any first claim ([replace] from null). */
+    /**
+     * The record of [type]'s table; null before any first claim ([replace] from null). Returns a record no older than
+     * any [replace] that returned before this call.
+     */
     suspend fun table(type: AggregateType): SnapshotTable?
 
     /**

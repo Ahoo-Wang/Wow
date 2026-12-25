@@ -23,12 +23,14 @@ import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.TENANT_
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.VERSION
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotSaveDecision
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
+import me.ahoo.wow.spi.snapshot.StoredHead
 import tools.jackson.databind.node.ObjectNode
 
 /**
- * Pure write and scan decisions of [ElasticsearchSnapshotStore]: version, state revision, claim epoch, and stale-mark
- * guards for `save` / `saveAll` and `markStale`, plus the `pending` query and hit decoding.
+ * Pure write and scan decisions of [ElasticsearchSnapshotStore]: delegates save precedence to [SnapshotSaveDecision],
+ * plus `markStale`, the `pending` query, and hit decoding.
  */
 internal object ElasticsearchSnapshotDecisions {
     /** The document fields `pending` reads to construct each [PendingSnapshot] and its [me.ahoo.wow.spi.snapshot.SnapshotTag]. */
@@ -42,56 +44,31 @@ internal object ElasticsearchSnapshotDecisions {
     )
 
     /**
-     * What a save of [snapshot] decides over [stored]: the version, state revision, and claim epoch guards,
-     * preserving stale marks and signaling [SnapshotSaveOutcome.WrittenPending] or
-     * [SnapshotSaveOutcome.RefusedPending] whenever the stored row is left to a rebuild.
+     * What a save of [snapshot] decides over [stored], delegating to [SnapshotSaveDecision.decide].
      */
     fun saveOver(snapshot: SnapshotRecord, stored: Stored?): Decision<SnapshotSaveOutcome> {
-        if (stored == null) {
-            return writeWithStale(snapshot, snapshot.version.takeIf { snapshot.incomplete })
+        val head = stored?.source?.let { source ->
+            StoredHead(
+                version = ElasticsearchSnapshotDocuments.versionOf(source),
+                stateRevision = ElasticsearchSnapshotDocuments.stateRevisionOf(source),
+                epoch = ElasticsearchSnapshotDocuments.claimEpochOf(source),
+                staleVersion = ElasticsearchSnapshotDocuments.staleVersionOf(source),
+            )
         }
-        val storedVersion = ElasticsearchSnapshotDocuments.versionOf(stored.source)
-        val storedRevision = ElasticsearchSnapshotDocuments.stateRevisionOf(stored.source)
-        val storedEpoch = ElasticsearchSnapshotDocuments.claimEpochOf(stored.source)
-        val storedStale = ElasticsearchSnapshotDocuments.staleVersionOf(stored.source)
-        return when {
-            snapshot.version > storedVersion && snapshot.stateRevision >= storedRevision ->
-                writeOver(snapshot, storedEpoch, storedStale)
+        return when (val decision = SnapshotSaveDecision.decide(head, snapshot)) {
+            is SnapshotSaveDecision.Write -> Decision.Write(
+                ElasticsearchSnapshotDocuments.document(snapshot, decision.staleVersion),
+                decision.outcome,
+            )
 
-            snapshot.version > storedVersion && snapshot.stateRevision < storedRevision ->
-                refusePending(stored, maxOf(storedStale ?: 0, storedVersion, snapshot.version), storedStale)
+            is SnapshotSaveDecision.MarkStale -> Decision.Write(
+                checkNotNull(stored).source.deepCopy().put(STALE_VERSION, decision.staleVersion),
+                decision.outcome,
+            )
 
-            storedStale != null || (snapshot.epoch > 0 && storedEpoch < snapshot.epoch) ->
-                refusePending(stored, maxOf(storedStale ?: 0, storedVersion, snapshot.version), storedStale)
-
-            else -> Decision.Keep(SnapshotSaveOutcome.Refused)
+            is SnapshotSaveDecision.Keep -> Decision.Keep(decision.outcome)
         }
     }
-
-    private fun writeOver(
-        snapshot: SnapshotRecord,
-        storedEpoch: Int,
-        storedStale: Int?,
-    ): Decision<SnapshotSaveOutcome> {
-        val stale = if (snapshot.epoch < storedEpoch) {
-            maxOf(storedStale ?: 0, snapshot.version)
-        } else {
-            storedStale?.takeIf { it > snapshot.version } ?: snapshot.version.takeIf { snapshot.incomplete }
-        }
-        return writeWithStale(snapshot, stale)
-    }
-
-    private fun writeWithStale(snapshot: SnapshotRecord, stale: Int?): Decision<SnapshotSaveOutcome> {
-        val outcome = if (stale != null) SnapshotSaveOutcome.WrittenPending else SnapshotSaveOutcome.Written
-        return Decision.Write(ElasticsearchSnapshotDocuments.document(snapshot, stale), outcome)
-    }
-
-    private fun refusePending(stored: Stored, stale: Int, storedStale: Int?): Decision<SnapshotSaveOutcome> =
-        if (storedStale != null && storedStale >= stale) {
-            Decision.Keep(SnapshotSaveOutcome.RefusedPending)
-        } else {
-            Decision.Write(stored.source.deepCopy().put(STALE_VERSION, stale), SnapshotSaveOutcome.RefusedPending)
-        }
 
     /** Marks [stored] stale at `max(stored.staleVersion, stored.version)`, or keeps absent. */
     fun markStaleOver(stored: Stored?): Decision<Boolean> {

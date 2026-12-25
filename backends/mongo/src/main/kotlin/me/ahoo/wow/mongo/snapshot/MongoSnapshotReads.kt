@@ -47,6 +47,7 @@ import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.VERSION
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.keyOf
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.StoredHead
 import org.bson.BsonDocument
 import org.bson.BsonMaxKey
 import org.bson.BsonMinKey
@@ -68,16 +69,18 @@ internal object MongoSnapshotReads {
         Projections.excludeId(),
     )
 
-    /** What a save reads of the document it replaces: its claim epoch and stale mark. */
-    val BEFORE_SAVE_PROJECTION: Bson = Projections.fields(
-        Projections.include(CLAIM_EPOCH, STALE_VERSION),
+    /** What a contended save reads of the stored snapshot to decide its single atomic CAS write. */
+    val HEAD_PROJECTION: Bson = Projections.fields(
+        Projections.include(VERSION, STATE_REVISION, CLAIM_EPOCH, STALE_VERSION),
         Projections.excludeId(),
     )
 
-    /** What a refused save inspects to classify `Refused` vs `RefusedPending` or detect a rollback retry race. */
-    val BEFORE_REFUSE_PROJECTION: Bson = Projections.fields(
-        Projections.include(VERSION, STATE_REVISION, CLAIM_EPOCH, STALE_VERSION),
-        Projections.excludeId(),
+    /** Decodes a [StoredHead] from a document projected with [HEAD_PROJECTION]. */
+    fun headOf(document: Document): StoredHead = StoredHead(
+        version = (document[VERSION] as Number).toInt(),
+        stateRevision = (document[STATE_REVISION] as Number).toInt(),
+        epoch = (document[CLAIM_EPOCH] as Number?)?.toInt() ?: 0,
+        staleVersion = (document[STALE_VERSION] as Number?)?.toInt(),
     )
 
     /** The keys of [tenantId]'s snapshots: one range of `_id`. */

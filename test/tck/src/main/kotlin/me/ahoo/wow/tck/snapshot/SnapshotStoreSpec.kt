@@ -595,4 +595,36 @@ abstract class SnapshotStoreSpec : SnapshotTableCases() {
         store.loadAll(listOf(type.ref("tenant", "a")))[type.ref("tenant", "a")]
             .assertSameAs(snapshot("a", 3).copyWith(epoch = 1))
     }
+
+    @Test
+    fun `every reachable save decision cell matches the contract through save`(): Unit = runBlocking {
+        val store = createStore()
+        SnapshotSaveMatrix.verify(store, type, prefix = "ms", batched = false)
+    }
+
+    @Test
+    fun `every reachable save decision cell matches the contract through saveAll`(): Unit = runBlocking {
+        val store = createStore()
+        SnapshotSaveMatrix.verify(store, type, prefix = "mb", batched = true)
+    }
+
+    @Test
+    fun `concurrent saves over a marked row leave the highest version`(): Unit = runBlocking {
+        val store = createStore()
+        val ref = type.ref("tenant", "marked-concurrent")
+        store.save(snapshot("marked-concurrent", 1).copyWith(epoch = 1)).assert().isEqualTo(SnapshotSaveOutcome.Written)
+        store.rebuild.markStale(ref).assert().isTrue()
+        val versions = (2..CONCURRENT_VERSIONS).shuffled()
+        val written = coroutineScope {
+            versions.map { version ->
+                async(Dispatchers.Default) {
+                    store.save(snapshot("marked-concurrent", version).copyWith(epoch = 1)).written
+                }
+            }.awaitAll()
+        }
+        written.assert().contains(true)
+        store.load(ref).assertSameAs(snapshot("marked-concurrent", CONCURRENT_VERSIONS).copyWith(epoch = 1))
+        store.save(snapshot("marked-concurrent", CONCURRENT_VERSIONS).copyWith(epoch = 1))
+            .assert().isEqualTo(SnapshotSaveOutcome.Refused)
+    }
 }

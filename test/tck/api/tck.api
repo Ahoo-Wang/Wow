@@ -428,6 +428,9 @@ public abstract class me/ahoo/wow/tck/snapshot/SnapshotStoreSpec : me/ahoo/wow/t
 	public final fun an incomplete save marks its version stale, over a lower mark and never below a higher one ()V
 	public final fun concurrent batches and saves leave the highest version of each ref ()V
 	public final fun concurrent saves of different versions leave the highest ()V
+	public final fun concurrent saves over a marked row leave the highest version ()V
+	public final fun every reachable save decision cell matches the contract through save ()V
+	public final fun every reachable save decision cell matches the contract through saveAll ()V
 	public final fun no refs load nothing together ()V
 	public final fun old-node replay never marks a newer-epoch row stale ()V
 	public final fun only a higher version replaces a snapshot ()V

@@ -19,10 +19,12 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotSaveDecision
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.snapshot.SnapshotTag
+import me.ahoo.wow.spi.snapshot.StoredHead
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -42,6 +44,9 @@ class InMemorySnapshotStore : SnapshotStore, SnapshotRebuildStore {
         val tag: SnapshotTag
             get() = SnapshotTag(snapshot.version, snapshot.epoch, snapshot.schemaFingerprint, staleVersion)
 
+        val head: StoredHead
+            get() = StoredHead(snapshot.version, snapshot.stateRevision, snapshot.epoch, staleVersion)
+
         fun record(): SnapshotRecord = snapshot.copyWith(staleVersion = staleVersion)
 
         /**
@@ -50,7 +55,7 @@ class InMemorySnapshotStore : SnapshotStore, SnapshotRebuildStore {
          */
         fun replacedBy(written: SnapshotRecord): Stored {
             val clean = written.copyWith(staleVersion = null)
-            return Stored(clean, staleVersion?.takeIf { it > clean.version } ?: staleOf(clean))
+            return Stored(clean, SnapshotSaveDecision.staleAfterWrite(staleVersion, clean))
         }
     }
 
@@ -58,42 +63,16 @@ class InMemorySnapshotStore : SnapshotStore, SnapshotRebuildStore {
         val clean = snapshot.copyWith(staleVersion = null)
         var outcome: SnapshotSaveOutcome = SnapshotSaveOutcome.Refused
         snapshots.compute(clean.ref) { _, stored ->
-            val (next, result) = if (stored == null) {
-                val inserted = Stored(clean, staleOf(clean))
-                inserted to writtenOutcome(inserted)
-            } else {
-                applySave(stored, clean)
+            val decision = SnapshotSaveDecision.decide(stored?.head, clean)
+            outcome = decision.outcome
+            when (decision) {
+                is SnapshotSaveDecision.Write -> Stored(clean, decision.staleVersion)
+                is SnapshotSaveDecision.MarkStale -> checkNotNull(stored).copy(staleVersion = decision.staleVersion)
+                is SnapshotSaveDecision.Keep -> stored
             }
-            outcome = result
-            next
         }
         return outcome
     }
-
-    private fun applySave(stored: Stored, clean: SnapshotRecord): Pair<Stored, SnapshotSaveOutcome> = when {
-        clean.version > stored.snapshot.version && clean.stateRevision >= stored.snapshot.stateRevision -> {
-            val next = if (clean.epoch < stored.snapshot.epoch) {
-                Stored(clean, maxOf(stored.staleVersion ?: 0, clean.version))
-            } else {
-                stored.replacedBy(clean)
-            }
-            next to writtenOutcome(next)
-        }
-
-        clean.version > stored.snapshot.version ||
-            stored.staleVersion != null ||
-            (clean.epoch > 0 && stored.snapshot.epoch < clean.epoch) -> {
-            val marked = stored.copy(
-                staleVersion = maxOf(stored.staleVersion ?: 0, stored.snapshot.version, clean.version),
-            )
-            marked to SnapshotSaveOutcome.RefusedPending
-        }
-
-        else -> stored to SnapshotSaveOutcome.Refused
-    }
-
-    private fun writtenOutcome(stored: Stored): SnapshotSaveOutcome =
-        if (stored.staleVersion != null) SnapshotSaveOutcome.WrittenPending else SnapshotSaveOutcome.Written
 
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = snapshots[ref]?.record()
 
@@ -161,9 +140,6 @@ class InMemorySnapshotStore : SnapshotStore, SnapshotRebuildStore {
         val KEY_ORDER: Comparator<AggregateRef> = Comparator { left, right ->
             compareCodePoints(left.tenantId, right.tenantId).takeIf { it != 0 } ?: compareCodePoints(left.id, right.id)
         }
-
-        /** The stale mark [snapshot] is written with: its own version when it is incomplete, else none. */
-        fun staleOf(snapshot: SnapshotRecord): Int? = snapshot.version.takeIf { snapshot.incomplete }
     }
 }
 
