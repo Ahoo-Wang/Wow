@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.runtime.subscription.LeaderBatches
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
@@ -244,6 +245,7 @@ internal class SnapshotWrites(
         currentCoroutineContext().ensureActive()
         if (writes.size > 1) alone(writes) else listOf(SnapshotSaveOutcome.Failed(failure))
     } catch (failure: Throwable) {
+        Fatals.fatalIn(failure)?.let { throw it }
         writes.map { SnapshotSaveOutcome.Failed(failure) }
     }
 
@@ -253,6 +255,7 @@ internal class SnapshotWrites(
         try {
             store.save(write.snapshot)
         } catch (failure: Throwable) {
+            Fatals.fatalIn(failure)?.let { throw it }
             currentCoroutineContext().ensureActive()
             SnapshotSaveOutcome.Failed(failure)
         }

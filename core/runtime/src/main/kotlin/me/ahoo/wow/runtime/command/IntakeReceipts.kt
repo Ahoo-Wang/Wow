@@ -68,7 +68,7 @@ internal class IntakeReceipts(private val context: String, private val topics: S
         val replyTo = wire.replyTo
         if (replyTo == null) {
             // A business rejection is an outcome, not an incident: no INFO line per command.
-            logger.debug { "Command ${wire.id} on $ref was rejected: ${error.code} ${error.message}" }
+            logger.debug { "Command ${wire.id} on $ref was rejected: ${error.code}." }
             return
         }
         val receipt = CommandReceipt.Rejected<Any>(

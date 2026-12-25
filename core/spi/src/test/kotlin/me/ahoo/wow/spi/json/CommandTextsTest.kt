@@ -67,6 +67,12 @@ class CommandTextsTest {
         val all: String get() = throw OutOfMemoryError("exhausted")
     }
 
+    /** A body whose getter overflows the stack: non-fatal, so described by class name alone. */
+    class Overflowing {
+        @Suppress("unused")
+        val deep: String get() = throw StackOverflowError("stack-marker")
+    }
+
     /** A body that holds itself through another: a cycle. */
     class Node {
         @Suppress("unused")
@@ -94,6 +100,7 @@ class CommandTextsTest {
         CommandTexts.describe(cycle, fullName = true).assert().isEqualTo(Node::class.java.name)
         CommandTexts.describe(Draft()).assert().isEqualTo(Draft::class.java.name)
         CommandTexts.describe(Custom()).assert().isEqualTo(Custom::class.java.name)
+        CommandTexts.describe(Overflowing()).assert().isEqualTo(Overflowing::class.java.name)
         assertThrownBy<OutOfMemoryError> { CommandTexts.describe(Exhausted()) }.hasMessage("exhausted")
     }
 

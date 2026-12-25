@@ -17,6 +17,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -73,6 +74,7 @@ internal class SnapshotTableMarks(private val store: SnapshotStore) {
             try {
                 markTable(rebuilds, type)
             } catch (failure: Throwable) {
+                Fatals.fatalIn(failure)?.let { throw it }
                 currentCoroutineContext().ensureActive()
                 failures[type] = failure
             }

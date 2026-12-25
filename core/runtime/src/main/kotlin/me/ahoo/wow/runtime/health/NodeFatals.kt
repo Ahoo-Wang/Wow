@@ -151,8 +151,9 @@ class NodeFatals(
      */
     val handler: CoroutineExceptionHandler = CoroutineExceptionHandler { context, failure ->
         val loop = context[NodeLoop]
-        if (failure is VirtualMachineError && isFatal(failure)) {
-            record(loop?.component ?: ObservedEvent.Fatal.Component.NODE, loop?.name ?: node, failure)
+        val fatal = Fatals.fatalIn(failure) as? VirtualMachineError
+        if (fatal != null) {
+            record(loop?.component ?: ObservedEvent.Fatal.Component.NODE, loop?.name ?: node, fatal)
         } else {
             logger.error(failure) {
                 "A coroutine of ${loop?.let { where(it.component, it.name, null) } ?: "node $node"} failed; nothing " +
@@ -222,12 +223,14 @@ class NodeFatals(
         fun isFatal(error: Throwable): Boolean = Fatals.isFatal(error)
 
         /**
-         * Records [error] on the [NodeFatals] carried by [context] ([contextOf]) when it is a fatal
-         * [VirtualMachineError]; does nothing when [context] carries no node loop or [error] is not fatal.
+         * Records any fatal [VirtualMachineError] reachable from [error] ([Fatals.fatalIn]) on the [NodeFatals]
+         * carried by [context] ([contextOf]); does nothing when [context] carries no node loop or [error] contains no
+         * fatal error.
          */
         fun recordIfFatal(context: CoroutineContext, error: Throwable) {
             val part = context[NodeLoop] ?: return
-            if (error is VirtualMachineError) part.fatals.record(part.component, part.name, error)
+            val fatal = Fatals.fatalIn(error) as? VirtualMachineError ?: return
+            part.fatals.record(part.component, part.name, fatal)
         }
 
         /**
@@ -237,9 +240,10 @@ class NodeFatals(
          */
         internal fun ended(context: CoroutineContext, loop: String, error: Throwable) {
             val part = context[NodeLoop]
+            val fatal = Fatals.fatalIn(error) as? VirtualMachineError
             when {
                 part == null -> logger.error(error) { "The loop $loop ended, and nothing restarts it." }
-                error is VirtualMachineError && isFatal(error) -> part.fatals.record(part.component, part.name, error)
+                fatal != null -> part.fatals.record(part.component, part.name, fatal)
                 else -> part.fatals.loopEnded(part.component, part.name, loop, error)
             }
         }
@@ -261,24 +265,35 @@ data class NodeFatal(
 )
 
 /**
- * Starts a deferred computation in this scope like [async], recording any fatal [VirtualMachineError] on the scope's
- * [NodeFatals] ([NodeFatals.recordIfFatal]) before rethrowing: unlike `launch`, `async` stores uncaught failures on
- * its [Deferred] and never delivers them to the scope's [CoroutineExceptionHandler] (#11135, #11179).
+ * Starts a deferred computation in this scope like [async], recording any fatal [VirtualMachineError] (whether thrown
+ * directly by [block], while dispatching, or by a child coroutine launched on its scope) on the scope's [NodeFatals]
+ * ([NodeFatals.recordIfFatal]) before rethrowing: unlike `launch`, `async` stores uncaught failures on its [Deferred]
+ * and never delivers them to the scope's [CoroutineExceptionHandler] (#11135, #11179, #11247).
  */
 @InternalWowApi
+@Suppress("TooGenericExceptionCaught") // Every failure is inspected for transitive fatals and immediately rethrown.
 fun <T> CoroutineScope.asyncRecorded(
     context: CoroutineContext = EmptyCoroutineContext,
     block: suspend CoroutineScope.() -> T,
-): Deferred<T> = try {
-    async(context) {
-        try {
-            block()
-        } catch (fatal: VirtualMachineError) {
-            NodeFatals.recordIfFatal(coroutineContext, fatal)
-            throw fatal
+): Deferred<T> {
+    val effectiveContext = coroutineContext + context
+    return try {
+        async(context) {
+            try {
+                block()
+            } catch (failure: Throwable) {
+                NodeFatals.recordIfFatal(coroutineContext, failure)
+                throw failure
+            }
+        }.also { deferred ->
+            deferred.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    NodeFatals.recordIfFatal(effectiveContext, cause)
+                }
+            }
         }
+    } catch (failure: Throwable) {
+        NodeFatals.recordIfFatal(effectiveContext, failure)
+        throw failure
     }
-} catch (fatal: VirtualMachineError) {
-    NodeFatals.recordIfFatal(coroutineContext + context, fatal)
-    throw fatal
 }

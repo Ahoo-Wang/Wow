@@ -28,6 +28,7 @@ import me.ahoo.wow.query.policy.ReadDeniedException
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.state.InvalidStateReadException
 import me.ahoo.wow.query.state.StateNotFoundException
+import me.ahoo.wow.spi.redacted
 
 /**
  * Logs every failed query by who must act on it:
@@ -44,7 +45,8 @@ import me.ahoo.wow.query.state.StateNotFoundException
  * - a server fault the core states ([QueryExecutionException]) at ERROR, by its message and its cause chain with
  *   every message redacted: a cause can hold record values (a failing mask strategy sees the raw value, a storage
  *   driver echoes the query), so only each cause's class name and stack trace reach the log;
- * - any other failure at ERROR with its stack trace.
+ * - any other failure at ERROR by its class name and its redacted throwable (class names and stack traces, never
+ *   messages).
  */
 @InternalWowApi
 class QueryLogObserver : QueryObserver {
@@ -70,7 +72,9 @@ class QueryLogObserver : QueryObserver {
                 val cause = error.cause
                 if (cause == null) log.error { error.message } else log.error(cause.redacted()) { error.message }
             }
-            else -> log.error(error) { error.message }
+            else -> log.error(error.redacted()) {
+                "Query [$aggregateType/$queryType] failed with ${error.javaClass.name}."
+            }
         }
     }
 
@@ -101,14 +105,3 @@ private fun Throwable.isRejection(): Boolean =
  */
 private fun Throwable.isMissingScope(): Boolean =
     this is QueryError && errorCode == QueryErrors.FORBIDDEN
-
-/** A message-free copy of a cause: its class name and stack trace, the same for its own causes. */
-internal fun Throwable.redacted(depth: Int = 0): Throwable {
-    val next = cause?.takeIf { it !== this && depth < MAX_REDACTED_CAUSES }
-    // The cause goes through the constructor: a throwable constructed with a cause, even `null`, rejects initCause.
-    return RedactedCause(javaClass.name, next?.redacted(depth + 1)).also { copy -> copy.stackTrace = stackTrace }
-}
-
-private const val MAX_REDACTED_CAUSES = 16
-
-private class RedactedCause(type: String, cause: Throwable?) : RuntimeException(type, cause, false, true)

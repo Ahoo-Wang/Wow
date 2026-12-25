@@ -37,8 +37,8 @@ import java.util.ServiceLoader
 /**
  * The reason a parked aggregate records for a failure (`ParkedAggregate.reason`), which an operator reads and which
  * leaves the service through the ops routes, the park webhook and the ops context: what failed, never a value it
- * failed on (#6588). The full failure, its message and its stack trace, is in the node's log, which names the
- * aggregate, the subscription and the version it parked at.
+ * failed on (#6588). The failure's class and stack trace are recorded in the node's log, which names the aggregate, the
+ * subscription and the version it parked at.
  *
  * A reason is the failure's class name, then, after `: `, what is known of it, then each of at most [MAX_CAUSES] of
  * its causes, `caused by` its class name and what is known of it, separated by `; `:

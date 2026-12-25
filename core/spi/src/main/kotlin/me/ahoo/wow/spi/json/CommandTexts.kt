@@ -14,6 +14,7 @@
 package me.ahoo.wow.spi.json
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.Fatals
 
 /**
  * How a text Wow writes shows a command's body, when the text has to show it: a job instance a node brought in line,
@@ -30,7 +31,7 @@ object CommandTexts {
      *
      * A body Wow's JSON cannot write (a cycle, a getter or a serializer that throws, an `Error` such as Kotlin's `NotImplementedError`) is
      * named by its class's full name alone: never by its `toString`, and the text is still written, never a failure in
-     * its place. Only the JVM's own failures (out of memory) are let through.
+     * its place. Only fatal JVM errors ([Fatals.isFatal]) are let through.
      */
     @JvmStatic
     @JvmOverloads
@@ -43,9 +44,8 @@ object CommandTexts {
     @Suppress("TooGenericExceptionCaught") // A getter or a serializer may throw anything, an Error included.
     private fun json(body: Any): String? = try {
         WowJson.mapper.writeValueAsString(body)
-    } catch (failure: VirtualMachineError) {
-        throw failure
-    } catch (_: Throwable) {
+    } catch (failure: Throwable) {
+        Fatals.fatalIn(failure)?.let { throw it }
         null
     }
 }

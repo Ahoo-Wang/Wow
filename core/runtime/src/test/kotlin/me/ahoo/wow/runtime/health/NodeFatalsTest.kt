@@ -13,11 +13,14 @@
 
 package me.ahoo.wow.runtime.health
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -166,4 +169,59 @@ class NodeFatalsTest {
         fatals.first!!.name.assert().isEqualTo("shop")
         fatals.first!!.error.assert().isEqualTo(OutOfMemoryError::class.java.name)
     }
+
+    @Test
+    fun `asyncRecorded should record a child-coroutine fatal error even when the deferred is never awaited`(): Unit =
+        runBlocking {
+            val scope = CoroutineScope(
+                SupervisorJob() + Dispatchers.Default + fatals.contextOf(Component.EXECUTOR, "shop"),
+            )
+            val armed = CompletableDeferred<Unit>()
+            val deferred = scope.asyncRecorded {
+                launch {
+                    armed.await()
+                    throw OutOfMemoryError("child-coroutine heap exhausted")
+                }
+                armed.complete(Unit)
+                awaitCancellation()
+            }
+            // Wait for the deferred to complete without calling await() (caller disconnected).
+            deferred.join()
+            fatals.isFatal.assert().isTrue()
+            fatals.count.assert().isEqualTo(1)
+            fatals.first!!.component.assert().isEqualTo(Component.EXECUTOR)
+            fatals.first!!.name.assert().isEqualTo("shop")
+            fatals.first!!.error.assert().isEqualTo(OutOfMemoryError::class.java.name)
+        }
+
+    @Test
+    fun `asyncRecorded should record wrapped or suppressed fatals once and ignore StackOverflowError or parent cancel`(): Unit =
+        runBlocking {
+            val scope = CoroutineScope(
+                SupervisorJob() + Dispatchers.Default + fatals.contextOf(Component.EXECUTOR, "shop"),
+            )
+            // StackOverflowError in a child is not fatal.
+            scope.asyncRecorded {
+                launch { throw StackOverflowError("deep recursion") }
+                awaitCancellation()
+            }.join()
+            fatals.isFatal.assert().isFalse()
+
+            // External cancellation carrying a fatal cause does not record a fatal for this deferred.
+            val external = scope.asyncRecorded { awaitCancellation() }
+            external.cancel(CancellationException("parent cancelled", OutOfMemoryError("parent heap")))
+            external.join()
+            fatals.isFatal.assert().isFalse()
+
+            // Direct throw records once (not twice across inner catch + invokeOnCompletion).
+            val direct = OutOfMemoryError("direct heap")
+            scope.asyncRecorded { throw direct }.join()
+            fatals.count.assert().isEqualTo(1)
+
+            // Wrapped fatal in a child is found via Fatals.fatalIn and recorded.
+            scope.asyncRecorded {
+                launch { throw IllegalStateException("wrapped", InternalError("child jit failure")) }
+            }.join()
+            fatals.count.assert().isEqualTo(2)
+        }
 }

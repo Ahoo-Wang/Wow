@@ -16,6 +16,7 @@ package me.ahoo.wow.kernel
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.RepeatedWarnings
+import me.ahoo.wow.spi.redacted
 
 /**
  * Consults an application's or a module's extension about a failure (a classifier, a describer: their [kind]), whose
@@ -31,8 +32,8 @@ import me.ahoo.wow.spi.RepeatedWarnings
  *
  * Its warning names the extension's class, the failure's class and the frame that threw, never a message or a value:
  * the first at once, then at most once a minute for each extension's class ([RepeatedWarnings]), with how many were
- * held back since. Each failure is also logged at DEBUG with the throwable in full, for an operator who turns that
- * logger up.
+ * held back since. Each failure is also logged at DEBUG with its redacted stack trace (class names and frames, never a
+ * message), for an operator who turns that logger up.
  */
 internal class ExtensionFailures(
     private val kind: String,
@@ -43,16 +44,16 @@ internal class ExtensionFailures(
     fun <E : Any, T> consulted(extension: E, consult: (E) -> T?): T? = try {
         consult(extension)
     } catch (failure: Throwable) {
-        if (Fatals.isFatal(failure)) {
-            throw failure
-        }
+        Fatals.fatalIn(failure)?.let { throw it }
         warn(extension, failure)
         null
     }
 
     private fun warn(extension: Any, failure: Throwable) {
         val type = extension.javaClass
-        logger.debug(failure) { "The $kind ${type.name} failed; it gives no opinion." }
+        logger.debug(failure.redacted()) {
+            "The $kind ${type.name} failed with ${failure.javaClass.name}; it gives no opinion."
+        }
         val held = warnings.due(type) ?: return
         val frame = failure.stackTrace.firstOrNull()?.let { " at $it" }.orEmpty()
         val since = if (held > 0) " ($held more since the last warning)" else ""

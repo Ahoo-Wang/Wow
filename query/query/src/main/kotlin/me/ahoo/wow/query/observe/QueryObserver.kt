@@ -20,6 +20,7 @@ import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import kotlin.coroutines.CoroutineContext
@@ -176,27 +177,25 @@ internal fun QueryObserver.started(aggregateType: AggregateType, queryType: Quer
             Observation.NONE, is GuardedObservation, is CompositeObservation -> observation
             else -> GuardedObservation(this, observation)
         }
-    } catch (failure: VirtualMachineError) {
-        throw failure
     } catch (failure: Throwable) {
+        Fatals.fatalIn(failure)?.let { throw it }
         log.error(failure) { "Query observer [${javaClass.name}] failed to start." }
         Observation.NONE
     }
 
 /**
- * Runs [callback] on this observer so that its failure, any non-fatal [Throwable] (an [AssertionError] or a Kotlin
- * [NotImplementedError] included), is logged and goes no further: an observer never fails the query or stops another
- * observer. A virtual machine error and a cancellation still propagate.
+ * Runs [callback] on this observer so that its failure, any non-fatal [Throwable] (an [AssertionError], a Kotlin
+ * [NotImplementedError], or a [StackOverflowError] included), is logged and goes no further: an observer never fails
+ * the query or stops another observer. A fatal error ([Fatals.isFatal]) and a cancellation still propagate.
  */
 @Suppress("TooGenericExceptionCaught")
 internal fun QueryObserver.isolated(callback: QueryObserver.() -> Unit) {
     try {
         callback()
-    } catch (failure: VirtualMachineError) {
-        throw failure
     } catch (failure: CancellationException) {
         throw failure
     } catch (failure: Throwable) {
+        Fatals.fatalIn(failure)?.let { throw it }
         log.error(failure) { "Query observer [${javaClass.name}] failed." }
     }
 }

@@ -19,6 +19,9 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Rejection
+import me.ahoo.wow.spi.observation.Observer
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 
@@ -28,15 +31,14 @@ class RejectionLogTest {
     @Test
     fun `a rejection is logged at INFO and a refusal at DEBUG, each with its fields as key-values`() {
         val events = capture {
-            RejectionLog.rejected(cart, "shop.cart.AddItem", "shop.cart.closed", "r-1", true, "The cart is closed.")
+            RejectionLog.rejected(cart, "shop.cart.AddItem", "shop.cart.closed", "r-1", true)
             RejectionLog.refused(cart, "shop.cart.AddItem", "wow.command.busy", "r-2")
         }
         val (rejected, refused) = events
         rejected.level.assert().isEqualTo(Level.INFO)
         rejected.loggerName.assert().isEqualTo(RejectionLog.CATEGORY)
         rejected.formattedMessage.assert().isEqualTo(
-            "Rejected shop.cart.AddItem on $cart with shop.cart.closed (requestId=r-1, withEvents=true): " +
-                "The cart is closed.",
+            "Rejected shop.cart.AddItem on $cart with shop.cart.closed (requestId=r-1, withEvents=true).",
         )
         rejected.fields().assert().isEqualTo(
             mapOf(
@@ -54,6 +56,25 @@ class RejectionLogTest {
         )
         refused.fields()[RejectionLog.ERROR_TYPE].assert().isEqualTo("wow.command.busy")
         refused.fields().keys.assert().doesNotContain(RejectionLog.WITH_EVENTS)
+    }
+
+    @Test
+    fun `a rejection log keeps the rejection message out of INFO logs`() {
+        val marker = "MARKER-REJECT-SECRET-9911"
+        val command = Command("c-1", "r-1", cart, Any())
+        val events = capture {
+            Observer.NONE.rejected(
+                cart.type,
+                "shop.cart.AddItem",
+                Rejection("shop.cart.closed", "Sensitive detail: $marker"),
+                command,
+                withEvents = false,
+            )
+        }
+        val event = events.single()
+        event.level.assert().isEqualTo(Level.INFO)
+        event.formattedMessage.assert().contains("shop.cart.closed", "$cart", "r-1").doesNotContain(marker)
+        event.throwableProxy.assert().isNull()
     }
 
     private fun ILoggingEvent.fields(): Map<String, Any?> = keyValuePairs.orEmpty().associate { it.key to it.value }

@@ -13,8 +13,14 @@
 
 package me.ahoo.wow.runtime.command
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
@@ -22,6 +28,9 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.DecideTimeoutException
 import me.ahoo.wow.kernel.FailureReasons
+import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.runtime.cluster.CommandWire
+import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.runtime.wait.Settlement
@@ -31,6 +40,8 @@ import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.subscription.FailureClass
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
+import tools.jackson.databind.node.JsonNodeFactory
 import kotlin.time.Duration.Companion.minutes
 
 /** How the intake's subscription classifies a command that settled FAILED, by its code as a saga's command is. */
@@ -100,4 +111,36 @@ class IntakeFailuresTest {
         store.assert().isNotInstanceOf(AggregateOwnFailure::class.java)
         RuntimeFailures.DEFAULT.classify(store, null).assert().isEqualTo(FailureClass.RECOVERABLE)
     }
+
+    @Test
+    fun `an intake rejection without a receipt target omits the rejection message from debug logs`(): Unit =
+        runBlocking {
+            val marker = "MARKER-RECEIPT-SECRET-7733"
+            val topics = InMemoryTopics(1)
+            val receipts = IntakeReceipts(STOCK, SourceTopics(topics, producer = topics))
+            val wire = CommandWire(
+                id = command.id,
+                requestId = command.requestId,
+                type = "stock.item.Reserve",
+                ref = command.ref,
+                body = JsonNodeFactory.instance.objectNode(),
+                replyTo = null,
+            )
+            val logger = LoggerFactory.getLogger(CommandIntake::class.java) as Logger
+            val previous = logger.level
+            val appender = ListAppender<ILoggingEvent>().apply { start() }
+            logger.level = Level.DEBUG
+            logger.addAppender(appender)
+            try {
+                receipts.rejected(wire, ErrorInfo("stock.item.empty", "Sensitive: $marker"), wait = null)
+            } finally {
+                logger.detachAppender(appender)
+                logger.level = previous
+            }
+            val debug = appender.list.filter { it.level == Level.DEBUG }
+            debug.assert().hasSize(1)
+            debug.single().formattedMessage.assert()
+                .contains(wire.id, "${command.ref}", "stock.item.empty")
+                .doesNotContain(marker)
+        }
 }

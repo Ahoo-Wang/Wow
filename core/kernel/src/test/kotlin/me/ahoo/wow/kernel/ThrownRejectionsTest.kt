@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.kernel
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.TimeoutCancellationException
@@ -41,6 +45,7 @@ import me.ahoo.wow.thirdparty.ThirdPartyGuards
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
+import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.net.URI
 import java.util.UUID
@@ -438,5 +443,31 @@ class ThrownRejectionsTest {
         val thrown = RejectedException(Rejection.of("frozen", "The account is frozen."))
         thrown.stackTrace.assert().isEmpty()
         thrown.message.assert().isEqualTo("The account is frozen.")
+    }
+
+    @Test
+    fun `a thrown rejection logged at debug omits the exception message`() {
+        val marker = "MARKER-THROWN-SECRET-4422"
+        val logger = LoggerFactory.getLogger("me.ahoo.wow.kernel.ThrownRejections") as Logger
+        val previous = logger.level
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.level = Level.DEBUG
+        logger.addAppender(appender)
+        try {
+            ThrownRejections.rejectionOf(
+                RejectedException(Rejection.of("frozen", "Secret: $marker")),
+                ThrownRejectionsTest::class.java,
+                Account::class.java,
+            ).assert().isNotNull()
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = previous
+        }
+        val debug = appender.list.filter { it.level == Level.DEBUG }
+        debug.assert().hasSize(1)
+        debug.single().formattedMessage.assert()
+            .contains(RejectedException::class.java.name, "frozen")
+            .doesNotContain(marker)
+        debug.single().throwableProxy.assert().isNull()
     }
 }

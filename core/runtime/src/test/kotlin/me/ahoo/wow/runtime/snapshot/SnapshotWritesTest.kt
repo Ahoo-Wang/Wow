@@ -504,4 +504,61 @@ class SnapshotWritesTest {
         writes.resume(setOf(0))
         writes.save(snapshot("d"), partition = 0).assert().isTrue()
     }
+
+    @Test
+    fun `a fatal error in saveAll, alone, or table marking propagates immediately instead of continuing or masking`():
+        Unit = runBlocking {
+        // 1. saveAll fatal error is not masked by membershipHeld returning false.
+        val oomAll = OutOfMemoryError("saveAll heap")
+        val failingAll = object : SnapshotStore by store {
+            override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> = throw oomAll
+        }
+        val writesAll = SnapshotWrites(failingAll, 8, membershipHeld = { false })
+        // Membership check before saveAll still runs, so flip membership false inside saveAll instead.
+        var held = true
+        val failingAllLate = object : SnapshotStore by store {
+            override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> {
+                held = false
+                throw oomAll
+            }
+        }
+        val lateWrites = SnapshotWrites(failingAllLate, 8, membershipHeld = { held })
+        runCatching { lateWrites.save(snapshot("m1")) }.exceptionOrNull().assert().isSameAs(oomAll)
+        // Control: membershipHeld=false before saveAll still fails with StorageUnavailableException.
+        runCatching { writesAll.save(snapshot("m0")) }.exceptionOrNull().assert()
+            .isInstanceOf(me.ahoo.wow.spi.StorageUnavailableException::class.java)
+
+        // 2. alone stops immediately on fatal error without calling store.save on subsequent writes.
+        val oomAlone = OutOfMemoryError("alone heap")
+        val savedIds = CopyOnWriteArrayList<String>()
+        val failingAlone = object : SnapshotStore by store {
+            override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> =
+                throw IllegalStateException("fall back to alone")
+
+            override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
+                savedIds += snapshot.ref.id
+                if (snapshot.ref.id == "f1") throw oomAlone
+                return store.save(snapshot)
+            }
+        }
+        val aloneWrites = SnapshotWrites(failingAlone, 8)
+        val f1 = async(start = CoroutineStart.UNDISPATCHED) { runCatching { aloneWrites.save(snapshot("f1")) } }
+        val f2 = async(start = CoroutineStart.UNDISPATCHED) { runCatching { aloneWrites.save(snapshot("f2")) } }
+        withTimeout(5.seconds) { f1.await() }.exceptionOrNull().assert().isSameAs(oomAlone)
+        withTimeout(5.seconds) { f2.await() }.exceptionOrNull().assert().isSameAs(oomAlone)
+        savedIds.assert().containsExactly("f1")
+
+        // 3. SnapshotTableMarks.after rethrows fatal error immediately.
+        val oomMark = OutOfMemoryError("mark heap")
+        val failingMarks = object : SnapshotStore by store {
+            override val rebuilds: me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
+                get() = object : me.ahoo.wow.spi.snapshot.SnapshotRebuildStore by store.rebuilds {
+                    override suspend fun table(type: me.ahoo.wow.api.aggregate.AggregateType) = throw oomMark
+                }
+        }
+        val marks = SnapshotTableMarks(failingMarks)
+        val write = SnapshotWrites.Write(snapshot("t1"), partition = 0)
+        runCatching { marks.after(listOf(write), listOf(SnapshotSaveOutcome.WrittenPending)) }
+            .exceptionOrNull().assert().isSameAs(oomMark)
+    }
 }

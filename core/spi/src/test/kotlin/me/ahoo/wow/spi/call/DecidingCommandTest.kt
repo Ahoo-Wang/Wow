@@ -76,6 +76,14 @@ class DecidingCommandTest {
             throw OutOfMemoryError("exhausted")
     }
 
+    @JsonSerialize(using = OverflowSerializer::class)
+    class OverflowBody(val label: String)
+
+    class OverflowSerializer : ValueSerializer<OverflowBody>() {
+        override fun serialize(value: OverflowBody, gen: JsonGenerator, ctxt: SerializationContext): Unit =
+            throw StackOverflowError("deep-recursion")
+    }
+
     private val ref = AggregateType("shop", "order").ref("t", "o-1")
     private val stock = AggregateType("stock", "item")
 
@@ -379,6 +387,18 @@ class DecidingCommandTest {
         deciding.nextAttempt()
         deciding.nextRequestId(reserve()).assert().isEqualTo(first)
         deciding.nextRequestId(CommandRequest.of(Note("new"), "i-1", stock)).assert().isEqualTo(added)
+    }
+
+    @Test
+    fun `a body serializer that overflows the stack is treated as unwritable rather than fatal`() {
+        val deciding = deciding()
+        deciding.nextRequestId(CommandRequest.of(OverflowBody("secret-alpha"), "i-1", stock))
+        deciding.nextAttempt()
+        val failure = runCatching {
+            deciding.nextRequestId(CommandRequest.of(OverflowBody("secret-beta"), "i-1", stock))
+        }.exceptionOrNull()
+        failure.assert().isInstanceOf(Misuse.State::class.java)
+        failure!!.message.assert().doesNotContain("deep-recursion", "secret-alpha", "secret-beta")
     }
 
     @Test

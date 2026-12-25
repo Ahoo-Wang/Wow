@@ -24,6 +24,7 @@ import me.ahoo.wow.api.decide.RejectedException
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.api.schedule.Schedules
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.call.DecidingCommand
 import kotlin.coroutines.CoroutineContext
 
@@ -217,7 +218,7 @@ internal class Decisions(private val blocking: CoroutineContext) {
         } catch (cancelled: CancellationException) {
             throw cancellationOf(cancelled, body, "decide function")
         } catch (@Suppress("TooGenericExceptionCaught") thrown: Exception) {
-            fatalIn(thrown)?.let { throw it }
+            Fatals.fatalIn(thrown)?.let { throw it }
             DecideTimeoutException.of(thrown, body.javaClass, "decide function")?.let { throw it }
             val handler = when (decider) {
                 is DecideFunction.Sync -> decider.decide
@@ -254,7 +255,7 @@ internal class Decisions(private val blocking: CoroutineContext) {
         } catch (cancelled: CancellationException) {
             throw cancellationOf(cancelled, body, "after hook")
         } catch (@Suppress("TooGenericExceptionCaught") thrown: Exception) {
-            fatalIn(thrown)?.let { throw it }
+            Fatals.fatalIn(thrown)?.let { throw it }
             DecideTimeoutException.of(thrown, body.javaClass, "after hook")?.let { throw it }
             val handler = when (after) {
                 is AfterFunction.Sync -> after.after
@@ -269,7 +270,7 @@ internal class Decisions(private val blocking: CoroutineContext) {
     private inline fun <T> rethrowFatal(block: () -> T): T = try {
         block()
     } catch (@Suppress("TooGenericExceptionCaught") error: Error) {
-        throw fatalIn(error) ?: error
+        throw Fatals.fatalIn(error) ?: error
     }
 
     /**
@@ -280,7 +281,7 @@ internal class Decisions(private val blocking: CoroutineContext) {
      * cancellation.
      */
     private suspend fun cancellationOf(cancelled: CancellationException, body: Any, function: String): Throwable =
-        fatalIn(cancelled) ?: when {
+        Fatals.fatalIn(cancelled) ?: when {
             !currentCoroutineContext().isActive -> cancelled
             cancelled is TimeoutCancellationException -> DecideTimeoutException.own(body.javaClass, function, cancelled)
             // A cancellation of its own that is no timeout, a cancelled Deferred it awaited, say: a plain failure.

@@ -143,7 +143,7 @@ me.ahoo.wow.kernel.UnreadableEventException: event 'shop.order.Placed' revision 
 结构化描述仅来自三处：
 1. **`FailureDescriber` Bean**（内置支持 Jackson、JDBC、MongoDB、Kafka、ClickHouse；你可为自定义客户端异常注册 Spring Bean，用结构化 `FailureDescription` 输出字段而非自由文本）。
 2. **面向调用方的安全消息**（`WowProblemException` 与业务拒绝，不得包含敏感值）。
-3. **仅类名**：其余应用异常只记录类名（完整消息与堆栈保留在节点本地日志中）。
+3. **仅类名**：其余应用异常只记录类名（节点日志在脱敏路径上只保留异常类名与调用栈，不输出原始消息值）。
 
 因此，对于需要运维一眼区分的应用异常，应定义语义清晰的专用异常类，而不是直接抛出带消息的 `IllegalStateException`：
 
