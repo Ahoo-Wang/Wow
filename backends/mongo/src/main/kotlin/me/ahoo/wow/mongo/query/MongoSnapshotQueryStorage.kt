@@ -105,8 +105,9 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
     /**
      * Refuses a query of [type]'s collection removed under its record, where the store does not manage its collections:
      * MongoDB fails no query of a missing collection, and a write makes it again without its owner index, so the query
-     * would answer nothing, or what was written since. It reads the record and the index before each query there, on
-     * the primary ([stores]), and writes nothing to the record. Where the store manages them, its maintenance rounds
+     * would answer nothing, or what was written since. It reads the record and the index before each query there, using
+     * a plain primary read ([stores], rather than linearizable, so `ddl: none` queries do not pay linearizable-read
+     * latency), and writes nothing to the record. Where the store manages them, its maintenance rounds
      * look instead, and a query costs no more. A registry another version of Wow recorded in its own format is refused
      * before a record is read from it ([formats]): one read, until it was found readable.
      */

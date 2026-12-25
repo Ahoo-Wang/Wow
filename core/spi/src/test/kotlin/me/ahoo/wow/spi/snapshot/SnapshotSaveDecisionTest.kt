@@ -147,6 +147,56 @@ class SnapshotSaveDecisionTest {
         assertThrows<IllegalArgumentException> { StoredHead(1, 1, 0, 0) }
     }
 
+    @Test
+    fun `a Keep decision on a majority head stays monotonic across every later committed state`() {
+        // Any later committed state has version >= old.version and epoch >= old.epoch (a rollback rewrite may lower
+        // stateRevision while keeping epoch and raising/holding version). A Keep decision is always Refused or
+        // RefusedPending and writes nothing: check that no later state turns a clean Refused into a missing write.
+        var checked = 0
+        for (oldVersion in listOf(3, 5, 7)) {
+            for (oldStale in listOf(null, 3, 5, 8)) {
+                for (oldRev in listOf(1, 2, 3)) {
+                    for (oldEpoch in listOf(0, 1, 2, 3)) {
+                        val oldHead = StoredHead(oldVersion, oldRev, oldEpoch, oldStale)
+                        for (incomingEpoch in listOf(0, 2)) {
+                            for (incomplete in listOf(false, true)) {
+                                val inc = incoming(epoch = incomingEpoch, incomplete = incomplete)
+                                val oldDecision = SnapshotSaveDecision.decide(oldHead, inc)
+                                if (oldDecision !is SnapshotSaveDecision.Keep) continue
+                                checked++
+                                // A clean Keep(Refused) only occurs when version >= incoming.version and
+                                // epoch >= incoming.epoch; no later monotonic state can ever make incoming writable.
+                                if (oldDecision.outcome == SnapshotSaveOutcome.Refused) {
+                                    (oldHead.version >= inc.version).assert().isTrue()
+                                    (oldHead.epoch >= inc.epoch).assert().isTrue()
+                                    for (laterVersion in listOf(oldVersion, 7)) {
+                                        for (laterEpoch in listOf(oldEpoch, 3)) {
+                                            for (laterRev in listOf(1, 2, 3)) {
+                                                for (laterStale in listOf(null, laterVersion, 8)) {
+                                                    val later = StoredHead(
+                                                        laterVersion,
+                                                        laterRev,
+                                                        laterEpoch,
+                                                        laterStale,
+                                                    )
+                                                    val laterDecision = SnapshotSaveDecision.decide(later, inc)
+                                                    laterDecision.assert().isNotInstanceOf(
+                                                        SnapshotSaveDecision.Write::class.java,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (checked > 0).assert().isTrue()
+    }
+
     private companion object {
         const val INCOMING_VERSION = 5
         const val INCOMING_REV = 2

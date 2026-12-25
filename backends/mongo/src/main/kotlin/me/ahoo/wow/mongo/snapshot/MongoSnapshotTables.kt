@@ -38,19 +38,6 @@ import org.bson.Document
 import kotlin.reflect.KClass
 
 /**
- * The registry of a [MongoSnapshotStore]'s collections, [TABLES] in [database]: one record a collection, keyed by its
- * name, claimed and marked as `SnapshotRebuildStore` says, each call blocking on the caller's thread.
- *
- * A collection, or its owner index ([OWNER_INDEX], which the store creates with it before the first claim records it),
- * missing under its record was removed ([checked]); its record says so from then on. Read before anything creates the
- * collection, the index tells it even after an insert recreated the collection, which MongoDB does for any write.
- *
- * A record is read as it is stored, and its filters compare what is stored: every field a claim writes is read as
- * written, of its type, and a record without one, or holding another type, is refused wherever it is read, naming the
- * record and the field ([tableOf]). `removed`, which only a mark writes, is false until then, as the filters that
- * compare it (`removed != true`) read it.
- */
-/**
  * Linearizable reads on a replica set or sharded cluster, falling back to plain primary reads on a standalone server
  * (which answers no `readConcern: linearizable`). Topology is checked once via `hello`, matching `MongoReservationStore`.
  */
@@ -64,6 +51,19 @@ internal class MongoSnapshotLatestReads(private val database: MongoDatabase) {
         if (standalone) collection else collection.withReadConcern(ReadConcern.LINEARIZABLE)
 }
 
+/**
+ * The registry of a [MongoSnapshotStore]'s collections, [TABLES] in [database]: one record a collection, keyed by its
+ * name, claimed and marked as `SnapshotRebuildStore` says, each call blocking on the caller's thread.
+ *
+ * A collection, or its owner index ([OWNER_INDEX], which the store creates with it before the first claim records it),
+ * missing under its record was removed ([checked]); its record says so from then on. Read before anything creates the
+ * collection, the index tells it even after an insert recreated the collection, which MongoDB does for any write.
+ *
+ * A record is read as it is stored, and its filters compare what is stored: every field a claim writes is read as
+ * written, of its type, and a record without one, or holding another type, is refused wherever it is read, naming the
+ * record and the field ([tableOf]). `removed`, which only a mark writes, is false until then, as the filters that
+ * compare it (`removed != true`) read it.
+ */
 internal class MongoSnapshotTables(
     private val database: MongoDatabase,
     private val ddl: Ddl,
@@ -76,7 +76,7 @@ internal class MongoSnapshotTables(
      */
     val formats = MongoVerifiedFormats(database, FORMAT, ddl)
 
-    /** Linearizable reads of control records and contended snapshot heads (plain reads on standalone servers). */
+    /** Linearizable reads of snapshot table records (plain reads on standalone servers). */
     val latest = MongoSnapshotLatestReads(database)
 
     /**

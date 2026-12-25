@@ -404,7 +404,7 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
         sent { store.save(first).written }.assert().containsExactly(CountedMongo.Sent("update", name))
         sent { store.save(first.copyWith(version = 2)).written }.assert()
             .containsExactly(CountedMongo.Sent("update", name))
-        // A marked document misses the fast upsert and settles with one linearizable head read and one CAS update.
+        // A marked document misses the fast upsert and settles with one majority head read and one CAS update.
         store.markStale(first.ref).assert().isTrue()
         val markedSent = sent { store.save(first.copyWith(version = 3)).written }
         markedSent.assert().containsExactly(
@@ -412,7 +412,7 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
             CountedMongo.Sent("find", name),
             CountedMongo.Sent("update", name),
         )
-        markedSent[1].readConcern.assert().isEqualTo("linearizable")
+        markedSent[1].readConcern.assert().isEqualTo("majority")
         store.pending(type, 1, limit = 10).assert().isEmpty()
         val tag = checkNotNull(store.load(first.ref)).tag
         sent { store.rewrite(first.copyWith(version = 3), tag) }.assert()
@@ -473,13 +473,13 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
             marked.map { it.name }.assert().containsExactly("update", "find", "update", "find", "update")
             store.pending(type, 2, limit = 10).map { it.ref }.assert().contains(type.ref("tenant", "above"))
             store.pending(type, 1, limit = 10).map { it.ref }.assert().doesNotContain(batch[0].ref)
-            // A refused one meets the key and settles in one linearizable head read with no write.
+            // A refused one meets the key and settles in one majority head read with no write.
             val (third, refused) = CountedMongo.commandsOf {
                 runBlocking { store.saveAll(listOf(of("s2", 1), of("s3", 2))) }
             }
             third.assert().containsExactly(SnapshotSaveOutcome.Refused, SnapshotSaveOutcome.Written)
             refused.map { it.name }.assert().containsExactly("update", "find")
-            refused[1].readConcern.assert().isEqualTo("linearizable")
+            refused[1].readConcern.assert().isEqualTo("majority")
         }
 
     /** A rollback rewrite lowering `state_revision` at equal epoch before the head-CAS retries and writes. */

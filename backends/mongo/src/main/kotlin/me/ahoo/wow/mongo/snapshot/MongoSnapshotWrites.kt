@@ -14,6 +14,7 @@
 package me.ahoo.wow.mongo.snapshot
 
 import com.mongodb.MongoWriteException
+import com.mongodb.ReadConcern
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.UpdateOptions
@@ -71,7 +72,7 @@ import org.bson.conversions.Bson
  *   fields from the filter's equalities, so the stored document is the same, field for field, however it was written.
  * - **The fast-path guard** ([unmarkedGuardOf]) matches an unmarked (for complete saves), same-or-lower-epoch, lower-
  *   version, non-higher-revision row in one atomic upsert. Any marked, refused, or higher-epoch row meets the key on
- *   upsert and settles via [settle]: a linearizable head read, [SnapshotSaveDecision.decide], and one atomic 4-field
+ *   upsert and settles via [settle]: a majority head read, [SnapshotSaveDecision.decide], and one atomic 4-field
  *   head-CAS update (or no write at all on [SnapshotSaveDecision.Keep]).
  * - **An incomplete snapshot** ([SnapshotRecord.incomplete]) is marked stale by its own update, whose `$max` keeps a
  *   mark of a higher version and needs no field of the document read.
@@ -84,11 +85,8 @@ internal object MongoSnapshotWrites {
      * Single-snapshot save of [snapshot] on [snapshots]: tries the one-round-trip [writeUnmarked] upsert first, and
      * falls back to [settle] on any marked, higher-epoch, or refused row.
      */
-    fun saveNow(
-        snapshots: MongoCollection<Document>,
-        latest: MongoSnapshotLatestReads,
-        snapshot: SnapshotRecord,
-    ): SnapshotSaveOutcome = writeUnmarked(snapshots, snapshot) ?: settle(snapshots, latest, snapshot)
+    fun saveNow(snapshots: MongoCollection<Document>, snapshot: SnapshotRecord): SnapshotSaveOutcome =
+        writeUnmarked(snapshots, snapshot) ?: settle(snapshots, snapshot)
 
     /**
      * Fast-path conditional upsert using [unmarkedGuardOf] and [updateOf]: returns the outcome when written, or null
@@ -102,18 +100,17 @@ internal object MongoSnapshotWrites {
     }
 
     /**
-     * Settles [snapshot] after [writeUnmarked] (or a batch upsert) missed: reads the stored head linearizably, applies
-     * [SnapshotSaveDecision.decide], and commits the resulting write or stale mark in one atomic head-CAS update
-     * (bounded by [MAX_SAVE_ATTEMPTS] retries under contention).
+     * Settles [snapshot] after [writeUnmarked] (or a batch upsert) missed: reads the stored head at
+     * [ReadConcern.MAJORITY], applies [SnapshotSaveDecision.decide], and commits the resulting write or stale mark in
+     * one atomic head-CAS update (bounded by [MAX_SAVE_ATTEMPTS] retries under contention).
      */
-    fun settle(
-        snapshots: MongoCollection<Document>,
-        latest: MongoSnapshotLatestReads,
-        snapshot: SnapshotRecord,
-    ): SnapshotSaveOutcome {
-        val readable = latest.of(snapshots)
+    fun settle(snapshots: MongoCollection<Document>, snapshot: SnapshotRecord): SnapshotSaveOutcome {
+        // Majority, not local: a Keep (Refused) passes the entry without writing, so the row it rests on must survive
+        // a failover. Not linearizable: Write and MarkStale validate the head linearizably via their w: majority CAS,
+        // and a slightly stale majority head on a no-op Keep only orders this save before a newer primary's write.
+        val committed = snapshots.withReadConcern(ReadConcern.MAJORITY)
         repeat(MAX_SAVE_ATTEMPTS) {
-            settled(snapshots, readable, snapshot)?.let { return it }
+            settled(snapshots, committed, snapshot)?.let { return it }
             writeUnmarked(snapshots, snapshot)?.let { return it }
         }
         throw StorageUnavailableException(
@@ -123,10 +120,10 @@ internal object MongoSnapshotWrites {
 
     private fun settled(
         snapshots: MongoCollection<Document>,
-        readable: MongoCollection<Document>,
+        committed: MongoCollection<Document>,
         snapshot: SnapshotRecord,
     ): SnapshotSaveOutcome? {
-        val head = readable.find(MongoSnapshotReads.keyFilter(snapshot.ref))
+        val head = committed.find(MongoSnapshotReads.keyFilter(snapshot.ref))
             .projection(MongoSnapshotReads.HEAD_PROJECTION)
             .first()
             ?.let(MongoSnapshotReads::headOf)

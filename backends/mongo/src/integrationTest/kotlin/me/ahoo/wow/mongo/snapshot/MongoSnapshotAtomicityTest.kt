@@ -186,6 +186,7 @@ class MongoSnapshotAtomicityTest {
             observed.clear()
             saving.save(record(type, "lower-epoch", version = 6, epoch = 1))
                 .assert().isEqualTo(SnapshotSaveOutcome.WrittenPending)
+            observed.assert().isNotEmpty()
             observed.forEach { (v, stale) ->
                 (v == 5 && stale == null || v == 6 && stale == 6)
                     .assert().describedAs("lower-epoch intermediate state v=$v stale=$stale").isTrue()
@@ -200,6 +201,7 @@ class MongoSnapshotAtomicityTest {
             observed.clear()
             saving.save(record(type, "clear-mark", version = 3, epoch = 1))
                 .assert().isEqualTo(SnapshotSaveOutcome.Written)
+            observed.assert().isNotEmpty()
             observed.forEach { (v, stale) ->
                 (v == 1 && stale == 1 || v == 3 && stale == null)
                     .assert().describedAs("mark-clear intermediate state v=$v stale=$stale").isTrue()
