@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.http
 
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.problem.ErrorStatuses
@@ -28,6 +29,7 @@ import reactor.core.publisher.Mono
  * The headers taken on the internal port alone, each with why the public port refuses it (403 `wow.auth.forbidden`),
  * whatever the request's credential: on every route of the public port, the ones that relay a request included.
  */
+@OptIn(InternalWowApi::class)
 internal object InternalPortHeaders {
     private val REFUSALS: Map<String, String> = sortedMapOf(
         String.CASE_INSENSITIVE_ORDER,
@@ -36,7 +38,11 @@ internal object InternalPortHeaders {
             "public port is a caller's, whose DISPLAY values are masked.",
         WowHeaders.SERVICE to "${WowHeaders.SERVICE} names the service a request to the internal port comes from: the " +
             "public port takes no service's request.",
-    )
+    ).also {
+        check(it.keys.mapTo(HashSet()) { key -> key.lowercase() } == RelayHeaders.INTERNAL_WOW_HEADERS_LOWER) {
+            "InternalPortHeaders.REFUSALS must match RelayHeaders.INTERNAL_WOW_HEADERS."
+        }
+    }
 
     operator fun contains(name: String): Boolean = name in REFUSALS
 
@@ -50,9 +56,9 @@ internal object InternalPortHeaders {
  * headers as every other route of the public port does, since the service behind may take them where it is reached, and
  * gives its answers the public port's security headers. Any other header is the relayed service's to read or refuse.
  */
-internal class RelayedRequests : HandlerFilterFunction<ServerResponse, ServerResponse> {
-    private val statuses = ErrorStatuses(Manifest())
-
+internal class RelayedRequests(
+    private val statuses: ErrorStatuses = ErrorStatuses(Manifest()),
+) : HandlerFilterFunction<ServerResponse, ServerResponse> {
     override fun filter(request: ServerRequest, next: HandlerFunction<ServerResponse>): Mono<ServerResponse> {
         val refused = request.headers().asHttpHeaders().headerNames()
             .firstNotNullOfOrNull { InternalPortHeaders.refusal(it, statuses) }

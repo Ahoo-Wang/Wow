@@ -14,10 +14,11 @@
 package me.ahoo.wow.platform.console
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.FrameworkCodes
-import me.ahoo.wow.api.wire.DevelopmentHeaders
-import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.http.RelayHeaders
 import me.ahoo.wow.http.problem.Problem
+import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.spi.json.WowJson
 import org.springframework.core.env.Environment
 import org.springframework.core.io.buffer.DataBuffer
@@ -117,6 +118,7 @@ object ConsoleViewStoreRoutes {
  * headers a client may send, refusing any other `Wow-` header as a service's public port does, stripping hop-by-hop headers, streaming upstream responses without buffering them in memory, bounding upstream
  * calls in time, and answering unreachable or timed-out upstreams with `502 Bad Gateway` `application/problem+json`.
  */
+@OptIn(InternalWowApi::class)
 internal class ViewStoreRelay(
     private val upstreamUrl: String,
     private val webClient: WebClient,
@@ -135,15 +137,11 @@ internal class ViewStoreRelay(
         val source = request.headers().asHttpHeaders()
         refusedHeader(source)?.let { name ->
             // As the public port of a service answers it: the internal port's are forbidden, any other is a mistake.
-            return if (name.lowercase() in INTERNAL_WOW_HEADERS) {
-                refusal(
-                    HttpStatus.FORBIDDEN,
-                    FrameworkCodes.AUTH_FORBIDDEN,
-                    "$name is taken on the internal port alone."
-                )
+            return if (name.lowercase() in RelayHeaders.INTERNAL_WOW_HEADERS_LOWER) {
+                refusal(FrameworkCodes.AUTH_FORBIDDEN, "$name is taken on the internal port alone.")
             } else {
                 val detail = "$name is not a header of Wow's that a client sends."
-                refusal(HttpStatus.BAD_REQUEST, FrameworkCodes.REQUEST_MALFORMED, detail)
+                refusal(FrameworkCodes.REQUEST_MALFORMED, detail)
             }
         }
         val method = request.method()
@@ -229,11 +227,11 @@ internal class ViewStoreRelay(
     }
 
     private fun copyRequestHeaders(source: HttpHeaders, target: HttpHeaders) {
-        val connectionTokens = connectionHeaderTokens(source)
+        val connectionTokens = RelayHeaders.connectionTokens(source)
         source.forEach { name, values ->
             val lower = name.lowercase()
             val forwarded = lower in FORWARDED_REQUEST_HEADERS || forwardsIdentity && lower == IDENTITY_HEADER
-            if (forwarded && !isHopByHop(lower, connectionTokens)) {
+            if (forwarded && !RelayHeaders.isHopByHop(lower, connectionTokens, RelayHeaders.REQUEST_STRIP_HEADERS)) {
                 target.addAll(name, values)
             }
         }
@@ -241,10 +239,12 @@ internal class ViewStoreRelay(
 
     /** The first `Wow-` header of [source] that is not forwarded, hop-by-hop ones aside; null when there is none. */
     private fun refusedHeader(source: HttpHeaders): String? {
-        val connectionTokens = connectionHeaderTokens(source)
+        val connectionTokens = RelayHeaders.connectionTokens(source)
         return source.headerNames().firstOrNull { name ->
             val lower = name.lowercase()
-            lower.startsWith(WOW_HEADER_PREFIX) && lower !in FORWARDED_WOW_HEADERS && !isHopByHop(lower, connectionTokens)
+            name.startsWith(RelayHeaders.WOW_PREFIX, ignoreCase = true) &&
+                lower !in RelayHeaders.PUBLIC_WOW_HEADERS_LOWER &&
+                !RelayHeaders.isHopByHop(lower, connectionTokens, RelayHeaders.REQUEST_STRIP_HEADERS)
         }
     }
 
@@ -260,8 +260,9 @@ internal class ViewStoreRelay(
             .bodyValue(problem.body())
     }
 
-    private fun refusal(status: HttpStatus, code: String, detail: String): Mono<ServerResponse> {
-        val problem = Problem.of(status.value(), status.reasonPhrase, detail, code)
+    private fun refusal(code: String, detail: String): Mono<ServerResponse> {
+        val error = FrameworkErrors.BY_CODE.getValue(code)
+        val problem = Problem.of(error.status, FrameworkErrors.TITLES.getValue(code), detail, code)
         return ServerResponse.status(problem.status)
             .contentType(MediaType.APPLICATION_PROBLEM_JSON)
             .bodyValue(problem.body())
@@ -270,28 +271,9 @@ internal class ViewStoreRelay(
     companion object {
         private val logger = KotlinLogging.logger {}
         private val EMPTY_BODY = ByteArray(0)
-        private const val WOW_HEADER_PREFIX = "wow-"
         private const val IDENTITY_HEADER = "cosec-identity"
 
-        /** The `Wow-` headers the public port of a service takes from a client: no other is forwarded. */
-        private val FORWARDED_WOW_HEADERS: Set<String> = listOf(
-            WowHeaders.REQUEST_ID,
-            WowHeaders.WAIT,
-            WowHeaders.WAIT_TIMEOUT,
-            WowHeaders.SCOPE,
-            WowHeaders.SPACE,
-            DevelopmentHeaders.USER,
-            DevelopmentHeaders.OWNER,
-            DevelopmentHeaders.ROLES,
-            DevelopmentHeaders.TENANT,
-            DevelopmentHeaders.APP,
-        ).mapTo(HashSet()) { it.lowercase() }
-
-        /** The headers a service takes on its internal port alone. */
-        private val INTERNAL_WOW_HEADERS: Set<String> =
-            listOf(WowHeaders.CALL, WowHeaders.REVEAL, WowHeaders.SERVICE).mapTo(HashSet()) { it.lowercase() }
-
-        private val FORWARDED_REQUEST_HEADERS: Set<String> = FORWARDED_WOW_HEADERS + setOf(
+        private val FORWARDED_REQUEST_HEADERS: Set<String> = RelayHeaders.PUBLIC_WOW_HEADERS_LOWER + setOf(
             "authorization",
             "cosec-device-id",
             "cosec-space-id",
@@ -304,34 +286,10 @@ internal class ViewStoreRelay(
             "tracestate",
         )
 
-        private val HOP_BY_HOP_HEADERS: Set<String> = setOf(
-            "host",
-            "connection",
-            "keep-alive",
-            "te",
-            "trailer",
-            "transfer-encoding",
-            "upgrade",
-            "content-length",
-        )
-
-        private fun isHopByHop(lowerName: String, connectionTokens: Set<String>): Boolean =
-            lowerName in HOP_BY_HOP_HEADERS ||
-                lowerName.startsWith("proxy-") ||
-                lowerName in connectionTokens
-
-        private fun connectionHeaderTokens(headers: HttpHeaders): Set<String> =
-            headers.get(HttpHeaders.CONNECTION)
-                .orEmpty()
-                .flatMap { it.split(',') }
-                .map { it.trim().lowercase() }
-                .filter { it.isNotEmpty() }
-                .toSet()
-
         private fun copyResponseHeaders(source: HttpHeaders, target: HttpHeaders) {
-            val connectionTokens = connectionHeaderTokens(source)
+            val connectionTokens = RelayHeaders.connectionTokens(source)
             source.forEach { name, values ->
-                if (!isHopByHop(name.lowercase(), connectionTokens)) {
+                if (!RelayHeaders.isHopByHop(name, connectionTokens, RelayHeaders.REQUEST_STRIP_HEADERS)) {
                     target.addAll(name, values)
                 }
             }

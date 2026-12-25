@@ -192,7 +192,19 @@ class InternalOptInTest {
                 "builds unavailable placeholders through wow-query's DatasetPublicationCodec",
         )
 
+        private const val CONSOLE_RELAY_ROUTES =
+            "platform/console-relay/src/main/kotlin/me/ahoo/wow/platform/console/ConsoleViewStoreRoutes.kt"
+
+        /**
+         * The console view-store relay shares `wow-http`'s pure relay header sets and RFC 9110 §7.6.1
+         * `Connection`-nominated hop-by-hop predicate so public/internal `Wow-*` and hop-by-hop sets stay in one place.
+         */
+        val CONSOLE_RELAY_HEADERS: Map<String, String> = mapOf(
+            "$CONSOLE_RELAY_ROUTES#ViewStoreRelay" to
+                "shares wow-http's RelayHeaders sets and Connection-nominated hop-by-hop predicate",
+        )
+
         val ALLOWED: Map<String, String> = BENCHMARK_INSTRUMENTS + CATALOG_PROTOCOL_READERS +
-            CATALOG_SCHEMA_READERS + OPS_TOPOLOGY_LOOP + CATALOG_PUBLICATION_CODEC
+            CATALOG_SCHEMA_READERS + OPS_TOPOLOGY_LOOP + CATALOG_PUBLICATION_CODEC + CONSOLE_RELAY_HEADERS
     }
 }

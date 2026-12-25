@@ -15,10 +15,7 @@ package me.ahoo.wow.http.query
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.api.result.FrameworkCodes
-import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.wire.ScopeHeader
-import me.ahoo.wow.http.EntityTags
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.caller.CallPermits
@@ -34,7 +31,6 @@ import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.error.QueryErrors
-import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
@@ -45,9 +41,9 @@ import java.util.HexFormat
 
 /**
  * Handles `GET /wow/dataset` on the internal peer-read port (`PeerReadRoutes`): enforces calling-service [permits],
- * root caller admission, [HttpQueries.datasetVisibility], `ReadAuthorizer(QueryType.DESCRIBE)`, optional `?tag=`
- * filtering (refusing any other query parameter fail-closed), and content-hash `ETag` / `If-None-Match` (`304`) with
- * `Cache-Control: private, no-cache`.
+ * root caller admission, [HttpQueries.datasetVisibility], `ReadAuthorizer(QueryType.DESCRIBE)`, optional single
+ * non-blank `?tag=` filtering (refusing blank/duplicate `tag` and any other query parameter fail-closed), and
+ * content-hash `ETag` / `If-None-Match` (`304`) with `Cache-Control: private, no-cache`.
  */
 internal class PeerDatasetListing(
     private val queries: HttpQueries,
@@ -60,7 +56,7 @@ internal class PeerDatasetListing(
 ) {
     @Suppress("TooGenericExceptionCaught")
     suspend fun list(request: ServerRequest, service: Caller?): ServerResponse = try {
-        val tag = tagParam(request)
+        val tag = DatasetListingSupport.tagParameter(request, statuses)
         val caller = authenticator.authenticate(request)
         val named = headers.queryTarget(request)
         targets.admit(caller, named?.targetScope, named?.crossTenant)
@@ -102,19 +98,6 @@ internal class PeerDatasetListing(
         statuses.problemOf(error.errorCode, error.message).copyWith(violations = error.violations).respond()
     }
 
-    private fun tagParam(request: ServerRequest): String? {
-        val params = request.queryParams()
-        val unexpected = params.keys.firstOrNull { it != TAG_PARAM }
-        if (unexpected != null) {
-            val detail = "'$unexpected' is a query parameter, which this route does not take: only '$TAG_PARAM' is supported."
-            throw ProblemException(
-                statuses.problemOf(FrameworkCodes.QUERY_INVALID, detail)
-                    .copyWith(violations = listOf(Violation(unexpected, FrameworkCodes.QUERY_INVALID, detail))),
-            )
-        }
-        return params.getFirst(TAG_PARAM)?.takeIf { it.isNotBlank() }
-    }
-
     private fun queryCaller(type: AggregateType, caller: Caller, named: ScopeHeader.QueryTarget?): QueryCaller? = try {
         targets.of(type, caller, named?.targetScope, named?.crossTenant)
     } catch (refused: QueryTargetException) {
@@ -124,17 +107,13 @@ internal class PeerDatasetListing(
 
     private suspend fun tagged(request: ServerRequest, body: ByteArray): ServerResponse {
         val etag = etagOf(body)
-        val matched = request.headers().header(HttpHeaders.IF_NONE_MATCH).any { line ->
-            EntityTags.parse(line)?.let { EntityTags.matchesWeakly(it, etag) } == true
-        }
-        if (matched) {
+        if (DatasetListingSupport.matchesIfNoneMatch(request, etag)) {
             return ServerResponse.status(NOT_MODIFIED).entityTag(etag).buildAndAwait()
         }
         return ServerResponse.ok().entityTag(etag).contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait(body)
     }
 
     companion object {
-        const val TAG_PARAM: String = "tag"
         private const val NOT_MODIFIED = 304
         private const val DIGEST_HEX_LENGTH = 16
 

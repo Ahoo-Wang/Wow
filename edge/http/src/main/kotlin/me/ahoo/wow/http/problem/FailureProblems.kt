@@ -42,6 +42,7 @@ import tools.jackson.databind.JsonNode
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -170,9 +171,7 @@ class FailureProblems(
     private fun unavailable(failure: Throwable, context: String?): Problem? {
         causesOf(failure).firstOrNull { it is StorageUnavailableException } ?: return null
         logger.warn(failure) { "A request failed: a store is unavailable." }
-        val retryAfter = causesOf(failure)
-            .firstNotNullOfOrNull { (it as? StorageBusyException)?.retryAfter }
-            ?.takeIf { it >= 1.milliseconds }
+        val retryAfter = storageBusyRetryAfter(failure)
         val problem = statuses.problemOf(FrameworkCodes.STORAGE_UNAVAILABLE, STORAGE_UNAVAILABLE, context)
         return retryAfter?.let { problem.copyWith(retryAfter = it) } ?: problem
     }
@@ -383,6 +382,15 @@ class FailureProblems(
         }
     }
 }
+
+/**
+ * The `Retry-After` hint carried by the first [StorageBusyException] in [failure]'s cause chain when at least 1 ms
+ * (so rounding up to whole seconds is at least 1 s); null otherwise.
+ */
+internal fun storageBusyRetryAfter(failure: Throwable): Duration? =
+    causesOf(failure)
+        .firstNotNullOfOrNull { (it as? StorageBusyException)?.retryAfter }
+        ?.takeIf { it >= 1.milliseconds }
 
 /**
  * The keys something was logged once for, at most [limit] of them: [first] is true the first time a key is offered

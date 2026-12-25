@@ -13,29 +13,20 @@
 
 package me.ahoo.wow.http.ops
 
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.future.await
-import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.http.HttpJson
+import me.ahoo.wow.http.internal.BoundedHttpExchange
 import me.ahoo.wow.runtime.node.ParkedView
 import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.spi.truncateUtf16
-import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
-import java.net.http.HttpTimeoutException
-import java.nio.ByteBuffer
 import java.time.Instant
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionStage
-import java.util.concurrent.Flow
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
@@ -101,33 +92,16 @@ class WebhookNotifier(
     }
 
     /**
-     * Posts [request] and reads its bounded response body within [timeout]: the JDK's request timeout ends once the
-     * response's headers arrive (#9203), so the coroutine bound caps the body read as well and cancels any abandoned
-     * exchange and body subscription on timeout or cancellation.
+     * Posts [request] and reads its bounded response body within [timeout] via [BoundedHttpExchange.sendString].
      */
-    private suspend fun post(request: HttpRequest): HttpResponse<String> {
-        val aborted = AtomicBoolean(false)
-        val subscriber = AtomicReference<BoundedStringSubscriber?>()
-        val exchange = httpClient.sendAsync(request) {
-            val next = BoundedStringSubscriber(MAX_RESPONSE_BYTES)
-            subscriber.getAndSet(next)?.cancel()
-            if (aborted.get()) {
-                next.cancel()
-            }
-            next
-        }
-        var completed = false
-        try {
-            val outcome = withTimeoutOrNull(timeout) { outcomeOf { exchange.await() } }
-                ?: throw HttpTimeoutException("The webhook ${targetOf(uri)} did not answer within $timeout.")
-            return outcome.getOrThrow().also { completed = true }
-        } finally {
-            if (!completed) {
-                aborted.set(true)
-                subscriber.get()?.cancel()
-                exchange.cancel(true)
-            }
-        }
+    @OptIn(InternalWowApi::class)
+    private suspend fun post(request: HttpRequest): HttpResponse<String> = BoundedHttpExchange.sendString(
+        client = httpClient,
+        request = request,
+        timeout = timeout,
+        maxBytes = MAX_RESPONSE_BYTES,
+    ) {
+        "The webhook ${targetOf(uri)} did not answer within $timeout."
     }
 
     override fun close() {
@@ -197,71 +171,6 @@ class WebhookNotifier(
         private const val MAX_ANSWER = 200
         private const val MAX_REASON = 1_000
         private const val MAX_RESPONSE_BYTES = 64 * 1024
-
-        @Suppress("TooGenericExceptionCaught") // Every failure is rethrown, as itself, once out of the timeout scope.
-        private inline fun <T> outcomeOf(block: () -> T): Result<T> = try {
-            Result.success(block())
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            Result.failure(failure)
-        }
-
-        /** Reads at most [maxBytes] UTF-8 bytes of a webhook response, cancelling the rest once the cap is reached. */
-        private class BoundedStringSubscriber(private val maxBytes: Int) : HttpResponse.BodySubscriber<String> {
-            private val result = CompletableFuture<String>()
-            private val out = ByteArrayOutputStream()
-
-            @Volatile
-            private var subscription: Flow.Subscription? = null
-            private val cancelled = AtomicBoolean(false)
-
-            override fun getBody(): CompletionStage<String> = result
-
-            override fun onSubscribe(subscription: Flow.Subscription) {
-                this.subscription = subscription
-                if (cancelled.get()) {
-                    subscription.cancel()
-                } else {
-                    subscription.request(1)
-                }
-            }
-
-            override fun onNext(items: List<ByteBuffer>) {
-                if (cancelled.get()) {
-                    subscription?.cancel()
-                    return
-                }
-                val iterator = items.iterator()
-                while (iterator.hasNext() && out.size() < maxBytes) {
-                    val buffer = iterator.next()
-                    val chunk = ByteArray(minOf(buffer.remaining(), maxBytes - out.size()))
-                    buffer.get(chunk)
-                    out.write(chunk)
-                }
-                if (out.size() >= maxBytes) {
-                    result.complete(out.toString(Charsets.UTF_8))
-                    subscription?.cancel()
-                } else {
-                    subscription?.request(1)
-                }
-            }
-
-            override fun onError(throwable: Throwable) {
-                result.completeExceptionally(throwable)
-            }
-
-            override fun onComplete() {
-                result.complete(out.toString(Charsets.UTF_8))
-            }
-
-            fun cancel() {
-                if (cancelled.compareAndSet(false, true)) {
-                    subscription?.cancel()
-                    result.cancel(true)
-                }
-            }
-        }
 
         /** What CommonMark reads as markup within a line: escapes, code, emphasis, links, autolinks and HTML. */
         private const val INLINE_MARKUP = "\\`*_~[]<"

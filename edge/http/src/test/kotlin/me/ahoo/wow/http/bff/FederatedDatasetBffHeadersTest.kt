@@ -16,6 +16,8 @@ package me.ahoo.wow.http.bff
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.internal.InternalServer
+import me.ahoo.wow.http.problem.ErrorStatuses
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpHeaders
@@ -34,7 +36,13 @@ class FederatedDatasetBffHeadersTest {
     private val upstreamRoutes = coRouter {
         GET("/wow/dataset/**") { request ->
             seen += request.headers().asHttpHeaders()
-            ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait("""{"datasets":[]}""")
+            ServerResponse.ok()
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.CONNECTION, "x-resp-hop, , keep-alive")
+                .header("X-Resp-Hop", "drop-me")
+                .header(HttpHeaders.PROXY_AUTHENTICATE, "Basic")
+                .header("X-Resp-Kept", "yes")
+                .bodyValueAndAwait("""{"datasets":[]}""")
         }
     }
 
@@ -83,6 +91,71 @@ class FederatedDatasetBffHeadersTest {
             .expectStatus().isOk
         seen.single().getFirst("CoSec-Identity").assert().isNull()
         seen.single().getFirst("X-Other").assert().isEqualTo("kept")
+    }
+
+    @Test
+    fun `directory and proxy strip Connection-nominated and proxy-prefixed hop-by-hop headers (RFC 9110)`() =
+        bff({ federatedDatasetBffRoutes(it) }) { client ->
+            PATHS.forEach { path ->
+                val result = client.get().uri(path)
+                    .header(HttpHeaders.CONNECTION, "x-req-hop, , keep-alive")
+                    .header("X-Req-Hop", "drop-req")
+                    .header("Proxy-Connection", "keep-alive")
+                    .header("X-Req-Kept", "kept")
+                    .exchange()
+                    .expectStatus().isOk
+                    .expectBody().returnResult()
+                if (path == PATHS.last()) {
+                    result.responseHeaders.getFirst("X-Resp-Kept").assert().isEqualTo("yes")
+                    result.responseHeaders.getFirst("X-Resp-Hop").assert().isNull()
+                    result.responseHeaders.getFirst(HttpHeaders.PROXY_AUTHENTICATE).assert().isNull()
+                    result.responseHeaders.getFirst(HttpHeaders.CONNECTION).assert().isNull()
+                }
+            }
+            seen.assert().hasSize(2)
+            seen.forEach { headers ->
+                headers.getFirst("X-Req-Kept").assert().isEqualTo("kept")
+                headers.getFirst("X-Req-Hop").assert().isNull()
+                headers.getFirst("Proxy-Connection").assert().isNull()
+                headers.getFirst(HttpHeaders.CONNECTION).assert().isNull()
+            }
+        }
+
+    @Test
+    fun `configured ErrorStatuses apply to both RelayedRequests refusals and BFF handler problems`() = bff(
+        { options ->
+            val statuses = ErrorStatuses(
+                Manifest(),
+                mapOf(
+                    FrameworkCodes.AUTH_FORBIDDEN to 451,
+                    FrameworkCodes.QUERY_INVALID to 422,
+                    FrameworkCodes.PEER_UNAVAILABLE to 502,
+                ),
+            )
+            federatedDatasetBffRoutes(
+                options,
+                DatasetDirectoryFetcher { _, _, _, _ -> error("upstream down") },
+                statuses = statuses,
+            )
+        },
+    ) { client ->
+        val refused = client.get().uri("/wow/dataset").header("Wow-Call", "x").exchange()
+            .expectStatus().isEqualTo(451)
+            .expectBody().returnResult()
+        WowJson.mapper.readTree(refused.responseBody!!)["code"].asString().assert()
+            .isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+
+        val invalid = client.get().uri("/wow/dataset?unknown=1").exchange()
+            .expectStatus().isEqualTo(422)
+            .expectBody().returnResult()
+        WowJson.mapper.readTree(invalid.responseBody!!)["code"].asString().assert()
+            .isEqualTo(FrameworkCodes.QUERY_INVALID)
+
+        val degraded = client.get().uri("/wow/dataset").exchange()
+            .expectStatus().isEqualTo(502)
+            .expectBody().returnResult()
+        WowJson.mapper.readTree(degraded.responseBody!!)["code"].asString().assert()
+            .isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
     }
 
     private companion object {

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.http
 
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.api.wire.WowHeaders
@@ -151,20 +152,11 @@ internal class PublicRequests(
             PublicRequests(statuses, options.requestFacts + options.requestIdHeaders, parameters, options.spaceHeader)
 
         /** The prefix of Wow's headers, which no other header may take on the public port. */
-        const val PREFIX: String = "Wow-"
+        @OptIn(InternalWowApi::class)
+        const val PREFIX: String = RelayHeaders.WOW_PREFIX
 
         /** The `Wow-` headers the public port takes, whatever the host lists. */
-        val KNOWN: List<String> = listOf(
-            WowHeaders.REQUEST_ID,
-            WowHeaders.WAIT,
-            WowHeaders.WAIT_TIMEOUT,
-            WowHeaders.SCOPE,
-            WowHeaders.SPACE,
-            DevelopmentHeaders.USER,
-            DevelopmentHeaders.OWNER,
-            DevelopmentHeaders.ROLES,
-            DevelopmentHeaders.TENANT,
-            DevelopmentHeaders.APP,
-        )
+        @OptIn(InternalWowApi::class)
+        val KNOWN: List<String> = RelayHeaders.PUBLIC_WOW_HEADERS
     }
 }

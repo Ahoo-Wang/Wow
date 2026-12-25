@@ -24,9 +24,10 @@ import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.caller.PublicCallers
+import me.ahoo.wow.http.problem.Problem
+import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.spi.json.WowJson
 import org.springframework.http.HttpHeaders
-import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerRequest
@@ -61,7 +62,6 @@ class DatasetPublicationsRoute(
         authorize(caller)?.let { return it }
 
         val query = parseQuery(request) ?: return problem(
-            HttpStatus.BAD_REQUEST,
             FrameworkCodes.REQUEST_MALFORMED,
             "Invalid query parameters: 'channel' must match [A-Za-z][A-Za-z0-9_-]* and 'since' must be a non-negative integer.",
         )
@@ -120,7 +120,6 @@ class DatasetPublicationsRoute(
     private suspend fun authorize(caller: Caller): ServerResponse? {
         if (caller.roles.none { it in AnalyticsCatalogRoles.READERS }) {
             return problem(
-                HttpStatus.FORBIDDEN,
                 FrameworkCodes.AUTH_FORBIDDEN,
                 "${caller.subject ?: "Caller"} reads no publication: it needs one of ${AnalyticsCatalogRoles.READERS}.",
             )
@@ -153,18 +152,9 @@ class DatasetPublicationsRoute(
             .mapNotNull { it.trim().takeIf(String::isNotEmpty) }
             .toSet()
 
-    private suspend fun problem(status: HttpStatus, code: String, detail: String): ServerResponse {
-        val body = linkedMapOf<String, Any>(
-            "type" to "about:blank",
-            "title" to status.reasonPhrase,
-            "status" to status.value(),
-            "code" to code,
-            "detail" to detail,
-            "retry" to "none",
-        )
-        return ServerResponse.status(status)
-            .contentType(MediaType.APPLICATION_PROBLEM_JSON)
-            .bodyValueAndAwait(WowJson.mapper.writeValueAsBytes(body))
+    private suspend fun problem(code: String, detail: String): ServerResponse {
+        val error = FrameworkErrors.BY_CODE.getValue(code)
+        return Problem.of(error.status, FrameworkErrors.TITLES.getValue(code), detail, code).respond()
     }
 
     internal data class FeedQuery(
