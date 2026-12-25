@@ -40,14 +40,21 @@ object BroadCatchRules {
     private val THROWABLE_PARAM = Regex("""(`[^`]+`|\w+)\s*:\s*(?:(?:kotlin|java\.lang)\.)?Throwable\b""")
     private val VME_PARAM = Regex("""(`[^`]+`|\w+)\s*:\s*(?:java\.lang\.)?VirtualMachineError\b""")
     private val CATCH_TRAILER = Regex("""\bcatch\s*$""")
-    private val FATAL_CHECK = Regex("""\b(?:Fatals\.(?:isFatal|fatalIn)|NodeFatals\.isFatal)\s*\(""")
-    private val STATIC_IS_FATAL = Regex("""\bisFatal\s*\(""")
+    private val IF_KEYWORD = Regex("""\bif\s*\(""")
+    private val POS_IS_FATAL = Regex("""^(?:(?:Fatals|NodeFatals)\.)?isFatal\s*\(\s*([^)]+)\s*\)$""")
+    private val NEG_IS_FATAL = Regex("""^!\s*(?:(?:Fatals|NodeFatals)\.)?isFatal\s*\(\s*([^)]+)\s*\)$""")
+    private val FATAL_IN_CALL = Regex("""\bFatals\.fatalIn\s*\(""")
+    private val FATAL_IN_VAL = Regex("""\bval\s+(\w+)\s*=\s*Fatals\.fatalIn\s*\(""")
     private val KERNEL_PACKAGE = Regex("""(?m)^\s*package\s+me\.ahoo\.wow\.kernel\s*$""")
     private val STATIC_IS_FATAL_IMPORT = Regex(
         """(?m)^\s*import\s+me\.ahoo\.wow\.(?:spi\.Fatals\.isFatal|runtime\.health\.NodeFatals\.Companion\.isFatal)\s*$""",
     )
     private val FATAL_RECORD = Regex("""\bNodeFatals\.(?:recordIfFatal|record|ended)\s*\(""")
-    private val THROW_KEYWORD = Regex("""\bthrow\b""")
+    private val THROW_SIGNAL = Regex("""\bthrow\b""")
+    private val REACTIVE_SIGNAL = Regex("""\bthrow\b|\b(?:Mono|Flux)\.error\b""")
+    private val EARLY_EXIT = Regex("""\b(?:return|break|continue)\b(?!@)""")
+    private val CONTROL_HEADER = Regex("""\b(?:if|while|for)\s*\(""")
+    private val TRAILING_ELSE = Regex("""\belse$""")
     private val ON_ERROR_RESUME = Regex("""\bonErrorResume\b""")
     private val CLASS_LITERAL = Regex("""((?:[\w.]+\.)?[A-Z]\w*)\s*::\s*class(?:\.java)?""")
     private val FATAL_CLASS_NAMES = setOf(
@@ -59,6 +66,18 @@ object BroadCatchRules {
         "java.lang.Error",
         "VirtualMachineError",
         "java.lang.VirtualMachineError",
+        "OutOfMemoryError",
+        "java.lang.OutOfMemoryError",
+        "StackOverflowError",
+        "java.lang.StackOverflowError",
+        "InternalError",
+        "java.lang.InternalError",
+        "UnknownError",
+        "java.lang.UnknownError",
+        "LinkageError",
+        "java.lang.LinkageError",
+        "ThreadDeath",
+        "java.lang.ThreadDeath",
     )
 
     /**
@@ -222,28 +241,124 @@ object BroadCatchRules {
         return violations.sorted()
     }
 
-    private fun hasFatalGuard(body: String, hasStaticIsFatal: Boolean): Boolean {
-        if (FATAL_RECORD.containsMatchIn(body)) return true
-        val checksFatal = FATAL_CHECK.containsMatchIn(body) ||
-            (hasStaticIsFatal && STATIC_IS_FATAL.containsMatchIn(body))
-        return checksFatal && THROW_KEYWORD.containsMatchIn(body)
-    }
+    private fun hasFatalGuard(body: String, hasStaticIsFatal: Boolean): Boolean =
+        FATAL_RECORD.containsMatchIn(body) ||
+            hasFatalPropagation(body, hasStaticIsFatal, allowReactiveError = false)
 
     private fun isGuardedOnErrorResume(code: String, start: Int): Boolean {
         var cursor = skipWhitespace(code, start)
         if (cursor < code.length && code[cursor] == '(') {
             val closeParen = balanced(code, cursor, '(', ')')
             val args = code.substring(cursor + 1, closeParen)
-            if (isNonFatalClassArgument(args) || FATAL_CHECK.containsMatchIn(args)) {
+            if (isNonFatalClassArgument(args) ||
+                hasFatalPropagation(args, hasStaticIsFatal = false, allowReactiveError = true)
+            ) {
                 return true
             }
             cursor = skipWhitespace(code, closeParen + 1)
         }
         if (cursor < code.length && code[cursor] == '{') {
             val closeBrace = balanced(code, cursor, '{', '}')
-            return FATAL_CHECK.containsMatchIn(code.substring(cursor, closeBrace + 1))
+            return hasFatalPropagation(
+                code.substring(cursor, closeBrace + 1),
+                hasStaticIsFatal = false,
+                allowReactiveError = true,
+            )
         }
         return false
+    }
+
+    private fun hasFatalPropagation(
+        body: String,
+        hasStaticIsFatal: Boolean,
+        allowReactiveError: Boolean,
+    ): Boolean {
+        val signal = if (allowReactiveError) REACTIVE_SIGNAL else THROW_SIGNAL
+        return hasIsFatalBranch(body, hasStaticIsFatal, allowReactiveError, signal) ||
+            hasFatalInBranch(body, signal) ||
+            hasFatalInValBranch(body, signal)
+    }
+
+    private fun hasIsFatalBranch(
+        body: String,
+        hasStaticIsFatal: Boolean,
+        allowReactiveError: Boolean,
+        signal: Regex,
+    ): Boolean = IF_KEYWORD.findAll(body).any { ifMatch ->
+        val openIf = body.indexOf('(', ifMatch.range.first)
+        val closeIf = balanced(body, openIf, '(', ')')
+        val cond = body.substring(openIf + 1, closeIf).trim()
+        val (branch, branchEnd) = followingBranchWithEnd(body, closeIf + 1)
+        val negMatch = NEG_IS_FATAL.matchEntire(cond)
+        if (negMatch != null) {
+            val qualified = cond.contains("Fatals.") || cond.contains("NodeFatals.")
+            val arg = negMatch.groupValues[1].trim()
+            !allowReactiveError &&
+                (qualified || hasStaticIsFatal) &&
+                !EARLY_EXIT.containsMatchIn(body.substring(1, ifMatch.range.first)) &&
+                unconditionallyRethrows("{${body.substring(branchEnd)}}", arg)
+        } else {
+            val disjunctMatches = cond.split("||").any { part ->
+                val trimmed = part.trim()
+                val posMatch = POS_IS_FATAL.matchEntire(trimmed) ?: return@any false
+                posMatch.value.startsWith("Fatals.") || posMatch.value.startsWith("NodeFatals.") || hasStaticIsFatal
+            }
+            disjunctMatches && signal.containsMatchIn(branch)
+        }
+    }
+
+    private fun hasFatalInBranch(body: String, signal: Regex): Boolean = FATAL_IN_CALL.findAll(body).any { match ->
+        val openCall = body.indexOf('(', match.range.first)
+        val closeCall = balanced(body, openCall, '(', ')')
+        val after = skipWhitespace(body, closeCall + 1)
+        val tail = body.substring(after)
+        val letMatch = Regex("""^\?\.\s*(?:let|also)\s*\{""").find(tail)
+        if (letMatch != null) {
+            val openBrace = after + letMatch.range.last
+            val closeBrace = balanced(body, openBrace, '{', '}')
+            signal.containsMatchIn(body.substring(openBrace, closeBrace + 1))
+        } else {
+            false
+        }
+    }
+
+    private fun hasFatalInValBranch(body: String, signal: Regex): Boolean = FATAL_IN_VAL.findAll(body).any { match ->
+        val name = Regex.escape(match.groupValues[1])
+        val nullCheck = Regex("""\bif\s*\(\s*$name\s*!=\s*null\s*\)""").findAll(body).any { check ->
+            signal.containsMatchIn(followingBranchWithEnd(body, check.range.last + 1).first)
+        }
+        val safeCall = Regex("""\b$name\s*\?\.\s*(?:let|also)\s*\{""").findAll(body).any { call ->
+            val openBrace = call.range.last
+            val closeBrace = balanced(body, openBrace, '{', '}')
+            signal.containsMatchIn(body.substring(openBrace, closeBrace + 1))
+        }
+        nullCheck || safeCall
+    }
+
+    private fun followingBranchWithEnd(code: String, from: Int): Pair<String, Int> {
+        val start = skipWhitespace(code, from)
+        if (start >= code.length) return "" to start
+        if (code[start] == '{') {
+            val end = balanced(code, start, '{', '}') + 1
+            return code.substring(start, end) to end
+        }
+        var parenDepth = 0
+        for (i in start until code.length) {
+            when (code[i]) {
+                '(' -> parenDepth++
+                ')' -> parenDepth--
+                '\n', ';', '}' -> if (parenDepth == 0) return code.substring(start, i) to i
+            }
+            if (parenDepth == 0 && isElseKeywordAt(code, start, i)) return code.substring(start, i) to i
+        }
+        return code.substring(start) to code.length
+    }
+
+    private fun isElseKeywordAt(code: String, start: Int, index: Int): Boolean {
+        if (!code.startsWith("else", index)) return false
+        val beforeOk = index == start || !code[index - 1].isJavaIdentifierPart()
+        val afterOk = index + 4 >= code.length || !code[index + 4].isJavaIdentifierPart()
+        return beforeOk && afterOk
     }
 
     private fun isNonFatalClassArgument(args: String): Boolean {
@@ -254,12 +369,23 @@ object BroadCatchRules {
 
     /**
      * Whether [body] (`{ ... }`) contains a top-level unconditional `throw <varName>` statement (not nested inside an
-     * `if`/`when`/lambda and not throwing a member call like `throw e.wrapped()`).
+     * `if`/`when`/lambda, not preceded by a braceless control header or early `return`/`break`/`continue`, and not
+     * throwing a member call like `throw e.wrapped()`).
      */
     private fun unconditionallyRethrows(body: String, varName: String): Boolean {
         if (varName == "_") return false
-        val inner = body.substring(1, body.length - 1)
         val pattern = Regex("""^throw\s+${Regex.escape(varName)}(?!\s*[.?!(\[])(?:\b|$)""")
+        var prevNonEmpty = ""
+        for (stmt in topLevelStatements(body.substring(1, body.length - 1))) {
+            if (pattern.containsMatchIn(stmt) && !isBracelessControlPrefix(prevNonEmpty)) return true
+            if (EARLY_EXIT.containsMatchIn(stmt)) return false
+            prevNonEmpty = stmt
+        }
+        return false
+    }
+
+    private fun topLevelStatements(inner: String): List<String> {
+        val result = ArrayList<String>()
         var braceDepth = 0
         var parenDepth = 0
         var stmtStart = 0
@@ -271,12 +397,21 @@ object BroadCatchRules {
                 ch == '(' -> parenDepth++
                 ch == ')' -> parenDepth--
                 braceDepth == 0 && parenDepth == 0 && (ch == '\n' || ch == ';') -> {
-                    if (pattern.containsMatchIn(inner.substring(stmtStart, i).trim())) return true
+                    inner.substring(stmtStart, i).trim().takeIf { it.isNotEmpty() }?.let(result::add)
                     stmtStart = i + 1
                 }
             }
         }
-        return false
+        return result
+    }
+
+    private fun isBracelessControlPrefix(stmt: String): Boolean {
+        if (stmt.isEmpty()) return false
+        if (TRAILING_ELSE.containsMatchIn(stmt) || stmt.endsWith("->")) return true
+        return CONTROL_HEADER.findAll(stmt).any { match ->
+            val openParen = stmt.indexOf('(', match.range.first)
+            openParen >= 0 && balanced(stmt, openParen, '(', ')') == stmt.lastIndex
+        }
     }
 
     /** Walks backward across preceding `catch (...) { ... }` clauses on the same `try` for a rethrowing VME catch. */

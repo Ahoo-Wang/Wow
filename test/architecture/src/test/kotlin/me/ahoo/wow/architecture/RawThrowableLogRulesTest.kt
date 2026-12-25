@@ -65,6 +65,13 @@ class RawThrowableLogRulesTest {
                 """.trimIndent(),
             )
         }
+        RawThrowableLogRules.counts(root, listOf(project)).assert().isEqualTo(mapOf(klogFile to 5))
+    }
+
+    @Test
+    fun `raw-throwable logger rules should exempt only real KSP logger imports`(@TempDir root: File) {
+        val project = WowProject("sample", "sample")
+        val dir = File(root, "sample/src/main/kotlin/me/ahoo/wow/sample").apply { mkdirs() }
         val kspFile = "sample/src/main/kotlin/me/ahoo/wow/sample/KspSample.kt"
         File(root, kspFile).writeText(
             """
@@ -75,7 +82,17 @@ class RawThrowableLogRulesTest {
             }
             """.trimIndent(),
         )
-        RawThrowableLogRules.counts(root, listOf(project)).assert().isEqualTo(mapOf(klogFile to 5))
+        val commentedKspFile = "sample/src/main/kotlin/me/ahoo/wow/sample/CommentedKspSample.kt"
+        File(dir, "CommentedKspSample.kt").writeText(
+            """
+            package me.ahoo.wow.sample
+            // import com.google.devtools.ksp.processing.KSPLogger
+            class CommentedKspSample {
+                fun bad(e: Throwable) { logger.error(e) { "not a KSP logger" } }
+            }
+            """.trimIndent(),
+        )
+        RawThrowableLogRules.counts(root, listOf(project)).assert().isEqualTo(mapOf(commentedKspFile to 1))
     }
 
     @Test

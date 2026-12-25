@@ -16,15 +16,21 @@ package me.ahoo.wow.architecture
 import java.io.File
 
 /**
- * Freezes exact per-file counts of logger calls that pass a raw (unredacted) throwable across main Kotlin sources so
- * raw throwable logging may only shrink (when a file shrinks, tighten its entry in [MAX_RAW_THROWABLE_LOGS] so it can
- * never silently regress back up). Use `failure.redacted()` (`me.ahoo.wow.spi.redacted`) or log only class, code, and
- * identity instead of passing raw throwables to loggers.
+ * Freezes exact per-file counts of logger calls that pass a raw (unredacted) `Throwable` argument across main Kotlin
+ * sources so raw throwable logging may only shrink (when a file shrinks, tighten its entry in [MAX_RAW_THROWABLE_LOGS]
+ * so it can never silently regress back up). Use `failure.redacted()` (`me.ahoo.wow.spi.redacted`) or log only class,
+ * code, and identity instead of passing raw throwables to loggers.
+ *
+ * This structural rule guards raw `Throwable` logger arguments; string interpolation of rejection/refusal messages
+ * (such as `"${error.message}"`) is guarded by the marker-redaction unit tests (`RejectionLogTest`,
+ * `TimerAdmissionTest`, `CommandIntakeRefusalsTest`, `ThrownRejectionsTest`, `ExtensionFailuresTest`,
+ * `IntakeFailuresTest`, and `AcceptedCommandsTest`).
  */
 object RawThrowableLogRules {
     val PROJECTS: List<WowProject> = ArchitectureRules.MODULES + ArchitectureRules.PLATFORM_SERVERS
 
     private const val LOGGER_ID = """(?:[A-Za-z_]\w*(?:[Ll]og(?:ger)?|Audit)|log|logger|LOG|LOGGER|accepting|audit)"""
+    private val KSP_LOGGER_IMPORT = Regex("""(?m)^\s*import\s+com\.google\.devtools\.ksp\.processing\.KSPLogger\s*$""")
     private val LOG_CALL = Regex("""\b$LOGGER_ID\s*\.\s*(?:trace|debug|info|warn|error)\s*\(""")
     private val SYS_LOG_CALL = Regex("""\b$LOGGER_ID\s*\.\s*log\s*\(""")
     private val AT_LOG_CALL = Regex("""\b$LOGGER_ID\s*\.\s*at(?:Trace|Debug|Info|Warn|Error)\s*\{""")
@@ -191,10 +197,10 @@ object RawThrowableLogRules {
     }
 
     internal fun countInSource(raw: String): Int {
-        // KSP compiler diagnostics (`KSPLogger.error(msg, symbol)`) take a KSNode, never a Throwable.
-        if ("com.google.devtools.ksp.processing.KSPLogger" in raw) return 0
         val code = stripComments(raw)
-        val isSlf4j = "org.slf4j.LoggerFactory" in raw || "org.slf4j.Logger" in raw
+        // KSP compiler diagnostics (`KSPLogger.error(msg, symbol)`) take a KSNode, never a Throwable.
+        if (KSP_LOGGER_IMPORT.containsMatchIn(code)) return 0
+        val isSlf4j = "org.slf4j.LoggerFactory" in code || "org.slf4j.Logger" in code
         val direct = LOG_CALL.findAll(code).count { isRawLogCall(code, it.range.first, isSlf4j) }
         val systemLog = SYS_LOG_CALL.findAll(code).count { isRawSystemLogCall(code, it.range.first) }
         return direct + systemLog + countAtLogCauses(code) + countSetCauseCalls(code)
