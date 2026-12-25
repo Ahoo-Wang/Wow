@@ -265,7 +265,8 @@ internal class QueryProtectedSources(schema: QueryModelSchema) {
     }
 
     private companion object {
-        val LEVELS_DESCENDING: List<SensitivityLevel> = SensitivityLevel.entries.sortedByDescending { it.rank }
+        val LEVELS_DESCENDING: List<SensitivityLevel> =
+            SensitivityLevel.entries.sortedWith { left, right -> SensitivityLevel.compare(right, left) }
     }
 }
 

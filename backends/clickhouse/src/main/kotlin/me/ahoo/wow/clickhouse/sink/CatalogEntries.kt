@@ -321,7 +321,9 @@ internal class SchemaMarks(private val defs: Map<String, Any?>, private val cont
         ) + COMPOSITIONS
 
         /** Ranks sensitivity levels lowest first, with any level this version does not know above all known ones. */
-        val LEVEL_ORDER: Comparator<Mark> = compareBy { mark -> SensitivityLevel.rankOfWireName(mark.level) }
+        val LEVEL_ORDER: Comparator<Mark> = Comparator { left, right ->
+            SensitivityLevel.compareWireNames(left.level, right.level)
+        }
 
         /**
          * One mark per path: the highest level with its mask, and the first reference. A level this version does not

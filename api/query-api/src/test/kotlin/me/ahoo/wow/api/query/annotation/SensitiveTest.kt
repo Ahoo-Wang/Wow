@@ -83,9 +83,10 @@ class SensitiveTest {
 
     @Test
     fun `sensitivity level defines a total protection order and wire-name resolution`() {
-        SensitivityLevel.rankOf(null).assert().isEqualTo(0)
-        SensitivityLevel.rankOf(SensitivityLevel.DISPLAY).assert().isEqualTo(1)
-        SensitivityLevel.rankOf(SensitivityLevel.CONFIDENTIAL).assert().isEqualTo(2)
+        (SensitivityLevel.compare(null, null) == 0).assert().isTrue()
+        (SensitivityLevel.compare(null, SensitivityLevel.DISPLAY) < 0).assert().isTrue()
+        (SensitivityLevel.compare(SensitivityLevel.DISPLAY, SensitivityLevel.CONFIDENTIAL) < 0).assert().isTrue()
+        (SensitivityLevel.compare(SensitivityLevel.CONFIDENTIAL, SensitivityLevel.DISPLAY) > 0).assert().isTrue()
         SensitivityLevel.DISPLAY.isLooserThan(SensitivityLevel.CONFIDENTIAL).assert().isTrue()
         SensitivityLevel.CONFIDENTIAL.isLooserThan(SensitivityLevel.DISPLAY).assert().isFalse()
         SensitivityLevel.DISPLAY.isLooserThan(SensitivityLevel.DISPLAY).assert().isFalse()
@@ -112,12 +113,11 @@ class SensitiveTest {
         SensitivityLevel.fromWireNameOrConfidential("confidential").assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)
         SensitivityLevel.fromWireNameOrConfidential("sealed").assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)
 
-        SensitivityLevel.rankOfWireName(null).assert().isEqualTo(0)
-        SensitivityLevel.rankOfWireName("").assert().isEqualTo(0)
-        SensitivityLevel.rankOfWireName("display").assert().isEqualTo(1)
-        SensitivityLevel.rankOfWireName("confidential").assert().isEqualTo(2)
-        SensitivityLevel.rankOfWireName("future-level").assert().isEqualTo(SensitivityLevel.UNKNOWN_WIRE_RANK)
-        (SensitivityLevel.rankOfWireName("future-level") > SensitivityLevel.CONFIDENTIAL.rank).assert().isTrue()
+        (SensitivityLevel.compareWireNames(null, "") == 0).assert().isTrue()
+        (SensitivityLevel.compareWireNames("", "display") < 0).assert().isTrue()
+        (SensitivityLevel.compareWireNames("display", "confidential") < 0).assert().isTrue()
+        (SensitivityLevel.compareWireNames("confidential", "future-level") < 0).assert().isTrue()
+        (SensitivityLevel.compareWireNames("future-a", "future-b") == 0).assert().isTrue()
     }
 
     private data class Fixture(

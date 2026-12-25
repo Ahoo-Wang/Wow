@@ -154,9 +154,10 @@ class HostDatasetCatalogProtectionTest {
         )
         subscriber.sync()
         val reason = subscriber.refused.getValue(orders)
+        datasets[orders]!!.unavailable.assert().isEqualTo("this node cannot read its protection")
         subscriber.sync()
         subscriber.refused.getValue(orders).assert().contains("undeclared")
-        datasets[orders]!!.unavailable.assert().isNotNull()
+        datasets[orders]!!.unavailable.assert().isEqualTo("this node cannot read its publication")
         // No change, but the snapshot misses the publication: it is written once it can be.
         subscriber.sync()
         subscriber.refused.getValue(orders).assert().isEqualTo(reason)

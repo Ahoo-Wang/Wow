@@ -25,7 +25,9 @@ import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSchema
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetStorage
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications
 import me.ahoo.wow.query.dataset.DatasetPublicationCodec
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.spi.json.WowJson
@@ -35,7 +37,7 @@ import java.util.HexFormat
 /** Result of decoding a [PublishedDatasetDescriptor] through the shared [DatasetPublicationCodec]. */
 internal sealed interface DecodedPublication {
     class Servable(val dataset: QueryDataset, val skippedKpis: List<String>) : DecodedPublication
-    class Withheld(val reason: String, val cause: Throwable? = null) : DecodedPublication
+    class Withheld(val reason: String, val cause: Throwable?, val protection: Boolean) : DecodedPublication
 }
 
 /**
@@ -141,13 +143,25 @@ internal object PublishedDatasetDescriptors {
             is DatasetPublicationCodec.Decoded.Servable ->
                 DecodedPublication.Servable(decoded.dataset, decoded.skippedKpis)
             is DatasetPublicationCodec.Decoded.Withheld ->
-                DecodedPublication.Withheld(decoded.reason, decoded.cause)
+                DecodedPublication.Withheld(decoded.reason, decoded.cause, decoded.protection)
         }
 
-    /** Builds an unavailable [QueryDataset] placeholder for [descriptor] answering every query with [reason]. */
+    /** Builds an unavailable [QueryDataset] placeholder from [name] and optional [descriptor] without re-parsing JSON. */
     @OptIn(InternalWowApi::class)
-    fun unavailableDataset(descriptor: PublishedDatasetDescriptor, reason: String): QueryDataset =
-        DatasetPublicationCodec.unavailableOf(WowJson.mapper.writeValueAsBytes(descriptor), reason)
+    fun unavailableDataset(
+        name: AggregateType,
+        reason: String,
+        descriptor: PublishedDatasetDescriptor? = null,
+    ): QueryDataset {
+        val storage = descriptor?.storage?.let {
+            CatalogDatasetPublications.Storage(
+                backend = it.backend,
+                table = it.table,
+                deduplicate = it.deduplicate,
+            )
+        } ?: CatalogDatasetPublications.Storage()
+        return DatasetPublicationCodec.unavailableOf(name, storage, reason)
+    }
 
     /** Materializes a storage-neutral [descriptor] into a runtime [QueryDataset], throwing if withheld. */
     fun toQueryDataset(descriptor: PublishedDatasetDescriptor): QueryDataset = when (val decoded = decode(descriptor)) {

@@ -203,9 +203,8 @@ internal object DatasetExposure {
 
     /** Whether [was] shows more of a value than [now] does. */
     private fun loosens(now: DatasetSensitivity?, was: DatasetSensitivity?): Boolean {
-        val rank = SensitivityLevel.rankOf(now?.level)
-        if (now == null || rank == 0) return false
-        if (was == null || SensitivityLevel.rankOf(was.level) < rank) return true
+        if (now?.level == null) return false
+        if (was == null || SensitivityLevel.compare(was.level, now.level) < 0) return true
         return was.keepPrefix > now.keepPrefix || was.keepSuffix > now.keepSuffix
     }
 }

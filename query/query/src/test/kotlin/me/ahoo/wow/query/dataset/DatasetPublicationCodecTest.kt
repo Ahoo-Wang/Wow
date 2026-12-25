@@ -74,7 +74,8 @@ class DatasetPublicationCodecTest {
                 metrics = listOf(Metric(name = "bad_p", metric = "percentile", field = "amount", quantile = q)),
             )
             val decoded = DatasetPublicationCodec.decode(descriptor)
-            (decoded is DatasetPublicationCodec.Decoded.Withheld).assert().describedAs("quantile=$q").isTrue()
+            val withheld = decoded as DatasetPublicationCodec.Decoded.Withheld
+            withheld.protection.assert().describedAs("quantile=$q").isFalse()
         }
         // The largest Double strictly below 1.0 stays strictly below 100.0 after exact decimal shift.
         val justBelowOne = Math.nextDown(1.0)
@@ -135,8 +136,9 @@ class DatasetPublicationCodecTest {
         )
         cases.forEach { descriptor ->
             val decoded = DatasetPublicationCodec.decode(descriptor)
-            (decoded is DatasetPublicationCodec.Decoded.Withheld).assert().isTrue()
-            (decoded as DatasetPublicationCodec.Decoded.Withheld).reason.assert().contains("Unknown timeUnit")
+            val withheld = decoded as DatasetPublicationCodec.Decoded.Withheld
+            withheld.protection.assert().isFalse()
+            withheld.reason.assert().contains("Unknown timeUnit")
         }
     }
 
@@ -159,15 +161,37 @@ class DatasetPublicationCodecTest {
         fromJson.dataset.metrics.assert().isEqualTo(fromDto.dataset.metrics)
         fromJson.dataset.storage.assert().isEqualTo(fromDto.dataset.storage)
 
-        val unreadable = DatasetPublicationCodec.decode("{not-json".toByteArray())
-        (unreadable is DatasetPublicationCodec.Decoded.Withheld).assert().isTrue()
+        val unreadable = DatasetPublicationCodec.decode(
+            "{not-json".toByteArray(),
+        ) as DatasetPublicationCodec.Decoded.Withheld
+        unreadable.protection.assert().isFalse()
 
-        val unavailable = DatasetPublicationCodec.unavailableOf(
-            WowJson.mapper.writeValueAsBytes(descriptor),
+        val unreadableProtection = DatasetPublicationCodec.decode(
+            baseDescriptor().copy(
+                accessSources = listOf(
+                    CatalogDatasetPublications.AccessSource(
+                        alias = "o",
+                        context = "shop",
+                        aggregate = "order",
+                        policyMode = "declarative",
+                        policyRule = "{}",
+                    ),
+                ),
+            ),
+        ) as DatasetPublicationCodec.Decoded.Withheld
+        unreadableProtection.protection.assert().isTrue()
+
+        val unavailableByStorage = DatasetPublicationCodec.unavailableOf(
+            descriptor.aggregateType,
+            descriptor.storage,
             "unavailable-reason",
         )
-        unavailable.name.assert().isEqualTo(descriptor.aggregateType)
-        unavailable.unavailable.assert().isEqualTo("unavailable-reason")
+        unavailableByStorage.name.assert().isEqualTo(descriptor.aggregateType)
+        unavailableByStorage.unavailable.assert().isEqualTo("unavailable-reason")
+
+        val unavailableByDescriptor = DatasetPublicationCodec.unavailableOf(descriptor, "unavailable-reason")
+        unavailableByDescriptor.name.assert().isEqualTo(descriptor.aggregateType)
+        unavailableByDescriptor.unavailable.assert().isEqualTo("unavailable-reason")
     }
 
     @Test

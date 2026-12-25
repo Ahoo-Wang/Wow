@@ -53,11 +53,12 @@ import java.time.Duration
  *   types its source columns had, is put [unavailable][QueryDataset.unavailable], its queries answered
  *   `wow.query.dataset-unavailable`, and why is logged. A dataset of the same name from a dataset file takes precedence: it is left in place.
  * - A failed read is logged and tried again at the next one; the datasets keep the versions they have, so queries
- *   go on while the catalog's store is down. A publication this node refuses (for example, a dataset named after one
- *   of the node's own aggregates) is logged and recorded in [refused] without stopping the pass: the other datasets
- *   are still applied, full-reconcile removals still run, and the watermark and [lastSuccess] advance. [synced] says
- *   whether one read ever succeeded (the node's readiness), [lastSuccess] when the last one did, [lag] how long the
- *   newest applied publication took to be applied.
+ *   go on while the catalog's store is down. A publication this node cannot decode is withheld as unavailable (or
+ *   removed if putting unavailable also fails) rather than leaving an older version active, and any per-dataset
+ *   refusal (for example, a dataset named after one of the node's own aggregates) is logged and recorded in [refused]
+ *   without stopping the pass: the other datasets are still applied, full-reconcile removals still run, and the
+ *   watermark and [lastSuccess] advance. [synced] says whether one read ever succeeded (the node's readiness),
+ *   [lastSuccess] when the last one did, [lag] how long the newest applied publication took to be applied.
  *
  * A node-local subscription of the datasets' state stream would do this without reading the snapshots: 10.x.
  */
@@ -204,17 +205,29 @@ class DatasetPublicationWatcher(
         now: Long,
         measured: Boolean,
     ): Boolean {
-        val descriptor = PublishedDatasetDescriptors.fromArtifact(
-            artifact = serving,
-            unavailable = NEEDS_REVISION.takeIf { revision },
-            tags = target.tags,
-        )
-        val dataset = when (val decoded = PublishedDatasetDescriptors.decode(descriptor)) {
-            is DecodedPublication.Servable -> decoded.dataset
-            is DecodedPublication.Withheld -> {
-                recordRefused(name, target.version, decoded.reason, decoded.cause)
-                return withhold(name, descriptor, target, revision)
+        var descriptor: PublishedDatasetDescriptor? = null
+        val dataset = try {
+            val built = PublishedDatasetDescriptors.fromArtifact(
+                artifact = serving,
+                unavailable = NEEDS_REVISION.takeIf { revision },
+                tags = target.tags,
+            )
+            descriptor = built
+            when (val decoded = PublishedDatasetDescriptors.decode(built)) {
+                is DecodedPublication.Servable -> decoded.dataset
+                is DecodedPublication.Withheld -> {
+                    recordRefused(name, target.version, decoded.reason, decoded.cause)
+                    return withhold(name, built, target, revision, decoded.protection)
+                }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Isolate any build/decode failure so later datasets still sync.
+            failure: Exception,
+        ) {
+            recordRefused(name, target.version, failure)
+            return withhold(name, descriptor, target, revision, protection = false)
         }
         return try {
             datasets.put(dataset)
@@ -241,16 +254,22 @@ class DatasetPublicationWatcher(
     /**
      * Replaces any active dataset under [name] with an unavailable placeholder so the node serves the newest
      * publication or withholds the dataset, falling back to removal if putting the unavailable dataset also fails.
+     * If removal itself fails, [applied] keeps the entry so a later retirement or full reconcile retries removal.
      */
     private fun withhold(
         name: AggregateType,
-        descriptor: PublishedDatasetDescriptor,
+        descriptor: PublishedDatasetDescriptor?,
         target: AppliedPublication,
         revision: Boolean,
+        protection: Boolean,
     ): Boolean {
-        val unavailableReason = if (revision) NEEDS_REVISION else UNREADABLE_PROTECTION
+        val unavailableReason = when {
+            revision -> NEEDS_REVISION
+            protection -> UNREADABLE_PROTECTION
+            else -> UNREADABLE_PUBLICATION
+        }
         val placeholder = datasets[name]?.withUnavailable(unavailableReason)
-            ?: PublishedDatasetDescriptors.unavailableDataset(descriptor, unavailableReason)
+            ?: PublishedDatasetDescriptors.unavailableDataset(name, unavailableReason, descriptor)
         return try {
             datasets.put(placeholder)
             applied[name] = target.copy(withheld = true)
@@ -261,8 +280,17 @@ class DatasetPublicationWatcher(
             @Suppress("TooGenericExceptionCaught") // Fallback to removal when putting the unavailable dataset fails.
             failure: Exception,
         ) {
-            val removed = runCatching { datasets.remove(name) }.getOrDefault(false)
-            applied.remove(name)
+            val removed = try {
+                datasets.remove(name).also { applied.remove(name) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // Keep applied[name] so later retire/reconcile retries removal.
+                removeFailure: Exception,
+            ) {
+                logger.warn(removeFailure) { "Dataset $name could not be withdrawn after unavailable put failed." }
+                false
+            }
             logger.warn(failure) { "Dataset $name cannot be served unavailable and has been withdrawn." }
             removed
         }
@@ -344,8 +372,11 @@ class DatasetPublicationWatcher(
         /** Why a dataset that needs revision is unavailable, as its queries are answered: fixed words. */
         const val NEEDS_REVISION: String = "needs revision"
 
-        /** Why a dataset whose latest publication this node cannot decode is unavailable: fixed words. */
+        /** Why a dataset whose latest publication's protection this node cannot read is unavailable: fixed words. */
         const val UNREADABLE_PROTECTION: String = "this node cannot read its protection"
+
+        /** Why a dataset whose latest publication this node cannot read is unavailable: fixed words. */
+        const val UNREADABLE_PUBLICATION: String = "this node cannot read its publication"
 
         /**
          * How far before the newest change seen a read starts, the watcher's and the publication feed's: the clocks of

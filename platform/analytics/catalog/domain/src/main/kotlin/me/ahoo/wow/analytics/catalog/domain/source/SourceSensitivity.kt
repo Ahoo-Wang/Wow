@@ -31,7 +31,8 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
  */
 internal object SourceSensitivity {
     /** The order of the levels: not sensitive, then [SensitivityLevel.DISPLAY], then [SensitivityLevel.CONFIDENTIAL]. */
-    fun rank(level: SensitivityLevel?): Int = SensitivityLevel.rankOf(level)
+    fun rank(level: SensitivityLevel?): Int =
+        level?.let { l -> SensitivityLevel.entries.count { it.isLooserThan(l) } + 1 } ?: 0
 
     /**
      * Whether replacing [was] with [now] weakens protection: lowering or removing the sensitivity level, clearing or
@@ -39,7 +40,7 @@ internal object SourceSensitivity {
      */
     fun loosens(was: FieldSensitivity, now: FieldSensitivity?): Boolean {
         if (was.level == null) return false
-        if (now == null || SensitivityLevel.rankOf(now.level) < SensitivityLevel.rankOf(was.level)) return true
+        if (now == null || SensitivityLevel.compare(now.level, was.level) < 0) return true
         if (was.strategy != null && now.strategy != was.strategy) return true
         return now.keepPrefix > was.keepPrefix || now.keepSuffix > was.keepSuffix
     }
@@ -90,9 +91,8 @@ internal object SourceSensitivity {
      * preserving an existing custom strategy until an approver approves changing or removing it.
      */
     private fun tighten(held: FieldSensitivity, claim: FieldSensitivity): FieldSensitivity {
-        val heldRank = rank(held.level)
-        if (heldRank == 0) return claim
-        if (rank(claim.level) < heldRank) return held
+        if (held.level == null) return claim
+        if (SensitivityLevel.compare(claim.level, held.level) < 0) return held
         val strategy = held.strategy ?: claim.strategy
         return held.copy(
             level = claim.level,

@@ -49,7 +49,6 @@ import me.ahoo.wow.query.schema.Reference
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.TimeSpan
 import me.ahoo.wow.spi.json.WowJson
-import tools.jackson.core.JacksonException
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
 import java.util.concurrent.TimeUnit
@@ -58,8 +57,9 @@ import java.util.concurrent.TimeUnit
  * Single publication decoder shared by the catalog node and remote host subscribers.
  *
  * A node serves the newest publication or withholds the dataset: any publication whose protection, time units,
- * percentile quantiles, or structure cannot be decoded returns [Decoded.Withheld] so callers withhold the dataset
- * rather than serving an older version.
+ * percentile quantiles, or declaration cannot be decoded returns [Decoded.Withheld] (recording whether the refusal
+ * came from protection vs general publication decoding) so callers withhold the dataset rather than serving an older
+ * version.
  */
 @InternalWowApi
 @OptIn(WowSpi::class)
@@ -96,31 +96,44 @@ object DatasetPublicationCodec {
             val skippedKpis: List<String>,
         ) : Decoded
 
-        /** A publication this node cannot decode cleanly; any previously served version must also be withheld. */
+        /**
+         * A publication this node cannot decode cleanly; any previously served version must also be withheld.
+         * [protection] is `true` when the failure came from reading row/column protection rather than general
+         * publication parsing or structure.
+         */
         @InternalWowApi
         class Withheld(
             val reason: String,
             val cause: Throwable?,
+            val protection: Boolean,
         ) : Decoded
     }
 
     /** Decodes raw publication JSON bytes using the same wire contract as remote host subscribers. */
+    @Suppress("TooGenericExceptionCaught") // Isolate any malformed publication so one bad dataset never aborts sync.
     fun decode(json: ByteArray): Decoded {
         val descriptor = try {
             WowJson.mapper.readValue(json, Descriptor::class.java)
-        } catch (unreadable: JacksonException) {
-            return Decoded.Withheld(unreadable.message ?: "Unreadable publication JSON.", unreadable)
+        } catch (unreadable: RuntimeException) {
+            return Decoded.Withheld(
+                unreadable.message ?: "Unreadable publication JSON.",
+                unreadable,
+                protection = false,
+            )
         }
         return decode(descriptor)
     }
 
     /** Decodes a storage-neutral publication [publication] into either [Decoded.Servable] or [Decoded.Withheld]. */
+    @Suppress("TooGenericExceptionCaught") // Any decode failure must withhold the dataset rather than abort sync.
     fun decode(publication: Descriptor): Decoded {
         try {
             requireProtectionRead(publication)
-        } catch (unreadable: IllegalArgumentException) {
-            val wrapped = UnreadableProtectionException(unreadable)
-            return Decoded.Withheld(wrapped.message ?: "Unreadable publication protection.", wrapped)
+        } catch (unreadable: RuntimeException) {
+            val cause = unreadable as? IllegalArgumentException
+                ?: IllegalArgumentException(unreadable.message ?: "Unreadable publication protection.", unreadable)
+            val wrapped = UnreadableProtectionException(cause)
+            return Decoded.Withheld(wrapped.message ?: "Unreadable publication protection.", wrapped, protection = true)
         }
         return try {
             val skippedKpis = mutableListOf<String>()
@@ -142,29 +155,29 @@ object DatasetPublicationCodec {
                 ?.let(dataset::withUnavailable)
                 ?: dataset
             Decoded.Servable(resolved, skippedKpis.toList())
-        } catch (failure: IllegalArgumentException) {
-            Decoded.Withheld(failure.message ?: "Unreadable publication.", failure)
+        } catch (failure: RuntimeException) {
+            Decoded.Withheld(failure.message ?: "Unreadable publication.", failure, protection = false)
         }
     }
 
     /**
-     * Builds a dataset of [publication]'s name that answers every query with [reason] ([QueryDataset.unavailable]),
-     * holding nothing else of the publication but its storage. Declares a tenant, owner, and space so any caller who
-     * could see the dataset is told it is unavailable.
+     * Builds a dataset of [name] that answers every query with [reason] ([QueryDataset.unavailable]), holding nothing
+     * else but [storage] without re-parsing wire JSON. Declares a tenant, owner, and space so any caller who could see
+     * the dataset is told it is unavailable.
      */
-    fun unavailableOf(publication: Descriptor, reason: String): QueryDataset =
-        QueryDataset.of(publication.aggregateType) {
-            storage(buildStorageNode(publication.storage))
+    fun unavailableOf(name: AggregateType, storage: Storage, reason: String): QueryDataset =
+        QueryDataset.of(name) {
+            storage(buildStorageNode(storage))
             lineage(QueryDatasetLineage.DECLARED)
-            listOf("tenant_id" to ::tenant, "owner_id" to ::owner, "space_id" to ::space).forEach { (name, declare) ->
-                field(name) {}
-                declare(name)
+            listOf("tenant_id" to ::tenant, "owner_id" to ::owner, "space_id" to ::space).forEach { (col, declare) ->
+                field(col) {}
+                declare(col)
             }
         }.withUnavailable(reason)
 
-    /** Builds an unavailable [QueryDataset] from raw publication JSON bytes. */
-    fun unavailableOf(json: ByteArray, reason: String): QueryDataset =
-        unavailableOf(WowJson.mapper.readValue(json, Descriptor::class.java), reason)
+    /** Builds an unavailable [QueryDataset] placeholder for [publication] answering every query with [reason]. */
+    fun unavailableOf(publication: Descriptor, reason: String): QueryDataset =
+        unavailableOf(publication.aggregateType, publication.storage, reason)
 
     /**
      * Converts a catalog quantile in `(0, 1)` to a `(0, 100)` percentile by exact decimal shift

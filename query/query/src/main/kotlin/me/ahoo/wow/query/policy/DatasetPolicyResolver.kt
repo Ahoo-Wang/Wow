@@ -36,7 +36,7 @@ enum class ColumnAction(val severity: Int) {
     /** Column stays readable according to its static schema sensitivity. */
     ALLOW(0),
 
-    /** Column value is masked before returning to the caller. */
+    /** Column value is masked before returning to the caller (text columns are masked; non-text columns yield `null`). */
     MASK(1),
 
     /** Column value is redacted (`null` or omitted from the response). */

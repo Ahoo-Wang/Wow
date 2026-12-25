@@ -189,10 +189,10 @@ object CatalogDatasetPublications {
     fun <T> decode(
         descriptor: Descriptor,
         onServable: (QueryDataset) -> T,
-        onWithheld: (reason: String, cause: Throwable?) -> T,
+        onWithheld: (reason: String, cause: Throwable?, protection: Boolean) -> T,
     ): T = when (val decoded = DatasetPublicationCodec.decode(descriptor)) {
         is DatasetPublicationCodec.Decoded.Servable -> onServable(decoded.dataset)
-        is DatasetPublicationCodec.Decoded.Withheld -> onWithheld(decoded.reason, decoded.cause)
+        is DatasetPublicationCodec.Decoded.Withheld -> onWithheld(decoded.reason, decoded.cause, decoded.protection)
     }
 
     /**
@@ -203,7 +203,7 @@ object CatalogDatasetPublications {
         decode(
             descriptor,
             onServable = { it },
-            onWithheld = { reason, cause ->
+            onWithheld = { reason, cause, _ ->
                 throw (cause as? RuntimeException ?: IllegalArgumentException(reason, cause))
             },
         )

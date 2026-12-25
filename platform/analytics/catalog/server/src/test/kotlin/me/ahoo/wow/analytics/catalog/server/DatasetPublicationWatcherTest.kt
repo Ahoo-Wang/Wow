@@ -418,14 +418,14 @@ class DatasetPublicationWatcherTest {
             datasets[orders]!!.unavailable.assert().isEqualTo(DatasetPublicationWatcher.UNREADABLE_PROTECTION)
             watcher.refused.keys.assert().containsExactly(orders)
 
-            // Newer version with an out-of-range percentile quantile also withholds the dataset.
+            // Newer version with an out-of-range percentile quantile also withholds the dataset as unreadable publication.
             now += 1_000
             val badMetric = listOf(
                 DatasetMetric(name = "p_bad", kind = DatasetMetricKind.PERCENTILE, field = "note", quantile = 1.5),
             )
             rows = listOf(row("orders", 3, at = now, metrics = badMetric))
             watcher.sync().assert().isEqualTo(1)
-            datasets[orders]!!.unavailable.assert().isEqualTo(DatasetPublicationWatcher.UNREADABLE_PROTECTION)
+            datasets[orders]!!.unavailable.assert().isEqualTo(DatasetPublicationWatcher.UNREADABLE_PUBLICATION)
 
             // A readable version restores live serving and clears refused.
             now += 1_000
@@ -453,11 +453,15 @@ class DatasetPublicationWatcherTest {
     fun `withholding falls back to removal when putting the unavailable dataset is refused by a listener`(): Unit =
         runBlocking {
             val orders = AggregateType("shop", "orders")
+            var rejectRemove = false
             datasets.listen(
                 object : QueryDatasetListener {
                     override fun validate(change: QueryDatasetChange) {
                         if (change !is QueryDatasetChange.Removed && change.dataset.unavailable != null) {
                             error("unavailable refused")
+                        }
+                        if (rejectRemove && change is QueryDatasetChange.Removed && change.dataset.name == orders) {
+                            error("remove refused")
                         }
                     }
 
@@ -468,6 +472,8 @@ class DatasetPublicationWatcherTest {
             watcher.sync().assert().isEqualTo(1)
             datasets[orders].assert().isNotNull()
 
+            // When both unavailable put and fallback remove fail, applied keeps the entry so a later retirement retries removal.
+            rejectRemove = true
             now += 1_000
             val unreadableAccess = listOf(
                 PublishedDatasetAccessSource(
@@ -479,9 +485,50 @@ class DatasetPublicationWatcherTest {
                 ),
             )
             rows = listOf(row("orders", 2, at = now, accessSources = unreadableAccess))
+            watcher.sync().assert().isEqualTo(0)
+            datasets[orders].assert().isNotNull()
+            watcher.refused.keys.assert().containsExactly(orders)
+
+            // Once removal succeeds, retiring removes the dataset cleanly.
+            rejectRemove = false
+            now += 1_000
+            rows = listOf(row("orders", 2, at = now, retired = true))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[orders].assert().isNull()
+            watcher.refused.assert().isEmpty()
+
+            // When unavailable put is refused and fallback remove succeeds, the dataset is withdrawn immediately.
+            now += 1_000
+            rows = listOf(row("orders", 3, at = now))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[orders].assert().isNotNull()
+
+            now += 1_000
+            rows = listOf(row("orders", 4, at = now, accessSources = unreadableAccess))
             watcher.sync().assert().isEqualTo(1)
             datasets[orders].assert().isNull()
             watcher.refused.keys.assert().containsExactly(orders)
+        }
+
+    @Test
+    fun `a failing publication in one dataset does not abort sync for later datasets in the same pass`(): Unit =
+        runBlocking {
+            val bad = AggregateType("shop", "broken")
+            val good = AggregateType("shop", "healthy")
+            val badMetric = listOf(
+                DatasetMetric(name = "p_bad", kind = DatasetMetricKind.PERCENTILE, field = "note", quantile = 1.5),
+            )
+            rows = listOf(
+                row("broken", 1, at = now, metrics = badMetric),
+                row("healthy", 1, at = now + 100),
+            )
+            watcher.sync().assert().isEqualTo(2)
+            watcher.synced.assert().isTrue()
+            watcher.lastSuccess.assert().isEqualTo(now)
+            datasets[bad]!!.unavailable.assert().isEqualTo(DatasetPublicationWatcher.UNREADABLE_PUBLICATION)
+            datasets[good]!!.unavailable.assert().isNull()
+            datasets[good]!!.storage["table"].asString().assert().isEqualTo("wow_datasets.ds_shop_healthy_v1")
+            watcher.refused.keys.assert().containsExactly(bad)
         }
 
     @Test
