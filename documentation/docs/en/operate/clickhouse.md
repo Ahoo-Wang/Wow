@@ -130,7 +130,8 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events`
     `state` String CODEC(ZSTD(1)),
     `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
-    `access_as_of` UInt32 CODEC(Delta, ZSTD(1))
+    `access_as_of` UInt32 CODEC(Delta, ZSTD(1)),
+    `access_as_of_epoch` UInt32 CODEC(Delta, ZSTD(1))
 )
 ENGINE = ReplacingMergeTree
 PARTITION BY toYYYYMM(commit_time)
@@ -161,8 +162,8 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state`
     `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
     `access_as_of` UInt32 CODEC(Delta, ZSTD(1)),
-    `access_is_stamp` Bool,
-    `replacing_order` UInt64 MATERIALIZED bitOr(bitShiftLeft(toUInt64(version), 32), bitOr(bitShiftLeft(toUInt64(access_as_of), 1), toUInt64(access_is_stamp))) COMMENT 'wow:9162d95f6db48498',
+    `access_as_of_epoch` UInt32 CODEC(Delta, ZSTD(1)),
+    `replacing_order` UInt128 MATERIALIZED bitOr(bitShiftLeft(toUInt128(version), 64), bitOr(bitShiftLeft(toUInt128(access_as_of), 32), toUInt128(access_as_of_epoch))) COMMENT 'wow:566a5e8e0c7317c8',
     `access_owner` Nullable(String) MATERIALIZED JSONExtract(access, 'owner', 'Nullable(String)') COMMENT 'wow:cb2ca92a12a84185',
     `access_space` Nullable(String) MATERIALIZED JSONExtract(access, 'space', 'Nullable(String)') COMMENT 'wow:d04ee76ae254029d',
     `status` String MATERIALIZED JSONExtractString(state, 'status') COMMENT 'wow:7770d215250c3cc1',
@@ -206,7 +207,7 @@ SETTINGS non_replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__state_mv` TO `default`.`shop__order__state` AS
-(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers, access_as_of
+(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers, access_as_of, access_as_of_epoch
 FROM `default`.`shop__order__state_events`)
 COMMENT 'wow-sink-format:1';
 
@@ -235,7 +236,7 @@ An imported history keeps its original commit times, so its commits land in the 
 
 Each table of an aggregate has `SETTINGS non_replicated_deduplication_window = N`, `wow.clickhouse.sink.deduplication-window`. `...history.ttl` adds `TTL toDateTime(commit_time) + toIntervalSecond(<seconds>)` to `_state_events` and `_events`. Without the history there are `_state` and `_state_flat` alone.
 
-**`_state_events` and `_state`**, one row per commit; `_state` has every column but `headers` and `events`, and `access_is_stamp` besides:
+**`_state_events` and `_state`**, one row per commit; `_state` has every column but `headers` and `events`:
 
 | Column | Holds |
 | --- | --- |
@@ -253,13 +254,13 @@ Each table of an aggregate has `SETTINGS non_replicated_deduplication_window = N
 | `state`, `schema_fingerprint` | The state after the commit as JSON text, and the fingerprint of that JSON's shape, which also names the fields the state was computed without ([Protocols](../reference/protocols#snapshot)); also for an aggregate whose events are published without it (`publishState = false`), since the warehouse is the service's own. A large state takes its space in `_state_events` once per commit: `history.ttl` keeps it for a time only, `history.enabled: false` keeps the current one alone. It takes heap too, once per commit that waits for its insert ([How often the sink inserts](#how-often-the-sink-inserts)) |
 | `state_numbers` | The exact text of each top-level number of the state, which `_state_flat` reads exact numbers from |
 | `access_as_of` | The version of the aggregate its access attributes are of; 0 in a row without attributes |
-| `access_is_stamp` | Whether a later stamp, the access walk's, wrote the row's attributes over the commit's own; `_state` only |
+| `access_as_of_epoch` | The claim epoch of the access attributes; 0 when no walk claim wrote them |
 
 **`_events`**, one row per event: `event_index` (the event's place in its commit, from 1), `event_name`, `event_revision` and `body`, the event's data, with the commit's `id`, `tenant_id`, `aggregate_id`, `version`, `command_id`, `request_id`, `command_type`, `commit_time`, `owner_id`, `space_id`, `correlation_id` and `causation_id`.
 
 **The computed columns of `_state`.** After its stored columns, `_state` has columns ClickHouse computes from them when a row is inserted (`MATERIALIZED`): no insert sets them, and `SELECT *` leaves them out, so name them. Each one's comment keeps a fingerprint of its type and expression (`wow:<fingerprint>`). They are:
 
-- **`replacing_order`**, read from `version`, `access_as_of` and `access_is_stamp`: which of an aggregate's rows stays when ClickHouse merges them. The newest commit's; of one commit's rows, the one whose access attributes are of the newest version; of those, a stamp's over the commit's own; of two stamps as of one version, the one inserted last. So attributes of an earlier version never replace newer ones, whatever order the inserts arrive in.
+- **`replacing_order`**, a `UInt128` computed from `version`, `access_as_of` and `access_as_of_epoch`: which of an aggregate's rows stays when ClickHouse merges them. The newest commit's; of one commit's rows, the one whose access attributes are of the newest version; of those, the one of the highest claim epoch (claims start at 1, beating an unclaimed commit's 0); of two rows with the same `(version, access_as_of, access_as_of_epoch)`, the one inserted last. So attributes of an earlier version or an earlier walk claim never replace newer ones, whatever order the inserts arrive in.
 - **an access column per access attribute**, `access_<name>`, read from `access`: the built-in `owner` and `space` first, `Nullable(String)`, then each the aggregate declares, `Nullable(String)`, `Nullable(Int64)` or `Nullable(Bool)` by the attribute's type, or `Array(String)`, `Array(Int64)` or `Array(Bool)` for a multiple one. A row without the attribute has `NULL`, or an empty array. A declared attribute is never named `owner` or `space`, so no two columns share a name. A dataset bound to the aggregate reads its access policy's restriction from these columns ([Datasets](../guide/datasets)).
 - **a flat column for each top-level scalar property of the state schema**, in its order, read from `state` (an exact number from `state_numbers`), named and typed as below.
 
@@ -390,7 +391,8 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events_local` ON CLUSTE
     `state` String CODEC(ZSTD(1)),
     `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
-    `access_as_of` UInt32 CODEC(Delta, ZSTD(1))
+    `access_as_of` UInt32 CODEC(Delta, ZSTD(1)),
+    `access_as_of_epoch` UInt32 CODEC(Delta, ZSTD(1))
 )
 ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/{database}/{table}', '{replica}')
 PARTITION BY toYYYYMM(commit_time)
@@ -422,8 +424,8 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_local` ON CLUSTER '{clu
     `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
     `access_as_of` UInt32 CODEC(Delta, ZSTD(1)),
-    `access_is_stamp` Bool,
-    `replacing_order` UInt64 MATERIALIZED bitOr(bitShiftLeft(toUInt64(version), 32), bitOr(bitShiftLeft(toUInt64(access_as_of), 1), toUInt64(access_is_stamp))) COMMENT 'wow:9162d95f6db48498',
+    `access_as_of_epoch` UInt32 CODEC(Delta, ZSTD(1)),
+    `replacing_order` UInt128 MATERIALIZED bitOr(bitShiftLeft(toUInt128(version), 64), bitOr(bitShiftLeft(toUInt128(access_as_of), 32), toUInt128(access_as_of_epoch))) COMMENT 'wow:566a5e8e0c7317c8',
     `access_owner` Nullable(String) MATERIALIZED JSONExtract(access, 'owner', 'Nullable(String)') COMMENT 'wow:cb2ca92a12a84185',
     `access_space` Nullable(String) MATERIALIZED JSONExtract(access, 'space', 'Nullable(String)') COMMENT 'wow:d04ee76ae254029d',
     `status` String MATERIALIZED JSONExtractString(state, 'status') COMMENT 'wow:7770d215250c3cc1',
@@ -485,7 +487,7 @@ COMMENT 'wow-sink-format:1';
 
 -- The views run on every node, from its own shard's local tables.
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__state_mv` ON CLUSTER '{cluster}' TO `default`.`shop__order__state_local` AS
-(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers, access_as_of
+(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers, access_as_of, access_as_of_epoch
 FROM `default`.`shop__order__state_events_local`)
 COMMENT 'wow-sink-format:1';
 

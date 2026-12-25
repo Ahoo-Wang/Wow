@@ -53,7 +53,8 @@ class ClickHouseSinkSchemaTest {
                 `state` String CODEC(ZSTD(1)),
                 `schema_fingerprint` String CODEC(ZSTD(1)),
                 `state_numbers` Map(String, String) CODEC(ZSTD(1)),
-                `access_as_of` UInt32 CODEC(Delta, ZSTD(1))
+                `access_as_of` UInt32 CODEC(Delta, ZSTD(1)),
+                `access_as_of_epoch` UInt32 CODEC(Delta, ZSTD(1))
             )
             ENGINE = ReplacingMergeTree
             PARTITION BY toYYYYMM(commit_time)
@@ -81,8 +82,7 @@ class ClickHouseSinkSchemaTest {
                 "SETTINGS non_replicated_deduplication_window = 50\nCOMMENT 'wow-sink-format:1'",
         )
         ClickHouseSinkSchema.STATE_COLUMNS.assert().isEqualTo(
-            ClickHouseSinkSchema.BASE_COLUMNS.filterNot { it.name == "events" || it.name == "headers" } +
-                ClickHouseColumn("access_is_stamp", "Bool"),
+            ClickHouseSinkSchema.BASE_COLUMNS.filterNot { it.name == "events" || it.name == "headers" },
         )
         ddl[2].assert().contains("`event_name` LowCardinality(String)")
         ddl[2].assert().endsWith(
@@ -93,7 +93,7 @@ class ClickHouseSinkSchemaTest {
         // A materialized view's SELECT is in parentheses, so that ClickHouse reads COMMENT as the view's.
         ddl[3].assert().isEqualTo(
             "CREATE MATERIALIZED VIEW IF NOT EXISTS `analytics`.`shop__order__state_mv` TO `analytics`.`shop__order__state` AS\n" +
-                "(SELECT ${ClickHouseSinkSchema.STATE_COLUMNS.dropLast(1).joinToString(", ") { it.name }}\n" +
+                "(SELECT ${ClickHouseSinkSchema.STATE_COLUMNS.joinToString(", ") { it.name }}\n" +
                 "FROM `analytics`.`shop__order__state_events`)\nCOMMENT 'wow-sink-format:1'",
         )
         ddl[4].assert().isEqualTo(
@@ -208,7 +208,7 @@ class ClickHouseSinkSchemaTest {
         val schema = ClickHouseSinkSchema(ORDER, "default", AggregateSinkOptions(), flat, accessColumns = access)
         val alter = "ALTER TABLE `default`.`shop__order__state` ADD COLUMN IF NOT EXISTS"
         schema.addColumns(schema.computed).assert().containsExactly(
-            "$alter ${ReplacingOrder.COLUMN.definition} AFTER `access_is_stamp`",
+            "$alter ${ReplacingOrder.COLUMN.definition} AFTER `access_as_of_epoch`",
             "$alter ${access[0].definition} AFTER `replacing_order`",
             "$alter ${access[1].definition} AFTER `access_owner`",
             "$alter ${access[2].definition} AFTER `access_space`",
@@ -221,7 +221,7 @@ class ClickHouseSinkSchemaTest {
         val schema = ClickHouseSinkSchema(ORDER, "default", AggregateSinkOptions(), flat)
         val state = schema.expected.single { it.name == "shop__order__state" }
         val total = schema.computed.single { it.name == "total" }
-        val order = ClickHouseColumn("replacing_order", "UInt64", ReplacingOrder.COLUMN.comment)
+        val order = ClickHouseColumn("replacing_order", "UInt128", ReplacingOrder.COLUMN.comment)
         val stored = ClickHouseSinkSchema.STATE_COLUMNS + order
         val own = ClickHouseColumn("total", total.type, total.comment)
         state.mismatch(stored + own).assert().isNull()

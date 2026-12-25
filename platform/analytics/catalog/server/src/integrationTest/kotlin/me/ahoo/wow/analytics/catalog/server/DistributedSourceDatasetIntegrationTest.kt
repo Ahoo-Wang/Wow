@@ -77,18 +77,18 @@ class DistributedSourceDatasetIntegrationTest {
             execute(
                 "INSERT INTO $DATABASE.$table (id, tenant_id, aggregate_id, version, command_id, request_id, " +
                     "command_type, commit_time, owner_id, space_id, deleted, access, state, schema_fingerprint, " +
-                    "state_numbers, access_as_of, access_is_stamp) VALUES " +
+                    "state_numbers, access_as_of, access_as_of_epoch) VALUES " +
                     "('o1@1', 't1', 'o1', 1, 'c1', 'r1', 'create', '2026-01-01 00:00:00.000', 'u1', '', false, '{}', " +
-                    "'{\"quantity\":1}', 'fp', {}, 1, false), " +
+                    "'{\"quantity\":1}', 'fp', {}, 1, 0), " +
                     "('o2@1', 't1', 'o2', 1, 'c2', 'r2', 'create', '2026-01-01 00:00:00.000', 'u1', '', false, '{}', " +
-                    "'{\"quantity\":5}', 'fp', {}, 1, false)",
+                    "'{\"quantity\":5}', 'fp', {}, 1, 0)",
             )
             execute(
                 "INSERT INTO $DATABASE.$table (id, tenant_id, aggregate_id, version, command_id, request_id, " +
                     "command_type, commit_time, owner_id, space_id, deleted, access, state, schema_fingerprint, " +
-                    "state_numbers, access_as_of, access_is_stamp) VALUES " +
+                    "state_numbers, access_as_of, access_as_of_epoch) VALUES " +
                     "('o1@2', 't1', 'o1', 2, 'c3', 'r3', 'change', '2026-01-01 00:01:00.000', 'u2', '', false, '{}', " +
-                    "'{\"quantity\":3}', 'fp', {}, 2, false)",
+                    "'{\"quantity\":3}', 'fp', {}, 2, 0)",
             )
         }
         val catalog = ClickHouseWarehouseCatalog(client, "warehouse", listOf(DATABASE))
@@ -209,9 +209,9 @@ class DistributedSourceDatasetIntegrationTest {
             "`command_id` String, `request_id` String, `command_type` LowCardinality(String), " +
             "`commit_time` DateTime64(3, 'UTC'), `owner_id` String, `space_id` String, `deleted` Bool, " +
             "`access` String, `state` String, `schema_fingerprint` String, `state_numbers` Map(String, String), " +
-            "`access_as_of` UInt32, `access_is_stamp` Bool, " +
-            "`replacing_order` UInt64 MATERIALIZED bitOr(bitShiftLeft(toUInt64(version), 32), " +
-            "bitOr(bitShiftLeft(toUInt64(access_as_of), 1), toUInt64(access_is_stamp))), " +
+            "`access_as_of` UInt32, `access_as_of_epoch` UInt32, " +
+            "`replacing_order` UInt128 MATERIALIZED bitOr(bitShiftLeft(toUInt128(version), 64), " +
+            "bitOr(bitShiftLeft(toUInt128(access_as_of), 32), toUInt128(access_as_of_epoch))), " +
             "`quantity` Int64 MATERIALIZED JSONExtract(state, 'quantity', 'Int64')) " +
             "ENGINE = ReplacingMergeTree(replacing_order) ORDER BY (tenant_id, aggregate_id)"
     }

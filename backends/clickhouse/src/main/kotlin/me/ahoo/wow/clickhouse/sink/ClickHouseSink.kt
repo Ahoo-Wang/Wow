@@ -16,7 +16,6 @@ package me.ahoo.wow.clickhouse.sink
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.clickhouse.ClickHouseFailures
@@ -171,8 +170,7 @@ class ClickHouseSink internal constructor(
         }
     }
 
-    override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int): Int =
-        stampAll(listOf(AccessStamp(ref, access, asOf, from, until)))
+    override suspend fun stamp(stamp: AccessStamp): Int = stampAll(listOf(stamp))
 
     override suspend fun stampAll(stamps: List<AccessStamp>): Int {
         if (stamps.isEmpty()) {

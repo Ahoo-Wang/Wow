@@ -460,7 +460,7 @@ class ClickHouseSinkTest {
             statements.create(sink.schema)
             statements.comments["default.shop__order__state"] = "wow-sink-format:2"
             statements.comments["default.shop__order__state_flat"] = "wow-sink-format:2 wow-sink-flat:abc"
-            val stamp = AccessStamp(AggregateRef(ORDER, "t1", "order-1"), mapOf("region" to "eu"), 1, 1, 2)
+            val stamp = AccessStamp(AggregateRef(ORDER, "t1", "order-1"), mapOf("region" to "eu"), 1, 1, 1, 2)
 
             val writeError = assertThrows<IllegalStateException> { sink.write(listOf(recordOf())) }
             writeError.message.assert()

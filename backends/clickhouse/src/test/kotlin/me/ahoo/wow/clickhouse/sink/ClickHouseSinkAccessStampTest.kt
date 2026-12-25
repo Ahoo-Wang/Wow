@@ -48,8 +48,18 @@ class ClickHouseSinkAccessStampTest {
         tenantId: String = "tenant-1",
         access: Map<String, Any?>? = mapOf("owner" to "owner-1", "space" to null, "department" to "sales"),
         state: String? = SinkFixtures.stateOf(version),
+        accessVersion: Int? = if (access == null) null else version,
+        accessEpoch: Int = 0,
     ): ObjectNode {
-        val record = recordOf(id = id, version = version, tenantId = tenantId, state = state, access = access)
+        val record = recordOf(
+            id = id,
+            version = version,
+            tenantId = tenantId,
+            state = state,
+            access = access,
+            accessVersion = accessVersion,
+            accessEpoch = accessEpoch,
+        )
         return ClickHouseRows.rowOf(record, history = false)
     }
 
@@ -64,7 +74,9 @@ class ClickHouseSinkAccessStampTest {
             statements.seedState("default", "shop__order__state", original)
 
             val updatedAccess = mapOf("owner" to "owner-1", "space" to null, "department" to "legal")
-            val count = stamps.stamp(ORDER.ref("tenant-1", "order-1"), updatedAccess, asOf = 2, from = 1, until = 3)
+            val count = stamps.stamp(
+                AccessStamp(ORDER.ref("tenant-1", "order-1"), updatedAccess, asOf = 2, epoch = 1, from = 1, until = 3)
+            )
             count.assert().isEqualTo(1)
 
             val (table, body, token) = statements.inserts.single()
@@ -75,9 +87,9 @@ class ClickHouseSinkAccessStampTest {
             val written = WowJson.mapper.readTree(body.trim()) as ObjectNode
             written.get("access").stringValue().assert().isEqualTo(AccessValues.text(updatedAccess))
             written.get("access_as_of").intValue().assert().isEqualTo(2)
-            written.get("access_is_stamp").booleanValue().assert().isTrue()
+            written.get("access_as_of_epoch").intValue().assert().isEqualTo(1)
             // Every other stored column is preserved verbatim.
-            val stamped = setOf("access", "access_as_of", "access_is_stamp")
+            val stamped = setOf("access", "access_as_of", "access_as_of_epoch")
             ClickHouseSinkSchema.STATE_COLUMNS.map { it.name }.filterNot(stamped::contains).forEach { column ->
                 written.get(column).assert().isEqualTo(original.get(column))
             }
@@ -93,23 +105,23 @@ class ClickHouseSinkAccessStampTest {
             statements.seedState(
                 "default",
                 "shop__order__state",
-                stateRowOf(id = "converged", version = 2, access = unchangedAccess).stampedAsOf(2),
+                stateRowOf(id = "converged", version = 2, access = unchangedAccess).stampedAsOf(2, epoch = 1),
             )
             // Reordered JSON keys with identical normalized values must also be treated as converged.
             val reordered = stateRowOf(id = "reordered", version = 2).apply {
                 put("access", """{"department":"legal","space":null,"owner":"owner-1"}""")
-            }.stampedAsOf(2)
+            }.stampedAsOf(2, epoch = 1)
             statements.seedState("default", "shop__order__state", reordered)
             statements.seedState("default", "shop__order__state", stateRowOf(id = "stale", version = 2))
 
             val written = sink.stampAll(
                 listOf(
-                    AccessStamp(ORDER.ref("tenant-1", "missing"), unchangedAccess, asOf = 2, from = 1, until = 3),
-                    AccessStamp(ORDER.ref("tenant-1", "newer"), unchangedAccess, asOf = 2, from = 1, until = 4),
-                    AccessStamp(ORDER.ref("tenant-1", "out-of-range"), unchangedAccess, asOf = 5, from = 1, until = 5),
-                    AccessStamp(ORDER.ref("tenant-1", "converged"), unchangedAccess, asOf = 2, from = 1, until = 3),
-                    AccessStamp(ORDER.ref("tenant-1", "reordered"), unchangedAccess, asOf = 2, from = 1, until = 3),
-                    AccessStamp(ORDER.ref("tenant-1", "stale"), unchangedAccess, asOf = 2, from = 1, until = 3),
+                    stampOf("missing", unchangedAccess, asOf = 2, until = 3),
+                    stampOf("newer", unchangedAccess, asOf = 2, until = 4),
+                    stampOf("out-of-range", unchangedAccess, asOf = 5, until = 5),
+                    stampOf("converged", unchangedAccess, asOf = 2, until = 3),
+                    stampOf("reordered", unchangedAccess, asOf = 2, until = 3),
+                    stampOf("stale", unchangedAccess, asOf = 2, until = 3),
                 ),
             )
             written.assert().isEqualTo(1)
@@ -117,43 +129,54 @@ class ClickHouseSinkAccessStampTest {
             val row = WowJson.mapper.readTree(body.trim()) as ObjectNode
             row.get("aggregate_id").stringValue().assert().isEqualTo("stale")
             row.get("access").stringValue().assert().isEqualTo(AccessValues.text(unchangedAccess))
+            row.get("access_as_of_epoch").intValue().assert().isEqualTo(1)
         }
 
-    /** #9825: each row keeps the version its attributes are of, and a stamp as of an earlier one passes over it. */
+    private fun stampOf(id: String, access: Map<String, Any?>, asOf: Int, epoch: Int = 1, until: Int = asOf + 1) =
+        AccessStamp(ORDER.ref("tenant-1", id), access, asOf = asOf, epoch = epoch, from = 1, until = until)
+
+    /** #9825: each row keeps the (asOf, epoch) pair its attributes are of; an earlier pair passes over it. */
     @Test
-    fun `a stamp as of an earlier version than the row's attributes is passed over`(): Unit = runTest {
+    fun `a stamp of an earlier (asOf, epoch) pair than the row's attributes is passed over`(): Unit = runTest {
         val sink = sinks().sinkOf("shop", "order")
         val ref = ORDER.ref("tenant-1", "order-1")
         val newer = mapOf("owner" to "owner-1", "space" to null, "region" to "EU")
         val older = mapOf("owner" to "owner-1", "space" to null, "region" to "US")
         statements.seedState("default", "shop__order__state", stateRowOf(version = 5))
 
-        sink.stamp(ref, newer, asOf = 9, from = 1, until = 10).assert().isEqualTo(1)
-        sink.stamp(ref, older, asOf = 7, from = 1, until = 8).assert().isEqualTo(0)
+        sink.stamp(AccessStamp(ref, newer, asOf = 9, epoch = 2, from = 1, until = 10)).assert().isEqualTo(1)
+        // Lower asOf passes over even with higher epoch.
+        sink.stamp(AccessStamp(ref, older, asOf = 7, epoch = 5, from = 1, until = 8)).assert().isEqualTo(0)
+        // Same asOf with lower epoch passes over.
+        sink.stamp(AccessStamp(ref, older, asOf = 9, epoch = 1, from = 1, until = 10)).assert().isEqualTo(0)
 
         val row = WowJson.mapper.readTree(statements.inserts.single().second.trim()) as ObjectNode
         row.get("access").stringValue().assert().isEqualTo(AccessValues.text(newer))
         row.get("access_as_of").intValue().assert().isEqualTo(9)
+        row.get("access_as_of_epoch").intValue().assert().isEqualTo(2)
     }
 
-    /** The row says which version its attributes are of and that a stamp wrote it, even when they are the same. */
+    /** A strictly higher (asOf, epoch) always writes even when attributes match so the stored epoch rises. */
     @Test
-    fun `a commit's row that holds the stamp's attributes is written as stamped once`(): Unit = runTest {
+    fun `a commit's row that holds the stamp's attributes is written once per higher (asOf, epoch)`(): Unit = runTest {
         val sink = sinks().sinkOf("shop", "order")
         val ref = ORDER.ref("tenant-1", "order-1")
         val access = mapOf("owner" to "owner-1", "space" to null, "department" to "sales")
         statements.seedState("default", "shop__order__state", stateRowOf(version = 2, access = access))
 
-        sink.stamp(ref, access, asOf = 2, from = 1, until = 3).assert().isEqualTo(1)
-        sink.stamp(ref, access, asOf = 2, from = 1, until = 3).assert().isEqualTo(0)
-        // The same attributes as of a later version still raise the row's.
-        sink.stamp(ref, access, asOf = 4, from = 1, until = 5).assert().isEqualTo(1)
+        sink.stamp(AccessStamp(ref, access, asOf = 2, epoch = 1, from = 1, until = 3)).assert().isEqualTo(1)
+        sink.stamp(AccessStamp(ref, access, asOf = 2, epoch = 1, from = 1, until = 3)).assert().isEqualTo(0)
+        // A higher epoch at the same version still writes so the epoch advances even with identical attributes.
+        sink.stamp(AccessStamp(ref, access, asOf = 2, epoch = 2, from = 1, until = 3)).assert().isEqualTo(1)
+        // The same attributes as of a later version still raise the row's, resetting epoch to the stamp's.
+        sink.stamp(AccessStamp(ref, access, asOf = 4, epoch = 0, from = 1, until = 5)).assert().isEqualTo(1)
         val written = statements.inserts.map { WowJson.mapper.readTree(it.second.trim()) }
-        written.map { it.get("access_as_of").intValue() }.assert().containsExactly(2, 4)
+        written.map { it.get("access_as_of").intValue() to it.get("access_as_of_epoch").intValue() }
+            .assert().containsExactly(2 to 1, 2 to 2, 4 to 0)
     }
 
-    private fun ObjectNode.stampedAsOf(version: Int): ObjectNode =
-        put("access_as_of", version).put("access_is_stamp", true)
+    private fun ObjectNode.stampedAsOf(version: Int, epoch: Int = 1): ObjectNode =
+        put("access_as_of", version).put("access_as_of_epoch", epoch)
 
     @Test
     fun `oscillations A to B to A produce distinct monotonic stamp tokens so deduplication never drops a revert`(): Unit =
@@ -173,12 +196,12 @@ class ClickHouseSinkAccessStampTest {
                 stateRowOf(id = "order-1", version = 1, access = sales),
             )
 
-            sink.stamp(ref, legal, asOf = 1, from = 1, until = 2).assert().isEqualTo(1)
+            sink.stamp(AccessStamp(ref, legal, asOf = 1, epoch = 1, from = 1, until = 2)).assert().isEqualTo(1)
             // Repeating the same stamp is idempotent (0 writes).
-            sink.stamp(ref, legal, asOf = 1, from = 1, until = 2).assert().isEqualTo(0)
+            sink.stamp(AccessStamp(ref, legal, asOf = 1, epoch = 1, from = 1, until = 2)).assert().isEqualTo(0)
             // Oscillate back to sales, then back to legal.
-            sink.stamp(ref, sales, asOf = 1, from = 1, until = 2).assert().isEqualTo(1)
-            sink.stamp(ref, legal, asOf = 1, from = 1, until = 2).assert().isEqualTo(1)
+            sink.stamp(AccessStamp(ref, sales, asOf = 1, epoch = 2, from = 1, until = 2)).assert().isEqualTo(1)
+            sink.stamp(AccessStamp(ref, legal, asOf = 1, epoch = 3, from = 1, until = 2)).assert().isEqualTo(1)
 
             val tokens = statements.inserts.map { it.third }
             tokens.size.assert().isEqualTo(3)
@@ -186,23 +209,27 @@ class ClickHouseSinkAccessStampTest {
         }
 
     @Test
-    fun `stampAll handles split ranges for one ref and chooses the highest asOf`(): Unit = runTest {
+    fun `stampAll handles split ranges for one ref and chooses the highest (asOf, epoch)`(): Unit = runTest {
         val sink = sinks().sinkOf("shop", "order")
         val ref = ORDER.ref("tenant-1", "order-1")
         statements.seedState("default", "shop__order__state", stateRowOf(id = "order-1", version = 1500))
         val older = mapOf("owner" to "owner-1", "space" to null, "department" to "old")
         val newer = mapOf("owner" to "owner-1", "space" to null, "department" to "new")
+        val newest = mapOf("owner" to "owner-1", "space" to null, "department" to "newest")
 
         val count = sink.stampAll(
             listOf(
-                AccessStamp(ref, older, asOf = 1500, from = 1, until = 1001),
-                AccessStamp(ref, older, asOf = 1500, from = 1001, until = 1501),
-                AccessStamp(ref, newer, asOf = 1600, from = 1001, until = 1601),
+                AccessStamp(ref, older, asOf = 1500, epoch = 1, from = 1, until = 1001),
+                AccessStamp(ref, older, asOf = 1500, epoch = 1, from = 1001, until = 1501),
+                AccessStamp(ref, newer, asOf = 1600, epoch = 1, from = 1001, until = 1601),
+                AccessStamp(ref, newest, asOf = 1600, epoch = 2, from = 1001, until = 1601),
             ),
         )
         count.assert().isEqualTo(1)
         val row = WowJson.mapper.readTree(statements.inserts.single().second.trim()) as ObjectNode
-        row.get("access").stringValue().assert().isEqualTo(AccessValues.text(newer))
+        row.get("access").stringValue().assert().isEqualTo(AccessValues.text(newest))
+        row.get("access_as_of").intValue().assert().isEqualTo(1600)
+        row.get("access_as_of_epoch").intValue().assert().isEqualTo(2)
     }
 
     @Test
@@ -210,10 +237,19 @@ class ClickHouseSinkAccessStampTest {
         val sink = sinks().sinkOf("shop", "order")
         val other = AggregateType("shop", "cart").ref("tenant-1", "c-1")
         assertThrows<IllegalArgumentException> {
-            sink.stamp(other, mapOf("owner" to "a"), asOf = 1, from = 1, until = 2)
+            sink.stamp(AccessStamp(other, mapOf("owner" to "a"), asOf = 1, epoch = 1, from = 1, until = 2))
         }
         sink.stampAll(emptyList()).assert().isEqualTo(0)
-        sink.stamp(ORDER.ref("tenant-1", "order-1"), mapOf("owner" to "a"), asOf = 1, from = 2, until = 2)
+        sink.stamp(
+            AccessStamp(
+                ORDER.ref("tenant-1", "order-1"),
+                mapOf("owner" to "a"),
+                asOf = 1,
+                epoch = 1,
+                from = 2,
+                until = 2
+            )
+        )
             .assert().isEqualTo(0)
         statements.inserts.assert().isEmpty()
     }
@@ -231,7 +267,7 @@ class ClickHouseSinkAccessStampTest {
         rows.forEach { statements.seedState("default", "shop__order__state", it) }
 
         val updated = mapOf("owner" to "owner-1", "space" to null, "department" to "legal")
-        val sampleRow = rows[0].deepCopy().apply { put("access", AccessValues.text(updated)) }.stampedAsOf(1)
+        val sampleRow = rows[0].deepCopy().apply { put("access", AccessValues.text(updated)) }.stampedAsOf(1, epoch = 1)
         val sampleBytes = WowJson.mapper.writeValueAsBytes(sampleRow).size + 1
         val sink = sinks(
             ClickHouseSinkOptions(ddl = Ddl.NONE, batchSize = 2, maxBatchBytes = sampleBytes * 2 + 16),
@@ -239,7 +275,7 @@ class ClickHouseSinkAccessStampTest {
 
         val count = sink.stampAll(
             listOf("o-1", "o-2", "o-3", "o-4").map {
-                AccessStamp(ORDER.ref("tenant-1", it), updated, asOf = 1, from = 1, until = 2)
+                AccessStamp(ORDER.ref("tenant-1", it), updated, asOf = 1, epoch = 1, from = 1, until = 2)
             },
         )
         count.assert().isEqualTo(4)
@@ -276,7 +312,7 @@ class ClickHouseSinkAccessStampTest {
         val updated = mapOf("owner" to "owner-1", "space" to null, "department" to "legal")
 
         // First stamp prepares once and succeeds.
-        sink.stamp(ref, updated, asOf = 1, from = 1, until = 2).assert().isEqualTo(1)
+        sink.stamp(AccessStamp(ref, updated, asOf = 1, epoch = 1, from = 1, until = 2)).assert().isEqualTo(1)
         val ddlCountAfterFirst = statements.executed.size
         ddlCountAfterFirst.assert().isGreaterThan(0)
 
@@ -284,20 +320,20 @@ class ClickHouseSinkAccessStampTest {
         val reverted = mapOf("owner" to "owner-1", "space" to null, "department" to "ops")
         statements.failInsert = StorageUnavailableException("clickhouse down")
         assertThrows<StorageUnavailableException> {
-            sink.stamp(ref, reverted, asOf = 1, from = 1, until = 2)
+            sink.stamp(AccessStamp(ref, reverted, asOf = 1, epoch = 2, from = 1, until = 2))
         }
         statements.failInsert = null
-        sink.stamp(ref, reverted, asOf = 1, from = 1, until = 2).assert().isEqualTo(1)
+        sink.stamp(AccessStamp(ref, reverted, asOf = 1, epoch = 2, from = 1, until = 2)).assert().isEqualTo(1)
         statements.executed.size.assert().isEqualTo(ddlCountAfterFirst)
 
         // Non-transient error resets checkedAt so next stamp re-prepares.
         val third = mapOf("owner" to "owner-1", "space" to null, "department" to "finance")
         statements.failInsert = IllegalStateException("table altered")
         assertThrows<IllegalStateException> {
-            sink.stamp(ref, third, asOf = 1, from = 1, until = 2)
+            sink.stamp(AccessStamp(ref, third, asOf = 1, epoch = 3, from = 1, until = 2))
         }
         statements.failInsert = null
-        sink.stamp(ref, third, asOf = 1, from = 1, until = 2).assert().isEqualTo(1)
+        sink.stamp(AccessStamp(ref, third, asOf = 1, epoch = 3, from = 1, until = 2)).assert().isEqualTo(1)
         statements.executed.size.assert().isGreaterThan(ddlCountAfterFirst)
     }
 
@@ -309,8 +345,8 @@ class ClickHouseSinkAccessStampTest {
         val target = mapOf("owner" to "owner-1", "space" to null, "department" to "legal")
         val count = sink.stampAll(
             listOf(
-                AccessStamp(ORDER.ref("tenant-1", "o-1"), target, asOf = 1, from = 1, until = 2),
-                AccessStamp(ORDER.ref("tenant-1", "o-2"), target, asOf = 1, from = 1, until = 2),
+                AccessStamp(ORDER.ref("tenant-1", "o-1"), target, asOf = 1, epoch = 1, from = 1, until = 2),
+                AccessStamp(ORDER.ref("tenant-1", "o-2"), target, asOf = 1, epoch = 1, from = 1, until = 2),
             ),
         )
         count.assert().isEqualTo(2)
@@ -364,7 +400,7 @@ class ClickHouseSinkAccessStampTest {
         runTest {
             val ref = ORDER.ref("tenant-1", "o-1")
             val access = mapOf("owner" to "owner-1", "department" to "legal")
-            val stamp = AccessStamp(ref, access, asOf = 2, from = 1, until = 3)
+            val stamp = AccessStamp(ref, access, asOf = 2, epoch = 1, from = 1, until = 3)
             ClickHouseAccessStamps.prepareUpdates(ORDER, emptyList(), listOf(stamp)).assert().isEmpty()
             ClickHouseAccessStamps.prepareUpdates(ORDER, listOf(stateRowOf(id = "o-1")), emptyList()).assert().isEmpty()
 
@@ -380,13 +416,22 @@ class ClickHouseSinkAccessStampTest {
                 ORDER,
                 listOf(missingTenant, missingAgg, missingVersion, unrelatedRef, missingIdAndMalformedAccess),
                 listOf(
-                    AccessStamp(ref, mapOf("department" to "newer"), asOf = 5, from = 1, until = 6),
-                    AccessStamp(ref, mapOf("department" to "older"), asOf = 2, from = 1, until = 3),
+                    AccessStamp(ref, mapOf("department" to "newer"), asOf = 5, epoch = 1, from = 1, until = 6),
+                    AccessStamp(ref, mapOf("department" to "older"), asOf = 2, epoch = 2, from = 1, until = 3),
                 ),
             )
             updates.size.assert().isEqualTo(1)
             updates.single().id.assert().isEqualTo("$ref@2")
             updates.single().access.assert().isEqualTo(AccessValues.text(mapOf("department" to "newer")))
+
+            // Equal (asOf, epoch) with differing attributes still writes (same-pair overwrite contract).
+            val samePairDiff = ClickHouseAccessStamps.prepareUpdates(
+                ORDER,
+                listOf(stateRowOf(id = "o-1", version = 2, access = mapOf("department" to "old"), accessEpoch = 3)),
+                listOf(AccessStamp(ref, mapOf("department" to "new"), asOf = 2, epoch = 3, from = 1, until = 3)),
+            )
+            samePairDiff.size.assert().isEqualTo(1)
+            samePairDiff.single().access.assert().isEqualTo(AccessValues.text(mapOf("department" to "new")))
 
             // Default ClickHouseStatements.stateRows returns emptyList.
             val minimal = object : ClickHouseStatements {

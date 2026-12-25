@@ -111,7 +111,7 @@ class FlatColumnsTest {
             "id", "tenant_id", "aggregate_id", "version", "command_id", "request_id", "command_type", "commit_time",
             "owner_id", "space_id", "deleted", "access", "correlation_id", "causation_id", "operator_id",
             "operator_tenant_id", "operator_acted_elsewhere", "state", "schema_fingerprint", "state_numbers",
-            "access_as_of", "access_is_stamp", "replacing_order",
+            "access_as_of", "access_as_of_epoch", "replacing_order",
         )
         val names = ClickHouseSinkSchema.STATE_COLUMNS.map { it.name } + ReplacingOrder.NAME
         names.filterNot { it.startsWith("wow_") }.assert().containsExactlyInAnyOrderElementsOf(known)

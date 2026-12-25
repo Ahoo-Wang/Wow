@@ -49,19 +49,20 @@ data class ComputedColumn(val name: String, val type: String, val expression: St
 /**
  * What decides which of an aggregate's rows `_state` keeps, the version column of its `ReplacingMergeTree`: the row of
  * the highest commit `version`; of one commit's, the one whose access attributes are of the highest version
- * (`access_as_of`); of those, an access stamp's (`access_is_stamp`) over the commit's own, which may have been read
- * before the stamp; and of two stamps as of one version, the one inserted last, as a stamp of the same version
- * writes the attributes again. But for those two, the rows of one commit may arrive in any order. A commit's row that
- * is written again, a replay's, does not replace a stamp's either: to fill `_state` anew, drop it first. A version is an `Int`, so the three fit 64 bits.
+ * (`access_as_of`); of those, the one of the highest walk claim epoch (`access_as_of_epoch`, where a commit's own row
+ * without a claim carries `0` and claims start at `1`); and of two rows with the same `(version, access_as_of,
+ * access_as_of_epoch)`, the one inserted last. So rows of one commit may arrive in any order without an earlier claim
+ * or an earlier commit row replacing a later claim's attributes. Each of the three components is a `UInt32`, packed
+ * without loss into `UInt128`.
  */
 internal object ReplacingOrder {
     const val NAME: String = "replacing_order"
 
     val COLUMN: ComputedColumn = ComputedColumn(
         NAME,
-        "UInt64",
-        "bitOr(bitShiftLeft(toUInt64(version), 32), " +
-            "bitOr(bitShiftLeft(toUInt64(access_as_of), 1), toUInt64(access_is_stamp)))",
+        "UInt128",
+        "bitOr(bitShiftLeft(toUInt128(version), 64), " +
+            "bitOr(bitShiftLeft(toUInt128(access_as_of), 32), toUInt128(access_as_of_epoch)))",
     )
 }
 
