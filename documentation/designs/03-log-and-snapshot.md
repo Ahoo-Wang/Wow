@@ -107,11 +107,11 @@ PostgreSQL 的请求键在整个类型里唯一，靠的是一个类型只在一
 
 ### 状态指纹由类算出，连多态值的子类型一起
 
-指纹问的是 Jackson 会怎样写这个状态，不看 schema：10.x 里 schema 还会更正，每更正一次就会作废一批快照；导入 9.x 时也没有 Manifest。对象、枚举与子类型都不写类名；多态值写明类型 ID 怎么写、写在哪个属性，以及每个子类型的 ID 与结构，不看列出的顺序。值类写作它持有的值，装在容器里也一样。没有列出子类型的，只写基类。算法在 10.x 内不再变。它只是安全网：不代替修订号，也不触发重建。
+指纹问 Jackson 会怎样写这个状态，不看 schema：10.x 里 schema 还会改，改一次就作废一批快照；导入 9.x 也无 Manifest。对象、枚举与子类型都不写类名；多态值写明类型 ID 位置、属性及各子类型 ID 与结构，不看列出顺序。值类与引用子类写作所指之值；容器子类写明键与元素。未列子类型的只写基类。算法在 10.x 内不变；只是安全网，不代修订号，不触重建。
 
-- 没取：由 schema 算；把生成器找子类型的代码搬进 `:spi` 共用，它要按声明的顺序、还管拒绝，答的是另一个问题，改由测试核对两边一致
-- 守住：`StateJsonTest` `StateShapePolymorphicTest` `StateShapePropertyTest` `StateShapeValueClassTest` `SubtypeFieldSnapshotTest` `StateFingerprintParityTest`
-- 来历：#10489 #11157
+- 没取：由 schema 算；把生成器找子类型的代码搬进 `:spi` 共用，它要按声明顺序并管拒绝，改由测试核对一致
+- 守住：`StateJsonTest` `StateShapePolymorphicTest` `StateShapePropertyTest` `StateShapeValueClassTest` `StateShapeContainerSubclassTest` `SubtypeFieldSnapshotTest` `StateFingerprintParityTest`
+- 来历：#10489 #11157 #11050
 
 ### 快照对不上而重放时，在后台重写这一份
 

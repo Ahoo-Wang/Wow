@@ -106,6 +106,8 @@ object StateJson {
      *
      * Some of what a state holds is told only in part:
      * - a type whose subtypes nothing lists is its base type;
+     * - an abstract container or reference type with subtypes of its own is described by its declared type, not as a
+     *   union;
      * - a value its property writes by a serializer or converter of its own is its declared type, and so is a
      *   polymorphic value that a class writes for itself by a `@JsonValue` or a converter;
      * - the type ids of a resolver of the domain's own are left out, so one that changes is not seen.

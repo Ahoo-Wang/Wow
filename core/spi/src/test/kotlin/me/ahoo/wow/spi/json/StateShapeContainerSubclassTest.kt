@@ -24,6 +24,8 @@ import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.ser.std.ToStringSerializer
+import tools.jackson.databind.type.TypeFactory
+import tools.jackson.databind.util.SimpleLookupCache
 import java.util.Properties
 import java.util.concurrent.atomic.AtomicReference
 
@@ -99,10 +101,22 @@ class StateShapeContainerSubclassTest {
     class AlphaList : ArrayList<BetaList>()
     class BetaList : ArrayList<AlphaList>()
 
+    class JObj : LinkedHashMap<String, JArr>()
+    class JArr : ArrayList<JObj>()
+
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
     sealed interface PolyContainer {
         @JsonTypeName("self")
         class SelfPoly : ArrayList<SelfPoly>(), PolyContainer
+
+        @JsonTypeName("ref")
+        class LinePolyRef : AtomicReference<Line>(), PolyContainer
+
+        @JsonTypeName("payref")
+        class PaymentPolyRef : AtomicReference<Payment>(), PolyContainer
+
+        @JsonTypeName("selfref")
+        class SelfPolyRef : AtomicReference<SelfPolyRef>(), PolyContainer
     }
 
     class LineRef : AtomicReference<Line>()
@@ -110,6 +124,14 @@ class StateShapeContainerSubclassTest {
     class LinesRef : AtomicReference<List<Line>>()
     class SelfRef : AtomicReference<SelfRef>()
     class HoldsSelfRefKey(val held: Map<SelfRef, Int>)
+    class HoldsSerializedRef(@get:JsonSerialize(using = ToStringSerializer::class) val held: LineRef)
+    class HoldsSerializedRefContent(
+        @get:JsonSerialize(contentUsing = ToStringSerializer::class)
+        val held: List<LineRef>,
+    )
+    class HoldsRefKey(val held: Map<LineRef, Int>)
+    class HoldsPaymentRefKey(val held: Map<PaymentRef, Int>)
+    class HoldsGenericArrays(val lines: Array<List<Line>>, val summaries: Array<List<Summary>>)
 
     class CustomRef : AtomicReference<Payment>() {
         @JsonValue
@@ -192,11 +214,41 @@ class StateShapeContainerSubclassTest {
         betaShape.assert().isEqualTo("${BetaList::class.java.name}<${AlphaList::class.java.name}<^2>>")
         betaAfterAlpha.assert().isEqualTo(betaShape)
 
+        // Partial TypeFactory cache eviction must never alter mutually recursive container fingerprints.
+        val expectedJObj = "${JObj::class.java.name}<java.lang.String,${JArr::class.java.name}<^2>>"
+        val freshMapper = StateJson.mapper.rebuild().build()
+        val freshShape = StateJson.shape(JObj::class.java, freshMapper)
+        val freshFp = StateJson.fingerprint(JObj::class.java, freshMapper)
+        freshShape.assert().isEqualTo(expectedJObj)
+
+        val tinyCacheMapper = StateJson.mapper.rebuild()
+            .typeFactory(TypeFactory.createDefaultInstance().withCache(SimpleLookupCache(0, 1)))
+            .build()
+        StateJson.shape(JArr::class.java, tinyCacheMapper)
+        StateJson.shape(JObj::class.java, tinyCacheMapper).assert().isEqualTo(expectedJObj)
+        StateJson.fingerprint(JObj::class.java, tinyCacheMapper).assert().isEqualTo(freshFp)
+
+        val partialEvictMapper = StateJson.mapper.rebuild()
+            .typeFactory(TypeFactory.createDefaultInstance().withCache(SimpleLookupCache(0, 2)))
+            .build()
+        // Populate JArr + JObj, evict JObj while keeping JArr cached, then describe JObj again.
+        partialEvictMapper.constructType(JArr::class.java)
+        partialEvictMapper.constructType(Line::class.java)
+        partialEvictMapper.constructType(JArr::class.java)
+        StateJson.shape(JObj::class.java, partialEvictMapper).assert().isEqualTo(expectedJObj)
+        StateJson.fingerprint(JObj::class.java, partialEvictMapper).assert().isEqualTo(freshFp)
+
+        val line = "{note:java.lang.String,x:int}"
+        val payment = "oneOf(PROPERTY type;card:{number:java.lang.String},cash:{amount:int})"
         shapes(
             SelfList::class.java to "${SelfList::class.java.name}<^1>",
             HoldsWholeSelfList::class.java to "{held:${SelfList::class.java.name}<^1>}",
             HoldsSelfListKey::class.java to "{held:java.util.Map<${SelfList::class.java.name}<^1>,java.lang.Integer>}",
-            PolyContainer::class.java to "oneOf(PROPERTY kind;self:${PolyContainer.SelfPoly::class.java.name}<^1>)",
+            PolyContainer::class.java to "oneOf(PROPERTY kind;" +
+                "payref:$payment," +
+                "ref:$line," +
+                "self:${PolyContainer.SelfPoly::class.java.name}<^1>," +
+                "selfref:${PolyContainer.SelfPolyRef::class.java.name})",
         )
     }
 
@@ -216,9 +268,18 @@ class StateShapeContainerSubclassTest {
             LinesRef::class.java to "java.util.List<$line>",
             SelfRef::class.java to SelfRef::class.java.name,
             HoldsSelfRefKey::class.java to "{held:java.util.Map<${SelfRef::class.java.name},java.lang.Integer>}",
+            HoldsSerializedRef::class.java to "{held:$line}",
+            HoldsSerializedRefContent::class.java to "{held:java.util.List<$line>}",
+            HoldsRefKey::class.java to "{held:java.util.Map<$line,java.lang.Integer>}",
+            HoldsPaymentRefKey::class.java to "{held:java.util.Map<{},java.lang.Integer>}",
+            HoldsGenericArrays::class.java to
+                "{lines:java.util.List<$line>[],summaries:java.util.List<{count:int}>[]}",
             CustomRef::class.java to payment,
             SerializedRef::class.java to SerializedRef::class.java.name,
         )
+        val withoutNote = StateJson.mapper.rebuild().addMixIn(Line::class.java, WithoutNote::class.java).build()
+        StateJson.fingerprint(HoldsSerializedRef::class.java, withoutNote).assert()
+            .isNotEqualTo(StateJson.fingerprint(HoldsSerializedRef::class.java))
     }
 
     @Test
