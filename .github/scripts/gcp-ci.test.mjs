@@ -330,6 +330,7 @@ test('buildStartupScript wipes ~/.gradle when cache is disallowed and exports pa
     cachePush: false,
     profile: RUNNER_PROFILES['gcp-c3d-16'],
   });
+  assert.match(withCache, /RUNNER_TOOL_CACHE=\/opt\/hostedtoolcache/);
   assert.match(withCache, /WOW_TEST_MAX_PARALLEL_FORKS=4/);
   assert.match(withCache, /WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS=4/);
   assert.match(withCache, /WOW_INTEGRATION_TEST_MAX_PARALLEL_FORKS=3/);
@@ -1970,4 +1971,75 @@ test('bench-cluster shell orchestrators pass bash -n and wire Hyperdisk auto-del
   assert.match(remoteSh, /logical_name="kafka"/);
   assert.match(remoteSh, /logical_name="kafka-\$\(\(i \+ 1\)\)"/);
   assert.match(remoteSh, /\$\{AUX_KIND\}:\$\{SSH_USER\}@\$\{AUX_IP\}/);
+});
+
+test('golden-image/build-image.sh passes bash -n and pre-populates Temurin JDKs in /opt/hostedtoolcache', () => {
+  const buildImagePath = join(
+    ROOT,
+    '.github/gcp-ci/golden-image/build-image.sh',
+  );
+  const syntaxCheck = spawnSync('bash', ['-n', buildImagePath], {
+    encoding: 'utf8',
+  });
+  assert.equal(
+    syntaxCheck.status,
+    0,
+    `bash -n failed for build-image.sh: ${syntaxCheck.stderr}`,
+  );
+
+  const script = readFileSync(buildImagePath, 'utf8');
+  const provisionMatch = script.match(
+    /cat <<'EOF' >> "\$\{PROVISION_SCRIPT\}"\n([\s\S]*?)\nEOF\n/,
+  );
+  assert.ok(
+    provisionMatch,
+    'expected quoted provisioning heredoc in build-image.sh',
+  );
+  const provisionSyntax = spawnSync('bash', ['-n'], {
+    input: provisionMatch[1],
+    encoding: 'utf8',
+  });
+  assert.equal(
+    provisionSyntax.status,
+    0,
+    `bash -n failed for build-image.sh provisioning heredoc: ${provisionSyntax.stderr}`,
+  );
+  assert.match(
+    script,
+    /\/opt\/hostedtoolcache\/Java_Temurin-Hotspot_jdk\/\$\{toolcache_ver\}/,
+  );
+  assert.match(script, /touch "\$\{base\}\/x64\.complete"/);
+  assert.match(script, /RUNNER_TOOL_CACHE=\/opt\/hostedtoolcache/);
+  assert.doesNotMatch(script, /https?:\/\/api\.adoptium\.net/);
+
+  // Extract and execute toolcache_ver_for_tag directly to verify 3-part SemVer normalization
+  // for 4-part patch tags, standard 3-part tags, and GA tags without minor/patch components.
+  const fnMatch = script.match(/toolcache_ver_for_tag\(\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(fnMatch, 'expected toolcache_ver_for_tag helper in build-image.sh');
+  const cases = [
+    ['jdk-21.0.13.1+2', '21.0.13-2'],
+    ['jdk-25.0.5.1+2', '25.0.5-2'],
+    ['jdk-21.0.10+7', '21.0.10-7'],
+    ['jdk-25+36', '25.0.0-36'],
+  ];
+  for (const [tag, expected] of cases) {
+    const res = spawnSync(
+      'bash',
+      [
+        '-euo',
+        'pipefail',
+        '-c',
+        `${fnMatch[0]}\ntoolcache_ver_for_tag "$1"`,
+        '_',
+        tag,
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.equal(
+      res.status,
+      0,
+      `toolcache_ver_for_tag(${tag}) failed: ${res.stderr}`,
+    );
+    assert.equal(res.stdout.trim(), expected, `toolcache_ver_for_tag(${tag})`);
+  }
 });

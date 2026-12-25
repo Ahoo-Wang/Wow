@@ -3,7 +3,7 @@
 利用 Google Cloud 赠金（Google AI Ultra 每月 `$100` 开发者赠金 + `$300` 迎新赠金）为 `Ahoo-Wang/Wow` 提供按需开启、随时无感回退的 CI 加速能力：
 
 1. **共享远程 Gradle Build Cache（`gradle/build-cache-node`）**：部署在 `us-central1` 的 `e2-small` + 100 GB 持久盘，摆脱 GitHub Actions 10 GB 缓存上限的频繁驱逐；同区域内网互访流量 `$0`。
-2. **按秒计费、阅后即焚的 GCP Spot VM 自托管 Runner（`c3d-standard-16` / `c3d-standard-8`）**：由零闲置费用的 Cloud Run Webhook 调度器按需拉起，使用预构建 Golden Image（内置 Node 24、Docker、常用 Testcontainers 镜像与预热依赖；JDK 由 `actions/setup-java` 安装）。
+2. **按秒计费、阅后即焚的 GCP Spot VM 自托管 Runner（`c3d-standard-16` / `c3d-standard-8`）**：由零闲置费用的 Cloud Run Webhook 调度器按需拉起，使用预构建 Golden Image（在 `/opt/hostedtoolcache` 预置固定 SHA-256 的 Temurin JDK 21/25 供 `actions/setup-java` 本地离线命中，并内置 Node 24、Docker、常用 Testcontainers 镜像与预热依赖）。
 3. **Artifact Registry 镜像代理缓存**：同区域代理 Docker Hub 和 GHCR，消除限流并实现内网 `$0` 秒拉镜像。
 4. **月度预算自动熔断**：当月毛消费达到预算阈值（默认 `$90` 的 90% = `$81`）时，自动清除 GitHub 仓库的 GCP Runner 变量，此后新触发的 CI 运行自动回退免费 `ubuntu-latest`。它不是账单上限：此前已选定 GCP Runner 的运行，仍会为排队中的任务启动新机器；已启动的机器会运行到任务结束或时限为止，缓存节点也继续运行，仍可能产生自费账单。
 
@@ -90,7 +90,7 @@ PROJECT_ID="$PROJECT_ID" REGION="$REGION" ZONE="${REGION}-a" \
   .github/gcp-ci/golden-image/build-image.sh
 ```
 
-后续建议每月执行一次刷新预拉取镜像与 Gradle 依赖缓存。
+后续建议每月（或在重要 JDK / Testcontainers 版本升级后）执行一次，以刷新预装 JDK、预拉取镜像与 Gradle 依赖缓存。
 
 ### 5. 开启与一键回退
 

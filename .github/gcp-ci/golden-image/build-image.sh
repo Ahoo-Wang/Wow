@@ -6,8 +6,8 @@
 # Builds (or refreshes) the GCE Golden Machine Image in image family `wow-ci-runner`:
 #   - Ubuntu 24.04 LTS + Docker + Artifact Registry credential helper
 #   - GitHub Actions Runner (pinned version + SHA-256)
-#   - No JDK: Temurin 21 & 25 are there only while the image is built, for the Gradle pre-warm;
-#     each job gets its own from actions/setup-java
+#   - Temurin JDK 21 & 25 (pinned SHA-256) pre-populated in /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk
+#     with RUNNER_TOOL_CACHE=/opt/hostedtoolcache (instant actions/setup-java without api.adoptium.net)
 #   - Node 24 + pnpm + Playwright system libraries
 #   - Pre-pulled Testcontainers / GA E2E backend Docker images (pinned by digest)
 #   - Optional pre-warmed ~/.gradle/caches/modules-2 from main (huge speedup for :gradle-plugin)
@@ -33,7 +33,8 @@ WOW_REPO_URL="${WOW_REPO_URL:-https://github.com/Ahoo-Wang/Wow.git}"
 RUNNER_VERSION="v2.339.1"
 RUNNER_SHA256="54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f"
 
-# The JDKs the Gradle pre-warm runs on, each archive checked against its SHA-256 (the release's `.sha256.txt`).
+# Pinned Temurin JDKs pre-cached in /opt/hostedtoolcache for actions/setup-java (and used by Gradle pre-warm),
+# each archive checked against its SHA-256 (the release's `.sha256.txt`).
 # renovate: datasource=github-release-attachments depName=adoptium/temurin21-binaries versioning=regex:^jdk-(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:\.(?<build>\d+))?\+\d+$
 TEMURIN21_VERSION="jdk-21.0.13.1+2"
 TEMURIN21_SHA256="bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e"
@@ -137,23 +138,56 @@ rm -f "$archive"
 ./bin/installdependencies.sh
 chown -R runner:runner /home/runner/actions-runner
 
-# Pre-install the pinned Temurin JDK 21 and 25 into standard PATH / JAVA_HOME locations, each checked first.
-mkdir -p /usr/lib/jvm
+# Pre-install the pinned Temurin JDK 21 and 25 into GitHub Actions' hosted tool-cache layout
+# (/opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/<major>.<minor>.<patch>-<build>/x64 + x64.complete),
+# each archive checked against its pinned SHA-256 first. This lets actions/setup-java resolve both
+# JDKs locally (matching ubuntu-latest) without calling api.adoptium.net at job runtime, while keeping
+# /usr/lib/jvm clean so Gradle toolchain discovery only sees the JDKs configured by actions/setup-java.
+toolcache_ver_for_tag() { # <release tag> -> <major>.<minor>.<patch>-<build>
+  local release="${1#jdk-}"
+  local version_part="${release%%+*}"
+  local build_part=""
+  if [[ "$release" == *+* ]]; then
+    build_part="${release#*+}"
+  fi
+  local major minor patch
+  IFS=. read -r major minor patch _ <<< "${version_part}"
+  printf '%s.%s.%s%s\n' "${major}" "${minor:-0}" "${patch:-0}" "${build_part:+-$build_part}"
+}
+
 install_temurin() { # <release tag> <sha256>
   local tag="$1" sum="$2"
   local release="${tag#jdk-}"
-  local major="${release%%.*}"
+  local toolcache_ver
+  toolcache_ver="$(toolcache_ver_for_tag "$tag")"
+  local major="${toolcache_ver%%.*}"
+  local base="/opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/${toolcache_ver}"
   local archive="OpenJDK${major}U-jdk_x64_linux_hotspot_${release/+/_}.tar.gz"
   curl -fsSLo "/tmp/$archive" \
     "https://github.com/adoptium/temurin${major}-binaries/releases/download/${tag/+/%2B}/$archive"
   echo "$sum  /tmp/$archive" | sha256sum --check --strict
-  tar -xzf "/tmp/$archive" -C /usr/lib/jvm
+  rm -rf "${base}"
+  mkdir -p "${base}/x64"
+  tar -xzf "/tmp/$archive" --strip-components=1 -C "${base}/x64"
   rm -f "/tmp/$archive"
-  ln -sfn "/usr/lib/jvm/$tag" "/usr/lib/jvm/temurin-${major}"
-  "/usr/lib/jvm/temurin-${major}/bin/java" -version
+  touch "${base}/x64.complete"
+  "${base}/x64/bin/java" -version
 }
 install_temurin "${TEMURIN21_VERSION}" "${TEMURIN21_SHA256}"
 install_temurin "${TEMURIN25_VERSION}" "${TEMURIN25_SHA256}"
+chown -R runner:runner /opt/hostedtoolcache
+
+# Export RUNNER_TOOL_CACHE=/opt/hostedtoolcache for runner login sessions so actions/runner
+# resolves /opt/hostedtoolcache instead of defaulting to _work/_tool.
+if grep -q '^RUNNER_TOOL_CACHE=' /etc/environment 2>/dev/null; then
+  sed -i 's|^RUNNER_TOOL_CACHE=.*|RUNNER_TOOL_CACHE=/opt/hostedtoolcache|' /etc/environment
+else
+  echo 'RUNNER_TOOL_CACHE=/opt/hostedtoolcache' >> /etc/environment
+fi
+cat <<'TOOLCACHE' > /etc/profile.d/wow-ci-toolcache.sh
+export RUNNER_TOOL_CACHE=/opt/hostedtoolcache
+TOOLCACHE
+chmod 0644 /etc/profile.d/wow-ci-toolcache.sh
 
 # Pre-install Node 24 + pnpm from NodeSource's apt repository: of the key file it serves, only the key with the pinned
 # fingerprint goes into the keyring apt reads that repository with, and apt verifies every package against it. No
@@ -191,9 +225,9 @@ done
 
 # Optional: pre-warm ~/.gradle/caches/modules-2 from main so even :gradle-plugin TestKit starts warm.
 if [ "${PREWARM_GRADLE}" = "true" ]; then
-  sudo -u runner env HOME=/home/runner WOW_REPO_URL="${WOW_REPO_URL}" bash <<'PREWARM'
+  TEMURIN21_HOME="/opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/$(toolcache_ver_for_tag "${TEMURIN21_VERSION}")/x64"
+  sudo -u runner env HOME=/home/runner JAVA_HOME="${TEMURIN21_HOME}" WOW_REPO_URL="${WOW_REPO_URL}" bash <<'PREWARM'
 set -euo pipefail
-export JAVA_HOME=/usr/lib/jvm/temurin-21
 export PATH="$JAVA_HOME/bin:$PATH"
 tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT
@@ -206,10 +240,6 @@ cd "$tmpdir/Wow"
 find "$HOME/.gradle/caches" -name '*.lock' -delete || true
 PREWARM
 fi
-
-# Remove pre-warm JDKs from /usr/lib/jvm so Gradle toolchain auto-detection resolves the
-# exact actions/setup-java JDK (JAVA_HOME / JAVA_HOME_*_X64) at runtime, matching ubuntu-latest.
-rm -rf /usr/lib/jvm/jdk-* /usr/lib/jvm/temurin-*
 
 # Clean temporary apt caches to keep the GCE image snapshot compact (~1 USD/mo).
 apt-get clean
