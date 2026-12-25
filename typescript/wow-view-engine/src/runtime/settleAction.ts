@@ -43,8 +43,8 @@ function stringOf(value: unknown): string | undefined {
  * `mayHaveCommitted`): enforces four-step outcome safety for wrapped/dual-install
  * parked, unknown, and timeout codes, later-handler or derived-command results,
  * and unreadable `problem.result` objects, while leaving unrelated host `result`
- * properties untouched. Newer-service unknown `wow.*` codes on real client
- * errors are already handled by `mayHaveCommitted(cause)` above.
+ * properties untouched. Same-copy client errors (including unknown `wow.*`
+ * codes from newer services) are already decided by `mayHaveCommitted(cause)`.
  */
 function structuralMayHaveCommitted(cause: object): boolean {
   const {
@@ -65,7 +65,6 @@ function structuralMayHaveCommitted(cause: object): boolean {
         })
       : undefined;
   const result = ownResult ?? p?.result;
-  const fromProblem = ownResult === undefined && p?.result !== undefined;
   const resultRecord =
     typeof result === 'object' && result !== null && !Array.isArray(result)
       ? (result as {
@@ -86,21 +85,27 @@ function structuralMayHaveCommitted(cause: object): boolean {
     const { status, hop, commandId, correlationId } = resultRecord;
     const stage =
       typeof hop === 'object' && hop !== null ? hop.stage : undefined;
-    const readable = typeof status === 'string' && typeof stage === 'string';
-    if (!readable) return fromProblem && code !== 'wow.command.request-voided';
-    if (code !== undefined && OPEN_OUTCOME_CODES.has(code)) return true;
-    if (status !== 'failed' && status !== 'rejected') return true;
-    if (stage !== 'accepted' && stage !== 'committed') return true;
-    if (
-      typeof commandId === 'string' &&
-      typeof correlationId === 'string' &&
-      correlationId !== commandId
-    )
-      return true;
-    return false;
+    if (typeof status === 'string' && typeof stage === 'string') {
+      if (code !== undefined && OPEN_OUTCOME_CODES.has(code)) return true;
+      if (status !== 'failed' && status !== 'rejected') return true;
+      if (stage !== 'accepted' && stage !== 'committed') return true;
+      if (
+        typeof commandId === 'string' &&
+        typeof correlationId === 'string' &&
+        correlationId !== commandId
+      )
+        return true;
+      return false;
+    }
   }
   if (code === 'wow.command.request-voided') return false;
-  if (p?.resultUnreadable === true) return true;
+  if (
+    p?.resultUnreadable === true ||
+    (typeof p?.result === 'object' &&
+      p.result !== null &&
+      !Array.isArray(p.result))
+  )
+    return true;
   return code !== undefined && OPEN_OUTCOME_CODES.has(code);
 }
 

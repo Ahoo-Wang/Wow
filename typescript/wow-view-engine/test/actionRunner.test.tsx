@@ -758,6 +758,35 @@ describe('an outcome nobody knows', () => {
         'unknown',
       ],
       [
+        'dual-install WowProblemError with result copied onto error and hop missing stage',
+        (() => {
+          const badResult = { status: 'rejected', hop: {} };
+          return Object.assign(new Error('Unreadable hop'), {
+            result: badResult,
+            problem: { status: 422, code: 'shop.full', result: badResult },
+          });
+        })(),
+        'unknown',
+      ],
+      [
+        'wrapped parked WowProblemError with unreadable result stays unknown',
+        Object.assign(new Error('Wrapped'), {
+          cause: Object.assign(new Error('Parked'), {
+            result: { format: 2 },
+            problem: { status: 500, code: 'wow.subscription.parked' },
+          }),
+        }),
+        'unknown',
+      ],
+      [
+        'problem.resultUnreadable beside an unrelated own result stays unknown',
+        Object.assign(new Error('Unreadable'), {
+          result: { message: 'x' },
+          problem: { status: 422, code: 'shop.full', resultUnreadable: true },
+        }),
+        'unknown',
+      ],
+      [
         'unrelated host error with arbitrary result object stays failed',
         Object.assign(new Error('Bad input'), {
           status: 400,
