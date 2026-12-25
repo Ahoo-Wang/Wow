@@ -12,13 +12,14 @@
  */
 
 /**
- * Read-only properties and input-required resolution of a Manifest's schemas,
- * matching Kotlin `SchemaProperties.readOnly` and `wow-ai-tools`
- * `manifestSchema` (`schemaPartsOf`, `isComputed`, `requiredOf`).
+ * Read-only properties and input-required resolution of a Manifest's schemas:
+ * `isReadOnly` matches Kotlin `SchemaProperties.readOnly` (including single
+ * non-null `anyOf`/`oneOf` alternatives), and `schemaParts`, `computedNames`
+ * and `requiredNames` match `wow-ai-tools` `manifestSchema`.
  */
 
 import { type JsonSchema, isObject, schemaKey } from './document';
-import type { DefinitionOf } from './writeOnly';
+import { type DefinitionOf, isNullAlternative } from './writeOnly';
 
 /**
  * Whether a property's schema is read-only: computed, written by the service
@@ -57,16 +58,6 @@ export function isReadOnly(
     }
   }
   return false;
-}
-
-/** Whether `node` is a null alternative by its `type`: `null`, or a list that names `null` alone. */
-function isNullAlternative(node: unknown): boolean {
-  if (!isObject(node)) return false;
-  const type = node.type;
-  if (type === 'null') return true;
-  return (
-    Array.isArray(type) && type.length > 0 && type.every(it => it === 'null')
-  );
 }
 
 /**

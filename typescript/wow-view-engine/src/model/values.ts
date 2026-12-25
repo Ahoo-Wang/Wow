@@ -25,11 +25,13 @@ export function includesValue<T>(
 }
 
 /**
- * Plain decimal text with at most 400 integer digits and 400 fractional
- * digits, aligned with `MAX_PLAIN_DIGITS` (400) in `@ahoo-wang/wow-client`'s
- * `decimalText.ts` so every expanded decimal (such as `1E-350`) is recognized.
+ * Plain decimal text with at most 308 integer digits (guaranteed finite under
+ * `Number(text)` in IEEE-754 double) and at most 400 fractional digits,
+ * aligned with `MAX_PLAIN_DIGITS` (400) in `@ahoo-wang/wow-client`'s
+ * `decimalText.ts` so every expanded small decimal (such as `1E-350`) is
+ * recognized without allowing 309+ digit integers to overflow to `Infinity`.
  */
-const EXACT_NUMBER = /^-?(?:0|[1-9]\d{0,399})(?:\.\d{1,400})?$/;
+const EXACT_NUMBER = /^-?(?:0|[1-9]\d{0,307})(?:\.\d{1,400})?$/;
 
 /**
  * Whether a value is a number a source sent as its exact text, to keep its
@@ -37,10 +39,10 @@ const EXACT_NUMBER = /^-?(?:0|[1-9]\d{0,399})(?:\.\d{1,400})?$/;
  * `decimal` field so, a Kotlin `Long` or `BigDecimal` arriving in plain
  * decimal spelling such as `'9007199254740993'`, `'1234567.50'`, or expanded
  * small decimals like `'0.0000001'`. It accepts digits with an optional
- * fraction up to 400 integer and 400 fractional digits (matching
- * `wow-client`'s `MAX_PLAIN_DIGITS`), no exponent and no grouping. Every
- * reader that prints or adds numbers takes it for the number it is: a cell,
- * its text and its file, a page's summary.
+ * fraction up to 308 integer digits (finite in IEEE-754 double) and 400
+ * fractional digits (matching `wow-client`'s `MAX_PLAIN_DIGITS`), no exponent
+ * and no grouping. Every reader that prints or adds numbers takes it for the
+ * number it is: a cell, its text and its file, a page's summary.
  */
 export function isExactNumberText(value: unknown): value is `${number}` {
   return typeof value === 'string' && EXACT_NUMBER.test(value);

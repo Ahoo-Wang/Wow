@@ -331,7 +331,7 @@ describe('validateHaving exact decimal text operands (#9137)', () => {
     ).toEqual(['analysis.having.malformed']);
 
     // Malformed strings and sparse arrays are refused.
-    for (const bad of ['abc', '', '01', '+5', '1e3', '9'.repeat(401)]) {
+    for (const bad of ['abc', '', '01', '+5', '1e3', '9'.repeat(309)]) {
       expect(
         check({
           having: {
