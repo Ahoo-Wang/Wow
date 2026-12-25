@@ -37,8 +37,8 @@ import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.sink.CatalogFixtures
-import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackend

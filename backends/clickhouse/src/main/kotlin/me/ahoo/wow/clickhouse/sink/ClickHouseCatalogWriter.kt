@@ -15,6 +15,7 @@ package me.ahoo.wow.clickhouse.sink
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.spi.StorageUnavailableException
 import java.util.concurrent.atomic.AtomicLong
@@ -56,6 +57,7 @@ internal class ClickHouseCatalogWriter(
     private val instanceId: String,
     private val clock: () -> Long = System::currentTimeMillis,
     private val catalogRefreshEvery: Duration = ClickHouseSink.DEFAULT_CATALOG_REFRESH,
+    private val additiveCatalogColumns: List<ClickHouseColumn>,
 ) {
     private val catalog by lazy(catalogProvider)
     private val catalogSeq = AtomicLong(0L)
@@ -143,14 +145,15 @@ internal class ClickHouseCatalogWriter(
     private suspend fun collectEntries(
         snapshot: TableMetadataSnapshot?,
     ): Pair<List<Pair<CatalogEntry, String>>, List<String>> {
+        val resolved = if (snapshot != null && catalog.all { it.table in snapshot.queried }) {
+            snapshot
+        } else {
+            statements.snapshot(schema.database, catalog.map { it.table })
+        }
         val entries = ArrayList<Pair<CatalogEntry, String>>(catalog.size)
         val missingUuids = ArrayList<String>()
         for (entry in catalog) {
-            val uuid = if (snapshot != null && entry.table in snapshot.queried) {
-                snapshot.uuid(entry.table)
-            } else {
-                statements.uuid(schema.database, entry.table)
-            }
+            val uuid = resolved.uuid(entry.table)
             if (uuid == null) {
                 missingUuids += entry.table
             } else {
@@ -272,32 +275,23 @@ internal class ClickHouseCatalogWriter(
     fun issues(): Map<String, Any?> = issue?.let { mapOf(CATALOG to it.detail()) } ?: emptyMap()
 
     /**
-     * Adds the columns Wow added within the format ([ClickHouseCatalog.ADDITIVE_COLUMNS]) that an existing
-     * `wow_catalog` lacks, leaving existing and operator-defined columns untouched. A failure is logged once per
-     * `(sql, exception class, ClickHouse code)` and never fails the Sink's writes.
+     * Adds the columns Wow added within the format ([additiveCatalogColumns]) that an existing `wow_catalog` lacks,
+     * leaving existing and operator-defined columns untouched. A failure is logged once per `(sql, exception class,
+     * ClickHouse code)` and never fails the Sink's writes.
      */
-    suspend fun addMissingColumns(
-        lackingOverride: List<ClickHouseColumn>? = null,
-        snapshot: TableMetadataSnapshot? = null,
-    ) {
-        val actual = if (snapshot != null && ClickHouseCatalog.TABLE in snapshot.queried) {
-            snapshot.columns(ClickHouseCatalog.TABLE)
-        } else {
-            statements.columns(schema.database, ClickHouseCatalog.TABLE)
-        }
+    suspend fun addMissingColumns(snapshot: TableMetadataSnapshot? = null) {
+        val resolved = snapshot?.takeIf { ClickHouseCatalog.TABLE in it.queried }
+            ?: statements.snapshot(schema.database, listOf(ClickHouseCatalog.TABLE))
+        val actual = resolved.columns(ClickHouseCatalog.TABLE)
         if (actual.none { it.name == "format" } || actual.none { it.name == "fingerprint" }) {
             return
         }
-        val lacking = lackingOverride ?: ClickHouseCatalog.lacking(actual)
+        val lacking = ClickHouseCatalog.lacking(actual, additiveCatalogColumns)
         if (lacking.isEmpty()) {
             loggedAlters.clear()
             return
         }
-        val engine = if (snapshot != null && ClickHouseCatalog.TABLE in snapshot.queried) {
-            snapshot.engine(ClickHouseCatalog.TABLE)
-        } else {
-            statements.engine(schema.database, ClickHouseCatalog.TABLE)
-        }
+        val engine = resolved.engine(ClickHouseCatalog.TABLE)
         ClickHouseCatalog.addColumns(schema.database, lacking, engine).forEach { sql ->
             try {
                 statements.execute(sql)
@@ -328,11 +322,13 @@ internal class ClickHouseCatalogWriter(
 
     private suspend fun recordFailure(failure: Exception) {
         val tables = catalog.map { it.table }
-        val missing = missingColumnsOrEmpty()
+        val catalogMeta = catalogSnapshotOrNull()
+        val actual = catalogMeta?.columns(ClickHouseCatalog.TABLE).orEmpty()
+        val missing = if (actual.isEmpty()) emptyList() else ClickHouseCatalog.missingColumns(actual)
         if (missing.isNotEmpty()) {
             val missingNames = missing.map { it.name }
             warnOnce(MISSING_COLUMNS_WARNING to missingNames) {
-                val engine = catalogEngineOrNull()
+                val engine = catalogMeta?.engine(ClickHouseCatalog.TABLE)
                 val alters = ClickHouseCatalog.addColumns(schema.database, missing, engine)
                 logger.warn(failure) {
                     "The wow_catalog rows of ${schema.type} in ${schema.database} were not written because " +
@@ -358,24 +354,14 @@ internal class ClickHouseCatalogWriter(
         }
     }
 
-    private suspend fun missingColumnsOrEmpty(): List<ClickHouseColumn> = try {
-        val actual = statements.columns(schema.database, ClickHouseCatalog.TABLE)
-        if (actual.isEmpty()) emptyList() else ClickHouseCatalog.missingColumns(actual)
+    private suspend fun catalogSnapshotOrNull(): TableMetadataSnapshot? = try {
+        statements.snapshot(schema.database, listOf(ClickHouseCatalog.TABLE))
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (
-        @Suppress("TooGenericExceptionCaught") // Column inspection is best-effort diagnostics on catalog write failure.
-        _: Exception,
-    ) {
-        emptyList()
-    }
-
-    private suspend fun catalogEngineOrNull(): ClickHouseEngine? = try {
-        statements.engine(schema.database, ClickHouseCatalog.TABLE)
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (
-        @Suppress("TooGenericExceptionCaught") // Engine inspection is best-effort diagnostics on catalog write failure.
+        @Suppress(
+            "TooGenericExceptionCaught"
+        ) // Snapshot inspection is best-effort diagnostics on catalog write failure.
         _: Exception,
     ) {
         null

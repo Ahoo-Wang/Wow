@@ -14,6 +14,7 @@
 package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.clickhouse.ClickHouseSql
 
 /**
  * A materialized view of the Sink, as `system.tables` reads it: its [engine] (`MaterializedView`), the qualified
@@ -85,7 +86,7 @@ data class ClickHouseMaterializedView(
             if (!cursor.consumeHeader() || !cursor.skipOptionalClauses(database)) return null
             if (!cursor.consumeKeyword("TO") || cursor.isInnerTarget()) return null
             val (targetDatabase, targetTable) = cursor.readQualifiedName(database) ?: return null
-            return "${ClickHouseSql.identifier(targetDatabase)}.${ClickHouseSql.identifier(targetTable)}"
+            return ClickHouseSql.qualified(targetDatabase, targetTable)
         }
 
         /**
@@ -117,37 +118,9 @@ data class ClickHouseMaterializedView(
 
         private fun stripOuterParentheses(sql: String): String {
             var text = sql.trim()
-            while (isWrappedInParentheses(text)) {
-                text = text.substring(1, text.length - 1).trim()
+            while (true) {
+                text = ClickHouseSql.unwrapParentheses(text) ?: return text
             }
-            return text
-        }
-
-        private fun isWrappedInParentheses(text: String): Boolean {
-            if (text.length < 2 || text.first() != '(' || text.last() != ')') return false
-            return outerParensMatch(text)
-        }
-
-        private fun outerParensMatch(text: String): Boolean {
-            var depth = 0
-            var index = 0
-            while (index < text.length) {
-                val ch = text[index]
-                when {
-                    ClickHouseSql.isQuote(ch) -> index = skipQuoted(text, index)
-                    ch == '(' -> {
-                        depth++
-                        index++
-                    }
-                    ch == ')' -> {
-                        depth--
-                        if (depth == 0) return index == text.lastIndex
-                        index++
-                    }
-                    else -> index++
-                }
-            }
-            return false
         }
 
         private fun appendStringLiteral(text: String, start: Int, out: StringBuilder): Int {

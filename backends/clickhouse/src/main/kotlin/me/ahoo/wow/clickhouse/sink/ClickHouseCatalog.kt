@@ -14,7 +14,8 @@
 package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.clickhouse.sink.ClickHouseSql.identifier
+import me.ahoo.wow.clickhouse.ClickHouseColumn
+import me.ahoo.wow.clickhouse.ClickHouseSql.identifier
 import me.ahoo.wow.spi.json.WowJson
 import java.security.MessageDigest
 
@@ -229,9 +230,12 @@ object ClickHouseCatalog {
             ",\n    $WRITER_CHECK\n)\nENGINE = ReplacingMergeTree(written_at)\nORDER BY (`database`, `table`, fingerprint, $WRITER)"
 
     /** The additive columns of format 1 that [actual] lacks, in canonical order. */
-    fun lacking(actual: List<ClickHouseColumn>): List<ClickHouseColumn> {
+    fun lacking(
+        actual: List<ClickHouseColumn>,
+        additive: List<ClickHouseColumn>,
+    ): List<ClickHouseColumn> {
         val present = actual.mapTo(HashSet(actual.size)) { it.name }
-        return ADDITIVE_COLUMNS.filter { it.name !in present }
+        return additive.filter { it.name !in present }
     }
 
     /** The columns of [COLUMNS] that [actual] lacks, in canonical order. */

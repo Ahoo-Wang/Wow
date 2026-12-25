@@ -67,10 +67,12 @@ class ClickHouseCatalogIntegrationTest {
             "crm__member__state_flat",
         )
         val statements = ClientStatements(client)
+        val tableNames = rows.map { it.getString("table") }
+        val snapshot = statements.snapshot(database, tableNames)
         rows.forEach { row ->
             val table = row.getString("table")
-            val tableColumns = statements.columns(database, table)
-            row.getString("uuid").assert().isEqualTo(statements.uuid(database, table))
+            val tableColumns = snapshot.columns(table)
+            row.getString("uuid").assert().isEqualTo(snapshot.uuid(table))
             row.getString("writer").assert().isEqualTo(row.getString("me"))
             row.getString("context").assert().isEqualTo("crm")
             row.getString("aggregate").assert().isEqualTo("member")
@@ -112,7 +114,8 @@ class ClickHouseCatalogIntegrationTest {
                 governed,
             ).sinkOf("crm", "member").prepare()
 
-            statements.columns(database, ClickHouseCatalog.TABLE).map { it.name }.assert()
+            statements.snapshot(database, listOf(ClickHouseCatalog.TABLE))
+                .columns(ClickHouseCatalog.TABLE).map { it.name }.assert()
                 .isEqualTo(ClickHouseCatalog.COLUMNS.map { it.name })
 
             val stateRow = client.queryAll(
@@ -278,14 +281,7 @@ class ClickHouseCatalogIntegrationTest {
     ): Pair<ClickHouseSinks, AtomicInteger> {
         val inserts = AtomicInteger()
         val base = ClientStatements(client)
-        val tracked = object : BatchedClickHouseStatements by base {
-            override suspend fun insert(table: String, body: ByteArray, token: String) {
-                if (table.endsWith("`${ClickHouseCatalog.TABLE}`")) {
-                    inserts.incrementAndGet()
-                }
-                base.insert(table, body, token)
-            }
-
+        val tracked = object : ClickHouseStatements by base {
             override suspend fun insert(table: String, token: String, write: (OutputStream) -> Unit) {
                 if (table.endsWith("`${ClickHouseCatalog.TABLE}`")) {
                     inserts.incrementAndGet()

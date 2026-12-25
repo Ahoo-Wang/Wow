@@ -18,15 +18,16 @@ import com.clickhouse.client.api.DataStreamWriter
 import com.clickhouse.client.api.insert.InsertSettings
 import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.clickhouse.ClickHouseFailures
+import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.ClickHouseJsonRows
 import me.ahoo.wow.clickhouse.ClickHouseMetadata
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
+import me.ahoo.wow.clickhouse.ClickHouseSql
 import me.ahoo.wow.clickhouse.DistributedFinal
 import me.ahoo.wow.clickhouse.FinalReads
+import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.clickhouse
 import me.ahoo.wow.spi.VirtualThreads
@@ -62,51 +63,37 @@ internal interface ClickHouseStatements {
      */
     suspend fun insert(table: String, token: String, write: (OutputStream) -> Unit)
 
-    /** Inserts the materialized `JSONEachRow` [body] into [table] deduplicated by [token]. */
-    suspend fun insert(table: String, body: ByteArray, token: String) = insert(table, token) { it.write(body) }
-
     /**
-     * The columns of [database]'s table or view [name], in order, a computed one (`MATERIALIZED`) with its comment
-     * ([ClickHouseColumn.computed]); empty when there is none.
+     * Loads a batched metadata snapshot of [names] in [database] from `system.tables` (resolving any `Distributed`
+     * local tables) and `system.columns`.
      */
-    suspend fun columns(database: String, name: String): List<ClickHouseColumn>
-
-    /** The `system.tables.uuid` of [database]'s table or view [name]; null when there is none the account sees. */
-    suspend fun uuid(database: String, name: String): String?
-
-    /** The comment of [database]'s table or view [name], empty when it has none; null when there is no such one. */
-    suspend fun comment(database: String, name: String): String?
-
-    /**
-     * Whether [database]'s table or view [name] exists according to `EXISTS TABLE`. Unlike `system.tables` (which
-     * hides objects the account has no grant on), `EXISTS TABLE` refuses ungranted objects with `ACCESS_DENIED` (497),
-     * which counts as present; `UNKNOWN_DATABASE` (81) and `result = 0` count as absent.
-     */
-    suspend fun tableExists(database: String, name: String): Boolean = comment(database, name) != null
-
-    /** How [database]'s table [name] keeps its rows, as `system.tables` reads it; null when there is no such one. */
-    suspend fun engine(database: String, name: String): ClickHouseEngine?
-
-    /** How [database]'s materialized view [name] is defined, as `system.tables` reads it; null when absent. */
-    suspend fun view(database: String, name: String): ClickHouseMaterializedView?
-
-    /** The server version string reported by ClickHouse (`SELECT version()`), or null if unavailable. */
-    suspend fun serverVersion(): String? = null
+    suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot
 
     /**
      * Reads the current `FINAL` state rows of [refs] from [database]'s `_state` table [name], projecting
      * [ClickHouseSinkSchema.STATE_COLUMNS] as `JSONEachRow` objects; refs absent from the table are omitted.
      */
-    suspend fun stateRows(database: String, name: String, refs: Collection<AggregateRef>): List<ObjectNode> =
-        emptyList()
+    suspend fun stateRows(database: String, name: String, refs: Collection<AggregateRef>): List<ObjectNode>
 
     /**
      * Reads the most recent `wow_catalog` row per table written by `currentUser()` in [database] for [tables], used
      * on startup to skip redundant `wow_catalog` inserts when matching rows are already fresh.
      */
-    suspend fun catalogFreshness(database: String, tables: Collection<String>): List<CatalogRowFreshness> =
-        emptyList()
+    suspend fun catalogFreshness(database: String, tables: Collection<String>): List<CatalogRowFreshness>
+
+    /** The server version string reported by ClickHouse (`SELECT version()`), or null if unavailable. */
+    suspend fun serverVersion(): String?
+
+    /**
+     * Probes `EXISTS TABLE` on [database].[name], distinguishing [ObjectLookup.Present], [ObjectLookup.Absent]
+     * (`result = 0` or `UNKNOWN_DATABASE` 81), and [ObjectLookup.Hidden] (`ACCESS_DENIED` 497).
+     */
+    suspend fun tableExists(database: String, name: String): ObjectLookup<Unit>
 }
+
+/** Inserts the materialized `JSONEachRow` [body] into [table] deduplicated by [token]. */
+internal suspend fun ClickHouseStatements.insert(table: String, body: ByteArray, token: String) =
+    insert(table, token) { it.write(body) }
 
 /**
  * The statements over a client-v2 [client]. Client-v2 executes requests synchronously on the calling thread by default,
@@ -116,7 +103,7 @@ internal interface ClickHouseStatements {
 internal class ClientStatements(
     private val client: Client,
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
-) : BatchedClickHouseStatements {
+) : ClickHouseStatements {
     override suspend fun execute(sql: String) {
         dispatcher.clickhouse { client.execute(sql).awaitResponse().close() }
     }
@@ -141,56 +128,22 @@ internal class ClientStatements(
         }
     }
 
-    override suspend fun columns(database: String, name: String): List<ClickHouseColumn> = dispatcher.clickhouse {
-        client.queryAll(
-            ClickHouseMetadata.DETAILED_COLUMNS_SQL,
-            ClickHouseMetadata.tableParams(database, name),
-            METADATA_QUERY_SETTINGS,
-        ).map(ClickHouseMetadata::decodeDetailedColumn)
-    }
-
-    override suspend fun uuid(database: String, name: String): String? = dispatcher.clickhouse {
-        client.queryAll(
-            ClickHouseMetadata.TABLE_UUID_SQL,
-            ClickHouseMetadata.tableParams(database, name),
-            METADATA_QUERY_SETTINGS,
-        ).firstOrNull()?.getString("uuid")
-    }
-
-    override suspend fun comment(database: String, name: String): String? = dispatcher.clickhouse {
-        client.queryAll(
-            ClickHouseMetadata.TABLE_COMMENT_SQL,
-            ClickHouseMetadata.tableParams(database, name),
-            METADATA_QUERY_SETTINGS,
-        ).firstOrNull()?.getString("comment")
-    }
-
-    override suspend fun tableExists(database: String, name: String): Boolean {
-        val sql = "EXISTS TABLE ${ClickHouseSql.identifier(database)}.${ClickHouseSql.identifier(name)}"
-        return try {
-            dispatcher.clickhouse {
-                client.queryAll(sql, METADATA_QUERY_SETTINGS).firstOrNull()?.getLong("result")?.let { it != 0L } == true
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (
-            // ACCESS_DENIED (497) means the account lacks visibility, not that the object is absent;
-            // UNKNOWN_DATABASE (81) means the database itself was dropped, so the object is absent.
-            @Suppress("TooGenericExceptionCaught")
-            error: Exception,
-        ) {
-            when (ClickHouseFailures.codeOf(error)) {
-                ClickHouseFailures.ACCESS_DENIED_CODE -> true
-                ClickHouseFailures.UNKNOWN_DATABASE_CODE -> false
-                else -> throw error
-            }
-        }
-    }
-
     override suspend fun serverVersion(): String? = dispatcher.clickhouse {
         client.queryAll(ClickHouseServerVersion.VERSION_QUERY, METADATA_QUERY_SETTINGS)
             .firstOrNull()?.getString("version")
     }
+
+    override suspend fun tableExists(database: String, name: String): ObjectLookup<Unit> =
+        ClickHouseMetadata.existence {
+            ClickHouseMetadata.decodeExists(
+                ClickHouseJsonRows.list(
+                    client = client,
+                    sql = ClickHouseMetadata.existsTableSql(database, name),
+                    settings = ClickHouseMetadata.READ_SETTINGS,
+                    dispatcher = dispatcher,
+                ),
+            )
+        }
 
     override suspend fun catalogFreshness(
         database: String,
@@ -226,26 +179,6 @@ internal class ClientStatements(
             rows += ClickHouseJsonRows.list(client, sql, params, STATE_QUERY_SETTINGS, dispatcher)
         }
         return rows
-    }
-
-    override suspend fun engine(database: String, name: String): ClickHouseEngine? = dispatcher.clickhouse {
-        val found = tableOf(database, name) ?: return@clickhouse null
-        resolveEngine(database, found, ::tableOf)
-    }
-
-    override suspend fun view(database: String, name: String): ClickHouseMaterializedView? = dispatcher.clickhouse {
-        client.queryAll(
-            ClickHouseMetadata.TABLE_VIEW_SQL,
-            ClickHouseMetadata.tableParams(database, name),
-            METADATA_QUERY_SETTINGS,
-        ).firstOrNull()?.let {
-            ClickHouseMaterializedView.of(
-                database = database,
-                engine = it.getString("engine"),
-                asSelect = it.getString("as_select"),
-                createTableQuery = it.getString("create_table_query"),
-            )
-        }
     }
 
     override suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot {
@@ -351,12 +284,6 @@ internal class ClientStatements(
         return locals
     }
 
-    private fun resolveEngine(
-        database: String,
-        row: TableRow,
-        localOf: (String, String) -> TableRow?,
-    ): ClickHouseEngine = Companion.resolveEngine(database, row, localOf)
-
     private class SnapshotTableRow(
         val uuid: String,
         val comment: String,
@@ -377,19 +304,6 @@ internal class ClientStatements(
         fun engine(): ClickHouseEngine = ClickHouseEngine.of(engine, engineFull, sortingKey, partitionKey)
     }
 
-    private fun tableOf(database: String, name: String): TableRow? = client.queryAll(
-        ClickHouseMetadata.TABLE_STORAGE_SQL,
-        ClickHouseMetadata.tableParams(database, name),
-        METADATA_QUERY_SETTINGS,
-    ).firstOrNull()?.let {
-        TableRow(
-            it.getString("engine"),
-            it.getString("engine_full"),
-            it.getString("sorting_key"),
-            it.getString("partition_key"),
-        )
-    }
-
     companion object {
         const val DEDUPLICATE_VIEWS: String = "deduplicate_blocks_in_dependent_materialized_views"
         const val INSERT_DISTRIBUTED_SYNC: String = "insert_distributed_sync"
@@ -407,18 +321,19 @@ internal class ClientStatements(
         /** Maximum `(tenant_id, aggregate_id)` pairs queried per `SELECT ... FINAL` round-trip. */
         internal const val STATE_READ_BATCH: Int = 64
 
-        internal fun resolveEngine(
+        internal suspend fun resolveEngine(
             database: String,
             row: TableRow,
-            localOf: (String, String) -> TableRow?,
+            localOf: suspend (String, String) -> TableRow?,
         ): ClickHouseEngine {
             if (row.engine != DistributedFinal.DISTRIBUTED) {
                 return row.engine()
             }
             val shardingKey = DistributedFinal.shardingKey(row.engineFull)
-            val target = DistributedFinal.localTarget(database, row.engineFull)
-            val local = target?.let { (localDb, localName) -> localOf(localDb, localName) }
-            if (target == null || local == null) {
+            val resolved = ClickHouseMetadata.resolveLocalTarget(database, row.engine, row.engineFull) { db, name ->
+                localOf(db, name)?.let { Triple(db, name, it) }
+            }
+            if (resolved == null) {
                 return ClickHouseEngine(
                     engine = DistributedFinal.DISTRIBUTED,
                     version = null,
@@ -428,10 +343,10 @@ internal class ClientStatements(
                     shardingKey = shardingKey,
                 )
             }
-            val (localDb, localName) = target
+            val (localDb, localName, local) = resolved
             val cluster = checkNotNull(DistributedFinal.arguments(row.engineFull))[0]
             return local.engine().copy(
-                table = "${ClickHouseSql.identifier(localDb)}.${ClickHouseSql.identifier(localName)}",
+                table = ClickHouseSql.qualified(localDb, localName),
                 cluster = cluster,
                 shardingKey = shardingKey,
             )

@@ -21,7 +21,7 @@ import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.QueryField
-import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
+import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.dataset.QueryDataset

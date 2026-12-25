@@ -16,9 +16,9 @@ package me.ahoo.wow.clickhouse.query
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.clickhouse.ClickHouseColumn
+import me.ahoo.wow.clickhouse.ClickHouseSql
 import me.ahoo.wow.clickhouse.sink.AccessColumns
-import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
-import me.ahoo.wow.clickhouse.sink.ClickHouseSql
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.dataset.DatasetAccessPlan
 import me.ahoo.wow.query.dataset.DatasetAccessSql
@@ -78,7 +78,7 @@ internal class ClickHouseAccessPlan(
             val guardRefsByAlias = linkedMapOf<String, String>()
             accessPlan.masks.forEach { (source, grant) ->
                 compileMaskGuard(source, grant, table, parameters)?.let { expr ->
-                    val alias = quoteIdentifier(table.ownName("_wow_g_${withGuards.size}"))
+                    val alias = ClickHouseSql.identifier(table.ownName("_wow_g_${withGuards.size}"))
                     withGuards += alias to expr
                     guardRefsByAlias[source.alias] = alias
                 }
@@ -136,7 +136,7 @@ internal class ClickHouseAccessPlan(
                 val activeGuards = sources.mapNotNull { source ->
                     if (colName in source.dependentColumns) guardRefsByAlias[source.alias] else null
                 }
-                val quoted = quoteIdentifier(colName)
+                val quoted = ClickHouseSql.identifier(colName)
                 if (activeGuards.isEmpty()) {
                     quoted
                 } else {
@@ -167,7 +167,7 @@ internal class ClickHouseAccessPlan(
             // When outer float guards are active alongside row-access restrictions, project the row gate so predicate
             // pushdown can never evaluate a throwIf guard on a row the caller is not allowed to see (#10747).
             val rowGateAlias = if (hasFloatGuards && rowConditions.isNotEmpty()) {
-                quoteIdentifier(table.ownName("_wow_row_ok"))
+                ClickHouseSql.identifier(table.ownName("_wow_row_ok"))
             } else {
                 null
             }
@@ -290,7 +290,7 @@ private class RowAccess(
     private val prefix: String,
     private val column: TypedColumn,
 ) : HiddenAccess {
-    override val raw: String = quoteIdentifier(column.name)
+    override val raw: String = ClickHouseSql.identifier(column.name)
     override val rawNullable: Boolean = column.nullable
 
     override fun compile(predicate: FilterExpression, parameters: SqlParameters): String =
@@ -310,7 +310,7 @@ private class GroupAccess(
     column: String,
     private val parts: List<ClickHouseColumn>,
 ) : HiddenAccess {
-    private val records = quoteIdentifier(column)
+    private val records = ClickHouseSql.identifier(column)
 
     /** One record as a table's one row; no field of a dataset has its columns' names, so a test of it reads no other. */
     private val record = ClickHouseTable(
@@ -325,7 +325,7 @@ private class GroupAccess(
 
     override fun compile(predicate: FilterExpression, parameters: SqlParameters): String {
         val holds = AccessPredicates(parameters, record, prefix + AccessColumns.PREFIX, prefix + RAW).compile(predicate)
-        val names = record.columns.keys.joinToString(", ") { quoteIdentifier(it) }
+        val names = record.columns.keys.joinToString(", ") { ClickHouseSql.identifier(it) }
         // A comparison with a NULL holds of no record.
         return "arrayAll(($names) -> ifNull($holds, 0), ${parts.joinToString(", ") { valuesOf(it.name) }})"
     }

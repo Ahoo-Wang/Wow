@@ -15,6 +15,7 @@ package me.ahoo.wow.clickhouse.sink
 
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.ORDER
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.recordOf
 import me.ahoo.wow.spi.Ddl
@@ -29,9 +30,8 @@ import kotlin.time.Duration.Companion.milliseconds
 class ClickHousePrepareBatchTest {
     private class BatchedRecordingStatements(
         val delegate: RecordingStatements = RecordingStatements(),
-    ) : BatchedClickHouseStatements {
+    ) : ClickHouseStatements by delegate {
         var snapshotCalls = 0
-        var individualProbeCalls = 0
 
         fun seedCatalog(database: String = "default", columns: List<ClickHouseColumn> = ClickHouseCatalog.COLUMNS) {
             delegate.tables["$database.${ClickHouseCatalog.TABLE}"] = columns
@@ -50,62 +50,12 @@ class ClickHousePrepareBatchTest {
 
         override suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot {
             snapshotCalls++
-            val queried = names.toSet()
-            val objects = LinkedHashMap<String, TableObjectMetadata>(queried.size)
-            for (name in queried) {
-                val comment = delegate.comment(database, name)
-                val columns = delegate.columns(database, name)
-                val engine = delegate.engine(database, name)
-                val view = delegate.view(database, name)
-                val uuid = delegate.uuid(database, name)
-                val entry = TableObjectMetadata(
-                    name = name,
-                    uuid = uuid,
-                    comment = comment,
-                    columns = columns,
-                    engine = engine,
-                    view = view,
-                )
-                if (entry.isPresent()) {
-                    objects[name] = entry
-                }
-            }
-            return TableMetadataSnapshot(database, objects, queried)
-        }
-
-        override suspend fun execute(sql: String) = delegate.execute(sql)
-
-        override suspend fun insert(table: String, token: String, write: (java.io.OutputStream) -> Unit) =
-            delegate.insert(table, token, write)
-
-        override suspend fun columns(database: String, name: String): List<ClickHouseColumn> {
-            individualProbeCalls++
-            return delegate.columns(database, name)
-        }
-
-        override suspend fun uuid(database: String, name: String): String? {
-            individualProbeCalls++
-            return delegate.uuid(database, name)
-        }
-
-        override suspend fun comment(database: String, name: String): String? {
-            individualProbeCalls++
-            return delegate.comment(database, name)
-        }
-
-        override suspend fun engine(database: String, name: String): ClickHouseEngine? {
-            individualProbeCalls++
-            return delegate.engine(database, name)
-        }
-
-        override suspend fun view(database: String, name: String): ClickHouseMaterializedView? {
-            individualProbeCalls++
-            return delegate.view(database, name)
+            return delegate.snapshot(database, names)
         }
     }
 
     @Test
-    fun `steady-state auto and validate prepare use one batched snapshot, zero individual probes, and zero DDLs`() =
+    fun `steady-state auto and validate prepare use one batched snapshot and zero DDLs`() =
         runTest {
             listOf(Ddl.AUTO, Ddl.VALIDATE).forEach { ddl ->
                 val batched = BatchedRecordingStatements()
@@ -129,14 +79,12 @@ class ClickHousePrepareBatchTest {
 
                 sink.prepare()
                 batched.snapshotCalls.assert().isEqualTo(1)
-                batched.individualProbeCalls.assert().isEqualTo(0)
                 batched.delegate.executed.assert().isEmpty()
 
-                // Recheck after recheckEvery elapses: 1 snapshot, 0 individual probes, 0 DDLs, 0 catalog re-inserts.
+                // Recheck after recheckEvery elapses: 1 snapshot, 0 DDLs, 0 catalog re-inserts.
                 now += 10L
                 sink.prepare()
                 batched.snapshotCalls.assert().isEqualTo(2)
-                batched.individualProbeCalls.assert().isEqualTo(0)
                 batched.delegate.executed.assert().isEmpty()
                 batched.delegate.catalog.size.assert().isEqualTo(1)
             }
@@ -166,8 +114,9 @@ class ClickHousePrepareBatchTest {
             batched.seedSteadyState(schema)
             batched.delegate.tables.remove("default.${ClickHouseCatalog.TABLE}")
             batched.delegate.comments.remove("default.${ClickHouseCatalog.TABLE}")
+            // Missing wow_catalog triggers DDL + 3 snapshots (initial, state_flat lineage re-read, after).
             ClickHouseSink(schema, batched, Ddl.AUTO).prepare()
-            batched.snapshotCalls.assert().isEqualTo(2)
+            batched.snapshotCalls.assert().isEqualTo(3)
             batched.delegate.executed.assert().contains(ClickHouseCatalog.ddl("default"))
         }
 
@@ -186,7 +135,7 @@ class ClickHousePrepareBatchTest {
             batched.delegate.engines[schema.stateEvents] = staleEngine
             // Refused after create() because fake execute() does not mutate engine TTL, proving slow path ran MODIFY TTL.
             assertThrows<SinkRefusedException> { ClickHouseSink(schema, batched, Ddl.AUTO).prepare() }
-            batched.snapshotCalls.assert().isEqualTo(2)
+            batched.snapshotCalls.assert().isEqualTo(3)
             batched.delegate.executed.any { "MODIFY TTL" in it }.assert().isTrue()
         }
 
@@ -197,7 +146,7 @@ class ClickHousePrepareBatchTest {
             batched.seedSteadyState(schema)
             batched.delegate.comments["default.${schema.stateFlat}"] = ClickHouseSinkSchema.FORMAT_COMMENT
             ClickHouseSink(schema, batched, Ddl.AUTO).prepare()
-            batched.snapshotCalls.assert().isEqualTo(2)
+            batched.snapshotCalls.assert().isEqualTo(3)
             batched.delegate.flatViews.size.assert().isEqualTo(1)
         }
     }

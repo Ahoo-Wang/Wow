@@ -16,24 +16,12 @@ package me.ahoo.wow.clickhouse.sink
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.naming.NameRules
+import me.ahoo.wow.clickhouse.ClickHouseColumn
+import me.ahoo.wow.clickhouse.ClickHouseSql
+import me.ahoo.wow.clickhouse.ClickHouseSql.identifier
 import me.ahoo.wow.clickhouse.DistributedFinal
-import me.ahoo.wow.clickhouse.sink.ClickHouseSql.identifier
 import me.ahoo.wow.spi.Ddl
 import java.security.MessageDigest
-
-/**
- * A column as `system.columns` reads it: its [name] and its [type]; for a column ClickHouse computes on insert
- * (`MATERIALIZED`), [computed] is its comment, null for a stored one. A stored column the Sink expects that Wow added
- * within the format has its [added] default, which `ddl: auto` adds it with to a table that lacks it
- * ([ClickHouseObject.lacking]); null for a column every table of the format has.
- */
-@InternalWowApi
-data class ClickHouseColumn(
-    val name: String,
-    val type: String,
-    val computed: String? = null,
-    val added: String? = null,
-)
 
 /**
  * A table or view of the Sink: its [name], the stored [columns] it has, or null when only its existence or
@@ -478,6 +466,17 @@ class ClickHouseSinkSchema(
         /** The name of [type]'s `_state_flat` view, reading `_state FINAL` with access and flat columns. */
         fun stateFlatOf(type: AggregateType): String = nameOf(type, STATE_FLAT)
 
+        /**
+         * The backing `_state` table name of a Sink `_state_flat` view (`<ctx>__<agg>__state_flat` ->
+         * `<ctx>__<agg>__state`), or null when [view] does not carry that suffix.
+         */
+        fun backingStateOf(view: String): String? =
+            if (view.endsWith(STATE_FLAT_SUFFIX) && view.length > STATE_FLAT_SUFFIX.length) {
+                view.removeSuffix(STATE_FLAT_SUFFIX) + STATE_SUFFIX
+            } else {
+                null
+            }
+
         /** The name of [type]'s `_state_events` history table. */
         internal fun stateEventsOf(type: AggregateType): String = nameOf(type, STATE_EVENTS)
 
@@ -508,6 +507,8 @@ class ClickHouseSinkSchema(
         private const val STATE = "state"
         private const val EVENTS = "events"
         private const val STATE_FLAT = "state_flat"
+        private const val STATE_FLAT_SUFFIX = "$SEPARATOR$STATE_FLAT"
+        private const val STATE_SUFFIX = "$SEPARATOR$STATE"
         private const val STATE_MV = "state_mv"
         private const val EVENTS_MV = "events_mv"
         private val SUFFIXES = listOf(STATE_EVENTS, STATE, EVENTS, STATE_FLAT, STATE_MV, EVENTS_MV)

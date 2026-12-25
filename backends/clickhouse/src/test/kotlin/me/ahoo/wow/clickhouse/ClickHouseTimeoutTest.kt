@@ -35,6 +35,7 @@ import me.ahoo.wow.clickhouse.query.ClickHouseDatasetBindings
 import me.ahoo.wow.clickhouse.query.ClickHouseExecutor
 import me.ahoo.wow.clickhouse.query.ClickHouseStatement
 import me.ahoo.wow.clickhouse.sink.ClientStatements
+import me.ahoo.wow.clickhouse.sink.insert
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -119,9 +120,7 @@ class ClickHouseTimeoutTest {
                 listOf<suspend () -> Any?>(
                     { statements.execute("SELECT 1") },
                     { statements.insert("`default`.`t`", "{\"id\":\"1\"}\n".toByteArray(), "tok-1") },
-                    { statements.columns("default", "t") },
-                    { statements.uuid("default", "t") },
-                    { statements.comment("default", "t") },
+                    { statements.snapshot("default", listOf("t")) },
                 ).forEach { call ->
                     val failure = awaitFailure(5_000, closeSockets, call)
                     failure.assert().isInstanceOf(StorageUnavailableException::class.java)

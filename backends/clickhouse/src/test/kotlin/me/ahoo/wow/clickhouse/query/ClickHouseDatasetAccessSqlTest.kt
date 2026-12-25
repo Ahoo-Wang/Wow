@@ -37,8 +37,8 @@ import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.query.ClickHouseQueryFixtures.TABLE
-import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.dataset.DatasetAccess
 import me.ahoo.wow.query.dataset.QueryDataset

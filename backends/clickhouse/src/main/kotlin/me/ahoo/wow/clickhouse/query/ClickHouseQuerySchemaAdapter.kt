@@ -15,6 +15,7 @@ package me.ahoo.wow.clickhouse.query
 
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
 import me.ahoo.wow.query.dataset.DatasetColumnSpec
 import me.ahoo.wow.query.dataset.DatasetSchemaBinding
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -63,8 +64,10 @@ internal class ClickHouseQuerySchemaAdapter(
             val status = coldStart ?: throw missing.unavailable()
             Triple(status.table, true, status.checkMissing())
         }
-        if (!provisional && table.engine == VIEW_ENGINE && table.name.endsWith(STATE_FLAT_SUFFIX)) {
-            requireBackingStateFinal(table)
+        if (!provisional && table.engine == VIEW_ENGINE) {
+            ClickHouseSinkSchema.backingStateOf(table.name)?.let { stateName ->
+                requireBackingStateFinal(table, stateName)
+            }
         }
         facts(logicalSchema, table, provisional, rebuilding)
     }
@@ -82,9 +85,8 @@ internal class ClickHouseQuerySchemaAdapter(
         throw QuerySchemaUnavailableException("Failed to resolve ClickHouse dataset [${dataset.name}].", error)
     }
 
-    private suspend fun requireBackingStateFinal(view: ClickHouseTable) {
+    private suspend fun requireBackingStateFinal(view: ClickHouseTable, stateName: String) {
         val loader = backingState ?: return
-        val stateName = view.name.removeSuffix(STATE_FLAT_SUFFIX) + STATE_SUFFIX
         val stateTable = try {
             loader.table()
         } catch (_: ClickHouseTableMissingException) {
@@ -162,8 +164,6 @@ internal class ClickHouseQuerySchemaAdapter(
 
     companion object {
         internal const val VIEW_ENGINE = "View"
-        internal const val STATE_FLAT_SUFFIX = "__state_flat"
-        internal const val STATE_SUFFIX = "__state"
 
         /**
          * Paging (offset window bounded by [maxOffsetWindow]), HAVING, top-N, percentiles, distinct counts and

@@ -49,8 +49,8 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.ClickHouseFailures
-import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinks
 import me.ahoo.wow.clickhouse.sink.SinkFixtures
 import me.ahoo.wow.query.QueryCaller
@@ -1099,8 +1099,19 @@ private fun assertTableExistenceEdgeCases() = runBlocking {
             CompletableFuture.completedFuture(response)
         }
     }
-    ClickHouseExecutor(emptyClient).tableExistence("wow", "shop__order__state")
-        .assert().isEqualTo(TableExistence.ABSENT)
+    assertThrows<IllegalStateException> {
+        ClickHouseExecutor(emptyClient).existsLookup("wow", "shop__order__state")
+    }
+
+    val unknownDbClient = mockk<Client>(relaxed = true) {
+        every { query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+            CompletableFuture.failedFuture(
+                ServerException(ClickHouseFailures.UNKNOWN_DATABASE_CODE, "Unknown database", 404, "q-81"),
+            )
+        }
+    }
+    ClickHouseExecutor(unknownDbClient).existsLookup("wow", "shop__order__state")
+        .assert().isEqualTo(me.ahoo.wow.clickhouse.ObjectLookup.Absent)
 
     val failingClient = mockk<Client>(relaxed = true) {
         every { query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
@@ -1110,7 +1121,7 @@ private fun assertTableExistenceEdgeCases() = runBlocking {
         }
     }
     assertThrows<ServerException> {
-        ClickHouseExecutor(failingClient).tableExistence("wow", "shop__order__state")
+        ClickHouseExecutor(failingClient).existsLookup("wow", "shop__order__state")
     }
     Unit
 }

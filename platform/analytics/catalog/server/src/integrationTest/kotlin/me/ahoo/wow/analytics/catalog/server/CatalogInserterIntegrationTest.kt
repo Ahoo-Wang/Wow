@@ -67,6 +67,7 @@ class CatalogInserterIntegrationTest {
                 )
             }
             execute(
+                "GRANT SELECT ON other.wow_catalog TO reader",
                 "REVOKE INSERT ON dw.wow_catalog FROM revoked",
                 "REVOKE GRANT OPTION FOR INSERT ON dw.wow_catalog FROM option_revoked",
                 "CREATE ROLE writers",

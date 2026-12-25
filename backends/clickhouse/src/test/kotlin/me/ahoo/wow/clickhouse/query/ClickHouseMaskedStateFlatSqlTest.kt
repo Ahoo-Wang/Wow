@@ -31,7 +31,7 @@ import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.TenantIdFilter
-import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
+import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.BackendPage

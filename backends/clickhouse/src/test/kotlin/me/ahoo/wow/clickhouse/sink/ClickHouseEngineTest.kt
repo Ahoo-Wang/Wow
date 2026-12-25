@@ -80,6 +80,10 @@ class ClickHouseEngineTest {
             .assert().containsExactly("'{cluster}'", "db", "t", "sipHash64(tenant_id, aggregate_id)")
         ClickHouseEngine.of("ReplacingMergeTree", "ReplacingMergeTree ORDER BY id TTL $ttl", "id", "").ttl
             .assert().isEqualTo(ttl)
+        ClickHouseEngine.of("ReplacingMergeTree", "ReplacingMergeTree ORDER BY ttl TTL $ttl", "ttl", "").ttl
+            .assert().isEqualTo(ttl)
+        ClickHouseEngine.of("MergeTree", "MergeTree PARTITION BY ttl ORDER BY id", "id", "ttl").ttl
+            .assert().isNull()
         state.mismatch(state.copy(version = "revision")).assert()
             .isEqualTo("is a ReplacingMergeTree(revision), where the Sink makes a ReplacingMergeTree(version)")
         ClickHouseEngine.of("Replicated", "Replicated", "", "").engine.assert().isEqualTo("Replicated")
@@ -128,5 +132,31 @@ class ClickHouseEngineTest {
             .contains("has no sharding key")
         state.mismatch(ClickHouseEngine("Distributed", null, "", "", null)).assert()
             .contains("Distributed table whose local table cannot be inspected")
+    }
+
+    @Test
+    fun `ttlOf ignores TTL and SETTINGS inside quotes and matches whole keywords across whitespace`() {
+        ClickHouseEngine.of(
+            "ReplicatedReplacingMergeTree",
+            "ReplicatedReplacingMergeTree('/clickhouse/tables/ TTL /shard', '{replica}', version) " +
+                "ORDER BY (tenant_id, aggregate_id)",
+            "tenant_id, aggregate_id",
+            "",
+        ).ttl.assert().isNull()
+
+        ClickHouseEngine.of(
+            "ReplacingMergeTree",
+            "ReplacingMergeTree ORDER BY id TTL commit_time + INTERVAL 1 DAY WHERE note != ' SETTINGS ' " +
+                "SETTINGS index_granularity = 8192",
+            "id",
+            "",
+        ).ttl.assert().isEqualTo("commit_time + INTERVAL 1 DAY WHERE note != ' SETTINGS '")
+
+        ClickHouseEngine.of(
+            "ReplacingMergeTree",
+            "ReplacingMergeTree ORDER BY id\nTTL $ttl\nSETTINGS index_granularity = 8192",
+            "id",
+            "",
+        ).ttl.assert().isEqualTo(ttl)
     }
 }

@@ -60,9 +60,9 @@ import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.api.query.TodayFilter
+import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.query.ClickHouseQueryFixtures.SCHEMA
 import me.ahoo.wow.clickhouse.query.ClickHouseQueryFixtures.TABLE
-import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.GroupWindow

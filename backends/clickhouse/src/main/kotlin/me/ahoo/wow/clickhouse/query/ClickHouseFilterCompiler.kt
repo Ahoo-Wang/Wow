@@ -49,6 +49,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.clickhouse.ClickHouseSql
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.parseIsoInstant
 import me.ahoo.wow.query.backend.toBigDecimalOrNull
@@ -175,7 +176,7 @@ internal class ClickHouseFilterCompiler(
         QueryViolation.StorageUnsupported("filter [${filter.operator}]").rejection()
 
     /** The quoted column [field] resolved to. */
-    fun column(field: QueryField<*>): String = quoteIdentifier(admitted.physicalPath(field))
+    fun column(field: QueryField<*>): String = ClickHouseSql.identifier(admitted.physicalPath(field))
 
     fun columnOf(field: QueryField<*>): TypedColumn = table.column(admitted.physicalPath(field))
 
@@ -234,7 +235,7 @@ internal class ClickHouseFilterCompiler(
      */
     private fun TypedColumn.equated(values: List<*>): String =
         if (values.all { it.operandValue().let { value -> value !is String || prints(value) } }) {
-            quoteIdentifier(name)
+            ClickHouseSql.identifier(name)
         } else {
             compared
         }

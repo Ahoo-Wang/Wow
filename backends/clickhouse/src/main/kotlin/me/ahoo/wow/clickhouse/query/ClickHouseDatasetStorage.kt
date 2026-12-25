@@ -15,6 +15,7 @@ package me.ahoo.wow.clickhouse.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
+import me.ahoo.wow.clickhouse.FinalReads
 import me.ahoo.wow.query.dataset.QueryDataset
 import java.time.Duration
 
@@ -129,7 +130,7 @@ class ClickHouseDatasetOptions @InternalWowApi constructor(
         /** The default maximum offset page window (`offset + limit`). */
         const val DEFAULT_MAX_OFFSET_WINDOW: Int = 10_000
 
-        internal const val THROW: String = "throw"
+        internal const val THROW: String = FinalReads.THROW
 
         /**
          * The server settings a dataset's statements may run under: what a query may use of the server, whose excess
@@ -152,30 +153,21 @@ class ClickHouseDatasetOptions @InternalWowApi constructor(
             // Rows and bytes of one query, each with the mode that fails a query over it.
             "max_rows_to_read",
             "max_bytes_to_read",
-            "read_overflow_mode",
             "max_rows_to_read_leaf",
             "max_bytes_to_read_leaf",
-            "read_overflow_mode_leaf",
             "max_rows_to_group_by",
-            "group_by_overflow_mode",
             "max_rows_to_sort",
             "max_bytes_to_sort",
-            "sort_overflow_mode",
             "max_rows_in_distinct",
             "max_bytes_in_distinct",
-            "distinct_overflow_mode",
             "max_rows_in_set",
             "max_bytes_in_set",
-            "set_overflow_mode",
             "max_rows_in_join",
             "max_bytes_in_join",
-            "join_overflow_mode",
             "max_rows_to_transfer",
             "max_bytes_to_transfer",
-            "transfer_overflow_mode",
             "max_result_rows",
             "max_result_bytes",
-            "result_overflow_mode",
             "max_partitions_to_read",
             "max_columns_to_read",
             "max_temporary_columns",
@@ -197,9 +189,9 @@ class ClickHouseDatasetOptions @InternalWowApi constructor(
             "max_concurrent_queries_for_all_users",
             "priority",
             "workload",
-        )
+        ) + FinalReads.OVERFLOW_MODES
 
         /** The settings of [RESOURCE_SETTINGS] that say what a query over a limit does, only ever [THROW]. */
-        internal val OVERFLOW_MODES: Set<String> = RESOURCE_SETTINGS.filterTo(linkedSetOf()) { "_overflow_mode" in it }
+        internal val OVERFLOW_MODES: Set<String> = FinalReads.OVERFLOW_MODES
     }
 }

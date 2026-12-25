@@ -26,7 +26,6 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.clickhouse.query.ClickHouseExecutor
 import me.ahoo.wow.clickhouse.sink.CatalogRowFreshness
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
-import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import me.ahoo.wow.clickhouse.sink.ClientStatements
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
@@ -189,20 +188,15 @@ class ClickHouseMetadataTest {
         }
 
         val statements = ClientStatements(sinkClient, dispatcher = Dispatchers.Unconfined)
-        statements.columns("analytics", "orders").assert().isEmpty()
-        statements.uuid("analytics", "orders").assert().isNull()
-        statements.comment("analytics", "orders").assert().isNull()
-        statements.view("analytics", "orders_mv").assert().isNull()
-        statements.engine("analytics", "orders").assert().isNull()
         val snap = statements.snapshot("analytics", listOf("orders_dist"))
         checkNotNull(snap.engine("orders_dist")).engine.assert().isEqualTo("ReplacingMergeTree")
 
-        capturedSql.assert().contains(
+        capturedSql.assert().containsExactly(
             ClickHouseMetadata.BATCH_SNAPSHOT_TABLES_SQL,
-            ClickHouseMetadata.BATCH_COLUMNS_SQL,
             ClickHouseMetadata.BATCH_TABLE_STORAGE_SQL,
+            ClickHouseMetadata.BATCH_COLUMNS_SQL,
         )
-        capturedSettings.size.assert().isEqualTo(8)
+        capturedSettings.size.assert().isEqualTo(3)
         capturedSettings.forEach { settings ->
             serverSettingsOf(settings).assert()
                 .containsAllEntriesOf(ClickHouseMetadata.READ_SETTINGS)

@@ -14,6 +14,8 @@
 package me.ahoo.wow.clickhouse.sink
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.clickhouse.ClickHouseColumn
+import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.spi.sink.SinkCheckpoints
 import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
 import me.ahoo.wow.spi.sink.SinkRefusedException
@@ -25,6 +27,7 @@ import me.ahoo.wow.spi.sink.SinkRefusedException
 internal class ClickHouseSinkValidator(
     private val schema: ClickHouseSinkSchema,
     private val statements: ClickHouseStatements,
+    private val additiveCatalogColumns: List<ClickHouseColumn>,
 ) {
     /** Whether the flat view was seen as a newer writer's already, so the benign warning logs once. */
     @Volatile
@@ -65,7 +68,7 @@ internal class ClickHouseSinkValidator(
                 } else {
                     null
                 }
-                comment == null && !statements.tableExists(schema.database, name)
+                comment == null && statements.tableExists(schema.database, name) == ObjectLookup.Absent
             }
         if (missing.isEmpty()) return
         if (sinkCheckpoints.hasAdvanced(schema.type, processor)) {
@@ -86,9 +89,11 @@ internal class ClickHouseSinkValidator(
     /** Refuses any expected table or view whose comment declares a format other than [ClickHouseSinkSchema.FORMAT]. */
     suspend fun checkFormats() {
         val expected = ClickHouseSinkSchema.FORMAT.toString()
-        val other = schema.expected.mapNotNull { obj ->
-            val found = ClickHouseSinkSchema.formatOf(statements.comment(schema.database, obj.name))
-            if (found != null && found != expected) "${obj.name} (format $found)" else null
+        val names = schema.expected.map { it.name }
+        val snapshot = statements.snapshot(schema.database, names)
+        val other = names.mapNotNull { name ->
+            val found = ClickHouseSinkSchema.formatOf(snapshot.comment(name))
+            if (found != null && found != expected) "$name (format $found)" else null
         }
         if (other.isNotEmpty()) {
             throw SinkRefusedException(
@@ -110,7 +115,7 @@ internal class ClickHouseSinkValidator(
         val catalogColumns = initial.columns(ClickHouseCatalog.TABLE)
         val catalogManaged =
             catalogColumns.any { it.name == "format" } && catalogColumns.any { it.name == "fingerprint" }
-        if (catalogManaged && ClickHouseCatalog.lacking(catalogColumns).isNotEmpty()) {
+        if (catalogManaged && ClickHouseCatalog.lacking(catalogColumns, additiveCatalogColumns).isNotEmpty()) {
             return false
         }
         val fingerprint = schema.flatFingerprint
@@ -121,13 +126,36 @@ internal class ClickHouseSinkValidator(
         return schema.expected.all { problemOf(it, newer, initial) == null }
     }
 
-    fun validate(lineage: FlatLineage, snapshot: TableMetadataSnapshot) {
+    suspend fun validate(lineage: FlatLineage, snapshot: TableMetadataSnapshot) {
         val newer = lineage.supersedes(schema.flatFingerprint)
-        val problems = schema.expected.mapNotNull { expected -> problemOf(expected, newer, snapshot) }
+        val hidden = mutableListOf<String>()
+        val problems = mutableListOf<String>()
+        for (expected in schema.expected) {
+            if (snapshot.comment(expected.name) == null &&
+                statements.tableExists(schema.database, expected.name) == ObjectLookup.Hidden
+            ) {
+                hidden += expected.name
+            } else {
+                problemOf(expected, newer, snapshot)?.let { problems += it }
+            }
+        }
+        if (hidden.isNotEmpty()) {
+            throw hiddenRefusal(hidden, problems)
+        }
         if (problems.isNotEmpty()) {
             throw refusal(problems)
         }
         checkSupersededFlatView(lineage, newer, snapshot)
+    }
+
+    private fun hiddenRefusal(hidden: List<String>, problems: List<String>): SinkRefusedException {
+        val hiddenList = hidden.joinToString(", ")
+        val extra = if (problems.isEmpty()) "" else "; other issues: ${problems.joinToString("; ")}"
+        return SinkRefusedException(
+            "The ClickHouse tables of ${schema.type} in ${schema.database} are not visible to this Sink account " +
+                "($hiddenList)$extra. Grant SHOW TABLES and SHOW COLUMNS (or SELECT) on them (and SHOW TABLES on " +
+                "local tables on a cluster) so ddl=validate can inspect them, or switch to ddl=none.",
+        )
     }
 
     /** The statement that gives the table [expected] its TTL, or null when it has it or does not exist. */

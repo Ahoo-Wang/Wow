@@ -18,6 +18,8 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.clickhouse.ClickHouseColumn
+import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -136,6 +138,17 @@ internal class RecordingStatements : ClickHouseStatements {
     /** In-memory `_state` rows keyed by `database.name` -> `(tenant_id, aggregate_id)`. */
     val stateTable = mutableMapOf<String, MutableMap<Pair<String, String>, ObjectNode>>()
 
+    /** Objects (`database.name`) whose `EXISTS TABLE` probe reports [ObjectLookup.Hidden] (497). */
+    val hidden = mutableSetOf<String>()
+
+    var serverVersion: String? = null
+
+    override suspend fun tableExists(database: String, name: String): ObjectLookup<Unit> = when {
+        "$database.$name" in hidden -> ObjectLookup.Hidden
+        "$database.$name" in tables -> ObjectLookup.Present(Unit)
+        else -> ObjectLookup.Absent
+    }
+
     /** Seeds a current `_state` row for [stateRows]. */
     fun seedState(database: String, name: String, row: ObjectNode) {
         val key = row.get("tenant_id").stringValue() to row.get("aggregate_id").stringValue()
@@ -147,10 +160,30 @@ internal class RecordingStatements : ClickHouseStatements {
         return refs.mapNotNull { ref -> table[ref.tenantId to ref.id]?.deepCopy() }
     }
 
-    override suspend fun engine(database: String, name: String): ClickHouseEngine? = engines[name]
+    override suspend fun catalogFreshness(database: String, tables: Collection<String>): List<CatalogRowFreshness> =
+        emptyList()
 
-    override suspend fun view(database: String, name: String): ClickHouseMaterializedView? =
-        if ("$database.$name" in tables) views["$database.$name"] else null
+    override suspend fun serverVersion(): String? = serverVersion
+
+    override suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot {
+        val queried = names.toSet()
+        val objects = LinkedHashMap<String, TableObjectMetadata>(queried.size)
+        for (name in queried) {
+            val present = "$database.$name" in tables
+            val entry = TableObjectMetadata(
+                name = name,
+                uuid = if (present) uuids["$database.$name"] ?: uuidOf(name) else null,
+                comment = if (present) comments["$database.$name"].orEmpty() else null,
+                columns = tables["$database.$name"].orEmpty(),
+                engine = engines[name],
+                view = if (present) views["$database.$name"] else null,
+            )
+            if (entry.isPresent()) {
+                objects[name] = entry
+            }
+        }
+        return TableMetadataSnapshot(database, objects, queried)
+    }
 
     override suspend fun execute(sql: String) {
         executed += sql
@@ -200,20 +233,11 @@ internal class RecordingStatements : ClickHouseStatements {
             .compareTo(right.get("access_as_of_epoch")?.longValue() ?: 0L)
     }
 
-    /** The uuids [uuid] answers instead of [uuidOf]'s, by `<database>.<name>`. */
+    /** The uuids [snapshot] answers instead of [uuidOf]'s, by `<database>.<name>`. */
     val uuids = mutableMapOf<String, String>()
 
-    override suspend fun uuid(database: String, name: String): String? =
-        if ("$database.$name" in tables) uuids["$database.$name"] ?: uuidOf(name) else null
-
-    override suspend fun columns(database: String, name: String): List<ClickHouseColumn> =
-        tables["$database.$name"].orEmpty()
-
-    /** The uuid [uuid] answers for the table [name]. */
+    /** The uuid [snapshot] answers for the table [name]. */
     fun uuidOf(name: String): String = java.util.UUID.nameUUIDFromBytes(name.toByteArray()).toString()
-
-    override suspend fun comment(database: String, name: String): String? =
-        if ("$database.$name" in tables) comments["$database.$name"].orEmpty() else null
 
     /** The flat view statements executed. */
     val flatViews: List<String> get() = executed.filter { it.startsWith("CREATE OR REPLACE VIEW") }

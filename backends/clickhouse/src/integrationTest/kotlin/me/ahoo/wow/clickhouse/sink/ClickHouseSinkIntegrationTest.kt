@@ -17,6 +17,7 @@ import com.clickhouse.client.api.Client
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.decide.RequestFacts
+import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.ORDER
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.recordOf
 import me.ahoo.wow.manifest.AccessAttributeManifest
@@ -86,7 +87,8 @@ class ClickHouseSinkIntegrationTest {
             listOf(recordOf(version = 1), recordOf(version = 2, state = SinkFixtures.stateOf(2, total = "0.10")))
         )
 
-        val columns = ClientStatements(client).columns(database, "shop__order__state_flat")
+        val columns = ClientStatements(client).snapshot(database, listOf("shop__order__state_flat"))
+            .columns("shop__order__state_flat")
             .associate { it.name to it.type }
         columns.assert().containsEntry("total", "Decimal(76, 38)")
             .containsEntry("discount", "Nullable(Decimal(76, 38))")
@@ -180,8 +182,11 @@ class ClickHouseSinkIntegrationTest {
         count("shop__order__state").assert().isEqualTo(2)
         count("shop__order__state FINAL").assert().isEqualTo(1)
         row("SELECT version FROM $database.shop__order__state_flat").getLong("version").assert().isEqualTo(2)
-        ClientStatements(client).comment(database, "shop__order__state_events").assert().isNull()
-        ClientStatements(client).comment(database, "shop__order__events").assert().isNull()
+        val absentSnap = ClientStatements(
+            client
+        ).snapshot(database, listOf("shop__order__state_events", "shop__order__events"))
+        absentSnap.comment("shop__order__state_events").assert().isNull()
+        absentSnap.comment("shop__order__events").assert().isNull()
     }
 
     @Test
@@ -210,11 +215,12 @@ class ClickHouseSinkIntegrationTest {
             val sink = sinks().sinkOf("shop", "order")
             sink.prepare()
             val statements = ClientStatements(client)
+            val snap = statements.snapshot(database, sink.schema.expected.map { it.name })
             sink.schema.expected.forEach {
-                ClickHouseSinkSchema.hasFormat(statements.comment(database, it.name)).assert().isTrue()
+                ClickHouseSinkSchema.hasFormat(snap.comment(it.name)).assert().isTrue()
             }
             val state = sink.schema.expected.single { it.name == "shop__order__state" }
-            statements.columns(database, "shop__order__state").assert()
+            snap.columns("shop__order__state").assert()
                 .isEqualTo(
                     state.columns.orEmpty().map { it.copy(added = null) } +
                         state.computed.map { ClickHouseColumn(it.name, it.type, it.comment) },
@@ -227,7 +233,7 @@ class ClickHouseSinkIntegrationTest {
         execute("ALTER TABLE $database.shop__order__state MODIFY COMMENT ''")
         execute("ALTER TABLE $database.shop__order__events MODIFY COMMENT 'wow-sink-format:2'")
         val statements = ClientStatements(client)
-        val columns = statements.columns(database, "shop__order__state")
+        val columns = statements.snapshot(database, listOf("shop__order__state")).columns("shop__order__state")
         listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
             val sink = sinks(ClickHouseSinkOptions(database = database, ddl = ddl)).sinkOf("shop", "order")
             val error = runCatching { sink.write(listOf(recordOf())) }.exceptionOrNull()
@@ -236,8 +242,9 @@ class ClickHouseSinkIntegrationTest {
                 .contains("shop__order__state is not of format 1")
                 .contains("shop__order__events is not of format 1")
         }
-        statements.columns(database, "shop__order__state").assert().isEqualTo(columns)
-        statements.comment(database, "shop__order__state").assert().isEmpty()
+        val afterState = statements.snapshot(database, listOf("shop__order__state"))
+        afterState.columns("shop__order__state").assert().isEqualTo(columns)
+        afterState.comment("shop__order__state").assert().isEmpty()
         count("shop__order__state_events").assert().isEqualTo(0)
         // With ddl=none a table of another format is still refused (only the one saying another format, not the
         // uncommented one); once its comment says format 1, the write goes through even though _state has no format.
@@ -286,7 +293,7 @@ class ClickHouseSinkIntegrationTest {
         }
         preRelease.forEach { execute(it) }
         val statements = ClientStatements(client)
-        val columns = statements.columns(database, "shop__order__events")
+        val columns = statements.snapshot(database, listOf("shop__order__events")).columns("shop__order__events")
         listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
             val sink = sinks(ClickHouseSinkOptions(database = database, ddl = ddl)).sinkOf("shop", "order")
             val error = runCatching { sink.write(listOf(recordOf())) }.exceptionOrNull()
@@ -295,7 +302,8 @@ class ClickHouseSinkIntegrationTest {
                 .contains("shop__order__state_events has events Array(Tuple(name LowCardinality(String), revision")
                 .contains("raise the Sink's generation (wow.clickhouse.sink.generation")
         }
-        statements.columns(database, "shop__order__events").assert().isEqualTo(columns)
+        statements.snapshot(database, listOf("shop__order__events")).columns("shop__order__events")
+            .assert().isEqualTo(columns)
         count("shop__order__state_events").assert().isEqualTo(0)
         val none = sinks(ClickHouseSinkOptions(database = database, ddl = Ddl.NONE)).sinkOf("shop", "order")
         runCatching { none.write(listOf(recordOf())) }.exceptionOrNull()?.message.assert()
@@ -330,7 +338,7 @@ class ClickHouseSinkIntegrationTest {
             val tier = ClickHouseColumn("tier", "LowCardinality(String)", added = "'standard'")
             sink.schema.addStoredColumns("shop__order__events", listOf(tier)).forEach { execute(it) }
             val statements = ClientStatements(client)
-            statements.columns(database, "shop__order__events").last().assert()
+            statements.snapshot(database, listOf("shop__order__events")).columns("shop__order__events").last().assert()
                 .isEqualTo(ClickHouseColumn("tier", "LowCardinality(String)"))
             row(
                 "SELECT tier FROM $database.shop__order__events LIMIT 1"
@@ -373,7 +381,8 @@ class ClickHouseSinkIntegrationTest {
             }.exceptionOrNull()
             missing?.message.assert()
                 .contains("shop__order__state lacks height, which a Sink with ddl=auto adds: ALTER TABLE")
-            ClientStatements(client).columns(database, "shop__order__state").map { it.name }.assert()
+            ClientStatements(client).snapshot(database, listOf("shop__order__state"))
+                .columns("shop__order__state").map { it.name }.assert()
                 .doesNotContain("height")
         }
 
@@ -437,10 +446,11 @@ class ClickHouseSinkIntegrationTest {
         sinks().sinkOf("shop", "order").write(listOf(recordOf(version = 3)))
 
         val statements = ClientStatements(client)
-        statements.columns(database, "shop__order__state_flat").map { it.name }.assert().contains("weight")
-        FlatLineage.of(statements.comment(database, "shop__order__state_flat")).fingerprints
+        val flatSnap = statements.snapshot(database, listOf("shop__order__state_flat", "absent"))
+        flatSnap.columns("shop__order__state_flat").map { it.name }.assert().contains("weight")
+        FlatLineage.of(flatSnap.comment("shop__order__state_flat")).fingerprints
             .assert().containsExactly(old.schema.flatFingerprint, new.schema.flatFingerprint)
-        statements.comment(database, "absent").assert().isNull()
+        flatSnap.comment("absent").assert().isNull()
         count("shop__order__state_events").assert().isEqualTo(3)
     }
 
@@ -482,24 +492,32 @@ class ClickHouseSinkIntegrationTest {
         }
 
     @Test
-    fun `batched metadata snapshot matches individual probes across local and Distributed tables and skips steady-state DDLs (#10718)`(): Unit =
+    fun `batched metadata snapshot resolves local and Distributed tables and skips steady-state DDLs (#10718)`(): Unit =
         runTest {
             val statements = ClientStatements(client)
             val sink = sinks().sinkOf("shop", "order")
             sink.prepare()
 
-            // 1. Batched snapshot matches every individual probe for all expected objects + wow_catalog + an absent name.
+            // 1. Batched snapshot returns metadata for all expected objects + wow_catalog and omits absent names.
             val names = sink.schema.expected.map { it.name } + ClickHouseCatalog.TABLE + "absent_table"
             val snapshot = statements.snapshot(database, names)
-            for (name in names) {
-                snapshot.uuid(name).assert().describedAs("uuid:$name").isEqualTo(statements.uuid(database, name))
-                snapshot.comment(name).assert().describedAs("comment:$name")
-                    .isEqualTo(statements.comment(database, name))
-                snapshot.columns(name).assert().describedAs("columns:$name")
-                    .isEqualTo(statements.columns(database, name))
-                snapshot.engine(name).assert().describedAs("engine:$name").isEqualTo(statements.engine(database, name))
-                snapshot.view(name).assert().describedAs("view:$name").isEqualTo(statements.view(database, name))
+            for (expected in sink.schema.expected) {
+                snapshot.uuid(expected.name).assert().describedAs("uuid:${expected.name}").isNotBlank()
+                ClickHouseSinkSchema.hasFormat(snapshot.comment(expected.name)).assert()
+                    .describedAs("format:${expected.name}").isTrue()
+                snapshot.columns(expected.name).assert().describedAs("columns:${expected.name}").isNotEmpty()
+                if (expected.engine != null) {
+                    snapshot.engine(expected.name).assert().describedAs("engine:${expected.name}").isNotNull()
+                }
+                if (expected.view != null) {
+                    snapshot.view(expected.name).assert().describedAs("view:${expected.name}").isNotNull()
+                }
             }
+            snapshot.columns(ClickHouseCatalog.TABLE).map { it.name }.assert()
+                .isEqualTo(ClickHouseCatalog.COLUMNS.map { it.name })
+            snapshot.uuid("absent_table").assert().isNull()
+            snapshot.comment("absent_table").assert().isNull()
+            snapshot.columns("absent_table").assert().isEmpty()
             statements.snapshot(database, emptyList()).queried.assert().isEmpty()
             statements.snapshot("absent_wow_db_${databases.incrementAndGet()}", listOf("t")).comment("t").assert()
                 .isNull()
@@ -516,21 +534,20 @@ class ClickHouseSinkIntegrationTest {
                 "CREATE TABLE $database.dist_dangling (id String) " +
                     "ENGINE = Distributed('default', $database, dist_missing_local)",
             )
-            // Case A: local table NOT in requested names (triggers batched local lookup).
             val distOnly = statements.snapshot(database, listOf("dist_front", "dist_dangling"))
-            distOnly.engine("dist_front").assert().isEqualTo(statements.engine(database, "dist_front"))
-            distOnly.engine("dist_front")!!.shardingKey.assert().isEqualTo("sipHash64(id)")
+            val expectedDist = checkNotNull(distOnly.engine("dist_front"))
+            expectedDist.engine.assert().isEqualTo("ReplacingMergeTree")
+            expectedDist.table.assert().isEqualTo("`$database`.`dist_local`")
+            expectedDist.shardingKey.assert().isEqualTo("sipHash64(id)")
             distOnly.engine("dist_dangling").assert()
-                .isEqualTo(statements.engine(database, "dist_dangling"))
                 .isEqualTo(ClickHouseEngine("Distributed", null, "", "", null, null, null, null))
-            // Case B: local table already in requested names (reuses Query 1 row without extra lookup).
             val distWithLocal = statements.snapshot(database, listOf("dist_front", "dist_local"))
-            distWithLocal.engine("dist_front").assert().isEqualTo(statements.engine(database, "dist_front"))
+            distWithLocal.engine("dist_front").assert().isEqualTo(expectedDist)
 
             // 3. Steady-state auto prepare executes zero DDLs and uses a single batched snapshot.
             var executedDdls = 0
             var snapshotCalls = 0
-            val counting = object : BatchedClickHouseStatements by statements {
+            val counting = object : ClickHouseStatements by statements {
                 override suspend fun execute(sql: String) {
                     executedDdls++
                     statements.execute(sql)

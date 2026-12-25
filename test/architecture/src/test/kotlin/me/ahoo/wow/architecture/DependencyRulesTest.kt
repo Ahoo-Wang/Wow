@@ -240,4 +240,46 @@ class DependencyRulesTest {
             "$bad:6: me.ahoo.wow.mongo.query.MongoQueryIndexes",
         )
     }
+
+    @Test
+    fun `clickhouse layer rules should enforce root before sink before query`(@TempDir root: File) {
+        root.writeSource(
+            ArchitectureRules.CLICKHOUSE.dir,
+            "me/ahoo/wow/clickhouse/BadRoot.kt",
+            """
+            package me.ahoo.wow.clickhouse
+
+            import me.ahoo.wow.clickhouse.sink.ClickHouseSink
+            import me.ahoo.wow.clickhouse.query.ClickHouseTable
+            """.trimIndent(),
+        )
+        root.writeSource(
+            ArchitectureRules.CLICKHOUSE.dir,
+            "me/ahoo/wow/clickhouse/sink/BadSink.kt",
+            """
+            package me.ahoo.wow.clickhouse.sink
+
+            import me.ahoo.wow.clickhouse.ClickHouseSql
+            import me.ahoo.wow.clickhouse.query.ClickHouseTable
+            """.trimIndent(),
+        )
+        root.writeSource(
+            ArchitectureRules.CLICKHOUSE.dir,
+            "me/ahoo/wow/clickhouse/query/FineQuery.kt",
+            """
+            package me.ahoo.wow.clickhouse.query
+
+            import me.ahoo.wow.clickhouse.ClickHouseSql
+            import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
+            """.trimIndent(),
+        )
+        val ch = "${ArchitectureRules.CLICKHOUSE.dir}/src/main/kotlin/me/ahoo/wow/clickhouse"
+        DependencyRules.CLICKHOUSE_ROOT_IS_LAYER_FREE.violations(root).assert().containsExactly(
+            "$ch/BadRoot.kt:3: me.ahoo.wow.clickhouse.sink.ClickHouseSink",
+            "$ch/BadRoot.kt:4: me.ahoo.wow.clickhouse.query.ClickHouseTable",
+        )
+        DependencyRules.CLICKHOUSE_SINK_IGNORES_QUERY.violations(root).assert().containsExactly(
+            "$ch/sink/BadSink.kt:4: me.ahoo.wow.clickhouse.query.ClickHouseTable",
+        )
+    }
 }

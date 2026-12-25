@@ -56,7 +56,9 @@ class ClickHouseCatalogClusterTest {
             val statements = ClientStatements(client)
             val table = "`default`.`${ClickHouseCatalog.TABLE}`"
             val row = ClickHouseCatalog.rowOf("default", ENTRY, "00000000-0000-0000-0000-000000000001")
-            val engine = checkNotNull(statements.engine("default", ClickHouseCatalog.TABLE))
+            val engine = checkNotNull(
+                statements.snapshot("default", listOf(ClickHouseCatalog.TABLE)).engine(ClickHouseCatalog.TABLE),
+            )
             engine.table.assert().isEqualTo("`default`.`catalog_local`")
             val constraint = ClickHouseCatalog.WRITER_CONSTRAINT
             // The writer a shard holds is the account that inserted, not the cluster's.

@@ -113,9 +113,13 @@ class AnalyticsCatalogConfigurationTest {
         val trusting = AnalyticsCatalogProperties(trustedWriters = linkedMapOf("sink" to mutableListOf("shop")))
         val asked = mutableListOf<Any?>()
         every { client.query(any<String>(), any<Map<String, Any>>(), any()) } answers {
+            val sql = firstArg<String>()
             asked += secondArg<Map<String, Any>>()["databases"]
+            val body = if ("EXISTS TABLE" in sql) """{"result":0}""" + "\n" else ""
             CompletableFuture.completedFuture(
-                mockk<QueryResponse>(relaxed = true) { every { inputStream } answers { ByteArrayInputStream(ByteArray(0)) } },
+                mockk<QueryResponse>(relaxed = true) {
+                    every { inputStream } answers { ByteArrayInputStream(body.toByteArray(Charsets.UTF_8)) }
+                },
             )
         }
         val catalog = ClickHouseWarehouseCatalog(client, "dw", listOf("a", "b"))

@@ -13,8 +13,6 @@
 
 package me.ahoo.wow.clickhouse
 
-import me.ahoo.wow.clickhouse.query.ClickHouseDatasetOptions
-
 /**
  * What a read with `FINAL` answers is never cut or stale by the server's or the user's profile: each read sends these
  * settings. The rows a profile filters out (`additional_table_filters`, `additional_result_filter`) stay out: who may
@@ -30,6 +28,21 @@ import me.ahoo.wow.clickhouse.query.ClickHouseDatasetOptions
  * - The query cache, off: it answers the rows of before a change until its time to live ends.
  */
 internal object FinalReads {
+    internal const val THROW: String = "throw"
+
+    /** The `*_overflow_mode` settings that decide what a query over a limit does, only ever [THROW]. */
+    internal val OVERFLOW_MODES: Set<String> = linkedSetOf(
+        "read_overflow_mode",
+        "read_overflow_mode_leaf",
+        "group_by_overflow_mode",
+        "sort_overflow_mode",
+        "distinct_overflow_mode",
+        "set_overflow_mode",
+        "join_overflow_mode",
+        "transfer_overflow_mode",
+        "result_overflow_mode",
+    )
+
     private val MERGE: Map<String, String> = listOf(
         "use_skip_indexes_if_final",
         "do_not_merge_across_partitions_select_final",
@@ -37,8 +50,8 @@ internal object FinalReads {
     ).associateWith { "0" }
 
     private val WHOLE: Map<String, String> =
-        (ClickHouseDatasetOptions.OVERFLOW_MODES + "timeout_overflow_mode" + "timeout_overflow_mode_leaf")
-            .associateWith { ClickHouseDatasetOptions.THROW }
+        (OVERFLOW_MODES + "timeout_overflow_mode" + "timeout_overflow_mode_leaf")
+            .associateWith { THROW }
 
     /**
      * Profile-hardening base shared by [SETTINGS] and `system.*` metadata reads ([ClickHouseMetadata.READ_SETTINGS]):

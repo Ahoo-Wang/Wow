@@ -125,6 +125,5 @@ internal class ClickHouseCatalogProtocolTest {
         ClickHouseCatalogProtocol.INSERT_GRANTS_SQL.assert().contains("system.grants").contains("INSERT")
         ClickHouseCatalogProtocol.ROLE_GRANTS_SQL.assert().contains("system.role_grants")
         ClickHouseCatalogProtocol.CATALOG_DATABASES_SQL.assert().contains("system.tables").contains("wow_catalog")
-        ClickHouseCatalogProtocol.identifier("a`b").assert().isEqualTo("`a\\`b`")
     }
 }

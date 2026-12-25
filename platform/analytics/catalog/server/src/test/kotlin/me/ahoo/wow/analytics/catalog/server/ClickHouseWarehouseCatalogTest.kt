@@ -239,9 +239,15 @@ class ClickHouseWarehouseCatalogTest {
             var queryCount = 0
             val client = mockk<Client>()
             every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
-                queryCount++
                 val sql = firstArg<String>()
-                if ("FROM system.tables LEFT JOIN" in sql) responseOf("$watchRows\n") else error("Unexpected SQL: $sql")
+                when {
+                    "FROM system.tables LEFT JOIN" in sql -> {
+                        queryCount++
+                        responseOf("$watchRows\n")
+                    }
+                    "EXISTS TABLE" in sql -> responseOf("""{"result":0}""" + "\n")
+                    else -> error("Unexpected SQL: $sql")
+                }
             }
             val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("db"))
             val byName = catalog.watchSnapshot().getValue("db").tables.associateBy { it.name }
@@ -269,7 +275,9 @@ class ClickHouseWarehouseCatalogTest {
             val table = secondArg<Map<String, Any>>()["table"]?.toString()
             when {
                 "FROM system.columns" in sql -> responseOf("""{"name":"tenant_id","type":"String"}""" + "\n")
-                "SELECT engine, engine_full FROM system.tables" in sql -> responseOf(backingRows[table].orEmpty())
+                "EXISTS TABLE" in sql -> responseOf("""{"result":0}""" + "\n")
+                "SELECT engine, engine_full, sorting_key FROM system.tables" in sql ->
+                    responseOf(backingRows[table].orEmpty())
                 "FROM system.tables" in sql -> responseOf(viewRows[table].orEmpty())
                 else -> error("Unexpected SQL: $sql")
             }
@@ -306,7 +314,8 @@ class ClickHouseWarehouseCatalogTest {
                 "LEFT JOIN" in sql -> responseOf(listBody)
                 "FROM system.columns" in sql -> responseOf("""{"name":"tenant_id","type":"String"}""" + "\n")
                 "SELECT engine, sorting_key FROM system.tables" in sql -> responseOf(localRows[table].orEmpty())
-                "SELECT engine, engine_full FROM system.tables" in sql -> responseOf(backingRows[table].orEmpty())
+                "SELECT engine, engine_full, sorting_key FROM system.tables" in sql ->
+                    responseOf((backingRows[table] ?: localRows[table]).orEmpty())
                 "FROM system.tables" in sql -> responseOf(viewRows[table].orEmpty())
                 else -> error("Unexpected SQL: $sql")
             }
@@ -495,6 +504,7 @@ class ClickHouseWarehouseCatalogTest {
                 }
                 "SELECT engine, sorting_key FROM system.tables" in sql ->
                     CompletableFuture.failedFuture(IllegalStateException("local engine lookup failed"))
+                "EXISTS TABLE" in sql -> responseOf("""{"result":0}""" + "\n")
                 "GROUP BY `table`" in sql -> responseOf("""{"table":"part","written_at":"t1","rows":"7"}""")
                 else -> error("Unexpected SQL: $sql")
             }

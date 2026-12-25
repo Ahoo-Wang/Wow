@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseClients
+import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -102,12 +103,19 @@ class ClickHouseSink internal constructor(
     private val sinkCheckpoints: SinkCheckpoints? = null,
 ) : Sink, StateSink, AccessStamps, PreparableSink {
     private val preparation = Mutex()
-    private val validator = ClickHouseSinkValidator(schema, statements)
+    private val validator = ClickHouseSinkValidator(schema, statements, ClickHouseCatalog.ADDITIVE_COLUMNS)
     private val refusalBackoff = RefusalBackoff()
     private val stampSeq = AtomicLong(0L)
     private val instanceId: String = UUID.randomUUID().toString().replace("-", "").take(INSTANCE_ID_LENGTH)
-    private val catalogWriter =
-        ClickHouseCatalogWriter(schema, statements, catalog, instanceId, clock, catalogRefreshEvery)
+    private val catalogWriter = ClickHouseCatalogWriter(
+        schema,
+        statements,
+        catalog,
+        instanceId,
+        clock,
+        catalogRefreshEvery,
+        ClickHouseCatalog.ADDITIVE_COLUMNS,
+    )
 
     /** When the tables were last created or validated, by [clock]; null before the first time. */
     @Volatile
@@ -316,7 +324,7 @@ class ClickHouseSink internal constructor(
 
     private suspend fun prepareTables(): TableMetadataSnapshot = try {
         val names = inspectedNames()
-        val initial = TableMetadataSnapshot.load(statements, schema.database, names)
+        val initial = statements.snapshot(schema.database, names)
         validator.checkNotRemoved(processor, sinkCheckpoints, snapshot = initial)
         if (ddl.creates) {
             prepareAuto(initial, names)
@@ -360,7 +368,7 @@ class ClickHouseSink internal constructor(
             return initial
         }
         val lineage = create(initial)
-        val after = TableMetadataSnapshot.load(statements, schema.database, names)
+        val after = statements.snapshot(schema.database, names)
         validator.validate(lineage, after)
         return after
     }
@@ -394,7 +402,8 @@ class ClickHouseSink internal constructor(
         addComputed(initial)
         changeTtl(initial)
         // Re-read the flat view's comment right before replacing it so a concurrent newer writer's view is not overwritten.
-        val lineage = FlatLineage.of(statements.comment(schema.database, schema.stateFlat))
+        val flatComment = statements.snapshot(schema.database, listOf(schema.stateFlat)).comment(schema.stateFlat)
+        val lineage = FlatLineage.of(flatComment)
         val fingerprint = schema.flatFingerprint
         if (lineage.current == fingerprint || lineage.supersedes(fingerprint)) {
             return lineage

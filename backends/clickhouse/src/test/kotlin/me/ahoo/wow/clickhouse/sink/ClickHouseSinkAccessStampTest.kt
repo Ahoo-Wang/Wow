@@ -423,17 +423,5 @@ class ClickHouseSinkAccessStampTest {
             )
             samePairDiff.size.assert().isEqualTo(1)
             samePairDiff.single().access.assert().isEqualTo(AccessValues.text(mapOf("department" to "new")))
-
-            // Default ClickHouseStatements.stateRows returns emptyList.
-            val minimal = object : ClickHouseStatements {
-                override suspend fun execute(sql: String) = Unit
-                override suspend fun insert(table: String, token: String, write: (java.io.OutputStream) -> Unit) = Unit
-                override suspend fun columns(database: String, name: String) = emptyList<ClickHouseColumn>()
-                override suspend fun uuid(database: String, name: String) = null
-                override suspend fun comment(database: String, name: String) = null
-                override suspend fun engine(database: String, name: String) = null
-                override suspend fun view(database: String, name: String) = null
-            }
-            minimal.stateRows("default", "shop__order__state", listOf(ref)).assert().isEmpty()
         }
 }

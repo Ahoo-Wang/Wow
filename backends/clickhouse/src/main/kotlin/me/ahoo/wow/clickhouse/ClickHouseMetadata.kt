@@ -16,8 +16,8 @@ package me.ahoo.wow.clickhouse
 import com.clickhouse.client.api.query.GenericRecord
 import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
+import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import tools.jackson.databind.JsonNode
 
 /**
@@ -38,12 +38,7 @@ object ClickHouseMetadata {
         "SELECT name, type FROM system.columns WHERE database = {database:String} AND table = {table:String} " +
             "ORDER BY position"
 
-    /** Reads `(name, type, default_kind, comment)` of every column of `{database}.{table}` in definition order. */
-    const val DETAILED_COLUMNS_SQL: String =
-        "SELECT name, type, default_kind, comment FROM system.columns " +
-            "WHERE database = {database:String} AND table = {table:String} ORDER BY position"
-
-    /** Batched version of [DETAILED_COLUMNS_SQL] for `{database}` and `{names}`. */
+    /** Batched `(table, name, type, default_kind, comment)` query for `{database}` and `{names}` in definition order. */
     const val BATCH_COLUMNS_SQL: String =
         "SELECT table, name, type, default_kind, comment FROM system.columns " +
             "WHERE database = {database:String} AND table IN {names:Array(String)} ORDER BY table, position"
@@ -56,28 +51,10 @@ object ClickHouseMetadata {
     const val LOCAL_ENGINE_SQL: String =
         "SELECT engine, sorting_key FROM system.tables WHERE database = {database:String} AND name = {table:String}"
 
-    /** Reads `(engine, engine_full, sorting_key, partition_key)` of `{database}.{table}`. */
-    const val TABLE_STORAGE_SQL: String =
-        "SELECT engine, engine_full, sorting_key, partition_key FROM system.tables " +
-            "WHERE database = {database:String} AND name = {table:String}"
-
-    /** Batched version of [TABLE_STORAGE_SQL] for `{database}` and `{names}`. */
+    /** Batched `(name, engine, engine_full, sorting_key, partition_key)` query for `{database}` and `{names}`. */
     const val BATCH_TABLE_STORAGE_SQL: String =
         "SELECT name, engine, engine_full, sorting_key, partition_key FROM system.tables " +
             "WHERE database = {database:String} AND name IN {names:Array(String)}"
-
-    /** Reads `uuid` of `{database}.{table}`. */
-    const val TABLE_UUID_SQL: String =
-        "SELECT toString(uuid) AS uuid FROM system.tables WHERE database = {database:String} AND name = {table:String}"
-
-    /** Reads `comment` of `{database}.{table}`. */
-    const val TABLE_COMMENT_SQL: String =
-        "SELECT comment FROM system.tables WHERE database = {database:String} AND name = {table:String}"
-
-    /** Reads materialized-view definition fields of `{database}.{table}`. */
-    const val TABLE_VIEW_SQL: String =
-        "SELECT engine, as_select, create_table_query FROM system.tables " +
-            "WHERE database = {database:String} AND name = {table:String}"
 
     /** Batched full table/view snapshot query for `{database}` and `{names}`. */
     const val BATCH_SNAPSHOT_TABLES_SQL: String =
@@ -108,6 +85,14 @@ object ClickHouseMetadata {
     /** Engine and sorting key of a local table referenced by a `Distributed` table. */
     @InternalWowApi
     data class LocalTableMeta(val engine: String, val sortingKey: String)
+
+    /** Result of resolving a `Distributed` table's local target with three-valued visibility. */
+    @InternalWowApi
+    data class LocalTargetLookup(
+        val database: String,
+        val table: String,
+        val lookup: ObjectLookup<LocalTableMeta>,
+    )
 
     /** Builds a [QuerySettings] carrying every entry in [settings], and optionally setting [format]. */
     fun querySettings(
@@ -142,19 +127,87 @@ object ClickHouseMetadata {
     fun decodeLocalMeta(row: JsonNode): LocalTableMeta =
         LocalTableMeta(row.get("engine").stringValue(), row.get("sorting_key")?.stringValue().orEmpty())
 
+    /** Builds an `EXISTS TABLE` statement for [database].[name], quoting both identifiers. */
+    fun existsTableSql(database: String, name: String): String =
+        "EXISTS TABLE ${ClickHouseSql.qualified(database, name)}"
+
     /**
-     * Resolves the local table `(engine, sorting_key)` when [engine] is `Distributed` and [engineFull] names a concrete
-     * local target; returns null for non-`Distributed` tables, unresolvable targets, or absent local tables.
+     * Decodes the `result` column of a `JSONEachRow` `EXISTS TABLE` response; throws [IllegalStateException] when the
+     * response does not contain exactly one row with a numeric `0` or `1` `result` field.
      */
-    suspend fun resolveLocalTarget(
+    fun decodeExists(rows: List<JsonNode>): Boolean {
+        val row = rows.singleOrNull()
+            ?: error("Expected 1 row from EXISTS TABLE, got ${rows.size}.")
+        val result = row.get("result")?.takeIf { it.isIntegralNumber }?.longValue()
+            ?: error("Expected numeric `result` (0 or 1) from EXISTS TABLE.")
+        return when (result) {
+            0L -> false
+            1L -> true
+            else -> error("Unexpected `result` value from EXISTS TABLE: $result.")
+        }
+    }
+
+    /**
+     * Classifies an `EXISTS TABLE` probe [exists] into [ObjectLookup.Present] (`result == 1`), [ObjectLookup.Absent]
+     * (`result == 0` or `UNKNOWN_DATABASE` code 81), or [ObjectLookup.Hidden] (`ACCESS_DENIED` code 497). Any other
+     * failure or [CancellationException] is rethrown.
+     */
+    suspend fun existence(exists: suspend () -> Boolean): ObjectLookup<Unit> = try {
+        if (exists()) ObjectLookup.Present(Unit) else ObjectLookup.Absent
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // ClickHouse client surfaces server errors in varying wrapper types.
+        failure: Exception,
+    ) {
+        when (ClickHouseFailures.codeOf(failure)) {
+            ClickHouseFailures.ACCESS_DENIED_CODE -> ObjectLookup.Hidden
+            ClickHouseFailures.UNKNOWN_DATABASE_CODE -> ObjectLookup.Absent
+            else -> throw failure
+        }
+    }
+
+    /**
+     * Distinguishes listed, absent, and grant-hidden ClickHouse objects: reads `system.tables` via [read] first; when
+     * no row is returned, probes `EXISTS TABLE` via [exists] (`0` or code `81` -> [ObjectLookup.Absent], code `497` ->
+     * [ObjectLookup.Hidden], `1` -> re-reads [read] once, returning [ObjectLookup.Present] if found else
+     * [ObjectLookup.Hidden]). Any other failure or [CancellationException] is rethrown.
+     */
+    suspend fun <T : Any> lookup(
+        read: suspend () -> T?,
+        exists: suspend () -> Boolean,
+    ): ObjectLookup<T> {
+        read()?.let { return ObjectLookup.Present(it) }
+        return when (existence(exists)) {
+            ObjectLookup.Absent -> ObjectLookup.Absent
+            ObjectLookup.Hidden -> ObjectLookup.Hidden
+            is ObjectLookup.Present -> read()?.let { ObjectLookup.Present(it) } ?: ObjectLookup.Hidden
+        }
+    }
+
+    /**
+     * Resolves the local target of a `Distributed` table when [engine] is `Distributed` and [engineFull] names a
+     * concrete local target; returns null for non-`Distributed` tables, unresolvable targets, or absent local tables.
+     */
+    suspend fun <T : Any> resolveLocalTarget(
         database: String,
         engine: String,
         engineFull: String,
-        lookup: suspend (localDb: String, localTable: String) -> LocalTableMeta?,
-    ): LocalTableMeta? {
+        lookup: suspend (localDb: String, localTable: String) -> T?,
+    ): T? {
         if (engine != DistributedFinal.DISTRIBUTED) return null
         val (localDb, localTable) = DistributedFinal.localTarget(database, engineFull) ?: return null
         return lookup(localDb, localTable)
+    }
+
+    /** Resolves a `Distributed` table's local target while preserving three-valued [ObjectLookup] visibility. */
+    suspend fun resolveLocalLookup(
+        database: String,
+        engine: String,
+        engineFull: String,
+        lookup: suspend (localDb: String, localTable: String) -> ObjectLookup<LocalTableMeta>,
+    ): LocalTargetLookup? = resolveLocalTarget(database, engine, engineFull) { localDb, localTable ->
+        LocalTargetLookup(localDb, localTable, lookup(localDb, localTable))
     }
 
     /** Evaluates [DistributedFinal.evaluate] after resolving any `Distributed` local target via [lookup]. */
