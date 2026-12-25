@@ -37,6 +37,7 @@ import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.ScheduleJobs
@@ -355,8 +356,12 @@ class CommandGateway @InternalWowApi constructor(
             if (it.shards.isEmpty()) {
                 coordinator.accept(it.model, it.command, detached)
             } else {
-                val results = it.shards.map { shard -> coordinator.accept(it.model, shard, detached) }
-                ShardedJobs.aggregate(it.command, commandFunction(it.model, it.command), results, clock.millis())
+                val function = commandFunction(it.model, it.command)
+                val acceptedHop = Hop.accepted(it.command.ref.type.context)
+                val results = ShardedJobs.runShards(it.command, it.shards, function, clock, acceptedHop) { shard ->
+                    coordinator.accept(it.model, shard, detached)
+                }
+                ShardedJobs.aggregate(it.command, it.shards, function, results, clock.millis(), acceptedHop)
             }
         }
         is Admission.Relayed -> admission.takeIf { it.command.wait.isAcceptedOnly }?.let { (command, function, relay) ->

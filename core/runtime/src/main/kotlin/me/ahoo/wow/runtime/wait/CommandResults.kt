@@ -38,7 +38,10 @@ object ResultCodes {
     /** Concurrent writers kept winning the version slot; retrying with the same request id is safe. */
     const val CONTENDED = FrameworkCodes.COMMAND_CONTENDED
 
-    /** Whether the command committed is unknown; retrying with the same request id is safe. */
+    /**
+     * Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took
+     * it; retrying with the same request id is safe.
+     */
     const val UNKNOWN = FrameworkCodes.COMMAND_UNKNOWN
 
     /**

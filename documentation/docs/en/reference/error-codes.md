@@ -32,7 +32,7 @@ Every code the framework answers a request with, as `code` of the `application/p
 | `wow.command.contended` | 409 | `same-request` | Command contended | Concurrent writers kept winning the version; retrying with the same request id is safe. |
 | `wow.aggregate.deleted` | 410 | `none` | Aggregate deleted | The aggregate is deleted; only RestoreAggregate applies. |
 | `wow.command.busy` | 429 | `same-request` | Command busy | The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later. |
-| `wow.command.unknown` | 503 | `same-request` | Command outcome unknown | Whether the command committed is unknown; retrying with the same request id is safe. |
+| `wow.command.unknown` | 503 | `same-request` | Command outcome unknown | Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe. |
 | `wow.command.failed` | 500 | `none` | Command failed | The command's handling failed with an unexpected error; it committed nothing, and a retry fails alike. |
 | `wow.command.decide-timeout` | 504 | `same-request` | Decision timed out | The command's decision did not finish in time (its bound, a store's or a query's time limit, or a call it bounded), so it committed nothing; retrying with the same request id is safe, though what the decision did outside the log may have been done. |
 | `wow.command.refused` | 409 | `none` | Command refused | The command was refused (reserved framework code, relayed from a peer's CommandRejectedException); domains reject with their own @ErrorCode, while check()/IllegalStateException fails the command with wow.command.failed. |
