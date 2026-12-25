@@ -89,6 +89,7 @@ export const PROBLEM_MEMBERS: ReadonlySet<string> = new Set([
   'retry',
   'violations',
   'result',
+  'resultUnreadable',
   'version',
   'extensions',
 ]);

@@ -22,6 +22,7 @@ import {
   type Problem,
   type RetryAdvice,
   isProblem,
+  mayHaveCommitted,
   readProblem,
   retryOf,
   toWowProblemError,
@@ -617,8 +618,9 @@ describe('problems', () => {
         'utf8',
       ),
     ) as { members: string[] };
-    // Every member of Problem but the extensions it gathers: one the type
-    // lacks, or one it declares beyond them, fails to compile.
+    // Every wire member of Problem (excluding client-derived extensions and
+    // resultUnreadable): one the type lacks, or one it declares beyond them,
+    // fails to compile.
     const declared = {
       type: true,
       title: true,
@@ -629,7 +631,10 @@ describe('problems', () => {
       violations: true,
       result: true,
       version: true,
-    } satisfies Record<Exclude<keyof Problem, 'extensions'>, true>;
+    } satisfies Record<
+      Exclude<keyof Problem, 'extensions' | 'resultUnreadable'>,
+      true
+    >;
     expect(Object.keys(declared).sort()).toEqual([...members].sort());
     // And none of them is read as an extension.
     const written = Object.fromEntries(members.map(member => [member, 1]));
@@ -673,6 +678,23 @@ describe('problems', () => {
     expect(problem.code).toBe('wow.command.busy');
     expect(problem.retry).toBe('same-request');
     expect(problem.result).toBeUndefined();
+    expect(problem.resultUnreadable).toBe(true);
+    expect(problem.extensions).toBeUndefined();
+
+    // Wire `resultUnreadable` key is stripped and never populates extensions or the flag.
+    const spoofed = await readProblem(
+      new Response(
+        JSON.stringify({
+          status: 422,
+          code: 'shop.full',
+          retry: 'none',
+          resultUnreadable: true,
+        }),
+        { status: 422 },
+      ),
+    );
+    expect(spoofed.resultUnreadable).toBeUndefined();
+    expect(spoofed.extensions).toBeUndefined();
   });
 
   it('drops malformed nested results while keeping valid RefusedResults including null ref.id', async () => {
@@ -840,5 +862,89 @@ describe('problems', () => {
     expect(directError.code).toBeUndefined();
     expect(directError.retry).toBe('same-request');
     expect(directError.isFramework).toBe(false);
+  });
+
+  it('validates transformedFrom, chainEnded, and pending shapes on nested problem results', async () => {
+    const base = {
+      format: 1,
+      commandId: 'c-1',
+      requestId: 'r-1',
+      correlationId: 'c-1',
+      ref: { type: { context: 'shop', name: 'cart' }, tenantId: 't1', id: '1' },
+      hop: { stage: 'committed', context: 'shop' },
+      function: {
+        kind: 'command',
+        context: 'shop',
+        processor: 'cart',
+        name: 'Add',
+      },
+      status: 'rejected',
+      error: { code: 'shop.full', message: 'Full.' },
+      signalTime: 1,
+    };
+    const read = (result: unknown) =>
+      readProblem(
+        new Response(
+          JSON.stringify({ status: 422, code: 'shop.full', result }),
+          {
+            status: 422,
+          },
+        ),
+      );
+    expect(
+      (
+        await read({
+          ...base,
+          transformedFrom: { command: 'shop.cart.Old', aggregateId: '1' },
+        })
+      ).result,
+    ).toBeDefined();
+    expect(
+      (
+        await read({
+          ...base,
+          transformedFrom: { command: 'shop.cart.Old', aggregateId: null },
+        })
+      ).result,
+    ).toBeDefined();
+    for (const invalid of [
+      { ...base, hop: { stage: 123 } },
+      { ...base, derived: [123] },
+      { ...base, transformedFrom: 'bad' },
+      {
+        ...base,
+        transformedFrom: { command: 'shop.cart.Old', aggregateId: ' ' },
+      },
+      { ...base, chainEnded: 'yes' },
+      { ...base, pending: 'bad' },
+      { ...base, chainEnded: true, pending: [] },
+      { ...base, chainEnded: false, pending: [{ stage: 'committed' }] },
+    ]) {
+      const p = await read(invalid);
+      expect(p.result).toBeUndefined();
+      expect(p.resultUnreadable).toBe(true);
+    }
+
+    // Without a nested result, parked subscriptions stay open and request-voided settles.
+    expect(
+      mayHaveCommitted(
+        new WowProblemError({
+          type: 'urn:wow:error:wow.subscription.parked',
+          title: 'Parked',
+          status: 500,
+          code: 'wow.subscription.parked',
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      mayHaveCommitted(
+        new WowProblemError({
+          type: 'urn:wow:error:wow.command.request-voided',
+          title: 'Voided',
+          status: 409,
+          code: 'wow.command.request-voided',
+        }),
+      ),
+    ).toBe(false);
   });
 });

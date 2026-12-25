@@ -175,7 +175,10 @@ describe('model exact-number helpers (#9149)', () => {
     expect(settleExact(null)).toBeNull();
     expect(settleExact('30.3')).toBe(30.3);
     expect(settleExact(BIG_INT_PLUS_2)).toBe(BIG_INT_PLUS_2);
-    expect(settleExact(exactDecimalSum([1e308, 1e308]))).toBeNull();
+    expect(settleExact(exactDecimalSum([1e308, 1e308]))).toBe(
+      `2${'0'.repeat(308)}`,
+    );
+    expect(settleExact('9'.repeat(401) as `${number}`)).toBeNull();
   });
 });
 

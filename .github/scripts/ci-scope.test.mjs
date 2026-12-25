@@ -19,7 +19,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { jvmShards, scopes, union, unitPackages } from './ci-scope.mjs';
+import {
+  jvmShards,
+  KOTLIN_TS_FIXTURES,
+  scopes,
+  union,
+  unitPackages,
+} from './ci-scope.mjs';
 
 const script = new URL('./ci-scope.mjs', import.meta.url).pathname;
 // The TypeScript scopes; `package` is derived from them, `jvm` gates the JVM jobs, and `architecture`,
@@ -1152,10 +1158,12 @@ test('the unit matrix reruns a package and the packages built on it', () => {
   assert.deepEqual(unitPackages([errorTable]), ['wow-client']);
   assert.deepEqual(on([errorTable]), ['sdk']);
   assert.ok(scopes([errorTable]).jvm);
-  // So do the shared command/problem answer tables both clients hold.
+  // So do the shared client parity tables both clients hold.
   for (const shared of [
     'edge/client/src/test/resources/settled-commands.json',
     'edge/client/src/test/resources/command-answers.json',
+    'edge/client/src/test/resources/retry-backoff.json',
+    'edge/client/src/test/resources/path-segments.json',
   ]) {
     assert.deepEqual(unitPackages([shared]), ['wow-client']);
     assert.deepEqual(on([shared]), ['sdk']);
@@ -1521,6 +1529,96 @@ test('every source a TypeScript test reads selects its job', () => {
     templateReads >= 5,
     `only ${templateReads} template-literal reads found; the scan broke`,
   );
+  assert.deepEqual(problems, []);
+});
+
+test('every TypeScript JSON fixture read by Kotlin tests or Gradle builds runs JVM checks', () => {
+  const root = new URL('../../', import.meta.url).pathname;
+  const tracked = new Set(
+    execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' })
+      .split('\n')
+      .filter(Boolean),
+  );
+  const settings = readFileSync(join(root, 'settings.gradle.kts'), 'utf8');
+  const dirs = new Map();
+  for (const m of settings.matchAll(/include\("(:[^"]+)"\)/g)) {
+    dirs.set(m[1], m[1].slice(1));
+  }
+  for (const m of settings.matchAll(
+    /project\("(:[^"]+)"\)\.projectDir\s*=\s*file\("([^"]+)"\)/g,
+  )) {
+    dirs.set(m[1], m[2]);
+  }
+  const dirEntries = [...dirs.entries()].sort(
+    (a, b) => b[1].length - a[1].length,
+  );
+
+  const kotlinAndGradle = [...tracked].filter(
+    file =>
+      (/\/src\/(?:test|integrationTest|functionalTest)\/.*\.kt$/.test(file) ||
+        /(?:^|\/)build\.gradle\.kts$/.test(file)) &&
+      !file.startsWith('test/benchmarks/axon-server/'),
+  );
+
+  const SLASH_PATH = /"(typescript\/[^"\n]+\.json)"/g;
+  const SEGMENT_CALL =
+    /(?:Path\.of|resolve|File)\s*\(([^)]*"typescript"[^)]*\.json"[^)]*)\)/g;
+  const STRING_LIT = /"([^"\n]+)"/g;
+
+  const found = new Map();
+  const addRef = (fixture, reader) => {
+    if (!tracked.has(fixture)) return;
+    if (!found.has(fixture)) found.set(fixture, new Set());
+    found.get(fixture).add(reader);
+  };
+
+  for (const file of kotlinAndGradle) {
+    const source = readFileSync(join(root, file), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/(^|[^:])\/\/.*$/gm, '$1');
+    for (const [, path] of source.matchAll(SLASH_PATH)) {
+      addRef(path, file);
+    }
+    for (const [, args] of source.matchAll(SEGMENT_CALL)) {
+      const parts = [...args.matchAll(STRING_LIT)].map(([, lit]) => lit);
+      const start = parts.indexOf('typescript');
+      if (start !== -1) {
+        const path = parts.slice(start).join('/');
+        if (path.endsWith('.json')) addRef(path, file);
+      }
+    }
+  }
+
+  assert.deepEqual(
+    [...KOTLIN_TS_FIXTURES.keys()].sort(),
+    [...found.keys()].sort(),
+    'KOTLIN_TS_FIXTURES must match the exact set of Kotlin-read TypeScript JSON fixtures',
+  );
+  const problems = [];
+  for (const [fixture, readers] of found) {
+    if (!scopes([fixture]).jvm) {
+      problems.push(
+        `${fixture} (read by ${[...readers].join(', ')}) has jvm=false`,
+      );
+      continue;
+    }
+    const shards = new Set(jvmShards([fixture]).checkShards);
+    for (const reader of readers) {
+      const entry = dirEntries.find(([, dir]) => reader.startsWith(`${dir}/`));
+      if (!entry) continue;
+      const [proj, dir] = entry;
+      const expected = jvmShards([
+        `${dir}/src/test/kotlin/Check.kt`,
+      ]).checkShards;
+      for (const shard of expected) {
+        if (!shards.has(shard)) {
+          problems.push(
+            `${fixture} misses check shard '${shard}' for ${reader} (${proj})`,
+          );
+        }
+      }
+    }
+  }
   assert.deepEqual(problems, []);
 });
 

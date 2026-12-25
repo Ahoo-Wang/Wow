@@ -670,7 +670,11 @@ describe("catalog action outcomes through the client (#10658)", () => {
                 },
                 {
                   status: CommandResultStatus.REJECTED,
-                  hop: { stage: Stage.HANDLED, context: "analytics-catalog" },
+                  hop: {
+                    stage: Stage.HANDLED,
+                    context: "analytics-catalog",
+                    subscription: "catalog.sync",
+                  },
                   error: {
                     code: "wow.aggregate.version-mismatch",
                     message: "A downstream aggregate changed version.",

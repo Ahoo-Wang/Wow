@@ -716,22 +716,28 @@ export async function send(
   return executeCall(prepareCall(client, call));
 }
 
+function hasRelativePathSegment(value: string): boolean {
+  return value
+    .split(/[/\\]/)
+    .some(part => /^\.\.?$/.test(part.split(';', 1)[0]));
+}
+
 /**
  * `value` as one segment of a path, percent-encoded (internal). An empty
- * value, `.` and `..` are refused before anything is sent: the URL a request
- * goes to resolves a dot segment away (`%2e` too), so the request would reach
- * another route than the one it names, and an empty one leaves its segment
- * empty, a route no service has.
+ * value, `.`, `..`, and any value holding a `.` or `..` segment part between
+ * `/` or `\` once cut at `;` (matching Kotlin `HttpTransport.unsendable`) are
+ * refused before anything is sent: a URL parser or decoding proxy would
+ * resolve them away and reach another route or aggregate.
  *
  * @param value - The path variable's value
  * @param what - What names it in the error, such as `The aggregate id`
- * @throws TypeError for an empty value, `.`, `..` or text that is not
- *   well-formed (a lone surrogate)
+ * @throws TypeError for an empty value, a relative path segment, or text that
+ *   is not well-formed (a lone surrogate)
  */
 export function pathSegment(value: string, what: string): string {
-  if (value === '' || value === '.' || value === '..') {
+  if (value === '' || hasRelativePathSegment(value)) {
     throw new WowRequestError(
-      `${what} [${value}] cannot be sent in a path: it is empty or a relative segment, which the URL resolves away.`,
+      `${what} [${value}] cannot be sent in a path: it is empty or holds a relative segment, which the URL or a proxy may resolve away.`,
     );
   }
   try {

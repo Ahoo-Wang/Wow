@@ -17,9 +17,31 @@ import { describe, expect, it } from 'vitest';
 import {
   compareNumbers,
   doubleHolds,
+  finiteNumberOf,
   isExactNumberText,
+  measuredNumber,
 } from '../src/model/values.js';
 import { readNumber } from '../src/filter/values.js';
+import { builtinFieldKindRegistry } from '../src/filter/index.js';
+import { numberFieldKind } from '../src/filter/kinds/number.js';
+import { formatNumber } from '../src/runtime/reading/numbers.js';
+import { projectSummaries } from '../src/record/summaries.js';
+import { changeOf, deltaOf, summed } from '../src/analysis/metricMath.js';
+import { foldOther } from '../src/analysis/splitOther.js';
+import { OTHER_SERIES_KEY } from '../src/analysis/chartRows.js';
+import {
+  AggregationExpressionOperators,
+  AggregationExpressionTypes,
+  AggregationFunctions,
+  AggregationGroupTypes,
+  AggregationMetricTypes,
+  CHART_COLOR_SLOTS,
+  DerivedExpressionTypes,
+  FilterOperators,
+  type AnalysisViewConfig,
+  type FieldDefinition,
+} from '../src/model/index.js';
+import { analysisConfig, ordersDefinition, recordConfig } from './fixtures.js';
 import {
   asciiDigits,
   groupMarkOf,
@@ -95,8 +117,13 @@ describe('compareNumbers', () => {
 describe('readNumber', () => {
   const exact = { exactNumbers: 'integer' as const };
   it('keeps a text a double cannot hold only on a field read exactly', () => {
+    const digits309 = `2${'0'.repeat(308)}`;
     expect(readNumber('9007199254740993', exact)).toBe('9007199254740993');
     expect(readNumber('9007199254740993', {})).toBe(9007199254740992);
+    expect(readNumber(digits309, exact)).toBe(digits309);
+    expect(readNumber(digits309, {})).toBeUndefined();
+    expect(measuredNumber(digits309, true)).toBeUndefined();
+    expect(finiteNumberOf(digits309)).toBeUndefined();
     expect(readNumber('42', exact)).toBe(42);
     expect(readNumber(7, exact)).toBe(7);
     expect(readNumber('x', exact)).toBeUndefined();
@@ -198,12 +225,16 @@ describe('the digits box of an integer field', () => {
     expect(exactValueOf('-0042')).toBe(-42);
     expect(exactValueOf('9007199254740993')).toBe('9007199254740993');
     expect(exactValueOf('9'.repeat(308))).toBe('9'.repeat(308));
-    expect(exactValueOf('9'.repeat(309))).toBeUndefined();
+    expect(exactValueOf('9'.repeat(309))).toBe('9'.repeat(309));
+    expect(exactValueOf('9'.repeat(400))).toBe('9'.repeat(400));
+    expect(exactValueOf('9'.repeat(401))).toBeUndefined();
     expect(isExactNumberText(`0.${'0'.repeat(349)}1`)).toBe(true);
     expect(isExactNumberText(`0.${'0'.repeat(399)}1`)).toBe(true);
     expect(isExactNumberText(`0.${'0'.repeat(400)}1`)).toBe(false);
     expect(isExactNumberText(`1${'0'.repeat(307)}`)).toBe(true);
-    expect(isExactNumberText(`1${'0'.repeat(308)}`)).toBe(false);
+    expect(isExactNumberText(`1${'0'.repeat(308)}`)).toBe(true);
+    expect(isExactNumberText(`1${'0'.repeat(399)}`)).toBe(true);
+    expect(isExactNumberText(`1${'0'.repeat(400)}`)).toBe(false);
   });
 });
 
@@ -281,5 +312,305 @@ describe('a number’s text in a language that groups nothing', () => {
     expect(localeNumberText('1,234', '', '.')).toBeUndefined();
     expect(localeNumberText('.', ',', '.')).toBeUndefined();
     expect(localeNumberText('-', ',', '.')).toBeUndefined();
+  });
+});
+
+describe('309-digit exact text never leaks Infinity, NaN, wrong 0, or undefined', () => {
+  const big309 = '9'.repeat(309) as `${number}`;
+  const big310a = `1${'0'.repeat(309)}` as `${number}`;
+  const big310b = `2${'0'.repeat(309)}` as `${number}`;
+
+  it('formatNumber returns the raw exact digits instead of ∞ across plain, percent, and unit styles', () => {
+    expect(formatNumber(big309, undefined, 'en-US')).toBe(big309);
+    expect(formatNumber(big309, { style: 'percent' }, 'en-US')).toBe(big309);
+    expect(
+      formatNumber(big309, { style: 'unit', unit: 'second' }, 'en-US'),
+    ).toBe(big309);
+  });
+
+  it('projectSummaries returns null instead of Infinity for page AVG over 309-digit exact text', () => {
+    const def = ordersDefinition();
+    const summary = projectSummaries(
+      def,
+      recordConfig({
+        summaries: [{ field: 'amount', function: AggregationFunctions.AVG }],
+      }),
+      {
+        scope: 'page',
+        rows: [
+          { id: '1', amount: big309 },
+          { id: '2', amount: big309 },
+        ],
+      },
+    );
+    expect(summary.cells[0]?.value).toBeNull();
+  });
+
+  it('metricMath (changeOf, deltaOf, derived expressions) never emits Infinity, NaN, or wrong 0', () => {
+    expect(changeOf(big310a, big309)).toEqual({ delta: 1, ratio: null });
+    expect(changeOf(5, 0)).toEqual({ delta: 5, ratio: null });
+    expect(changeOf(1e308, -1e308)).toBeNull();
+    expect(changeOf(1e308, 1e-308)).toEqual({ delta: 1e308, ratio: null });
+    expect(
+      changeOf(`1${'0'.repeat(308)}` as `${number}`, '1e-308' as `${number}`),
+    ).toBeNull();
+    expect(deltaOf(10, 5, 'delta')).toBe(5);
+    expect(deltaOf(10, 5, 'percent')).toBe(1);
+    expect(deltaOf(10, 0, 'percent')).toBeNull();
+    expect(deltaOf(big310b, big309, 'percent')).toBeNull();
+    expect(deltaOf(big310a, big309, 'percent')).toBeNull();
+    expect(deltaOf(1e308, -1e308, 'delta')).toBeNull();
+    expect(deltaOf(1e308, 1e-308, 'percent')).toBeNull();
+    expect(deltaOf(big309, '1', 'percent')).toBeNull();
+    expect(
+      deltaOf(
+        `1${'0'.repeat(308)}` as `${number}`,
+        `0.${'0'.repeat(307)}1` as `${number}`,
+        'percent',
+      ),
+    ).toBeNull();
+
+    const config: AnalysisViewConfig = analysisConfig({
+      groups: [],
+      metrics: [
+        {
+          alias: 'big',
+          type: AggregationMetricTypes.NUMERIC,
+          function: AggregationFunctions.SUM,
+          expression: {
+            type: AggregationExpressionTypes.FIELD,
+            field: 'amount',
+          },
+        },
+        { alias: 'cnt', type: AggregationMetricTypes.COUNT },
+        {
+          alias: 'nonExactAdd',
+          type: AggregationMetricTypes.DERIVED,
+          expression: {
+            type: DerivedExpressionTypes.BINARY,
+            operator: AggregationExpressionOperators.ADD,
+            left: { type: DerivedExpressionTypes.CONSTANT, value: 1e308 },
+            right: { type: DerivedExpressionTypes.CONSTANT, value: 1e308 },
+          },
+        },
+        {
+          alias: 'nonExactAddOk',
+          type: AggregationMetricTypes.DERIVED,
+          expression: {
+            type: DerivedExpressionTypes.BINARY,
+            operator: AggregationExpressionOperators.ADD,
+            left: { type: DerivedExpressionTypes.CONSTANT, value: 3 },
+            right: { type: DerivedExpressionTypes.CONSTANT, value: 4 },
+          },
+        },
+        {
+          alias: 'nonExactSub',
+          type: AggregationMetricTypes.DERIVED,
+          expression: {
+            type: DerivedExpressionTypes.BINARY,
+            operator: AggregationExpressionOperators.SUBTRACT,
+            left: { type: DerivedExpressionTypes.CONSTANT, value: 1e308 },
+            right: { type: DerivedExpressionTypes.CONSTANT, value: -1e308 },
+          },
+        },
+        {
+          alias: 'nonExactSubOk',
+          type: AggregationMetricTypes.DERIVED,
+          expression: {
+            type: DerivedExpressionTypes.BINARY,
+            operator: AggregationExpressionOperators.SUBTRACT,
+            left: { type: DerivedExpressionTypes.CONSTANT, value: 9 },
+            right: { type: DerivedExpressionTypes.CONSTANT, value: 4 },
+          },
+        },
+        {
+          alias: 'div',
+          type: AggregationMetricTypes.DERIVED,
+          expression: {
+            type: DerivedExpressionTypes.BINARY,
+            operator: AggregationExpressionOperators.DIVIDE,
+            left: { type: DerivedExpressionTypes.METRIC_REF, metric: 'cnt' },
+            right: { type: DerivedExpressionTypes.METRIC_REF, metric: 'big' },
+          },
+        },
+        {
+          alias: 'divZero',
+          type: AggregationMetricTypes.DERIVED,
+          expression: {
+            type: DerivedExpressionTypes.BINARY,
+            operator: AggregationExpressionOperators.DIVIDE,
+            left: { type: DerivedExpressionTypes.METRIC_REF, metric: 'cnt' },
+            right: { type: DerivedExpressionTypes.CONSTANT, value: 0 },
+          },
+        },
+        {
+          alias: 'divOverflow',
+          type: AggregationMetricTypes.DERIVED,
+          expression: {
+            type: DerivedExpressionTypes.BINARY,
+            operator: AggregationExpressionOperators.DIVIDE,
+            left: { type: DerivedExpressionTypes.CONSTANT, value: 1e308 },
+            right: { type: DerivedExpressionTypes.CONSTANT, value: 1e-308 },
+          },
+        },
+        {
+          alias: 'mul',
+          type: AggregationMetricTypes.DERIVED,
+          expression: {
+            type: DerivedExpressionTypes.BINARY,
+            operator: AggregationExpressionOperators.MULTIPLY,
+            left: { type: DerivedExpressionTypes.METRIC_REF, metric: 'big' },
+            right: { type: DerivedExpressionTypes.CONSTANT, value: 2 },
+          },
+        },
+        {
+          alias: 'mulRight',
+          type: AggregationMetricTypes.DERIVED,
+          expression: {
+            type: DerivedExpressionTypes.BINARY,
+            operator: AggregationExpressionOperators.MULTIPLY,
+            left: { type: DerivedExpressionTypes.CONSTANT, value: 2 },
+            right: { type: DerivedExpressionTypes.METRIC_REF, metric: 'big' },
+          },
+        },
+        {
+          alias: 'mulOverflow',
+          type: AggregationMetricTypes.DERIVED,
+          expression: {
+            type: DerivedExpressionTypes.BINARY,
+            operator: AggregationExpressionOperators.MULTIPLY,
+            left: { type: DerivedExpressionTypes.CONSTANT, value: 1e308 },
+            right: { type: DerivedExpressionTypes.CONSTANT, value: 2 },
+          },
+        },
+        {
+          alias: 'ratio',
+          type: AggregationMetricTypes.DERIVED,
+          expression: {
+            type: DerivedExpressionTypes.BINARY,
+            operator: AggregationExpressionOperators.DIVIDE,
+            left: { type: DerivedExpressionTypes.METRIC_REF, metric: 'big' },
+            right: { type: DerivedExpressionTypes.METRIC_REF, metric: 'big' },
+          },
+        },
+      ],
+    });
+    const big308 = '9'.repeat(308) as `${number}`;
+    const projected = summed(
+      config,
+      [
+        { big: big308, cnt: 5 },
+        { big: big308, cnt: 5 },
+      ],
+      () => [],
+      ['big'],
+    );
+    expect(projected.big).toBe(`1${'9'.repeat(307)}8`);
+    expect(projected.nonExactAdd).toBeNull();
+    expect(projected.nonExactAddOk).toBe(7);
+    expect(projected.nonExactSub).toBeNull();
+    expect(projected.nonExactSubOk).toBe(5);
+    expect(projected.div).toBeNull();
+    expect(projected.divZero).toBeNull();
+    expect(projected.divOverflow).toBeNull();
+    expect(projected.mul).toBeNull();
+    expect(projected.mulRight).toBeNull();
+    expect(projected.mulOverflow).toBeNull();
+    expect(projected.ratio).toBeNull();
+  });
+
+  it('foldOther returns null instead of Infinity or NaN when totals or parts exceed double range', () => {
+    const config: AnalysisViewConfig = analysisConfig({
+      groups: [
+        { alias: 'day', field: 'day', type: AggregationGroupTypes.TERMS },
+        { alias: 'region', field: 'region', type: AggregationGroupTypes.TERMS },
+      ],
+      metrics: [
+        {
+          alias: 'sum',
+          type: AggregationMetricTypes.NUMERIC,
+          function: AggregationFunctions.SUM,
+          expression: {
+            type: AggregationExpressionTypes.FIELD,
+            field: 'amount',
+          },
+        },
+      ],
+      chart: {
+        type: 'bar',
+        cartesian: { x: 'day', splitBy: 'region', series: [{ metric: 'sum' }] },
+      },
+    });
+    const count = CHART_COLOR_SLOTS + 2;
+    const series = Array.from({ length: count }, (_, i) => ({
+      key: `s${i}`,
+      label: `S${i}`,
+      metric: 'sum',
+    }));
+    const values = Object.fromEntries(series.map((s, i) => [s.key, count - i]));
+    const readOff = new Map([
+      ['s0', new Map([['2026-01-01', { day: '2026-01-01', sum: big309 }]])],
+    ]);
+    const result = foldOther(
+      {
+        type: 'cartesian',
+        chart: 'bar',
+        series,
+        points: [{ x: '2026-01-01', values }],
+      },
+      config,
+      [{ day: '2026-01-01', sum: 1000 }],
+      ['sum'],
+      readOff,
+    );
+    expect(result.points[0]?.values[OTHER_SERIES_KEY]).toBeNull();
+
+    // Cancelling 309-digit parts leave a finite rest without clamping against an infinite scale.
+    const cancellingReadOff = new Map([
+      ['s0', new Map([['2026-01-01', { day: '2026-01-01', sum: big309 }]])],
+      [
+        's1',
+        new Map([
+          [
+            '2026-01-01',
+            { day: '2026-01-01', sum: `-${big309}` as `${number}` },
+          ],
+        ]),
+      ],
+    ]);
+    const cancelled = foldOther(
+      {
+        type: 'cartesian',
+        chart: 'bar',
+        series,
+        points: [{ x: '2026-01-01', values }],
+      },
+      config,
+      [{ day: '2026-01-01', sum: 1000 }],
+      ['sum'],
+      cancellingReadOff,
+    );
+    expect(cancelled.points[0]?.values[OTHER_SERIES_KEY]).toBe(
+      1000 -
+        (count - 2 + (count - 3) + (count - 4) + (count - 5) + (count - 6)),
+    );
+  });
+
+  it('numberFieldKind.describe returns blank when a BETWEEN bound is unreadable on a non-exact field', () => {
+    const field: FieldDefinition = {
+      name: 'qty',
+      label: 'Qty',
+      kind: 'number',
+    };
+    const described = numberFieldKind.describe({
+      leaf: {
+        field: 'qty',
+        operator: FilterOperators.BETWEEN,
+        value: [5, big309],
+      },
+      field,
+      kinds: builtinFieldKindRegistry,
+    });
+    expect(described).toEqual({ text: 'Qty', value: { kind: 'blank' } });
   });
 });

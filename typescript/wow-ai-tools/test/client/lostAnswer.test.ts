@@ -623,9 +623,9 @@ describe('a write the service did decide, or that never left', () => {
     const answer = JSON.stringify({
       ...resultOf('of-the-saga'),
       commandId: 'cmd-2',
-      hop: { stage: 'handled' },
+      hop: { stage: 'handled', subscription: 'billing.invoice' },
       status: 'succeeded',
-      version: '#',
+      results: { total: '#' },
     }).replace('"#"', '9007199254740993');
     const told = await service.ask(COMMAND, {
       answer: () =>
@@ -636,7 +636,7 @@ describe('a write the service did decide, or that never left', () => {
     expect(told).toMatchObject({
       ok: true,
       requestId: service.sent[0],
-      version: '9007199254740993',
+      results: { total: '9007199254740993' },
     });
   });
 
@@ -694,7 +694,10 @@ describe('a write the service did decide, or that never left', () => {
   });
 
   it.each<[string, object]>([
-    ['a handler past its commit', { hop: { stage: 'handled' } }],
+    [
+      'a handler past its commit',
+      { hop: { stage: 'handled', subscription: 'billing.invoice' } },
+    ],
     ['a command a saga derived from it', { commandId: 'cmd-2' }],
   ])(
     'is of unknown outcome when the wait ran out at %s',
@@ -729,7 +732,7 @@ describe('a write the service did decide, or that never left', () => {
       'its subscription parked',
       500,
       {
-        hop: { stage: 'handled' },
+        hop: { stage: 'handled', subscription: 'billing.invoice' },
         status: 'failed',
         error: { code: 'wow.subscription.parked', message: 'parked' },
       },
@@ -738,7 +741,7 @@ describe('a write the service did decide, or that never left', () => {
       'a handler of its commit rejected it',
       403,
       {
-        hop: { stage: 'handled' },
+        hop: { stage: 'handled', subscription: 'billing.invoice' },
         status: 'rejected',
         error: { code: 'billing.no-account', message: 'No account' },
       },

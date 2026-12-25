@@ -262,8 +262,8 @@ describe("a dataset's decimals, read as its descriptor declares them (#9023)", (
         );
       if (kind === 'single') return json('{"amount":123456789012345678.9012}');
       return sseResponse(
-        'data:{"amount":123456789012345678.9012}\n\n' +
-          'data:{"amount":0.1}\n\n' +
+        'event:row\ndata:{"amount":123456789012345678.9012}\n\n' +
+          'event:row\ndata:{"amount":0.1}\n\n' +
           'event:end\ndata:{"reason":"complete"}\n\n',
       );
     });

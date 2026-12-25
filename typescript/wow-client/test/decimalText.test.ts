@@ -14,7 +14,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { doubleHolds, plainNumber } from '../src/decimalText.js';
+import { doubleHolds, finiteNumberOf, isExactNumberText } from '../src/dsl.js';
+import { plainNumber } from '../src/decimalText.js';
 
 /**
  * A number's text against a double, as a dataset's client reads a decimal
@@ -35,6 +36,54 @@ const HELD = (
 describe('doubleHolds', () => {
   it.each(HELD)('%s → %s', (text, held) => {
     expect(doubleHolds(text)).toBe(held);
+  });
+});
+
+describe('isExactNumberText and finiteNumberOf', () => {
+  it('accepts up to 400 integer and 400 fractional digits, including 309-digit integers', () => {
+    const digits309 = `2${'0'.repeat(308)}`;
+    expect(isExactNumberText('0')).toBe(true);
+    expect(isExactNumberText('-0')).toBe(true);
+    expect(isExactNumberText('9007199254740993')).toBe(true);
+    expect(isExactNumberText(digits309)).toBe(true);
+    expect(isExactNumberText(`-${digits309}`)).toBe(true);
+    expect(isExactNumberText('9'.repeat(400))).toBe(true);
+    expect(isExactNumberText('9'.repeat(401))).toBe(false);
+    expect(isExactNumberText(`0.${'0'.repeat(399)}1`)).toBe(true);
+    expect(isExactNumberText(`0.${'0'.repeat(400)}1`)).toBe(false);
+    expect(isExactNumberText(`${'9'.repeat(400)}.${'9'.repeat(400)}`)).toBe(
+      true,
+    );
+    for (const invalid of [
+      '',
+      ' ',
+      '01',
+      '+1',
+      '.5',
+      '5.',
+      '1e3',
+      'Infinity',
+      'NaN',
+      42,
+      null,
+      undefined,
+    ]) {
+      expect(isExactNumberText(invalid), String(invalid)).toBe(false);
+    }
+  });
+
+  it('returns finite numbers and never Infinity for overflowing exact texts', () => {
+    const digits309 = `2${'0'.repeat(308)}`;
+    expect(finiteNumberOf('0')).toBe(0);
+    expect(finiteNumberOf('-12.5')).toBe(-12.5);
+    expect(finiteNumberOf('9007199254740993')).toBe(9007199254740992);
+    expect(finiteNumberOf(`1${'0'.repeat(308)}`)).toBe(1e308);
+    expect(finiteNumberOf(digits309)).toBeUndefined();
+    expect(finiteNumberOf(`-${digits309}`)).toBeUndefined();
+    expect(finiteNumberOf('9'.repeat(309))).toBeUndefined();
+    expect(finiteNumberOf('')).toBeUndefined();
+    expect(finiteNumberOf('1e3')).toBeUndefined();
+    expect(finiteNumberOf('Infinity')).toBeUndefined();
   });
 });
 

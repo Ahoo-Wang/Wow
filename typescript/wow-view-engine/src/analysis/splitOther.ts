@@ -30,6 +30,7 @@ import {
 import {
   exactDecimalDiff,
   exactDecimalSum,
+  finiteNumberOf,
   isExactNumberText,
 } from '../model/values.js';
 import { limitBounds } from './limitBounds.js';
@@ -290,26 +291,24 @@ export function foldOther(
 function remainder(
   total: number | `${number}`,
   parts: readonly (number | `${number}`)[],
-): number {
+): number | null {
   // In exact decimals over the numbers as written — the row's exact text
   // where it has one — so an amount of eleven digits keeps its cents and
   // nothing is left of a double's residue to clamp (#9906).
-  const whole = Number(total);
   const taken = exactDecimalSum(parts);
   const exact = taken === null ? null : exactDecimalDiff(total, taken);
-  const rest =
-    exact === null
-      ? parts.reduce<number>((left, part) => left - Number(part), whole)
-      : Number(exact);
+  const rest = exact === null ? undefined : finiteNumberOf(exact);
+  if (rest === undefined) return null;
   // A whole the row holds as exact text carries no residue. One a double
   // sum gave carries that sum's: a few units in the last place of the
   // largest number in it, never a rest anyone measured (#9906).
   if (typeof total === 'string') return rest;
   const scale = Math.max(
-    Math.abs(whole),
+    Math.abs(total),
     ...parts.map(part => Math.abs(Number(part))),
   );
-  return Math.abs(rest) <= scale * Number.EPSILON * (parts.length + 1)
+  return Number.isFinite(scale) &&
+    Math.abs(rest) <= scale * Number.EPSILON * (parts.length + 1)
     ? 0
     : rest;
 }

@@ -403,8 +403,13 @@ const CASES: Record<string, () => unknown> = {
   'pagination (partial)': () => pagination({ index: 3 }),
 };
 
-/** Descriptor reader helpers exported from `/dsl`, not wire query builders. */
-const DESCRIPTOR_HELPERS = new Set(['sensitivityLevelOf']);
+/** Descriptor and exact-number helpers exported from `/dsl`, not wire query builders. */
+const DESCRIPTOR_HELPERS = new Set([
+  'sensitivityLevelOf',
+  'doubleHolds',
+  'finiteNumberOf',
+  'isExactNumberText',
+]);
 
 /** Every builder name the `/dsl` entry offers, as `CASES` spells it. */
 function builderNames(): string[] {

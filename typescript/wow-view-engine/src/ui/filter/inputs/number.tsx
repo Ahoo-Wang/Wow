@@ -22,6 +22,7 @@ import {
 } from '../../../filter/index.js';
 import {
   doubleHolds,
+  finiteNumberOf,
   isExactNumberText,
   type FieldDefinition,
 } from '../../../model/index.js';
@@ -467,5 +468,5 @@ function endOf(value: unknown): NumberValue | null {
  */
 function numberOrBlank(value: unknown): number | null {
   if (isFiniteNumber(value)) return value;
-  return isExactNumberText(value) ? Number(value) : null;
+  return isExactNumberText(value) ? (finiteNumberOf(value) ?? null) : null;
 }

@@ -14,8 +14,8 @@
 /**
  * The list-stream hook through a real Fetcher and wow-client's event-stream
  * extractor, against a fake `fetch` that answers the way a Wow server does:
- * rows as unnamed events, a failure midway as one last event named by its
- * error code, and JSON unless the request accepts `text/event-stream`.
+ * rows as `row` events, a failure midway as one last `error` event, and JSON
+ * unless the request accepts `text/event-stream`.
  */
 
 import { StrictMode } from 'react';

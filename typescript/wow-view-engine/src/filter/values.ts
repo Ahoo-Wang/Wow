@@ -21,6 +21,7 @@ import {
   ComparisonOperators,
   compareNumbers,
   doubleHolds,
+  finiteNumberOf,
   isExactNumberText,
   type DateDiffUnitName,
   type FieldDefinition,
@@ -259,7 +260,9 @@ export function readNumber(
 ): NumberValue | undefined {
   if (isFiniteNumber(value)) return value;
   if (!isExactNumberText(value)) return undefined;
-  return isExactField(field) && !doubleHolds(value) ? value : Number(value);
+  return isExactField(field) && !doubleHolds(value)
+    ? value
+    : finiteNumberOf(value);
 }
 
 /** Whether the source reads `field`'s numbers exactly. */

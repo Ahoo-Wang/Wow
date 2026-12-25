@@ -1,5 +1,5 @@
 {
-  "$comment": "Which number texts a double holds: Number(text) writes back as the same decimal value. One table for wow-client's doubleHolds (src/decimalText.ts) and the view engine's (src/model/values.ts), #9023.",
+  "$comment": "Which number texts a double holds: Number(text) writes back as the same decimal value. One table for wow-client's doubleHolds (src/decimalText.ts, re-exported from @ahoo-wang/wow-client/dsl and consumed by wow-view-engine), #9023.",
   "rows": [
     ["42", true],
     ["-42", true],

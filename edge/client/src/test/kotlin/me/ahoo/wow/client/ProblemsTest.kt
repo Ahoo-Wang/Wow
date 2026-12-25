@@ -579,4 +579,41 @@ class ProblemsTest {
         detail.assert().isEqualTo("d".repeat(511))
         runCatching { detail.encodeToByteArray(throwOnInvalidSequence = true) }.isSuccess.assert().isTrue()
     }
+
+    @Test
+    fun `unreadable nested result marks resultUnreadable and is preserved by suppressing`() {
+        val unreadable = read(
+            422,
+            """{"code":"shop.full","retry":"none","result":{"format":2,"status":"rejected"}}""",
+        )
+        unreadable.result.assert().isNull()
+        unreadable.resultUnreadable.assert().isTrue()
+        unreadable.mayHaveCommitted.assert().isTrue()
+        unreadable.tellsOutcome.assert().isFalse()
+
+        val suppressed = unreadable.suppressing(IllegalStateException("later failure"))
+        suppressed.resultUnreadable.assert().isTrue()
+        suppressed.mayHaveCommitted.assert().isTrue()
+        suppressed.tellsOutcome.assert().isFalse()
+
+        val voided = read(
+            409,
+            """{"code":"wow.command.request-voided","retry":"none","result":{"format":2,"status":"rejected"}}""",
+        )
+        voided.result.assert().isNull()
+        voided.resultUnreadable.assert().isTrue()
+        voided.mayHaveCommitted.assert().isFalse()
+        voided.tellsOutcome.assert().isTrue()
+
+        listOf("null", "\"x\"", "[]", "42").forEach { rawResult ->
+            val nonObject = read(422, """{"code":"shop.full","retry":"none","result":$rawResult}""")
+            nonObject.result.assert().describedAs(rawResult).isNull()
+            nonObject.resultUnreadable.assert().describedAs(rawResult).isFalse()
+            nonObject.mayHaveCommitted.assert().describedAs(rawResult).isFalse()
+        }
+
+        val spoofed = read(422, """{"code":"shop.full","retry":"none","resultUnreadable":true}""")
+        spoofed.resultUnreadable.assert().isFalse()
+        spoofed.mayHaveCommitted.assert().isFalse()
+    }
 }

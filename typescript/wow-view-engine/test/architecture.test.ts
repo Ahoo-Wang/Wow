@@ -1068,6 +1068,7 @@ describe('architecture', () => {
       // The engine speaks the query language alone except for the explicitly
       // named integration modules below (D623/D624):
       // - `runtime/requestId.ts`: `newRequestId` (UUIDv7 alignment).
+      // - `runtime/settleAction.ts`: `mayHaveCommitted` from `/errors` (zero HTTP code).
       // - Dataset directory cache, view-store capabilities probe,
       //   `createWowViewApp`, and `QuickAnalysis` / `useQuickDataset`: use the
       //   L0 `DatasetClient` contract from `@ahoo-wang/wow-client`.
@@ -1084,6 +1085,12 @@ describe('architecture', () => {
         !entry.namespace &&
         entry.names.length === 1 &&
         entry.names[0] === 'newRequestId';
+      const actionOutcome = (file: SourceFile, entry: Import) =>
+        relative(src, file.path) === join('runtime', 'settleAction.ts') &&
+        entry.specifier === `${WOW}/errors` &&
+        !entry.namespace &&
+        entry.names.length === 1 &&
+        entry.names[0] === 'mayHaveCommitted';
       const datasetIntegration = (file: SourceFile, entry: Import) =>
         allowedRootFiles.has(relative(src, file.path)) &&
         entry.specifier === WOW &&
@@ -1095,6 +1102,7 @@ describe('architecture', () => {
               entry.specifier.startsWith(WOW) &&
               entry.specifier !== `${WOW}/dsl` &&
               !requestIds(file, entry) &&
+              !actionOutcome(file, entry) &&
               !datasetIntegration(file, entry),
           )
           .map(({ specifier }) => `${describePath(file)} -> ${specifier}`),

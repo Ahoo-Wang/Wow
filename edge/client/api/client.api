@@ -25,21 +25,18 @@ public final class me/ahoo/wow/client/AccessResolveRequest {
 	public static final field Companion Lme/ahoo/wow/client/AccessResolveRequest$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAggregate ()Lme/ahoo/wow/api/aggregate/AggregateType;
-	public final fun getPolicyVersion ()Ljava/lang/String;
 	public final fun getQueryType ()Ljava/lang/String;
 	public final fun getService ()Ljava/lang/String;
 	public fun hashCode ()I
 	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;)Lme/ahoo/wow/client/AccessResolveRequest;
 	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/client/AccessResolveRequest;
-	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/client/AccessResolveRequest;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/client/AccessResolveRequest$Companion {
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;)Lme/ahoo/wow/client/AccessResolveRequest;
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/client/AccessResolveRequest;
-	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/client/AccessResolveRequest;
-	public static synthetic fun of$default (Lme/ahoo/wow/client/AccessResolveRequest$Companion;Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/client/AccessResolveRequest;
+	public static synthetic fun of$default (Lme/ahoo/wow/client/AccessResolveRequest$Companion;Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/client/AccessResolveRequest;
 }
 
 public final class me/ahoo/wow/client/AccessResolveResult {

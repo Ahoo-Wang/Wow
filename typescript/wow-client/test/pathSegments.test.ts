@@ -19,9 +19,11 @@
  * is the runtime's own.
  */
 
+import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { describe, expect, it } from 'vitest';
 import { listQuery } from '../src/dsl.js';
+import { pathSegment } from '../src/http.js';
 import {
   type AggregateType,
   CommandClient,
@@ -56,7 +58,7 @@ describe('an id a path cannot carry', () => {
       { fetcher },
       { manifest: TEST_MANIFEST },
     );
-    for (const id of ['.', '..']) {
+    for (const id of ['.', '..', 'a/../b', '..;x', 'a\\..\\b']) {
       await expect(
         commands.wait({ command: 'c.a.X', aggregateId: id }),
       ).rejects.toThrow(TypeError);
@@ -102,6 +104,35 @@ describe('an id a path cannot carry', () => {
       expect(() => datasets.dataset('c', id)).toThrow(TypeError);
     }
     expect(sent(received)).toEqual([]);
+  });
+
+  it('matches the shared cross-language path segment table', () => {
+    const table = JSON.parse(
+      readFileSync(
+        new URL(
+          '../../../edge/client/src/test/resources/path-segments.json',
+          import.meta.url,
+        ),
+        'utf8',
+      ),
+    ) as {
+      readonly cases: readonly {
+        readonly what: string;
+        readonly value: string;
+        readonly allowed: boolean;
+      }[];
+    };
+    expect(table.cases.length).toBeGreaterThan(0);
+    for (const row of table.cases) {
+      if (row.allowed) {
+        expect(() => pathSegment(row.value, 'The id'), row.what).not.toThrow();
+      } else {
+        expect(() => pathSegment(row.value, 'The id'), row.what).toThrow(
+          TypeError,
+        );
+      }
+    }
+    expect(() => pathSegment('\uD800', 'The id')).toThrow(TypeError);
   });
 });
 
