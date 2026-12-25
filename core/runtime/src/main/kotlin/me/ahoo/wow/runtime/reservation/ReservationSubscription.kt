@@ -24,20 +24,17 @@ import me.ahoo.wow.runtime.subscription.UndecodableEntryException
 import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
+import me.ahoo.wow.spi.reservation.KeyReservations
 import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
-import me.ahoo.wow.spi.reservation.ReservationStore
 
 /**
  * The built-in `reservation` subscription of one bounded [context]: confirms the keys a
  * committed entry reserved (held already or not), then releases the keys it released, as the kernel records them in
  * the stream itself ([me.ahoo.wow.spi.log.EventStreamRecord.keyChanges]).
- * The kernel's after-append actions are only the fast path; this subscription applies them when they never ran,
- * because the process crashed between the append and them, they failed, or the append was answered unknown, so a
- * committed fact keeps a key it gave up for no longer than the subscription takes to reach it. Its pending
- * reservation's expiry does not free the key meanwhile: a reservation of another owner looks the holder's request up
- * in the log first, and confirms the key for the fact it finds.
+ * It alone confirms a key, by the hold the entry names; the kernel's own release after an append is only the fast path.
+ * Until it reaches an entry, the entry's hold keeps the key: whoever asks for it looks the hold up in the log first,
+ * expired or not ([KeyReservations]).
  *
  * Register [subscription] in the context's [me.ahoo.wow.runtime.subscription.SubscriptionRuntime]: it then runs on
  * each partition's owner, checkpoints and parks like any subscription. A store that keeps failing parks the
@@ -45,27 +42,26 @@ import me.ahoo.wow.spi.reservation.ReservationStore
  *
  * - **Owner and scope**: the entry's aggregate, field by field, and the key's scope in its context and tenant (or
  *   across tenants for a system key, [ReservationScope.of]), as the kernel reserves.
- * - **Idempotent**: confirming a key its owner holds confirmed changes nothing, and releasing one it no longer holds
- *   does nothing, so a replay is harmless; a release frees only a key no later entry confirmed, so replaying an
- *   old rename (`A→B`, then `B→A`) never frees the key the later entry confirmed again (it may hold the old key back
- *   until the later entry is replayed and releases it), and neither a replayed confirmation nor a replayed release
- *   gives up the hold of an attempt at a later version, which reserved the key again and may commit with it (#8497);
- *   neither ever touches another owner's key, so an old owner running beside
- *   the new one never takes a key from the owner that holds it now. A confirmation gets a free key back
- *   for the committed fact. A key another owner holds is lost to it, which is logged as an error and passed over:
- *   parking cannot get it back. A pending reservation's expiry never causes it: a taker voids the holder's request
- *   before it takes the key, so an append of it still in flight then commits nothing (#8491). It takes two committed
- *   facts of a key, the later confirmation then finding the earlier ([ReservationStore.confirm]).
- * - **Keys it cannot read**: an entry whose changed keys this version cannot read parks its aggregate here, at once and
- *   alone, as an entry it cannot decode does; no other subscription reads them, so none is held back.
- * - **Expiry**: a pending reservation that no entry carries is never confirmed: the attempt crashed before appending,
- *   or committed without the key, which its decision released again, and crashed before giving it up. It expires in the
- *   store, and the next reservation of the key, finding that its request did not commit with the key, takes it over.
+ * - **Idempotent**: a confirmation whose hold is gone does nothing when the key is its owner's by a commit, or its
+ *   owner released it since; a release frees only what its owner's commits up to it took. So replaying an old rename
+ *   (`A→B`, then `B→A`) never frees the key a later entry took again, nor the hold of an attempt at a later version
+ *   (#8497), and never touches another aggregate's key. That there is nothing to do is only taken from what a majority
+ *   of the store holds, so the checkpoint never moves past a change a failover takes back.
+ * - **A lost key** (#10328): a commit whose hold is gone though it should be there. A free key is not taken back, since
+ *   someone may have been told it is free. Once every other key of the entry is settled, it is logged as an error,
+ *   observed, and parks its aggregate here at once ([ReservationLostException]). An expiry never causes it: a taker
+ *   voids the holder's request before it takes the key, so an append of it still in flight then commits nothing (#8491).
+ * - **Keys it cannot read**: an entry whose changed keys this version cannot read, or that names no hold for them, parks
+ *   its aggregate here, at once and alone, as an entry it cannot decode does; no other subscription reads them, so none
+ *   is held back.
+ * - **Expiry**: a hold that no entry names is never confirmed: the attempt crashed before appending, or committed
+ *   without the key, which its decision released again, and crashed before giving it up. It expires, and the next
+ *   reservation of the key takes it over.
  */
 @InternalWowApi
 class ReservationSubscription(
     private val context: String,
-    private val store: ReservationStore,
+    private val keys: KeyReservations,
     /** Told of each key a committed fact lost ([ObservedEvent.ReservationLost]). */
     private val observer: Observer = Observer.NONE,
 ) {
@@ -81,27 +77,32 @@ class ReservationSubscription(
 
     private suspend fun apply(entry: SubscribedEntry) {
         val changes = entry.stream.keyChanges ?: return
-        val owner = entry.ref
-        for (key in reservedIn(changes)) {
-            val scope = ReservationScope.of(owner, key)
-            val outcome = store.confirm(scope, key.digest, owner, entry.version)
-            if (outcome is ConfirmOutcome.Taken) {
-                logger.error {
-                    "${entry.ref}@${entry.version} reserved a key in $scope, which ${outcome.by.owner} holds: the " +
-                        "committed fact lost its key."
-                }
-                observer.observed(ObservedEvent.ReservationLost(context))
-            }
-        }
+        val (hold, reserved) = reservedIn(changes)
+        // Every key first, the released ones too: a key lost keeps no other of the entry unsettled.
+        val lost = reserved.mapNotNull { key -> lossOf(entry, key, checkNotNull(hold)) }
         for (key in changes.released) {
-            store.release(ReservationScope.of(owner, key), key.digest, owner, entry.version)
+            keys.release(ReservationScope.of(entry.ref, key), key.digest, entry.ref, entry.version, majority = true)
         }
+        lost.firstOrNull()?.let { throw it }
     }
 
-    /** The keys [changes] reserved, read here first: a text this version cannot read is its aggregate's own failure. */
+    /** Confirms [key], which [entry] reserved by [hold]; what it says when the key is lost, else null. */
+    private suspend fun lossOf(entry: SubscribedEntry, key: ReservationKey, hold: String): ReservationLostException? {
+        val confirmation = keys.confirm(ReservationScope.of(entry.ref, key), key, entry.ref, entry.version, hold)
+        if (!confirmation.lost) return null
+        val loss = ReservationLostException(entry.ref, entry.version, key.namespace, confirmation.holder)
+        logger.error { loss.message }
+        observer.observed(ObservedEvent.ReservationLost(context))
+        return loss
+    }
+
+    /**
+     * The keys [changes] reserved, and the hold it did by, read here first: a text this version cannot read is its
+     * aggregate's own failure.
+     */
     @Suppress("TooGenericExceptionCaught") // Reading it only parses a text: whatever that throws, it cannot be read.
-    private fun reservedIn(changes: KeyChanges): List<ReservationKey> = try {
-        changes.reserved
+    private fun reservedIn(changes: KeyChanges): Pair<String?, List<ReservationKey>> = try {
+        changes.hold to changes.reserved
     } catch (failure: RuntimeException) {
         throw UndecodableEntryException(failure)
     }

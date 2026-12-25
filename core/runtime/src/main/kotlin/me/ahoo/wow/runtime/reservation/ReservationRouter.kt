@@ -13,16 +13,9 @@
 
 package me.ahoo.wow.runtime.reservation
 
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
-import me.ahoo.wow.spi.reservation.Reservation
-import me.ahoo.wow.spi.reservation.ReservationAttempt
-import me.ahoo.wow.spi.reservation.ReservationLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
-import me.ahoo.wow.spi.reservation.ReserveOutcome
-import kotlin.time.Duration
 
 /**
  * The reservations of a context whose aggregates are in several log groups: an aggregate type's
@@ -38,41 +31,11 @@ internal class ReservationRouter(
     fun storeOf(type: AggregateType): ReservationStore =
         groups[type] ?: checkNotNull(default) { "The log group of $type has no ReservationStore." }
 
-    override suspend fun reserve(
-        scope: ReservationScope,
-        digest: String,
-        owner: AggregateRef,
-        attempt: ReservationAttempt,
-        ttl: Duration,
-    ): ReserveOutcome = storeOf(scope.type).reserve(scope, digest, owner, attempt, ttl)
+    override suspend fun read(scope: ReservationScope, digest: String, majority: Boolean): String? =
+        storeOf(scope.type).read(scope, digest, majority)
 
-    override suspend fun takeOver(
-        scope: ReservationScope,
-        digest: String,
-        owner: AggregateRef,
-        attempt: ReservationAttempt,
-        ttl: Duration,
-        expired: Reservation,
-    ): Reservation? = storeOf(scope.type).takeOver(scope, digest, owner, attempt, ttl, expired)
-
-    override suspend fun abandon(
-        scope: ReservationScope,
-        digest: String,
-        owner: AggregateRef,
-        attempt: ReservationAttempt,
-    ): Boolean = storeOf(scope.type).abandon(scope, digest, owner, attempt)
-
-    override suspend fun confirm(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int): ConfirmOutcome =
-        storeOf(scope.type).confirm(scope, digest, owner, version)
-
-    override suspend fun release(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int): Boolean =
-        storeOf(scope.type).release(scope, digest, owner, version)
-
-    override suspend fun find(scope: ReservationScope, digest: String): Reservation? =
-        storeOf(scope.type).find(scope, digest)
-
-    override suspend fun lookup(scope: ReservationScope, digest: String): ReservationLookup =
-        storeOf(scope.type).lookup(scope, digest)
+    override suspend fun replace(scope: ReservationScope, digest: String, before: String?, after: String?): Boolean =
+        storeOf(scope.type).replace(scope, digest, before, after)
 
     override fun toString(): String = "ReservationRouter(default=$default, groups=$groups)"
 

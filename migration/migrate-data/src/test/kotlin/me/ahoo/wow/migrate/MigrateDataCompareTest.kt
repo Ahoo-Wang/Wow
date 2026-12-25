@@ -19,7 +19,6 @@ import me.ahoo.wow.migrate.example.NineXCompensationExample
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.reservation.ReservationScope
-import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
@@ -66,17 +65,17 @@ internal class MigrateDataCompareTest : MigrateDataFixtures() {
         printed.assert().contains("PrepareKey order_no reservations done: 1 keys, 1 imported")
         val scope = ReservationScope.of(NineXExample.orderModel.type, id.tenantId, "order.no")
         val owner = NineXExample.orderModel.type.ref(id.tenantId, id.id)
-        reservationStore.find(scope, scope.digestOf("NO-1"))!!.owner.assert().isEqualTo(owner)
+        reservationStore.held(scope, "NO-1").assert().isEqualTo(owner)
         run("compare", "--config", config.toString()).assert().describedAs(printed).isEqualTo(MigrateData.OK)
         printed.assert().contains("PrepareKey order_no compared: 1 confirmed keys, 0 differ")
 
-        reservationStore.release(scope, scope.digestOf("NO-1"), owner, ReservationStore.ANY_VERSION)
+        reservationStore.free(scope, "NO-1", owner)
         run("compare", "--config", config.toString()).assert().isEqualTo(MigrateData.DIFFERS)
         printed.assert().contains("DIFFERS PrepareKey order_no/NO-1: 9.x $owner, V10 (none)")
             .contains("1 confirmed keys of the PrepareKeys [order_no] are not reserved for their owners in V10")
         // Resumable: the import is complete, so it reserves again only from a restart.
         run("import", "--config", config.toString(), "--restart").assert().isEqualTo(MigrateData.OK)
-        reservationStore.find(scope, scope.digestOf("NO-1"))!!.owner.assert().isEqualTo(owner)
+        reservationStore.held(scope, "NO-1").assert().isEqualTo(owner)
 
         // 9.x rolls the key back: compare reports V10 still holding it, and the final restart releases it, from the
         // keys the import recorded beside the checkpoint file.
@@ -85,7 +84,7 @@ internal class MigrateDataCompareTest : MigrateDataFixtures() {
         printed.assert().contains("DIFFERS PrepareKey order_no/NO-1: V10 $owner, which 9.x no longer confirms it to")
             .contains("1 imported keys are no longer confirmed to their owners in 9.x")
         run("import", "--config", config.toString(), "--restart").assert().isEqualTo(MigrateData.OK)
-        reservationStore.find(scope, scope.digestOf("NO-1")).assert().isNull()
+        reservationStore.held(scope, "NO-1").assert().isNull()
         run("compare", "--config", config.toString()).assert().isEqualTo(MigrateData.OK)
     }
 

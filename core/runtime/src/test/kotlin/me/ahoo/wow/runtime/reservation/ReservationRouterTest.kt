@@ -18,17 +18,9 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
-import me.ahoo.wow.spi.reservation.ReservationAttempt
-import me.ahoo.wow.spi.reservation.ReservationLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
-import me.ahoo.wow.spi.reservation.ReserveOutcome
+import me.ahoo.wow.spi.reservation.ReservationStore
 import org.junit.jupiter.api.Test
-import java.time.Clock
-import java.time.Instant
-import java.time.ZoneId
-import java.time.ZoneOffset
-import kotlin.time.Duration.Companion.minutes
 
 /** Each type's reservations in its log group's store (decision D307). */
 class ReservationRouterTest {
@@ -38,44 +30,30 @@ class ReservationRouterTest {
     @Test
     fun `each call goes to the store of the scope's type`(): Unit = runBlocking {
         val router = ReservationRouter.of(default, mapOf(INVOICE to invoices))!!
-        val invoice = ReservationScope.of(INVOICE, "t", "number")
-        val order = ReservationScope.of(ORDER, "t", "number")
-        val i1 = INVOICE.ref("t", "i-1")
-        val o1 = ORDER.ref("t", "o-1")
-        val held = (
-            router.reserve(
-                invoice,
-                NUMBER,
-                i1,
-                ReservationAttempt.of("h", "r-h", 1),
-                1.minutes
-            ) as ReserveOutcome.Reserved
-            ).reservation
-        router.reserve(
-            order,
-            NUMBER,
-            o1,
-            ReservationAttempt.of("h", "r-h", 1),
-            1.minutes
-        ).assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
-        // A live reservation is never taken over: the call reached the invoices' store, which refused it.
-        router.takeOver(
-            invoice,
-            NUMBER,
-            INVOICE.ref("t", "i-2"),
-            ReservationAttempt.of("h2", "r-h2", 1),
-            1.minutes,
-            held
-        ).assert().isNull()
-        invoices.find(invoice, NUMBER)?.owner.assert().isEqualTo(i1)
-        default.find(invoice, NUMBER).assert().isNull()
-        default.find(order, NUMBER)?.owner.assert().isEqualTo(o1)
-        router.confirm(invoice, NUMBER, i1, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
-        router.find(invoice, NUMBER)?.confirmed.assert().isEqualTo(true)
-        router.abandon(order, NUMBER, o1, ReservationAttempt.of("h", "r-h", 1)).assert().isTrue()
-        router.release(invoice, NUMBER, i1, 1).assert().isTrue()
-        router.find(invoice, NUMBER).assert().isNull()
+        router.replace(INVOICES, NUMBER, null, "{\"n\":1}").assert().isTrue()
+        router.replace(ORDERS, NUMBER, null, "{\"n\":2}").assert().isTrue()
+        invoices.rows().assert().isEqualTo(mapOf((INVOICES to NUMBER) to "{\"n\":1}"))
+        default.rows().assert().isEqualTo(mapOf((ORDERS to NUMBER) to "{\"n\":2}"))
+        router.read(INVOICES, NUMBER).assert().isEqualTo("{\"n\":1}")
+        router.replace(INVOICES, NUMBER, "{\"n\":2}", null).assert().isFalse()
+        router.replace(INVOICES, NUMBER, "{\"n\":1}", null).assert().isTrue()
+        router.read(INVOICES, NUMBER).assert().isNull()
         router.toString().assert().contains("ReservationRouter")
+    }
+
+    @Test
+    fun `a read of what a majority holds is one for the store too`(): Unit = runBlocking {
+        val asked = mutableListOf<Boolean>()
+        val told = object : ReservationStore by invoices {
+            override suspend fun read(scope: ReservationScope, digest: String, majority: Boolean): String? {
+                asked += majority
+                return invoices.read(scope, digest, majority)
+            }
+        }
+        val router = ReservationRouter.of(default, mapOf(INVOICE to told))!!
+        router.read(INVOICES, NUMBER)
+        router.read(INVOICES, NUMBER, majority = true)
+        asked.assert().containsExactly(false, true)
     }
 
     @Test
@@ -85,42 +63,17 @@ class ReservationRouterTest {
             ReservationRouter.of(default, mapOf(INVOICE to default)).assert().isSameAs(default)
             ReservationRouter.of(null, emptyMap()).assert().isNull()
             val router = ReservationRouter.of(null, mapOf(INVOICE to invoices))!!
-            assertThrownBy<IllegalStateException> {
-                runBlocking { router.find(ReservationScope.of(ORDER, "t", "number"), NUMBER) }
-            }
-            val invoiceScope = ReservationScope.of(INVOICE, "t", "number")
-            router.find(invoiceScope, NUMBER).assert().isNull()
-            router.lookup(invoiceScope, NUMBER).assert().isEqualTo(ReservationLookup.Absent)
+            assertThrownBy<IllegalStateException> { runBlocking { router.read(ORDERS, NUMBER) } }
+            router.read(INVOICES, NUMBER).assert().isNull()
         }
-
-    @Test
-    fun `lookup routes live, expired and absent reservations to the scope type's store`(): Unit = runBlocking {
-        var now = 1_700_000_000_000L
-        val clock = object : Clock() {
-            override fun millis(): Long = now
-            override fun instant(): Instant = Instant.ofEpochMilli(now)
-            override fun getZone(): ZoneId = ZoneOffset.UTC
-            override fun withZone(zone: ZoneId): Clock = this
-        }
-        val clockedInvoices = InMemoryReservationStore(clock)
-        val router = ReservationRouter.of(default, mapOf(INVOICE to clockedInvoices))!!
-        val invoice = ReservationScope.of(INVOICE, "t", "number")
-        val i1 = INVOICE.ref("t", "i-1")
-        router.lookup(invoice, NUMBER).assert().isEqualTo(ReservationLookup.Absent)
-        val held = (
-            router.reserve(invoice, NUMBER, i1, ReservationAttempt.of("h", "r-h", 1), 1.minutes)
-                as ReserveOutcome.Reserved
-            ).reservation
-        router.lookup(invoice, NUMBER).assert().isEqualTo(ReservationLookup.Live.of(held))
-        now += 1.minutes.inWholeMilliseconds
-        router.lookup(invoice, NUMBER).assert().isEqualTo(ReservationLookup.Expired.of(held))
-    }
 
     private companion object {
         val ORDER = AggregateType("sales", "order")
         val INVOICE = AggregateType("sales", "invoice")
+        val ORDERS = ReservationScope.of(ORDER, "t", "number")
+        val INVOICES = ReservationScope.of(INVOICE, "t", "number")
 
         /** One digest for the scopes of both types: the router tells them apart by the type. */
-        val NUMBER = ReservationScope.of(INVOICE, "t", "number").digestOf("n-1")
+        val NUMBER = INVOICES.digestOf("n-1")
     }
 }

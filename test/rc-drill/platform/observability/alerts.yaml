@@ -33,7 +33,7 @@ groups:
         # A subscription skipped or stopped at retained data.
         expr: sum by (service_name) (increase({__name__=~"wow_subscription_offset_gaps(_total)?"}[5m])) > 0
       - alert: WowReservationLosses
-        # A unique key two aggregates now both rely on.
+        # A commit lost a unique key it reserved: its aggregate is parked until an operator settles it.
         expr: sum by (service_name) (increase({__name__=~"wow_reservation_losses(_total)?"}[5m])) > 0
       - alert: WowNodeFatalErrors
         # A node met a fatal error of the JVM and handed its partitions off; it waits for its restart.

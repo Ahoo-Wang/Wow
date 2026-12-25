@@ -69,7 +69,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -375,9 +374,10 @@ class ScheduledCommandsTest {
 
     @Test
     fun `a node whose clock is ahead fires early, and the target waits for the due time`(): Unit = runBlocking {
-        val ahead = Clock.offset(Clock.systemUTC(), java.time.Duration.ofMillis(AHEAD_MILLIS))
-        val node = node("node-1", TimedBackends(), clock = ahead).also { it.start() }
+        val clock = ClockOfTwoNodes(AHEAD_MILLIS)
+        val node = node("node-1", TimedBackends(timers = { clock.timers() }), clock = clock).also { it.start() }
         node.send("o-1", PlaceOrder(payWithinMillis = 1_000))
+        clock.firing = true
         eventually { node.timer(order("o-1"), PAY_TIMEOUT)?.status == TimerStatus.FIRED }
         val timer = checkNotNull(node.timer(order("o-1"), PAY_TIMEOUT))
         val cancelled = node.streams("o-1").last()
@@ -398,27 +398,51 @@ class ScheduledCommandsTest {
         }
 
     /**
+     * The clocks of the node that fires a timer, [ahead] milliseconds ahead until it is [corrected], and of the node its
+     * target is on by then, which is right: a partition handed off while its timer is sent. The test runs both as one
+     * node, which has one clock, so this is the firing node's until it claimed a timer, and again once it settled it.
+     */
+    private class ClockOfTwoNodes(private val ahead: Long) : Clock() {
+        @Volatile
+        var firing = false
+
+        @Volatile
+        var corrected = false
+
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+        override fun withZone(zone: ZoneId): Clock = this
+        override fun instant(): Instant = Instant.now().plusMillis(if (firing && !corrected) ahead else 0)
+
+        fun timers(store: TimerStore = InMemoryTimerStore()): TimerStore = object : TimerStore by store {
+            override suspend fun settle(changes: List<TimerChange>): List<Boolean> =
+                store.settle(changes).also { firing = changes.none { it.next.status == TimerStatus.FIRING } }
+        }
+    }
+
+    /**
      * A node whose clock runs [FAR_AHEAD_MILLIS] ahead, beyond the target's maximum early wait, fires an order's timer:
      * the order refuses it at once without holding its queue, and the runner retries it. Every retry carries the slot's
      * own due time, so the order decides it once, when it is due on its own clock, whether or not the firing node's
      * clock is corrected first ([correctClock], right after the first refusals).
      */
     private suspend fun fireUnderSkew(correctClock: Boolean) {
-        val skew = AtomicLong(FAR_AHEAD_MILLIS)
-        val skewed = object : Clock() {
-            override fun getZone(): ZoneId = ZoneOffset.UTC
-            override fun withZone(zone: ZoneId): Clock = this
-            override fun instant(): Instant = Instant.now().plusMillis(skew.get())
-        }
+        val clock = ClockOfTwoNodes(FAR_AHEAD_MILLIS)
         val timers = TimerOptions(
             pollInterval = 20.milliseconds,
             lookahead = 1.seconds,
-            retry = RetryPolicy(maxAttempts = 100, initialBackoff = 50.milliseconds, maxBackoff = 100.milliseconds),
+            // 50 to 100 ms on the clock of the firing node: the refusal is timed by the other, that far behind it.
+            retry = RetryPolicy(
+                maxAttempts = 100,
+                initialBackoff = (FAR_AHEAD_MILLIS + 50).milliseconds,
+                maxBackoff = (FAR_AHEAD_MILLIS + 100).milliseconds,
+            ),
             claimTtl = 1.seconds,
             maxEarlyWait = 300.milliseconds,
         )
-        val node = node("node-1", TimedBackends(), clock = skewed, timers = timers).also { it.start() }
+        val backends = TimedBackends(timers = { clock.timers() })
+        val node = node("node-1", backends, clock = clock, timers = timers).also { it.start() }
         node.send("o-1", PlaceOrder(payWithinMillis = FAR_AHEAD_MILLIS + 500))
+        clock.firing = true
         val due = node.streams("o-1").single().commitTime + FAR_AHEAD_MILLIS + 500
         // Sent far too early for the order's node: refused at once as a technical failure, and sent again later.
         eventually { (node.timer(order("o-1"), PAY_TIMEOUT)?.attempts ?: 0) >= 2 }
@@ -432,7 +456,7 @@ class ScheduledCommandsTest {
         ((System.nanoTime() - started) / 1_000_000).assert().isLessThan(FAR_AHEAD_MILLIS / 2)
         node.streams("o-1").eventNames().assert().doesNotContain("shop.order.OrderCancelled")
         if (correctClock) {
-            skew.set(0)
+            clock.corrected = true
         }
         eventually { node.timer(order("o-1"), PAY_TIMEOUT)?.status == TimerStatus.FIRED }
         val fired = checkNotNull(node.timer(order("o-1"), PAY_TIMEOUT))

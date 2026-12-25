@@ -16,42 +16,36 @@ package me.ahoo.wow.kernel
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.ReservationTenancy
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
-import me.ahoo.wow.spi.log.KeyChanges
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
-import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
+import me.ahoo.wow.tck.MutableClock
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import java.io.IOException
-import java.time.Clock
-import java.time.Instant
-import java.time.ZoneId
-import java.time.ZoneOffset
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * One decision that both reserves and releases one key (#10398): what the aggregate held before it stays held, whatever
- * the order of the calls, and a key first taken in it and released after is given up. So for the kernel's fast path,
- * and for the keys its stream names to the `reservation` subscription.
+ * the order of the calls, and a key first taken in it and released after is given up. So for what the kernel does with
+ * the commit, and for the keys its stream names to the `reservation` subscription.
  */
 class KernelReserveAndReleaseTest {
     enum class Call { RESERVE, RELEASE }
 
     /** What the user has of the key before the decision. */
     enum class Before {
-        /** Its registration confirmed the key. */
+        /** Its registration committed with the key, and the subscription confirmed it. */
         CONFIRMED,
 
-        /** Its registration committed with the key, and the store failed to confirm it: still pending. */
+        /** Its registration committed with the key, which the subscription has not confirmed yet. */
         PENDING,
 
         /** Nothing: the decision is the first to take the key. */
@@ -110,48 +104,22 @@ class KernelReserveAndReleaseTest {
         evolve<Touched> { }
     }
 
-    private class TestClock : Clock() {
-        var now = 1_700_000_000_000L
-
-        override fun millis(): Long = now
-
-        override fun instant(): Instant = Instant.ofEpochMilli(now)
-
-        override fun getZone(): ZoneId = ZoneOffset.UTC
-
-        override fun withZone(zone: ZoneId): Clock = this
-    }
-
     /** The store, failing what a kernel asks of it once committed while [failing], as when the node crashed. */
     private class FailingOnceCommitted(private val delegate: ReservationStore) : ReservationStore by delegate {
         var failing = false
 
-        override suspend fun confirm(
-            scope: ReservationScope,
-            digest: String,
-            owner: AggregateRef,
-            version: Int,
-        ): ConfirmOutcome {
+        override suspend fun read(scope: ReservationScope, digest: String, majority: Boolean): String? {
             if (failing) throw IOException("The reservation store is down.")
-            return delegate.confirm(scope, digest, owner, version)
-        }
-
-        override suspend fun abandon(
-            scope: ReservationScope,
-            digest: String,
-            owner: AggregateRef,
-            attempt: ReservationAttempt,
-        ): Boolean {
-            if (failing) throw IOException("The reservation store is down.")
-            return delegate.abandon(scope, digest, owner, attempt)
+            return delegate.read(scope, digest, majority)
         }
     }
 
-    private val clock = TestClock()
-    private val reservations = InMemoryReservationStore(clock)
+    private val clock = MutableClock()
+    private val reservations = InMemoryReservationStore()
     private val store = FailingOnceCommitted(reservations)
     private val log = InMemoryEventLog(partitions = 1)
-    private val kernel = Kernel(log, reservations = store)
+    private val keys = TestKeys(reservations, log, clock::millis)
+    private val kernel = Kernel(log, clock = clock::millis, reservations = store)
     private var sequence = 0
 
     private fun command(user: String, body: Any): Command<Any> {
@@ -169,9 +137,9 @@ class KernelReserveAndReleaseTest {
     @ParameterizedTest
     @MethodSource("rows")
     fun `a key held before stays held, one first taken in the decision is given up`(row: Row) = runTest {
-        store.failing = row.before == Before.PENDING
+        val user = model.type.ref("t", "u-1")
         committed("u-1", Register(if (row.before == Before.NOTHING) "other" else "ahoo", row.tenancy))
-        store.failing = false
+        if (row.before == Before.CONFIRMED) keys.settle(user).assert().isEmpty()
         if (row.conflict) {
             beforeAppend = {
                 execute("u-1", Touch, on = Kernel(log)).assert().isInstanceOf(CommandOutcome.Committed::class.java)
@@ -182,22 +150,25 @@ class KernelReserveAndReleaseTest {
         committed("u-1", Respell("Ahoo", row.calls, row.tenancy))
 
         // Decided at the version after the other writer's, where there was one.
-        val stream = log.read(model.type.ref("t", "u-1")).toList().last()
+        val stream = log.read(user).toList().last()
         stream.version.assert().isEqualTo(if (row.conflict) 3 else 2)
-        // The kernel's fast path settled the key: no hold of the decision is left.
+        // A hold of the decision is left exactly when its commit names it: else the kernel gave it up.
         val scope = ReservationScope.of(model.type, "t", NAMES, row.tenancy)
-        val held = reservations.find(scope, scope.digestOf("ahoo"))
-        held?.owner.assert().isEqualTo(if (row.held) model.type.ref("t", "u-1") else null)
-        held?.confirmed.assert().isEqualTo(if (row.held) row.claimed || row.before == Before.CONFIRMED else null)
+        val left = keys.row(scope, "ahoo")?.holds.orEmpty().filter { it.version == stream.version }.map { it.id }
+        left.assert().isEqualTo(listOfNotNull(stream.keyChanges?.hold))
+        keys.holder(scope, "ahoo").assert().isEqualTo(user.takeIf { row.held })
         // Past the expiry of what is still pending, the log tells whose the key is.
-        clock.now += KernelOptions.DEFAULT_RESERVATION_TTL.inWholeMilliseconds * 2
+        clock.advance(KernelOptions.DEFAULT_RESERVATION_TTL * 2)
         val taker = execute("u-2", Register("ahoo", row.tenancy))
         taker.assert().isInstanceOf(
             if (row.held) CommandOutcome.Rejected::class.java else CommandOutcome.Committed::class.java,
         )
         // The subscription confirms the key for this stream, or does nothing with it: it never releases it.
         val key = ReservationKey(NAMES, scope.digestOf("ahoo"), scope.isSystem)
-        stream.keyChanges.assert().isEqualTo(if (row.claimed) KeyChanges.of(reserved = listOf(key)) else null)
+        stream.keyChanges?.reserved.assert().isEqualTo(if (row.claimed) listOf(key) else null)
+        stream.keyChanges?.released.orEmpty().assert().isEmpty()
+        keys.settle(user).assert().isEmpty()
+        keys.holder(scope, "ahoo").assert().isEqualTo(if (row.held) user else model.type.ref("t", "u-2"))
     }
 
     @Test
@@ -210,7 +181,7 @@ class KernelReserveAndReleaseTest {
         store.failing = false
         // The aggregate takes the key and gives it up again, more often than that.
         repeat(3) {
-            clock.now += KernelOptions.DEFAULT_RESERVATION_TTL.inWholeMilliseconds - 1_000
+            clock.advance(KernelOptions.DEFAULT_RESERVATION_TTL - 1.seconds)
             committed("u-1", both)
         }
         committed("u-2", Register("ahoo", ReservationTenancy.TENANT))

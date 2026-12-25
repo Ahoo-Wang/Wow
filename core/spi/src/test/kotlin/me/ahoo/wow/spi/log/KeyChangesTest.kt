@@ -34,18 +34,20 @@ class KeyChangesTest {
             listOf(email) to emptyList(),
             emptyList<ReservationKey>() to listOf(login, email),
         ).forEach { (reserved, released) ->
-            val changes = KeyChanges.of(reserved, released)
+            val hold = "h-1".takeIf { reserved.isNotEmpty() }
+            val changes = KeyChanges.of(reserved, released, hold)
             val read = KeyChanges.ofText(changes.text)
             read.assert().isEqualTo(changes)
+            read.hold.assert().isEqualTo(hold).isEqualTo(changes.hold)
             read.reserved.assert().isEqualTo(reserved).isEqualTo(changes.reserved)
             read.released.assert().isEqualTo(released).isEqualTo(changes.released)
         }
     }
 
     @Test
-    fun `a list without keys and a key's system flag when false are left out`() {
-        KeyChanges.of(reserved = listOf(login), released = listOf(email)).text.assert().isEqualTo(
-            """{"reserved":[{"namespace":"login","digest":"$loginDigest","system":true}],""" +
+    fun `a list without keys, the hold of no key and a key's system flag when false are left out`() {
+        KeyChanges.of(reserved = listOf(login), released = listOf(email), hold = "h-1").text.assert().isEqualTo(
+            """{"hold":"h-1","reserved":[{"namespace":"login","digest":"$loginDigest","system":true}],""" +
                 """"released":[{"namespace":"user.email","digest":"$emailDigest"}]}""",
         )
         KeyChanges.of(released = listOf(email)).text.assert()
@@ -55,16 +57,31 @@ class KeyChangesTest {
     @Test
     fun `a member a later version adds is passed over, and kept in the text`() {
         val newer = """{"namespace":"login","digest":"$loginDigest","system":true,"ttl":5}"""
-        val text = """{"reserved":[$newer],"moved":[1]}"""
+        val text = """{"hold":"h-1","reserved":[$newer],"moved":[1]}"""
         val read = KeyChanges.ofText(text)
         read.reserved.assert().containsExactly(login)
         read.released.assert().isEmpty()
         read.text.assert().isEqualTo(text)
-        read.assert().isNotEqualTo(KeyChanges.of(reserved = listOf(login)))
+        read.assert().isNotEqualTo(KeyChanges.of(reserved = listOf(login), hold = "h-1"))
 
         val unknown = KeyChanges.ofText("""{"moved":[1]}""")
         unknown.reserved.assert().isEmpty()
         unknown.released.assert().isEmpty()
+    }
+
+    @Test
+    fun `a commit names the hold of the keys it reserved, and none when it reserved none`() {
+        val named = KeyChanges.of(listOf(login), hold = "h-1").text
+        listOf<() -> Any?>(
+            { KeyChanges.of(reserved = listOf(login)) },
+            { KeyChanges.of(reserved = listOf(login), hold = " ") },
+            // As a release candidate wrote it: whose hold it was is not known, so no key of it is given away.
+            { KeyChanges.ofText(named.replace(""""hold":"h-1",""", "")).reserved },
+        ).forEach { reserving ->
+            assertThrows<IllegalArgumentException> { reserving() }.message.assert().contains("names the hold")
+        }
+        assertThrows<IllegalArgumentException> { KeyChanges.of(released = listOf(login), hold = "h-1") }
+            .message.assert().contains("has no hold")
     }
 
     @Test
@@ -80,12 +97,15 @@ class KeyChangesTest {
             """{"reserved":"bad"}""",
             """{"reserved":["bad"]}""",
             """{"reserved":null}""",
+            """{"hold":["h-1"]}""",
             """{"reserved":[{"digest":"$loginDigest"}]}""",
             """{"reserved":[{"namespace":"ns"}]}""",
             """{"released":[{"namespace":"ns","digest":"$loginDigest","system":"yes"}]}""",
         ).associateWith { JacksonException::class.java } + listOf(
-            """{"reserved":[{"namespace":" ","digest":"$loginDigest"}]}""",
-            """{"reserved":[{"namespace":"ns","digest":"alice@example.com"}]}""",
+            """{"hold":"h-1","reserved":[{"namespace":" ","digest":"$loginDigest"}]}""",
+            """{"hold":"h-1","reserved":[{"namespace":"ns","digest":"alice@example.com"}]}""",
+            """{"reserved":[{"namespace":"ns","digest":"$loginDigest"}]}""",
+            """{"hold":"","reserved":[{"namespace":"ns","digest":"$loginDigest"}]}""",
         ).associateWith { IllegalArgumentException::class.java }
         refused.forEach { (text, failure) ->
             val held = KeyChanges.ofText(text)

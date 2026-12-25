@@ -19,13 +19,9 @@ import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.ReservationTenancy
 import me.ahoo.wow.kernel.CommandType
-import me.ahoo.wow.kernel.KernelOptions
-import me.ahoo.wow.kernel.KeyReservations
-import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.reservation.KeyReservations
 import me.ahoo.wow.spi.reservation.ReservationScope
-import me.ahoo.wow.spi.reservation.ReservationStore
-import kotlin.time.Duration
 
 /**
  * Turns the commands of one [input] type into the command that runs: one command into one command,
@@ -169,8 +165,8 @@ class CommandTarget @InternalWowApi constructor(
 /**
  * The built-in transformer that finds a command's aggregate by a reserved key: the type, the body and
  * the headers stay as they are, and a request that names no aggregate is sent to the one of [aggregate] holding the
- * [key] of its input in [namespace] of [reservations] (checked against [log] when a pending reservation expired before
- * the `reservation` subscription confirmed it, #8490), such as changing a password by user name. A request that names
+ * [key] of its input in [namespace] ([keys], which look a hold that expired before the `reservation` subscription
+ * confirmed it up in the log, #8490), such as changing a password by user name. A request that names
  * an aggregate keeps it; one whose key no aggregate of [aggregate] holds names none, which the gateway refuses as
  * `wow.aggregate.not-found`.
  *
@@ -182,14 +178,10 @@ internal class ReservationTargetResolver(
     override val input: CommandType,
     private val aggregate: AggregateType,
     private val namespace: String,
-    reservations: ReservationStore,
-    log: EventLog,
+    private val keys: KeyReservations,
     private val tenancy: ReservationTenancy = ReservationTenancy.TENANT,
-    ttl: Duration = KernelOptions.DEFAULT_RESERVATION_TTL,
     private val key: (CommandInput) -> String?,
 ) : CommandTransformer {
-    private val keys = KeyReservations(reservations, log, ttl)
-
     init {
         require(namespace.isNotBlank()) { "A reservation namespace is not blank." }
     }
@@ -198,7 +190,7 @@ internal class ReservationTargetResolver(
         val id = input.aggregateId ?: key(input)?.let { key ->
             val scope = ReservationScope.of(aggregate, input.tenantId, namespace, tenancy)
             // A key none can hold, empty or no well-formed text, finds no aggregate: the caller's to correct.
-            scope.digestOrNull(key)?.let { digest -> keys.find(scope, digest) }?.owner
+            scope.digestOrNull(key)?.let { digest -> keys.find(scope, digest) }
                 ?.takeIf { it.type == aggregate && it.tenantId == input.tenantId }?.id
         }
         return CommandTarget(input.type, input.body, id, input.headers)

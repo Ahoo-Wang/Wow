@@ -29,17 +29,12 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.postgres.PostgresConnections
-import me.ahoo.wow.spi.json.WowJson
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
-import me.ahoo.wow.spi.reservation.Reservation
-import me.ahoo.wow.spi.reservation.ReservationAttempt
-import me.ahoo.wow.spi.reservation.ReservationHold
+import me.ahoo.wow.spi.reservation.ReservationRow
+import me.ahoo.wow.spi.reservation.ReservationRows
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import org.bson.Document
-import tools.jackson.databind.JsonNode
 import java.security.MessageDigest
-import java.sql.ResultSet
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import javax.sql.DataSource
@@ -47,351 +42,197 @@ import javax.sql.DataSource
 /** A reserved key identified by its [scope] and its [digest] in it ([ReservationScope.digestOf]). */
 internal data class ReservationKeyRef(val scope: ReservationScope, val digest: String)
 
-/** A confirmed reservation to write for [owner] under [scope] and [digest]. */
-internal data class ReservationConfirm(val scope: ReservationScope, val digest: String, val owner: AggregateRef)
+/** A [key] to give to [owner]. */
+internal data class ReservationImport(val key: ReservationKeyRef, val owner: AggregateRef)
 
 /**
- * Page-level batch read and confirm over a V10 [ReservationStore] (#7954):
- * - [findAll] looks up every live reservation in [keys] of [type] in one round trip where supported;
- * - [confirmAll] confirms every entry in [entries] of [type] at [ReservationStore.UNVERSIONED] in one batch write,
- *   returning one [ConfirmOutcome] per entry in input order.
+ * Page-level batch read and import over a V10 [ReservationStore] (#7954):
+ * - [findAll] reads the row of every key in [keys] of [type] that has one, in one round trip where supported;
+ * - [importAll] gives every key in [entries] of [type] to its owner in one batch write, as [ReservationRows.import]
+ *   does one, and answers who has each key then, in input order: its owner, or the other aggregate that holds it.
  */
 internal interface ReservationBatchOps {
-    suspend fun findAll(type: AggregateType, keys: List<ReservationKeyRef>): Map<ReservationKeyRef, Reservation>
+    suspend fun findAll(type: AggregateType, keys: List<ReservationKeyRef>): Map<ReservationKeyRef, ReservationRow>
 
-    suspend fun confirmAll(type: AggregateType, entries: List<ReservationConfirm>): List<ConfirmOutcome>
+    suspend fun importAll(type: AggregateType, entries: List<ReservationImport>): List<AggregateRef>
 }
 
 /**
- * Fallback [ReservationBatchOps] over any [ReservationStore] (used by in-memory stores and test doubles):
- * delegates to [ReservationStore.find] and [ReservationStore.confirm] with at most [concurrency] calls in flight.
+ * Fallback [ReservationBatchOps] over any [ReservationStore] (used by in-memory stores and test doubles): one key at a
+ * time, with at most [concurrency] in flight.
  */
-internal class FallbackReservationBatchOps(
-    private val store: ReservationStore,
-    private val concurrency: Int,
-) : ReservationBatchOps {
+internal class FallbackReservationBatchOps(store: ReservationStore, concurrency: Int) : ReservationBatchOps {
+    private val rows = ReservationRows(store)
+    private val permits = Semaphore(concurrency)
+
     override suspend fun findAll(
         type: AggregateType,
         keys: List<ReservationKeyRef>,
-    ): Map<ReservationKeyRef, Reservation> {
-        val distinct = keys.distinct()
-        if (distinct.isEmpty()) {
-            return emptyMap()
-        }
-        val permits = Semaphore(concurrency)
-        val found = coroutineScope {
-            distinct.map { ref -> async { permits.withPermit { ref to store.find(ref.scope, ref.digest) } } }.awaitAll()
-        }
-        return buildMap(found.size) {
-            for ((ref, reservation) in found) {
-                if (reservation != null) {
-                    put(ref, reservation)
-                }
-            }
-        }
+    ): Map<ReservationKeyRef, ReservationRow> = buildMap {
+        eachOf(keys.distinct()) { key -> rows.read(key.scope, key.digest)?.let { key to it } }
+            .filterNotNull().toMap(this)
     }
 
-    override suspend fun confirmAll(
-        type: AggregateType,
-        entries: List<ReservationConfirm>,
-    ): List<ConfirmOutcome> {
-        if (entries.isEmpty()) {
-            return emptyList()
-        }
-        val permits = Semaphore(concurrency)
-        return coroutineScope {
-            entries.map { entry ->
-                async {
-                    permits.withPermit {
-                        store.confirm(entry.scope, entry.digest, entry.owner, ReservationStore.UNVERSIONED)
-                    }
-                }
-            }.awaitAll()
-        }
+    override suspend fun importAll(type: AggregateType, entries: List<ReservationImport>): List<AggregateRef> =
+        eachOf(entries) { rows.import(it.key.scope, it.key.digest, it.owner) }
+
+    private suspend fun <T, R> eachOf(items: List<T>, op: suspend (T) -> R): List<R> = coroutineScope {
+        items.map { async { permits.withPermit { op(it) } } }.awaitAll()
     }
 }
 
 /**
- * MongoDB batch reservation operations matching `MongoReservationStore`'s storage layout byte for byte (#7954):
- * - Ensures the type's collection, format record and sharding once via [store];
- * - [findAll] reads all live reservations of a page in one `_id: { $in: [...] }` query;
- * - [confirmAll] inserts confirmed documents in one unordered `bulkWrite`, falling back to [ReservationStore.confirm]
- *   only for indices that hit a duplicate-key error (an expired pending reservation, an own pending reservation, or a
- *   key already held by another owner).
+ * [ReservationBatchOps] in a database, over the table or collection [store] keeps a type's rows in: [store] makes it,
+ * and checks its format, before the first batch of a type. A key that has a row already when [importAll] inserts its own
+ * is imported alone ([ReservationRows.import]): it may be the owner's already, or by its pending attempts, or another's.
  */
-internal class MongoReservationBatchOps(
-    client: MongoClient,
-    databaseName: String,
-    private val store: ReservationStore,
-    private val clock: () -> Long = System::currentTimeMillis,
-) : ReservationBatchOps {
-    private val database = MongoDatabases.of(client, databaseName)
+internal abstract class StoredReservationBatchOps(private val store: ReservationStore) : ReservationBatchOps {
+    private val rows = ReservationRows(store)
     private val ensured = ConcurrentHashMap.newKeySet<AggregateType>()
 
+    /** The texts of the rows [storage] has of [keys]. */
+    protected abstract fun read(storage: String, keys: List<ReservationKeyRef>): List<Pair<ReservationKeyRef, String>>
+
+    /** Inserts the rows of [entries] whose key has none in [storage]; the indices of the others. */
+    protected abstract fun insert(storage: String, entries: List<ReservationImport>): Set<Int>
+
     override suspend fun findAll(
         type: AggregateType,
         keys: List<ReservationKeyRef>,
-    ): Map<ReservationKeyRef, Reservation> {
+    ): Map<ReservationKeyRef, ReservationRow> {
         val distinct = keys.distinct()
         if (distinct.isEmpty()) {
             return emptyMap()
         }
-        ensureType(type)
-        val collectionName = reservationStorageName(type)
-        val now = clock()
-        val ids = distinct.map { idDocument(it.scope, it.digest) }
-        val filter = Filters.and(
-            Filters.`in`(ID_FIELD, ids),
-            Filters.or(Filters.eq(EXPIRES_AT, null), Filters.gt(EXPIRES_AT, now)),
-        )
-        return blocking {
-            val found = HashMap<ReservationKeyRef, Reservation>(distinct.size)
-            database.getCollection(collectionName).find(filter).cursor().use { cursor ->
-                while (cursor.hasNext()) {
-                    val reservation = reservationOf(type, cursor.next())
-                    found[ReservationKeyRef(reservation.scope, reservation.digest)] = reservation
-                }
-            }
-            found
-        }
+        val storage = storageOf(type)
+        return blocking { read(storage, distinct) }
+            .associate { (key, text) -> key to ReservationRow.of(key.scope, text) }
     }
 
-    override suspend fun confirmAll(
-        type: AggregateType,
-        entries: List<ReservationConfirm>,
-    ): List<ConfirmOutcome> {
+    override suspend fun importAll(type: AggregateType, entries: List<ReservationImport>): List<AggregateRef> {
         if (entries.isEmpty()) {
             return emptyList()
         }
-        ensureType(type)
-        val collectionName = reservationStorageName(type)
-        val models = entries.map { InsertOneModel(confirmDocument(it)) }
-        val conflicted = blocking {
-            val duplicates = LinkedHashSet<Int>()
-            try {
-                database.getCollection(collectionName).bulkWrite(models, BulkWriteOptions().ordered(false))
-            } catch (bulk: MongoBulkWriteException) {
-                if (bulk.writeConcernError != null ||
-                    bulk.writeErrors.any { ErrorCategory.fromErrorCode(it.code) != ErrorCategory.DUPLICATE_KEY }
-                ) {
-                    throw bulk
-                }
-                bulk.writeErrors.forEach { duplicates += it.index }
-            }
-            duplicates
-        }
-        if (conflicted.isEmpty()) {
-            return List(entries.size) { ConfirmOutcome.Confirmed }
-        }
+        val storage = storageOf(type)
+        val present = blocking { insert(storage, entries) }
         return entries.mapIndexed { index, entry ->
-            if (index !in conflicted) {
-                ConfirmOutcome.Confirmed
-            } else {
-                store.confirm(entry.scope, entry.digest, entry.owner, ReservationStore.UNVERSIONED)
-            }
+            if (index in present) rows.import(entry.key.scope, entry.key.digest, entry.owner) else entry.owner
         }
     }
 
-    /** Ensures [type]'s collection, format record and sharding once through [store]. */
-    private suspend fun ensureType(type: AggregateType) {
+    /** Where the rows of [type] are, made and checked by [store] once. */
+    private suspend fun storageOf(type: AggregateType): String {
         if (type !in ensured) {
             val scope = ReservationScope.of(type, ReservationScope.SYSTEM_TENANT, ENSURE_NAMESPACE)
-            store.find(scope, scope.digestOf(ENSURE_KEY))
+            store.read(scope, scope.digestOf(ENSURE_KEY))
             ensured += type
         }
+        return reservationStorageName(type)
     }
 
     private companion object {
-        const val ID_FIELD = "_id"
-        const val T = "t"
-        const val N = "n"
-        const val K = "k"
-        const val TENANT_ID = "tenant_id"
-        const val KEY_DIGEST = "key_digest"
-        const val OWNER = "aggregate"
-        const val ID = "id"
-        const val EXPIRES_AT = "expires_at"
-        const val HOLDS = "holds"
-        const val ATTEMPT = "attempt"
-        const val REQUEST_ID = "request_id"
-        const val VERSION = "version"
-
-        fun idDocument(scope: ReservationScope, digest: String): Document =
-            Document(T, scope.tenantId).append(N, scope.namespace).append(K, digest)
-
-        fun confirmDocument(entry: ReservationConfirm): Document = Document(
-            ID_FIELD,
-            idDocument(entry.scope, entry.digest)
-        )
-            .append(TENANT_ID, entry.scope.tenantId)
-            .append(KEY_DIGEST, entry.digest)
-            .append(OWNER, Document(TENANT_ID, entry.owner.tenantId).append(ID, entry.owner.id))
-            .append(EXPIRES_AT, null)
-            .append(HOLDS, emptyList<Any>())
-            .append(VERSION, ReservationStore.UNVERSIONED)
-
-        fun reservationOf(type: AggregateType, document: Document): Reservation {
-            val id = document.get(ID_FIELD, Document::class.java)
-            val scope = ReservationScope.of(type, id.getString(T), id.getString(N))
-            val digest = id.getString(K)
-            val owner = document.get(OWNER, Document::class.java)
-            val holds = document.getList(HOLDS, Document::class.java).orEmpty().map { hold ->
-                ReservationHold.of(
-                    ReservationAttempt.of(
-                        hold.getString(ATTEMPT),
-                        hold.getString(REQUEST_ID),
-                        hold.getInteger(VERSION),
-                    ),
-                    hold.getLong(EXPIRES_AT),
-                )
-            }
-            return Reservation.of(
-                scope = scope,
-                digest = digest,
-                owner = type.ref(owner.getString(TENANT_ID), owner.getString(ID)),
-                expiresAt = document.getLong(EXPIRES_AT),
-                holds = holds,
-                version = document.getInteger(VERSION) ?: ReservationStore.UNVERSIONED,
-            )
-        }
+        const val ENSURE_NAMESPACE = "_ensure"
+        const val ENSURE_KEY = "_"
     }
 }
 
 /**
- * PostgreSQL batch reservation operations matching `PostgresReservationStore`'s table layout byte for byte (#7954):
- * - Ensures the type's table and format record once via [store];
- * - [findAll] reads all live reservations of a page in one `JOIN unnest(...)` query;
- * - [confirmAll] inserts confirmed rows in one `INSERT ... ON CONFLICT DO NOTHING` JDBC batch, falling back to
- *   [ReservationStore.confirm] only for entries that did not insert (already existing or conflicting).
+ * [StoredReservationBatchOps] on MongoDB, in the documents of `MongoReservationStore`: a page is one `$in` read, and
+ * one unordered `bulkWrite` of inserts, whose duplicate keys are the ones that have a row.
  */
-internal class PostgresReservationBatchOps(
-    private val dataSource: DataSource,
-    private val store: ReservationStore,
-    private val clock: () -> Long = System::currentTimeMillis,
-) : ReservationBatchOps {
-    private val ensured = ConcurrentHashMap.newKeySet<AggregateType>()
+internal class MongoReservationBatchOps(client: MongoClient, databaseName: String, store: ReservationStore) :
+    StoredReservationBatchOps(store) {
+    private val database = MongoDatabases.of(client, databaseName)
 
-    override suspend fun findAll(
-        type: AggregateType,
-        keys: List<ReservationKeyRef>,
-    ): Map<ReservationKeyRef, Reservation> {
-        val distinct = keys.distinct()
-        if (distinct.isEmpty()) {
-            return emptyMap()
+    override fun read(storage: String, keys: List<ReservationKeyRef>): List<Pair<ReservationKeyRef, String>> {
+        val byId = keys.associateBy { idOf(it) }
+        return database.getCollection(storage).find(Filters.`in`(ID, byId.keys)).cursor().use { rows ->
+            rows.asSequence()
+                .map { byId.getValue(it.get(ID, Document::class.java)) to it.getString(RESERVATION) }
+                .toList()
         }
-        ensureType(type)
-        val table = "\"${reservationStorageName(type)}\""
-        val now = clock()
+    }
+
+    override fun insert(storage: String, entries: List<ReservationImport>): Set<Int> {
+        val inserts = entries.map { (key, owner) ->
+            InsertOneModel(
+                Document(ID, idOf(key))
+                    .append("tenant_id", key.scope.tenantId)
+                    .append("key_digest", key.digest)
+                    .append(RESERVATION, ReservationRow.imported(owner)),
+            )
+        }
+        try {
+            database.getCollection(storage).bulkWrite(inserts, BulkWriteOptions().ordered(false))
+        } catch (bulk: MongoBulkWriteException) {
+            if (bulk.writeConcernError != null ||
+                bulk.writeErrors.any { ErrorCategory.fromErrorCode(it.code) != ErrorCategory.DUPLICATE_KEY }
+            ) {
+                throw bulk
+            }
+            return bulk.writeErrors.mapTo(HashSet()) { it.index }
+        }
+        return emptySet()
+    }
+
+    private fun idOf(key: ReservationKeyRef): Document =
+        Document("t", key.scope.tenantId).append("n", key.scope.namespace).append("k", key.digest)
+
+    private companion object {
+        const val ID = "_id"
+        const val RESERVATION = "reservation"
+    }
+}
+
+/**
+ * [StoredReservationBatchOps] on PostgreSQL, in the rows of `PostgresReservationStore`: a page is one `JOIN unnest(...)`
+ * read, and one `INSERT ... ON CONFLICT DO NOTHING` batch, where a key that has a row inserts none.
+ */
+internal class PostgresReservationBatchOps(private val dataSource: DataSource, store: ReservationStore) :
+    StoredReservationBatchOps(store) {
+    override fun read(storage: String, keys: List<ReservationKeyRef>): List<Pair<ReservationKeyRef, String>> {
         val sql = """
-            SELECT r.tenant_id, r.namespace, r.key_digest, r.aggregate_tenant_id, r.aggregate_id, r.expires_at, r.holds, r.version
-            FROM $table r
-            JOIN unnest(?::text[], ?::text[], ?::text[]) AS k(tenant_id, namespace, key_digest)
+            SELECT k.at, r.reservation
+            FROM "$storage" r
+            JOIN unnest(?::text[], ?::text[], ?::text[]) WITH ORDINALITY AS k(tenant_id, namespace, key_digest, at)
               ON r.tenant_id = k.tenant_id AND r.namespace = k.namespace AND r.key_digest = k.key_digest
-            WHERE r.expires_at IS NULL OR r.expires_at > ?
         """.trimIndent()
-        return blocking {
-            val found = HashMap<ReservationKeyRef, Reservation>(distinct.size)
-            PostgresConnections.use(dataSource) { connection ->
-                val tenants = connection.createArrayOf("text", distinct.map { it.scope.tenantId }.toTypedArray())
-                val namespaces = connection.createArrayOf("text", distinct.map { it.scope.namespace }.toTypedArray())
-                val digests = connection.createArrayOf("text", distinct.map { it.digest }.toTypedArray())
-                connection.prepareStatement(sql).use { query ->
-                    query.setArray(1, tenants)
-                    query.setArray(2, namespaces)
-                    query.setArray(3, digests)
-                    query.setLong(4, now)
-                    query.executeQuery().use { rows ->
+        return PostgresConnections.use(dataSource) { connection ->
+            connection.prepareStatement(sql).use { query ->
+                listOf<(ReservationKeyRef) -> String>({ it.scope.tenantId }, { it.scope.namespace }, { it.digest })
+                    .forEachIndexed { index, column ->
+                        query.setArray(index + 1, connection.createArrayOf("text", keys.map(column).toTypedArray()))
+                    }
+                query.executeQuery().use { rows ->
+                    buildList {
                         while (rows.next()) {
-                            val reservation = reservationOf(type, rows)
-                            found[ReservationKeyRef(reservation.scope, reservation.digest)] = reservation
+                            add(keys[rows.getInt(1) - 1] to rows.getString(2))
                         }
                     }
                 }
             }
-            found
         }
     }
 
-    override suspend fun confirmAll(
-        type: AggregateType,
-        entries: List<ReservationConfirm>,
-    ): List<ConfirmOutcome> {
-        if (entries.isEmpty()) {
-            return emptyList()
-        }
-        ensureType(type)
-        val table = "\"${reservationStorageName(type)}\""
+    override fun insert(storage: String, entries: List<ReservationImport>): Set<Int> {
         val sql = """
-            INSERT INTO $table
-                (tenant_id, namespace, key_digest, aggregate_tenant_id, aggregate_id, expires_at, holds, version)
-            VALUES (?, ?, ?, ?, ?, NULL, '[]'::jsonb, 0)
+            INSERT INTO "$storage" (tenant_id, namespace, key_digest, reservation)
+            VALUES (?, ?, ?, ?)
             ON CONFLICT (tenant_id, namespace, key_digest) DO NOTHING
         """.trimIndent()
-        val counts = blocking {
-            PostgresConnections.use(dataSource) { connection ->
-                connection.prepareStatement(sql).use { insert ->
-                    entries.forEach { entry ->
-                        insert.setString(1, entry.scope.tenantId)
-                        insert.setString(2, entry.scope.namespace)
-                        insert.setString(3, entry.digest)
-                        insert.setString(4, entry.owner.tenantId)
-                        insert.setString(5, entry.owner.id)
-                        insert.addBatch()
-                    }
-                    insert.executeBatch()
+        val counts = PostgresConnections.use(dataSource) { connection ->
+            connection.prepareStatement(sql).use { insert ->
+                entries.forEach { (key, owner) ->
+                    insert.setString(1, key.scope.tenantId)
+                    insert.setString(2, key.scope.namespace)
+                    insert.setString(3, key.digest)
+                    insert.setString(4, ReservationRow.imported(owner))
+                    insert.addBatch()
                 }
+                insert.executeBatch()
             }
         }
-        return entries.mapIndexed { index, entry ->
-            if (counts.getOrElse(index) { 0 } == 1) {
-                ConfirmOutcome.Confirmed
-            } else {
-                store.confirm(entry.scope, entry.digest, entry.owner, ReservationStore.UNVERSIONED)
-            }
-        }
-    }
-
-    /** Ensures [type]'s table and format record once through [store]. */
-    private suspend fun ensureType(type: AggregateType) {
-        if (type !in ensured) {
-            val scope = ReservationScope.of(type, ReservationScope.SYSTEM_TENANT, ENSURE_NAMESPACE)
-            store.find(scope, scope.digestOf(ENSURE_KEY))
-            ensured += type
-        }
-    }
-
-    private companion object {
-        const val ATTEMPT = "attempt"
-        const val REQUEST_ID = "request_id"
-        const val VERSION = "version"
-        const val EXPIRES_AT = "expires_at"
-
-        fun holdsOf(text: String): List<ReservationHold> {
-            val holds = WowJson.mapper.readTree(text)
-            return (0 until holds.size()).map { at -> holdOf(holds.get(at)) }
-        }
-
-        fun holdOf(hold: JsonNode): ReservationHold = ReservationHold.of(
-            ReservationAttempt.of(
-                hold.required(ATTEMPT).asString(),
-                hold.required(REQUEST_ID).asString(),
-                hold.required(VERSION).asInt(),
-            ),
-            hold.required(EXPIRES_AT).asLong(),
-        )
-
-        fun reservationOf(type: AggregateType, row: ResultSet): Reservation {
-            val scope = ReservationScope.of(type, row.getString("tenant_id"), row.getString("namespace"))
-            val digest = row.getString("key_digest")
-            return Reservation.of(
-                scope = scope,
-                digest = digest,
-                owner = type.ref(row.getString("aggregate_tenant_id"), row.getString("aggregate_id")),
-                expiresAt = row.getObject("expires_at") as Long?,
-                holds = holdsOf(row.getString("holds")),
-                version = row.getInt("version"),
-            )
-        }
+        return entries.indices.filterTo(HashSet()) { counts[it] != 1 }
     }
 }
 
@@ -412,5 +253,3 @@ internal fun reservationStorageName(type: AggregateType): String {
 private const val RESERVATION_PREFIX = "wow_reservation__"
 private const val MAX_STORAGE_NAME_LENGTH = 63
 private const val HASH_LENGTH = 8
-private const val ENSURE_NAMESPACE = "_ensure"
-private const val ENSURE_KEY = "_"

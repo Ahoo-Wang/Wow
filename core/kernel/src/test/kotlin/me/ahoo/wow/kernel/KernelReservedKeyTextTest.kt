@@ -30,25 +30,16 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.spi.log.EventLog
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
-import me.ahoo.wow.spi.reservation.Reservation
-import me.ahoo.wow.spi.reservation.ReservationAttempt
-import me.ahoo.wow.spi.reservation.ReservationLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
-import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
+import me.ahoo.wow.tck.MutableClock
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
-import java.time.Clock
-import java.time.Instant
-import java.time.ZoneId
-import java.time.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -77,84 +68,27 @@ class KernelReservedKeyTextTest {
         evolve<Changed> { }
     }
 
-    private class TestClock : Clock() {
-        var now = 1_700_000_000_000L
-
-        override fun millis(): Long = now
-
-        override fun instant(): Instant = Instant.ofEpochMilli(now)
-
-        override fun getZone(): ZoneId = ZoneOffset.UTC
-
-        override fun withZone(zone: ZoneId): Clock = this
-    }
-
-    /** The store, recording what each call hands it and what it answers; it confirms and takes over as told. */
+    /** The store, recording what each call hands it and what it answers. */
     private inner class Recorded(private val delegate: ReservationStore) : ReservationStore {
-        /** Drops the confirmations, as a crash after the append does. */
-        var crashing = false
-
-        /** Answers each confirmation as lost to another owner. */
-        var losing = false
-
-        /** Refuses each takeover, as one that keeps racing another writer. */
+        /** Refuses each change of a row, as while another writer keeps changing it. */
         var racing = false
 
-        private fun <T> T.seen(scope: ReservationScope, digest: String): T = also { answer ->
-            stored += "$scope $digest $answer"
-            (answer as? Reservation)?.let { stored += it.digest }
+        override suspend fun read(scope: ReservationScope, digest: String, majority: Boolean): String? =
+            delegate.read(scope, digest, majority).also { stored += "$scope $digest $it" }
+
+        override suspend fun replace(scope: ReservationScope, digest: String, before: String?, after: String?): Boolean {
+            stored += "$scope $digest $before $after"
+            return !racing && delegate.replace(scope, digest, before, after)
         }
-
-        override suspend fun reserve(
-            scope: ReservationScope,
-            digest: String,
-            owner: AggregateRef,
-            attempt: ReservationAttempt,
-            ttl: Duration,
-        ): ReserveOutcome = delegate.reserve(scope, digest, owner, attempt, ttl).seen(scope, digest)
-
-        override suspend fun takeOver(
-            scope: ReservationScope,
-            digest: String,
-            owner: AggregateRef,
-            attempt: ReservationAttempt,
-            ttl: Duration,
-            expired: Reservation,
-        ): Reservation? =
-            (if (racing) null else delegate.takeOver(scope, digest, owner, attempt, ttl, expired)).seen(scope, digest)
-
-        override suspend fun abandon(
-            scope: ReservationScope,
-            digest: String,
-            owner: AggregateRef,
-            attempt: ReservationAttempt,
-        ): Boolean = delegate.abandon(scope, digest, owner, attempt).seen(scope, digest)
-
-        override suspend fun confirm(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int): ConfirmOutcome {
-            val outcome = when {
-                crashing -> ConfirmOutcome.Confirmed
-                losing -> ConfirmOutcome.Taken.of(Reservation(scope, digest, user("thief"), null))
-                else -> delegate.confirm(scope, digest, owner, version)
-            }
-            return outcome.seen(scope, digest)
-        }
-
-        override suspend fun release(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int): Boolean =
-            delegate.release(scope, digest, owner, version).seen(scope, digest)
-
-        override suspend fun find(scope: ReservationScope, digest: String): Reservation? =
-            delegate.find(scope, digest).seen(scope, digest)
-
-        override suspend fun lookup(scope: ReservationScope, digest: String): ReservationLookup =
-            delegate.lookup(scope, digest).seen(scope, digest)
     }
 
     private val stored = CopyOnWriteArrayList<String>()
     private val told = CopyOnWriteArrayList<String>()
-    private val clock = TestClock()
-    private val reservations = Recorded(InMemoryReservationStore(clock))
+    private val clock = MutableClock()
+    private val reservations = Recorded(InMemoryReservationStore())
     private val log: EventLog = InMemoryEventLog(partitions = 1)
-    private val kernel = Kernel(log, reservations = reservations, options = KernelOptions(reservationTtl = TTL))
+    private val kernel =
+        Kernel(log, clock = clock::millis, reservations = reservations, options = KernelOptions(reservationTtl = TTL))
     private val logger = LoggerFactory.getLogger("me.ahoo.wow") as Logger
     private val logged = ListAppender<ILoggingEvent>()
     private var level: Level? = null
@@ -198,32 +132,27 @@ class KernelReservedKeyTextTest {
 
     @Test
     fun `no store, log line or answer holds a reserved key's text, whatever becomes of the key`() = runTest {
-        // Reserved and confirmed, refused to another, then released by a rename.
+        // Reserved and committed, refused to another, then released by a rename.
         execute("u-1", Register(CANARY)).assert().isInstanceOf(CommandOutcome.Committed::class.java)
         execute("u-2", Register(CANARY)).assert().isInstanceOf(CommandOutcome.Rejected::class.java)
         execute(
             "u-1",
             Move(from = CANARY, to = "$CANARY-2")
         ).assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        // Reserved by an attempt that crashed, and taken over once its hold expired.
-        reservations.crashing = true
+        // Reserved again, and refused to a taker the log tells whose it is once the hold expired.
         execute("u-2", Register(CANARY)).assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        clock.now += (TTL * 2).inWholeMilliseconds
+        clock.advance(TTL * 2)
         execute("u-3", Register(CANARY)).assert().isInstanceOf(CommandOutcome.Rejected::class.java)
-        // A takeover that keeps losing its race, and a committed key another aggregate holds by then: both are told.
-        clock.now += (TTL * 2).inWholeMilliseconds
+        // A key that keeps changing under the attempt: it is told.
         reservations.racing = true
-        execute("u-3", Register(CANARY)).toString().assert().contains("kept racing")
-        reservations.racing = false
-        reservations.crashing = false
-        reservations.losing = true
-        execute("u-4", Register("$CANARY-3")).assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        execute("u-3", Register("$CANARY-3")).toString().assert().contains("kept changing")
 
-        val texts = texts(commits = 4)
+        val texts = texts(commits = 3)
         val digest = ReservationScope(model.type, "t", NAMES).digestOf(CANARY)
-        texts.assert().anyMatch { "the key is lost" in it }.anyMatch { "\"released\"" in it && digest in it }
+        texts.assert().anyMatch { "\"holds\"" in it }.anyMatch { "\"conf\"" in it }
+            .anyMatch { "\"released\"" in it && digest in it }
         // The transports are among them, where the log held the keys' text before.
-        texts.count { WAIT in it }.assert().isEqualTo(4)
+        texts.count { WAIT in it }.assert().isEqualTo(3)
         texts.filter { CANARY in it }.assert().isEmpty()
     }
 

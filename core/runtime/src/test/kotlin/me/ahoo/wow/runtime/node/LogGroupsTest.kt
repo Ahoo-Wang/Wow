@@ -46,24 +46,31 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.SystemCommands
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.committed
+import me.ahoo.wow.runtime.reservation.confirmedBy
+import me.ahoo.wow.runtime.reservation.row
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.timer.TimerOptions
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.reservation.ReservationHold
+import me.ahoo.wow.spi.reservation.ReservationRow
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.TimerStatus
+import me.ahoo.wow.tck.MutableClock
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 /**
  * A context whose aggregates are in two log groups (decision D177): its orders on the default store, its invoices on a
@@ -81,7 +88,11 @@ class LogGroupsTest {
         nodes.forEach { it.stop() }
     }
 
-    private fun node(name: String, backends: BackendFactory = stores): ServiceNode = ServiceNode(
+    private fun node(
+        name: String,
+        backends: BackendFactory = stores,
+        clock: Clock = Clock.systemUTC(),
+    ): ServiceNode = ServiceNode(
         SERVICE,
         name,
         "$name.internal:9090",
@@ -92,6 +103,7 @@ class LogGroupsTest {
         options = fastNodeOptions().copyWith(
             timers = TimerOptions(pollInterval = 20.milliseconds, lookahead = 1.seconds)
         ),
+        clock = clock,
         subscriptions = SubscriptionFactory { context ->
             listOf(
                 Subscription(PROJECTOR, SubscriptionFilter(context.context)) { entry ->
@@ -197,14 +209,28 @@ class LogGroupsTest {
         node.send(INVOICE.ref(TENANT, "i-7"), Issue(60_000, "n-1")).error?.code.assert().isEqualTo("number.taken")
         val orders = ReservationScope.of(ORDER, TENANT, NUMBERS)
         val invoices = ReservationScope.of(INVOICE, TENANT, NUMBERS)
-        eventually { stores.invoices.reservations.find(invoices, invoices.digestOf("n-1"))?.confirmed == true }
-        eventually { stores.default.reservations.find(orders, orders.digestOf("n-1"))?.confirmed == true }
-        stores.invoices.reservations.find(
-            invoices,
-            invoices.digestOf("n-1")
-        )?.owner.assert().isEqualTo(INVOICE.ref(TENANT, "i-6"))
-        stores.default.reservations.find(invoices, invoices.digestOf("n-1")).assert().isNull()
-        stores.invoices.reservations.find(orders, orders.digestOf("n-1")).assert().isNull()
+        eventually { stores.invoices.reservations.confirmedBy(invoices, "n-1", INVOICE.ref(TENANT, "i-6")) }
+        eventually { stores.default.reservations.confirmedBy(orders, "n-1", ORDER.ref(TENANT, "o-6")) }
+        stores.default.reservations.row(invoices, "n-1").assert().isNull()
+        stores.invoices.reservations.row(orders, "n-1").assert().isNull()
+    }
+
+    @Test
+    fun `a reservation runs out by the clock the host gave the node`(): Unit = runBlocking {
+        // Years behind the system's clock, by which the hold would have run out long ago.
+        val clock = MutableClock()
+        val scope = ReservationScope.of(ORDER, TENANT, NUMBERS)
+        val ended = ORDER.ref(TENANT, "o-ended")
+        val hold = ReservationHold("h-1", ended, "r-ended", false, 1, clock.millis() + 60_000)
+        stores.default.reservations.replace(scope, scope.digestOf("n-1"), null, ReservationRow.first(hold))
+            .assert().isTrue()
+        val node = node("node-1", clock = clock).also { it.start() }
+
+        node.send(ORDER.ref(TENANT, "o-7"), Place(60_000, "n-1")).error?.code.assert().isEqualTo("number.taken")
+        clock.advance(1.minutes)
+        node.send(ORDER.ref(TENANT, "o-8"), Place(60_000, "n-1")).status.assert()
+            .isEqualTo(CommandResult.Status.SUCCEEDED)
+        eventually { stores.default.reservations.confirmedBy(scope, "n-1", ORDER.ref(TENANT, "o-8")) }
     }
 
     @Test

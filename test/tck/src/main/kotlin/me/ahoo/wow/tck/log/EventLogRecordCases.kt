@@ -244,6 +244,7 @@ abstract class EventLogRecordCases internal constructor() : EventLogFixtures() {
                     reservedKey("email", "a@b.c ü", ReservationTenancy.SYSTEM),
                 ),
                 released = listOf(reservedKey("user-name", "old")),
+                hold = "0b7e3c1a-hold",
             )
             val appended = listOf(
                 stream("a", 1).copyWith(keyChanges = both),

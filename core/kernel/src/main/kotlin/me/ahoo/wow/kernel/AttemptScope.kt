@@ -33,13 +33,14 @@ import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Transport
-import me.ahoo.wow.spi.observation.Observer
-import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.KeyReservations
+import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.wait.WaitContext
 import tools.jackson.databind.node.ObjectNode
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /** One attempt's registrations. Allocates its lists only when a decide function registers something. */
@@ -78,10 +79,9 @@ internal class AttemptScope(
 
     /** The keys this attempt releases ([release]), in the order it released them: none of those it reserved. */
     val releasedKeys: List<ReservationKey> get() = released.orEmpty()
-    private var attempt: ReservationAttempt? = null
 
-    /** The version the attempt's stream committed at, once [afterAppend] runs its actions. */
-    private var committed = ReservationStore.UNVERSIONED
+    /** The hold this attempt reserves its keys by, once it reserves one: its own, which its commit names. */
+    private var hold: ReservationHold? = null
     private var scheduled: LinkedHashMap<String, Any>? = null
 
     override fun schedule(key: String, rule: ScheduleRule, command: Any, target: AggregateRef) {
@@ -125,15 +125,15 @@ internal class AttemptScope(
         if (wait == null && trace.isEmpty()) null else Transport(wait, trace)
 
     /**
-     * The keys this attempt claims, each confirmed for its commit, and those it releases: its stream's; null when there
-     * is neither. A key it reserved and released again is neither: the commit leaves it as it was.
+     * The keys this attempt claims, by its hold, and those it releases: its stream's; null when there is neither. A key
+     * it reserved and released again is neither: the commit leaves it as it was.
      */
     fun keyChanges(): KeyChanges? {
         val claimed = reserved?.filterValues { it }?.keys.orEmpty()
         return if (claimed.isEmpty() && releasedKeys.isEmpty()) {
             null
         } else {
-            KeyChanges.of(claimed.toList(), releasedKeys.toList())
+            KeyChanges.of(claimed.toList(), releasedKeys.toList(), hold?.id.takeIf { claimed.isNotEmpty() })
         }
     }
 
@@ -145,31 +145,22 @@ internal class AttemptScope(
         if (reserved?.replace(reservation, true) != null) {
             return true
         }
-        // The aggregate owns the key, field by field, within its context and tenant. The
-        // attempt holds the reservation by a hold of its own, so its compensation gives up its hold only and
-        // never another attempt's of the same aggregate, nor the key a confirmed reservation keeps; the hold names the
-        // request, so that a taker of the expired reservation can look its commit up, and the version the attempt
-        // commits at, so that a confirm or release by an earlier fact of the owner leaves the key to it (#8497).
-        val owner = command.ref
-        val attempt = attempt ?: Holds.of(command.requestId, loaded.version + 1).also { attempt = it }
+        // The attempt reserves by a hold of its own, so its compensation gives up its hold only, never another
+        // attempt's of the same aggregate; the hold names the request, so that a taker can look its commit up, and the
+        // version the attempt commits at, so that an earlier fact of the owner leaves the key to it (#8497).
+        val hold = hold ?: holdOf(command, loaded.version + 1).also { hold = it }
         // The store's failures are the command's, never the caller's refusal, whatever exception they come as.
-        guarded(RESERVATIONS) { keys.reserve(scope, reservation, owner, attempt) } ?: return false
-        // Every fact that claims a key confirms it at its own version, one the owner already holds confirmed too: a
-        // release by an older fact of the owner whose fast path failed (A→B→A), which the reservation subscription
-        // replays, then never frees the key this fact holds.
+        if (!guarded(RESERVATIONS) { keys.reserve(scope, reservation, hold) }) return false
+        // Every fact that claims a key names it, one the owner already holds too: a release by an older fact of the
+        // owner whose fast path failed (A→B→A), which the reservation subscription replays, then never frees the key
+        // this fact holds.
         (reserved ?: LinkedHashMap<ReservationKey, Boolean>().also { reserved = it })[reservation] = true
         // A release this decision made of the key before is taken back: it claims the key now.
         released?.remove(reservation)
-        // Pending or confirmed, the reservation took this attempt's hold: given up when nothing is appended, or when
-        // the decision released the key again.
-        onAppendFailure { keys.abandon(scope, reservation.digest, owner, attempt) }
-        onCommitted {
-            if (reserved?.get(reservation) == true) {
-                keys.confirm(scope, reservation.digest, owner, committed)
-            } else {
-                keys.abandon(scope, reservation.digest, owner, attempt)
-            }
-        }
+        // The hold is given up when surely nothing is appended, or when the decision released the key again. A commit
+        // that claims the key names it, and the reservation subscription confirms it from there.
+        onAppendFailure { keys.abandon(scope, reservation.digest, hold) }
+        onCommitted { if (reserved?.get(reservation) == false) keys.abandon(scope, reservation.digest, hold) }
         return true
     }
 
@@ -185,7 +176,9 @@ internal class AttemptScope(
         }
         (released ?: ArrayList<ReservationKey>().also { released = it }) += reservation
         // Not when the decision reserved the key after this call.
-        onCommitted { if (reservation in releasedKeys) keys.release(scope, reservation.digest, command.ref, committed) }
+        onCommitted {
+            if (reservation in releasedKeys) keys.release(scope, reservation.digest, command.ref, loaded.version + 1)
+        }
     }
 
     /** Where a key this attempt names is unique, in which its text is digested: it goes no further than this attempt. */
@@ -244,8 +237,7 @@ internal class AttemptScope(
      * one meets ([isFatal]) is thrown once they all ran.
      */
     @Suppress("TooGenericExceptionCaught")
-    suspend fun afterAppend(version: Int) {
-        committed = version
+    suspend fun afterAppend() {
         var fatal: Throwable? = null
         afterAppendActions?.forEach { action ->
             try {
@@ -279,12 +271,11 @@ internal class AttemptScopes(
     reservations: ReservationStore?,
     log: EventLog,
     options: KernelOptions,
-    observer: Observer,
     private val commandTypes: CommandTypes,
     private val codec: EventCodec,
 ) {
     /** How the attempts take keys: one for every attempt. */
-    private val keys = reservations?.let { KeyReservations(it, log, options.reservationTtl, observer) }
+    private val keys = reservations?.let { KeyReservations(it, log, clock, options.reservationTtl) }
 
     /**
      * The node's id generators as a decision takes them ([DecideScope.ids], [AttemptScope.attemptKey]): a generator's
@@ -401,6 +392,10 @@ private class GuardedIds(private val ids: Ids) : Ids {
 
     override fun next(type: AggregateType): String = guarded(ID_GENERATORS) { ids.next(type) }
 }
+
+/** A new hold of [command]'s keys, for an attempt whose stream commits at [version], if at all. */
+private fun holdOf(command: Command<*>, version: Int): ReservationHold =
+    ReservationHold(UUID.randomUUID().toString(), command.ref, command.requestId, command.assigned, version)
 
 /** The ports a decide function reaches through its scope, as their failures name them. */
 private const val RESERVATIONS = "reservation store"

@@ -45,16 +45,11 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.RequestLookup
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
-import me.ahoo.wow.spi.reservation.ReservationScope
-import me.ahoo.wow.spi.reservation.ReservationStore
+import me.ahoo.wow.spi.reservation.KeyReservations
 import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.tck.MutableClock
 import org.junit.jupiter.api.Test
 import java.io.IOException
-import java.time.Clock
-import java.time.Instant
-import java.time.ZoneId
-import java.time.ZoneOffset
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -70,31 +65,6 @@ class ReservationTargetResolverExpiryTest {
 
     class Account {
         var password: String? = null
-    }
-
-    private class TestClock : Clock() {
-        @Volatile
-        var now = 1_700_000_000_000L
-
-        override fun millis(): Long = now
-
-        override fun instant(): Instant = Instant.ofEpochMilli(now)
-
-        override fun getZone(): ZoneId = ZoneOffset.UTC
-
-        override fun withZone(zone: ZoneId): Clock = this
-    }
-
-    private class CrashBeforeConfirm(private val delegate: ReservationStore) : ReservationStore by delegate {
-        var crashing = true
-
-        override suspend fun confirm(
-            scope: ReservationScope,
-            digest: String,
-            owner: AggregateRef,
-            version: Int,
-        ): ConfirmOutcome =
-            if (crashing) throw IOException("crashed") else delegate.confirm(scope, digest, owner, version)
     }
 
     private class InstrumentedLog(private val delegate: EventLog) : EventLog by delegate {
@@ -144,14 +114,16 @@ class ReservationTargetResolverExpiryTest {
         evolve<PasswordChanged> { password = it.password }
     }
 
-    private val clock = TestClock()
-    private val store = InMemoryReservationStore(clock)
-    private val crashing = CrashBeforeConfirm(store)
+    private val clock = MutableClock()
+    private val store = InMemoryReservationStore()
     private val log = InstrumentedLog(InMemoryEventLog(partitions = 2))
+    private val keys = KeyReservations(store, log, clock::millis, TTL)
     private val waits = WaitRegistry()
     private val origin = Origin("shop", "node-1")
     private val coordinator = WaitCoordinator(
-        Executor(Kernel(log, reservations = crashing, options = KernelOptions(reservationTtl = TTL))),
+        Executor(
+            Kernel(log, clock = clock::millis, reservations = store, options = KernelOptions(reservationTtl = TTL)),
+        ),
         waits,
         SubscriptionDirectory.NONE,
         LocalSignalSender(origin.node, waits),
@@ -166,7 +138,7 @@ class ReservationTargetResolverExpiryTest {
         mapOf(CONTEXT to coordinator),
         authorizer = CommandAuthorizer.ALLOW_ALL,
         transformers = listOf(
-            ReservationTargetResolver(changePassword, TYPE, USERNAMES, store, log, tenancy, TTL) { input ->
+            ReservationTargetResolver(changePassword, TYPE, USERNAMES, keys, tenancy) { input ->
                 (input.body as ChangePassword).username
             },
         ),
@@ -189,18 +161,17 @@ class ReservationTargetResolverExpiryTest {
             val gateway = gateway()
             val registered = gateway.execute(request("Register", """{"username":"alice"}"""))
             registered.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-            clock.now += TTL.inWholeMilliseconds
-            ReservationScope(TYPE, TENANT, USERNAMES).let { store.find(it, it.digestOf("alice")) }.assert().isNull()
+            clock.advance(TTL)
+            log.lookups = 0
 
             val changed = gateway.execute(request("ChangePassword", """{"username":"alice","password":"s3cret"}"""))
             changed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             changed.ref.assert().isEqualTo(registered.ref)
-            // Renewed in the store: a second command pays no log lookup.
-            log.lookups = 0
+            // Finding it changes nothing: until the subscription confirms the key, each command looks its hold up.
             val again = gateway.execute(request("ChangePassword", """{"username":"alice","password":"s3cret-2"}"""))
             again.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             again.ref.assert().isEqualTo(registered.ref)
-            log.lookups.assert().isEqualTo(0)
+            log.lookups.assert().isEqualTo(2)
         }
 
     @Test
@@ -210,8 +181,7 @@ class ReservationTargetResolverExpiryTest {
         val registered = gateway.execute(request("Register", """{"username":"bob"}"""))
         registered.status.assert().isEqualTo(CommandResult.Status.FAILED)
         registered.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
-        clock.now += TTL.inWholeMilliseconds
-        ReservationScope(TYPE, TENANT, USERNAMES).let { store.find(it, it.digestOf("bob")) }.assert().isNull()
+        clock.advance(TTL)
 
         val changed = gateway.execute(request("ChangePassword", """{"username":"bob","password":"s3cret"}"""))
         changed.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
@@ -225,7 +195,7 @@ class ReservationTargetResolverExpiryTest {
         val failed = gateway.execute(request("Register", """{"username":"ghost"}"""))
         failed.status.assert().isEqualTo(CommandResult.Status.FAILED)
         failed.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
-        clock.now += TTL.inWholeMilliseconds
+        clock.advance(TTL)
         log.voids = 0
 
         val result = gateway.execute(request("ChangePassword", """{"username":"ghost","password":"s3cret"}"""))
@@ -239,9 +209,7 @@ class ReservationTargetResolverExpiryTest {
         val gateway = gateway(ReservationTenancy.SYSTEM)
         val registered = gateway.execute(request("Register", """{"username":"root","system":true}"""))
         registered.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-        clock.now += TTL.inWholeMilliseconds
-        ReservationScope(TYPE, ReservationScope.SYSTEM_TENANT, USERNAMES)
-            .let { store.find(it, it.digestOf("root")) }.assert().isNull()
+        clock.advance(TTL)
 
         val otherTenant = Caller("elsewhere", Scope("other"), subject = "other")
         val crossTenant = gateway.execute(

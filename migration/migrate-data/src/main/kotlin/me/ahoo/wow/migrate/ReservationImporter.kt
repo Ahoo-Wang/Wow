@@ -15,7 +15,8 @@ package me.ahoo.wow.migrate
 
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.decide.ReservationTenancy
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
+import me.ahoo.wow.spi.reservation.ReservationRow
+import me.ahoo.wow.spi.reservation.ReservationRows
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import java.nio.charset.StandardCharsets
@@ -173,7 +174,7 @@ internal data class ReservationProgress(
  * after the event streams of the aggregate that owns them, so a key 9.x holds is not free in V10 at the
  * cut-over:
  *
- * - **Confirmed keys only.** A key 9.x prepared forever is confirmed for its owner ([ReservationStore.confirm]); one
+ * - **Confirmed keys only.** A key 9.x prepared forever is given to its owner ([ReservationRows.import]); one
  *   prepared with a time to live is a decision still in flight, or one that never committed, and is skipped, as is an
  *   expired one.
  * - **Owner and tenant.** The owner is the instance whose id the 9.x value holds, in the tenant its 9.x streams record
@@ -187,7 +188,7 @@ internal data class ReservationProgress(
  *   each key it confirms ([ImportedKeys]) before confirming it; a walk that starts from the first key (the first one,
  *   or the final `--restart`) first releases every recorded key V10 still holds for the recorded owner that 9.x no
  *   longer confirms to that owner, then confirms the keys 9.x holds now, so a key that moved is confirmed for its new
- *   owner. A key V10 holds without such a record, which V10 took itself, is never released.
+ *   owner. A key V10 took itself, without such a record or by a commit since, is never released.
  * - **Checkpointed.** Keys are walked in key order, a page of [ImportOptions.pageSize] at a time,
  *   [ImportOptions.concurrency] at a time, and the checkpoint ([ReservationCheckpoint]) moves after each page;
  *   [ImportOptions.restart] walks every key again. A dry run reads and resolves every key and writes nothing.
@@ -324,7 +325,7 @@ internal class ReservationImporter(
         val confirming = ArrayList<FoundKey>(found.size)
         for (entry in found) {
             val held = existing[ReservationKeyRef(entry.owner.scope, entry.owner.digest)]
-            if (held != null && held.confirmed && held.owner == entry.owner.owner) {
+            if (held?.conf?.owner == entry.owner.owner) {
                 outcomes[entry.pageIndex] = KeyOutcome.ALREADY
             } else {
                 confirming += entry
@@ -340,16 +341,17 @@ internal class ReservationImporter(
                     .filter { recorded.add(it) },
             )
         }
-        val confirmOutcomes = timedPhase(phaseStats.confirm) {
-            batch.confirmAll(
+        val holders = timedPhase(phaseStats.confirm) {
+            batch.importAll(
                 type,
-                confirming.map { found -> found.owner.let { ReservationConfirm(it.scope, it.digest, it.owner) } },
+                confirming.map { it.owner }
+                    .map { ReservationImport(ReservationKeyRef(it.scope, it.digest), it.owner) },
             )
         }
-        confirming.zip(confirmOutcomes).forEach { (entry, outcome) ->
-            if (outcome is ConfirmOutcome.Taken) {
+        confirming.zip(holders).forEach { (entry, holder) ->
+            if (holder != entry.owner.owner) {
                 throw MigrationException(
-                    "The 9.x PrepareKey ${entry.key} of ${entry.owner.owner} is held in V10 by ${outcome.by.owner} " +
+                    "The 9.x PrepareKey ${entry.key} of ${entry.owner.owner} is held in V10 by $holder " +
                         "(${entry.owner.scope}), which this import did not confirm: release one of them, or map the " +
                         "PrepareKey to another namespace or tenancy.",
                 )
@@ -418,7 +420,7 @@ internal class ReservationImporter(
         name: String,
         reservationPlan: ReservationPlan,
     ): Long {
-        val reservations = store()
+        val rows = ReservationRows(store())
         var released = 0L
         val seen = RecentKeys.ofPages(options.pageSize)
         imported.retain(name) { record ->
@@ -429,16 +431,11 @@ internal class ReservationImporter(
             if (!seen.add(record)) {
                 false
             } else {
-                when (reservationPlan.standing(record, reservations, this.reservations, source)) {
+                when (reservationPlan.standing(record, rows, reservations, source)) {
                     Standing.GONE -> false
                     Standing.CURRENT -> true
                     Standing.STALE -> {
-                        reservations.release(
-                            record.scope(),
-                            record.digest(),
-                            record.owner(),
-                            ReservationStore.ANY_VERSION,
-                        )
+                        rows.release(record.scope(), record.digest(), record.owner(), ReservationRow.IMPORTED)
                         report(
                             "RELEASED PrepareKey $name/${record.key} of ${record.owner()}: 9.x no longer confirms it to them"
                         )
@@ -598,14 +595,14 @@ internal class ReservationComparison(
         var stale = 0L
         // A record repeated within a few pages of itself is counted once, as converge keeps it once (#9851).
         val seen = RecentKeys.ofPages(pageSize)
-        val reservations = store()
+        val rows = ReservationRows(store())
         imported.forEach(name) { record ->
             stopIfAsked(running) {
                 "comparing imported keys of PrepareKey $name before key ${record.key}: its comparison records no " +
                     "position, so the next compare compares it again from the first key"
             }
             if (seen.add(record) &&
-                reservationPlan.standing(record, reservations, this.reservations, source) == Standing.STALE
+                reservationPlan.standing(record, rows, reservations, source) == Standing.STALE
             ) {
                 report(
                     "DIFFERS PrepareKey $name/${record.key}: V10 ${record.owner()}, which 9.x no longer confirms it to"
@@ -649,10 +646,11 @@ internal class ReservationComparison(
             )
             for ((key, owner) in found) {
                 val held = existing[ReservationKeyRef(owner.scope, owner.digest)]
+                val holder = held?.conf?.owner
                 val v10 = when {
                     held == null -> "(none)"
-                    held.owner != owner.owner -> held.owner.toString()
-                    !held.confirmed -> "${held.owner} pending"
+                    holder == null -> "${held.holds.first().owner} pending"
+                    holder != owner.owner -> holder.toString()
                     else -> {
                         compared++
                         continue

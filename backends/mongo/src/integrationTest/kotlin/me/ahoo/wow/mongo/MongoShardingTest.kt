@@ -40,9 +40,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
-import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
-import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.tck.containers.WowContainers
@@ -194,13 +192,7 @@ class MongoShardingTest {
             val type = AggregateType(MongoLogFixture.newContext(), "user")
             val store = MongoReservationStore(client, MongoLogFixture.DATABASE)
             val scope = ReservationScope.of(type, "tenant", "name")
-            store.reserve(
-                scope,
-                scope.digestOf("ahoo"),
-                type.ref("tenant", "u-1"),
-                ReservationAttempt.of("h", "r-h", 1),
-                TTL
-            ).assert().isNotNull()
+            store.replace(scope, scope.digestOf("ahoo"), null, "row").assert().isTrue()
             val name = MongoNames.of("wow_reservation", type.context, type.name)
             keyOf("${MongoLogFixture.DATABASE}.$name").assert()
                 .isEqualTo(Document("tenant_id", 1).append("key_digest", "hashed"))
@@ -226,21 +218,15 @@ class MongoShardingTest {
             val won = keys.flatMap { key ->
                 (1..OWNERS).map { owner ->
                     async(Dispatchers.IO) {
-                        val ref = type.ref("tenant", "u-$owner")
-                        val held = stores[owner % stores.size].reserve(
-                            scope,
-                            key,
-                            ref,
-                            ReservationAttempt.of("h-$owner", "r-h-$owner", 1),
-                            TTL
-                        )
-                        if ((held as? ReserveOutcome.Reserved)?.reservation?.owner == ref) key to ref else null
+                        val row = "row of u-$owner"
+                        val inserted = stores[owner % stores.size].replace(scope, key, null, row)
+                        if (inserted) key to row else null
                     }
                 }
             }.awaitAll().filterNotNull()
-            won.groupBy({ it.first }, { it.second }).forEach { (key, owners) ->
-                owners.assert().hasSize(1)
-                stores.forEach { it.find(scope, key)?.owner.assert().isEqualTo(owners.single()) }
+            won.groupBy({ it.first }, { it.second }).forEach { (key, rows) ->
+                rows.assert().hasSize(1)
+                stores.forEach { it.read(scope, key, majority = true).assert().isEqualTo(rows.single()) }
             }
             won.map { it.first }.toSet().assert().isEqualTo(keys.toSet())
         } finally {

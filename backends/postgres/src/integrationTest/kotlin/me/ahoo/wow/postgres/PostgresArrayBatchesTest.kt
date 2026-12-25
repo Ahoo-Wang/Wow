@@ -74,7 +74,7 @@ class PostgresArrayBatchesTest : PostgresLogFixtures() {
     private fun reserving(stream: EventStreamRecord): EventStreamRecord {
         val scope = ReservationScope(stream.ref.type, stream.ref.tenantId, "order-no")
         val reserved = ReservationKey("order-no", scope.digestOf(stream.ref.id))
-        return stream.copyWith(keyChanges = KeyChanges.of(listOf(reserved)))
+        return stream.copyWith(keyChanges = KeyChanges.of(listOf(reserved), hold = "h-${stream.ref.id}"))
     }
 
     /** Asserts [log] gives the first streams of [group] back with the keys their commits changed, null for none. */

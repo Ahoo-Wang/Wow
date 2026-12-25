@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.reservation
 
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -39,23 +40,20 @@ import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
-import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.KeyReservations
+import me.ahoo.wow.spi.reservation.ReservationRow
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
-import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.tck.MutableClock
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.io.IOException
-import java.time.Clock
-import java.time.Instant
-import java.time.ZoneId
-import java.time.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
@@ -66,6 +64,9 @@ class ReservationSubscriptionTest {
     data class Rename(val name: String)
     data class Renamed(val name: String)
     data class Move(val name: String)
+
+    /** Reserves both names and releases the user's own in one decision. */
+    data class RegisterBoth(val first: String, val second: String)
 
     /** Reserves its name, then refuses, recording the refusal: a rejection that commits events. */
     data class Claim(val name: String)
@@ -100,6 +101,11 @@ class ReservationSubscriptionTest {
                 else -> Decision.reject("taken", body.name)
             }
         }
+        decideSuspending<RegisterBoth> { state, body ->
+            check(reserve(NAMES, body.first) && reserve(NAMES, body.second))
+            state.name?.let { release(NAMES, it) }
+            Decision.events(Renamed(body.first))
+        }
         decideSuspending<Claim>(Creation.ALLOWED) { _, body ->
             if (!reserve(NAMES, body.name)) {
                 return@decideSuspending Decision.reject("taken", body.name)
@@ -121,72 +127,35 @@ class ReservationSubscriptionTest {
         evolve<Refused> { }
     }
 
-    /** A clock that stands still until a test moves it, so a test decides when a pending reservation expires. */
-    private class TestClock : Clock() {
-        @Volatile
-        var now = 1_700_000_000_000L
-
-        override fun millis(): Long = now
-
-        override fun instant(): Instant = Instant.ofEpochMilli(now)
-
-        override fun getZone(): ZoneId = ZoneOffset.UTC
-
-        override fun withZone(zone: ZoneId): Clock = this
-    }
-
-    /**
-     * The store the subscription confirms through: it records each confirmation asked of it, and throws while
-     * [failing] is set.
-     */
+    /** The store the subscription settles through: it records the keys asked of it, and throws while [failing] is set. */
     private class RecordingStore(private val delegate: ReservationStore) : ReservationStore by delegate {
-        val confirms = CopyOnWriteArrayList<Pair<String, AggregateRef>>()
-        val releases = CopyOnWriteArrayList<Pair<String, AggregateRef>>()
+        /** The keys it was asked for, by their digests. */
+        val asked = CopyOnWriteArraySet<String>()
 
-        /** The keys a release freed, by their digests. */
+        /** The keys a write here freed, by their digests. */
         val freed = CopyOnWriteArrayList<String>()
 
         @Volatile
         var failing = false
 
-        override suspend fun confirm(
-            scope: ReservationScope,
-            digest: String,
-            owner: AggregateRef,
-            version: Int,
-        ): ConfirmOutcome {
-            confirms += digest to owner
+        override suspend fun read(scope: ReservationScope, digest: String, majority: Boolean): String? {
+            asked += digest
+            return delegate.read(scope, digest, majority)
+        }
+
+        override suspend fun replace(scope: ReservationScope, digest: String, before: String?, after: String?): Boolean {
             check(!failing) { "The reservation store is down." }
-            return delegate.confirm(scope, digest, owner, version)
-        }
-
-        override suspend fun release(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int): Boolean {
-            releases += digest to owner
-            return delegate.release(scope, digest, owner, version).also { if (it) freed += digest }
+            return delegate.replace(scope, digest, before, after).also { if (it && after == null) freed += digest }
         }
     }
 
-    /** The kernel's view of the store: its after-append actions never happen, as when the node crashed. */
-    private class CrashBeforeConfirm(private val delegate: ReservationStore) : ReservationStore by delegate {
-        override suspend fun confirm(
-            scope: ReservationScope,
-            digest: String,
-            owner: AggregateRef,
-            version: Int,
-        ): ConfirmOutcome = ConfirmOutcome.Confirmed
-
-        override suspend fun release(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int) = true
-    }
-
-    private val clock = TestClock()
-    private val reservations = InMemoryReservationStore(clock)
+    private val clock = MutableClock()
+    private val reservations = InMemoryReservationStore()
     private val store = RecordingStore(reservations)
     private val log = InMemoryEventLog(partitions = 2)
-    private val kernel = Kernel(
-        log,
-        reservations = CrashBeforeConfirm(reservations),
-        options = KernelOptions(reservationTtl = TTL)
-    )
+
+    /** A node that dies after each commit: the subscription alone settles the keys. */
+    private val kernel = kernelOn(CrashingAfterAppend(reservations))
     private val lost = CopyOnWriteArrayList<String>()
     private val observer = object : Observer {
         override fun observed(event: ObservedEvent) {
@@ -196,10 +165,14 @@ class ReservationSubscriptionTest {
             }
         }
     }
-    private val confirming = ReservationSubscription("shop", store, observer)
+    private val confirming =
+        ReservationSubscription("shop", KeyReservations(store, log, clock::millis, TTL), observer)
     private val ledger = InMemoryFailureLedger()
     private val sequence = AtomicInteger()
     private val runtimes = CopyOnWriteArrayList<SubscriptionRuntime>()
+
+    private fun kernelOn(store: ReservationStore) =
+        Kernel(log, clock = clock::millis, reservations = store, options = KernelOptions(reservationTtl = TTL))
 
     private fun runtime(
         checkpoints: CheckpointStore = InMemoryCheckpointStore(),
@@ -222,10 +195,19 @@ class ReservationSubscriptionTest {
 
     private suspend fun register(id: String, name: String): CommandOutcome = execute(id, Register(name))
 
-    private suspend fun find(name: String) = reservations.find(SCOPE, digestOf(name))
+    private suspend fun row(name: String) = reservations.row(SCOPE, name)
 
     private suspend fun confirmedBy(name: String, id: String): Boolean =
-        find(name)?.let { it.confirmed && it.owner == user(id) } == true
+        reservations.confirmedBy(SCOPE, name, user(id))
+
+    private suspend fun parkedReason(id: String): String? =
+        ledger.parked(SubscriptionId("shop", SystemSubscriptions.RESERVATION), user(id))?.reason
+
+    /** Waits until the subscription of [checkpoints] is past every entry of the log. */
+    private suspend fun caughtUp(checkpoints: CheckpointStore) = eventually {
+        val reached = checkpoints.list(testGroup("shop")).associate { it.partition to it.position }
+        (0..1).all { partition -> log.head(partition).let { it == null || it == reached[partition] } }
+    }
 
     @AfterEach
     fun stop(): Unit = runBlocking {
@@ -247,11 +229,11 @@ class ReservationSubscriptionTest {
         execute("u-1", Rename("ahoo-wang")).assert().isInstanceOf(CommandOutcome.Committed::class.java)
         eventually { confirmedBy("ahoo", "u-1") }
 
-        clock.now += (TTL * 2).inWholeMilliseconds
+        clock.advance(TTL * 2)
         confirmedBy("ahoo", "u-1").assert().isTrue()
         register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Rejected::class.java)
         // Only the entry that reserved asked the store; the rename and the rejection carried no keys.
-        store.confirms.toList().assert().containsExactly(digestOf("ahoo") to user("u-1"))
+        store.asked.toList().assert().containsExactly(digestOf("ahoo"))
     }
 
     /**
@@ -274,8 +256,9 @@ class ReservationSubscriptionTest {
             refused.rejection!!.code.assert().isEqualTo("shop.user.refused")
             // The kernel gave its hold up at once, and the subscription confirms nothing for the refused decision.
             handledUpTo("u-1")
-            find("ahoo").assert().isNull()
-            store.confirms.map { it.first }.assert().doesNotContain(digestOf("ahoo")).contains(digestOf("first"))
+            row("ahoo")!!.conf.assert().isNull()
+            store.asked.assert().doesNotContain(digestOf("ahoo")).contains(digestOf("first"))
+            clock.advance(TTL)
             register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
             eventually { confirmedBy("ahoo", "u-2") }
         }
@@ -289,7 +272,6 @@ class ReservationSubscriptionTest {
         handledUpTo("u-1")
         // The refused decision's release is not applied: the user keeps its name.
         confirmedBy("ahoo", "u-1").assert().isTrue()
-        store.releases.map { it.first }.assert().doesNotContain(digestOf("ahoo"))
         register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Rejected::class.java)
     }
 
@@ -297,9 +279,9 @@ class ReservationSubscriptionTest {
     fun `a crash between the append and the confirmation is recovered from the log`(): Unit = runBlocking {
         // The node commits and crashes before confirming: the key is left pending, and expires.
         register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        find("ahoo")!!.confirmed.assert().isFalse()
-        clock.now += (TTL * 2).inWholeMilliseconds
-        find("ahoo").assert().isNull()
+        row("ahoo")!!.conf.assert().isNull()
+        clock.advance(TTL * 2)
+        row("ahoo")!!.isLive(clock.millis()).assert().isFalse()
 
         // The partition's next owner reads the entry from its checkpoint and confirms the key, expired or not.
         runtime().start(setOf(0, 1))
@@ -315,38 +297,39 @@ class ReservationSubscriptionTest {
         first.start(setOf(0, 1))
         eventually { confirmedBy("ahoo", "u-1") && confirmedBy("kept", "u-3") }
         first.stop()
-        // A saga moved the key: u-1 released it and u-2 holds it now.
-        reservations.release(SCOPE, SCOPE.digestOf("ahoo"), user("u-1"), ReservationStore.ANY_VERSION).assert().isTrue()
-        register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        // u-1 moved to another key, and u-2 holds its first now.
+        val live = kernelOn(reservations)
+        listOf("u-1" to Move("moved"), "u-2" to Register("ahoo")).forEach { (id, body) ->
+            live.execute(model, Command("live-$id", "live-$id", user(id), body))
+                .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        }
 
         // A new checkpoint replays every entry from the beginning.
-        store.confirms.clear()
-        runtime(InMemoryCheckpointStore()).start(setOf(0, 1))
-        eventually { store.confirms.size == 3 }
+        val replaying = InMemoryCheckpointStore()
+        runtime(replaying).start(setOf(0, 1))
+        caughtUp(replaying)
         confirmedBy("ahoo", "u-2").assert().isTrue()
         confirmedBy("kept", "u-3").assert().isTrue()
-        ledger.isParked(
-            SubscriptionId(model.type.context, SystemSubscriptions.RESERVATION),
-            user("u-1")
-        ).assert().isFalse()
+        parkedReason("u-1").assert().isNull()
+        lost.assert().isEmpty()
     }
 
     @Test
-    fun `replaying an old rename never frees the key a later entry confirmed again`(): Unit = runBlocking {
-        // The kernel confirmed and released after each append: u-1 holds ahoo again, confirmed by its third entry.
-        val live = Kernel(log, reservations = reservations, options = KernelOptions(reservationTtl = TTL))
+    fun `replaying an old rename never frees the key a later entry took again`(): Unit = runBlocking {
+        // The kernel released after each append: u-1 holds ahoo again, by its third entry.
+        val live = kernelOn(reservations)
         listOf(Register("ahoo"), Move("bob"), Move("ahoo")).forEachIndexed { n, body ->
             live.execute(model, Command("live-$n", "live-$n", user("u-1"), body))
                 .assert().isInstanceOf(CommandOutcome.Committed::class.java)
         }
-        confirmedBy("ahoo", "u-1").assert().isTrue()
 
         // A subscription far behind replays the entries: the second's release of ahoo is an older fact's.
         runtime().start(setOf(0, 1))
-        eventually { store.releases.size == 2 }
-        store.freed.toList().assert().isEqualTo(listOf(digestOf("bob")))
-        confirmedBy("ahoo", "u-1").assert().isTrue()
-        find("bob").assert().isNull()
+        eventually { confirmedBy("ahoo", "u-1") }
+        row("ahoo")!!.conf!!.version.assert().isEqualTo(3)
+        store.freed.assert().isEmpty()
+        row("bob").assert().isNull()
+        lost.assert().isEmpty()
     }
 
     @Test
@@ -355,20 +338,20 @@ class ReservationSubscriptionTest {
             // The second entry's release of ahoo failed after its append; the third re-reserved ahoo, still held.
             var failed = false
             val releaseFails = object : ReservationStore by reservations {
-                override suspend fun release(
+                override suspend fun replace(
                     scope: ReservationScope,
                     digest: String,
-                    owner: AggregateRef,
-                    version: Int,
+                    before: String?,
+                    after: String?,
                 ): Boolean {
-                    if (digest == digestOf("ahoo") && !failed) {
+                    if (digest == digestOf("ahoo") && after == null && !failed) {
                         failed = true
                         throw IOException("The reservation store is down for one release.")
                     }
-                    return reservations.release(scope, digest, owner, version)
+                    return reservations.replace(scope, digest, before, after)
                 }
             }
-            val live = Kernel(log, reservations = releaseFails, options = KernelOptions(reservationTtl = TTL))
+            val live = kernelOn(releaseFails)
             listOf(Register("ahoo"), Move("bob"), Move("ahoo")).forEachIndexed { n, body ->
                 live.execute(model, Command("live-$n", "live-$n", user("u-1"), body))
                     .assert().isInstanceOf(CommandOutcome.Committed::class.java)
@@ -377,10 +360,9 @@ class ReservationSubscriptionTest {
 
             // The subscription catches up through all three entries, the failed release included.
             runtime().start(setOf(0, 1))
-            eventually { store.releases.size == 2 }
+            eventually { row("ahoo")?.conf?.version == 3 }
             confirmedBy("ahoo", "u-1").assert().isTrue()
-            find("ahoo")?.version.assert().isEqualTo(3)
-            find("bob").assert().isNull()
+            row("bob").assert().isNull()
             register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Rejected::class.java)
         }
 
@@ -389,8 +371,7 @@ class ReservationSubscriptionTest {
         Unit = runBlocking {
         // The node commits and crashes before confirming; the subscription is parked or behind (#8436).
         register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        clock.now += (TTL * 2).inWholeMilliseconds
-        find("ahoo").assert().isNull()
+        clock.advance(TTL * 2)
         register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Rejected::class.java)
 
         runtime().start(setOf(0, 1))
@@ -399,44 +380,86 @@ class ReservationSubscriptionTest {
         lost.toList().assert().isEmpty()
     }
 
-    @Test
-    fun `a key taken over while its fact's append was in flight stays with whoever took it`(): Unit = runBlocking {
-        register("u-1", "secret-ahoo@example.com")
-        clock.now += (TTL * 2).inWholeMilliseconds
-        // A taker whose lookup ran before the append landed found nothing committed, and took the key over.
-        val expired = reservations.reserve(
-            SCOPE,
-            SCOPE.digestOf("secret-ahoo@example.com"),
-            user("someone-else"),
-            ReservationAttempt.of("hold", "r-hold", 1),
-            TTL
-        )
-        reservations.takeOver(
-            SCOPE,
-            SCOPE.digestOf("secret-ahoo@example.com"),
-            user("someone-else"),
-            ReservationAttempt.of("hold", "r-hold", 1),
-            TTL,
-            (expired as ReserveOutcome.Expired).by,
-        ).assert().isNotNull()
-
-        LoggedEvents.of<ReservationSubscription>().use { logged ->
-            runtime().start(setOf(0, 1))
-            eventually { lost.isNotEmpty() }
-            find("secret-ahoo@example.com")!!.owner.assert().isEqualTo(user("someone-else"))
-            lost.toList().assert().isEqualTo(listOf("shop"))
-            ledger.isParked(
-                SubscriptionId(model.type.context, SystemSubscriptions.RESERVATION),
-                user("u-1")
-            ).assert().isFalse()
-            // The error log names the scope's namespace and owner, never the reserved key value (#8125).
-            val message = logged.messages.single { "lost its key" in it }
-            message.assert()
-                .contains(NAMES)
-                .contains("someone-else")
-                .doesNotContain("secret-ahoo@example.com")
-        }
+    /** Gives [name] to [thief], as no rule of Wow does: the hold the entry of its owner names is gone. */
+    private suspend fun stolen(name: String, thief: String) {
+        val stolen = ReservationRow.first(holdOf(user(thief)).until(clock.millis() + TTL.inWholeMilliseconds))
+        reservations.replace(SCOPE, digestOf(name), row(name)!!.text, stolen).assert().isTrue()
     }
+
+    @Test
+    fun `a committed key another aggregate holds stays with it, and parks the aggregate that lost it at once`(): Unit =
+        runBlocking {
+            register("u-1", SECRET)
+            stolen(SECRET, "someone-else")
+
+            LoggedEvents.of<ReservationSubscription>().use { logged ->
+                runtime().start(setOf(0, 1))
+                eventually { parkedReason("u-1") != null }
+                row(SECRET)!!.holds.single().owner.assert().isEqualTo(user("someone-else"))
+                // Observed and logged once: no retry gets the key back.
+                lost.toList().assert().containsExactly("shop")
+                // The error log names the scope's namespace and owners, never the reserved key (#8125).
+                val message = logged.messages.single { "lost its key" in it }
+                message.assert().contains(NAMES, "u-1", "someone-else")
+                    .doesNotContain(SECRET).doesNotContain(digestOf(SECRET))
+            }
+            parkedReason("u-1").assert()
+                .contains(NAMES, "u-1", "someone-else")
+                .contains("release it from the former then retry", "reserve it for the former again then skip")
+                .doesNotContain(SECRET).doesNotContain(digestOf(SECRET))
+        }
+
+    /** A key a commit lost keeps no other of its entry unsettled, so nobody else waits on it. */
+    @Test
+    fun `an entry that lost one key has its other keys confirmed and released all the same`(): Unit = runBlocking {
+        register("u-1", "old")
+        execute("u-1", RegisterBoth("lost", "kept")).assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        reservations.replace(SCOPE, digestOf("lost"), row("lost")!!.text, null).assert().isTrue()
+        runtime().start(setOf(0, 1))
+        eventually { parkedReason("u-1") != null }
+        confirmedBy("kept", "u-1").assert().isTrue()
+        row("old").assert().isNull()
+        // A key nobody holds is not taken back: someone may have been told it is free.
+        row("lost").assert().isNull()
+        parkedReason("u-1").assert().contains("but no aggregate holds it")
+    }
+
+    @Test
+    fun `an aggregate that lost a key goes on once it released the key, and its entry is retried`(): Unit = runBlocking {
+        val runtime = runtime()
+        register("u-1", "ahoo")
+        stolen("ahoo", "u-2")
+        runtime.start(setOf(0, 1))
+        eventually { parkedReason("u-1") != null }
+        runtime.retry(SystemSubscriptions.RESERVATION, user("u-1")).assert().isEqualTo(RetryOutcome.PARKED)
+
+        execute("u-1", Move("another")).assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        runtime.retry(SystemSubscriptions.RESERVATION, user("u-1")).assert().isEqualTo(RetryOutcome.RESOLVED)
+        parkedReason("u-1").assert().isNull()
+        eventually { confirmedBy("another", "u-1") }
+        row("ahoo")!!.holds.single().owner.assert().isEqualTo(user("u-2"))
+    }
+
+    @Test
+    fun `an aggregate that lost a key goes on once it reserved the freed key again, and its entry is skipped`(): Unit =
+        runBlocking {
+            val runtime = runtime()
+            register("u-1", "ahoo")
+            stolen("ahoo", "u-2")
+            runtime.start(setOf(0, 1))
+            eventually { parkedReason("u-1") != null }
+
+            // The other gives it up, and the aggregate takes it by a command of its own.
+            reservations.replace(SCOPE, digestOf("ahoo"), row("ahoo")!!.text, null).assert().isTrue()
+            execute("u-1", Respell("ahoo", releaseFirst = true)).assert()
+                .isInstanceOf(CommandOutcome.Committed::class.java)
+            runtime.skip(SystemSubscriptions.RESERVATION, user("u-1")).assert().isTrue()
+            // The skip passes over the entry of that command too, whose key its aggregate has by the log all the same.
+            clock.advance(TTL * 2)
+            kernelOn(reservations).execute(model, Command("c-taker", "r-taker", user("u-2"), Register("ahoo")))
+                .assert().isInstanceOf(CommandOutcome.Rejected::class.java)
+            row("ahoo")!!.conf.assert().isEqualTo(ReservationRow.Conf(user("u-1"), 2))
+        }
 
     @Test
     fun `a failing store parks the aggregate, and retrying it confirms from the entries' streams`(): Unit =
@@ -445,21 +468,13 @@ class ReservationSubscriptionTest {
             val runtime = runtime()
             runtime.start(setOf(0, 1))
             register("u-1", "ahoo")
-            eventually {
-                ledger.isParked(
-                    SubscriptionId(model.type.context, SystemSubscriptions.RESERVATION),
-                    user("u-1")
-                )
-            }
-            find("ahoo")!!.confirmed.assert().isFalse()
+            eventually { parkedReason("u-1") != null }
+            row("ahoo")!!.conf.assert().isNull()
 
             store.failing = false
             runtime.retry(SystemSubscriptions.RESERVATION, user("u-1")).assert().isEqualTo(RetryOutcome.RESOLVED)
             confirmedBy("ahoo", "u-1").assert().isTrue()
-            ledger.isParked(
-                SubscriptionId(model.type.context, SystemSubscriptions.RESERVATION),
-                user("u-1")
-            ).assert().isFalse()
+            parkedReason("u-1").assert().isNull()
         }
 
     @Test
@@ -467,11 +482,11 @@ class ReservationSubscriptionTest {
         register("u-1", "old")
         // The node commits the move and crashes before releasing: the old key is still held.
         execute("u-1", Move("new")).assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        find("old")?.owner.assert().isEqualTo(user("u-1"))
+        row("old")!!.holds.single().owner.assert().isEqualTo(user("u-1"))
 
         runtime().start(setOf(0, 1))
-        eventually { find("old") == null && confirmedBy("new", "u-1") }
-        store.releases.toList().assert().containsExactly(digestOf("old") to user("u-1"))
+        eventually { row("old") == null && confirmedBy("new", "u-1") }
+        store.freed.toList().assert().containsExactly(digestOf("old"))
         register("u-2", "old").assert().isInstanceOf(CommandOutcome.Committed::class.java)
     }
 
@@ -484,20 +499,8 @@ class ReservationSubscriptionTest {
         crashing: Boolean,
     ): Unit = runBlocking {
         // Crashing, the node leaves every key as its decision left it, and the subscription alone settles them;
-        // otherwise the kernel's fast path does as well, before or after it.
-        val crashed = object : ReservationStore by CrashBeforeConfirm(reservations) {
-            override suspend fun abandon(
-                scope: ReservationScope,
-                digest: String,
-                owner: AggregateRef,
-                attempt: ReservationAttempt,
-            ): Boolean = true
-        }
-        val node = Kernel(
-            log,
-            reservations = if (crashing) crashed else reservations,
-            options = KernelOptions(reservationTtl = TTL),
-        )
+        // otherwise the kernel gives up what it does as well, before or after it.
+        val node = if (crashing) kernel else kernelOn(reservations)
         runtime().start(setOf(0, 1))
         listOf(
             OneKey(before = true, releaseFirst = false, held = true),
@@ -512,12 +515,13 @@ class ReservationSubscriptionTest {
             }
             handledUpTo(id)
             // A key given up is free once its reservation expired, at the latest; a kept one never is.
-            clock.now += (TTL * 2).inWholeMilliseconds
+            clock.advance(TTL * 2)
             register("other-$n", key).assert().describedAs("$row").isInstanceOf(
                 if (row.held) CommandOutcome.Rejected::class.java else CommandOutcome.Committed::class.java,
             )
             // The entry names no key as released that its decision reserved as well.
-            store.releases.map { it.first }.assert().describedAs("$row").doesNotContain(digestOf(key))
+            log.read(user(id)).toList().flatMap { it.keyChanges?.released.orEmpty() }.map { it.digest }
+                .assert().describedAs("$row").doesNotContain(digestOf(key))
         }
     }
 
@@ -527,20 +531,20 @@ class ReservationSubscriptionTest {
         execute("u-1", Move("new"))
         val first = runtime()
         first.start(setOf(0, 1))
-        eventually { find("old") == null }
+        eventually { row("old") == null }
         first.stop()
         register("u-2", "old").assert().isInstanceOf(CommandOutcome.Committed::class.java)
 
-        store.releases.clear()
-        store.confirms.clear()
-        runtime(InMemoryCheckpointStore()).start(setOf(0, 1))
-        eventually { store.releases.isNotEmpty() && store.confirms.size == 3 }
+        val replaying = InMemoryCheckpointStore()
+        runtime(replaying).start(setOf(0, 1))
+        caughtUp(replaying)
         confirmedBy("old", "u-2").assert().isTrue()
         confirmedBy("new", "u-1").assert().isTrue()
     }
 
     private companion object {
         const val NAMES = "user.name"
+        const val SECRET = "secret-ahoo@example.com"
         val SCOPE = ReservationScope(AggregateType("shop", "user"), "t", NAMES)
         val TTL = 1.seconds
 

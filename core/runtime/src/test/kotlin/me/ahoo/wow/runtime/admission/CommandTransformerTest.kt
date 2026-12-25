@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.admission
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
@@ -38,6 +39,8 @@ import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.reservation.holdOf
+import me.ahoo.wow.runtime.reservation.key
 import me.ahoo.wow.runtime.wait.LocalSignalSender
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
@@ -46,7 +49,7 @@ import me.ahoo.wow.runtime.wait.WaitRegistry
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.id.AggregateIdGenerator
 import me.ahoo.wow.spi.id.IdGenerators
-import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.KeyReservations
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.spi.wait.Origin
@@ -105,6 +108,11 @@ class CommandTransformerTest {
 
     private val log = InMemoryEventLog(partitions = 2)
     private val reservations = InMemoryReservationStore()
+    private val keys = KeyReservations(reservations, log)
+
+    private suspend fun reserve(scope: ReservationScope, name: String, owner: AggregateRef) {
+        keys.reserve(scope, scope.key(name), holdOf(owner)).assert().isTrue()
+    }
     private val waits = WaitRegistry()
     private val origin = Origin("shop", "node-1")
     private val coordinator = WaitCoordinator(
@@ -123,7 +131,7 @@ class CommandTransformerTest {
     private val note = account.findMountedCommandType("$TYPE.Note")!!
 
     /** Changes a password by user name: the type stays, the aggregate is the user name's holder. */
-    private val byUsername = ReservationTargetResolver(changePassword, TYPE, USERNAMES, reservations, log) { input ->
+    private val byUsername = ReservationTargetResolver(changePassword, TYPE, USERNAMES, keys) { input ->
         (input.body as ChangePassword).username
     }
 
@@ -547,7 +555,7 @@ class CommandTransformerTest {
             { CommandTarget(register, Register("x"), " ") },
             { CommandTarget(register, Register("x"), null, mapOf("Wow-Scope" to "owner=\"bob\"")) },
             { CommandTarget(register, Register("x"), null, mapOf("wow.transformed-from" to "forged")) },
-            { ReservationTargetResolver(register, TYPE, " ", reservations, log) { null } },
+            { ReservationTargetResolver(register, TYPE, " ", keys) { null } },
             { TransformedFrom(" ") },
             { TransformedFrom("a.b.C", " ") },
         ).forEach { make ->
@@ -561,27 +569,15 @@ class CommandTransformerTest {
         // Another aggregate type's key of the same namespace is its own (decision D307): not found.
         val other = AggregateType(CONTEXT, "other")
         val ofOther = scope.copyWith(type = other)
-        reservations.reserve(ofOther, ofOther.digestOf("frank"), other.ref(TENANT, "x"), HOLD, 10.seconds)
+        reserve(ofOther, "frank", other.ref(TENANT, "x"))
         val input = CommandInput(changePassword, ChangePassword("frank", "x"), null, emptyMap(), "r", alice)
         input.tenantId.assert().isEqualTo(TENANT)
         byUsername.transform(input).aggregateId.assert().isNull()
         // Another tenant's key is not found (finding A1-3); an id with a slash is read as it is (finding A1-10).
         val elsewhere = scope.copyWith(tenantId = "elsewhere")
-        reservations.reserve(
-            elsewhere,
-            elsewhere.digestOf("grace"),
-            TYPE.ref("elsewhere", "acc-9"),
-            HOLD,
-            10.seconds
-        )
+        reserve(elsewhere, "grace", TYPE.ref("elsewhere", "acc-9"))
         byUsername.transform(input.copyWith(body = ChangePassword("grace", "x"))).aggregateId.assert().isNull()
-        reservations.reserve(
-            scope,
-            scope.digestOf("heidi"),
-            TYPE.ref(TENANT, "acc/1"),
-            HOLD,
-            10.seconds
-        ).assert().isNotNull()
+        reserve(scope, "heidi", TYPE.ref(TENANT, "acc/1"))
         byUsername.transform(
             input.copyWith(body = ChangePassword("heidi", "x"))
         ).aggregateId.assert().isEqualTo("acc/1")
@@ -601,14 +597,13 @@ class CommandTransformerTest {
             changePassword,
             TYPE,
             USERNAMES,
-            reservations,
-            log,
+            keys,
             ReservationTenancy.SYSTEM
         ) {
             (it.body as ChangePassword).username
         }
-        reservations.reserve(system, system.digestOf("ivan"), TYPE.ref(TENANT, "acc-2"), HOLD, 10.seconds)
-        reservations.reserve(system, system.digestOf("judy"), TYPE.ref("elsewhere", "acc-3"), HOLD, 10.seconds)
+        reserve(system, "ivan", TYPE.ref(TENANT, "acc-2"))
+        reserve(system, "judy", TYPE.ref("elsewhere", "acc-3"))
         val input = CommandInput(changePassword, ChangePassword("ivan", "x"), null, emptyMap(), "r", alice)
         bySystemName.transform(input).aggregateId.assert().isEqualTo("acc-2")
         bySystemName.transform(input.copyWith(body = ChangePassword("judy", "x"))).aggregateId.assert().isNull()
@@ -630,6 +625,5 @@ class CommandTransformerTest {
         val alice = Caller(TENANT, Scope("alice"), subject = "alice")
 
         /** An attempt that holds a key: the transformer reads only who holds it. */
-        val HOLD = ReservationAttempt.of("h", "r-h", 1)
     }
 }

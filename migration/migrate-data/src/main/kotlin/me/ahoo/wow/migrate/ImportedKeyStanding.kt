@@ -13,11 +13,15 @@
 
 package me.ahoo.wow.migrate
 
-import me.ahoo.wow.spi.reservation.ReservationStore
+import me.ahoo.wow.spi.reservation.ReservationRow
+import me.ahoo.wow.spi.reservation.ReservationRows
 
-/** Where a key the import confirmed ([ImportedKey]) stands now. */
+/** Where a key the import gave to its owner ([ImportedKey]) stands now. */
 internal enum class Standing {
-    /** V10 no longer holds it confirmed for the recorded owner: released, or never confirmed by a stopped run. */
+    /**
+     * V10 no longer holds it for the recorded owner by the import: released, never imported by a stopped run, or taken
+     * by a command of V10's own since, whose key an import does not release.
+     */
     GONE,
 
     /** V10 holds it for the recorded owner, and 9.x still confirms it to that owner in that scope. */
@@ -27,15 +31,14 @@ internal enum class Standing {
     STALE,
 }
 
-/** Where [record] stands in the V10 [store] and the 9.x [keys] ([Standing]). */
+/** Where [record] stands in the V10 [rows] and the 9.x [keys] ([Standing]). */
 internal suspend fun ReservationPlan.standing(
     record: ImportedKey,
-    store: ReservationStore,
+    rows: ReservationRows,
     keys: NineXReservationSource,
     source: NineXEventSource,
 ): Standing {
-    val held = store.find(record.scope(), record.digest())
-    if (held == null || !held.confirmed || held.owner != record.owner()) {
+    if (rows.read(record.scope(), record.digest())?.conf != ReservationRow.Conf(record.owner(), ReservationRow.IMPORTED)) {
         return Standing.GONE
     }
     val current = blocking { keys.key(record.name, record.key) }

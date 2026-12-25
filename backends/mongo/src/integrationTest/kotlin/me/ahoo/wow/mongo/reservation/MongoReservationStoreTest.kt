@@ -20,120 +20,109 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.spi.Ddl
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
-import me.ahoo.wow.spi.reservation.Reservation
-import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
-import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.tck.reservation.ReservationStoreSpec
 import org.bson.Document
 import org.junit.jupiter.api.Test
-import java.time.Clock
 
 class MongoReservationStoreTest : ReservationStoreSpec() {
-    override fun createStore(clock: Clock): ReservationStore = store(clock)
+    override fun createStore(): ReservationStore = store()
 
-    private fun store(clock: Clock = this.clock) =
-        MongoReservationStore(MongoLogFixture.client, MongoLogFixture.DATABASE, clock = clock)
+    private fun store(ddl: Ddl = Ddl.AUTO) =
+        MongoReservationStore(MongoLogFixture.client, MongoLogFixture.DATABASE, ddl = ddl)
+
+    private fun names(type: AggregateType) = ReservationScope(type, "t", "names")
+
+    private fun collectionOf(type: AggregateType) = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
+        .getCollection(MongoNames.of("wow_reservation", type.context, type.name))
 
     @Test
     fun `a type's collection is created on its first use, once`(): Unit = runBlocking {
-        val type = AggregateType("reservation_first", "user")
-        val scope = ReservationScope(type, "t", "names")
-        store().reserve(
-            scope,
-            scope.digestOf("k"),
-            type.ref("t", "u-1"),
-            ReservationAttempt.of("h", "r-h", 1),
-            TTL
-        ).assert().isNotNull()
-        store().find(scope, scope.digestOf("k"))?.owner.assert().isEqualTo(type.ref("t", "u-1"))
+        val type = AggregateType(MongoLogFixture.newContext("reservation_first"), "user")
+        val scope = names(type)
+        store().replace(scope, scope.digestOf("k"), null, "row").assert().isTrue()
+        store().read(scope, scope.digestOf("k")).assert().isEqualTo("row")
         // Every operation finds a reservation by its key: no index but the _id's (and the shard key's when sharded).
-        MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
-            .getCollection(MongoNames.of("wow_reservation", type.context, type.name))
-            .listIndexes().map { it.getString("name") }.toList()
+        collectionOf(type).listIndexes().map { it.getString("name") }.toList()
             .assert().containsExactlyInAnyOrderElementsOf(listOf("_id_") + MongoLogFixture.shardIndexes)
     }
 
     @Test
     fun `a collection without a format record, or of another format, is refused`() {
-        val unrecorded = AggregateType("reservation_unrecorded", "user")
+        val unrecorded = AggregateType(MongoLogFixture.newContext("reservation_unrecorded"), "user")
         MongoLogFixture.createUnrecorded(MongoNames.of("wow_reservation", unrecorded.context, unrecorded.name))
         assertThrownBy<IllegalStateException> {
-            runBlocking { store().find(names(unrecorded), names(unrecorded).digestOf("k")) }
+            runBlocking { store().read(names(unrecorded), names(unrecorded).digestOf("k")) }
         }
-        val newer = AggregateType("reservation_newer", "user")
-        runBlocking { store().find(names(newer), names(newer).digestOf("k")) }
+        val newer = AggregateType(MongoLogFixture.newContext("reservation_newer"), "user")
+        runBlocking { store().read(names(newer), names(newer).digestOf("k")) }
         MongoLogFixture.bumpFormat(MongoNames.of("wow_reservation", newer.context, newer.name))
         assertThrownBy<IllegalStateException> {
-            runBlocking { store().find(names(newer), names(newer).digestOf("k")) }
+            runBlocking { store().read(names(newer), names(newer).digestOf("k")) }
         }
     }
 
+    /** Both layouts release candidates of Wow 10 stored in this format's number: a key they hold would look free. */
     @Test
-    fun `reservations that hold their keys as text, as a release candidate wrote them, are refused`(): Unit =
-        runBlocking {
-            val type = AggregateType("reservation_text", "user")
-            val scope = names(type)
-            // This version's own reservation is no such one, to a store that opens the collection after it.
-            store().confirm(scope, scope.digestOf("bob"), type.ref("t", "u-2"), 1)
-            store().find(scope, scope.digestOf("bob"))?.owner.assert().isEqualTo(type.ref("t", "u-2"))
+    fun `reservations as a release candidate wrote them are refused as their collection is opened`(): Unit = runBlocking {
+        val type = AggregateType(MongoLogFixture.newContext("reservation_older"), "user")
+        val scope = names(type)
+        // This version's own reservation is no such one, to a store that opens the collection after it.
+        store().replace(scope, scope.digestOf("bob"), null, "row").assert().isTrue()
+        store().read(scope, scope.digestOf("bob")).assert().isEqualTo("row")
 
-            val name = MongoNames.of("wow_reservation", type.context, type.name)
-            val collection = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(name)
+        val collection = collectionOf(type)
+        fun held(key: String) = Document("_id", Document("t", "t").append("n", "names").append("k", key))
+            .append("tenant_id", "t")
+        fun Document.owned() = append("aggregate", Document("tenant_id", "t").append("id", "u-1"))
+            .append("expires_at", null).append("holds", emptyList<Document>()).append("version", 1)
+        listOf(
+            held("alice").append("key", "alice").owned(),
+            held(scope.digestOf("alice")).append("key_digest", scope.digestOf("alice")).owned(),
+        ).forEach { older ->
             collection.deleteMany(Document())
-            collection.insertOne(
-                Document("_id", Document("t", "t").append("n", "names").append("k", "alice"))
-                    .append("tenant_id", "t").append("key", "alice")
-                    .append("aggregate", Document("tenant_id", "t").append("id", "u-1"))
-                    .append("expires_at", null).append("holds", emptyList<Document>()).append("version", 1),
-            )
+            collection.insertOne(older)
             Ddl.entries.forEach { ddl ->
-                val store = MongoReservationStore(MongoLogFixture.client, MongoLogFixture.DATABASE, ddl = ddl)
                 assertThrownBy<IllegalStateException> {
-                    runBlocking {
-                        store.reserve(scope, scope.digestOf("alice"), type.ref("t", "u-2"), ATTEMPT, TTL)
-                    }
-                }.hasMessageContaining(name).hasMessageContaining("start from an empty database")
-                    .hasMessageNotContaining("alice")
+                    runBlocking { store(ddl).replace(scope, scope.digestOf("alice"), null, "row") }
+                }.hasMessageContaining(collection.namespace.collectionName)
+                    .hasMessageContaining("start from an empty database")
+                    .hasMessageNotContaining("alice").hasMessageNotContaining(scope.digestOf("alice"))
             }
             collection.countDocuments().assert().isEqualTo(1)
         }
-
-    @Test
-    fun `an owner, a key and a hold that look like field paths are stored as they are`(): Unit = runBlocking {
-        val store = store()
-        val type = AggregateType("ctx", "\$aggregate")
-        val scope = ReservationScope(type, "\$tenant", "field-path-" + System.nanoTime())
-        val owner = type.ref("\$tenant.x", "\$id")
-        suspend fun reserved(hold: String): Reservation {
-            val outcome = store.reserve(
-                scope,
-                scope.digestOf("\$key"),
-                owner,
-                ReservationAttempt.of(hold, "\$request.$hold", 1),
-                TTL
-            )
-            return (outcome as ReserveOutcome.Reserved).reservation
-        }
-        reserved("\$hold").owner.assert().isEqualTo(owner)
-        reserved("\$hold.2").holds.map { it.attempt.id to it.attempt.requestId }
-            .assert().containsExactly("\$hold" to "\$request.\$hold", "\$hold.2" to "\$request.\$hold.2")
-        store.abandon(
-            scope,
-            scope.digestOf("\$key"),
-            owner,
-            ReservationAttempt.of("\$hold", "\$request.\$hold", 1)
-        ).assert().isTrue()
-        store.confirm(scope, scope.digestOf("\$key"), owner, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
-        reserved("\$hold").confirmed.assert().isEqualTo(true)
-        store.find(scope, scope.digestOf("\$key"))?.owner.assert().isEqualTo(owner)
     }
 
-    private fun names(type: AggregateType) = ReservationScope(type, "t", "names")
+    /** One such document beside this version's, as a restored backup brings: it is refused where it is met. */
+    @Test
+    fun `a reservation as a release candidate wrote it is refused when it is read, after the collection was opened`():
+        Unit = runBlocking {
+        val type = AggregateType(MongoLogFixture.newContext("reservation_mixed"), "user")
+        val scope = names(type)
+        val store = store()
+        store.replace(scope, scope.digestOf("bob"), null, "row").assert().isTrue()
+        val digest = scope.digestOf("alice")
+        collectionOf(type).insertOne(
+            Document("_id", Document("t", "t").append("n", "names").append("k", digest))
+                .append("tenant_id", "t").append("key_digest", digest).append("version", 1),
+        )
+        assertThrownBy<IllegalStateException> { runBlocking { store.read(scope, digest) } }
+            .hasMessageContaining(collectionOf(type).namespace.collectionName).hasMessageNotContaining(digest)
+        // The insert finds the key taken, and never writes over it.
+        store.replace(scope, digest, null, "row").assert().isFalse()
+        store.read(scope, scope.digestOf("bob")).assert().isEqualTo("row")
+    }
 
-    private companion object {
-        val ATTEMPT = ReservationAttempt.of("h", "r-h", 1)
+    @Test
+    fun `a text that looks like a field path or an operator is stored as it is`(): Unit = runBlocking {
+        val type = AggregateType("ctx", "\$aggregate")
+        val scope = ReservationScope(type, "\$tenant.x", "field-path-" + System.nanoTime())
+        val digest = scope.digestOf("\$key")
+        store().replace(scope, digest, null, "\$row").assert().isTrue()
+        store().replace(scope, digest, "\$row", "\$other.row").assert().isTrue()
+        store().read(scope, digest).assert().isEqualTo("\$other.row")
+        store().replace(scope, digest, "\$other.row", null).assert().isTrue()
+        store().read(scope, digest).assert().isNull()
     }
 }

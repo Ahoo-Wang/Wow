@@ -185,8 +185,7 @@ class PostgresNonAutoCommitTest {
 
     @Nested
     inner class Reservations : ReservationStoreSpec() {
-        override fun createStore(clock: Clock): ReservationStore =
-            PostgresReservationStore(dataSource, clock).also { it.createSchema() }
+        override fun createStore(): ReservationStore = PostgresReservationStore(dataSource)
 
         @AfterEach
         fun restored() = returned.assertRestored()
@@ -194,8 +193,10 @@ class PostgresNonAutoCommitTest {
 
     @Nested
     inner class ReservationHolds : ReservationHoldsSpec() {
-        override fun createStore(clock: Clock): ReservationStore =
-            PostgresReservationStore(dataSource, clock).also { it.createSchema() }
+        override fun createStore(): ReservationStore = PostgresReservationStore(dataSource)
+
+        override fun createLog(context: String, partitions: Int): EventLog =
+            PostgresEventLog(dataSource, context, partitions).also { it.createSchema() }
 
         @AfterEach
         fun restored() = returned.assertRestored()

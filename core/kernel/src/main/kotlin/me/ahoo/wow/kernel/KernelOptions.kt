@@ -15,6 +15,7 @@ package me.ahoo.wow.kernel
 
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
+import me.ahoo.wow.spi.reservation.KeyReservations
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -25,7 +26,7 @@ import kotlin.time.Duration.Companion.seconds
  * - [maxAttempts]: the times a command is decided again after a version conflict before it is answered as contended;
  * - [verifyDecidePurity]: whether every decide function is checked not to change the state it was given (the test
  *   DSL turns it on; it costs two serializations of the state per command);
- * - [reservationTtl]: how long a pending reservation lives unless the append confirms it first;
+ * - [reservationTtl]: how long an attempt's hold of a key is live;
  * - [maxEarlyWait]: how long a scheduled command due later by the kernel's clock is held for its slot before it fails
  *   as not due, to be sent again;
  * - [recentRequests]: the requests each cached aggregate keeps of those it committed last, so that most commands skip
@@ -69,7 +70,7 @@ class KernelOptions(
     @InternalWowApi
     companion object {
         const val DEFAULT_MAX_ATTEMPTS: Int = 3
-        val DEFAULT_RESERVATION_TTL: Duration = 30.seconds
+        val DEFAULT_RESERVATION_TTL: Duration = KeyReservations.DEFAULT_TTL
         val DEFAULT_MAX_EARLY_WAIT: Duration = 5.seconds
 
         /**

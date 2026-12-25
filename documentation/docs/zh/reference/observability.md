@@ -36,7 +36,7 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 | `wow.snapshot.load.duration` | Timer | `wow.context`, `wow.aggregate.name`, `wow.outcome` | 缓存未命中时快照加载的耗时，按 `wow.outcome` 区分：`hit`、`discarded`（有快照，但本节点不从它开始：状态修订号或模式不同，或带着本节点不接受的 `without …` 标记，如缺少本节点会读的事件字段；重放了日志）、`miss`、`timed-out`（达到 `wow.snapshot.load-timeout`）、`skipped`（被存储故障闸门跳过）或 `failed` |
 | `wow.cluster.fence.notices` | Counter | `wow.group`, `wow.kind` | 本节点隔离的租约组（`wow.kind=fenced`）：它的调和在集群的调和超时内没有完成任何一步，于是退出成员表并放弃租约；以及恢复的租约组（`wow.kind=recovered`）。隔离会先在这里出现，然后存活检查才会重启节点：为它设置告警。见[部署模型](../operate/topology#a-node-stuck-in-its-reconcile) |
 | `wow.peer.bypass.notices` | Counter | `wow.context`, `wow.kind` | 本节点的客户端绕开的对端节点（`wow.kind=bypassed`）：上下文的某个节点收下请求却没在请求的时限内答复，之后的请求改发给它的其他节点。以及它们的回归，按原因区分：答复了一个请求（`wow.kind=answered`）、对端名单重新读取后仍列着它（`wow.kind=relisted`）或不再列着它（`wow.kind=unlisted`）、名单的保留时长已过（`wow.kind=lapsed`）。长时间只被绕开不见回归，说明一个无声消失的节点仍在名单上。见[不再答复的对端节点](../operate/kubernetes#a-peer-node-that-stops-answering) |
-| `wow.reservation.losses` | Counter | `wow.context` | 被另一个所有者占用、已提交事实丢失的唯一键：来自追加后内核的确认，或内置预留订阅的确认 |
+| `wow.reservation.losses` | Counter | `wow.context` | 某次提交预留了、到内置的预留订阅来确认时却已不再持有的唯一键；每个都会停放它的聚合 |
 | `wow.node.fatal.errors` | Counter | `wow.kind`, `error.type` | 节点自身工作遇到的 JVM 致命错误（`OutOfMemoryError`、`InternalError`），按遇到它的节点部分：`subscription`、`timer`、`executor`、`ownership`、`membership`、`append-queue`、`ledger`、`node`；以及错误的类。第一个使节点致命：其 liveness 与 readiness 一直为 down，直到进程结束（[致命错误](../operate/observability#fatal-errors)） |
 
 ### 订阅 {#subscriptions}

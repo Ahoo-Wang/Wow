@@ -134,11 +134,7 @@ CREATE TABLE IF NOT EXISTS "wow_reservation__shop__order" (
     tenant_id text COLLATE "C" NOT NULL,
     namespace text COLLATE "C" NOT NULL,
     key_digest text COLLATE "C" NOT NULL,
-    aggregate_tenant_id text NOT NULL,
-    aggregate_id text NOT NULL,
-    expires_at bigint,
-    holds jsonb NOT NULL DEFAULT '[]',
-    version integer NOT NULL DEFAULT 0,
+    reservation text COLLATE "C" NOT NULL,
     CONSTRAINT "wow_reservation__shop__order__pkey" PRIMARY KEY (tenant_id, namespace, key_digest)
 );
 

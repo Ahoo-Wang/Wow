@@ -19,30 +19,36 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.reservation.ReservationKey
 
 /**
- * The keys a commit [reserved], held already or not, and those it [released], each in the order its decision did: a
- * part of its fact ([EventStreamRecord.keyChanges]), since what they decide outlives every delivery. Whether an
- * expired reservation's attempt committed with the key is read from them, and so are the confirmations and releases
- * the `reservation` subscription makes when the kernel's own never ran: the keys reserved first, then the keys
- * released, so a release is not lost to a crash after the append.
+ * The keys a commit [reserved], held already or not, by which [hold], and those it [released], each in the order its
+ * decision did: a part of its fact ([EventStreamRecord.keyChanges]), since what they decide outlives every delivery.
+ * Whether the attempt of a hold committed with the key is read from them, and so is what the `reservation` subscription
+ * does: it confirms the keys reserved, then releases the keys released, so neither is lost to a crash after the append.
  *
  * It is one [text], which a log stores beside the stream's other facts and gives back as it is ([ofText]), never
  * reading into it. So a member a later version adds survives a log that does not know it, and a text this version
  * cannot read stops no read of the log: it fails only who asks for the keys. The `reservation` subscription then parks
- * that aggregate alone, and an expired reservation whose attempt it is about is not given away.
+ * that aggregate alone, and a key whose hold it is about is not given away. So it is with keys reserved by no named
+ * hold, as release candidates of Wow 10 wrote them.
  *
  * A commit that changed no key has none at all, not an empty one.
  */
 @WowSpi
 class KeyChanges private constructor(
     /**
-     * `{"reserved":[{"namespace","digest","system"}],"released":[…]}`, a list without keys and a key's `system` when
-     * false left out. A key is in it by its digest alone ([me.ahoo.wow.spi.reservation.ReservationScope.digestOf]): the
-     * log is never erased.
+     * `{"hold":"…","reserved":[{"namespace","digest","system"}],"released":[…]}`, a list without keys, the hold without
+     * keys reserved, and a key's `system` when false left out. A key is in it by its digest alone
+     * ([me.ahoo.wow.spi.reservation.ReservationScope.digestOf]): the log is never erased.
      */
     val text: String,
     keys: Lazy<Keys>,
 ) {
     private val keys: Keys by keys
+
+    /**
+     * The id of the hold the decision reserved its keys by, null when it reserved none: in a key's row, this very
+     * hold is the commit's. Fails when this version cannot read [text].
+     */
+    val hold: String? get() = keys.hold
 
     /** The keys the decision reserved. Fails when this version cannot read [text]. */
     val reserved: List<ReservationKey> get() = keys.reserved
@@ -57,10 +63,15 @@ class KeyChanges private constructor(
     // The text names the keys by their digests, which a text in a log or a message does not show: its size alone (#8125).
     override fun toString(): String = "KeyChanges(${text.length} characters)"
 
-    private class Keys(val reserved: List<ReservationKey>, val released: List<ReservationKey>)
+    private class Keys(val hold: String?, val reserved: List<ReservationKey>, val released: List<ReservationKey>) {
+        init {
+            require(hold?.isNotBlank() ?: reserved.isEmpty()) { "A commit names the hold it reserved its keys by." }
+        }
+    }
 
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     private class KeysWire(
+        val hold: String? = null,
         val reserved: List<KeyWire> = emptyList(),
         val released: List<KeyWire> = emptyList(),
     )
@@ -72,18 +83,24 @@ class KeyChanges private constructor(
     )
 
     companion object {
-        /** The KeyChanges of the given keys, one at least; parameters added later come last, with a default. */
+        /**
+         * The KeyChanges of the given keys, one at least, those [reserved] by [hold], which is there exactly when any
+         * is; parameters added later come last, with a default.
+         */
         @JvmStatic
         @JvmOverloads
         fun of(
             reserved: List<ReservationKey> = emptyList(),
             released: List<ReservationKey> = emptyList(),
+            hold: String? = null,
         ): KeyChanges {
             require(reserved.isNotEmpty() || released.isNotEmpty()) {
                 "A commit that changed no key has no key changes."
             }
-            val wire = KeysWire(reserved.map(::wireOf), released.map(::wireOf))
-            return KeyChanges(WowJson.mapper.writeValueAsString(wire), lazyOf(Keys(reserved, released)))
+            require(reserved.isNotEmpty() || hold == null) { "A commit that reserved no key has no hold." }
+            val keys = Keys(hold, reserved, released)
+            val wire = KeysWire(hold, reserved.map(::wireOf), released.map(::wireOf))
+            return KeyChanges(WowJson.mapper.writeValueAsString(wire), lazyOf(keys))
         }
 
         /** The KeyChanges a log stored as [text], unread: what a log's read gives a stream. */
@@ -93,7 +110,7 @@ class KeyChanges private constructor(
         /** The keys in [text]; a member this version does not know is passed over, so a later one may add one. */
         private fun keysOf(text: String): Keys {
             val wire = WowJson.mapper.readValue(text, KeysWire::class.java)
-            return Keys(wire.reserved.map(::keyOf), wire.released.map(::keyOf))
+            return Keys(wire.hold, wire.reserved.map(::keyOf), wire.released.map(::keyOf))
         }
 
         private fun wireOf(key: ReservationKey) = KeyWire(key.namespace, key.digest, key.system)

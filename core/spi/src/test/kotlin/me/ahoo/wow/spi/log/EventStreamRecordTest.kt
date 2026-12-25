@@ -16,9 +16,9 @@ package me.ahoo.wow.spi.log
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
-import me.ahoo.wow.spi.reservation.Reservation
+import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.ReservationRow
 import me.ahoo.wow.spi.reservation.ReservationScope
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -73,9 +73,9 @@ class EventStreamRecordTest {
         val scope = ReservationScope.of(ref.type, ref.tenantId, "email")
         val reserved = ReservationKey.of("email", scope.digestOf("alice.secret@example.com"))
         val released = ReservationKey.of("email", scope.digestOf("old.secret@example.com"), system = true)
-        val reservation = Reservation.of(scope, reserved.digest, ref, expiresAt = null, version = 1)
-        val taken = ConfirmOutcome.Taken.of(reservation)
-        val changes = KeyChanges.of(reserved = listOf(reserved), released = listOf(released))
+        val hold = ReservationHold("h-1", ref, "r-1", drawn = false, version = 1)
+        val row = ReservationRow.of(scope, ReservationRow.first(hold))
+        val changes = KeyChanges.of(reserved = listOf(reserved), released = listOf(released), hold = hold.id)
         val changing = stream(null).copyWith(keyChanges = changes)
         val encoded = TransportCodec.encode(Transport.of(trace = mapOf("traceparent" to "00-secret-01")))
         val entry = LogEntry.of(LogPosition(0, 1L), changing, encoded)
@@ -86,10 +86,10 @@ class EventStreamRecordTest {
         listOf(
             reserved.toString(),
             released.toString(),
-            reservation.toString(),
-            taken.toString(),
+            scope.toString(),
+            row.toString(),
         ).forEach { text ->
-            text.assert().contains("email").doesNotContain(reserved.digest).doesNotContain(released.digest)
+            text.assert().doesNotContain(reserved.digest).doesNotContain(released.digest)
         }
         listOf(changes.toString(), changing.toString()).forEach { text ->
             text.assert()

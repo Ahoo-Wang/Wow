@@ -23,7 +23,6 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
-import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
@@ -83,6 +82,6 @@ class KernelWaitTest {
         val entry = log.tail(0).take(1).toList().single()
         entry.decodedTransport.assert().isEqualTo(Transport(beyond))
         val digest = ReservationScope(model.type, "t", "names").digestOf("unique-ahoo")
-        entry.stream.keyChanges.assert().isEqualTo(KeyChanges.of(listOf(ReservationKey("names", digest))))
+        entry.stream.keyChanges!!.reserved.assert().containsExactly(ReservationKey("names", digest))
     }
 }

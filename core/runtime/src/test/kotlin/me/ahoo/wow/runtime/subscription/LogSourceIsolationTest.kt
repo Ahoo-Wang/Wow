@@ -31,6 +31,9 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.runtime.reservation.ReservationSubscription
+import me.ahoo.wow.runtime.reservation.confirmedBy
+import me.ahoo.wow.runtime.reservation.holdOf
+import me.ahoo.wow.runtime.reservation.key
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -41,7 +44,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
-import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.KeyReservations
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -156,6 +159,7 @@ class LogSourceIsolationTest {
         runBlocking {
             val handled = Handled()
             val reservations = InMemoryReservationStore()
+            val keys = KeyReservations(reservations, log)
             val reservation = SubscriptionId("shop", SystemSubscriptions.RESERVATION)
             val runtime = SubscriptionRuntime(
                 group = testGroup("shop"),
@@ -163,7 +167,7 @@ class LogSourceIsolationTest {
                 checkpoints = checkpoints,
                 ledger = ledger,
                 subscriptions = listOf(
-                    ReservationSubscription("shop", reservations).subscription,
+                    ReservationSubscription("shop", keys).subscription,
                     Subscription("CartView.onEvent", SubscriptionFilter("shop", setOf("cart"))) { entry ->
                         handled.record(entry)
                     },
@@ -173,9 +177,10 @@ class LogSourceIsolationTest {
             )
             val scope = ReservationScope.of(cart("good").type, cart("good").tenantId, "name")
 
-            fun reserving(id: String, version: Int, key: String): EventStreamRecord {
-                val reserved = ReservationKey("name", scope.digestOf(key))
-                return record(id, version).copyWith(keyChanges = KeyChanges.of(listOf(reserved)))
+            suspend fun reserving(id: String, version: Int, key: String): EventStreamRecord {
+                val hold = holdOf(cart(id), version = version)
+                keys.reserve(scope, scope.key(key), hold).assert().isTrue()
+                return record(id, version).copyWith(keyChanges = KeyChanges.of(listOf(scope.key(key)), hold = hold.id))
             }
             try {
                 runtime.start()
@@ -185,14 +190,16 @@ class LogSourceIsolationTest {
                     """{"reserved":[{"namespace":"name","digest":"k"}]}""",
                     """{"released":"bad"}""",
                     "{not-json",
+                    // Keys reserved by no named hold, as a release candidate of Wow 10 wrote them.
+                    """{"reserved":[{"namespace":"name","digest":"${scope.digestOf("old")}"}]}""",
                 )
-                // Four aggregates' keys cannot be read: none pauses the partition, whose next entry is served.
+                // Five aggregates' keys cannot be read: none pauses the partition, whose next entry is served.
                 unreadable.forEachIndexed { n, text ->
                     log.append(record("bad-$n", 1).copyWith(keyChanges = KeyChanges.ofText(text)))
                 }
                 log.append(reserving("good", 1, "kept"))
 
-                eventually { reservations.find(scope, scope.digestOf("kept"))?.confirmed == true }
+                eventually { reservations.confirmedBy(scope, "kept", cart("good")) }
                 unreadable.indices.forEach { n ->
                     eventually { ledger.parked(reservation, cart("bad-$n")) != null }
                     eventually { handled.versionsOf("bad-$n") == listOf(1) }
@@ -208,7 +215,7 @@ class LogSourceIsolationTest {
                 runtime.retry(SystemSubscriptions.RESERVATION, cart("bad-1")).assert().isEqualTo(RetryOutcome.PARKED)
                 runtime.skip(SystemSubscriptions.RESERVATION, cart("bad-1")).assert().isTrue()
                 log.append(reserving("bad-1", 2, "later"))
-                eventually { reservations.find(scope, scope.digestOf("later"))?.owner == cart("bad-1") }
+                eventually { reservations.confirmedBy(scope, "later", cart("bad-1")) }
             } finally {
                 runtime.stop()
             }

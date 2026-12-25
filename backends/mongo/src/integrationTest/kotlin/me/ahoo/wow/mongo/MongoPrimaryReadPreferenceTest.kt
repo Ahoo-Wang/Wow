@@ -42,7 +42,6 @@ import me.ahoo.wow.mongo.subscription.MongoLeaseStore
 import me.ahoo.wow.mongo.timer.MongoTimerStore
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.subscription.Checkpoint
@@ -175,14 +174,16 @@ class MongoPrimaryReadPreferenceTest {
         checkpoints.saveAll(group, listOf(Checkpoint.of("sub", 0, 1L)))
         leases.heartbeat("svc", "node-1", "http://127.0.0.1:8080", 30.seconds)
         val scope = ReservationScope(type, "t1", "code")
-        reservations.reserve(scope, scope.digestOf("SKU-1"), ref, ReservationAttempt.of("a-1", "r-1", 1), 30.seconds)
+        reservations.replace(scope, scope.digestOf("SKU-1"), null, "row")
 
         sent.clear()
         log.read(ref).toList().size.assert().isEqualTo(1)
         snapshots.load(ref).assert().isNotNull()
         checkpoints.loadCheckpoint(group, "sub", 0)?.position.assert().isEqualTo(1L)
         leases.members("svc").size.assert().isGreaterThanOrEqualTo(1)
-        reservations.find(scope, scope.digestOf("SKU-1")).assert().isNotNull()
+        for (majority in listOf(false, true)) {
+            reservations.read(scope, scope.digestOf("SKU-1"), majority).assert().isEqualTo("row")
+        }
         timers.due(setOf(0), 100L, 10).assert().isEmpty()
         ledger.count(SubscriptionId.of(context, "sub"), max = 10).assert().isZero()
 
@@ -257,14 +258,10 @@ class MongoPrimaryReadPreferenceTest {
             checkpoints.saveAll(group, listOf(Checkpoint.of("sub", 0, 1L)))
             checkpoints.loadCheckpoint(group, "sub", 0)?.position.assert().isEqualTo(1L)
             val scope = ReservationScope(type, "t1", "code")
-            reservations.reserve(
-                scope,
-                scope.digestOf("SKU-2"),
-                ref,
-                ReservationAttempt.of("a-2", "r-1", 1),
-                30.seconds
-            )
-            reservations.find(scope, scope.digestOf("SKU-2")).assert().isNotNull()
+            reservations.replace(scope, scope.digestOf("SKU-2"), null, "row")
+            for (majority in listOf(false, true)) {
+                reservations.read(scope, scope.digestOf("SKU-2"), majority).assert().isEqualTo("row")
+            }
         }
     }
 }

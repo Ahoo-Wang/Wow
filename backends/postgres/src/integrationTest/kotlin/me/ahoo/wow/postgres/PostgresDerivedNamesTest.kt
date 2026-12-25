@@ -39,7 +39,6 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
-import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -53,7 +52,6 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import javax.sql.DataSource
-import kotlin.time.Duration.Companion.minutes
 
 /**
  * #8641: every store-owned PostgreSQL index and constraint name derived from a table joins with `__` (including every
@@ -150,15 +148,9 @@ class PostgresDerivedNamesTest {
     ) {
         val reservations = PostgresReservationStore(pool)
         val reservationTables = PostgresReservationTables(longContext, longAggregate)
-        reservations.reserve(
-            ReservationScope.of(ref.type, "t", "ns"),
-            ReservationScope.of(ref.type, "t", "ns").digestOf("k-1"),
-            ref,
-            ReservationAttempt.of("a-1", "r-1", 1),
-            5.minutes,
-        ).assert().isNotNull()
-        ReservationScope.of(ref.type, "t", "ns")
-            .let { PostgresReservationStore(pool, ddl = Ddl.VALIDATE).find(it, it.digestOf("k-1")) }
+        val scope = ReservationScope.of(ref.type, "t", "ns")
+        reservations.replace(scope, scope.digestOf("k-1"), null, "row").assert().isTrue()
+        PostgresReservationStore(pool, ddl = Ddl.VALIDATE).read(scope, scope.digestOf("k-1")).assert().isEqualTo("row")
         constraintsOf(pool, reservationTables.name).assert().contains(reservationTables.primaryKey)
         assertDerivedSuffix(reservationTables.primaryKey, "__pkey")
 
@@ -289,13 +281,8 @@ class PostgresDerivedNamesTest {
                 }
                 PostgresSnapshotStore(pool, context).createTable("order")
                 PostgresTimerStore(pool, context).also { it.createSchema() }.put(timer(ref, "k"))
-                PostgresReservationStore(pool).reserve(
-                    ReservationScope.of(type, "t", "ns"),
-                    ReservationScope.of(type, "t", "ns").digestOf("k"),
-                    ref,
-                    ReservationAttempt.of("a", "r", 1),
-                    5.minutes,
-                )
+                val scope = ReservationScope.of(type, "t", "ns")
+                PostgresReservationStore(pool).replace(scope, scope.digestOf("k"), null, "row")
                 PostgresFailureLedger(pool).createSchema()
                 PostgresCheckpointStore(pool).createSchema()
                 PostgresLeaseStore(pool).use { it.createSchema() }
@@ -487,31 +474,13 @@ class PostgresDerivedNamesTest {
             runBlocking {
                 val context = PostgresFixture.newContext("dn_res")
                 val store = PostgresReservationStore(dataSource)
-                val firstRef = AggregateType(context, first).ref("t", "id-1")
-                val secondRef = AggregateType(context, second).ref("t", "id-2")
-                val firstScope = ReservationScope.of(firstRef.type, "t", "ns")
-                val secondScope = ReservationScope.of(secondRef.type, "t", "ns")
-                store.reserve(
-                    firstScope,
-                    firstScope.digestOf("k-1"),
-                    firstRef,
-                    ReservationAttempt.of("a-1", "r-1", 1),
-                    5.minutes
-                )
-                    .assert().isNotNull()
-                store.reserve(
-                    secondScope,
-                    secondScope.digestOf("k-2"),
-                    secondRef,
-                    ReservationAttempt.of("a-2", "r-2", 1),
-                    5.minutes
-                )
-                    .assert().isNotNull()
+                val firstScope = ReservationScope.of(AggregateType(context, first), "t", "ns")
+                val secondScope = ReservationScope.of(AggregateType(context, second), "t", "ns")
+                store.replace(firstScope, firstScope.digestOf("k-1"), null, "row-1").assert().isTrue()
+                store.replace(secondScope, secondScope.digestOf("k-2"), null, "row-2").assert().isTrue()
                 val validating = PostgresReservationStore(dataSource, ddl = Ddl.VALIDATE)
-                checkNotNull(validating.find(firstScope, firstScope.digestOf("k-1"))).owner.assert().isEqualTo(firstRef)
-                checkNotNull(
-                    validating.find(secondScope, secondScope.digestOf("k-2"))
-                ).owner.assert().isEqualTo(secondRef)
+                validating.read(firstScope, firstScope.digestOf("k-1")).assert().isEqualTo("row-1")
+                validating.read(secondScope, secondScope.digestOf("k-2")).assert().isEqualTo("row-2")
             }
         },
     )

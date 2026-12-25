@@ -29,11 +29,13 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
+import me.ahoo.wow.runtime.reservation.row
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.reservation.KeyReservations
 import me.ahoo.wow.spi.reservation.ReservationScope
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
@@ -83,10 +85,12 @@ class PartitionAppendQueueReservationTest {
             (bob.await() as CommandOutcome.Unknown).cause.assert().isSameAs(lost)
             log.calls.assert().isEqualTo(listOf(1, 2))
             val scope = ReservationScope(model.type, "t", NAMES)
-            reservations.find(scope, scope.digestOf("ahoo"))!!.confirmed.assert().isTrue()
+            val expired = KeyReservations(reservations, queue, clock = { Long.MAX_VALUE })
+            expired.find(scope, scope.digestOf("ahoo")).assert().isEqualTo(model.type.ref("t", "u-1"))
             // An unknown stream whose version slot is empty compensates nothing: its key stays pending until it
             // expires, since the stream may yet be found committed.
-            reservations.find(scope, scope.digestOf("bob"))!!.confirmed.assert().isFalse()
+            reservations.row(scope, "bob")!!.holds.single().owner.assert().isEqualTo(model.type.ref("t", "u-2"))
+            expired.find(scope, scope.digestOf("bob")).assert().isNull()
             queue.close()
         }
 
@@ -105,7 +109,7 @@ class PartitionAppendQueueReservationTest {
         val kernel = Kernel(queue, reservations = reservations)
         val scope = ReservationScope(model.type, "t", NAMES)
         kernel.execute(model, command("u-1", "ahoo")).assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        reservations.find(scope, scope.digestOf("ahoo"))!!.confirmed.assert().isTrue()
+        reservations.row(scope, "ahoo")!!.holds.single().owner.assert().isEqualTo(model.type.ref("t", "u-1"))
         // Another user finds the name taken.
         kernel.execute(model, command("u-2", "ahoo")).assert().isInstanceOf(CommandOutcome.Rejected::class.java)
         queue.close()
@@ -122,7 +126,7 @@ class PartitionAppendQueueReservationTest {
         }.exceptionOrNull()
         failure.assert().isInstanceOf(IllegalStateException::class.java).hasMessageContaining("closed")
         val scope = ReservationScope(model.type, "t", NAMES)
-        reservations.find(scope, scope.digestOf("ahoo")).assert().isNull()
+        reservations.row(scope, "ahoo").assert().isNull()
         // Another node takes the partition over, and the name is free.
         Kernel(memory, reservations = reservations).execute(model, command("u-2", "ahoo"))
             .assert().isInstanceOf(CommandOutcome.Committed::class.java)

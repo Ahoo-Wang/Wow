@@ -21,24 +21,22 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
-import me.ahoo.wow.spi.observation.ObservedEvent
-import me.ahoo.wow.spi.observation.Observer
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
-import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.reservation.ReservationRow
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
-import me.ahoo.wow.spi.reservation.ReserveOutcome
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import java.io.IOException
-import kotlin.time.Duration.Companion.seconds
 
 /**
- * A confirm or release by an owner's fact never gives up the hold of the owner's attempt at a later version (#8497).
- * The owner registers `ahoo` (fact 1), renames it to `bob` (fact 2, which releases `ahoo`), and renames it back to
- * `ahoo` (fact 3, which reserves it again). Between fact 3's commit and its confirmation, the `reservation`
- * subscription replays an older fact's confirmation or release, as after a crash, and another owner then asks for the
- * key: it is refused, and fact 3 keeps its key.
+ * What the `reservation` subscription settles of an owner's fact never gives up the hold of the owner's attempt at a
+ * later version (#8497). The owner registers `ahoo` (fact 1), renames it to `bob` (fact 2, which releases `ahoo`), and
+ * renames it back to `ahoo` (fact 3, which reserves it again). Once fact 3's attempt reserved the key, and before it
+ * commits, the subscription settles older facts, as after a crash, and another owner then asks for the key: it is
+ * refused, and fact 3 keeps its key.
  */
 class KernelReservationReplayTest {
     data class Register(val name: String)
@@ -80,85 +78,67 @@ class KernelReservationReplayTest {
     private val thief = model.type.ref("t", "u-2")
     private var sequence = 0
 
-    /** What runs before a fact's own (fast path) confirmation or release of `ahoo`, and which of them fail once. */
-    enum class Replay {
-        /** Fact 2's release, replayed while fact 3's attempt holds the key pending (the issue). */
-        RELEASE_OF_A_PENDING_KEY,
+    /**
+     * What the subscription [settles] once fact 3's attempt holds the key: whether it [confirmed] fact 1 before, and
+     * whether fact 2's own release of the key, which its commit is followed by, [failed].
+     */
+    enum class Replay(val settles: IntRange, val confirmed: Boolean, val failed: Boolean) {
+        /** Fact 2 released the key as it committed; its release again finds fact 3's hold alone. */
+        RELEASE_OF_A_FREED_KEY(2..2, confirmed = false, failed = false),
 
-        /** Fact 2's release failed; replayed after fact 3 reserved the key its owner still held confirmed. */
-        RELEASE_OF_A_CONFIRMED_KEY,
+        /** The row still has fact 1's `conf` beside fact 3's hold. */
+        RELEASE_OF_A_CONFIRMED_KEY(2..2, confirmed = true, failed = true),
 
-        /** Fact 1's confirmation failed; replayed, then fact 2's release, while fact 3's attempt holds the key. */
-        CONFIRM_THEN_RELEASE,
+        /** The row still has fact 1's hold beside fact 3's. */
+        CONFIRM_THEN_RELEASE(1..2, confirmed = false, failed = true),
     }
 
     @ParameterizedTest
     @EnumSource(Replay::class)
-    fun `a confirm or release by an older fact leaves the key to the later fact that reserved it`(replay: Replay) =
-        runTest {
-            val store = ReplayingStore(reservations)
-            when (replay) {
-                Replay.RELEASE_OF_A_PENDING_KEY -> Unit
-                Replay.RELEASE_OF_A_CONFIRMED_KEY -> store.failing += "release@2"
-                Replay.CONFIRM_THEN_RELEASE -> store.failing += "confirm@1"
+    fun `settling an older fact leaves the key to the later fact that reserved it`(replay: Replay) = runTest {
+        val store = object : ReservationStore by reservations {
+            /** A release leaves no row here: nobody else is in it. */
+            override suspend fun replace(
+                scope: ReservationScope,
+                digest: String,
+                before: String?,
+                after: String?,
+            ): Boolean {
+                if (replay.failed && after == null) throw IOException("The reservation store is down for a release.")
+                return reservations.replace(scope, digest, before, after)
             }
-            store.beforeConfirm[3] = {
-                if (replay == Replay.CONFIRM_THEN_RELEASE) {
-                    reservations.confirm(scope, scope.digestOf("ahoo"), owner, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
-                }
-                reservations.release(scope, scope.digestOf("ahoo"), owner, 2)
-                val asked = ReservationAttempt.of("thief", "r-thief", 1)
-                reservations.reserve(scope, scope.digestOf("ahoo"), thief, asked, 30.seconds)
-                    .assert().isInstanceOf(ReserveOutcome.Held::class.java)
-            }
-            val lost = mutableListOf<ObservedEvent>()
-            val observer = object : Observer {
-                override fun observed(event: ObservedEvent) {
-                    if (event is ObservedEvent.ReservationLost) lost += event
-                }
-            }
-            val kernel = Kernel(log, reservations = store, observer = observer)
-            listOf(Register("ahoo"), Rename("bob"), Rename("ahoo")).forEach { body ->
-                execute(owner, body, kernel).assert().isInstanceOf(CommandOutcome.Committed::class.java)
-            }
-            store.failing.assert().isEmpty()
-            lost.assert().isEmpty()
-            reservations.find(scope, scope.digestOf("ahoo"))!!.let {
-                it.owner.assert().isEqualTo(owner)
-                it.version.assert().isEqualTo(3)
-            }
-            (execute(thief, Register("ahoo"), kernel) as CommandOutcome.Rejected).rejection.code
-                .assert().isEqualTo("name.taken")
         }
+        val keys = TestKeys(reservations, log)
+        val hooked = object : EventLog by log {
+            override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+                if (stream.version == 2 && replay.confirmed) keys.settle(owner, 1..1).assert().isEmpty()
+                if (stream.version == 3) {
+                    keys.settle(owner, replay.settles).assert().isEmpty()
+                    keys.row(scope, "ahoo")!!.let {
+                        it.conf.assert().isNull()
+                        it.holds.map { hold -> hold.version }.assert().containsExactly(3)
+                    }
+                    execute(thief, Register("ahoo"), Kernel(log, reservations = reservations)).assertTaken()
+                }
+                return log.append(stream, transport)
+            }
+        }
+        val kernel = Kernel(hooked, reservations = store)
+        listOf(Register("ahoo"), Rename("bob"), Rename("ahoo")).forEach { body ->
+            execute(owner, body, kernel).assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        }
+        keys.settle(owner).assert().isEmpty()
+        keys.row(scope, "ahoo")!!.conf.assert().isEqualTo(ReservationRow.Conf(owner, 3))
+        execute(thief, Register("ahoo"), kernel).assertTaken()
+    }
+
+    private fun CommandOutcome.assertTaken() {
+        (this as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("name.taken")
+    }
 
     private suspend fun execute(ref: AggregateRef, body: Any, kernel: Kernel): CommandOutcome {
         sequence++
         return kernel.execute(model, Command("c-$sequence", "r-$sequence", ref, body))
-    }
-
-    /**
-     * The store, with the confirmations and releases named in [failing] (`confirm@1`, `release@2`) failing once after
-     * the append, as a crash leaves them to the subscription, and [beforeConfirm] run before a fact's confirmation.
-     */
-    private class ReplayingStore(private val delegate: ReservationStore) : ReservationStore by delegate {
-        val failing = mutableSetOf<String>()
-        val beforeConfirm = HashMap<Int, suspend () -> Unit>()
-
-        override suspend fun confirm(
-            scope: ReservationScope,
-            digest: String,
-            owner: AggregateRef,
-            version: Int,
-        ): ConfirmOutcome {
-            if (failing.remove("confirm@$version")) throw IOException("The reservation store is down for one confirm.")
-            beforeConfirm.remove(version)?.invoke()
-            return delegate.confirm(scope, digest, owner, version)
-        }
-
-        override suspend fun release(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int): Boolean {
-            if (failing.remove("release@$version")) throw IOException("The reservation store is down for one release.")
-            return delegate.release(scope, digest, owner, version)
-        }
     }
 
     private companion object {

@@ -20,6 +20,7 @@ import me.ahoo.wow.runtime.CommandBusyException
 import me.ahoo.wow.runtime.binding.UnreadReceiptsException
 import me.ahoo.wow.runtime.command.UndeliverableReceiptException
 import me.ahoo.wow.runtime.contract.PeerRevisionException
+import me.ahoo.wow.runtime.reservation.ReservationLostException
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.subscription.FailureDescriber
@@ -73,6 +74,13 @@ internal enum class RuntimePhrase {
     CREATE_IT_THEN_RETRY,
     DOES_NOT_TAKE_WRITES_OF_THIS_NODE_WHILE_THE_BROKER_ANSWERS,
     GRANT_THIS_NODE_WRITE_ON_IT_OR_WAIT_UNTIL_ITS_PARTITIONS_TAKE_WRITES_AGAIN_THEN_RETRY,
+    LOST_A_KEY_IT_RESERVED_IN_THE_NAMESPACE,
+    THE_AGGREGATE,
+    COMMITTED_WITH_IT,
+    BUT_IT_IS_HELD_BY_THE_AGGREGATE,
+    BUT_NO_AGGREGATE_HOLDS_IT,
+    RELEASE_IT_FROM_THE_FORMER_THEN_RETRY,
+    OR_FREE_IT_AND_RESERVE_IT_FOR_THE_FORMER_AGAIN_THEN_SKIP,
 }
 
 /**
@@ -87,7 +95,7 @@ internal enum class RuntimePhrase {
  * broker answers the node ([UndeliverableReceiptException], #7804), by its receipts topic, whether the node's admin
  * describes it as missing, and what an operator does: create it, or grant the node `Write` on it or wait until its
  * partitions take writes again, then retry. A topic's name the description does not take (longer than a name) is left
- * out.
+ * out. A committed fact's lost key describes itself ([ReservationLostException.describe], #10328).
  */
 internal object RuntimeDescriptions : FailureDescriber {
     override fun describe(failure: Throwable): FailureDescription? = when (failure) {
@@ -117,6 +125,8 @@ internal object RuntimeDescriptions : FailureDescriber {
         }
 
         is PeerRevisionException -> describe(failure)
+
+        is ReservationLostException -> failure.describe()
 
         is UndeliverableReceiptException -> {
             val (what, then) = if (failure.missing) {
@@ -170,7 +180,9 @@ internal object RuntimeDescriptions : FailureDescriber {
  * - [CommandBusyException]: a command the node's own executor refused as busy is [FailureClass.BACKPRESSURE], a
  *   downstream that is up but overloaded, as a store that did not admit a call is;
  * - [UnreadReceiptsException]: a saga's command to another context from a context that reads no receipts is the code's
- *   mistake, [FailureClass.UNRECOVERABLE].
+ *   mistake, [FailureClass.UNRECOVERABLE];
+ * - [ReservationLostException]: a key a committed fact lost is [FailureClass.UNRECOVERABLE]: no retry gets it back, so
+ *   it parks its aggregate at once, for an operator.
  *
  * Classified before a handler's `@Retry` lists and application classifiers (#10765), as [me.ahoo.wow.kernel.KernelFailures]
  * is. [UndecodableEntryException], [VersionGapException], [PeerRevisionException], [UndeliverableReceiptException] and
@@ -181,6 +193,7 @@ internal object OwnFailures : FailureClassifier {
     override fun classify(failure: Throwable): FailureClass? = when (failure) {
         is CommandBusyException -> FailureClass.BACKPRESSURE
         is UnreadReceiptsException -> FailureClass.UNRECOVERABLE
+        is ReservationLostException -> FailureClass.UNRECOVERABLE
         else -> null
     }
 }

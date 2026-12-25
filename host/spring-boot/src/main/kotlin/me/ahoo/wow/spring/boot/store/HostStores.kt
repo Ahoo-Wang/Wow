@@ -90,7 +90,7 @@ internal class MemoryStore(
 
     override fun openLedger(): Opened<FailureLedger> = Opened.of(InMemoryFailureLedger())
 
-    override fun openReservations(): Opened<ReservationStore> = Opened.of(InMemoryReservationStore(config.clock))
+    override fun openReservations(): Opened<ReservationStore> = Opened.of(InMemoryReservationStore())
 
     override fun openLog(context: String, partitions: Int): Opened<EventLog> =
         Opened.of(InMemoryEventLog(partitions, context))

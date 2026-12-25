@@ -325,7 +325,7 @@ class PostgresCommitCheckTest {
             it.ledger
             it.createSchemas()
         }
-        refuses("reservations") { it.reservations.find(scope, scope.digestOf("ORD-1")) }
+        refuses("reservations") { it.reservations.read(scope, scope.digestOf("ORD-1")) }
         // Without the checkpoints opened as a port: what covers snapshots is a checkpoint all the same (#10968).
         val covering = { store: PostgresStore -> store.facet(CoveredSnapshots::class.java)!!.cover("shop") }
         refuses("the life of covering checkpoints") { covering(it).life() }

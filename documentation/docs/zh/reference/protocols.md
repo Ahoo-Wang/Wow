@@ -73,7 +73,7 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 | `causation` | 命令所属的链，如果它是 Saga 发出的。 |
 | `headers` | 准入记录的请求事实，例如 `app_id`。 |
 | `operator` | 提交以谁的名义记录；匿名调用方为 null。 |
-| `keyChanges` | 这次提交占用的和放弃的[预留键](../guide/unique-keys)；没有改动任何键时为 null。只有日志保存它们，名为 `key_changes`，是一段 JSON 文本 `{"reserved": [{"namespace", "digest", "system"}], "released": […]}`：每个键[只记摘要](../guide/unique-keys#what-is-stored-of-a-key)，空列表和为 false 的 `system` 都省略。任何查询、任何发布的记录都不显示它们。 |
+| `keyChanges` | 这次提交占用的和放弃的[预留键](../guide/unique-keys)；没有改动任何键时为 null。只有日志保存它们，名为 `key_changes`，是一段 JSON 文本 `{"hold", "reserved": [{"namespace", "digest", "system"}], "released": […]}`：`hold` 是这次提交预留键时所用持有的 id，没有预留键时省略；每个键[只记摘要](../guide/unique-keys#what-is-stored-of-a-key)；空列表和为 false 的 `system` 都省略。任何查询、任何发布的记录都不显示它们。 |
 
 在事实之外，日志条目还有一个**位置**，即它在分区内的序号，并且可能带有**传输段**：未结束的等待的等待上下文，以及追踪上下文。
 

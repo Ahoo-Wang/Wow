@@ -424,7 +424,7 @@ export const SUITES = {
     kind: 'component',
     arm: HEAD_MONGO,
     baseArm: BASE_MONGO,
-    scenarios: ['E1', 'E3', 'E1-large'],
+    scenarios: ['E1', 'E3', 'E1-large', 'E1-key'],
     answers:
       "L1 on MongoDB: the domain on the kernel and the store in one JVM, no HTTP; each operation's store round trips by command and bytes allocated, head against baseline when there is one.",
   },
@@ -433,7 +433,7 @@ export const SUITES = {
     kind: 'component',
     arm: HEAD_PG,
     baseArm: BASE_PG,
-    scenarios: ['E1', 'E3', 'E1-large'],
+    scenarios: ['E1', 'E3', 'E1-large', 'E1-key'],
     answers:
       'L1 on PostgreSQL, as component-mongo (statements, commits and rollbacks).',
   },

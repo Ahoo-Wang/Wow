@@ -13,10 +13,30 @@
 
 package me.ahoo.wow.kernel.memory
 
+import kotlinx.coroutines.test.runTest
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.tck.reservation.ReservationStoreSpec
-import java.time.Clock
+import org.junit.jupiter.api.Test
 
 class InMemoryReservationStoreTest : ReservationStoreSpec() {
-    override fun createStore(clock: Clock): ReservationStore = InMemoryReservationStore(clock)
+    override fun createStore(): ReservationStore = InMemoryReservationStore()
+
+    @Test
+    fun `a store that starts with another's rows goes on alone`(): Unit = runTest {
+        val scope = ReservationScope.of(AggregateType("sales", "order"), "t", "order.no")
+        val digest = scope.digestOf("NO-1")
+        val first = InMemoryReservationStore()
+        first.replace(scope, digest, null, "one").assert().isTrue()
+
+        val second = InMemoryReservationStore(first.rows())
+        second.read(scope, digest).assert().isEqualTo("one")
+        second.replace(scope, digest, "one", "two").assert().isTrue()
+        first.read(scope, digest).assert().isEqualTo("one")
+        first.replace(scope, digest, "one", null).assert().isTrue()
+        second.read(scope, digest).assert().isEqualTo("two")
+        first.rows().assert().isEmpty()
+    }
 }

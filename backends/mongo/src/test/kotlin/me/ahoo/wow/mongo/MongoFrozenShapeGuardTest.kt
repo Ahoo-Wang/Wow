@@ -72,8 +72,9 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Partitioner
-import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.ReservationRow
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -178,7 +179,7 @@ class MongoFrozenShapeGuardTest {
             ),
             "snapshot" to captureSnapshotDocuments(),
             "timer" to captureTimerWrite(),
-            "reservation" to captureReservationWrite(),
+            "reservation" to captureReservationWrites(),
             "checkpoint" to captureCheckpointWrites(),
             "lease_and_member" to captureLeaseWrites(),
             "failure_ledger" to captureLedgerWrite(),
@@ -280,6 +281,7 @@ class MongoFrozenShapeGuardTest {
                     ReservationKey("sys-lock", SYSTEM_LOCK.digestOf("L-1"), system = true)
                 ),
                 released = listOf(ReservationKey("order-no", ORDER_NO.digestOf("ORD-0"))),
+                hold = "hold-1",
             ),
         )
         val doc = MongoLogDocuments(CONTEXT).documentOf(
@@ -470,54 +472,44 @@ class MongoFrozenShapeGuardTest {
         )
     }
 
-    private fun captureReservationWrite(): Map<String, Any?> {
-        var capturedFilter: Bson? = null
-        var capturedPipeline: List<Bson>? = null
-        val colName = MongoNames.of("wow_reservation", CONTEXT, AGGREGATE)
-        val resCollection = mockk<MongoCollection<Document>>(relaxed = true) {
+    private fun captureReservationWrites(): Map<String, Any?> {
+        var inserted: Document? = null
+        val updates = mutableListOf<Pair<Bson, Bson>>()
+        val reservations = mockk<MongoCollection<Document>>(relaxed = true) {
             every { find() } returns mockk { every { sort(any()) } returns mockk { every { first() } returns null } }
-            every {
-                findOneAndUpdate(any<Bson>(), any<List<Bson>>(), any<FindOneAndUpdateOptions>())
-            } answers {
-                capturedFilter = firstArg()
-                capturedPipeline = secondArg()
-                Document("_id", Document("t", "t1").append("n", "order-no").append("k", ORDER_NO.digestOf("ORD-1")))
-                    .append("tenant_id", "t1")
-                    .append("key_digest", ORDER_NO.digestOf("ORD-1"))
-                    .append("aggregate", Document("tenant_id", "t1").append("id", "ord-1"))
-                    .append("expires_at", 1_760_950_830_000L)
-                    .append(
-                        "holds",
-                        listOf(
-                            Document("attempt", "att-1").append("request_id", "req-1").append("version", 1)
-                                .append("expires_at", 1_760_950_830_000L),
-                        ),
-                    )
-                    .append("version", 0)
+            every { insertOne(any<Document>()) } answers {
+                inserted = firstArg()
+                mockk<InsertOneResult>(relaxed = true)
+            }
+            every { updateOne(any<Bson>(), any<Bson>()) } answers {
+                updates += firstArg<Bson>() to secondArg<Bson>()
+                UpdateResult.acknowledged(1L, 1L, null)
             }
         }
-        val (client, _) = mockClientWithCollections(mapOf(colName to resCollection))
-        val clock = Clock.fixed(Instant.ofEpochMilli(1_760_950_800_000L), ZoneOffset.UTC)
+        val (client, _) = mockClientWithCollections(
+            mapOf(MongoNames.of("wow_reservation", CONTEXT, AGGREGATE) to reservations),
+        )
         val store = MongoReservationStore(
             client = client,
             databaseName = DB,
-            clock = clock,
             dispatcher = Dispatchers.Unconfined,
             ddl = Ddl.NONE,
             sharding = MongoSharding.NONE,
         )
+        val digest = ORDER_NO.digestOf("ORD-1")
+        val owner = ORDER_TYPE.ref("t1", "ord-1")
+        val held = ReservationRow.first(
+            ReservationHold("hold-1", owner, "req-1", drawn = true, version = 1, expiresAt = 1_760_950_830_000L),
+        )
         runBlocking {
-            store.reserve(
-                scope = ORDER_NO,
-                digest = ORDER_NO.digestOf("ORD-1"),
-                owner = ORDER_TYPE.ref("t1", "ord-1"),
-                attempt = ReservationAttempt("att-1", "req-1", 1),
-                ttl = 30.seconds,
-            )
+            store.replace(ORDER_NO, digest, null, held)
+            store.replace(ORDER_NO, digest, held, ReservationRow.of(ORDER_NO, held).confirmed(owner, 1))
         }
+        val (filter, update) = updates.single()
         return linkedMapOf(
-            "filter" to extendedJson(checkNotNull(capturedFilter)),
-            "pipeline" to checkNotNull(capturedPipeline).map(::extendedJson),
+            "inserted" to extendedJson(checkNotNull(inserted)),
+            "filter" to extendedJson(filter),
+            "update" to extendedJson(update),
         )
     }
 
