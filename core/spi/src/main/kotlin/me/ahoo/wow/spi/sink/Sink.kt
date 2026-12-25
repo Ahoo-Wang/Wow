@@ -83,6 +83,15 @@ interface StateSink
  */
 @InternalWowApi
 interface PreparableSink {
+    /**
+     * Why the host must not start with this sink's destination as it is: a sentence naming the destination and what to
+     * do, or null, the default, when nothing speaks against it. The host asks before the node starts, once its stores'
+     * schemas exist. It only reads, and leaves what is missing to [prepare] where that makes it. It throws when it
+     * cannot tell (the destination out of reach, a read the account is not granted): the host then warns and starts,
+     * and [prepare] meets the destination later.
+     */
+    suspend fun startupRefusal(): String? = null
+
     /** Prepares the sink's destination tables and metadata; idempotent and safe to retry on write. */
     suspend fun prepare()
 

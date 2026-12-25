@@ -47,6 +47,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
+import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.query.ElasticsearchEventQueries
 import me.ahoo.wow.query.admission.QueryAdmission
@@ -56,6 +57,7 @@ import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.sink.SinkCheckpoints
 import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
@@ -191,6 +193,76 @@ class ElasticsearchRemovedDestinationTest {
             )
             noneSink.prepare()
         }
+
+    @Test
+    fun `startupRefusal refuses a missing events index under validate alone, and none a checkpoint says was removed`(): Unit =
+        runBlocking {
+            Ddl.entries.forEach { ddl ->
+                listOf(false, true).forEach { advanced ->
+                    val (client, indices) = mockMissingClient()
+                    val sink = startupSink(client, ddl) { advanced }
+                    val refusal = sink.startupRefusal()
+                    if (ddl == Ddl.VALIDATE && !advanced) {
+                        refusal.assert().isEqualTo(ElasticsearchIndices.missingAlias(sink.index))
+                    } else {
+                        refusal.assert().isNull()
+                    }
+                    verify(exactly = 0) { indices.create(any<CreateIndexRequest>()) }
+                }
+            }
+            // A sink that was given no checkpoints knows of none above 0.
+            val (client, _) = mockMissingClient()
+            ElasticsearchEventSink(client, names, type, Ddl.VALIDATE, null).startupRefusal().assert().isNotNull()
+        }
+
+    @Test
+    fun `startupRefusal of the index as declared is null and leaves its preparation whole`(): Unit = runBlocking {
+        val client = mockExistingEventsClient(names.events(type.context, type.name))
+        val sink = startupSink(client, Ddl.AUTO) { error("not asked") }
+        sink.startupRefusal().assert().isNull()
+        verify(exactly = 0) { client.cluster() }
+        sink.prepare()
+        // The check did not stand in for the preparation, which reads the index again and waits for its shards.
+        verify(exactly = 1) { client.cluster() }
+    }
+
+    @Test
+    fun `startupRefusal throws what says nothing of the index`(): Unit = runBlocking {
+        mapOf(
+            403 to ElasticsearchException::class,
+            503 to StorageUnavailableException::class,
+        ).forEach { (status, thrown) ->
+            val failure = ElasticsearchException(
+                "es",
+                ErrorResponse.of { err -> err.status(status).error { it.type("refused").reason("refused") } },
+            )
+            val (client, indices) = mockMissingClient()
+            every {
+                indices.get(any<Function<GetIndexRequest.Builder, ObjectBuilder<GetIndexRequest>>>())
+            } returns CompletableFuture.failedFuture(failure)
+            val sink = startupSink(client, Ddl.VALIDATE) { false }
+            runCatching { sink.startupRefusal() }.exceptionOrNull().assert().isInstanceOf(thrown.java)
+        }
+        // Checkpoints that cannot be read are no refusal either, though the failure is an IllegalStateException.
+        val unread = IllegalStateException("no checkpoints")
+        val (client, _) = mockMissingClient()
+        val sink = startupSink(client, Ddl.VALIDATE) { throw unread }
+        assertThrows<IllegalStateException> { sink.startupRefusal() }.assert().isSameAs(unread)
+    }
+
+    private fun startupSink(client: ElasticsearchAsyncClient, ddl: Ddl, advanced: () -> Boolean) =
+        ElasticsearchEventSink(
+            client,
+            names,
+            type,
+            ddl,
+            null,
+            processor = ElasticsearchEventSinks.PROCESSOR,
+            sinkCheckpoints = object : SinkCheckpoints {
+                override suspend fun hasAdvanced(type: AggregateType, processor: String): Boolean = advanced()
+                override fun processorOf(type: AggregateType, sinkType: String) = ElasticsearchEventSinks.PROCESSOR
+            },
+        )
 
     @Test
     fun `bulk missing alias throws SinkDestinationRemovedException under ddl checks and advanced checkpoint`(): Unit =

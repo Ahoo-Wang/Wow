@@ -146,7 +146,7 @@
 
 ## 4. 抄到别处：Sink
 
-Sink 是内置订阅，读法、重试与停放同别的一样，只管写（`Sink`）；写成才推进检查点，重写按 `ref@version` 去重。`PreparableSink`（ClickHouse、ES 事件 Sink）须本节点 `prepare()` 成功后才取条目与存大于 0 的检查点，失败只暂停该分区并按公共退避重试。检查点大于 0 后表、物化视图或索引被删不重建为空，以 `SinkDestinationRemovedException` 暂停分区，查询答 409，直到调高 `sink.generation`。
+Sink 是内置订阅，读法、重试与停放同别的一样，只管写；写成才推检查点，重写按 `ref@version` 去重。`PreparableSink`（ClickHouse、ES）须 `prepare()` 成功才取条目与存 >0 检查点，失败停分区重试；启动前问 `startupRefusal()`，确知目标有误拒启（现仅 ES），读不到只警告。检查点 >0 后目标被删不重建，以 `SinkDestinationRemovedException` 停分区、查询答 409，直至调高 `sink.generation`。
 
 | Sink | 写什么 |
 |---|---|

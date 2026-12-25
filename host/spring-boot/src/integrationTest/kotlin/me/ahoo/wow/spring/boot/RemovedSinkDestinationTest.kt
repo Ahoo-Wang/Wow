@@ -18,8 +18,10 @@ import co.elastic.clients.transport.rest5_client.low_level.Rest5Client
 import com.clickhouse.client.api.Client
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.runtime.node.pauses
+import me.ahoo.wow.spi.sink.SinkCheckpoints
 import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spring.boot.transport.HostClickHouseSinkTest
@@ -101,6 +103,31 @@ class RemovedSinkDestinationTest {
         startHost(*(elasticsearch() + ("wow.stores.es.sink.generation" to 2)), sources = ES_SOURCES).use { host ->
             eventually("raised generation fills all 4 streams") { host.es().count(eventsIndex) == 4L }
             host.eventVersions().assert().containsExactly(1, 2, 3, 4)
+        }
+    }
+
+    @Test
+    fun `events index deleted between two runs does not keep a node under validate from starting, only its sink paused`() {
+        startHost(*elasticsearch(), sources = ES_SOURCES).use { host ->
+            host.openWith(deposits = 2)
+            eventually("3 streams and 1 snapshot") {
+                host.es().count(eventsIndex) == 3L && host.es().count(snapshotIndex) == 1L
+            }
+            eventually("the sink's checkpoint is above 0") {
+                runBlocking {
+                    host.context.getBean(SinkCheckpoints::class.java)
+                        .hasAdvanced(AggregateType(BANK, "account"), "wow.elasticsearch-sink")
+                }
+            }
+            host.es().performRequest(Request("DELETE", "/$eventsIndex--1")).statusCode.assert().isEqualTo(200)
+        }
+
+        startHost(*(elasticsearch() + ("wow.stores.es.ddl" to "validate")), sources = ES_SOURCES).use { host ->
+            eventually("es sink paused with SinkDestinationRemovedException") {
+                host.isSubscriptionPaused("wow.elasticsearch-sink.account")
+            }
+            host.es().exists(eventsIndex).assert().isFalse()
+            host.post(EVENTS, COUNT).assertUnavailable()
         }
     }
 
