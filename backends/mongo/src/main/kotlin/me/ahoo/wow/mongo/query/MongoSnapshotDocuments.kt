@@ -96,8 +96,6 @@ internal object MongoSnapshotDocuments : MongoQueryDocuments {
     /** [tenantId]'s snapshots, one range of their `_id`, which the default order then reads in index order. */
     override fun keysOf(tenantId: String): Bson = MongoSnapshotReads.tenantKeys(tenantId)
 
-    override val edgeTieBreakers: List<String> = listOf(AGGREGATE_ID, TENANT_ID)
-
     /**
      * A cursor's sort, which admission ends with the tenant and the aggregate ID, read in the order of the `_id`
      * index: those two fields, in one direction, are `_id` (`{t, a}`, which orders as they do) in that direction, and
@@ -170,14 +168,12 @@ internal interface MongoQueryDocuments {
     /** The BSON types of the system fields, by stored name, which no validator need declare. */
     val systemTypes: Map<String, Set<String>>
 
-    /** The stored fields that end a list's or an offset page's sort so its order is total, in its last field's direction. */
-    val tieBreakers: List<String>
-
     /**
-     * The stored fields, ascending, that order the documents tied on a `FIRST` / `LAST` metric's ordering field, and
-     * the documents an `ANY` chooses among: the record's key, its aggregate id first.
+     * Storage-specific stored fields that end a list's or an offset page's sort in place of the admitted model's
+     * [me.ahoo.wow.query.admission.AdmittedQuery.tieBreakers] (such as a snapshot's composite `_id`), or `null` to
+     * use [me.ahoo.wow.query.admission.AdmittedQuery.tieBreakers] directly.
      */
-    val edgeTieBreakers: List<String>
+    val tieBreakers: List<String>? get() = null
 
     /**
      * The condition the collection's documents of this kind meet, which every query adds to its filter: null when

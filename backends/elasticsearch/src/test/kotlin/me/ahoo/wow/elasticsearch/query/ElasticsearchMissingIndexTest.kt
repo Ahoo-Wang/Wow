@@ -53,7 +53,6 @@ internal class ElasticsearchMissingIndexTest {
     private class Fixture(upstream: Throwable? = null) {
         val client = mockk<ElasticsearchAsyncClient>()
         private val documents = object : ElasticsearchQueryDocuments {
-            override val tieBreakers = emptyList<String>()
             override val payload = "state"
             override fun record(source: ObjectNode): ObjectNode = source
         }

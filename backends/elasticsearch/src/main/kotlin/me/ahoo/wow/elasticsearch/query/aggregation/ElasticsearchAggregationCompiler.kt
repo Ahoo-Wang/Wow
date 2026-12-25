@@ -29,11 +29,11 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.elasticsearch.query.ElasticsearchFilterCompiler
 import me.ahoo.wow.elasticsearch.query.ElasticsearchSortCompiler.toSortOrder
-import me.ahoo.wow.elasticsearch.query.checkExecution
-import me.ahoo.wow.elasticsearch.query.metricSorted
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.aggregation.denseGroup
+import me.ahoo.wow.query.aggregation.metricSorted
 import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.error.checkExecution
 import me.ahoo.wow.query.schema.QueryCardinality
 import me.ahoo.wow.query.schema.Temporal
 

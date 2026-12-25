@@ -15,8 +15,10 @@ package me.ahoo.wow.elasticsearch.query
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
+import co.elastic.clients.elasticsearch._types.ErrorCause
 import co.elastic.clients.elasticsearch._types.ErrorResponse
 import co.elastic.clients.elasticsearch._types.FieldValue
+import co.elastic.clients.elasticsearch._types.ShardFailure
 import co.elastic.clients.elasticsearch._types.SortOrder
 import co.elastic.clients.elasticsearch._types.aggregations.Aggregate
 import co.elastic.clients.elasticsearch._types.aggregations.CompositeAggregationSource
@@ -54,6 +56,9 @@ import me.ahoo.wow.elasticsearch.query.aggregation.nestedAggregationName
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
+import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
+import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
@@ -72,7 +77,6 @@ import java.util.concurrent.TimeoutException
  */
 internal class ElasticsearchQueryTimeoutTest {
     private val documents = object : ElasticsearchQueryDocuments {
-        override val tieBreakers = listOf("aggregateId")
         override val payload = "state"
         override fun record(source: ObjectNode): ObjectNode = source
     }
@@ -335,6 +339,102 @@ internal class ElasticsearchQueryTimeoutTest {
                 CompletableFuture.failedFuture<String>(concurrentTimeout).awaitElasticsearchQuery(null)
             }
             noBudgetTimeout.timeout.assert().isEqualTo(Duration.ZERO)
+        }
+
+    @Test
+    fun `unbounded count and search classify shard failures consistently through ElasticsearchFailures`(): Unit =
+        runBlocking {
+            fun shardFailure(
+                type: String,
+                status: String? = null,
+                reason: String = type,
+                causedBy: ErrorCause? = null,
+            ): ShardFailure = ShardFailure.of { f ->
+                f.shard(0).index("index").reason { r ->
+                    r.type(type).reason(reason)
+                    causedBy?.let(r::causedBy)
+                    r
+                }
+                status?.let(f::status)
+                f
+            }
+
+            fun countBackend(vararg failures: ShardFailure): ElasticsearchQueryBackend {
+                val client = mockClient(
+                    mutableListOf(),
+                    countResponse = {
+                        CompletableFuture.completedFuture(
+                            CountResponse.of {
+                                it.count(0L).shards { s ->
+                                    s.total(2).successful(1).failed(1).failures(failures.toList())
+                                }
+                            },
+                        )
+                    },
+                )
+                return ElasticsearchQueryBackend(AggregateType("shop", "cart"), client, "index", documents)
+            }
+
+            fun searchBackend(vararg failures: ShardFailure): ElasticsearchQueryBackend {
+                val client = mockClient(
+                    mutableListOf(),
+                    searchResponse = {
+                        CompletableFuture.completedFuture(
+                            SearchResponse.of { r ->
+                                r.took(0).timedOut(false)
+                                    .shards { s -> s.total(2).successful(1).failed(1).failures(failures.toList()) }
+                                    .hits { h -> h.hits(emptyList()) }
+                            },
+                        )
+                    },
+                )
+                return ElasticsearchQueryBackend(AggregateType("shop", "cart"), client, "index", documents)
+            }
+
+            val untimedCount = QueryAdmission.Trusted.count(CountQuery(), nativeSchema())
+            val timedCount = untimedCount.withTimeout(Duration.ofSeconds(2))
+
+            // 1. Unavailable shard (by cause type or status) -> StorageUnavailableException (503) on both _count & _search.
+            val unavailableByType = shardFailure("no_shard_available_action_exception")
+            val unavailableByCause = shardFailure(
+                "search_phase_execution_exception",
+                causedBy = ErrorCause.of { it.type("node_not_connected_exception").reason("gone") },
+            )
+            val unavailableByStatus = shardFailure("search_phase_execution_exception", status = "SERVICE_UNAVAILABLE")
+            listOf(unavailableByType, unavailableByCause, unavailableByStatus).forEach { failure ->
+                assertThrows<StorageUnavailableException> { countBackend(failure).count(untimedCount) }
+                assertThrows<StorageUnavailableException> { searchBackend(failure).count(timedCount) }
+            }
+
+            // 2. Busy shard (rejected execution / 429) -> StorageBusyException on both _count & _search.
+            listOf(
+                shardFailure("es_rejected_execution_exception"),
+                shardFailure("search_phase_execution_exception", status = "TOO_MANY_REQUESTS"),
+            ).forEach { failure ->
+                assertThrows<StorageBusyException> { countBackend(failure).count(untimedCount) }
+                assertThrows<StorageBusyException> { searchBackend(failure).count(timedCount) }
+            }
+
+            // 3. Shard timeout: StorageUnavailableException when untimed, StorageTimeoutException under query timeout.
+            listOf(
+                shardFailure("timeout_exception"),
+                shardFailure("search_phase_execution_exception", status = "REQUEST_TIMEOUT"),
+            ).forEach { failure ->
+                assertThrows<StorageUnavailableException> { countBackend(failure).count(untimedCount) }
+                assertThrows<StorageTimeoutException> { searchBackend(failure).count(timedCount) }
+                    .timeout.assert().isEqualTo(Duration.ofSeconds(2))
+            }
+
+            // 4. maxClauseCount refusal -> QuerySchemaValidationException (StorageUnsupported, 400).
+            val tooManyClauses = shardFailure("too_many_clauses", status = "BAD_REQUEST")
+            assertThrows<QuerySchemaValidationException> { countBackend(tooManyClauses).count(untimedCount) }
+            assertThrows<QuerySchemaValidationException> { searchBackend(tooManyClauses).count(timedCount) }
+
+            // 5. Non-transient defect or empty failure details -> QueryExecutionException (500).
+            val defect = shardFailure("query_shard_exception", status = "BAD_REQUEST")
+            assertThrows<QueryExecutionException> { countBackend(defect).count(untimedCount) }
+            assertThrows<QueryExecutionException> { countBackend().count(untimedCount) }
+            assertThrows<QueryExecutionException> { searchBackend(defect).count(timedCount) }
         }
 
     @Test

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.postgres.query
 
+import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationFunction
@@ -61,9 +62,6 @@ internal interface PostgresAggregationTarget {
      * [present].
      */
     fun dateInstant(field: QueryField<*>, present: MutableList<String>): String
-
-    /** Truncates [instant] to [unit] in region time zone [timeZone]. */
-    fun regionDateTrunc(unit: String, instant: String, timeZone: String, parameters: SqlParameters): String
 
     fun isFloatField(field: QueryField<*>): Boolean = false
 
@@ -241,10 +239,10 @@ internal object PostgresAggregationSql {
         is AggregationGroup.DateHistogram -> {
             val instant = target.dateInstant(group.field, present)
             val tz = group.effectiveTimeZone()
-            val unitSql = unit(group.unit)
             val start = if (region(tz)) {
-                target.regionDateTrunc(unitSql, instant, tz, parameters)
+                regionDateTrunc(group.unit, instant, tz, parameters)
             } else {
+                val unitSql = unit(group.unit)
                 val boundZone = zone(parameters, tz)
                 "(date_trunc('$unitSql', $instant AT TIME ZONE $boundZone) AT TIME ZONE ${zone(parameters, tz)})"
             }
@@ -366,4 +364,30 @@ internal object PostgresAggregationSql {
 
     private fun havingNumber(parameters: SqlParameters, value: BigDecimal): String =
         parameters.bind(SqlParameter.Numeric(value.exactHavingOperand()))
+
+    /**
+     * Truncates [instant] to [unit] in region time zone [timeZone].
+     *
+     * For [AggregationDateUnit.HOUR] and [AggregationDateUnit.MINUTE], PostgreSQL's `date_trunc(unit, ts, tz)` keeps
+     * `ts`'s current offset across a partial-unit fall-back (such as Australia/Lord_Howe's 30-minute shift or
+     * pre-1970 LMT shifts), landing mid-unit; when its local wall clock differs from the truncated local unit start,
+     * resolve that local start in `tz` instead. Coarser units and seconds have no sub-unit offset shift, so plain
+     * `date_trunc(unit, ts, tz)` avoids the extra evaluations.
+     */
+    private fun regionDateTrunc(
+        unit: AggregationDateUnit,
+        instant: String,
+        timeZone: String,
+        parameters: SqlParameters,
+    ): String {
+        val unitSql = unit(unit)
+        val z = { zone(parameters, timeZone) }
+        if (unit != AggregationDateUnit.HOUR && unit != AggregationDateUnit.MINUTE) {
+            return "date_trunc('$unitSql', $instant, ${z()})"
+        }
+        return "(CASE WHEN (date_trunc('$unitSql', $instant, ${z()}) AT TIME ZONE ${z()}) = " +
+            "date_trunc('$unitSql', $instant AT TIME ZONE ${z()}) " +
+            "THEN date_trunc('$unitSql', $instant, ${z()}) " +
+            "ELSE (date_trunc('$unitSql', $instant AT TIME ZONE ${z()}) AT TIME ZONE ${z()}) END)"
+    }
 }

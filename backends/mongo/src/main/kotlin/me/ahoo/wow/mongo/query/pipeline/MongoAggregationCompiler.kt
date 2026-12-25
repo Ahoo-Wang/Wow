@@ -18,6 +18,7 @@ import com.mongodb.client.model.Aggregates
 import com.mongodb.client.model.BsonField
 import com.mongodb.client.model.Field
 import com.mongodb.client.model.Filters
+import com.mongodb.client.model.Sorts
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
@@ -47,11 +48,11 @@ internal object MongoAggregationCompiler {
     fun compile(
         admitted: AdmittedQuery<AggregationQuery>,
         limit: Int?,
-        tieBreakers: List<String> = MongoSnapshotDocuments.edgeTieBreakers,
         /** The documents' scope ([me.ahoo.wow.mongo.query.MongoQueryDocuments.scope]). */
         scope: Bson? = null,
     ): List<Bson> = buildList {
         val query = admitted.query
+        val tieBreakers = admitted.aggregationTieKey.map { MongoSnapshotDocuments.checked(it.path) }
         requireNoMetricAliasedGroupKey(query)
         add(Aggregates.match(scoped(MongoMatchCompiler.compile(query.filter, admitted), scope)))
 
@@ -93,9 +94,35 @@ internal object MongoAggregationCompiler {
             }
         }
         if (windows.windows.isNotEmpty()) add(windows.unset())
-        query.having?.let { add(Aggregates.match(it.toHavingDocument())) }
-        query.effectiveSort().takeIf { it.isNotEmpty() }?.let { add(Aggregates.sort(it.toBson())) }
-        limit?.let { add(Aggregates.limit(it)) }
+        addAll(postGroupStages(query, limit))
+    }
+
+    /**
+     * Post-derivation `HAVING`, `$sort` and `$limit` stages. Any group whose double-capable metric holds a non-finite
+     * `double` (`±Infinity` or `NaN`) bypasses native `HAVING` and sorts ahead of finite groups under a [limit] so
+     * core validation always refuses it rather than letting native filtering or truncation hide overflow.
+     */
+    private fun postGroupStages(query: AggregationQuery, limit: Int?): List<Bson> = buildList {
+        val nonFiniteGuard = nonFiniteDoubleGuard(query.metrics)
+        query.having?.let { having ->
+            val filter = nonFiniteGuard?.let { Filters.or(having.toHavingDocument(), Filters.expr(it)) }
+                ?: having.toHavingDocument()
+            add(Aggregates.match(filter))
+        }
+        val sort = query.effectiveSort()
+        if (limit != null && nonFiniteGuard != null) {
+            add(Aggregates.set(Field(NON_FINITE_SORT_KEY, Document("\$cond", listOf(nonFiniteGuard, 0, 1)))))
+            val order = buildList {
+                add(Sorts.ascending(NON_FINITE_SORT_KEY))
+                sort.takeIf { it.isNotEmpty() }?.let { add(it.toBson()) }
+            }
+            add(Aggregates.sort(Sorts.orderBy(order)))
+            add(Aggregates.limit(limit))
+            add(Aggregates.unset(NON_FINITE_SORT_KEY))
+        } else {
+            sort.takeIf { it.isNotEmpty() }?.let { add(Aggregates.sort(it.toBson())) }
+            limit?.let { add(Aggregates.limit(it)) }
+        }
     }
 
     /**
@@ -113,6 +140,9 @@ internal object MongoAggregationCompiler {
 
     /** The field `$group` keeps a group's key in. */
     private const val GROUP_KEY = "_id"
+
+    /** Temporary sort key placing groups with non-finite double metrics ahead of finite ones under a limit. */
+    private const val NON_FINITE_SORT_KEY = "__wow_non_finite"
 
     @Suppress("LongMethod")
     private fun group(

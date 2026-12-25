@@ -29,7 +29,7 @@ import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.store.SnapshotStoreQueries
 import me.ahoo.wow.query.store.StoreQueryOptions
-import me.ahoo.wow.query.tck.QueryIndexManagementSpec
+import me.ahoo.wow.query.tck.SnapshotQueryIndexManagementSpec
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.store.StoreConfig
@@ -54,7 +54,7 @@ import kotlin.time.Duration.Companion.seconds
  * servers have none, the cases that hold a build are skipped. The long writer is a transaction that wrote into the
  * collection.
  */
-class MongoQueryIndexManagementTest : QueryIndexManagementSpec() {
+class MongoQueryIndexManagementTest : SnapshotQueryIndexManagementSpec() {
     private val database = client.getDatabase(MongoLogFixture.DATABASE)
     private val admin = client.getDatabase(ADMIN)
     private val collection: MongoCollection<Document>
@@ -240,7 +240,7 @@ class MongoQueryIndexManagementTest : QueryIndexManagementSpec() {
         .firstOrNull { it.get("spec", Document::class.java).getString("name") == name }
         ?.get("indexBuildInfo", Document::class.java)?.get("opid")
 
-    private companion object {
+    internal companion object {
         /** The cluster the run names, else a replica set of this class's own with the server's test commands on. */
         val client: MongoClient by lazy {
             if (System.getProperty(WowContainers.MONGO_URL).isNullOrBlank()) {

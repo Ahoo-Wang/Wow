@@ -43,7 +43,8 @@ open class QueryExecutionException(
 }
 
 /** Throws a [QueryExecutionException] with [message] unless [value] holds. */
-internal inline fun checkExecution(value: Boolean, message: () -> String) {
+@InternalWowApi
+inline fun checkExecution(value: Boolean, message: () -> String) {
     if (!value) throw QueryExecutionException(message())
 }
 

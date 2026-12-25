@@ -167,7 +167,8 @@ object DependencyRules {
         // Refused at startup: an application's QueryPolicy bean, which the node no longer applies.
         "policy.QueryPolicy",
         // The stores' query ports and the bounds wow-query composes from the host's settings (review R5.C-2).
-        "store.StoreQueries", "store.StoreQueryOptions", "store.SnapshotStoreQueries", "store.EventStoreQueries",
+        "store.StoreQueries", "store.StoreQueryOptions", "store.IndexedStoreQueries",
+        "store.SnapshotStoreQueries", "store.EventStoreQueries",
         "store.QueryIndexReport", "store.QueryIndexBuild", "store.QueryStores", "store.QueryStoreSettings", "store.QueryStoreLimits",
         "store.DatasetQueryLimits", "admission.QueryBulkhead", "admission.AdaptiveQueryLimit", "admission.AdaptiveQueryLimits", "admission.AdaptiveLimitOptions",
         "backend.QueryBackend", "backend.QueryBindings", "backend.QueryBackendBinding", "events.UnpinnedEvents",
@@ -191,9 +192,9 @@ object DependencyRules {
 
     /**
      * The host reaches a store's query indexes only through the stores' query ports ([HOST_QUERY_TYPES]:
-     * `SnapshotStoreQueries`, `EventStoreQueries` and what they answer, #8435): it names nothing of a backend's own
-     * query package, so how a backend builds, inspects or drops an index, and how it reads a build's progress, stays in
-     * the backend, and the host holds no branch per backend.
+     * `IndexedStoreQueries`, `SnapshotStoreQueries`, `EventStoreQueries` and what they answer, #8435): it names
+     * nothing of a backend's own query package, so how a backend builds, inspects or drops an index, and how it reads
+     * a build's progress, stays in the backend, and the host holds no branch per backend.
      */
     val HOST_MANAGES_INDEXES_THROUGH_PORTS = DependencyRule(
         name = "wow-spring-boot names nothing of a backend's query package: indexes go through the stores' query ports",

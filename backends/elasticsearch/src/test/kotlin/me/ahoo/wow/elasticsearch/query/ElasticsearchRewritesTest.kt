@@ -182,7 +182,6 @@ class ElasticsearchRewritesTest {
         client,
         INDEX,
         object : ElasticsearchQueryDocuments {
-            override val tieBreakers = emptyList<String>()
             override val payload = "state"
             override fun record(source: ObjectNode): ObjectNode = source
         },

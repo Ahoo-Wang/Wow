@@ -14,6 +14,7 @@
 package me.ahoo.wow.mongo.query.pipeline
 
 import com.mongodb.client.model.Filters
+import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.mongo.ExactBson
 import me.ahoo.wow.mongo.query.mongoOperator
@@ -101,3 +102,41 @@ private fun exactOperand(value: BigDecimal): Any {
 
 /** Null or a legacy NaN (BSON matches both double and Decimal128 NaN against [Decimal128.NaN]). */
 private val NULL_OR_NAN: List<Any?> = listOf(null, Decimal128.NaN)
+
+/**
+ * Aggregation expression that evaluates to `true` when any double-capable metric in [metrics] holds a non-finite
+ * BSON `double` (`NaN`, `+Infinity`, or `-Infinity`), or `null` when no metric can produce a `double`.
+ *
+ * `Decimal128` `NaN`/`Infinity` values have BSON type `"decimal"` and remain treated as `null` to match
+ * [ExactBson] (#8015).
+ */
+internal fun nonFiniteDoubleGuard(metrics: List<AggregationMetric>): Document? {
+    val conditions = metrics
+        .filter { it !is AggregationMetric.Count && it !is AggregationMetric.DistinctCount }
+        .map { nonFiniteDoubleCondition(it.alias) }
+    return when (conditions.size) {
+        0 -> null
+        1 -> conditions.single()
+        else -> Document("\$or", conditions)
+    }
+}
+
+/** Whether projected metric [metric] holds a non-finite BSON `double` (`NaN`, `+Infinity`, or `-Infinity`). */
+internal fun nonFiniteDoubleCondition(metric: String): Document = Document(
+    "\$and",
+    listOf(
+        Document("\$eq", listOf(Document("\$type", "\$$metric"), "double")),
+        Document(
+            "\$not",
+            listOf(
+                Document(
+                    "\$and",
+                    listOf(
+                        Document("\$gte", listOf("\$$metric", -Double.MAX_VALUE)),
+                        Document("\$lte", listOf("\$$metric", Double.MAX_VALUE)),
+                    ),
+                ),
+            ),
+        ),
+    ),
+)

@@ -153,13 +153,6 @@ internal class MemoryQueries(
     override fun snapshots(options: StoreQueryOptions): SnapshotStoreQueries? = queries?.let { storage ->
         object : SnapshotStoreQueries {
             override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend> = storage.binding(key)
-
-            // Memory holds no index: it manages none ([managesIndexes] false).
-            override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan) = QueryIndexReport.NONE
-
-            override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan) = QueryIndexReport.NONE
-
-            override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan) = emptyList<String>()
         }
     }
 
@@ -171,13 +164,6 @@ internal class MemoryQueries(
                 store.openedLog(key.context)?.let { log ->
                     scanned.computeIfAbsent(key.context) { InMemoryEventQueryStorage.of(log) }.binding(key)
                 }
-
-            // Memory holds no index: it manages none ([managesIndexes] false).
-            override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan) = QueryIndexReport.NONE
-
-            override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan) = QueryIndexReport.NONE
-
-            override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan) = emptyList<String>()
         }
     }
 }

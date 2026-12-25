@@ -23,14 +23,14 @@ import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.store.SnapshotStoreQueries
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryOptions
-import me.ahoo.wow.query.tck.QueryIndexManagementSpec
+import me.ahoo.wow.query.tck.SnapshotQueryIndexManagementSpec
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.facet
 
 /** The index contract against PostgreSQL: each test's fresh context is a fresh snapshot table. */
-class PostgresQueryIndexManagementTest : QueryIndexManagementSpec() {
+class PostgresQueryIndexManagementTest : SnapshotQueryIndexManagementSpec() {
     private val table: String get() = PostgresSnapshotTables(type.context, type.name).snapshot
 
     override suspend fun store(snapshots: List<SnapshotRecord>) {

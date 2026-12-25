@@ -24,6 +24,9 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.InFilter
@@ -34,6 +37,7 @@ import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.json
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.CursorPosition
+import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
@@ -260,5 +264,23 @@ class PostgresQueryPartsTest {
         capabilities("state", "name").assert().containsExactly(QueryCapability.PRESENCE)
         capabilities("ownerId").assert().contains(QueryCapability.EXACT_MATCH, QueryCapability.CURSOR_SORT)
         PostgresSnapshotStorageAdapter.COLUMNS.assert().containsEntry("version", "int4").containsEntry("state", "jsonb")
+    }
+
+    @Test
+    fun `region date_trunc uses the sub-hour guard only for hours and minutes`() {
+        val compiler = PostgresAggregationCompiler(QueryTestSchemas.TABLE)
+        fun sql(unit: AggregationDateUnit, zone: String = "Australia/Lord_Howe"): String {
+            val query = AggregationQuery(
+                groupBy = listOf(AggregationGroup.DateHistogram(QueryField("state.createdAt"), "bucket", unit, zone)),
+                metrics = listOf(AggregationMetric.Count("count")),
+            )
+            val admitted = QueryAdmission.Trusted.aggregate(query, QueryTestSchemas.SCHEMA)
+            return compiler.compile(admitted, GroupWindow.All).sql
+        }
+        sql(AggregationDateUnit.HOUR).assert().contains("CASE WHEN (date_trunc('hour'")
+        sql(AggregationDateUnit.MINUTE).assert().contains("CASE WHEN (date_trunc('minute'")
+        sql(AggregationDateUnit.DAY).assert().contains("date_trunc('day'").doesNotContain("CASE WHEN")
+        sql(AggregationDateUnit.SECOND).assert().contains("date_trunc('second'").doesNotContain("CASE WHEN")
+        sql(AggregationDateUnit.HOUR, "+10:30").assert().doesNotContain("CASE WHEN")
     }
 }

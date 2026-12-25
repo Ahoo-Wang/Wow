@@ -221,7 +221,7 @@ class MongoAggregationCompilerTest {
             "\$setWindowFields", "\$set",
             "\$set", "\$setWindowFields", "\$set",
             "\$project", "\$project", "\$project", "\$project",
-            "\$unset", "\$match", "\$sort", "\$limit",
+            "\$unset", "\$match", "\$set", "\$sort", "\$limit", "\$unset",
         )
         val compiled = stages.joinToString("\n") { it.toBsonDocument().toJson() }
         compiled.assert().contains(""""${'$'}percentile": {"input": """)
@@ -230,6 +230,59 @@ class MongoAggregationCompilerTest {
         compiled.assert().contains(""""${'$'}addToSet"""")
         compiled.assert().contains(""""${'$'}unset": ["__wow_w0", "__wow_w0_n", "__wow_w0_k"""")
         compiled.assert().contains(""""${'$'}limit": 3""")
+    }
+
+    @Test
+    fun `hourly region histogram guards sub-hour offset shifts while fixed offsets stay plain`() {
+        val region = json(
+            AggregationQuery(
+                groupBy = listOf(
+                    AggregationGroup.DateHistogram(CREATED, "hour", AggregationDateUnit.HOUR, "Australia/Lord_Howe"),
+                ),
+                metrics = listOf(AggregationMetric.Count("count")),
+            ),
+        )
+        region.assert().contains(""""${'$'}dateToParts"""").contains(""""${'$'}dateFromParts"""")
+
+        val fixed = json(
+            AggregationQuery(
+                groupBy = listOf(
+                    AggregationGroup.DateHistogram(CREATED, "hour", AggregationDateUnit.HOUR, "+10:30"),
+                ),
+                metrics = listOf(AggregationMetric.Count("count")),
+            ),
+        )
+        fixed.assert().contains(""""${'$'}dateSubtract"""").doesNotContain(""""${'$'}dateFromParts"""")
+    }
+
+    @Test
+    fun `non-finite double guard wraps HAVING and sorts first under limit, but stays off for count-only metrics`() {
+        val query = AggregationQuery(
+            groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),
+            metrics = listOf(
+                AggregationMetric.Numeric(AggregationFunction.STDDEV, AggregationExpression.Field(AMOUNT), "spread"),
+            ),
+            having = HavingExpression.Condition.of("spread", ComparisonOperator.LT, 100.0),
+        )
+        val limited = pipeline(query, limit = 5)
+        limited.map { it.toBsonDocument().firstKey }.assert()
+            .containsExactly("\$match", "\$group", "\$project", "\$match", "\$set", "\$sort", "\$limit", "\$unset")
+        limited[3].toBsonDocument().toJson().assert().contains(""""${'$'}or"""").contains(""""double"""")
+        limited[4].toBsonDocument().toJson().assert().contains("__wow_non_finite")
+
+        // Without a limit, non-finite groups are not truncated so no sort-first wrapper is emitted.
+        val unlimited = pipeline(query, limit = null)
+        unlimited.map { it.toBsonDocument().firstKey }.assert()
+            .containsExactly("\$match", "\$group", "\$project", "\$match", "\$sort")
+
+        // Count-only queries cannot produce doubles, so HAVING and LIMIT remain unwrapped.
+        val countOnly = AggregationQuery(
+            groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),
+            metrics = listOf(AggregationMetric.Count("count")),
+            having = HavingExpression.Condition.of("count", ComparisonOperator.GT, 1.0),
+        )
+        pipeline(countOnly, limit = 5).map { it.toBsonDocument().firstKey }.assert()
+            .containsExactly("\$match", "\$group", "\$project", "\$match", "\$sort", "\$limit")
     }
 
     @Test

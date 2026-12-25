@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.query.aggregation
 
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationGroupScope
@@ -49,7 +50,8 @@ private val AggregationQuery.denseDatePart: AggregationGroup.DatePart?
     get() = (groupBy.singleOrNull() as? AggregationGroup.DatePart)?.takeIf { it.dense }
 
 /** Whether the effective sort orders groups by a metric, which only a complete set of groups can answer. */
-internal val AggregationQuery.metricSorted: Boolean
+@InternalWowApi
+val AggregationQuery.metricSorted: Boolean
     get() {
         val metrics = metrics.mapTo(hashSetOf(), AggregationMetric::alias)
         return sort.any { it.field.path in metrics }

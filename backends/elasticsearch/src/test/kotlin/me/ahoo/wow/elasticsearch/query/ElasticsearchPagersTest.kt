@@ -110,7 +110,6 @@ class ElasticsearchPagersTest {
     }
 
     private val documents = object : ElasticsearchQueryDocuments {
-        override val tieBreakers = listOf("aggregate_id")
         override val payload = "state"
         override fun record(source: ObjectNode): ObjectNode = source
     }

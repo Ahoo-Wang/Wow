@@ -23,10 +23,8 @@ import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapter
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
-import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.store.EventStoreQueries
-import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.query.EventStreamFields
 import me.ahoo.wow.spi.sink.SinkCheckpoints
@@ -69,13 +67,6 @@ internal class ElasticsearchEventQueries(
 
     override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend> = bindings.computeIfAbsent(key, ::bind)
 
-    // The Sink writes the index and the mapping as it loads: the host manages no index of it ([managesIndexes] false).
-    override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport = QueryIndexReport.NONE
-
-    override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport = QueryIndexReport.NONE
-
-    override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> = emptyList()
-
     private fun bind(type: AggregateType): QueryBackendBinding<QueryBackend> {
         val index = names.events(type.context, type.name)
         return QueryBackendBinding(
@@ -105,14 +96,8 @@ internal class ElasticsearchEventQueries(
         )
     }
 
-    /** The stream documents as stream records, in their key's order: tenant, aggregate, version. */
+    /** The stream documents as stream records. */
     private object StreamDocuments : ElasticsearchQueryDocuments {
-        override val tieBreakers: List<String> = listOf(
-            ElasticsearchEventDocuments.TENANT_ID,
-            ElasticsearchEventDocuments.AGGREGATE_ID,
-            ElasticsearchEventDocuments.VERSION,
-        )
-
         override val payload: String = ElasticsearchEventDocuments.EVENTS
 
         override fun record(source: ObjectNode): ObjectNode = ElasticsearchEventDocuments.record(source)

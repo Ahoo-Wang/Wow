@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
+import me.ahoo.wow.query.error.checkExecution
 import java.time.Duration
 
 /**

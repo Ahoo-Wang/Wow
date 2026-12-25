@@ -158,11 +158,6 @@ internal object MongoEventDocuments : MongoQueryDocuments {
         MongoEventLog.TRANSPORT,
     )
 
-    /** The tenant, the aggregate ID and the version: the unique key of a stream. */
-    override val tieBreakers: List<String> = listOf("tenant_id", "aggregate_id", "version")
-
-    override val edgeTieBreakers: List<String> = listOf("aggregate_id", "tenant_id", "version")
-
     private val LOGICAL_OPERATORS: Set<String> = setOf(EventStreamFields.OPERATOR)
     private val PHYSICAL_OPERATORS: Set<String> = setOf(MongoEventLog.OPERATOR)
 

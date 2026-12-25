@@ -21,7 +21,6 @@ import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.tck.QueryBackendSpec
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.OUT_OF_RANGE_REFUSED
 import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_MID_UNIT
-import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_START
 import me.ahoo.wow.query.tck.SnapshotMatrixCases
 import me.ahoo.wow.query.tck.SnapshotValueComparisonCases.Companion.OTHER_KIND_MISSING
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -42,11 +41,10 @@ class PostgresIcuLocaleQueryBackendTest : QueryBackendSpec() {
         snapshots.forEach { store.save(it) }
     }
 
-    // As on the default locale's database (PostgresSnapshotQueryBackendTest): date_trunc reads a local time
-    // Africa/Monrovia's 1972 change skipped at the offset after it.
+    // As on the default locale's database (PostgresSnapshotQueryBackendTest): date_trunc reads a local minute inside
+    // Africa/Monrovia's 1972 gap at the offset after it.
     // Its statements bind as many values, and its text holds no NUL either.
     override val semanticDivergences: Set<String> = setOf(
-        GAP_START,
         GAP_MID_UNIT,
         OUT_OF_RANGE_REFUSED,
         SnapshotMatrixCases.MANY_LONG_LIST_REFUSED,

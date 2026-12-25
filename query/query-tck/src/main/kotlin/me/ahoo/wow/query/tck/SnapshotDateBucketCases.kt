@@ -128,6 +128,22 @@ abstract class SnapshotDateBucketCases internal constructor() : SnapshotAggregat
     }
 
     @Test
+    fun `an hourly bucket keeps whole the hour a half-hour fall-back makes 90 minutes long`() = blocking {
+        // Lord Howe, 2026-04-05: 02:00 +11:00 becomes 01:30 +10:30; 01:45 +10:30 (15:15Z) is in the second half of the
+        // 01:00 hour that began at 01:00 +11:00 (14:00Z).
+        createdAtBuckets(
+            listOf("2026-04-04T13:30:00Z", "2026-04-04T15:15:00Z", "2026-04-04T16:00:00Z"),
+            AggregationDateUnit.HOUR,
+            "Australia/Lord_Howe",
+        ).assert().containsExactly(
+            "2026-04-04T13:00:00Z" to 1L,
+            "2026-04-04T14:00:00Z" to 1L,
+            "2026-04-04T15:30:00Z" to 1L,
+        )
+        Unit
+    }
+
+    @Test
     fun `an hour whose local start a change skipped begins at the transition`() {
         standard(GAP_START, semanticDivergences, BUCKET_RULE) {
             // Africa/Monrovia, 1972-01-07T00:44:30Z: -00:44:30 became UTC, skipping local 00:00 to 00:44:30, so the 00:00

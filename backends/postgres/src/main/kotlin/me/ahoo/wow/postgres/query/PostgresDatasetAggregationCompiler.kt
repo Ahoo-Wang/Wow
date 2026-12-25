@@ -191,22 +191,6 @@ internal class PostgresDatasetAggregationCompiler(
         override fun dateInstant(field: QueryField<*>, present: MutableList<String>): String =
             filters.instant(field).also(present::add)
 
-        override fun regionDateTrunc(
-            unit: String,
-            instant: String,
-            timeZone: String,
-            parameters: SqlParameters,
-        ): String {
-            val z = { PostgresAggregationCompiler.zone(parameters, timeZone) }
-            // date_trunc(unit, ts, tz) keeps ts's current offset on a partial-unit fall-back (e.g. Lord Howe's
-            // 30-min shift or pre-1970 LMT shifts), landing mid-unit; when its local wall clock differs from the
-            // truncated local unit start, resolve that local start in tz instead.
-            return "(CASE WHEN (date_trunc('$unit', $instant, ${z()}) AT TIME ZONE ${z()}) = " +
-                "date_trunc('$unit', $instant AT TIME ZONE ${z()}) " +
-                "THEN date_trunc('$unit', $instant, ${z()}) " +
-                "ELSE (date_trunc('$unit', $instant AT TIME ZONE ${z()}) AT TIME ZONE ${z()}) END)"
-        }
-
         override fun isFloatField(field: QueryField<*>): Boolean =
             filters.columnOf(field).family == PostgresDatasetTypeFamily.FLOAT
 

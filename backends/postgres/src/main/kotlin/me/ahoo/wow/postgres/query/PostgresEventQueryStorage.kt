@@ -170,7 +170,6 @@ internal object PostgresEventQueryLayout {
             EventStreamFields.AGGREGATE_ID to "aggregate_id",
             EventStreamFields.VERSION to "version",
         ),
-        edgeTieBreakers = listOf("aggregate_id", "tenant_id", "version"),
         tenant = EventStreamFields.TENANT_ID,
         record = ::record,
         // A void ([me.ahoo.wow.spi.log.EventLog.voidRequest]) holds a request key in the table and is no stream.

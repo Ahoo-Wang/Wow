@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
+import me.ahoo.wow.query.error.checkExecution
 import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
 import kotlin.math.max
