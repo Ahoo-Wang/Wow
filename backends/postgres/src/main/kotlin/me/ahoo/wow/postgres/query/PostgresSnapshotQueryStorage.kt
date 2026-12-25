@@ -16,12 +16,15 @@ package me.ahoo.wow.postgres.query
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.postgres.CommitCheck
+import me.ahoo.wow.postgres.PostgresTimeouts
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.query.backend.CachedQueryBindings
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.spi.VirtualThreads
 import javax.sql.DataSource
+import kotlin.time.Duration
 
 /**
  * The snapshot query storage of one bounded context on PostgreSQL: the [PostgresQueryBackend] of each of its
@@ -43,7 +46,13 @@ class PostgresSnapshotQueryStorage @JvmOverloads constructor(
      * its record or that the store holds, and returns for one that does not exist yet, which is answered as empty.
      */
     private val missed: (AggregateType) -> Unit = {},
+    /**
+     * How long the schema's catalog read may wait for a reply, the store's (`wow.postgres.operation-timeout`).
+     */
+    private val operationTimeout: Duration = PostgresTimeouts.OPERATION,
 ) : CachedQueryBindings<AggregateType>({ it }) {
+    private val schemaSource = PostgresTimeouts.timed(dataSource, operationTimeout, CommitCheck.REFUSING)
+
     /** The snapshot table of [aggregateName], quoted. */
     fun table(aggregateName: String): String = PostgresSnapshotTables(context, aggregateName).snapshot
 
@@ -52,7 +61,7 @@ class PostgresSnapshotQueryStorage @JvmOverloads constructor(
         val tables = PostgresSnapshotTables(context, key.name)
         return QueryBackendBinding(
             PostgresQueryBackend(key, dataSource, tables.snapshot, options, dispatcher) { missed(key) },
-            PostgresQuerySchemaAdapter(dataSource, tables, dispatcher),
+            PostgresQuerySchemaAdapter(schemaSource, tables, dispatcher, operationTimeout),
         )
     }
 

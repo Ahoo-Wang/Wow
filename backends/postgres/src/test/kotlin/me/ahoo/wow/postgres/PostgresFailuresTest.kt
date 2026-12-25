@@ -15,6 +15,7 @@ package me.ahoo.wow.postgres
 
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -31,6 +32,7 @@ import me.ahoo.wow.postgres.timer.PostgresTimerStore
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -38,11 +40,17 @@ import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.function.ThrowingSupplier
+import org.postgresql.core.BaseConnection
+import org.postgresql.core.QueryExecutor
 import org.postgresql.util.PSQLException
 import org.postgresql.util.PSQLState
+import java.sql.Connection
 import java.sql.SQLException
 import java.sql.SQLTransientConnectionException
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.sql.DataSource
 
 /** A transient failure of PostgreSQL is the SPI's retryable [StorageUnavailableException]; a defect stays the driver's. */
@@ -186,6 +194,101 @@ class PostgresFailuresTest {
         val defect = SQLException("syntax error", "42601")
         val thrown: Throwable = assertThrows<SQLException> { PostgresFailures.refusedOrThrow(defect) }
         thrown.assert().isSameAs(defect)
+    }
+
+    @Test
+    fun `jdbcRead turns a translated exception thrown while interrupted into cancellation (#10642)`() {
+        val unavailable = StorageUnavailableException("translated while interrupted")
+        assertThrows<CancellationException> {
+            runBlocking {
+                VirtualThreads.dispatcher.jdbcRead {
+                    Thread.currentThread().interrupt()
+                    throw unavailable
+                }
+            }
+        }
+        assertThrows<StorageUnavailableException> {
+            runBlocking { VirtualThreads.dispatcher.jdbcRead { throw unavailable } }
+        }.causes().assert().contains(unavailable)
+    }
+
+    @Test
+    fun `inReadTransaction only cancels in background when the interrupted connection was closed (#10642)`() {
+        fun runWith(executorClosed: Boolean): Int {
+            val cancels = AtomicInteger()
+            val latch = CountDownLatch(1)
+            val executor = mockk<QueryExecutor> {
+                every { isClosed } returns executorClosed
+                every { sendQueryCancel() } answers {
+                    cancels.incrementAndGet()
+                    latch.countDown()
+                }
+            }
+            val base = mockk<BaseConnection> {
+                every { queryExecutor } returns executor
+            }
+            val connection = mockk<Connection>(relaxed = true) {
+                every { autoCommit } returns true
+                every { networkTimeout } returns 0
+                every { isWrapperFor(BaseConnection::class.java) } returns true
+                every { unwrap(BaseConnection::class.java) } returns base
+            }
+            assertThrows<CancellationException> {
+                runBlocking {
+                    VirtualThreads.dispatcher.jdbcRead {
+                        inReadTransaction(connection, statementMillis = 500L) {
+                            Thread.currentThread().interrupt()
+                            throw SQLException("interrupted", "08006")
+                        }
+                    }
+                }
+            }
+            if (executorClosed) {
+                latch.await(2, TimeUnit.SECONDS).assert().isTrue()
+            } else {
+                Thread.sleep(50)
+            }
+            return cancels.get()
+        }
+
+        // Open connection stays in the pool: never cancel its PID or the next borrower's statement could be killed.
+        runWith(executorClosed = false).assert().isEqualTo(0)
+        // Closed connection was aborted by pgjdbc on interrupt and evicted: send background CancelRequest once.
+        runWith(executorClosed = true).assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `cancelQueryInBackground swallows errors and drops excess cancels when saturated (#10642)`() {
+        val failedLatch = CountDownLatch(1)
+        val failingExecutor = mockk<QueryExecutor> {
+            every { sendQueryCancel() } answers {
+                failedLatch.countDown()
+                throw SQLException("cancel failed")
+            }
+        }
+        cancelQueryInBackground(failingExecutor)
+        failedLatch.await(2, TimeUnit.SECONDS).assert().isTrue()
+
+        val entered = CountDownLatch(16)
+        val release = CountDownLatch(1)
+        val extraCalled = AtomicInteger()
+        val blockingExecutor = mockk<QueryExecutor> {
+            every { sendQueryCancel() } answers {
+                entered.countDown()
+                release.await(2, TimeUnit.SECONDS)
+            }
+        }
+        val droppedExecutor = mockk<QueryExecutor> {
+            every { sendQueryCancel() } answers { extraCalled.incrementAndGet() }
+        }
+        try {
+            repeat(16) { cancelQueryInBackground(blockingExecutor) }
+            entered.await(2, TimeUnit.SECONDS).assert().isTrue()
+            cancelQueryInBackground(droppedExecutor)
+            extraCalled.get().assert().isZero()
+        } finally {
+            release.countDown()
+        }
     }
 
     private fun failing(failure: SQLException): DataSource = mockk {

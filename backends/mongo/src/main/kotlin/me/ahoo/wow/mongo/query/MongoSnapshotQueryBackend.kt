@@ -18,13 +18,16 @@ import com.mongodb.MongoExecutionTimeoutException
 import com.mongodb.client.AggregateIterable
 import com.mongodb.client.FindIterable
 import com.mongodb.client.MongoCollection
+import com.mongodb.client.MongoCursor
 import com.mongodb.client.model.CountOptions
 import com.mongodb.client.model.Filters
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AggregateIdFilter
@@ -41,6 +44,7 @@ import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.mongo.ExactBson
 import me.ahoo.wow.mongo.MongoFailures
+import me.ahoo.wow.mongo.mongoRead
 import me.ahoo.wow.mongo.query.pipeline.MongoAggregationCompiler
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.BackendPage
@@ -53,11 +57,14 @@ import me.ahoo.wow.query.backend.tieBreakerDirection
 import me.ahoo.wow.spi.StorageTimeoutException
 import org.bson.Document
 import org.bson.conversions.Bson
+import org.slf4j.LoggerFactory
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * A query backend of one aggregate type on MongoDB: the four primitives over one of the aggregate type's own
@@ -68,9 +75,11 @@ import java.util.concurrent.TimeUnit
  * per stream ([MongoEventDocuments]). Records are projected as [MongoProjections] says.
  *
  * Every command carries `maxTimeMS` of the admitted timeout, and MongoDB cancelling it there is a
- * [StorageTimeoutException]. A bounded count is `countDocuments` with `limit = n + 1`. Lists and offset pages end their
- * sort with the documents' tie-breakers (a snapshot's tenant and aggregate ID), so their order is total; a keyset page orders by the cursor's sort alone,
- * which admission ended with the identity. Driver calls run on [dispatcher], virtual threads by default.
+ * [StorageTimeoutException]; driver reads also run interruptibly ([mongoRead]) on [dispatcher], virtual threads by
+ * default, so a lost reply or a caller that leaves ends the read and closes its socket at once. A bounded count is
+ * `countDocuments` with `limit = n + 1`. Lists and offset pages end their sort with the documents' tie-breakers (a
+ * snapshot's tenant and aggregate ID), so their order is total; a keyset page orders by the cursor's sort alone, which
+ * admission ended with the identity.
  * A collection not created yet holds no documents, so every primitive answers as over an empty collection, once
  * [before] let it.
  */
@@ -86,23 +95,18 @@ class MongoSnapshotQueryBackend internal constructor(
 ) : QueryBackend {
     override val cursorPositions: CursorPositionCodec = MongoCursorCodec
 
-    override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> = flow {
+    override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> {
         val find = collection.find(match(query.query.filter, query))
             .projection(MongoProjections.native(query, unread = documents.unread))
             .sort(totalSort(query))
             .batchSize(options.fetchSize)
             .maxTime(query.timeout)
         val limited = query.query.limit?.let(find::limit) ?: find
-        timed(query.timeout) {
-            before()
-            limited.cursor().use { cursor ->
-                while (cursor.hasNext()) emit(row(query, cursor.next()))
-            }
-        }
-    }.flowOn(dispatcher)
+        return rows(query.timeout, limited::cursor) { row(query, it) }
+    }
 
     override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage =
-        withContext(dispatcher) {
+        dispatcher.mongoRead {
             timed(query.timeout) {
                 before()
                 when (window) {
@@ -124,8 +128,12 @@ class MongoSnapshotQueryBackend internal constructor(
                 .limit(window.limit)
                 .batchSize(window.limit)
                 .maxTime(query.timeout)
-                .map { row(query, it) }
-                .toList()
+                .cursor()
+                .use { cursor ->
+                    buildList {
+                        while (cursor.hasNext()) add(row(query, cursor.next()))
+                    }
+                }
         }
         val total = if (window.withTotal) count(filter, window.totalLimit?.let { it + 1L }, query.timeout) else null
         return BackendPage(rows, total)
@@ -151,15 +159,20 @@ class MongoSnapshotQueryBackend internal constructor(
             .limit(window.limit)
             .batchSize(window.limit)
             .maxTime(query.timeout)
-            .map { document ->
-                positions += CursorPosition(paths.map { MongoKeyset.valueAt(document, it) })
-                row(query, document)
+            .cursor()
+            .use { cursor ->
+                buildList {
+                    while (cursor.hasNext()) {
+                        val document = cursor.next()
+                        positions += CursorPosition(paths.map { MongoKeyset.valueAt(document, it) })
+                        add(row(query, document))
+                    }
+                }
             }
-            .toList()
         return BackendPage(rows, positions = positions)
     }
 
-    override suspend fun count(query: AdmittedQuery<CountQuery>): Long = withContext(dispatcher) {
+    override suspend fun count(query: AdmittedQuery<CountQuery>): Long = dispatcher.mongoRead {
         timed(query.timeout) {
             before()
             count(
@@ -203,7 +216,7 @@ class MongoSnapshotQueryBackend internal constructor(
         return collection.countDocuments(filter, options)
     }
 
-    override fun aggregate(query: AdmittedQuery<AggregationQuery>, window: GroupWindow): Flow<ObjectNode> = flow {
+    override fun aggregate(query: AdmittedQuery<AggregationQuery>, window: GroupWindow): Flow<ObjectNode> {
         val limit = (window as? GroupWindow.First)?.limit
         // Without groups, `$group` with a null id emits nothing over no documents: the core emits the empty summary.
         val pipeline = collection.aggregate(
@@ -216,13 +229,96 @@ class MongoSnapshotQueryBackend internal constructor(
         )
             .allowDiskUse(true)
             .maxTime(query.timeout)
-        timed(query.timeout) {
-            before()
-            pipeline.cursor().use { cursor ->
-                while (cursor.hasNext()) emit(group(query.query, cursor.next()))
+        return rows(query.timeout, pipeline::cursor) { group(query.query, it) }
+    }
+
+    /**
+     * Streams rows from a MongoDB cursor opened by [open], interrupting each network read ([mongoRead]) on timeout or
+     * cancellation while letting buffered rows (`available() > 0`) flow without per-row interrupt setup. Closing runs
+     * under [NonCancellable] with a short bound when the consumer stops between reads (so healthy servers receive
+     * `killCursors`), and off the caller's path on a bounded virtual thread when a read itself was interrupted (so a
+     * paused server never delays returning the timeout/cancellation or releasing the query permit).
+     */
+    private fun rows(
+        timeout: Duration?,
+        open: () -> MongoCursor<Document>,
+        map: (Document) -> ObjectNode,
+    ): Flow<ObjectNode> = flow {
+        var cursor: MongoCursor<Document>? = null
+        var readInterrupted = false
+        try {
+            val opened = try {
+                dispatcher.mongoRead {
+                    timed(timeout) {
+                        before()
+                        open().also { cursor = it }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                readInterrupted = true
+                throw cancelled
+            }
+            while (opened.available() > 0 || hasNext(opened, timeout) { readInterrupted = true }) {
+                emit(map(opened.next()))
+            }
+        } finally {
+            cursor?.let { closeCursor(it, readInterrupted) }
+        }
+    }
+
+    private suspend fun hasNext(
+        cursor: MongoCursor<Document>,
+        timeout: Duration?,
+        onInterrupted: () -> Unit,
+    ): Boolean = try {
+        dispatcher.mongoRead { timed(timeout) { cursor.hasNext() } }
+    } catch (cancelled: CancellationException) {
+        onInterrupted()
+        throw cancelled
+    }
+
+    private suspend fun closeCursor(cursor: MongoCursor<Document>, readInterrupted: Boolean) {
+        if (readInterrupted) {
+            closeInBackground(cursor)
+            return
+        }
+        withContext(NonCancellable) {
+            withTimeoutOrNull(CURSOR_CLOSE_TIMEOUT) {
+                try {
+                    dispatcher.mongoRead { cursor.close() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (@Suppress("TooGenericExceptionCaught") ignored: Exception) {
+                    // Best-effort server cursor cleanup; the query's own outcome stands.
+                }
             }
         }
-    }.flowOn(dispatcher)
+    }
+
+    /** Closes [cursor] off the caller's path with a bounded wait so a dead server cannot delay returning or leak threads. */
+    private fun closeInBackground(cursor: MongoCursor<Document>) {
+        if (!closePermits.tryAcquire()) {
+            log.debug("Skipped background MongoDB cursor close: {} closes already in flight.", CURSOR_CLOSE_LIMIT)
+            return
+        }
+        val closer = Thread.ofVirtual().name("wow-mongo-cursor-close").start {
+            try {
+                cursor.close()
+            } catch (@Suppress("TooGenericExceptionCaught") ignored: Exception) {
+                // Best-effort server cursor cleanup; the caller has already returned.
+            } finally {
+                closePermits.release()
+            }
+        }
+        Thread.ofVirtual().name("wow-mongo-cursor-close-timer").start {
+            try {
+                closer.join(CURSOR_CLOSE_TIMEOUT.inWholeMilliseconds)
+                if (closer.isAlive) closer.interrupt()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+    }
 
     /** The query record of [document], projected. */
     private fun row(query: AdmittedQuery<Queryable<*>>, document: Document): ObjectNode =
@@ -288,6 +384,15 @@ class MongoSnapshotQueryBackend internal constructor(
     internal companion object {
         /** MongoDB's error code of an operation that exceeded its `maxTimeMS`. */
         const val MAX_TIME_MS_EXPIRED = 50
+
+        /** How long a closing cursor waits for `killCursors` before interrupting it on an unresponsive server. */
+        private val CURSOR_CLOSE_TIMEOUT = 500.milliseconds
+
+        private const val CURSOR_CLOSE_LIMIT = 16
+
+        /** Bounds concurrent fire-and-forget cursor closes after interrupted reads so dead servers cannot stack threads. */
+        private val closePermits = Semaphore(CURSOR_CLOSE_LIMIT)
+        private val log = LoggerFactory.getLogger(MongoSnapshotQueryBackend::class.java)
 
         private val nodes: JsonNodeFactory = JsonNodeFactory.instance
 

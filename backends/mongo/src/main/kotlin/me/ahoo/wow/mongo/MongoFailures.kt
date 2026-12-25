@@ -283,13 +283,25 @@ internal suspend fun <T> CoroutineDispatcher.mongo(block: suspend CoroutineScope
 internal suspend fun <T> CoroutineDispatcher.mongoRead(block: () -> T): T = runInterruptible(this) {
     try {
         block()
+    } catch (failure: InterruptedException) {
+        throw failure
     } catch (failure: MongoException) {
-        // The driver reports its interruption as a failure of its own: it is the caller's cancellation.
-        if (Thread.currentThread().isInterrupted) {
-            throw InterruptedException(failure.message).apply { initCause(failure) }
-        }
+        rethrowIfInterrupted(failure)
         throw MongoFailures.translate(failure)
     } catch (failure: IllegalStateException) {
+        rethrowIfInterrupted(failure)
         throw MongoFailures.translate(failure)
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+        // The driver reports its interruption as a failure of its own, which block may have translated: it is the
+        // caller's cancellation.
+        rethrowIfInterrupted(failure)
+        throw failure
+    }
+}
+
+/** Converts [failure] into an [InterruptedException] when the read thread was interrupted by caller cancellation. */
+private fun rethrowIfInterrupted(failure: Exception) {
+    if (Thread.currentThread().isInterrupted) {
+        throw InterruptedException(failure.message).apply { initCause(failure) }
     }
 }

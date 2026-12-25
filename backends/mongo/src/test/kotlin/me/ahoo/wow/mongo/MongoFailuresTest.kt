@@ -33,6 +33,7 @@ import com.mongodb.client.MongoDatabase
 import com.mongodb.internal.connection.MongoWriteConcernWithResponseException
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -50,6 +51,7 @@ import me.ahoo.wow.mongo.subscription.MongoLeaseStore
 import me.ahoo.wow.mongo.timer.MongoTimerStore
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
@@ -463,6 +465,22 @@ class MongoFailuresTest {
             }
         }
         failure.causes().any { it is MongoSocketReadException }.assert().isTrue()
+    }
+
+    @Test
+    fun `mongoRead turns a translated exception thrown while interrupted into cancellation (#10642)`() {
+        val unavailable = StorageUnavailableException("translated while interrupted")
+        assertThrows<CancellationException> {
+            runBlocking {
+                VirtualThreads.dispatcher.mongoRead {
+                    Thread.currentThread().interrupt()
+                    throw unavailable
+                }
+            }
+        }
+        assertThrows<StorageUnavailableException> {
+            runBlocking { VirtualThreads.dispatcher.mongoRead { throw unavailable } }
+        }.causes().assert().contains(unavailable)
     }
 }
 

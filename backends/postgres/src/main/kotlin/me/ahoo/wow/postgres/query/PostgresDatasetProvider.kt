@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.postgres.query
 
+import me.ahoo.wow.postgres.PostgresStoreProvider
 import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetConfig
@@ -20,6 +21,7 @@ import me.ahoo.wow.query.dataset.QueryDatasetProvider
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.configCheck
 import javax.sql.DataSource
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.toJavaDuration
 
@@ -41,6 +43,7 @@ internal class PostgresDatasetProvider : QueryDatasetProvider {
         METADATA_TTL,
         MAX_OFFSET_WINDOW,
         FETCH_SIZE,
+        PostgresStoreProvider.OPERATION_TIMEOUT,
     )
 
     override fun available(config: QueryDatasetConfig): Boolean =
@@ -52,7 +55,15 @@ internal class PostgresDatasetProvider : QueryDatasetProvider {
             config.settings.option(DATA_SOURCE),
             "${config.key}.${DATA_SOURCE.key}",
         )
-        return PostgresDatasetBindings(dataSource, optionsOf(config))
+        val timeout = config.settings.option(PostgresStoreProvider.OPERATION_TIMEOUT)
+        configCheck(
+            timeout.inWholeMilliseconds in 1..Int.MAX_VALUE,
+            "${config.key}.${PostgresStoreProvider.OPERATION_TIMEOUT.key}",
+            timeout,
+            "Set it (or wow.$TYPE.${PostgresStoreProvider.OPERATION_TIMEOUT.key}) to at least a millisecond and at " +
+                "most ${Int.MAX_VALUE.milliseconds}.",
+        ) { "The operation timeout of PostgreSQL datasets cannot be $timeout." }
+        return PostgresDatasetBindings(dataSource, optionsOf(config)).withOperationTimeout(timeout)
     }
 
     fun optionsOf(config: QueryDatasetConfig): PostgresDatasetOptions {
