@@ -350,7 +350,7 @@ class PostgresNoneLaterFormatTest {
 
             assertThrows<IllegalStateException> {
                 ahead.connection.use { c -> PostgresFormat.validateRegistered(c, Ddl.NONE, listOf(table to 1)) }
-            }.message.assert().contains("Multiple ${PostgresFormat.TABLE}", aheadSchema, backSchema)
+            }.message.assert().contains(table, backSchema, aheadSchema, "shadowed")
 
             // Even if the earlier schema's wow_format holds a stale matching record, the ambiguity is still refused.
             execute(
@@ -359,10 +359,40 @@ class PostgresNoneLaterFormatTest {
             )
             assertThrows<IllegalStateException> {
                 ahead.connection.use { c -> PostgresFormat.validateRegistered(c, Ddl.NONE, listOf(table to 1)) }
-            }.message.assert().contains("Multiple ${PostgresFormat.TABLE}", aheadSchema, backSchema)
+            }.message.assert().contains(table, backSchema, aheadSchema, "shadowed")
         } finally {
             ahead.close()
             back.close()
+        }
+    }
+
+    @Test
+    fun `a service with its own tables and wow_format in its first schema passes beside another schema's wow_format`() {
+        val other = PostgresFixture.isolated("other_svc")
+        val otherSchema = other.connection.use { it.schema }
+        val service = PostgresFixture.isolated("sales_svc", behind = otherSchema)
+        try {
+            // Service A creates its tables and wow_format in its first schema; Service B later creates its own
+            // wow_format in the trailing schema (e.g., public under "$user", public). Service A stays unshadowed.
+            val ctx = PostgresFixture.newContext("sales")
+            val type = AggregateType(ctx, "order")
+            val auto = PostgresEventLog(service, ctx, 1).also {
+                it.createSchema()
+                it.createTable("order")
+            }
+            PostgresEventLog(other, PostgresFixture.newContext("other"), 1).createSchema()
+            runBlocking {
+                auto.append(stream(type, "a")).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                listOf(Ddl.NONE, Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
+                    val opened = PostgresEventLog(service, ctx, 1, options = PostgresEventLogOptions(ddl = ddl))
+                    opened.createSchema()
+                    opened.read(type.ref("t", "a")).toList().assert().hasSize(1)
+                    opened.append(stream(type, "b-$ddl")).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                }
+            }
+        } finally {
+            service.close()
+            other.close()
         }
     }
 
