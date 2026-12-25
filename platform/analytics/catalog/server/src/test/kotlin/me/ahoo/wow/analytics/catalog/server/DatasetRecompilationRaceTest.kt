@@ -54,6 +54,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.store.HostBackends
 import org.junit.jupiter.api.Test
@@ -104,17 +105,17 @@ private class HeldDatasetSnapshots {
     }
 
     fun wrap(store: SnapshotStore, queries: InMemoryQueryStorage): SnapshotStore = object : SnapshotStore by store {
-        private suspend fun saveOne(snapshot: SnapshotRecord): Boolean {
+        private suspend fun saveOne(snapshot: SnapshotRecord): SnapshotSaveOutcome {
             if (snapshot.ref.type == DatasetModel.TYPE) {
                 gate?.let { active ->
                     blocked.complete(Unit)
                     active.await()
                 }
             }
-            return store.save(snapshot).also { written -> if (written) queries.save(snapshot) }
+            return store.save(snapshot).also { outcome -> if (outcome.written) queries.save(snapshot) }
         }
 
-        override suspend fun save(snapshot: SnapshotRecord): Boolean = saveOne(snapshot)
+        override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome = saveOne(snapshot)
 
         override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> {
             val outcomes = arrayOfNulls<SnapshotSaveOutcome>(snapshots.size)
@@ -123,7 +124,7 @@ private class HeldDatasetSnapshots {
                 if (snapshot.ref.type == DatasetModel.TYPE && gate != null) {
                     deferred += index to snapshot
                 } else {
-                    outcomes[index] = SnapshotSaveOutcome.of(saveOne(snapshot))
+                    outcomes[index] = saveOne(snapshot)
                 }
             }
             if (deferred.isNotEmpty()) {
@@ -133,18 +134,17 @@ private class HeldDatasetSnapshots {
                     active.await()
                 }
                 deferred.forEach { (index, snapshot) ->
-                    val written = store.save(snapshot).also { if (it) queries.save(snapshot) }
-                    outcomes[index] = SnapshotSaveOutcome.of(written)
+                    outcomes[index] = store.save(snapshot).also { outcome ->
+                        if (outcome.written) queries.save(snapshot)
+                    }
                 }
             }
             return outcomes.map { checkNotNull(it) }
         }
 
-        override val rebuilds: SnapshotRebuildStore? = store.rebuilds?.let { rebuilds ->
-            object : SnapshotRebuildStore by rebuilds {
-                override suspend fun rewrite(snapshot: SnapshotRecord): Boolean =
-                    rebuilds.rewrite(snapshot).also { written -> if (written) queries.rewrite(snapshot) }
-            }
+        override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by store.rebuilds {
+            override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean =
+                store.rebuilds.rewrite(snapshot, before).also { written -> if (written) queries.rewrite(snapshot) }
         }
     }
 

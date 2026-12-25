@@ -37,12 +37,12 @@ outline: deep
 
 当已有快照无法再反序列化为新状态，或缺少新派生的状态字段时，提高聚合的 `@AggregateRoot(stateRevision = n)` 并直接发布（[演进事件](../guide/event-evolution#change-the-state-s-structure)）。服务会在后台原地重建全部快照：
 
-1. **滚动升级期间的版本隔离。** 新修订号节点以修订号 `n` 声明快照表；旧修订号节点仍按旧版本写入，但存储层会阻止其覆盖已重建的新快照。后台重建、按需重建请求与访问遍历在重写快照前后都会校验表声明，确保过渡期并发写入的旧快照会被移交给新修订号重建，不会遗漏。
-2. **单节点后台逐页重写。** 同一时刻仅由一个节点从日志逐页重写快照。若某条快照缺少该重写节点尚不认识的事件字段，节点会跳过它并保持表处于重建中，交由认识该字段的版本接手（[旧节点怎样对待新字段](../guide/event-evolution#what-an-older-node-does-with-a-new-field)）。
-3. **完成后二次全表复核。** 全部待重写快照处理完毕后，节点先将表标为已重建，再从头复核一遍：
-   - 若复核扫描又发现未停放的待重写快照（旧节点在标记前写入），表会重新标为重建中并继续处理（`… was pending once its table was marked rebuilt …: the table is marked rebuilding again.`）；复核中途失败或中断同样会重新标为重建中。
-   - 当复核扫描仅剩已停放快照（且无缺字段快照）时，重建正式完成，节点记录日志 `The snapshots of <type> in <store> are rebuilt at state revision <n>.`
-   - *响应头窗口说明：* 若某节点的维护轮次恰好在两次标记之间读过该表，它会在下一次维护轮次前（最多一个维护间隔）省略 `Wow-Rebuilding: true` 响应头。
+1. **滚动升级期间的纪元隔离。** 新修订号节点以修订号 `n`、单调递增认领纪元 `epoch` 及 `accessSchema` 声明快照表；旧修订号节点仍按旧版本写入，存储层会阻止其覆盖已重建的新快照，并将旧纪元写入或被拒写入标为待重建以保持表处于重建中。每次重写都通过四字段标签 CAS（`version`、`epoch`、`schemaFingerprint`、`staleVersion`）执行，避免覆盖并发写入。
+2. **单节点后台逐页重写。** 同一时刻仅由一个节点从日志逐页重写快照（若仅访问模式变化且存储状态修订号一致，则单次读行直接从状态派生新属性，无需重放日志）。若某条快照缺少该重写节点尚不认识的事件字段，节点会跳过它并保持表处于重建中，交由认识该字段的版本接手（[旧节点怎样对待新字段](../guide/event-evolution#what-an-older-node-does-with-a-new-field)）。
+3. **干净全表扫描后原子封口。** 当从首个键起的一轮完整扫描仅剩已停放快照（且无缺字段快照），且不再存在其他状态修订号或访问模式的存活节点时，节点通过整条表记录 CAS（含 `marks` 标记计数）原子封口：
+   - 扫描期间任何并发标记都会递增 `marks`，导致封口 CAS 被拒并从首个键重新扫描。
+   - 封口成功后，重建正式完成，节点记录日志 `The snapshots of <type> in <store> are rebuilt at epoch <e> (state revision <n>).`
+   - *混跑期可见性：* 在混跑期以及仅访问模式变化的快照重建期间，快照查询持续返回 `Wow-Rebuilding: true` 直至表封口完成。
 4. **处理无法重写的异常快照（单聚合停放）。** 个别损坏聚合不会拖垮整张表：
    - 历史无法重放（事件不可读、溯源函数抛异常）、因自身数据被存储拒绝重写或日志中无流的快照，会被停放在失败台账 `wow.snapshot.rewrite` 下，记一次日志（`The snapshot-rewrite of <type> skipped <aggregate> (<reason>)`），并计入 `wow.maintenance.skipped`（`kind = snapshot-rewrite`）。
    - 存储宕机、过载或响应慢**不会**停放聚合：当前轮次暂停，下一轮从断点继续。
@@ -104,9 +104,9 @@ curl -X POST "http://<service>/<context>/<aggregate>/wow.snapshot.rebuild-snapsh
 **运行前提与边界说明：**
 
 - **保持一致的 `wow.snapshot.maintenance-interval`：** 尚未重启的旧节点在下一轮维护读到新记录前会继续跳过条目。为覆盖此窗口，节点首次看到新代数后至少等待两轮维护，再用新日志头校验并标记追平。
-- **避开状态修订号原地重建：** 若某节点因执行原地 `stateRevision` 重建（每张表顺序处理最多 `wow.snapshot.rebuild.max-pages` × `wow.snapshot.rebuild.page-size` 个快照）或暂停导致维护轮次拉长，可能在新日志头之后跳过条目，使相关聚合保持陈旧直至下次事件或[按 ID 重建](#snapshots-rebuild-some-on-request)。请待所有 `stateRevision` 重建打印 `The snapshots of <type> in <store> are rebuilt at state revision <n>.` 后再提高代数（若不慎撞期，重建结束后再提高一次代数即可彻底修复）。
+- **避开状态修订号原地重建：** 若某节点因执行原地 `stateRevision` 重建（每张表顺序处理最多 `wow.snapshot.rebuild.max-pages` × `wow.snapshot.rebuild.page-size` 个快照）或暂停导致维护轮次拉长，可能在新日志头之后跳过条目，使相关聚合保持陈旧直至下次事件或[按 ID 重建](#snapshots-rebuild-some-on-request)。请待所有 `stateRevision` 重建打印 `The snapshots of <type> in <store> are rebuilt at epoch <e> (state revision <n>).` 后再提高代数（若不慎撞期，重建结束后再提高一次代数即可彻底修复）。
 - **安全保证：** 命令加载始终不受影响（缺失或旧快照由日志补全）；调低代数会被忽略并仅警告一次，不会报错拒绝；续期期间另一节点若撞见缺表，原子条件校验保证不会用 `removed` 覆盖新代数。
-- **清理与特殊情况：** 新回填运行期间，上一代回填检查点会出现在启动孤儿告警中。原地清空的表（按查询删除、`TRUNCATE`、`deleteMany`）同样通过提高代数重建（存储无法自动察觉清空）。高代数配置下首次认领表会先以 `1` 认领再续期一次。不支持 `SnapshotRebuildStore.renew` 的自定义存储会保持记录不变并警告一次（所有内置存储均支持续期）。
+- **清理与特殊情况：** 新回填运行期间，上一代回填检查点会出现在启动孤儿告警中。原地清空的表（按查询删除、`TRUNCATE`、`deleteMany`）同样通过提高代数重建（存储无法自动察觉清空）。高代数配置下首次认领表会先以 `1` 认领再续期一次。
 - **DDL 模式差异：** `ddl: validate` 下续期若发现缺表会拒绝启动，先手工建表再重启；`ddl: none` 下请严格按下方停机顺序执行。
 
 ### 在 `ddl: none` 下重新填充 {#fill-it-again-under-ddl-none}
@@ -122,7 +122,7 @@ curl -X POST "http://<service>/<context>/<aggregate>/wow.snapshot.rebuild-snapsh
 
 ## 访问属性 {#access-attributes}
 
-每条已提交事件流、快照与 Sink 记录都会保存聚合当前的访问属性（含属主与空间）。当一次提交改变访问属性时，内置订阅 `wow.access` 会把新属性补盖到该聚合的所有历史流上（Elasticsearch 事件 Sink 同步补盖历史事件文档），确保整段历史始终按当前归属鉴权。不论盖章以什么顺序到达、盖章途中是否又有提交，日志里和 Elasticsearch 事件索引里的每条流，最终都是最新版本的属性（`accessVersion`）。
+每条已提交事件流、快照与 Sink 记录都会保存聚合当前的访问属性（含属主与空间）。当一次提交改变访问属性时，内置订阅 `wow.access` 会把新属性补盖到该聚合的所有历史流上（Elasticsearch 事件 Sink 同步补盖历史事件文档），确保整段历史始终按当前归属鉴权。不论盖章以什么顺序到达、盖章途中是否又有提交，日志里和 Elasticsearch 事件索引里的每条流，最终都是最新 `(accessVersion, accessEpoch)` 对应的属性。
 
 从 9.x 导入的历史流初始不含访问属性，在补盖之前不会出现在访问策略、属主或空间范围的事件查询中，需由各聚合类型的后台**访问遍历（access walk）**完成补章：
 
@@ -135,8 +135,8 @@ curl -X POST "http://<service>/<context>/<aggregate>/wow.snapshot.rebuild-snapsh
 **2. 执行流程与覆盖副本**
 
 - **盖章前检查点屏障：** 认领后，遍历会等待所有从日志写入该类型历史的订阅（`wow.access` 及 Elasticsearch 事件索引等盖章 Sink）在每个非空分区均推进至遍历 heads 之上，防止晚到条目把旧属性盖回新历史。停放在这些订阅下的聚合不会挡住遍历：重试处理完扣住的条目后，用聚合当前状态的属性给该订阅所写副本再盖一次章再放开停放（`wow.access` 盖日志，仅在该聚合有流属性不同时才写；Sink 盖自己的索引）；历史无法重放或被存储拒绝盖章的聚合改为停放在 `wow.access.walk` 下，不妨碍被重试停放的放开；跳过停放则什么也不盖。写入订阅落后期间 `wow.access.walk.pending` 为 `1`，日志指出落后订阅与积压量；恢复对应存储或处理停放条目即可自动续跑。
-- **分页无锁补章：** 所有写入订阅越过 heads 后，同一时刻由一个节点分页取出聚合（`wow.access.walk-batch`，默认 `100`，每页约 5 秒工作量），用各自短语句依次为每个聚合的历史流盖章并重写快照——跨聚合不持有锁或连接，任一时刻至多占用日志存储 1 条连接。每页之后按聚合键核查该页期间是否有新提交，有的再盖一次章。每页结束后进度持久化在 `wow_log_aggregate`，重启或换节点无缝断点续跑。
-- **更新范围：** 覆盖事件日志、全部快照存储（含 Elasticsearch）、Elasticsearch 事件索引以及 ClickHouse 当前状态表 `_state`（供数据集读取；历史表 `_state_events` 与 `_events` 保留写入时原值）。副本补齐前，早期记录缺少新属性键，读该属性的规则（含 `isNull()`）一律按闭失败拒绝（绝不多授权）。
+- **分页无锁补章：** 所有写入订阅越过 heads 后，同一时刻由一个节点分页取出聚合（`wow.access.walk-batch`，默认 `100`，每页约 5 秒工作量），用各自短语句依次为每个聚合的历史流盖章——跨聚合不持有锁或连接，任一时刻至多占用日志存储 1 条连接。每页结束后进度持久化在 `wow_log_aggregate`，重启或换节点无缝断点续跑。
+- **更新范围：** 访问遍历覆盖事件日志、Elasticsearch 事件索引以及 ClickHouse 当前状态表 `_state`（供数据集读取；历史表 `_state_events` 与 `_events` 保留写入时原值）。快照表则由快照维护独立更新访问属性（状态修订号一致时单次读行直接从状态派生，封口前查询返回 `rebuilding`）。副本补齐前，早期记录缺少新属性键，读该属性的规则（含 `isNull()`）一律按闭失败拒绝（绝不多授权）。
 - **每个节点运行同样的 Sink：** 遍历等待运行它的节点上会盖章的 Sink，因此遍历期间各节点须运行相同的 Sink。仅当该 Sink 所写类型没有一个的 `wow.access.walk.pending` 为 `1` 时，才提高其代数（[Elasticsearch](./elasticsearch#rebuild)、[ClickHouse](./clickhouse#rebuild-the-warehouse)）或新增 Sink；无法等待时，停掉所有节点后用新配置一并启动而非滚动重启（若期间混跑过旧模式节点，同时如上提高 `accessRevision`）。
 
 **3. 限流、耗时与调优**

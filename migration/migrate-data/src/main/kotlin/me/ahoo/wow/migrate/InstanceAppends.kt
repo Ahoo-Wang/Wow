@@ -375,10 +375,9 @@ internal class InstanceAppends(
         if (!walks.holds(type)) {
             return
         }
-        val walk = AccessWalk(IMPORTING, emptyMap())
-        if (!walks.claim(type, walk, expected = null)) {
+        if (!walks.replace(type, null, AccessWalk.first(IMPORTING, emptyMap()))) {
             walks.walk(type)?.takeIf { it.completed && it.walked == 0L && it.schema != IMPORTING }
-                ?.let { walks.claim(type, walk, expected = it.schema) }
+                ?.let { walks.replace(type, it, it.claimed(IMPORTING, emptyMap())) }
         }
     }
 }

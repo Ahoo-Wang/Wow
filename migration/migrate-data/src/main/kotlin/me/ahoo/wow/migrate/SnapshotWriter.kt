@@ -432,7 +432,7 @@ internal class SnapshotWriter(
                 val access = codec.accessOf(target.model, state.state)
                 val current = AccessValues.ofStream(access, state.scope)
                 val stamp = streams.firstOrNull { it.access != current }
-                    ?.let { AccessStamp(ref, current, last.version, it.version, last.version + 1) }
+                    ?.let { AccessStamp(ref, current, last.version, epoch = 0, it.version, last.version + 1) }
                 codec.snapshotOf(
                     target.model,
                     ref,
@@ -450,7 +450,7 @@ internal class SnapshotWriter(
                 ) to stamp
             }
         }
-        return Written(timedPhase(stats.save) { record { target.store.save(snapshot) } }, stamp)
+        return Written(timedPhase(stats.save) { record { target.store.save(snapshot).written } }, stamp)
     }
 
     /**
@@ -476,9 +476,14 @@ internal class SnapshotWriter(
             return
         }
         val schema = AccessSchema.of(models.of(type))
-        val walk = AccessWalk(schema, emptyMap(), walked = walked, completed = true)
         // In place of the walk the import claimed ([IMPORTING]), or of none.
-        if (walks.claim(type, walk, expected = IMPORTING) || walks.claim(type, walk, expected = null)) {
+        val current = walks.walk(type)
+        val next = when {
+            current == null -> AccessWalk.first(schema, emptyMap(), completed = true).copy(walked = walked)
+            current.schema == IMPORTING -> current.claimed(schema, emptyMap(), completed = true).copy(walked = walked)
+            else -> null
+        }
+        if (next != null && walks.replace(type, current, next)) {
             report(
                 "$type: its access walk is recorded as completed for the schema [$schema]: $walked instances stamped."
             )

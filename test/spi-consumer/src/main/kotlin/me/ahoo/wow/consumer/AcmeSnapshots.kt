@@ -14,14 +14,20 @@
 package me.ahoo.wow.consumer
 
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.reservation.ReservationStore
+import me.ahoo.wow.spi.snapshot.PendingSnapshot
+import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import me.ahoo.wow.spi.store.Opened
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.StoreConfig
@@ -102,30 +108,174 @@ class AcmeSnapshotsStore(config: StoreConfig, val region: String) : Store(config
 
 /**
  * The snapshots of one context: the version guard of [SnapshotStore.save] as one atomic compute per ref, each snapshot
- * written copied to [queries]. It has no rebuild control plane: a snapshot of a lower state revision is left as it is.
+ * written copied to [queries], together with the in-place rebuild control plane ([SnapshotRebuildStore]).
  */
-class AcmeSnapshotStore(private val queries: InMemoryQueryStorage) : SnapshotStore {
-    private val snapshots = ConcurrentHashMap<AggregateRef, SnapshotRecord>()
+class AcmeSnapshotStore(private val queries: InMemoryQueryStorage) : SnapshotStore, SnapshotRebuildStore {
+    override val rebuilds: SnapshotRebuildStore get() = this
 
-    override suspend fun save(snapshot: SnapshotRecord): Boolean {
+    private val snapshots = ConcurrentHashMap<AggregateRef, Stored>()
+    private val tables = ConcurrentHashMap<AggregateType, SnapshotTable>()
+
+    private data class Stored(val snapshot: SnapshotRecord, val staleVersion: Int? = null) {
+        val tag: SnapshotTag
+            get() = SnapshotTag.of(snapshot.version, snapshot.epoch, snapshot.schemaFingerprint, staleVersion)
+
+        fun record(): SnapshotRecord = withStaleVersion(snapshot, staleVersion)
+
+        fun replacedBy(written: SnapshotRecord): Stored {
+            val clean = withStaleVersion(written, null)
+            return Stored(clean, staleVersion?.takeIf { it > clean.version } ?: staleOf(clean))
+        }
+    }
+
+    override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
+        val clean = withStaleVersion(snapshot, null)
+        var outcome: SnapshotSaveOutcome = SnapshotSaveOutcome.Refused
+        snapshots.compute(clean.ref) { _, stored ->
+            val (result, next) = applySave(stored, clean)
+            outcome = result
+            next
+        }
+        if (outcome.written) {
+            queries.save(clean)
+        }
+        return outcome
+    }
+
+    private fun applySave(stored: Stored?, clean: SnapshotRecord): Pair<SnapshotSaveOutcome, Stored> {
+        if (stored == null) {
+            return SnapshotSaveOutcome.Written to Stored(clean, staleOf(clean))
+        }
+        if (clean.version > stored.snapshot.version) {
+            return applyNewerVersion(stored, clean)
+        }
+        val needsRebuild = stored.staleVersion != null ||
+            (clean.epoch > 0 && stored.snapshot.epoch < clean.epoch)
+        if (!needsRebuild) {
+            return SnapshotSaveOutcome.Refused to stored
+        }
+        val stale = maxOf(stored.staleVersion ?: 0, stored.snapshot.version, clean.version)
+        return SnapshotSaveOutcome.RefusedPending to stored.copy(staleVersion = stale)
+    }
+
+    private fun applyNewerVersion(stored: Stored, clean: SnapshotRecord): Pair<SnapshotSaveOutcome, Stored> {
+        if (clean.stateRevision < stored.snapshot.stateRevision) {
+            val stale = maxOf(stored.staleVersion ?: 0, stored.snapshot.version, clean.version)
+            return SnapshotSaveOutcome.RefusedPending to stored.copy(staleVersion = stale)
+        }
+        if (clean.epoch < stored.snapshot.epoch) {
+            val stale = maxOf(stored.staleVersion ?: 0, clean.version)
+            return SnapshotSaveOutcome.WrittenPending to Stored(clean, stale)
+        }
+        return SnapshotSaveOutcome.Written to stored.replacedBy(clean)
+    }
+
+    override suspend fun load(ref: AggregateRef): SnapshotRecord? = snapshots[ref]?.record()
+
+    override suspend fun prepare(type: AggregateType) = Unit
+
+    override suspend fun table(type: AggregateType): SnapshotTable? = tables[type]
+
+    override suspend fun replace(type: AggregateType, before: SnapshotTable?, after: SnapshotTable): Boolean {
+        var replaced = false
+        tables.compute(type) { _, current ->
+            if (current == before) {
+                replaced = true
+                after
+            } else {
+                current
+            }
+        }
+        return replaced
+    }
+
+    override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean {
+        if (snapshot.version < before.version || before.epoch > snapshot.epoch) {
+            return false
+        }
+        val clean = withStaleVersion(snapshot, null)
         var written = false
-        snapshots.compute(snapshot.ref) { _, stored ->
-            val replaces = stored == null ||
-                snapshot.version > stored.version && snapshot.stateRevision >= stored.stateRevision
-            if (replaces) {
+        snapshots.computeIfPresent(clean.ref) { _, stored ->
+            if (stored.tag == before) {
                 written = true
-                snapshot
+                stored.replacedBy(clean)
             } else {
                 stored
             }
         }
         if (written) {
-            queries.save(snapshot)
+            queries.rewrite(clean)
         }
         return written
     }
 
-    override suspend fun load(ref: AggregateRef): SnapshotRecord? = snapshots[ref]
+    override suspend fun markStale(ref: AggregateRef): Boolean {
+        var marked = false
+        snapshots.computeIfPresent(ref) { _, stored ->
+            marked = true
+            stored.copy(staleVersion = maxOf(stored.staleVersion ?: 0, stored.snapshot.version))
+        }
+        return marked
+    }
+
+    override suspend fun pending(
+        type: AggregateType,
+        epoch: Int,
+        after: AggregateRef?,
+        limit: Int,
+    ): List<PendingSnapshot> {
+        require(limit >= 1) { "A page holds at least one ref." }
+        return snapshots.values.asSequence()
+            .filter { it.snapshot.ref.type == type }
+            .filter { it.snapshot.epoch != epoch || it.staleVersion != null }
+            .filter { after == null || KEY_ORDER.compare(it.snapshot.ref, after) > 0 }
+            .sortedWith { left, right -> KEY_ORDER.compare(left.snapshot.ref, right.snapshot.ref) }
+            .take(limit)
+            .map { PendingSnapshot.of(it.snapshot.ref, it.tag) }
+            .toList()
+    }
+
+    private companion object {
+        val KEY_ORDER: Comparator<AggregateRef> = Comparator { left, right ->
+            compareCodePoints(left.tenantId, right.tenantId).takeIf { it != 0 }
+                ?: compareCodePoints(left.id, right.id)
+        }
+
+        fun staleOf(snapshot: SnapshotRecord): Int? = snapshot.version.takeIf { snapshot.incomplete }
+
+        fun withStaleVersion(snapshot: SnapshotRecord, staleVersion: Int?): SnapshotRecord = SnapshotRecord.of(
+            ref = snapshot.ref,
+            version = snapshot.version,
+            schemaFingerprint = snapshot.schemaFingerprint,
+            state = snapshot.state,
+            scope = snapshot.scope,
+            deleted = snapshot.deleted,
+            firstEventTime = snapshot.firstEventTime,
+            lastEventTime = snapshot.lastEventTime,
+            access = snapshot.access,
+            operator = snapshot.operator,
+            firstOperator = snapshot.firstOperator,
+            schedules = snapshot.schedules,
+            stateRevision = snapshot.stateRevision,
+            epoch = snapshot.epoch,
+            staleVersion = staleVersion,
+        )
+
+        fun compareCodePoints(left: String, right: String): Int {
+            var i = 0
+            var j = 0
+            while (i < left.length && j < right.length) {
+                val a = left.codePointAt(i)
+                val b = right.codePointAt(j)
+                if (a != b) {
+                    return a.compareTo(b)
+                }
+                i += Character.charCount(a)
+                j += Character.charCount(b)
+            }
+            return (left.length - i).compareTo(right.length - j)
+        }
+    }
 }
 
 /** The queries of an `acme-snapshots` store: its snapshots, over the reference query storage; no `events`. */

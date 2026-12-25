@@ -13,7 +13,10 @@
 
 package me.ahoo.wow.query.store
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.query.admission.AdaptiveLimitOptions
@@ -26,6 +29,9 @@ import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StorePool
 import me.ahoo.wow.spi.store.WritePressureSample
 import org.junit.jupiter.api.Test
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 import kotlin.time.Duration.Companion.milliseconds
 
 /** The query bounds of a node's stores, composed in `wow-query` for every host (reviews R3.4-2, R5.C-2). */
@@ -164,6 +170,38 @@ class QueryStoresTest {
         val type = AggregateType("shop", "order")
         QueryStores().unpinned(type).assert().isEqualTo(UnpinnedEvents.ALLOW)
         QueryStores(unpinned = { UnpinnedEvents.REFUSE }).unpinned(type).assert().isEqualTo(UnpinnedEvents.REFUSE)
+    }
+
+    private class ReadPoint(val marker: String) : AbstractCoroutineContextElement(Key) {
+        object Key : CoroutineContext.Key<ReadPoint>
+    }
+
+    @Test
+    fun `a replay should preserve caller coroutine context elements across its bulkhead`() = runTest {
+        val bounded = QueryStores(mapOf("main" to QueryBulkhead("main", maxConcurrent = 1)))
+        // Uncontended path: context element survives directly.
+        withContext(ReadPoint("direct")) {
+            bounded.replay("main") { coroutineContext[ReadPoint.Key]?.marker }
+        }.assert().isEqualTo("direct")
+
+        // Queued path: waiter suspended on the bulkhead semaphore still wakes with its own element.
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val holder = async {
+            bounded.replay("main") {
+                entered.complete(Unit)
+                release.await()
+            }
+        }
+        entered.await()
+        val waiter = async {
+            withContext(ReadPoint("queued")) {
+                bounded.replay("main") { coroutineContext[ReadPoint.Key]?.marker }
+            }
+        }
+        release.complete(Unit)
+        holder.await()
+        waiter.await().assert().isEqualTo("queued")
     }
 
     @Test

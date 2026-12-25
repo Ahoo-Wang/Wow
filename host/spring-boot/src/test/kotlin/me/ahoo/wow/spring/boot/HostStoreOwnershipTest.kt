@@ -14,9 +14,9 @@
 package me.ahoo.wow.spring.boot
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.store.StoreLayout
+import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.config.configCheck
@@ -82,7 +82,7 @@ class OwnedSinks {
     private object OwnedSink : Sink, AccessStamps {
         override suspend fun write(records: List<StateEventRecord>) = Unit
 
-        override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int) = 0
+        override suspend fun stamp(stamp: AccessStamp) = 0
     }
 }
 

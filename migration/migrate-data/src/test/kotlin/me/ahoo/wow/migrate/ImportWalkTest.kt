@@ -106,7 +106,7 @@ class ImportWalkTest {
             // The node serves the log, so the import's first append records the walk completed for its schema: the
             // import claims it in that one's place, its streams carrying no attributes.
             service.imported()
-            service.log.walk(type).assert().isEqualTo(AccessWalk(IMPORTING, emptyMap()))
+            service.log.walk(type).assert().isEqualTo(AccessWalk(IMPORTING, epoch = 2, heads = emptyMap()))
             service.stamped().assert().isNotEmpty().containsOnly(false)
             // The run after the first is not due; the third claims the walk in the import's place and walks it.
             walking.maintain()
@@ -136,7 +136,8 @@ class ImportWalkTest {
             val snapshotted = Service()
             snapshotted.imported()
             snapshotted.snapshots()
-            snapshotted.log.walk(type).assert().isEqualTo(AccessWalk(schema, emptyMap(), walked = 1, completed = true))
+            snapshotted.log.walk(type).assert()
+                .isEqualTo(AccessWalk(schema, epoch = 2, heads = emptyMap(), walked = 1, completed = true))
             snapshotted.node().maintain().assert().isFalse()
             snapshotted.walked.assert().isEmpty()
             snapshotted.stamped().assert().containsOnly(true)
@@ -148,16 +149,18 @@ class ImportWalkTest {
             val service = Service()
             service.imported()
             // A walk completed with nothing stamped, as a store's creation records it: an import takes its place.
-            service.log.claim(type, AccessWalk.created(schema), expected = IMPORTING).assert().isTrue()
+            val first = checkNotNull(service.log.walk(type))
+            val created = first.claimed(schema, emptyMap(), completed = true)
+            service.log.replace(type, first, created).assert().isTrue()
             service.imported(InMemoryCheckpointRepository())
-            service.log.walk(type).assert().isEqualTo(AccessWalk(IMPORTING, emptyMap()))
+            val reclaimed = created.claimed(IMPORTING, emptyMap())
+            service.log.walk(type).assert().isEqualTo(reclaimed)
             // The import's own walk, not completed, stays as it is when an import from its start appends again.
-            service.log.claim(type, AccessWalk(IMPORTING, emptyMap()), expected = IMPORTING).assert().isTrue()
             service.imported(InMemoryCheckpointRepository())
-            service.log.walk(type).assert().isEqualTo(AccessWalk(IMPORTING, emptyMap()))
+            service.log.walk(type).assert().isEqualTo(reclaimed)
             // One that stamped aggregates stays: an import from its start appends the same streams again.
-            val walked = AccessWalk(schema, emptyMap(), walked = 1, completed = true)
-            service.log.claim(type, walked, expected = IMPORTING).assert().isTrue()
+            val walked = reclaimed.claimed(schema, emptyMap(), completed = true).copy(walked = 1)
+            service.log.replace(type, reclaimed, walked).assert().isTrue()
             service.imported(InMemoryCheckpointRepository())
             service.log.walk(type).assert().isEqualTo(walked)
         }
@@ -239,6 +242,6 @@ class ImportWalkTest {
         progress.imported.assert().isEqualTo(streams)
         progress.skipped.assert().isZero()
         service.stamped().size.assert().isEqualTo(expected.stamped().size)
-        service.log.walk(type).assert().isEqualTo(AccessWalk(IMPORTING, emptyMap()))
+        service.log.walk(type).assert().isEqualTo(AccessWalk.first(IMPORTING, emptyMap()))
     }
 }

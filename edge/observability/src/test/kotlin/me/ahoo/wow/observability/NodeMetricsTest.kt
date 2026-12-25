@@ -83,8 +83,14 @@ class NodeMetricsTest {
 
                 override suspend fun walk(type: AggregateType): AccessWalk? = foreign ?: walks.walk(type)
 
-                override suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean =
-                    foreign == null && walks.claim(type, walk, expected)
+                override suspend fun replace(
+                    type: AggregateType,
+                    before: AccessWalk?,
+                    after: AccessWalk,
+                ): Boolean = foreign == null && walks.replace(type, before, after)
+
+                override suspend fun <T> afterClaim(type: AggregateType, block: suspend (AccessWalk?) -> T): T =
+                    block(walk(type))
             },
             ledger = object : FailureLedger by ledger {
                 override suspend fun list(
@@ -209,7 +215,7 @@ class NodeMetricsTest {
     @Test
     fun `another schema's walk the log records, completed, leaves this node's pending with nothing walked`(): Unit =
         runBlocking {
-            foreign = AccessWalk("department:integer", emptyMap(), walked = 7, completed = true)
+            foreign = AccessWalk("department:integer", epoch = 1, heads = emptyMap(), walked = 7, completed = true)
             node.start()
             place("good-1")
             val walking = checkNotNull(node.context(SALES).accessWalking)

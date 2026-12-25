@@ -85,6 +85,7 @@
           "empty" : null
         },
         "accessVersion" : 2,
+        "accessEpoch" : 0,
         "causation" : {
           "correlationId" : "corr-1",
           "causationId" : "shop.cart/t1/c-1@1"

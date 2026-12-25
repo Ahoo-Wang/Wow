@@ -88,7 +88,7 @@ class ImportOnStandbyWalkTest {
                 { log() },
                 InMemoryCheckpointRepository(),
             ).importAll(NineXAggregate("example-service", "order"))
-            nodeLog.walk(type).assert().isEqualTo(AccessWalk(IMPORTING, emptyMap()))
+            nodeLog.walk(type).assert().isEqualTo(AccessWalk(IMPORTING, epoch = 2, heads = emptyMap()))
             val refs = nodeLog.aggregates(type, null, 10).refs
             refs.assert().isNotEmpty()
             refs.flatMap { nodeLog.read(it).toList() }.map { it.access }.assert().containsOnlyNulls()
