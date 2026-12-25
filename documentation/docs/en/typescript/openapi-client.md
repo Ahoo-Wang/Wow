@@ -14,7 +14,7 @@ description: Generate a typed ItemsApiClient from a minimal OpenAPI document tha
 ```bash
 pnpm add @ahoo-wang/fetcher @ahoo-wang/fetcher-decorator \
   @ahoo-wang/fetcher-eventstream @ahoo-wang/wow-client
-pnpm add -D @ahoo-wang/wow-generator typescript@6.0.3
+pnpm add -D @ahoo-wang/wow-generator typescript
 ```
 
 Save this as `tsconfig.json`:
@@ -132,8 +132,4 @@ Edit the source document and rerun the same command. Review changed models, meth
 
 Missing methods usually require checking tags and operation IDs, and the warnings of the run name the operations it skipped (`--strict` fails on them); missing return types require checking the success response (`200`, else the lowest other 2xx) and its media type. The method name comes from the operationId (`getItem`); see [method names](../reference/typescript/wow-generator/generated-output#methods). A schema compiler is not a server validator. No runtime resource is allocated by this caller until it is invoked; the JSON response is consumed on success.
 
-See [CLI options](../reference/typescript/wow-generator/cli), [output and regeneration](../reference/typescript/wow-generator/generated-output), and [OpenAPI documents](https://fetcher.ahoo.me/reference/openapi/documents-and-operations).
-
-[analysis/apiClients.ts](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-generator/src/analysis/apiClients.ts) decides and [emitters/apiClients.ts](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-generator/src/emitters/apiClients.ts) writes the ordinary clients.
-
-[Review integration boundaries](https://fetcher.ahoo.me/architecture/integration-decisions); [return to this task group](./index.md).
+See [CLI options](../reference/typescript/wow-generator/cli), [output and regeneration](../reference/typescript/wow-generator/generated-output), and [OpenAPI documents](https://fetcher.ahoo.me/reference/openapi/documents-and-operations), or return to [TypeScript overview](./index.md).

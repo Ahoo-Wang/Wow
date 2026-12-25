@@ -1,61 +1,57 @@
 ---
 title: Why Wow
-description: What Wow does for a team that writes a domain model, the principles it is built on, what it assumes about a deployment, and when it is not the right tool.
+description: What boilerplate and distributed-systems hazards Wow eliminates, its three constitutional guarantees, verified proof, deployment assumptions, and when it is not the right tool.
 ---
 
 # Why Wow
 
-Wow lets a team write only the domain model and get a system it can run: its routes, its contract, its clients, its read models, and the machinery that keeps them consistent. Everything outside the domain model is code Wow owes you.
+Most business backends spend the majority of their engineering budget outside the domain: writing REST controllers, DTO mappers, ORM migrations, transactional outbox tables, hand-synced OpenAPI/TypeScript clients, separate BI pipelines, and ad-hoc AI tool wrappers — and then debugging the drift between them.
 
-## What it does
+Wow inverts that cost structure. You write your domain model once in plain Kotlin, and Wow compiles it into a running system: HTTP APIs, event-sourced persistence, reliable subscriptions, typed clients, interactive data views, and safe AI tools, all derived from one source of truth.
 
-Every Wow system does three things, and every mechanism in it follows from one of them:
+## What disappears when you use Wow
 
-1. **Write.** A command is decided against the latest committed state and turned into events, appended in one atomic commit. Two writers to the same aggregate never both win: the version decides, and the loser is decided again.
-2. **Deliver.** From its start position on, every subscription receives each committed event it subscribes to at least once: sagas, projections, reactors, other contexts, the warehouse. Under a new name, a handler can read again from the beginning.
-3. **Use.** From the same domain model come the HTTP routes, the OpenAPI document, typed TypeScript clients, queries over every aggregate's state and history, data views and dashboards, without more code.
+| In a typical service stack | With Wow v10 |
+| --- | --- |
+| **Controllers, DTOs, mappers & OpenAPI annotations** repeated for every endpoint | KSP compiles aggregates into one **Manifest** that generates HTTP routes, Jakarta validation, RFC 9457 error responses, OpenAPI 3.1, and Helm/Dockerfile scaffolding. |
+| **Dual-write bugs & transactional outbox tables** between DB and Kafka | **The log is the bus.** One atomic append to PostgreSQL or MongoDB is the only write; snapshots, sagas, projections, Kafka streams, and ClickHouse all read checkpoints from the log. |
+| **Eventual-consistency UX hacks** (frontend polling, stale reads after submit) | Callers declare a **multi-hop `Wow-Wait` / `WaitPlan`** (including SSE progress across sagas and contexts) and receive the exact stage they need. |
+| **Frontend / backend drift & silent breaking changes** | `wow-generator` emits strongly typed TypeScript clients directly from the Manifest, and `checkWowManifest` catches breaking contract changes in CI. |
+| **Separate BI stacks & mismatched security rules** | Tenant isolation, ownership, access policies, and field masking (`DISPLAY` / `CONFIDENTIAL`) are declared once and enforced uniformly across writes, queries, ClickHouse datasets, and View Engine workbenches. |
+| **Poison-pill consumer outages** (one bad record stalls a partition or gets skipped) | Persistent failures **park only the failing aggregate** in a failure ledger managed from the Ops Console — never silently skipping an event and never blocking healthy aggregates. |
+| **Unsafe LLM/MCP wrappers** (hallucinated fields, duplicate writes on timeout) | `@ahoo-wang/wow-ai-tools` constrains queries by live capability descriptors, enforces approval gates, and recovers `outcome_unknown` writes idempotently by request ID. |
 
-## The principles
+## Three guarantees: Write · Deliver · Use
 
-| | Principle | In practice |
-| --- | --- | --- |
-| 1 | One write | Appending to the log is the only write. Publishing, snapshots, projections, indexes and the warehouse all read the log |
-| 2 | The log is the bus | A subscription reads the log from its own checkpoint. Between contexts, events travel as published streams |
-| 3 | Decide, then evolve | A decision produces events; evolving applies them to the state, without I/O. The state can be an ordinary mutable object: the kernel keeps every version's view stable |
-| 4 | Bound at build time | The compiler generates the models: no reflection or scanning at run time |
-| 5 | Coroutines first | `suspend` and `Flow` throughout; Reactor code still works through an adapter |
-| 6 | Identity is one value | An aggregate's context, type, tenant and id are decided once, at admission. Every unique key includes the tenant, unless it is reserved across tenants |
-| 7 | Read models replay | Every read model can be rebuilt from the log |
-| 8 | Failures are data | A failure is recorded in a ledger and parks the one aggregate that failed. Nothing is skipped in silence |
-| 9 | One contract | The Manifest the compiler writes is the source of routes, OpenAPI, clients, views and compatibility checks |
-| 10 | No host lock-in | The runtime and the domain depend on no Spring type, which keeps other hosts possible. In 10.0 the supported host is Spring Boot: composing a node outside it is still internal API ([Host without Spring](../guide/without-spring)) |
-| 11 | State is a read model | Every aggregate's latest state can be queried, with no projection written |
+Every mechanism in Wow exists to uphold three constitutional values:
 
-What these add up to, as guarantees a release must keep:
+1. **Write — at-most-once atomic facts.** Commands execute in lock-free per-aggregate lanes against the latest committed state and append events in one atomic commit to PostgreSQL or MongoDB. Retrying with the same request ID changes state at most once, and optimistic version checks make concurrent writers safe without distributed locks.
+2. **Deliver — reliable, replayable consequences.** Every subscription — snapshots, sagas, projections, reactors, Kafka streams, ClickHouse, Elasticsearch — follows the event log from its own checkpoint. Partitions rebalance automatically via leases, failed aggregates park without stopping the stream, and any read model can be dropped and rebuilt from the beginning.
+3. **Use — one Manifest, zero drift.** Aggregate snapshots are queryable out of the box under adaptive bulkheads. From the same compiled Manifest come OpenAPI, typed TypeScript clients, user-configurable View Engine workbenches, governed ClickHouse datasets, and safe AI tools.
 
-- a crash at any moment loses no committed fact;
-- every read model, snapshots included, can be rebuilt from the beginning;
-- two tenants using the same ids never affect each other;
-- in a steady state, the store's read load does not grow with the number of subscriptions;
-- outside the domain model, you write no infrastructure code.
+See [Architecture Overview](../concepts/) for the five-plane model and core design rules, and [Views, Datasets & AI](../concepts/views-datasets-ai) for the full model-to-UI-and-AI loop.
 
-[Concepts](../concepts/) explains each of them from first principles.
+## Proof, not promises
 
-## What it assumes
+- **Measured on dedicated cloud VMs ([Performance](../guide/performance)):** On dedicated GCP C3 VMs (PostgreSQL 17, `synchronous_commit=on`, `fsync=on`, Kafka on, JDK 25), one node sustains **50,259/s** uniform writes (`p99 24.7 ms`, `pool=32`) and **17,485/s** two-aggregate sagas; three nodes behind a round-robin load balancer sustain **81,136/s** (`p99 63.2 ms`); eight nodes hit the single-PG WAL sync ceiling at **225,250/s** E1 and **66,322/s** E3 (partition-aware routing). Live `SIGTERM` node handover recorded **0** timed-out saga waits across 32 steady & handover runs, and a cluster re-acquired all 64 leases in **1.2–1.4 s** after a 20.1 s MongoDB pause. Against Axon Framework 4 on identical GCP C3 hardware, Wow reached **2.11–2.53×** write throughput, **2.38–3.21×** saga throughput, and **≥ 6.17–6.50×** on a single hot account with **54% less heap allocation/op** (measured on build `826f205a09` before Wow removed a direct Netty ingress path; see the [methodology and caveats](../guide/performance#against-axon-framework-4)).
+- **Real five-service reference system ([eShop](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop)):** Catalog, basket, ordering, inventory, and payment contexts running on PostgreSQL, Kafka, ClickHouse, and a generated-client React web UI — including a 15-hop SSE checkout wait, scheduled grace periods, chargeback callbacks, and kill-mid-flow tests.
+- **Live interactive UI ([Storybook](/storybook/)):** Try the View Engine's tables, filters, charts, dashboards, and action flows directly in your browser.
 
-- **One cluster per system.** All the services of a system run in the same cluster and can reach each other directly: waits that follow a command across services, and the channels between a service's nodes, are built on that. The internal port is never exposed outside the cluster: it takes no token, so the network policy that keeps it inside is its boundary ([Secure a Deployment](../operate/security)).
-- **A durable store and, between contexts, Kafka.** Each service keeps its log on PostgreSQL or MongoDB. Contexts reach each other's events and commands through Kafka.
-- **JDK 21 and Gradle.** Models and the contract are bound at build time by KSP and the Wow Gradle plugin, which has no Maven counterpart.
+## What Wow assumes
 
-## When it is not the right tool
+- **One cluster per system.** All services of a system run in the same cluster and reach each other's internal ports directly; cross-service waits and node-to-node forwarding rely on that. The internal port accepts no caller token and is protected by your cluster network policy ([Secure a Deployment](../operate/security)).
+- **PostgreSQL or MongoDB for the log, and Kafka between contexts.** Each service stores its event log in PostgreSQL or MongoDB; cross-context events and commands travel over Kafka.
+- **Kotlin, JDK 21+, and Gradle.** Domain bindings and the Manifest are generated at build time by KSP and the Wow Gradle plugins, which have no Maven counterpart.
 
-- **Plain CRUD over a few tables.** Wow earns its keep where decisions, history and consequences matter. A service whose rules fit in a database constraint pays for a log it does not need.
-- **History you must erase.** Events are never deleted, and Wow offers no way to erase or shred them. Personal data that must be removable on request belongs outside the events, in a read model you can delete from ([Personal data in events](../operate/security#personal-data-in-events)).
-- **Services spread across clusters** that cannot reach each other directly, or a store other than PostgreSQL or MongoDB for the log.
+## When Wow is not the right tool
+
+- **Simple CRUD over a few tables.** Wow pays off where invariants, audit history, multi-step workflows, multi-tenancy, or shared analytics matter. If a database unique constraint covers your rules, plain CRUD is simpler.
+- **History that must be physically erased.** Events are append-only and Wow provides no event shredding. Personal data that must be erased on request belongs outside events in a deletable read model ([Personal data in events](../operate/security#personal-data-in-events)).
+- **Services split across disconnected clusters**, or a log store other than PostgreSQL or MongoDB.
 - **A Maven-only build**, or a JVM older than 21.
 
 ## From 9.x
 
-Wow 10 is a redesign of 9.x, not an upgrade: one log in place of the buses, compile-time binding in place of reflection, a failure ledger in place of acknowledged failures, and the Manifest in place of OpenAPI extensions. A 9.x service moves once, with an agent Skill for the source and a tool for the data ([Migrating from 9.x](../migrate/)).
+Wow 10 is a ground-up redesign of 9.x: one event log replacing separate buses, KSP compile-time binding replacing reflection, a per-aggregate failure ledger replacing silent acknowledgements, and the Manifest replacing OpenAPI extensions. Move once with the `wow-migrate` Agent Skill and `migrate-data` CLI ([Migrating from 9.x](../migrate/)).
 
-Next: build a service in the [Quickstart](./quickstart).
+Next: run or build your first service in the [Quickstart](./quickstart).

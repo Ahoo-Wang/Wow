@@ -5,7 +5,11 @@ description: 把视图引擎放进 React 应用：基于 V10 查询路由的一�
 
 # 接入宿主
 
-写好定义之后，应用把它们接进来：一个带数据源和存储的引擎，以及包住页面的一个 `ViewHost`，它把引擎接到应用的路由、语言、主题和命令上。本页逐一说明每个部分。
+写好视图定义——或者在运行时动态发现已发布数据集——之后，应用即可把视图引擎接入页面。按场景选择接入方式：
+
+- **L1（零样板快速嵌入）：** 直接在页面里放 `<QuickTable />` 或 `<QuickAnalysis />`，无需创建引擎或 `ViewHost`（见[视图引擎的核心概念](./#progressive-adoption-l1-l2-l3)）。
+- **L2（一站式应用工厂）：** 调用 `createWowViewApp({ fetcher, datasets: true, store: { kind: 'auto', ... } })` 并传给 `<ViewHost app={app} />`，一步完成引擎、数据集发现与视图存储探测（[见下](#one-stop-app-factory-createwowviewapp)）。
+- **L3（全手动精调接线）：** 逐一装配 `ViewEngine`、`ViewHost`、`bind(...)`、路由端口、记录操作与嵌入式视图——下文逐节展开。
 
 <!-- typecheck-generated: examples/eshop/web/src/generated/ordering -->
 
@@ -23,8 +27,44 @@ flowchart LR
     Theme["预设或宿主主题、colorMode"] --> Host
     Engine --> Host
     Bindings --> Host
-    Host --> Pages["DataWorkbench、DashboardWorkbench、<br>EmbeddedView、EmbeddedDashboard"]
+    Host --> Pages["DataWorkbench、DatasetWorkbench、<br>DashboardWorkbench、EmbeddedView"]
 ```
+
+## 一站式应用工厂（`createWowViewApp`） {#one-stop-app-factory-createwowviewapp}
+
+当应用同时使用静态视图定义与运行时发现的数据集（`GET /wow/dataset`，也可经过 `wow.bff.datasets.*` 联邦聚合）时，`createWowViewApp` 用一次调用取代手工拼接 `ViewEngine`、`DatasetClient`、`DatasetResources` 与 `ViewStore`：
+
+```ts
+import { Fetcher } from '@ahoo-wang/fetcher';
+import { createWowViewApp } from '@ahoo-wang/wow-view-engine/ui/workbench';
+import { WowDatasetWordings, WowViewStore } from '@ahoo-wang/wow-view-store';
+
+const fetcher = new Fetcher({ baseURL: '/api', timeout: 30_000 });
+
+export const viewApp = createWowViewApp({
+  fetcher,
+  datasets: {
+    wordings: new WowDatasetWordings({ fetcher }),
+    route: (dataset, instanceId) =>
+      instanceId
+        ? `/datasets/${dataset.id}?view=${encodeURIComponent(instanceId)}`
+        : `/datasets/${dataset.id}`,
+  },
+  store: {
+    kind: 'auto',
+    remote: new WowViewStore({ fetcher }),
+    fallback: 'local',
+  },
+});
+
+// 探测一次 GET /view-store/capabilities 并拉取 GET /wow/dataset。
+void viewApp.ready();
+```
+
+将 `<ViewHost app={viewApp} ...>` 挂在页面外层，`ViewHost` 会自动订阅新发现的数据集路由与绑定。如果手动管理 `ViewEngine`，则可通过 `new DatasetResources(engine, { catalogs: { ...datasetCatalogOf(new DatasetClient({ fetcher })), wordings: new WowDatasetWordings({ fetcher }) } })` 挂载数据集并调用 `await datasets.refresh()`。
+
+> [!TIP] 接入应用内 AI 助手
+> 在 `<ViewHost>` 外层包裹 `@ahoo-wang/wow-ai-tools/registry` 的 `<ToolRegistryProvider registry={registry}>`，即可零额外胶水代码将所有已挂载的工作台、嵌入视图、仪表盘与操作对话框暴露给 AI 助手（见 [AI 工具](../ai-tools)）。
 
 ## 基于 V10 查询路由的一个引擎 {#one-engine-over-v10-query-routes}
 

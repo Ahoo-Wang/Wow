@@ -5,7 +5,9 @@ description: For the people who use a Wow application's workbench — record vie
 
 # The Workbench
 
-Many applications built on Wow show their data in a **workbench**: a list of saved views on one side, the open view on the other. This page is for the people who use it, such as operations, analysts and support, not for the developers who build it. Nothing here needs code.
+Many applications built on Wow—including [Wow Insights](./insights), the Analytics Catalog console and the Ops console—show their data in a **workbench**: a list of saved views on one side, the open view on the other. This page is for the people who use it, such as operations, analysts and support, not for the developers who build it. Nothing here needs code.
+
+If your application also embeds an AI assistant powered by [`@ahoo-wang/wow-ai-tools`](../typescript/ai-tools), the assistant can inspect, filter and explore the open workbench alongside you without touching your unsaved edits.
 
 What you can do depends on how your application set it up: which data it offers, which fields can be filtered or summed, and who may share views. The names below are the workbench's own wording; your application may use different words.
 

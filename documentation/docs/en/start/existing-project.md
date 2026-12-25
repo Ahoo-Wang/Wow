@@ -1,32 +1,45 @@
 ---
-title: Add Wow to an Existing Service
-description: Lay a service out in api, domain and server modules, apply the Gradle plugin, name the context, and host the domain in a Spring Boot application.
+title: Multi-Module & Existing Service Adoption
+description: Adopt Wow incrementally inside an existing Spring Boot service, or structure a production Wow service across api, domain, and server Gradle modules.
 outline: deep
 ---
 
-# Add Wow to an Existing Service
+# Multi-Module & Existing Service Adoption
 
-The [Quickstart](./quickstart) fits a service in one module. A real service splits into three, so that other services can depend on its contract without its domain, and its domain on the kernel without the host. This page sets that up, with the eShop's catalog as the example; every service of the [eShop](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop) has the same shape.
+The [Quickstart](./quickstart) puts everything into one Gradle module. In real teams, you usually take one of two paths:
 
-## What you need
+1. **Incrementally introduce Wow into an existing Spring Boot service** — keep your existing routes and database while migrating one bounded context at a time.
+2. **Structure a production multi-module service (`api` / `domain` / `server`)** — publish a lightweight contract jar for peer services while keeping your domain isolated from Spring and database drivers.
 
-- JDK 21 or later; JDK 25 to run in production ([The JDK](../operate/kubernetes#the-jdk)).
-- Gradle 9 and the Kotlin JVM plugin 2.3 or later. The domain is written in Kotlin.
-- Spring Boot 4 for the server, and Jackson 3 (`tools.jackson`) in domain code that touches JSON.
+## Prerequisites
 
-## Lay out the service
+- **JDK 21+** to build; **JDK 25** recommended in production ([The JDK](../operate/kubernetes#the-jdk)).
+- **Gradle 9** and **Kotlin JVM 2.3+** (domain models are written in Kotlin).
+- **Spring Boot 4** (WebFlux) for the server, and **Jackson 3** (`tools.jackson`) in domain code that touches JSON.
+
+## Option 1: Adopt Wow inside an existing Spring Boot service
+
+You do not need a big-bang rewrite to start using Wow. Because `wow-spring-boot` auto-configures over your application's existing infrastructure, a Wow bounded context can live side-by-side with your existing endpoints:
+
+1. **Apply `me.ahoo.wow.service` to your server module** (or split a new `<context>-domain` module and add it as a dependency).
+2. **Reuse your existing database:** Add `me.ahoo.wow:wow-postgres` (reuses your existing `DataSource` bean or `spring.datasource.url`) or `me.ahoo.wow:wow-mongo` (reuses your existing `MongoClient` or `spring.mongodb.uri`). Wow creates its own prefixed tables/collections (`<context>__*`) without touching your existing schema ([Host on Spring Boot](../guide/spring-boot#choose-a-backend)).
+3. **Coexist with existing HTTP routes:** Wow mounts aggregate command and query routes under `/<context>/<aggregate>/…` on WebFlux, leaving your existing controllers untouched. Domain services remain ordinary Spring beans injected into command or saga functions.
+4. **Bridge your existing authentication:** Provide a `CallerResolver` bean that maps your existing security principal (JWT, gateway headers, or CoSec) into Wow's caller scope ([Serve and Call the HTTP API](../guide/http#who-the-caller-is)).
+5. **Migrate one bounded context at a time:** Start with the domain area that suffers most from concurrency bugs, audit requirements, or multi-step workflows, and call Wow aggregates from legacy code via `CommandClient` while callers transition.
+
+## Option 2: Production multi-module layout (`api` / `domain` / `server`)
+
+When multiple services collaborate, split each service into three Gradle modules (the exact layout used by every service in [eShop](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop)):
 
 | Module | Holds | Plugin | Depends on |
 | --- | --- | --- | --- |
-| `catalog-api` | Commands, events and the values they carry: the context's contract | `me.ahoo.wow.api` | `wow-api` |
-| `catalog-domain` | Aggregate roots, states, error codes, sagas, projections and reactors | `me.ahoo.wow` | `catalog-api`, `wow-kernel` |
-| `catalog-server` | The Spring Boot application: the host, a backend, the domain's services as beans | `me.ahoo.wow.service` | `catalog-domain`, `wow-spring-boot`, a backend |
+| `catalog-api` | Commands, events, and shared value types (the context's public contract) | `me.ahoo.wow.api` | `wow-api` |
+| `catalog-domain` | Aggregate roots, states, error codes, sagas, projections, and reactors | `me.ahoo.wow` | `catalog-api`, `wow-kernel` |
+| `catalog-server` | Spring Boot host, storage backend, auth resolver, and Spring beans | `me.ahoo.wow.service` | `catalog-domain`, `wow-spring-boot`, a backend |
 
-Other services depend on `catalog-api` only, never on the domain. A domain module depends on the kernel only, never on the runtime or the host. A service that no peer compiles against needs no api module: one module that applies `me.ahoo.wow.service` alone is its domain and its server, as the [quickstart](./quickstart) is.
+Peer services depend only on `catalog-api` — never on `catalog-domain`. The domain module depends only on `wow-kernel` — never on Spring or database drivers. If no peer service compiles against your contract, a single module with `me.ahoo.wow.service` (as in [Quickstart](./quickstart)) is enough.
 
-## Set up the build
-
-`settings.gradle.kts` names the Wow version once, as the version of its plugins:
+### 1. Pin plugin versions once in `settings.gradle.kts`
 
 ```kotlin
 pluginManagement {
@@ -52,9 +65,9 @@ rootProject.name = "catalog"
 include("catalog-api", "catalog-domain", "catalog-server")
 ```
 
-Each plugin adds `platform("me.ahoo.wow:wow-bom:<its version>")` and the Wow module of its role, so no Wow dependency carries a version. Each plugin configures its own module only, so the build may use Gradle's isolated projects and its configuration cache.
+Each plugin automatically imports `platform("me.ahoo.wow:wow-bom:<version>")` and configures only its own project, keeping builds compatible with Gradle's configuration cache and isolated projects.
 
-The root `build.gradle.kts` puts the Kotlin JVM plugin on the root class path once so subprojects share it rather than loading it separately:
+Load the Kotlin plugin once in the root `build.gradle.kts`:
 
 <!-- sample: test/publication-consumer/build.gradle.kts -->
 
@@ -64,7 +77,7 @@ plugins {
 }
 ```
 
-`catalog-api/build.gradle.kts` declares the domain module whose contract it carries:
+### 2. Configure the API module (`catalog-api/build.gradle.kts`)
 
 <!-- sample: test/publication-consumer/catalog-api/build.gradle.kts -->
 
@@ -86,9 +99,9 @@ dependencies {
 }
 ```
 
-`me.ahoo.wow.api` adds `wow-api`, assembles the contract of the domain modules it declares, `META-INF/wow/contract.json`, and compiles `<Context>Contract` and the `<State>View`s from it ([What the Compiler Generates](../guide/generated-code#the-contract-code-of-the-api-module)). The module's jar holds its types alone; the contract and its code are the module's feature `contract`, published within it as the jar of classifier `contract`. A service finds every api module's contract without a line; a module that uses another context's generated code asks for it with `wow.contract(...)`, and a Maven build adds the classifier `contract`. A domain module whose commands and events are in an api module that does not declare it fails to build, naming the line to add.
+`me.ahoo.wow.api` adds `wow-api`, packages the domain's compiled contract (`META-INF/wow/contract.json`), and generates `<Context>Contract` plus read-only `<State>View` types into the module's `contract` feature jar ([What the Compiler Generates](../guide/generated-code#the-contract-code-of-the-api-module)). Peer modules consume that generated contract via `wow.contract(...)` (or classifier `contract` in Maven).
 
-`catalog-domain/build.gradle.kts`:
+### 3. Configure the domain module (`catalog-domain/build.gradle.kts`)
 
 <!-- sample: test/publication-consumer/catalog-domain/build.gradle.kts -->
 
@@ -120,24 +133,19 @@ tasks.test {
 }
 ```
 
-Once the Kotlin JVM plugin is applied, `me.ahoo.wow`:
+`me.ahoo.wow` adds `wow-kernel`, wires KSP with `wow-compiler`, generates aggregate models and JSON Schemas (`generateWowManifestFragment`), and validates Jackson minor alignment (`checkWowJackson`).
 
-- adds `wow-kernel`, which the generated models and the binding index build on;
-- applies KSP with `wow-compiler` of the plugin's version, so the module's aggregates compile into models and its part of the contract;
-- completes that part with the JSON Schemas of the module's types (`generateWowManifestFragment`), and offers the contract its api module declares.
+Key `wow { }` properties on domain modules:
 
-The `wow { }` block configures it:
-
-| Property | Default | Means |
+| Property | Default | Purpose |
 | --- | --- | --- |
-| `alignJackson` | `true` | Aligns Jackson 3 (`tools.jackson.*`) on the module's JVM class paths to the version managed by its Spring Boot BOM in a non-published dependency scope, so libraries such as `springdoc 3.2` do not lift Jackson above Spring Boot's version; steps aside when `tools.jackson:jackson-bom` or a versioned `jackson-databind` is declared directly ([Jackson](../operate/upgrades#jackson)) |
-| `context` | The module's one `@BoundedContext` | The context of the module's aggregates and processors |
-| `contractPackage` | None: required | The package of the code the api module generates for the context (`<Context>Contract`), which other services import, so it is set once and kept whatever aggregates the module gains; a module with a context and none fails `generateWowContract`, naming the line to add ([What the Compiler Generates](../guide/generated-code#the-contract-code-of-the-api-module)) |
-| `queryLeaves` | Empty | The classes, by JVM binary name, and the properties (`<class>#<name>`) where the query paths of the module's states end, for a class the compiler takes for a plain bean that Jackson writes otherwise; it changes nothing Wow's JSON writes or reads ([Query fields](../guide/generated-code#query-fields)) |
-| `schemaOverrides` | Empty | A JSON Schema per JVM class name, for a type a custom serializer writes ([A type written by a custom serializer](../guide/manifest#a-type-written-by-a-custom-serializer)) |
-| `service` | None | The service that hosts the module's contexts, which its contract names and the service's Manifest takes ([What the Compiler Generates](../guide/generated-code)) |
+| `contractPackage` | Required | Package for generated `<Context>Contract` and `<State>View` types that peer services import |
+| `service` | None | Service name written into the contract and inherited by the merged service Manifest |
+| `context` | Module's `@BoundedContext` | Explicit context override when needed |
+| `alignJackson` | `true` | Aligns Jackson 3 (`tools.jackson.*`) on JVM class paths to Spring Boot's BOM unless declared directly ([Jackson](../operate/upgrades#jackson)) |
+| `queryLeaves` / `schemaOverrides` | Empty | Customize query traversal leaves or JSON Schemas for custom serializers ([Query fields](../guide/generated-code#query-fields), [Manifest](../guide/manifest#a-type-written-by-a-custom-serializer)) |
 
-`catalog-server/build.gradle.kts`:
+### 4. Configure the server module (`catalog-server/build.gradle.kts`)
 
 <!-- sample: test/publication-consumer/catalog-server/build.gradle.kts -->
 
@@ -169,32 +177,25 @@ dependencies {
 }
 ```
 
-`me.ahoo.wow.service` does what `me.ahoo.wow` does for the server's own sources (its routes, sagas and projections; nothing when it has none), and:
+With one plugin, `me.ahoo.wow.service` automatically generates and verifies:
 
-- merges every part on the runtime class path into the service's Manifest, `build/wow/manifest.json` (`mergeWowManifest`), and writes its OpenAPI document (`generateWowOpenApi`);
-- writes the service's name and the contexts it serves into the server's own resources, `META-INF/wow/service.json`, with the merge: the name its nodes must run under (below);
-- writes the values of the `wow-service` Helm chart that the build knows, `build/wow/helm/values.yaml` (`generateWowHelmValues`, part of `assemble`): the service's name, the peers whose contracts are on its class path and its Manifest's route ([Kubernetes](../operate/kubernetes));
-- renders the chart with those values and the deployment's into a Kustomize base of plain YAML, `build/wow/k8s/` (`generateWowKubernetes`, part of `assemble` once `kubernetes { values }` names a file), for `kubectl apply -k` ([With Kustomize](../operate/kubernetes#with-kustomize));
-- writes a multi-stage non-root JVM Dockerfile into `build/wow/docker/Dockerfile` (`generateWowDockerfile`, part of `assemble`) from the service name, the Gradle distribution name, the chart `ports` values and any `wow { docker { … } }` overrides ([Container image](../operate/kubernetes#container-image));
-- checks every build's Manifest against the committed baseline (`checkWowManifest`, part of `check`; `updateWowManifestBaseline` records it);
-- checks that its runtime and test class paths resolve Jackson at a minor Wow's JSON is verified on, its modules at one minor (`checkWowJackson`, part of `check`, which `me.ahoo.wow` runs on a domain module's test class path too), and says what to change otherwise ([Upgrading](../operate/upgrades));
-- registers the `integrationTest` test suite for the tests that run on containers, outside `check` ([Run it on real stores](../guide/testing-services#run-it-on-real-stores)).
+- **Unified contract & docs:** `build/wow/manifest.json` (`mergeWowManifest`), `build/wow/openapi.json` (`generateWowOpenApi`), and `META-INF/wow/service.json` (which guards against running under a mismatched `spring.application.name`).
+- **CI guardrails:** `checkWowManifest` against `manifest/baseline.json` (`updateWowManifestBaseline` updates it), `checkWowJackson`, and the `integrationTest` suite (`src/integrationTest/kotlin`).
+- **Ready-to-deploy cloud artifacts:** `build/wow/helm/values.yaml`, Kustomize YAML under `build/wow/k8s/` (when `kubernetes { values }` is configured), and a multi-stage non-root `build/wow/docker/Dockerfile` ([Kubernetes](../operate/kubernetes)).
 
-The merged Manifest describes the service the contracts of its contexts name (`wow { service }` of their domain modules, its own included), which must agree, else the server's project path (`:catalog-server` is `catalog-server`), at the project's version. Its `wow { }` block adds:
+Additional `wow { }` options on the server module:
 
-| Property | Default | Means |
+| Property | Default | Purpose |
 | --- | --- | --- |
-| `manifestBaseline` | `manifest/baseline.json` | The committed baseline of the compatibility check |
-| `kubernetes { values; namespace }` | None | The deployment's values files and namespace that `generateWowKubernetes` renders the chart with ([With Kustomize](../operate/kubernetes#with-kustomize)) |
-| `docker { baseImage; applicationName; httpPort; internalPort; javaOpts; outputFile }` | JDK 25, distribution name, chart `ports` (`8080`/`9093`), `-XX:+ExitOnOutOfMemoryError`, `build/wow/docker/Dockerfile` | Overrides for `generateWowDockerfile` ([Container image](../operate/kubernetes#container-image)) |
+| `manifestBaseline` | `manifest/baseline.json` | Committed Manifest baseline for compatibility checks |
+| `kubernetes { values; namespace }` | None | Deployment values and namespace for rendering `build/wow/k8s/` ([With Kustomize](../operate/kubernetes#with-kustomize)) |
+| `docker { baseImage; applicationName; httpPort; internalPort; javaOpts; outputFile }` | JDK 25, dist name, ports `8080`/`9093`, `-XX:+ExitOnOutOfMemoryError` | Overrides for `generateWowDockerfile` ([Container image](../operate/kubernetes#container-image)) |
 
-The service has one name, the merged Manifest's: its peers find it by that name, its chart values carry it and its baseline records it. The server's configuration repeats it, in `spring.application.name`, or in `wow.service` when that is set. A node whose class path holds the server's `META-INF/wow/service.json` refuses to start under another name for the contexts it names. The refusal names the key that gave the running name and the line to change: `Set spring.application.name: catalog-server`, or a new name in the build. A server built without the plugin, with Maven for example, carries no such file, and nothing compares its name with its build's.
-
-The host brings Spring Boot and WebFlux with it. Choose `wow-mongo` instead of `wow-postgres` for MongoDB, add `wow-kafka` to reach other contexts and `wow-clickhouse` for the warehouse ([Host on Spring Boot](../guide/spring-boot#what-the-class-path-decides)).
+Swap `wow-postgres` for `wow-mongo` to use MongoDB, add `wow-kafka` for cross-context communication, and add `wow-clickhouse` for warehouse datasets ([Host on Spring Boot](../guide/spring-boot#what-the-class-path-decides)).
 
 ## Name the context
 
-A domain module declares its bounded context once, on an object of its own:
+Declare `@BoundedContext` once in the domain module:
 
 <!-- sample: examples/eshop/catalog/catalog-domain/src/main/kotlin/me/ahoo/wow/example/eshop/catalog/domain/CatalogBoundedContext.kt -->
 
@@ -211,15 +212,11 @@ import me.ahoo.wow.api.annotation.BoundedContext
 object CatalogBoundedContext
 ```
 
-The name is part of every type name (`eshop-catalog.product.CreateProduct`), every route (`/eshop-catalog/product/{id}/create-product`), every topic (`wow.eshop-catalog.product.state`) and every table, so choose it once. A context name is lower-case letters, digits and hyphens, starting with a letter, each hyphen between two letters or digits: `eshop-catalog`, never `eshop.catalog`, since a dot separates the parts of a type name, and never `eshop--catalog`, since a table's name reads `--` as the `__` that separates its parts. The compiler refuses a name that breaks the rule.
+Choose this name carefully: it prefixes every type name (`eshop-catalog.product.CreateProduct`), HTTP route (`/eshop-catalog/product/{id}/create-product`), Kafka topic (`wow.eshop-catalog.product.state`), and database table. Use lowercase letters, digits, and single hyphens starting with a letter (`eshop-catalog` — never dots or double hyphens).
 
-## Write the contract and the domain
+## Write the domain and server
 
-The api module holds the commands and events, data classes without identity fields, their shape checked by Jakarta constraints ([Write an Aggregate](../guide/aggregates#write-the-commands)). The domain module holds the root, its state and its error codes, the rules that need the state ([Write an Aggregate](../guide/aggregates#write-the-root)), and tests them with the test DSL ([Test Domain Code](../guide/testing)).
-
-## Write the server
-
-The server is an ordinary Spring Boot application. The catalog's needs nothing more than its class:
+Place commands and events in `catalog-api`, place aggregate roots, states, error codes, and `aggregateSpec` tests in `catalog-domain` ([Write an Aggregate](../guide/aggregates), [Test Domain Code](../guide/testing)), and keep `catalog-server` minimal:
 
 <!-- sample: test/publication-consumer/catalog-server/src/main/kotlin/com/example/catalog/server/CatalogServer.kt -->
 
@@ -237,8 +234,6 @@ fun main(args: Array<String>) {
 }
 ```
 
-Domain services the command functions take are beans of the application. A `DataSource` or `MongoClient` chooses the backend, the host's of `spring.datasource.url` or `spring.mongodb.uri` or the application's bean; without either, the host runs in memory only in a development profile ([Host on Spring Boot](../guide/spring-boot#choose-a-backend)). A `CallerResolver` bean authenticates callers, and outside development the host does not start without one ([Serve and Call the HTTP API](../guide/http#who-the-caller-is)).
-
 ## Run it
 
-Once the server's `application.yaml` names the service as its build does (`spring.application.name`) and, as above, gives it a database or a development profile, `./gradlew :catalog-server:run` starts one node on this machine. Commands, state reads and queries are served as in the [Quickstart](./quickstart#send-commands). Before production, go through [Running Wow](../operate/).
+Set `spring.application.name` in `application.yaml` to match your service name, supply your database configuration (or the `dev` profile for local in-memory testing), and start the node with `./gradlew :catalog-server:run`. Commands, state reads, and snapshot queries work exactly as in the [Quickstart](./quickstart#send-commands). Before shipping to production, review [Running Wow](../operate/).

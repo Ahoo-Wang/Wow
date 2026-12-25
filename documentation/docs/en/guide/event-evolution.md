@@ -1,51 +1,52 @@
 ---
 title: Evolve Events
-description: Change an event without rewriting the log, with revisions and upgrade functions; rename commands and events, retire events, and change the state's structure.
+description: Evolve event-sourced models safely for years without rewriting the log — quick decision table, @Revision + @Upgrade upcasting, renaming, retiring events, and state revisions.
 outline: deep
 ---
 
 # Evolve Events
 
-The log is never rewritten, so an event written today will be read for as long as the aggregate lives. When an event's shape must change, its class says which revision it is now, and a small function upgrades each older record when it is read. This page shows the changes that need nothing, the ones that need a revision, and how to rename or retire an event. [Deciding and Evolving](../concepts/programming-model#events-change-over-time) explains the model.
+Because Wow never rewrites committed facts, an event written today remains readable for the entire life of the aggregate. Instead of risky big-bang data migrations, Wow combines **compile-time Manifest checks (`checkWowManifest`)**, **in-place `@JsonAlias` / `@JsonIgnoreProperties` evolution**, and **pure `@Revision` + `@Upgrade` upcasters** so services evolve across rolling upgrades without downtime.
 
-## Changes that need nothing
+## Which evolution change do I need?
 
-Adding an optional field with a default is not a new revision: an older record without the field is read with the default. Neither is a change that only adds to what a reader may ignore. A field added to a class that Jackson does not read plainly does need one ([What an older node does with a new field](#what-an-older-node-does-with-a-new-field)).
+| Change you want to make | What to do | New `@Revision`? |
+| --- | --- | --- |
+| Add an optional non-sensitive field with a default | Add the property directly (plain Jackson class) | No |
+| Add a `@Sensitive` field to an aggregate that publishes a stream | Raise `@Revision` + `@Upgrade` so older rolling-upgrade nodes never publish it unmasked | Yes |
+| Rename a field (same type, plain Jackson class) | Add `@JsonAlias("oldName")` on the new property (or raise `@Revision`) | Optional |
+| Stop reading an obsolete field | Add `@JsonIgnoreProperties("oldField")` on the class (or raise `@Revision`) | Optional |
+| Change a field's type, make it required, or change its meaning | Raise `@Revision(n)` + add `@Upgrade(event = ..., from = n - 1)` | Yes |
+| Rename a Kotlin class without changing the wire/stored event name | Keep `@Name("OldName")` on the class | No |
+| Rename a command or event wire name | Add `@Alias("OldName")` (event renames break stream readers — ship in next major) | No |
+| Permanently stop using an event type | Stop producing in release N; delete class + add to `@AggregateRoot(retiredEvents = [...])` in release N+1 | No |
+| Change snapshot state structure or sourcing logic | Raise `@AggregateRoot(stateRevision = n)` (background rebuild from the log) | State revision only |
 
-But for a `@Sensitive` value added to an event of an aggregate that publishes a stream: during a rolling upgrade a node of the older code publishes the newer nodes' events too, and sends the value raw, since its schema marks nothing there to mask. So `checkWowManifest` fails such a value added at the same revision, wherever it sits: a marked property, one inside an added object, an array's items or a map's values, a new alternative of a polymorphic type, or a type the event refers to that gained it. Raise the event's revision with its upgrade: an older node does not publish an event of a revision it does not know, it retries and parks the aggregate until a newer node owns it. Recording the break in the baseline instead accepts that the older nodes may publish the value raw until the last of them stops.
+For the exhaustive catalog of additive, breaking, and unreadable Manifest changes checked in CI, see [Compatibility Rules](../reference/compatibility-rules).
 
-Everything else (removing, renaming or retyping a field, a field whose meaning changes, a required field) needs a new revision; for a field removed or renamed, an annotation may do instead.
+## Changes that need nothing {#changes-that-need-nothing}
+
+Adding an optional field with a default on a plain Jackson class needs no revision: older records deserialize with the default.
+
+Two exceptions require a new `@Revision`:
+1. **Adding a `@Sensitive` value on a publishing aggregate:** During a rolling upgrade, an older node lacks the new masking marker and would publish the value raw; `checkWowManifest` therefore requires a new revision so older nodes stop instead of publishing unmasked data.
+2. **Adding fields to non-plain Jackson classes** (`@JsonUnwrapped`, `@JsonIncludeProperties`, `@JsonAnySetter`, custom readers/converters, or properties previously `@JsonIgnore` / `READ_ONLY`).
 
 ### A field given up or renamed {#a-field-given-up-or-renamed}
 
-What an event reads is fixed at its revision. Wow's JSON leaves out a name the class does not have, so a field removed or renamed in place would lose its value in every state replayed from the log, without a word. `checkWowManifest` refuses that on every version, and no flag records it; the fields a baseline already lists as removed (`eventTombstones`) are refused as well. At one revision, a stored name may stop being read in two ways only, in the event and in every class it holds:
+Deleting or renaming a stored field in place would silently drop historical data on replay, so `checkWowManifest` refuses it unconditionally. To stay on the same revision, declare the transition explicitly:
 
-- **Given up**: `@JsonIgnoreProperties("note")` on the class that had the field. For a field that is now computed, write `@JsonIgnoreProperties(value = ["note"], allowGetters = true)`; without `allowGetters` the property is no longer written. `ignoreUnknown = true` names no field, so it gives none up.
-- **Renamed**: `@JsonAlias("note")` on the one new property of the same type that takes the value over, in a class that Jackson reads plainly (see below). A getter kept under the former name for your own callers is marked `@get:JsonIgnore`.
+- **Give up a field:** `@JsonIgnoreProperties("note")` on the class (use `allowGetters = true` if the property is now computed). `ignoreUnknown = true` names no field and does not qualify.
+- **Rename a field (same type, plain class):** `@JsonAlias("note")` on the new property (annotate any legacy getter `@get:JsonIgnore`).
 
-Either is said once on a value type for every event that holds it, and stays for as long as the event is at that revision: a name given up is not used again, and an alias is neither dropped nor moved. Every other change around an alias is refused too: one put on a name that is stored beside it, given up or computed, or the former name used again. The build does not ask whether the stored records would still read, so it also refuses a few changes after which they would, such as a rename turned back, or a second one. The way out is always a new revision with its upgrade.
-
-The build stops at an event with a name that the Manifest says is read and that Jackson, or one version of it, passes over:
-
-- a former name that an `@JsonIncludeProperties` list leaves out, on the class or on the property that holds it: name it there too;
-- such a list on a map or on a class with an any-setter (`@JsonAnySetter`), which then gets no name but those of the list: drop the list;
-- a former name that a record also has as a property it ignores, such as a `getNote()` under `@JsonIgnore`: drop that property.
-
-An object that took any name, such as a map, and now holds only its properties needs a new revision: nothing tells the names it held. So does a class with an any-setter that now computes a property, unless it gives the name up: the any-setter no longer gets it. A reader of your own is taken at its word: whether it still reads what was stored is for your tests to show.
-
-A name is given up for the stored events alone. Where a command holds the class too, a caller who still sends the name is refused, as for any property the class does not have (`unknown-property`).
+Once declared, a given-up name stays retired and an alias stays fixed for that revision; further changes use a new `@Revision` + `@Upgrade`. For the full Jackson introspection & tombstone rules, see [Schema and Serialization](../reference/schema-and-serialization) and [Compatibility Rules](../reference/compatibility-rules).
 
 ### What an older node does with a new field {#what-an-older-node-does-with-a-new-field}
 
-During a rolling upgrade, an older node that takes an aggregate over reads a newer node's event without the new field and computes the state by its own code. The snapshot it writes says which field was left out ([Snapshot](../reference/protocols#snapshot)), and a newer node does not go on from it: commands and `GET .../state` compute the state from the log there.
+During a rolling upgrade, an older node reading a newer node's event skips the unknown field, logs one `WARN`, and marks its written snapshot stale with a ` without <Event>:<class>.<field>` suffix on `schemaFingerprint` ([Snapshot](../reference/protocols#snapshot)).
 
-**The stored snapshot is corrected by itself**, with no further commit and the same `stateRevision`. The older node marks such a snapshot stale as it writes it, in the type's own store and in a query copy alike. A newer node rewrites it from the log in its next maintenance rounds (one every 5 seconds), or sooner, in the background, once it loads the aggregate past its cache. Until then the type's lists, counts and aggregations read the older node's state and answer `Wow-Rebuilding: true`; a [CoCache](./extensions/cocache) `getAll` that loaded it then serves it for ten seconds more at most.
-
-**A node that does not know the field leaves the snapshot to one that does.** It cannot correct it, and neither its background rebuild nor the rewrite after a load puts its own state over the one a newer node wrote of the same version. A rebuild you request there, and the access walk, do write over it; the newer node then corrects it again. When the state gained a field as well, it does not go on from the newer node's snapshot either: each of its loads past the cache replays the log, after a full rollback until the aggregate's next commit. After a full rollback the type also keeps answering `Wow-Rebuilding: true` as long as an older node's snapshot without the field is left. The older nodes try again, after a minute at first and every 15 minutes in the end, until a newer node runs again, or until a release gives the field up by name in `@JsonIgnoreProperties` ([A field given up or renamed](#a-field-given-up-or-renamed)). The same goes for an imported event with a field that no class reads: give it up by name.
-
-**What the older node published stays** until the aggregate's next commit, and nothing writes it again by itself if the aggregate commits no more: the ClickHouse current-state row, the record on the state topic, and whatever other services or your own projections built from them, because the sink's checkpoint has already passed the commit. To refill ClickHouse from the log, raise the sink's generation ([Rebuild the warehouse](../operate/clickhouse#rebuild-the-warehouse)). Where that window is not acceptable, raise the event's revision with an upgrade that returns the record unchanged: an older node then stops at the event instead of computing and publishing state without the field, and commands on that aggregate fail there until a newer node owns it.
-
-Because the published `schemaFingerprint` carries the same ` without ` suffix (`<fingerprint> without <Event>:<class>.<field>, ...`, or ` without *` for more than 128; [Snapshot](../reference/protocols#snapshot)), one query on the ClickHouse current-state table lists every row with omitted fields after a rollout (including any imported rows that omitted fields; the same suffix appears on `state.schemaFingerprint` on the state topic):
+- **Self-healing snapshots:** Newer nodes ignore older-node snapshots with omitted fields, compute state from the log on load, and automatically rewrite stale snapshots in the background every 5 seconds (while queries flag `Wow-Rebuilding: true`).
+- **Published streams & ClickHouse:** What an older node already published stays until the next commit; to locate any affected rows in ClickHouse after a rollout (or trigger a full refill via sink generation bump, [Rebuild the warehouse](../operate/clickhouse#rebuild-the-warehouse)), query `schema_fingerprint`:
 
 ```sql
 SELECT tenant_id, aggregate_id, version, schema_fingerprint
@@ -59,23 +60,11 @@ WHERE schema_fingerprint LIKE '% without %'
 -- )
 ```
 
-A node logs one `WARN` for each field it leaves out, naming the event, the class and the field. There are two ways out: finish the upgrade; or, when no release is to read the field any more, name it on the class with `@JsonIgnoreProperties("field")`. `@JsonIgnoreProperties(ignoreUnknown = true)` names no field, so it changes nothing here.
+If even that rolling-upgrade window is unacceptable, raise `@Revision` with a pass-through `@Upgrade` so older nodes refuse the newer event until they upgrade ([Upgrade a Deployment](../operate/upgrades#your-code-events)).
 
-It holds the other way round. Where a newer release dropped a field from an event's class, its snapshots name that field, and an older node, which still reads it, computes the state from the log. If the log holds an event the older node does not know by then, the read fails, and so do the commands on that aggregate there. So when you drop a field, raise the revision, or name the field in `@JsonIgnoreProperties`. For a new event type, let every node read it before one commits it; a raised revision writes `n + 1` as soon as it reads it, so until the rollout ends an older node that meets it fails that aggregate's commands and its subscriptions park it ([Upgrade a Deployment](../operate/upgrades#your-code-events)).
+## Raise the revision {#raise-the-revision}
 
-Only a field is told. An older node also reads some values otherwise without a word, so a change that relies on one of these raises the revision too:
-
-- a new enum constant or subtype that an older class reads as its default (`@JsonEnumDefaultValue`, `defaultImpl`), though a newer node does not go on from the older node's snapshot where the state itself holds that enum or polymorphic type, whose shape then differs;
-- a new field of a class that Jackson does not read plainly: one that has a member under `@JsonUnwrapped`, lists the fields it reads (`@JsonIncludeProperties`), takes any field (`@JsonAnySetter`), or is read by a reader, a converter or a builder of its own, on the class or on the property that holds it;
-- a field the older class has a property for that it does not read: a computed one, or one under `@JsonIgnore` or `@JsonProperty(access = READ_ONLY)`.
-
-`checkWowManifest` refuses a field added in either way at the same revision, all but one under `@JsonIgnore`, which the Manifest does not show. It asks no more of the class than the list above, and takes a class with `@JsonAppend`, or one held by a property that names fields in `@JsonIgnoreProperties`, as read otherwise too, so it also refuses some fields that an older node would notice.
-
-Nor is a field told that an upgrade leaves over in a record of an earlier revision, such as the old name of a renamed one. The records are there already, so a new revision of the event does not help: a release that reads such a field again [raises the state's revision](#change-the-state-s-structure), which has the snapshots computed again.
-
-## Raise the revision
-
-An event's class carries its current revision with `@Revision(n)`; an event without it is at revision 1. The view store's `ViewCreated` gained the view's `kind` in revision 2:
+Annotate the event with `@Revision(n)` (unannotated events are revision `1`). Here, `ViewCreated` gained `kind` in revision `2`:
 
 <!-- sample: platform/view-store/view-store-api/src/main/kotlin/me/ahoo/wow/viewstore/api/view/ViewEvents.kt#view-created -->
 
@@ -100,9 +89,9 @@ data class ViewCreated(
 }
 ```
 
-## Upgrade the older records
+## Upgrade the older records {#upgrade-the-older-records}
 
-For each older revision there is one upgrade function, annotated `@Upgrade(event = X::class, from = n)`, that turns the stored JSON of revision `n` into revision `n + 1`. A record of revision 1 of an event now at revision 3 goes through the upgrade from 1, then the one from 2:
+Provide one pure `@Upgrade(event = X::class, from = n)` function for every step from `1` to `n - 1` (gaps or duplicates fail compilation). Records upgrade step-by-step on read — both when loading aggregates and when dispatching subscriptions — so handlers only ever see the current Kotlin class:
 
 <!-- sample: platform/view-store/view-store-api/src/main/kotlin/me/ahoo/wow/viewstore/api/view/ViewEvents.kt#view-saved -->
 
@@ -134,50 +123,37 @@ internal fun withConfigKind(node: ObjectNode): ObjectNode {
 }
 ```
 
-- An upgrade function is top-level, or a member of an `object` or a companion object; not private.
-- It is written on the event's class, in its companion object as here, or anywhere in the aggregate's module. On the class it is in the event's api module, so it travels with the event to every module that depends on that module, and it is public. One chain may take its upgrades from both places; one revision has one upgrade.
-- It takes and returns a Jackson 3 `JsonNode` or `ObjectNode` (`tools.jackson.databind`): it works on the record, not on the class, which no longer matches it.
-- It is pure: no I/O, no services, and it does not suspend. It may fail, as the view's does for a record it cannot read; the read then fails and names the record.
-- An event at revision `n` needs exactly one upgrade from each revision 1 to `n - 1`. A gap or a duplicate fails the compilation.
-
-Records are upgraded wherever the log is read: when an aggregate is loaded, and when a subscription reads its events, so a handler only ever sees the current class. A published stream carries each record at the revision of the node that published it: during a rollout, a node of the earlier code publishes the earlier revision.
+- **Pure & non-suspending:** Takes and returns a Jackson 3 `JsonNode` or `ObjectNode` (`tools.jackson.databind`) with no I/O or services.
+- **Placement:** Put it in the event's `companion object` (travels with the `*-api` jar to all peer consumers) or in the domain module (local to the owning service).
 
 ### An upgrade that travels {#an-upgrade-that-travels}
 
-An upgrade written on the event's class is in its api module, and a typed handler in another service that depends on that module reads an earlier revision of the published stream through it ([Publish and Consume Streams](./published-streams#events-the-subscriber-has-no-class-for)). There it upgrades the record as it was published, not as it is stored, so three more rules hold:
+Upgrades placed on the event class in `*-api` also run inside peer services reading earlier revisions from a published stream ([Publish and Consume Streams](./published-streams#events-the-subscriber-has-no-class-for)). Because published records are already masked:
 
-- **It reads no masked value.** A `@Sensitive` value is already its mask in the published record, and a write-only value is left out. The upgrade must not derive a value from them, nor fail when they are missing: the producer upgrades the stored record and masks the result, the consumer upgrades the masked record, and the two must agree. Check it in the producer's tests with `expectUpgradesReadPublishedRecords(record)`, which runs the event's upgrades on a record of an earlier revision both ways, masked by the event's schema, and fails where they differ.
-- **It is public, and part of the api.** Changing what it does changes how the consumers read the earlier records, once they take the new api.
-- **It is pure**, as every upgrade. One that throws parks the aggregate in the consumer's subscription; the reason names the event's class and the revision, not the values.
+- **Never depend on `@Sensitive` or write-only values:** Verify with `expectUpgradesReadPublishedRecords(record)` in `aggregateSpec` that upgrading stored JSON then masking produces the exact same result as masking then upgrading.
+- **Keep it public and stable:** Moving an existing domain-only upgrade into the event's `companion object` requires releasing the updated `*-api` before raising the next revision ([Upgrade a Service](../operate/upgrades#move-an-upgrade-to-the-event-s-class)).
 
-A value newly marked `@Sensitive` was published raw in the records of the earlier revision; an upgrade does not mask it, since the consumers could read those records already.
+## Rename a command or an event {#rename-a-command-or-an-event}
 
-To make an upgrade already written in the domain module travel, move it into the event's companion object: writing it in both places is two upgrades of one revision, a compile error. Release the api with it before raising a revision again ([Upgrade a Service](../operate/upgrades#move-an-upgrade-to-the-event-s-class)).
+Commands and events are stored and routed by simple class name (or `@Name`).
 
-For an aggregate that publishes a stream, `checkWowManifest` holds the earliest revision a typed consumer reads of an event whose class is in its api module from rising within the line: a revision raised with its upgrade left in the domain module, or an upgrade taken off the class, fails ([The compatibility check](./manifest#the-compatibility-check)). An event whose upgrades are all in the domain module passes as it is, and its next revision passes with the upgrade to it written on the class.
+- **Refactor the Kotlin class name only:** Keep `@Name("OldName")` — zero wire or storage impact.
+- **Change the wire/stored name:** Add `@Alias("OldName")` (or `@Alias("other-ctx.agg.OldName")` when moving across aggregates) so historical logs remain readable. For derived request IDs, sagas also use a command's **first** `@Alias` (or its current name if it has none): across chained renames, always append newer former names at the end — never reorder, prepend, or remove the first alias (`checkWowManifest` fails if the first alias changes, and `updateWowManifestBaseline` warns when recording it). Because renaming an event changes what appears on published streams and event queries (and renaming a command changes its HTTP route), `checkWowManifest` treats wire renames as breaking until the next major version ([Compatibility Rules](../reference/compatibility-rules)).
 
-## Rename a command or an event
+## Retire an event {#retire-an-event}
 
-A command or an event is stored and routed by its name, the class's simple name unless `@Name` gives another; it is a name by the [rule of every name](./aggregates) (`[A-Za-z][A-Za-z0-9_-]*`), which the compiler holds it to. A model written by hand with the kernel DSL names it the same way, and a name it gives that disagrees with the class's `@Name`, or whose last part breaks that rule, fails when the model is built, so the log never holds a name the Manifest does not. To rename the class and keep reading what was written under the old name, list the old name with `@Alias("OldName")`, on a mounted command (`@MountedCommand`) as on any other. A value without a dot is a former name in the same aggregate; a value with dots is a full type name, `context.aggregate.Name`, for a class that moved from another aggregate.
+Delete the obsolete event class and sourcing function, and list its stored name in `@AggregateRoot(retiredEvents = [...])`. Replays skip retired records while preserving stream version numbers — and subscriptions skip them while keeping each remaining event's original position in the stored commit for derived request IDs and `invocationKey` on own-context logs.
 
-The alias is the service's own: it keeps the service's log readable, and its readers outside the service do not see it. A renamed command keeps its senders: one on the earlier contract sends the old name, which the service reads as the command. For derived request ids, sagas also use a command's **first** `@Alias` (or its current name when it has none): across chained renames, always append newer former names at the end — never reorder, prepend, or remove the first alias — so redelivered commits keep deriving the same request ids (`checkWowManifest` fails if the first alias changes, and `updateWowManifestBaseline` warns when recording the change). Its routes follow the new name, so a client of an old route breaks, and `checkWowManifest` reports each old route removed. A renamed event breaks its readers, with `@Alias` or without. The published stream and the events query carry the event under its new name, which a reader on the earlier contract does not know. A subscriber of the stream stops receiving the event, and a client of the events query reads it, its history included, under a name it does not know. So `checkWowManifest` fails the rename within the line ([The compatibility check](./manifest#the-compatibility-check)). Each consumer takes the new contract first, and the rename ships in the service's next major. To rename the class alone, keep the event's name with `@Name("OldName")`.
+::: warning Always retire across two releases
+Deploy release **N** that stops *producing* the event while keeping its class and sourcing function; only delete the class and add `retiredEvents` in release **N+1** after all older nodes are gone. Retiring in the same release risks dropping events committed by older nodes during a rolling upgrade ([Upgrade a Deployment](../operate/upgrades#your-code-events)).
+:::
 
-## Retire an event
+## Change the state's structure {#change-the-state-s-structure}
 
-An event the aggregate no longer has is retired: delete its class and its sourcing function, and list its stored name in `@AggregateRoot(retiredEvents = [...])`. Its records are skipped when the aggregate is loaded, though their streams still count as versions, and subscriptions pass over them while keeping each remaining event's original position in the stored commit for derived request ids and `invocationKey` on own-context logs. A record under a name that is neither an event's nor retired still fails to read.
+Whenever stored snapshots no longer match your state or sourcing logic (renamed/retyped fields, changed derivations, or new non-null / computed fields that queries filter on), bump `@AggregateRoot(stateRevision = n)`. Wow automatically rebuilds stored snapshots from the log in the background.
 
-Retire an event in a release **after** the one whose code last produced it: first deploy a release that stops producing the event while keeping its class and sourcing function, then retire it in a later release once no node of the earlier release is left. Retiring an event in the same release that stops producing it loses it during a rolling upgrade without any error or log: while an earlier node can still commit the event, a new node owning the sink's partition leaves the retired event out of the published stream (so consumers on the earlier contract with a typed handler never receive it), and new nodes skip the event when loading the aggregate so their state disagrees with what the earlier node decided. The Manifest compatibility check cannot catch this at build time because the Manifest does not record which commands produce an event ([Upgrade a Deployment](../operate/upgrades#your-code-events)).
-
-## Change the state's structure
-
-Snapshots hold the state as it was serialized. When the stored snapshots no longer read as the state, or no longer hold what the state now derives (a sourcing function whose meaning changed, a field renamed or retyped, a new field the history must compute), raise `@AggregateRoot(stateRevision = n)`. The service then rebuilds the stored snapshots from the log, in place and in the background.
-
-An optional field added to the state needs no new revision for the service to run, but a stored snapshot stays as it is until its aggregate commits again, or until a load of it misses the cache. Such a load, or a read of its history, replays the log from version 1, for a nullable field too, and has that one snapshot written again in the background, so the next one goes on from it. A state read is [bounded](./reading-state#replaying-is-bounded), so the first read of a long history may be refused: for a type with long histories, raise the revision too. An aggregate nobody loads keeps its old snapshot. A query copy in a store of its own is written along with the type's own snapshot, so a copy that alone is old waits for the next commit or a rebuild. A query takes the field as null in the snapshots not written again yet. That is right for a nullable field nobody has set. It is wrong for one that is never null (`val urgent: Boolean = false`) and for a computed property: a query `urgent = false` leaves out every aggregate whose snapshot lacks the field. The report of `checkWowManifest` names each of these with the state revision that has the snapshots written again, and `updateWowManifestBaseline` warns of it when it records the change. A never-null field declared in the class body (`var urgent: Boolean = false`) or by a constructor parameter without a default is not optional but required: the report names the revision for it too, and takes the change as [breaking](./manifest#the-compatibility-check) whatever the revision. Neither task can tell a nullable field that should hold a value there, one with another default (`val level: Int? = 0`) or one the history must compute: raise the revision for it yourself.
-
-## Peers see it too
-
-The api module's events and the aggregate's state are part of the context's contract: peers read them from the published stream. The Manifest's compatibility check compares each build with the committed baseline and fails a change that breaks a reader, such as a removed or retyped field, whatever the revisions say, until the service's next major version. A change that leaves the service's own log unreadable, an event removed without being retired, an alias removed, or a shape changed or a field lost in place at the same revision, it fails on every version: no major reads that history again. [The Manifest](../concepts/contract#compatibility) explains the check.
+Adding a truly nullable field with a `null` default needs no state revision (unrewritten snapshots read as `null`; cache misses replay from the log within the [replay bound](./reading-state#replaying-is-bounded)). For non-null defaults or computed properties, `checkWowManifest` tells you the exact `stateRevision` to bump so queries never miss old snapshots.
 
 ## Test it
 
-`givenRecords` in `aggregateSpec` commits records as the log holds them, so a test can load an aggregate from a record of an older revision, through its upgrades, or from a retired event's record, and check the state it ends in: [Test Domain Code](./testing).
+Use `givenRecords(...)` and `expectUpgradesReadPublishedRecords(record)` in `aggregateSpec` to verify upgrades and retired events directly against historical JSON payloads ([Test Domain Code](./testing)).

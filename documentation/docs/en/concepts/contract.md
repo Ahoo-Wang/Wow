@@ -1,75 +1,104 @@
 ---
 title: "One Contract: the Manifest"
-description: What the Manifest describes, how the compiler builds it, what is derived from it, and how it keeps clients and other services from breaking.
+description: How Wow compiles one Manifest from your Kotlin domain model to eliminate drift across HTTP routes, OpenAPI, TypeScript clients, views, peer services, and AI tools.
 ---
 
 # One Contract: the Manifest
 
-A service has many readers: its own runtime, HTTP clients, a TypeScript front end, other services, the view engine, operators' tools, agents. If each of them had its own description of the service, they would drift apart. Wow keeps one description, the Manifest, and derives everything else from it.
+In typical microservice teams, every consumer maintains its own copy of a service's shape: backend controllers, hand-annotated OpenAPI specs, frontend TypeScript DTOs, inter-service Feign clients, UI table schemas, and AI tool schemas. Whenever a developer renames a field or adds an error code, something breaks silently in production.
 
-## What the Manifest describes
+Wow compiles **one authoritative contract—the Manifest**—directly from your Kotlin domain model at build time, and derives every consumer surface from it. Change the domain model once; routes, clients, views, peer checks, and compatibility gates update in lockstep.
 
-The Manifest is a JSON document the compiler builds from your domain model. For each bounded context of the service it lists:
+## What the Manifest Describes
 
-- the **aggregates**: the schema of each state, whether snapshots are kept, who an aggregate belongs to, and the lifecycle commands it handles;
-- the **commands**: name, schema, creation rule, the events each can produce, and its route;
-- the **events**: name, former names, revision and schema;
-- the **queries** each aggregate offers;
-- the **subscriptions**: each projection, saga and reactor function, what it reads and, for a saga, the commands it sends;
-- the **published streams**: which aggregates are published, on which topic, with or without state;
-- the **error codes**: the framework's `wow.*` codes and those the domain declares with `@ErrorCode`, with their HTTP status and description.
+The Manifest is a single JSON document describing every bounded context in a service using stable logical names (`context.aggregate.Name`) and real JSON Schemas derived from Jackson:
 
-The schemas are JSON Schema. Names are stable model names, `context.aggregate.Name`, not class names.
+- **Aggregates**: state JSON Schema, snapshot settings, ownership (`OWNER` / `TENANT`), and supported lifecycle commands.
+- **Commands**: logical name, payload schema, creation semantics, possible events, and HTTP route.
+- **Events**: logical name, `@Alias` legacy names, revision, and schema.
+- **Queries & Subscriptions**: queryable fields and every `@Projection`, `@Saga`, and `@Reactor` (including commands a saga derives).
+- **Published streams**: Kafka topic names and whether full state is included.
+- **Error codes**: framework `wow.*` codes plus every domain `@ErrorCode` with its exact HTTP status and description.
 
-## How it is built
+Here is a trimmed excerpt of what the compiler emits for a single aggregate command and error code:
 
-```text
-annotations ─▶ compiler ─▶ Manifest ─┬▶ HTTP routes (at run time)
-                                     ├▶ OpenAPI
-                                     ├▶ TypeScript client (wow-generator)
-                                     ├▶ views and their capabilities
-                                     ├▶ peer contracts for other services
-                                     └▶ agent Skills
+```json
+{
+  "contexts": {
+    "bank": {
+      "aggregates": {
+        "account": {
+          "ownership": "owner",
+          "commands": {
+            "bank.account.Withdraw": {
+              "route": "/bank/account/{id}/withdraw",
+              "creation": "existing",
+              "events": ["bank.account.Withdrawn"]
+            }
+          }
+        }
+      },
+      "errorCodes": {
+        "bank.account.insufficient-balance": {
+          "status": 409,
+          "description": "The balance does not cover the withdrawal."
+        }
+      }
+    }
+  }
+}
 ```
 
-A service's domain is often spread over several Gradle modules. The compiler sees one module at a time, so each module produces a **fragment** of the Manifest. At build time, a Gradle task completes each fragment's schemas and merges the fragments into the service's Manifest. At run time, the service merges the fragments it finds on its classpath. Two fragments that declare the same context, aggregate, command, event or subscription stop the service from starting.
+## How It Is Built {#how-it-is-built}
 
-The schemas come from Jackson itself. The build loads the compiled classes and asks Jackson how it would serialize them, so naming strategies, `@JsonProperty` and Kotlin defaults all show up as they really are on the wire. A class Jackson writes with a serializer of its own does not: the build cannot see inside the serializer, so it stops and asks for the class's shape ([A type written by a custom serializer](../guide/manifest#a-type-written-by-a-custom-serializer)). This happens at build time only; at run time nothing is introspected.
+```mermaid
+flowchart LR
+    CODE[Kotlin Domain Model<br/>Aggregates & Processors] --> KSP[KSP Compiler<br/>+ Jackson Schema Gen]
+    KSP --> MAN[(Service Manifest<br/>JSON Contract)]
+    MAN --> HTTP[HTTP Routes & Admission]
+    MAN --> OAPI[OpenAPI / springdoc]
+    MAN --> TS[Typed TS Client<br/>wow-generator]
+    MAN --> VIEW[View Engine<br/>Default Views & Capabilities]
+    MAN --> PEER[Peer Contract Jar<br/>for Other Services]
+    MAN --> AI[AI Tools & Agent Skills]
+```
 
-The service serves its Manifest at `GET /wow/manifest`: on its internal port to the cluster's services, and on its public port only when it publishes its contract there (`wow.http.manifest.enabled: true`, off by default), authenticated like every route (401 without a caller), to any authenticated caller.
+Each Gradle domain module compiles a **Manifest fragment** at build time. The Gradle plugin completes every JSON Schema by asking Jackson directly how it serializes the compiled classes—so `@JsonProperty`, naming strategies, and Kotlin defaults match the wire format 100%, with zero runtime reflection—and merges fragments into the service's Manifest. Duplicate context, aggregate, command, event, or subscription names fail startup immediately.
 
-## What is derived from it
+Every running service exposes its Manifest at `GET /wow/manifest` on its internal port (and optionally on the public port when explicitly enabled for authenticated callers).
 
-- **HTTP routes.** The runtime builds the command, query and state routes from the Manifest. There are no route annotations.
-- **OpenAPI.** The service serves an OpenAPI document derived from the Manifest. In a Spring Boot host with springdoc, the Wow routes are merged into springdoc's documents as well.
-- **TypeScript client.** `wow-generator` reads the Manifest and generates a typed client: commands, the error codes of each context and aggregate, query fields, events. The front end commits the generated code and regenerates it in CI.
-- **Views.** The view engine derives default views and what a view may ask for from the Manifest.
-- **Admission.** The runtime decodes a command by its type name, checks a wait plan against the subscriptions, and maps error codes to HTTP status, all from the Manifest.
+## What Is Derived From It
 
-Datasets are not in the Manifest. The Manifest describes what the code defines at build time; datasets are defined at run time in the analytics catalog. The view engine reads both.
+| Consumer | What it gets automatically |
+| --- | --- |
+| **HTTP Runtime & Admission** | Command, query, and state routes; command decoding; wait-plan validation; error-code to HTTP status mapping |
+| **OpenAPI** | Complete OpenAPI document, merged automatically into springdoc on Spring Boot |
+| **TypeScript Client** | `wow-generator` emits strongly typed commands, query fields, events, and per-aggregate error codes |
+| **View Engine** | Default record tables, filterable fields, and allowed actions |
+| **AI Tools & Skills** | Accurate schema discovery so agents never hallucinate field names or command parameters |
 
-## Contracts between services
+Datasets are defined at runtime in the Analytics Catalog rather than at build time, so they live outside the Manifest; the View Engine and AI tools read both seamlessly ([From Model to Views, Analytics & AI](./views-datasets-ai)).
 
-A service that sends commands to another context, or reads its published stream, needs part of that context's contract: its commands, events, state and errors. It gets that part from the other context's api module.
+## Contracts Between Services {#contracts-between-services}
 
-When the other context's domain module is compiled, a build task selects what a peer needs from its fragments, as `META-INF/wow/contract.json`. The api module publishes it, with the code generated from it, as its feature `contract`: a jar of its own beside the types jar, of classifier `contract`, in the same module and version. The types jar holds the hand-written commands, events and values alone, so compiling them waits for no domain.
+When Service B sends commands to Service A or subscribes to Service A's published streams, it needs A's public contract—not A's domain implementation.
 
-A service that depends on the other context's api module finds the contract on its classpath at run time; the Gradle plugin adds the contract of every api module the service reaches. It uses it to check a command before sending it, to check a wait plan that crosses into the other context, and to check a published stream it subscribes to when it starts. There is nothing to configure: depending on the other context's api is enough.
+At build time, Wow extracts the peer-facing subset (`META-INF/wow/contract.json`) and publishes it alongside the API module's types jar as the Gradle `contract` feature. Depending on the upstream API module automatically brings that contract onto the consumer's classpath, enabling compile-time and startup validation of outgoing commands, cross-context wait plans, and subscribed streams with zero manual config. For exact Gradle/Maven coordinates and minor-version forward-compatibility details, see [The Manifest and Compatibility](../guide/manifest).
 
-Code that uses another context's generated code, such as its `<State>View`, asks for the contract by name: `implementation(wow.contract(project(":ordering-api")))`, or the module's coordinates or version catalog entry. A module without a Wow plugin writes `requireFeature("contract")` on the api dependency; a Maven build adds the module's jar of classifier `contract`, of the same version.
+## Compatibility {#compatibility}
 
-A consumer may hold a context's contract with none of its classes and address it by JSON; it may not hold it with only some of them. Some of a context's classes present and others missing is a contract and types of different versions, and the build and the node's startup refuse it, naming both.
+Because clients, peer services, and stored history all depend on the contract, **Wow enforces compatibility at build time** against a committed Manifest baseline (`manifest/baseline.json`) tracked per major version line:
 
-A peer's contract may come from the next minor version of Wow, since services on adjacent minor versions use each other's api jars. It may then hold a value this version does not know, such as a new kind of command creation. The build and the node read it alike: what such a value belongs to is left out, with a warning that names the contract, and the rest is read. An error code whose `retry` is a value this version does not know is left out the same way, never read as "do not retry": the reader then has no entry of that code, as of a code no contract declares, and a caller takes what a retry may do from the problem it is answered with, which carries its own `retry`.
+| Change Category | Examples | Build result |
+| --- | --- | --- |
+| **Additive** | New command, new optional field, or retiring an event while preserving its name | Allowed once recorded in the baseline |
+| **Breaking** | Removing a command, adding a required field, or removing/retyping an exposed event or state field | **Fails** on the current major line; allowed only when cutting the next major version |
+| **Unreadable** | Deleting an event without retiring it, dropping `@Alias`, lowering a revision, or renaming an aggregate/context storage key | **Always fails**—no version bump can make stored history readable again |
 
-## Compatibility
+Event revisions protect your service's internal log replay, while the Manifest compatibility gate protects every external reader (queries, state traces, published streams, and clients) from silent breaking changes.
 
-The Manifest is the contract clients and other services rely on, so its changes are checked. A service keeps its Manifest as a baseline in its repository, with its compatibility line, the major of its version, instead of the version. The build compares the current Manifest with it and sorts each difference:
+## Go Deeper
 
-- **Additive**, such as a new command, a new optional field, or an event that is removed while its name stays retired: allowed, once the baseline records it.
-- **Breaking**, such as removing a command, adding a required field, or removing an event's field, whatever its revision: the build fails while the service's major is the baseline's line. The service's next major records the break and its new line in the baseline; so does a pre-release of a major's first version, such as `10.0.0-beta.1`, whose line is still open.
-- **Unreadable**, such as removing an event without retiring its names, removing an event's `@Alias`, lowering its revision, retyping an event's field, making it required or no longer reading it at the same revision, or renaming an aggregate or a context, whose name is its storage key: the service's own stored history no longer reads, and no version number makes it read again. The build fails on every line and version, naming what keeps the history readable; a service that gives that history up records it with `-Pwow.manifest.discardHistory`, all but a change to what a stored event reads ([The compatibility check](../guide/manifest#the-compatibility-check)).
-
-A new revision exempts only the service's own storage, and every event and every state has outside readers: the state read and the state trace, which every aggregate has, and event queries, snapshot queries or a published stream. So removing or retyping one of their fields is breaking, whatever the revision; retyping an event's field without a new revision also leaves its stored records unreadable. So is renaming an event: `@Alias` keeps the service's own history readable under the old name, while its readers know the event by that name alone.
-
-Binary compatibility of the Kotlin API is a different matter, checked by the ABI dumps. The wire contract is held by the Manifest check.
+- Work with baselines, custom serializers, and peer contracts: [The Manifest and Compatibility](../guide/manifest)
+- Generate a typed TypeScript client from the Manifest: [Generate a Client](../typescript/generate)
+- Inspect the exact JSON structure: [Manifest Format](../reference/manifest)

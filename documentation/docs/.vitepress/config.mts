@@ -98,7 +98,7 @@ const userConfig = defineConfig({
             label: 'English',
             lang: 'en-US',
             title: 'Wow',
-            description: 'Wow - Domain Model as a Service | Modern Reactive CQRS Architecture Microservice development framework based on DDD and EventSourcing.',
+            description: 'Wow — Domain Model as a Service for Kotlin & TypeScript: write aggregates once; get event-sourced APIs, read models, typed clients, data workbenches, and AI tools.',
             themeConfig: {
                 siteTitle: 'Wow',
                 lastUpdated: {
@@ -122,7 +122,7 @@ const userConfig = defineConfig({
             lang: 'zh-CN',
             link: '/zh/',
             title: 'Wow',
-            description: 'Wow - 领域模型即服务 | 基于 DDD & EventSourcing 的现代响应式 CQRS 架构微服务开发框架 | Modern Reactive CQRS Architecture Microservice development framework based on DDD and EventSourcing.',
+            description: 'Wow — 领域模型即服务：用 Kotlin 写一次领域模型，自动获得事件溯源 API、读模型、强类型 TypeScript 客户端、数据工作台与安全 AI 工具。',
             themeConfig: {
                 siteTitle: 'Wow',
                 lastUpdated: {

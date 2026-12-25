@@ -5,7 +5,7 @@ description: 通过生成的客户端发送命令，等待它跨 Saga 和上下�
 
 # 发送命令
 
-生成的命令客户端为它的聚合的每条命令提供一个方法。一次调用发送命令，按请求的要求等待到相应的位置，然后以等待结束时的 `CommandResult` resolve，或者以 `CommandRejectedError` 或 `WowProblemError` reject（[命令失败时](#when-a-command-fails)）。本页使用 eShop 生成的客户端（[生成客户端](./generate)）。
+告别前端轮询、手拼 URL 与重复提交：生成的命令客户端为聚合的每条命令提供强类型方法，自动附加 UUIDv7 `Wow-Request-Id` 保障幂等，一次调用即可跨快照与多上下文 Saga 等待结果（或通过 SSE 流实时展示每一跳进度），并将拒绝精准映射为 `CommandRejectedError` 或 `WowProblemError`（[命令失败时](#when-a-command-fails)）。本页示例基于 eShop 生成的客户端（[生成客户端](./generate)）。
 
 <!-- typecheck-generated: examples/eshop/web/src/generated -->
 
@@ -218,9 +218,27 @@ try {
 }
 ```
 
+### 重试与幂等辅助函数 {#retries-and-idempotency-helpers}
+
+每条命令都携带 UUIDv7 格式的 `Wow-Request-Id`（`newRequestId()`），复用原 ID 重试即可安全去重，绝不会二次执行。失败后可用以下四个辅助工具决定下一步动作：
+
+| 工具 | 作用 |
+| --- | --- |
+| `error.retry`（`'none' \| 'same-request' \| 'new-request'`） | 指示是否适合重试，以及重试时是否必须保留原 `Wow-Request-Id`（`error.retryAfterMs` 给出 `Retry-After` 等待毫秒数） |
+| `requestIdOf(error)` | 提取该次调用发出的 `Wow-Request-Id`，即使遇到连接重置、超时或主动 `AbortSignal` 中止也能读出 |
+| `mayHaveCommitted(error)` | 当命令可能已在服务端提交时返回 `true`（如 `wow.command.unknown`、`wow.wait.timeout`、网关 5xx 或提交后下游步骤失败） |
+| `settlesCommand(error)` / `failedAfterCommand(error)` | 聚合处理函数已明确裁决该请求 ID 时 `settlesCommand` 为 `true`；命令本身已提交（或仍会执行）但后续环节失败时 `failedAfterCommand` 为 `true` |
+
+<details>
+<summary>等待超时边界、请求 ID 裁决规则与传输异常细节</summary>
+
 命令的整个应答都有界：以它的计划声明的等待再加 5 秒为界，与 Kotlin 客户端一样。没有计划的命令（既无 `wait` 也无 `timeout`）不声明等待，等待服务的默认时长（`wow.wait.default-timeout`），客户端并不知道这个时长，所以以客户端选项的 `defaultWaitMs` 再加同样的 5 秒为界：没有给出时是一分钟，即服务默认等待的最大值，除非服务调大了 `wow.wait.max-timeout`。服务默认等待更久的部署，在构建客户端的选项里设置 `defaultWaitMs`（`new OrderCommandClient({ fetcher, defaultWaitMs: 120_000 })`），或者让每条命令声明它的等待。服务在等待结束时应答 `wow.wait.timeout`，所以到那时仍未应答的节点不会再应答：请求被中止、连接关闭，调用以 `wow.command.unknown` reject。响应头到来前的传输故障（例如连接重置）或更短的 Fetcher 超时，以及 `wait` 或 `send` 的应答在开始之后丢失或无法读取时也是如此；`requestIdOf` 仍交回该命令的请求 ID 以便安全重试，并且错误的 `cause` 链会剥离 Fetcher 的 exchange 与请求头。中止请求自己的 `signal` 时，以中止的原因 reject，`requestIdOf` 同样能读出请求 ID。
 
-`WowProblemError` 的 `retry` 说明重试能做什么，由错误目录按它的代码声明：`none`，重试同样失败；`same-request`，以同一个请求 ID 再发；`new-request`，原样再发。客户端不认识的 `retry` 值（更新的服务写出的）按不存在读取：取错误目录为该代码声明的值，与 Kotlin 客户端一样。`retryAfterMs` 说明要先等多久（`Retry-After`，秒数或 HTTP 日期；其他写法按不存在读取，于是采用错误目录的等待）。每条命令都带着一个请求 ID（`Wow-Request-Id`）：选项中给出的，或者客户端生成的 UUIDv7（`newRequestId`，按生成时的毫秒排序，与 Kotlin 客户端一致），两种错误的 `requestId` 都会把它交回来。用同一个 ID 重试，会被当作第一次提交的重复请求来回答，绝不会执行两次，所以用它重试 `wow.command.unknown` 和 `wow.wait.timeout`。`mayHaveCommitted(error)` 对任何答复说明命令是否可能已经执行：这两个、网关的 5xx，以及命令之后的一步失败。你自己中止的请求没有答复：它为 `false`，但命令可能已经执行，所以那个 ID（`requestIdOf(error)`）也要保留。这样的命令要保留它的 ID，直到重试的失败让 `settlesCommand(error)` 为 `true`，也就是答复来自命令处理之处：`result` 停在 `committed`（403 也算），或者是 `wow.command.request-voided`。准入时的拒绝（`result` 停在 `accepted`）、登录过期与网关的 400，对前一次尝试什么也没说——校验拒绝之前会先查请求 ID 并把已提交的作为重复答复（转给对端的命令与分片作业除外），但前一次尝试可能还在执行，而更早的准入拒绝并不查 ID；要求用同一个请求 ID 再发的答复（例如节点忙）也一样：结果仍然未知，换一个新的 ID 可能让命令执行两次。`failedAfterCommand(error)` 为 `true` 时，[失败的是命令之后的一步](../guide/calling-services#when-what-failed-came-after-the-command)，或者命令被挡住了，它已经执行，或以后还会执行。三个函数也都接受 `stream` 发出的结果，它的最后一个结果也是答复。请求 ID 标识的是这次请求：修改后的命令请使用新的 ID 发送，因为服务只按命令类型识别复用的 ID、不比较命令体（同一命令类型沿用同一 ID 重试时，无论命令体是什么，都以第一次的结果回答）。重试可能来自别处时（例如页面重新加载），从一开始就传入 `requestId`：
+`WowProblemError` 的 `retry` 说明重试能做什么，由错误目录按它的代码声明：`none`，重试同样失败；`same-request`，以同一个请求 ID 再发；`new-request`，原样再发。客户端不认识的 `retry` 值（更新的服务写出的）按不存在读取：取错误目录为该代码声明的值，与 Kotlin 客户端一样。`retryAfterMs` 说明要先等多久（`Retry-After`，秒数或 HTTP 日期；其他写法按不存在读取，于是采用错误目录的等待）。每条命令都带着一个请求 ID（`Wow-Request-Id`）：选项中给出的，或者客户端生成的 UUIDv7（`newRequestId`，按生成时的毫秒排序，与 Kotlin 客户端一致），两种错误的 `requestId` 都会把它交回来。用同一个 ID 重试，会被当作第一次提交的重复请求来回答，绝不会执行两次，所以用它重试 `wow.command.unknown` 和 `wow.wait.timeout`。`mayHaveCommitted(error)` 对任何答复说明命令是否可能已经执行：这两个、网关的 5xx，以及命令之后的一步失败。你自己中止的请求没有答复：它为 `false`，但命令可能已经执行，所以那个 ID（`requestIdOf(error)`）也要保留。这样的命令要保留它的 ID，直到重试的失败让 `settlesCommand(error)` 为 `true`，也就是答复来自命令处理之处：`result` 停在 `committed`（403 也算），或者是 `wow.command.request-voided`。准入时的拒绝（`result` 停在 `accepted`）、登录过期与网关的 400，对前一次尝试什么也没说——校验拒绝之前会先查请求 ID 并把已提交的作为重复答复（转给对端的命令与分片作业除外），但前一次尝试可能还在执行，而更早的准入拒绝并不查 ID；要求用同一个请求 ID 再发的答复（例如节点忙）也一样：结果仍然未知，换一个新的 ID 可能让命令执行两次。`failedAfterCommand(error)` 为 `true` 时，[失败的是命令之后的一步](../guide/calling-services#when-what-failed-came-after-the-command)，或者命令被挡住了，它已经执行，或以后还会执行。三个函数也都接受 `stream` 发出的结果，它的最后一个结果也是答复。请求 ID 标识的是这次请求：修改后的命令请使用新的 ID 发送，因为服务只按命令类型识别复用的 ID、不比较命令体（同一命令类型沿用同一 ID 重试时，无论命令体是什么，都以第一次的结果回答）。
+
+</details>
+
+如果重试可能跨越页面刷新等场景，请从一开始就显式传入 `requestId`：
 
 <!-- typecheck-context
 import { OrderCommandClient } from './generated/ordering/index.js';
@@ -242,11 +260,7 @@ await orders.shipOrder('order-1', {}, { requestId, expectedVersion: 4 });
 
 其他人能否读取或修改一个聚合，取决于它的状态声明的访问属性（`@Access`）和服务的访问策略（[归属与访问](../guide/ownership#write-an-access-policy)）：授予访问是聚合自己的命令（如 `shareDocument`），不是生命周期命令。记录以 `access` 携带这些属性，类型是生成的 `<Aggregate>Access`（[查询快照](./queries#query-snapshots)）。
 
-10.0.0 预发布版的客户端有 `applyTags`，记录有 `tags`。把客户端迁到 10.0.0：
-
-1. 用这一版的 `wow-generator`，按服务的 Manifest 重新生成客户端。
-2. 原来应用标签的地方，改为发送聚合自己改变该属性的命令。
-3. 原来读取 `tags` 的地方，改读 `access.<name>`。整数属性是 `string`，即它的精确文本。
-4. 原来按 `tags` 过滤的查询，改按 `access.<name>` 过滤；事件流上还可以按 `access.owner` 与 `access.space` 过滤。
+> [!NOTE] 从 10.0.0 预发布版升级（`applyTags` → `access`）
+> 预发布版客户端曾提供 `applyTags` 与 `tags`。升级到 10.0.0 时：（1）用当前版本的 `wow-generator` 重新生成客户端；（2）将 `applyTags` 改为调用聚合自身更新 `@Access` 属性的命令；（3）将读取 `tags` 改为读取 `access.<name>`（整型属性为精确数字 `string`）；（4）将按 `tags` 过滤改为按 `access.<name>` 过滤（事件流上还可按 `access.owner` 与 `access.space` 过滤）。
 
 每个方法的最后一个参数都是请求选项。`space` 选择调用方的一个空间（默认 `Wow-Space`，或客户端配置的 `spaceHeader`，例如 CoSec 服务的 `'CoSec-Space-Id'`）；`targetScope`（`{ tenantId?, ownerId?, spaceId? }`）在另一个租户、所有者或空间中行事（`Wow-Scope`），供被允许跨作用域行事的调用方使用：只写租户时保留调用方自己的所有者与空间，上一个版本的节点把它读作没有所有者、没有空间，`null` 表示没有（`{ tenantId: 't2', ownerId: null, spaceId: null }`），按 [Wow-Scope](../reference/http#wow-scope) 的读法；`headers` 加上你自己的请求头，客户端由请求自身字段写出的请求头（`Wow-Request-Id`、`Wow-Wait`、`Wow-Wait-Timeout`、`Wow-Scope`、`Wow-Space`、配置的 `spaceHeader`、`If-Match`、`If-None-Match`、`Last-Event-ID`，不分大小写）在发送任何内容之前即被拒绝：请设置对应字段，这样 `requestIdOf` 交回的请求 ID 就是实际发送的那个；`signal` 取消请求。请求是哪个调用方、能做什么，由服务根据它的凭据决定（[身份](../concepts/identity)）。

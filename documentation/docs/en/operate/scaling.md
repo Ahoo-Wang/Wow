@@ -6,6 +6,12 @@ outline: deep
 
 # Scaling and Capacity
 
+::: tip Built to degrade gracefully instead of falling over
+- **Elastic partition ownership:** Add or remove nodes and database leases automatically rebalance `wow.log.partitions` (64 by default)—no Kafka consumer group rebalance storms and no sticky L7 routing needed.
+- **Queries never starve writes:** Every store runs queries and long state rebuilds behind an **adaptive query bulkhead** that throttles down automatically under write pressure.
+- **Bounded catch-up protects live traffic:** `wow.subscription.max-catch-ups` (2 by default) prevents historical backfills from starving live commands—verified at **0 failed commands** during a 50,000-order catch-up vs 772–2,495 failures unbounded.
+:::
+
 A service scales by adding nodes: they split its partitions among them, each runs the commands and subscriptions of the partitions it owns, and the database underneath carries the appends of all of them. This page explains what to size, the limits a node enforces so that it degrades instead of falling over, and where the next bottleneck usually is. [Deployment Model](./topology#services-and-nodes) explains partitions and ownership.
 
 ## Nodes and partitions

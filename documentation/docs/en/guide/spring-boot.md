@@ -6,7 +6,9 @@ outline: deep
 
 # Host on Spring Boot
 
-A service is a Spring Boot application with its domain modules and the Wow host on the class path. The host finds the models the compiler generated, opens the stores, serves the routes, and runs the subscriptions; the application writes no wiring code. This page shows what the host assembles, and where an application plugs into it.
+Wiring an event-sourced service by hand normally means hundreds of lines of boilerplate for stores, HTTP controllers, subscription loops, health probes, and config validation. With `wow-spring-boot`, your application class stays empty: put your domain modules and chosen backends on the class path, and the host auto-wires every route, store, sink, and strict startup configuration check for you.
+
+This page shows what the host assembles from the class path and where your application plugs in.
 
 ## The application
 
@@ -113,7 +115,11 @@ Spring Boot Actuator on the class path gives the node's health to the readiness 
 
 With `auto` and neither bean, the node refuses to start, unless a development profile is active (`wow.dev-profiles`); it then runs in memory and warns. An address states no development: a loopback `wow.internal.host` does not make a node one. A production node never falls back to memory by accident.
 
-A service whose aggregates keep their data in different stores names store instances under `wow.stores.<name>` (each with its `type`, such as `postgres`, `mongo`, `elasticsearch` or `memory`, and the bean it runs on) and places each aggregate type's log and snapshots on them: `wow.log.store`, `wow.snapshot.store`, and per type `wow.aggregates.[<context>.<aggregate>].log.store` and `.snapshot.store`. A type whose `query.snapshot.store` names another store keeps a copy of its snapshots there for its queries. [PostgreSQL](../operate/postgresql) shows a layout. A type whose `query.events.store` names an Elasticsearch store has its events indexed there by a sink the host starts by itself ([Elasticsearch](../operate/elasticsearch#store-combinations)). [Choose the Stores](../operate/choosing-storage) says which store to use for what: MongoDB by default, and a search copy on Elasticsearch beside it.
+When a service splits aggregates across multiple stores, declare named store instances under `wow.stores.<name>` (each specifying its `type`—`postgres`, `mongo`, `elasticsearch`, or `memory`—and backing bean) and bind them:
+
+- **Default and per-type primary stores:** `wow.log.store`, `wow.snapshot.store`, and per-type `wow.aggregates.[<context>.<aggregate>].log.store` / `.snapshot.store`.
+- **Dedicated query copies:** Set `query.snapshot.store` to keep a queryable snapshot copy in another store (see [PostgreSQL](../operate/postgresql) for a layout), or set `query.events.store` to an Elasticsearch store so the host automatically starts an indexing sink ([Elasticsearch](../operate/elasticsearch#store-combinations)).
+- **Choosing a store:** See [Choose the Stores](../operate/choosing-storage)—MongoDB by default, with an Elasticsearch search copy beside it when needed.
 
 `wow.ddl` decides whether the stores create their tables, collections and indexes (`auto`, the default), only check them (`validate`), or neither (`none`). Even under `none` a store refuses a recorded format it cannot read, and a PostgreSQL store with [covered snapshots](../operate/postgresql#covered-snapshots) refuses to start without a usable `wow_database_life`.
 
@@ -141,7 +147,7 @@ Most of these hooks are lists: the host takes every bean of the type, in the bea
 - **Read authorizers are all asked**, as the command authorizers are: a read is allowed only when every `ReadAuthorizer` allows it, the first that denies it answering. They are asked for every caller on every entry, the public port, a peer's read and in-process code reading as a caller; trusted in-process code, which reads with no caller, is not.
 - **Observers are all told.** Every `Observer` sees each stage and event in their order. One that fails, an `Error` included, is left out of that call; it never fails the command, nor keeps the others from being told. The node logs a warning naming the observer's class and what it threw, the first at once and then at most once a minute for each observer, with how many it held back.
 
-A few are single seams the node takes one bean of: the `CallerResolver`, the `GlobalIdGenerator`, the `MaskStrategyResolver`, the `DatasetVisibility`, the `CommandCaller` and the `QueryCountCache`. Two beans of one fail the start, naming the seam and both beans. Mark the one the node should take `@Primary`: that is the one way to pick among several.
+A few are single seams the node takes one bean of: `CallerResolver`, `GlobalIdGenerator`, `MaskStrategyResolver`, `DatasetVisibility` ([Masking and Visibility](../reference/masking-and-visibility)), `CommandCaller`, and `QueryCountCache`. Two beans of one fail the start, naming the seam and both beans. Mark the one the node should take `@Primary`: that is the one way to pick among several.
 
 ## Configuration is checked
 

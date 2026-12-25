@@ -74,7 +74,7 @@ description: Wow 的术语，每条一句定义，附英文原词和解释它的
 | Query model | 查询模型 | 查询读取的三类记录之一：`snapshot`、`events` 和 `dataset`。见[读模型](../concepts/read-models#three-query-models)。 |
 | Reactor | 反应器 | 为每次提交执行一个效果、不发命令的处理器。 |
 | Receipt | 回执 | 来自另一个上下文的命令被拒绝时（或应要求在成功时），目标上下文发回到发送方回执主题上的消息。见[上下文之间](../concepts/cross-context#commands-to-another-context)。 |
-| Rejection | 拒绝 | 决定函数拒绝了命令的结果，带错误码、消息和可选的字段 violations；什么都不写。 |
+| Rejection | 拒绝 | 决定函数拒绝命令时的结果，带错误码、消息和可选的字段 violations；默认不写入事件，仅当拒绝携带事件（`reject(code, message, events)`）时写入这些事件。 |
 | Request facts | 请求事实 | 准入随命令记录的关于请求的事实，例如已认证的应用。见[身份](../concepts/identity#request-facts)。 |
 | Request id | 请求 ID | 一个业务请求的幂等键；同一请求 ID 在每个租户和聚合类型下至多提交一次（MongoDB 上为每个分区）。 |
 | Reserved key | 预留键 | 决定函数在日志所在存储里跨聚合预留的唯一键，例如用户名。 |

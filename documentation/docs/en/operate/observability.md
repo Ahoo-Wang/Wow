@@ -6,6 +6,12 @@ outline: deep
 
 # Health, Metrics and Tracing
 
+::: tip Zero-glue observability built for event-sourced production
+- **Storage-outage-safe liveness:** `/actuator/health/liveness` fails only when a node is genuinely wedged or hits a fatal JVM error—never on a database outage—so a brief store blip never triggers a cluster-wide restart storm.
+- **End-to-end causal traces across services:** Add `wow-observability` to get OpenTelemetry spans (`admit → execute → decide → append → handle / process`) and bounded-cardinality Micrometer metrics with zero sensitive payloads leaked onto spans.
+- **Actionable Day-2 alerts:** Watch `wow.subscription.parked.aggregates`, `paused.partitions`, `stalled`, and `wow.command.refusals` (see [What to alert on](#what-to-alert-on)).
+:::
+
 A node tells the platform whether to send it traffic and whether to restart it, through Spring Boot Actuator's health groups. With `wow-observability`, it also records a span for each stage of its work, in the trace of the request, entry or message that started it, and metrics of commits, subscriptions, timers and queries. This page describes both and lists what to alert on.
 
 ## Health

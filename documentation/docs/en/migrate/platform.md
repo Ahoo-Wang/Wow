@@ -1,46 +1,50 @@
 ---
 title: Platform Services
-description: What becomes of 9.x's platform services in V10, the compensation service, the view store and the dataset registry, and how to move each one.
+description: How 9.x's companion platform services—compensation, view store, and dataset registry—map to V10 and how to migrate each in the estate window.
 outline: deep
 ---
 
 # Platform Services
 
-9.x shipped three services beside the framework: the compensation service, the view store and the dataset registry. V10 keeps the view store, replaces the compensation service with the ops service, and replaces the dataset registry with the analytics catalog. This page says what changes for each and how to move it. [9.x Capabilities in V10](./capabilities) lists every capability.
+9.x shipped three companion platform services: the compensation service, the view store, and the dataset registry. V10 keeps the view store, replaces the compensation service with the ops service over per-service failure ledgers, and replaces the dataset registry with the analytics catalog.
 
-| 9.x | V10 | Data moved by |
+| 9.x service | V10 successor | How data moves |
 | --- | --- | --- |
-| Compensation service | The ops service and console, over each service's failure ledger | `migrate-data`, with each service's history |
-| View store | The V10 view store | `migrate-data`, as any service's history |
-| Dataset registry | The analytics catalog (incubating) | Redefined, not moved |
+| Compensation service | Ops service and console over each service's failure ledger | `migrate-data`, alongside each service's event history |
+| View store | V10 view store | `migrate-data`, just like any Wow domain service |
+| Dataset registry | Analytics catalog *(incubating)* | Redefined over V10 warehouse tables, not migrated |
 
-The platform services are nodes of the estate's graph like any service, and move to V10 in the same window as the services that use them ([Find the estate](./cutover#find-the-estate)).
+Treat platform services as nodes in your estate dependency graph and cut them over in the same window as the services that rely on them ([Find the estate](./cutover#find-the-estate)). For a feature-level breakdown, see [9.x Capabilities in V10](./capabilities).
 
 ## Compensation service → ops service
 
-In 9.x, a failed handling was recorded by the compensation service, which retried it and let operators skip it. In V10, nothing is skipped in silence and nothing leaves the service: a handler that keeps failing parks its aggregate in the service's own failure ledger, beside its checkpoints, and the parked aggregate is retried over a longer horizon. The ops service collects the ledgers of every service, and its console is where operators look at the parked aggregates and resume or skip them ([The Ops Service and Console](../operate/ops-console)).
+In 9.x, failed event handling was recorded and retried by an external compensation service, where operators could also skip failures. In V10, nothing is skipped in silence and nothing leaves the owning service: a handler that exhausts its in-process retries parks only that aggregate in the service's own failure ledger beside its checkpoints, and retries it over a longer horizon. The ops service aggregates ledgers across services so operators can inspect, retry, or skip parked entries from one console ([The Ops Service and Console](../operate/ops-console)).
 
-To move:
+Migration steps:
 
-1. Deploy the ops service, and connect every V10 service to it.
-2. When migrating each service's data, give `migrate-data` the 9.x compensation service's database. It imports each unresolved execution (`FAILED` or `PREPARED`) as a parked aggregate of the mapped V10 subscription, from the failed version, with its retry state ([Migrate the Data](./data)).
-3. Stop the 9.x compensation service with the 9.x application: before the import on the default, offline path; before the final pass on the online one.
+1. **Deploy the ops service** and connect every V10 service to it.
+2. **Pass the 9.x compensation database to `migrate-data`** when migrating each service's data. It imports every unresolved execution (`FAILED` or `PREPARED`) as a parked aggregate on the mapped V10 subscription, starting at the failed version with its retry state preserved ([Migrate the Data](./data)).
+3. **Stop the 9.x compensation service alongside the 9.x application**—before `import` on the offline path, or before `import --final` on the online path.
 
-After the cut-over, the V10 services own the retries. Webhooks that told a team about 9.x failures move to the ops service's webhook, which tells it when an aggregate parks or spends its retries.
+After cut-over, each V10 service drives its own retries. Move 9.x failure alert webhooks to the ops service's webhook, which fires when an aggregate parks or exhausts its retries.
 
 ## View store → V10 view store
 
-The view store, which keeps the views and dashboards the view engine saves, is kept, rewritten on V10. It is a Wow service like any other, so its data moves the way any service's does: `migrate-data` imports the 9.x view history into its log.
+The view store (saving user views and dashboards for the view engine) is rewritten directly on V10. Because it is a standard Wow service, `migrate-data` imports its 9.x view history into the V10 log like any other service.
 
-The V10 view store reads that history as it is:
+The V10 view store reads imported 9.x history natively:
 
-- 9.x recorded no `kind` on a view; revision 2 of `ViewCreated` and `ViewSaved` does. Upgrade functions take the kind from the 9.x view's config, and a 9.x view whose config has none fails the read, naming the view ([Evolve Events](../guide/event-evolution) shows the upgrade).
-- 9.x's move of a view to another audience, an owner transfer, is kept as a history-only event, `ViewAudienceChanged`: the view still loads with its audience and owner, and no V10 command produces it again.
+- **View `kind` upgrade:** 9.x recorded no `kind` on views, whereas revision 2 of `ViewCreated` and `ViewSaved` requires it. Built-in `@Upgrade` functions extract `kind` from the 9.x view config; any 9.x view whose config omits it fails the read and names the view ([Evolve Events](../guide/event-evolution)).
+- **History-only audience move:** 9.x audience transfers (owner moves) remain readable via the history-only event `ViewAudienceChanged`. Views still load with their audience and owner intact, while no V10 command emits the event again.
 
-The view engine and its clients talk to the V10 view store through its V10 routes.
+Point the V10 view engine and `@ahoo-wang/wow-view-store` clients at the V10 view store routes.
 
 ## Dataset registry → analytics catalog
 
-The 9.x dataset registry described datasets for the analytics service. In V10, the control plane of analytics is the analytics catalog: it knows the warehouse's tables as sources (a table the ClickHouse sink keeps is described by its `wow_catalog` row), defines datasets as wide tables over them, and publishes each version as a ClickHouse view, which its own nodes and each service that subscribes (`wow.query.dataset.catalog.enabled: true`) serve under `/wow/dataset/<context>/<name>/query`. A dataset's rows take the caller's scope, and each column's masking follows its sources.
+In 9.x, the dataset registry described datasets for the analytics service. In V10, the analytics catalog serves as the analytics control plane:
 
-The analytics catalog is incubating: each release ships its server's image, but its modules are not published as Maven artifacts. The 9.x dataset definitions are not moved: datasets are defined again over the V10 warehouse, whose tables differ from 9.x's. A service can also declare datasets of its own tables in `META-INF/wow/dataset/` without the catalog ([ClickHouse](../operate/clickhouse#datasets)).
+- It discovers warehouse tables as sources (tables maintained by the ClickHouse sink register themselves in `wow_catalog`).
+- It defines datasets as wide tables over those sources and publishes each version as a ClickHouse view.
+- Both catalog nodes and subscribed services (`wow.query.dataset.catalog.enabled: true`) serve published datasets under `/wow/dataset/<context>/<name>/query`, enforcing caller scope on rows and source field masking on columns.
+
+The analytics catalog is incubating: each release publishes its server image, while its modules are not published as Maven artifacts. Because V10 ClickHouse warehouse tables differ from 9.x's, 9.x dataset definitions are redefined rather than migrated. Services that do not need the catalog can also declare datasets over their own tables in `META-INF/wow/dataset/` ([ClickHouse](../operate/clickhouse#datasets)).

@@ -1,0 +1,195 @@
+---
+title: Schema 内省与序列化规则
+description: Wow 编译器与 Gradle 插件从 Kotlin/Java 领域模型生成 JSON Schema、校验往返序列化、生成查询字段以及命名 Manifest 定义的完整规则。
+outline: deep
+---
+
+# Schema 内省与序列化规则
+
+本参考文档汇总了 Wow 编译器（KSP）与 `generateWowManifestFragment` 将 Kotlin/Java 领域模型转换为 JSON Schema、`<State>Properties` 查询常量以及 Manifest `$defs` 条目时的全部构建期契约。
+
+日常工作流见[Manifest 与兼容](../guide/manifest)与[编译器生成什么](../guide/generated-code)；内建标量类型的线上表示见[JSON 值](./json-values)。
+
+## 可空性与必填性 {#nullability-and-requiredness}
+
+`generateWowManifestFragment` 通过 Jackson 3（`WowJson`）检查已编译的字节码，以确保 Manifest 准确描述 Wow 在网络和存储中实际读写的内容。该任务运行在模块的 Java 工具链（`kotlin { jvmToolchain(25) }`）上，而不受 Gradle 自身 JDK 版本限制。
+
+### Bean Validation 约束 {#bean-validation-constraints}
+
+命令、事件、状态及嵌套类型上的 Jakarta Bean Validation 约束会自动映射为 JSON Schema 校验关键字，使客户端在发送请求前即可感知约束：
+
+- `@Positive` → `exclusiveMinimum: 0`
+- `@NotBlank` → `minLength: 1`
+- `@Size` → 长度或元素个数上下界（`minLength`/`maxLength`、`minItems`/`maxItems`）
+- `@Pattern` → `pattern`
+- `@Email` → `format: "email"`
+
+### 可空性 {#nullability}
+
+字段是否允许为 `null`，以 Wow 的 JSON 实际反序列化行为为准：
+
+- **Kotlin 属性**：遵循其 Kotlin 可空声明，包括类型参数（例如 `List<Long?>` 的元素可为 `null`）。从 Java 推断出的平台类型（`String!`）视为可空。
+- **Java 引用类型**：无论是否标注 Jakarta `@NotNull`、JSpecify `@NonNull` 或 `@NullMarked`，均视为可空。缺失或为 `null` 时 Wow 会读作 `null` 并按 `null` 写回；只有 Jackson 自身的标注（`@JsonSetter(nulls = FAIL)` 或创建器参数上的 `required = true`），或 Bean Validation 实现（针对命令字段/getter 上的 Jakarta `@NotNull`）才会拒绝 `null`。永不为 `null` 的值请声明为不可空 Kotlin 属性。
+- **Java 基本类型**：永不为 `null`。
+- **Java 列表元素**：由于插件无法读取 Java 类型参数的可空性，元素被描述为不可空（尽管运行时可能包含 `null`）。
+
+### 必填性 {#requiredness}
+
+属性是否必填取决于 Jackson 反序列化该类所使用的创建器（creator）：Kotlin 主构造函数、标注 `@JsonCreator` 的次构造函数或工厂方法、Java record 规范构造函数，或 Java `@JsonCreator`。
+
+- **必填**：缺省该字段会导致反序列化失败的创建器参数，包括无默认值的不可空 Kotlin 参数、Java 基本类型、被 Java 创建器转发给 Kotlin 构造函数的不可空属性，以及标有 `required = true` 的参数。
+- **可选引用类型**：Kotlin 创建器接收的引用类型（`Optional<X>`、`AtomicReference<X>`、`OptionalInt` 等 Jackson 引用类型）即便标注了 `required = true` 也非必填——缺失时读为空引用，写出时总写为 `null`。不可空 Kotlin 构造函数参数接收的 Java 引用永不为 `null`。
+- **非创建器属性**：仅在 JSON 存在该字段时赋值，因此非必填（包括子类固定传给父类的构造参数，如 `class Sub : Base("x")`）；但类体中的不可空 Kotlin 属性（`var name: String = ""`）除外，因为 Wow 总会写出它。
+- 字段或 setter 上的 `required = true` 不生效；Jackson 仅对创建器参数生效。
+
+## 往返序列化校验 {#round-trip-serialization-checks}
+
+### 命令与事件 {#commands-and-events}
+
+命令体在转发、命令主题、对端中继、Saga/定时器派生及调度等每一跳都会重新序列化；事件则直接以 Wow 的 JSON 写入日志。任何“会被类读取、却不会被写出”的值都会在传输或存储中丢失（可空时静默丢失，必填时反序列化失败）。因此 `generateWowManifestFragment` 会拒绝以下结构，并指明载荷、属性与读取位置：
+
+- 没有对应写出属性的构造函数参数；
+- 非只写的 Kotlin `private val`；
+- 有 setter 但无 getter 的属性，或构造器（builder）中构建结果类没有 getter 的属性；
+- 缺少配对 `@JsonAnyGetter` 的 `@JsonAnySetter`（类本身或其嵌套值均检查）；
+- Wow 无法反序列化的类型（如 Kotlin 函数类型，Jackson 会写出 `{}` 但无法构造）；
+- 任意深度的内部类（Kotlin `inner class`、Java 非 `static` 嵌套类）——请改为静态/普通嵌套类。
+
+**事件专属规则**：
+- 事件禁止使用只写属性（`@JsonProperty(access = WRITE_ONLY)`）；命令允许使用，因为节点重写的命令体会保留只写属性。
+- 提交节点直接用内存中的事件对象演进状态，而后续重放则读取反序列化后的 JSON。因此事件同时禁止任何经构造传入或构造后赋值、但既不写出也不读回（`@JsonIgnore`、`@JsonIgnoreProperties`、`@JvmField @Transient`）或只写不读（`@JsonProperty(access = READ_ONLY)` 含构造参数、`@JsonIgnoreProperties(allowGetters = true)`、无 `@JsonAnySetter` 的 `@JsonAnyGetter`）的成员，也禁止首次访问时才赋值的缓存字段（`private var`、Java `transient`）。请改用计算属性、`by lazy` 或基于构造参数计算的 `val`。Java 构造函数计算的 `final` 字段（无排除注解时）允许通过。
+- 使用自定义反序列化器、转换器或委托创建器（delegating creator）的类将整体放行，不再深入检查。
+
+### 状态与快照往返探测 {#states-and-snapshot-round-trip-probing}
+
+状态会被序列化至快照、集群共享状态与发布的状态事件。生成 Manifest 时会拒绝任何在快照往返中丢失数据的状态（或嵌套值）：
+
+- **只读/不写出成员**：只写属性、Kotlin `private val` 或 `internal` 属性（`internal` 编译后名称会被改编为 `region$module`，与读取名 `region` 不符）、无写出属性的构造参数/setter、无 getter 的 builder 属性、缺少 `@JsonAnyGetter` 的 `@JsonAnySetter`。机密字段请保留为正常写出属性并标注 `@Sensitive`，而非 `WRITE_ONLY`（见[脱敏与可见性](./masking-and-visibility)）。Kotlin 编译器重命名的 setter（值类改编 setter 或 `Boolean isOpen` 的 `setOpen`）会被正常接受。若将原本未写出的字段改为写出，旧快照中不会包含该字段，需按需[重建快照](../operate/replay#snapshots-rebuild-some-on-request)。
+- **无法往返的可变成员**：状态（或其嵌套对象）中任何带幕后字段的 Kotlin `var` 或非 `static`/非 `final` Java 字段，只要不能被 Wow 的 JSON 同时写出并读回即被拒绝——包括 `@JsonIgnore`（含组合注解与 mix-in）、冲突访问标记（getter `WRITE_ONLY` 配字段 `READ_ONLY`）、`@JsonIgnoreProperties`、`@JvmField @Transient`、`@JsonIgnoreType`、`@JsonIncludeProperties`、`READ_ONLY` `var`、`@JsonIgnoreProperties(allowGetters = true)`、只有 getter 的 Java `transient`、无 `@JsonAnySetter` 的 `@JsonAnyGetter`，以及 Jackson 不可见的成员（`private var` 或仅有 getter 的 `val items get() = _items` 背后的私有变量）。
+- **有损 `@JsonInclude` / `@JsonSetter`**：当可变成员因 `@JsonInclude`（`NON_NULL`/`NON_ABSENT`/`NON_EMPTY`/`NON_DEFAULT`）省略写出，或因 `@JsonSetter(nulls = SKIP / AS_EMPTY)` 跳过/替换 `null`，导致往返后值被替换为不同的构造默认值时构建失败。默认值与省略值一致的无害组合（如 `var banner: String? = null` 配 `NON_NULL`，或 `var tags: List<String> = emptyList()` 配 `NON_EMPTY`）可正常通过。
+- **样本实例探测**：构建期会用样本值构造状态及其嵌套对象执行真实往返（会运行构造函数、`init` 块、属性初始化器与访问器——请勿在初始化器中读取时钟、注册表或系统属性）。若因构造函数校验严格而无法构造样本实例，Jackson 完全不可见且无访问器/创建器/`@JsonAnySetter` 触及的成员及只写不读的 `transient` 字段仍会被拒绝；其余无法探测的成员会按类输出一条构建警告（仅在任务实际执行时打印，命中 Gradle 缓存时不打印）。
+- **`val` 中的可变集合**：对于持有 `MutableSet`、`ArrayList`、`LongArray` 等可变容器的 `val`，构建会向样本集合插入元素，若序列化 JSON 无变化（例如私有或 `@JsonIgnore` 的 `val`）则构建失败。请改为公开 `val` 或 `var`（配 `private set`）；常量使用只读接口（`Set<String>`、`List`），派生缓存使用 `by lazy`。通过公开 getter 暴露底层集合（`val items: List<Item> get() = lines`）虽能通过构建，但快照加载不匹配时会回退为日志重放；仅暴露计数（`val open get() = reserved.size - released.size`）则无法防止快照静默丢失数据。无法确切探测的情形（Java `final` 字段、`AtomicReference`/`by lazy`/未写出对象内的集合、Java 推断类型如 `Collections.synchronizedSet(…)`、无法构造的类）会输出警告。
+
+## 自定义序列化器、值类型与受限结构 {#custom-serializers-value-types-and-unsupported-shapes}
+
+### 自定义序列化器与 `@JsonValue` {#custom-serializers-and-jsonvalue}
+
+插件不会猜测自定义序列化器的输出结构。遇到以下情况时 `generateWowManifestFragment` 会中止并要求在 `wow { schemaOverrides }` 中显式声明：
+
+- 任意类、接口、抽象类或枚举上（自身或超类型）标注了 `@JsonSerialize(using = …)` 或 `converter`；
+- 属性上标注了 `@JsonSerialize(using / converter / contentUsing / contentConverter)` 或 `@JsonRawValue`（典型场景：用 `ToStringSerializer` 将 `Long` 序列化为字符串）；
+- **值类型**：带 `@JsonValue` 成员的类（自身、父类、接口 getter 或值类函数；`@JsonValue(false)` 可恢复为普通 bean）、`@JsonValue` 返回非标量的枚举，或出现在集合/数组元素、Map 值、类型参数（`Page<Holder>`）、`Optional` 或 any-getter 值中的 Kotlin `value class`。
+
+直接作为属性持有的 Kotlin `value class`（可空或计算属性皆然）默认按其成员类型描述，但以下两种形态会被拒绝：
+1. `@JsonValue` 函数返回类型与属性成员类型不同的值类；
+2. 持有无上界类型参数的泛型值类（`value class Box<T>(val value: T)`），且类型实参可能包含应用对象（`Box<Card>`、`Box<List<Card>>`），因为敏感字段可能隐藏在任意值之下。平台/标量实参（`Box<String>`、`Box<JsonNode>`）与星投影（`Box<*>`）描述为任意值；有上界参数（`Box<T : Card>`）按上界描述。
+
+标注 `@JsonUnwrapped` 的值类型同样会被拒绝——请移除 `@JsonUnwrapped` 或直接展开其底层类。
+
+### 声明 `schemaOverrides` {#declaring-schemaoverrides}
+
+键名使用 JVM 二进制类名（嵌套类写作 `Outer$Inner`），或使用 `<二进制类名>#<属性名>` 指定单个属性（以声明 Jackson 所用访问器的类为准，属性名取声明名而非 JSON 重命名后的名字）：
+
+<!-- sample: fragment -->
+
+```kotlin
+wow {
+    // 带自定义序列化器的整个类型
+    schemaOverrides.put(
+        "com.example.ledger.Ledger",
+        """{"type":"object","properties":{"owner":{"type":"string"},"lines":{"type":"array","items":{"type":"integer","format":"int64"}}},"required":["owner","lines"]}""",
+    )
+    // 带自定义序列化器的单个属性（例如 Long 使用 ToStringSerializer 写为字符串）
+    schemaOverrides.put("com.example.ledger.Order#id", """{"type":"string"}""")
+}
+```
+
+- 属性级声明优先于类型级声明；模块中未出现的键会被忽略（便于在公共 convention 插件中统一配置）。
+- 声明后的类型或属性自动成为查询叶节点（`<State>Properties` 到此为止）。
+- 对于属性级声明，生成器仍会自动补充可空性（`null`）与查询注解关键字。
+- 声明的 schema 同时服务于快照/事件查询、OpenAPI、客户端生成与兼容检查，**必须用 `x-wow-sensitive` 标明其中每个敏感字段**。构建期无法校验序列化器运行时输出是否与声明一致，请务必在同一次提交中同步修改。
+
+### 平台类型、引用类型、JSON 树与无符号值类 {#platform-types-references-trees-and-unsigned-value-classes}
+
+- **自动描述的常用标量**：`Year`（整数）、`YearMonth`、`MonthDay`、`ZoneOffset`、`TimeZone`、`Locale`、`Currency`、`URL`（字符串）、`ByteArray`（Base64）、`kotlin.time.Duration` 与 `java.time.Duration`（ISO-8601）、标准日期/时间/数值/UUID 以及 `Month`（枚举）。完整列表见[JSON 值](./json-values)。
+- **其他非对象平台类型**（`Charset`、`Path`、`AtomicLong`、包装 `kotlin.time.Duration` 的值类）会中止构建——请声明 `schemaOverrides` 或改用 `String`。
+- **引用类型**：`Optional<X>`、`AtomicReference<X>`、`Ref<T> : AtomicReference<T>` 及基本类型可选值（`OptionalInt`/`OptionalLong`/`OptionalDouble`）按其引用目标（可空）描述。固定/包装目标的引用子类（`class CardRef : AtomicReference<Card>()`）、含非目标类型参数的引用、嵌套引用、自身即引用的载荷、作为 Map 键的引用及 `@JsonUnwrapped` 引用均会被拒绝。
+- **Jackson 树**：Jackson 3 `tools.jackson.databind` 的 `ObjectNode`（`{"type":"object"}`）、`ArrayNode` 与 `JsonNode`（`{}`）无需声明。Jackson 2 `com.fasterxml.jackson.databind.JsonNode` 一律拒绝（即使声明了 `schemaOverrides`），因为 Jackson 3 会按其 getter 把它写成普通 bean。
+- **无符号数值的值类**：包装 `UInt`、`ULong`、`UShort`、`UByte` 的 Kotlin `value class` **一律拒绝**（即使声明了 `schemaOverrides`），因为 Jackson 会将其写出为有符号底层值（如 `UInt.MAX_VALUE` 写成 `-1`）且可空形式无法往返。请直接使用无符号类型，或改用包装 `Long`/`String` 的值类。
+- **含连字符的 Kotlin 属性名**（`` val `card-id` ``）：在状态、事件、命令及服务路由响应中，除非标注 `@get:JsonProperty("card-id")`（或改用无连字符属性名配 `@JsonProperty("card-id")`，或 `@JvmField`），否则构建失败——`jackson-module-kotlin` 会在第一个 `-` 处截断 getter 名称。
+
+### `@JsonUnwrapped` 规则 {#jsonunwrapped-rules}
+
+展开成员的属性会连同 `prefix`/`suffix` 展平进外层对象的 schema：
+
+- **嵌套前缀/后缀**：带 `prefix`/`suffix` 的展开成员若其类型内部又展开了成员，则构建失败（服务路由请求除外），因为 Jackson 写出内层属性时不带外层前后缀、读取时却要求携带。
+- **可空展开成员**（`Home?` 或任意 Java 成员）：在由 Jackson 默认反序列化器读取的状态、事件和命令中一律拒绝（即使声明 `schemaOverrides`），因为 `null` 写出时无任何键，读回时无法区分缺失与空对象。请改为不可空、提供自定义 `@JsonDeserialize(using = …)`（不得仅委托 `readTreeAsValue`，也不能是转换器），或改为普通嵌套属性（已存数据需升级事件 `@Revision` + `@Upgrade` 或状态修订号）。计算属性及 Jackson 不展开的类型（如 Map）可为空。
+- **读写不对称的展开成员**：在状态、事件和命令中一律拒绝（仅标 `@param:JsonUnwrapped`、参数前后缀不一致、无支持属性的构造参数、属性级序列化器或非展开反序列化器、构造参数上展开标量/集合/Map、状态/事件中只写展开、`Optional`，以及命令中属性级反序列化器/转换器）。
+- 状态的展开属性会展平为 `<State>View` 的直接字段和 `<Context>Contract` 的查询常量。
+
+### 多态、抽象类型与受限 Jackson 特性 {#polymorphism-abstract-types-and-jackson-features}
+
+- **多态类型（`@JsonTypeInfo`）**：按 `@JsonSubTypes` 或 Kotlin/Java `sealed` 类/接口的全部子类（保留类型实参）描述。以下情况会中止构建：带 `@JsonTypeInfo` 却未列子类型的开放/抽象类或接口；含非 `final`/非 `sealed` 子类的 `sealed` 类型；`use` 不是 `NAME` 或 `CLASS`；`include = EXTERNAL_PROPERTY`；或属性单独声明 `@JsonTypeInfo` 却未列子类型。
+- **类型标识风格**：支持 `PROPERTY`/`EXISTING_PROPERTY`、`WRAPPER_OBJECT`、`WRAPPER_ARRAY`（`prefixItems` 元组）。若载荷在不符合查询路径语法的键名下持有 `@Sensitive`（例如嵌套类 `WRAPPER_OBJECT` 含 `$`、`use = CLASS` 含 `.` 或特殊字符 `@JsonProperty`），构建会中止——请改用 `@JsonTypeName` 或 `include = PROPERTY`。
+- **无类型标识的抽象/接口/密封应用类型**：应用自身的接口、抽象类或无 `@JsonTypeInfo` 的 `sealed` 类型（以及 `@JsonSerialize(as = …)` / `@JsonDeserialize(as = …)`）会中止构建，除非提供 `schemaOverrides`、补充类型标识与子类型，或改用具体类。平台类型（`CharSequence`、`Number`、`Any`、集合、Map、引用）、Jackson 树及命令中的 `me.ahoo.wow.api.query` 除外；开放具体类按自身属性描述。
+- **禁止的 Jackson 注解**：`@JsonView`、`@JsonFilter`、`@JsonIdentityInfo`、`@JsonIdentityReference`、`@JsonManagedReference`、`@JsonBackReference` 会中止构建（请调整模型或声明 `schemaOverrides`）。无法往返的类（对象上的委托创建器、写为对象的枚举、无 `@JsonAnySetter` 的 `@JsonAnyGetter`、无键反序列化器的 Map 键）即便声明 `schemaOverrides` 也会被拒绝。
+- **`@JsonFormat`**：当 `shape` 改变 JSON 类型（如 `Instant` 写为数字、`BigDecimal`/`Long` 写为字符串、枚举写为序号、对象写为数组）或 `pattern` 改变默认字符串格式时构建中止——请移除 `@JsonFormat` 或声明 `schemaOverrides`。
+- **Map 键**：仅允许 Wow 标量、枚举、标量值类型、带 `@JsonKey` 的类，或标有 `@JsonSerialize(keyUsing = …)` 的属性。其他键类型（数据类、接口、`Any`、包装类的对象值类）会以 `toString()` 写出，即便声明 `schemaOverrides` 也会被拒绝。敏感值类型或 `@Sensitive` 的 `@JsonKey` 成员严禁作 Map 键。
+
+## Swagger `@Schema` 文档回退规则 {#swagger-schema-fallback-for-field-documentation}
+
+当类或属性未标注 `@Summary` 或 `@Description` 时，Wow 会自动回退读取 `io.swagger.v3.oas.annotations.media.Schema`：
+
+- `@Schema(title = …)` 作为摘要（优先级低于 `@Summary`）。
+- `@Schema(description = …)` 作为描述（优先级低于 `@Description`，高于 KDoc）。
+- 空白字符串视为未提供；未引入 Swagger 依赖时无任何影响。
+- **其余 `@Schema` 属性一律忽略**：`name`、`hidden`、`requiredMode`、`nullable`、`type`、`format`、数值边界、`defaultValue`、示例与 `deprecated` 均不改变 schema；其他 Swagger 注解也不读取。
+- **识别的目标位置**：`@get:Schema`、`@field:Schema`、Kotlin 构造参数或类体属性上的裸 `@Schema`、计算属性及继承的接口/父类属性上的 `@get:Schema`（不识别 `@set:` 与 `@setparam:`），以及 Java 字段、getter 与 record 组件。
+
+## 查询字段（`<State>Properties`）生成与 `queryLeaves` {#query-field-stateproperties-generation-and-queryleaves}
+
+当领域模块类路径包含 `wow-query-api` 时，KSP 会在字节码生成之前产出 `<State>Properties` 常量。遍历只深入 KSP 能确认 Jackson 会按普通 bean 写出的类型，其余位置止步于属性本身（仍保留属性自身常量，查询也可继续使用字符串路径 `"state.…"`）：
+
+- **普通 bean**：非枚举/对象/抽象/密封/值类、非密封接口、非列出 ≥ 2 个 `@JsonSubTypes` 的应用类或接口；超类型不含集合、Map、`CharSequence`、数值、日期或 `JsonNode`；且不含 `@JsonValue`、`@JsonFormat`、`@JsonSerialize` 或包裹式类型标识。
+- **集合**：List、Set、`SortedSet`、`Deque`、数组及 `Iterable` 会为 `elementMatch { }` 生成元素字段。类的 `Sequence` 是**编译错误**（Jackson 反序列化其元素为 Map，请改用 `List` 或 `Set`）。
+- **不生成常量的形态**：`@JsonUnwrapped` 及其内部字段、带 ≥ 2 个 `@JsonSubTypes` 的状态类、KSP 无法确定 JSON 名称的属性（`@get:JvmName`、`@get:JvmSynthetic`、`@get:java.beans.Transient`、setter 重命名、歧义构造参数注解）、`WRITE_ONLY` 属性、`@JsonIgnoreType` 属性及 `@Transient` / Java `transient` 字段。
+- **自定义查询叶节点**：若某类型由模块序列化器按标量/不透明结构写出，请在构建脚本中声明 `wow { queryLeaves.add("com.example.Audience") }` 或 `"com.example.Order#extra"`（Kotlin/Groovy 字符串中嵌套类的 `$` 需转义为 `\$`）。所有 `schemaOverrides` 键自动成为查询叶节点。
+- **Schema 交叉校验**：`generateWowManifestFragment` 会核对每个生成的常量是否真实存在于编译后的状态 schema 中，不匹配则构建失败。使用 `@JsonAnyGetter` 时请直接标在属性 getter（`@get:JsonAnyGetter`）或非属性方法上，以确保 KSP 与 Jackson 视图一致。
+
+## Manifest 命名、错误码、`$defs` 键与 `requires` {#manifest-names-codes-defs-keys-and-requires}
+
+### 标识符语法 {#identifier-grammars}
+
+因为这些名称直接构成 Kafka 主题、URL 路径和 `Wow-Wait` 跳点，编译器与所有 Manifest 读取器（`META-INF/wow/manifest.schema.json`、契约生成器、TypeScript 生成器）统一强制执行以下 ASCII 语法：
+
+| 条目 | 语法 | 示例 |
+| --- | --- | --- |
+| 上下文名 | `[a-z][a-z0-9]*(?:-[a-z0-9]+)*`（不含 `.` 和 `--`；Manifest 内唯一） | `eshop-catalog` |
+| 聚合名 | `[A-Za-z](?:[_-]?[A-Za-z0-9])*[_-]?`（不含 `.` 和连续 `_`/`-`；转小写并将 `-` 折为 `_` 后在上下文内唯一；`schedule` 与 `snapshot` 保留） | `order-item` |
+| 命令或事件名 | `[A-Za-z][A-Za-z0-9_-]*` 或 `wow(?:\.[A-Za-z][A-Za-z0-9_-]*)+` | `PlaceOrder`、`wow.lifecycle.DeleteAggregate` |
+| 订阅名 | `<处理器名>.<方法名或共享订阅名>` | `OrderProcessSaga.onOrderSubmitted` |
+| 错误码 | 点分段落 `[A-Za-z0-9][A-Za-z0-9_-]*`（不得以 `wow.` 开头） | `shop.cart.out-of-stock`、`404` |
+
+`manifest.schema.json` 同时拒绝非 32 位整数、小于 1 的 `stateRevision`/`retryAfter`、非必填路径变量、与 `retry` 矛盾的 `retryAfter`，以及名为 `owner` 或 `space` 的自定义访问属性。
+
+### `$defs` Schema 键 {#defs-schema-keys}
+
+`$defs` 键名不依赖 JVM 包名或引用位置：
+
+| 定义对象 | 键名规则 | 示例 |
+| --- | --- | --- |
+| 聚合状态 | `<context>.<aggregate>` | `shop.cart` |
+| 命令（含挂载命令）或事件 | `<context>.<aggregate>.<name>` | `shop.cart.AddItem` |
+| 系统命令 | 系统命令全名 | `wow.lifecycle.TransferOwner` |
+| `me.ahoo.wow.api` 模型类型 | `wow.<子路径>` | `wow.result.CommandResult` |
+| 值对象、枚举、多态类型/子类型、路由载荷 | `<context>.<name>`（优先 `@Name`，否则外围类名 + 简单类名） | `shop.CartItem`、`shop.Payment.Card` |
+| 泛型参数化类型 | `<键>(<实参1>,<实参2>?)`（平台类型用简单类名） | `shop.Page(shop.CartItem?)`、`shop.Box(String)` |
+
+- 同上下文内两个类碰撞同一键名会中止构建（用 `@Name` 改名或用自有类型包装）。
+- JVM 二进制类名仅保留在 `x-wow-class` 中（内部端口与契约保留，公开端口剔除），兼容检查所需的 Jackson 读取元数据关键字同样如此：`x-wow-given-up`（`@JsonIgnoreProperties`）、`x-wow-json-alias`（`@JsonAlias`）与 `x-wow-json-reader`（`own` / `partial`）。
+- 可空引用写为 `"anyOf": [{"type": "null"}, {"$ref": "#/$defs/<key>"}]`（可空标量写为 `"type": ["string", "null"]`）。手写 `schemaOverrides` 也可使用 `oneOf` 或调换顺序。
+- 订阅引用的命令（`derives`、`calls`、`rejected`、`committed`、`schedules`）在类路径可解析时写作线上全名（`<context>.<aggregate>.<Command>` 或 `wow.*`），否则保留 `#/$defs/<key>`（`source.eventSchemas` 同理）。
+
+### `requires` 能力标记 {#requires-feature-markers}
+
+当 Manifest（或其中某个上下文/聚合）语义发生变化时，可通过 `requires` 声明能力标记。所有合规读取器（JVM 宿主/构建/对端契约、`@ahoo-wang/wow-client` 的 `checkManifest`/`fetchManifest` 以及 `wow-generator`）遇到不认识的标记都会拒绝整份 Manifest，并指出层级、节点与标记名。在任意层级新增标记属于**破坏性变更**，移除标记属于**增量变更**。格式 1 尚未定义任何标记。

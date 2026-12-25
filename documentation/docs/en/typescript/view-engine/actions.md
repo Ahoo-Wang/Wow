@@ -315,7 +315,7 @@ export const refundConfirm = (_input: ActionInput, rows: readonly RecordRow[] = 
 });
 ```
 
-Declare every field the question reads in `record.rowFields`, so it is there whichever columns the view shows. A development build tells of one left out. The assistant's approval prompt says the same question, in the plural forms of the tools' language.
+Declare every field the question reads in `record.rowFields`, so it is there whichever columns the view shows. A development build tells of one left out. When an app wires [`@ahoo-wang/wow-ai-tools`](../ai-tools), the assistant's approval prompt reuses the same confirmation question in the tools' language.
 
 **A command runs on the records its dialog was opened over.** The view may read itself again while the dialog is open; `run` still receives the record as the reader saw it, so a version it sends is the one the reader answered for, and the service refuses it when the record has moved on. A record whose newest read no longer takes the action is not sent.
 

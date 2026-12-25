@@ -6,7 +6,37 @@ outline: deep
 
 # 配置服务
 
-服务的配置方式与任何 Spring Boot 应用一样：`application.yaml`、profile、环境变量和命令行参数，前缀为 `wow`。大多数键的默认值都适合生产环境。本页说明配置怎样生效，以及宿主检查什么。所有的键及其类型和默认值，见[配置项](../reference/configuration)。
+Wow 服务采用标准的 Spring Boot 配置方式（`application.yaml`、profile、环境变量与命令行参数），所有框架项位于 `wow` 前缀下。**绝大多数键已自带生产安全默认值**；而且与普通 Spring Boot 不同，Wow 会在启动期对任何未知的 `wow.*` 键、不存在的订阅/聚合名或缺失的持久化存储**快速失败**，防止拼写错误悄无声息地回退到默认值。完整键清单见[配置项](../reference/configuration)。
+
+## 生产最小配置
+
+大多数生产服务只需指定数据库、锁定 DDL 校验、在首次上线前定好 `wow.log.partitions`、按需接入 Kafka，并开启 CoSec 网关模式：
+
+```yaml
+spring:
+  application:
+    name: ordering-service
+  datasource:
+    url: jdbc:postgresql://postgres:5432/ordering
+    username: ordering
+    password: ${SPRING_DATASOURCE_PASSWORD}
+server:
+  request:
+    header:
+      forwarded:
+        strategy: web-server
+wow:
+  ddl: validate
+  log:
+    partitions: 64
+  kafka:
+    bootstrap-servers: kafka:9092
+    ddl: validate
+  cosec:
+    mode: gateway
+```
+
+其余大多数参数——状态缓存大小、自适应查询并发上限、内部端口绑定地址、对等节点 DNS 发现与快照落盘位置——都会由节点[自动推导](#what-wow-derives)。
 
 ## 值从哪里来 {#where-the-values-come-from}
 

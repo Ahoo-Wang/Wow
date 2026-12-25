@@ -6,7 +6,7 @@ outline: deep
 
 # PostgreSQL
 
-On PostgreSQL, one database holds everything a service stores: its log, its snapshots, its timers, and its checkpoints, leases, failure ledger and reservations. The log appends with one autocommitted statement per commit; under load the node gathers a partition's appends into one statement. This page connects a service, describes the tables, and sizes the pools.
+On PostgreSQL, **one database holds everything a service needs**—its event log, snapshots, timers, checkpoints, leases, failure ledger, and unique-key reservations—with zero extra coordinator or outbox table. Appends commit in one autocommitted statement and automatically batch per partition under load (reaching up to **50.3k/s** on 1 node and **81.1k/s** on 3 nodes behind a round-robin load balancer on GCP C3 VMs; see [Capacity Planning](./performance)). This page covers connecting a service, schema validation, server tuning, failover, and pool sizing.
 
 ## Connect a service
 

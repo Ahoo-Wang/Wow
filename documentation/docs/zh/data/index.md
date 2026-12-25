@@ -1,35 +1,55 @@
 ---
 title: Wow 系统中的数据
-description: Wow 系统提供查询的三种模型：快照、事件流和数据集，各自保存什么，以及查询怎样得知自己能问什么、能看到什么。
+description: 一份事件日志如何用同一种查询语言与统一的权限脱敏边界，同时驱动实时快照、审计事件流、受治理的 ClickHouse 数据集、自助工作台与安全 AI 助手。
 ---
 
 # Wow 系统中的数据
 
-每个聚合的历史都在事件日志中，被查询的数据从日志读出。Wow 系统基于三种模型提供查询，全部使用同一种[查询语言](../reference/query-language)：
+传统架构通常把业务列表、审计历史、BI 数仓与 AI 问答拆成四套互不相通的系统——各自维护一套查询语法、ETL 同步脚本和手工拷贝的权限表。在 Wow 中，**所有可查询的数据模型都源自同一份事件日志，使用同一种[查询语言](../reference/query-language)，并天然继承同一套租户隔离、访问策略与 `@Sensitive` 脱敏规则**。
 
-| 模型 | 一条记录是 | 路由 | 用来读取 |
+| 传统数据栈的痛点 | Wow 如何消除 |
+| --- | --- |
+| **业务接口、SQL 报表与 ETL 各自为政** | 快照、事件流与 ClickHouse 数据集共用同一套强类型查询语法，并通过 `GET …/query` 自描述字段与能力边界 |
+| **BI 权限失步与敏感字段泄露** | `@Sensitive` 脱敏标记与聚合 `AccessPolicy` 随 `wow_catalog` 血缘自动流入 ClickHouse 宽表；无权查看的左关联列自动置空而不扭曲主表汇总 |
+| **每个业务分析需求都要重画看板页面** | 任意查询路由或已发布数据集都可以直接接入[工作台](./workbench)、[Wow Insights](./insights) 或 5 行嵌入的 `<QuickTable />` / `<QuickAnalysis />` |
+| **直接 text-to-SQL 的 AI 机器人风险高** | 无论是 `wow-data-query` Agent Skill 还是 `@ahoo-wang/wow-ai-tools`，都只基于描述符查询，严格服从服务端的作用域与脱敏边界 |
+
+```mermaid
+flowchart LR
+    Log[("事件日志<br>唯一事实源")] --> Snap["快照<br>当前状态"]
+    Log --> Events["事件流<br>完整审计历史"]
+    Log -->|ClickHouse Sink + wow_catalog| CH[("ClickHouse<br>受治理数据集")]
+    Snap & Events & CH --> QL["统一查询语言<br>租户 · 访问策略 · @Sensitive"]
+    QL --> UI["工作台 · Wow Insights<br>QuickTable / QuickAnalysis"]
+    QL --> AI["AI 助手与 Agent<br>wow-ai-tools · wow-data-query"]
+```
+
+## 三种模型，同一种查询语言 {#three-models-one-query-language}
+
+| 模型 | 一条记录对应 | 路由 | 适用场景 |
 | --- | --- | --- | --- |
-| 快照 | 聚合的最新状态，带着它的系统字段 | `POST /<context>/<aggregate>/snapshot/query` | 事物现在是什么样：未完成的订单、按价格排列的商品 |
-| 事件流 | 聚合的一次提交，带着它的事件 | `POST /<context>/<aggregate>/events/query` | 发生了什么、何时发生：上周取消的订单、某个商品的价格变化 |
-| 数据集 | 数仓之上一张分析用表的一行 | `POST /wow/dataset/<context>/<name>/query` | 跨聚合、跨服务的分析：按地区和月份统计的销售额 |
+| 快照 | 聚合的最新状态及其系统字段 | `POST /<context>/<aggregate>/snapshot/query` | 当前状态：未完成订单、按价格排序的商品 |
+| 事件流 | 聚合的一次提交及其包含的事件 | `POST /<context>/<aggregate>/events/query` | 历史事实与审计：上周取消的订单、商品调价记录 |
+| 数据集 | 数仓分析表或宽表的一行 | `POST /wow/dataset/<context>/<name>/query` | 跨聚合、跨服务分析：按地区与月份统计销售额 |
 
-快照和事件流由拥有该聚合的服务从它自己的存储提供，提交之后即可查询。数据集从 ClickHouse Sink 根据日志填充的数仓读取，比日志稍有滞后；数据集由服务声明（[从服务发布数据集](../guide/datasets)），或在分析目录中定义（[数据集与分析目录](./datasets)）。
+快照和事件流由拥有该聚合的服务直接提供，提交后即可查询。数据集从 ClickHouse 数仓（或本地 PostgreSQL 数据集）读取，由服务本地声明（[从服务发布数据集](../guide/datasets)），或在[分析目录](./datasets)中跨服务定义与治理。
 
 ## 模型接受什么 {#what-a-model-admits}
 
-每个模型都描述自己。对它的查询路由发 `GET`，得到它的能力描述符：每个字段及其类型、过滤接受的操作符、能否排序、分组和聚合、查询能深入的集合，以及上限。描述符以自身的摘要作为 `ETag`，所以客户端可以缓存它，再用 `If-None-Match` 询问。查询要求模型不接受的东西时，会在运行之前被拒绝，每个违规都指明它的规则（[错误](../reference/query-language#errors)）。
+每个模型都自我描述。向其查询路由发送 `GET`，即可获取能力描述符：全部字段及其类型、允许的过滤操作符、是否支持排序/分组/聚合、可展开的集合以及预算上限。描述符以自身摘要作为 `ETag`，客户端可缓存并用 `If-None-Match` 校验。超出模型允许范围的查询在执行前即被拒绝，并在每个违规项中指明触发的规则（[错误](../reference/query-language#errors)）。
 
 ## 调用方看到什么 {#what-a-caller-sees}
 
-查询从不指明调用方的作用域，由服务来施加。每个调用方只读到自己租户的记录，在聚合保存所有者和空间时，还只读到自己所有者和空间的记录；被允许跨作用域行事的调用方，用 `Wow-Scope` 指明另一个作用域。数据集的行带着其主体的租户、所有者和空间，所以同样的规则在那里也成立。声明为敏感的字段，在公开端口的每个回答中都会被遮蔽：默认 `DISPLAY` 与 `CONFIDENTIAL` 字段都不能过滤或排序（开启 `wow.query.sensitivity.display-comparable: true` 可允许 `DISPLAY` 过滤和排序，`CONFIDENTIAL` 永远不能）（[身份](../concepts/identity)）。
+查询请求从不声明“我是谁”，而是由服务端根据调用方凭据自动施加作用域。每个调用方只能读取自己租户、以及聚合声明的所有者与空间内的记录；获准跨作用域的调用方通过 `Wow-Scope` 指定目标。数据集的行沿用其主体的租户、所有者与空间，且受访问策略约束的聚合来源会自动执行其 `AccessPolicy`。声明为敏感的字段在公开端口的每次回答中都会脱敏：默认 `DISPLAY` 与 `CONFIDENTIAL` 字段均不可比较或排序（开启 `wow.query.sensitivity.display-comparable: true` 可允许 `DISPLAY` 比较与排序，`CONFIDENTIAL` 永远禁止比较）（[身份](../concepts/identity)）。
 
 ## 下一步 {#where-to-go-next}
 
 | 任务 | 阅读 |
 | --- | --- |
-| 作为分析人员过滤、分组和度量 | [分析查询](./querying) |
-| 在数仓之上定义数据集，审核并发布它 | [数据集与分析目录](./datasets) |
-| 查找某个操作符、查询种类或错误 | [查询语言](../reference/query-language) |
-| 让用户构建并保存自己的视图 | [工作台](./workbench) |
-| 从 TypeScript 查询 | [读取与查询](../typescript/queries) |
-| 从服务中用 Kotlin 查询 | [查询快照](../guide/queries)、[查询事件流](../guide/event-queries) |
+| 作为分析师进行过滤、分组、窗口与指标计算 | [分析查询](./querying) |
+| 定义、治理、审批并发布跨服务宽表 | [数据集与分析目录](./datasets) |
+| 为业务租户提供自助式 BI 门户与联邦数据集 BFF | [Wow Insights 与联邦数据集](./insights) |
+| 零代码探索数据、画图表并保存共享仪表盘 | [工作台](./workbench) |
+| 用外部 Agent 问答，或在应用中嵌入 AI 助手 | [AI Agent 与助手](./agents) 与 [AI 工具](../typescript/ai-tools) |
+| 查阅全部操作符、查询类型与错误码 | [查询语言](../reference/query-language) |
+| 从 TypeScript 或 Kotlin 发起查询 | [读取与查询](../typescript/queries)、[查询快照](../guide/queries)、[查询事件流](../guide/event-queries) |

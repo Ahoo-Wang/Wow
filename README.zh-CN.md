@@ -1,19 +1,12 @@
-<p align="center" style="text-align:center;">
-  <img width="150" src="documentation/docs/public/images/logo.svg" alt="Wow"/>
+<p align="center">
+  <img width="116" src="documentation/docs/public/images/logo.svg" alt="Wow"/>
 </p>
 
 <h1 align="center">Wow</h1>
 
-> **Wow 10.0 正在本分支上预发布。** 稳定的 9.x 版本线在 [`v9`](https://github.com/Ahoo-Wang/Wow/tree/v9) 分支。
+<p align="center"><strong>领域模型即服务（Domain Model as a Service）</strong></p>
 
-<p align="center"><strong>领域模型即服务</strong></p>
-
-<p align="center">只写领域模型，就得到一个能运行的系统：它的 API、契约、客户端和读模型。</p>
-
-<p align="center">
-  <a href="https://www.kaicode.org/2026.html"><img width="280" src="documentation/docs/public/images/kaicode-2026-wow.svg" alt="KaiCode'26 Excellent Award"/></a><br/>
-  <strong>KaiCode’26 Excellent Award</strong>
-</p>
+<p align="center">用 Kotlin 写一次领域模型，自动获得事件溯源 HTTP API、PostgreSQL / MongoDB 持久化、强类型 TypeScript 客户端、可配置数据工作台与安全 AI 工具——全栈零漂移。</p>
 
 <p align="center">
   <a href="https://github.com/Ahoo-Wang/Wow/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202-4EB1BA.svg" alt="License"/></a>
@@ -22,17 +15,37 @@
   <a href="https://codecov.io/gh/Ahoo-Wang/Wow"><img src="https://codecov.io/gh/Ahoo-Wang/Wow/branch/main/graph/badge.svg?token=uloJrLoQir" alt="Codecov"/></a>
   <a href="https://github.com/Ahoo-Wang/Wow/actions/workflows/ci.yml"><img src="https://github.com/Ahoo-Wang/Wow/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
   <a href="https://kotlin.link/"><img src="https://kotlin.link/awesome-kotlin.svg" alt="Awesome Kotlin"/></a>
+  <a href="https://www.kaicode.org/2026.html"><img src="https://img.shields.io/badge/KaiCode'26-Excellent%20Award-1f6feb.svg" alt="KaiCode'26 Excellent Award"/></a>
 </p>
 
 <p align="center">
-  <a href="https://wow.ahoo.me/">English documentation</a> &middot; <a href="https://wow.ahoo.me/zh/">中文文档</a>
+  <a href="https://wow.ahoo.me/zh/">中文文档</a> &middot;
+  <a href="https://wow.ahoo.me/">English Docs</a> &middot;
+  <a href="README.md">English README</a> &middot;
+  <a href="https://wow.ahoo.me/storybook/">在线视图引擎（Storybook）</a> &middot;
+  <a href="https://wow.ahoo.me/zh/start/quickstart">快速开始</a>
 </p>
+
+> **Wow 10.0 正在 `main` 分支预发布。** 稳定的 9.x 版本线位于 [`v9`](https://github.com/Ahoo-Wang/Wow/tree/v9) 分支（[从 9.x 迁移](https://wow.ahoo.me/zh/migrate/)）。
 
 ---
 
-## 你写什么，得到什么
+## 为什么团队选择 Wow
 
-你编写一个聚合：它接收一条命令，查看自己的状态，决定发生哪些事件。
+构建一套可上线的业务系统，通常要维护六套反复漂移的层次。Wow 从同一份编译期领域模型直接衍生它们：
+
+| 传统技术栈的痛点 | Wow 的解法 |
+| --- | --- |
+| **大量 Controller、DTO、映射器与 OpenAPI 样板代码** | KSP 在编译期将聚合编译为统一的 **Manifest**，自动驱动 HTTP 路由、Jakarta 参数校验、RFC 9457 错误响应、OpenAPI 3.1 以及 Helm / Dockerfile 产物。 |
+| **双写丢失与事务外箱（Outbox）运维负担** | **日志即总线。** 追加到 PostgreSQL 或 MongoDB 事件日志是唯一的写入；快照、Saga、投影、Kafka 流与 ClickHouse 均按各自检查点消费日志，零双写风险。 |
+| **CQRS 最终一致性带来的“写后读不到”体验难题** | 调用方直接声明**多跳因果等待 `Wow-Wait` / `WaitPlan`**（支持跨 Saga、跨上下文的 SSE 进度流），告别前端盲目轮询。 |
+| **前后端接口契约持续漂移** | `wow-generator` 直接从 Manifest 生成强类型 TypeScript 命令、状态与查询客户端；CI 中的 `checkWowManifest` 自动拦截破坏性契约变更。 |
+| **独立 BI 系统割裂，数据权限与脱敏难以对齐** | 租户、归属、访问策略与敏感字段脱敏（`DISPLAY` / `CONFIDENTIAL`）只需声明一次，即在写入、快照/事件查询、ClickHouse 数据集与视图工作台中一致生效。 |
+| **临时拼凑 AI 工具、写操作重试不安全** | `@ahoo-wang/wow-ai-tools` 提供受能力描述约束的查询工具、审批式命令执行与 `outcome_unknown` 幂等重试恢复；七个 Agent Skills 规范化 AI 开发与运维流程。 |
+
+## 写一次业务模型，获得完整全栈能力
+
+只需用纯 Kotlin 编写领域决策——无需手写控制器、仓储层或运行时反射：
 
 <!-- sample: examples/quickstart/src/main/kotlin/me/ahoo/wow/example/quickstart/Account.kt#withdraw -->
 
@@ -45,7 +58,7 @@ fun onCommand(command: Withdraw): Withdrawn {
 }
 ```
 
-并且用同样的语言测试它：
+无需启动服务器，直接在真实内核上毫秒级验证业务规则：
 
 <!-- sample: examples/quickstart/src/test/kotlin/me/ahoo/wow/example/quickstart/AccountSpec.kt#withdraw -->
 
@@ -61,95 +74,168 @@ fun `a withdrawal the balance does not cover is rejected`() = aggregateSpec(mode
 }
 ```
 
-由此，Wow 给你每条命令的 HTTP 路由、每个聚合的状态读取和查询、一份 OpenAPI 文档、一个类型化的 TypeScript 客户端、每个处理函数的重试与停放，以及一份由构建检查兼容性的契约。
+**无需再写胶水代码，你立即获得：**
 
-## 为什么选择 Wow
+1. **HTTP 命令路由、RFC 9457 业务拒绝响应与内置快照查询：**
 
-- **日志就是总线。** 每次提交都追加到日志，其他一切（快照、读模型、其他上下文、数仓）都从那里跟随它。写入与它的后果之间不会丢失任何东西。
-- **你写的是决定，而不是管道。** 聚合做出决定；Saga 派生命令；投影和反应器跟随事件。路由、持久化、投递和重试都由框架负责。
-- **失败是数据。** 一再失败的处理函数会停放一个聚合，并记进台账；不会悄悄跳过任何事件，也不停止订阅。
-- **一份契约。** 路由、OpenAPI、类型化客户端、视图和兼容检查，都来自编译器写出的同一份 Manifest。
-- **读模型可以丢弃。** 每个读模型都能从日志重建，所以改变它不需要迁移。
-- **在独立云端虚拟机上实测。** [性能](https://wow.ahoo.me/zh/guide/performance)给出 GCP C3 独立多机集群（Intel Xeon Platinum 8481C、本地 NVMe SSD、单可用区 VPC）上单节点与三节点的可持续速率、峰值、水平扩展、故障恢复、存储与生态开销，以及与 Axon Framework 4 的 W A A W 对比，每个数字都注明构建、CPU 与 JDK。
+```bash
+curl -X POST localhost:8080/bank/account/alice/withdraw \
+  -H 'Content-Type: application/json' -d '{"amount":150}'
+# → 409 Conflict (application/problem+json): "code":"bank.account.insufficient-balance"
 
-## 快速开始
-
-1. 应用 Gradle 插件 `me.ahoo.wow.service`，它带来同版本的 BOM `me.ahoo.wow:wow-bom`。
-2. 编写一条命令、一个事件、一个状态和一个聚合。
-3. `./gradlew run`，然后用 `curl` 发送一条命令。
-
-[快速开始](https://wow.ahoo.me/zh/start/quickstart)用大约三十分钟带你走完。
-
-## 架构
-
-```mermaid
-flowchart LR
-    C[Clients] -->|commands| N[Service nodes]
-    N -->|decide| L[(Log)]
-    L --> S[Snapshots]
-    L --> P[Projections and reactors]
-    L --> G[Sagas]
-    G -->|commands| N
-    L -->|published streams| K[(Kafka)]
-    K --> O[Other contexts]
-    L --> W[(Warehouse)]
+curl -X POST localhost:8080/bank/account/snapshot/query \
+  -H 'Content-Type: application/json' \
+  -d '{"kind":"list","filter":{"op":"gte","field":"state.balance","value":100}}'
 ```
 
-一个服务以一个或多个节点运行在 PostgreSQL 或 MongoDB 之上；它们通过同一个存储中的租约划分日志的分区。上下文之间通过 Kafka 通信。模型见[概念](https://wow.ahoo.me/zh/concepts/)。
+2. **自动生成的强类型 TypeScript 客户端与跨服务多跳等待（`WaitPlan`）：**
 
-## 模块
+```ts
+import { WaitPlan } from '@ahoo-wang/wow-client';
+import { EshopBasketContract } from './generated/basket/index.js';
+import { EshopOrderingContract } from './generated/ordering/index.js';
 
-| 制品 | 包含 |
+const placed = await baskets.checkoutBasketOwn(
+  {},
+  {
+    wait: WaitPlan.of(
+      EshopBasketContract.Wait.committed(),
+      EshopBasketContract.Wait.handled('BasketCheckoutSaga.onBasketCheckedOut'),
+      EshopOrderingContract.Wait.committed(),
+    ),
+    timeout: 10_000,
+  },
+);
+```
+
+3. **编译期契约与交付产物：** 自动产出 `manifest.json`、OpenAPI 3.1、CI 兼容性基线门禁（`checkWowManifest`）、Helm values、Kustomize YAML 与多阶段非 root Dockerfile。
+4. **交互式数据工作台与安全 AI 工具：** 开箱即用的 [`DataWorkbench`](https://wow.ahoo.me/storybook/) 让业务方自由配置表格、分析图表与仪表盘，配合协议无关的 [`@ahoo-wang/wow-ai-tools`](typescript/wow-ai-tools) 快速接入 MCP Server 或前端智能助手。
+
+## 三大核心保证：写 · 传 · 用
+
+Wow 的每一项机制都服务于[宪法](documentation/designs/constitution.md)中的三条核心价值：
+
+- **写（至多一次的原子事实）：** 命令在无锁的单聚合通道内按序执行，凭借请求 ID 唯一键原子追加至 PostgreSQL 或 MongoDB；KSP 编译期生成绑定（协程优先、零运行时反射），租户、归属与访问权限在准入层统一守卫。
+- **传（可靠、可重放的订阅流）：** 事件日志即总线，无需事务外箱或额外消息双写。订阅依托存储租约自动扩缩与接管分区，跨上下文事件经 Kafka 投递。单条“毒丸”失败仅将**出错的那一个聚合隔离挂起（停放）**并记入异常台账（可在 Ops Console 查看与重试），绝不静默跳过事件，也不阻塞同分区其他聚合。
+- **用（一份契约，全栈零漂移）：** 聚合最新状态天然可查询，并受自适应查询舱壁保护。快照、投影、Elasticsearch 检索与 ClickHouse 数据集全部可从日志重建，且自动继承领域模型的租户隔离、访问血缘与字段脱敏规则，贯穿 TypeScript 客户端、视图引擎与 AI 工具。
+
+## 架构总览
+
+```mermaid
+flowchart TB
+    subgraph Compile["编译期契约"]
+        MODEL[Kotlin 领域模型] --> KSP[wow-compiler / KSP] --> MAN[(Manifest)]
+    end
+    subgraph Write["写入与事件日志"]
+        GW[准入 · 身份 · 授权] --> RT[分区路由] --> K[内核 · 无锁单聚合通道] --> LOG[(事件日志<br/>PostgreSQL / MongoDB)]
+    end
+    subgraph Deliver["订阅层（检查点 · 租约 · 失败停放）"]
+        LOG --> SUB[订阅运行时]
+        SUB --> SNAP[快照]
+        SUB --> PROC[Saga · 投影 · 反应器]
+        SUB --> SINK[Kafka · ClickHouse · ES]
+    end
+    subgraph Use["查询、视图与 AI"]
+        SNAP & PROC & SINK --> Q[查询引擎与舱壁] --> HTTP[HTTP / SSE / Problem+JSON]
+        HTTP --> TS[强类型 TS 客户端 · 视图引擎 · AI 工具]
+    end
+    KSP --> K
+    PROC --> GW
+    HTTP --> GW
+    MAN --> HTTP & TS
+```
+
+每个服务可由单个或多个节点组成，通过同一 PostgreSQL 或 MongoDB 中的租约自动分担分区；限界上下文之间通过 Kafka 通信。完整设计见[架构总览](https://wow.ahoo.me/zh/concepts/)。
+
+## 独立云主机实测性能
+
+以下数据均由已提交的基准测试报告自动生成，测试环境为 GCP C3 独立虚拟机（Intel Xeon Platinum 8481C、本地 NVMe SSD、单可用区 VPC、`synchronous_commit=on`、`fsync=on`、JDK 25）：
+
+| 测试场景 | 实测结果 | 说明 |
+| --- | --- | --- |
+| **单节点 PostgreSQL 17**（`pool=32`，开启 Kafka） | **50,259/s** E1 持续写入（`p99 24.7 ms`）· **17,485/s** E3 Saga 链 | 直到 `c=4,096` 并发全程零错误 |
+| **多节点水平扩展**（PG 17，开启 Kafka） | **81,136/s** 三节点轮询负载均衡（`p99 63.2 ms`）· **225,250/s** E1 / **66,322/s** E3 八节点单库上限 | 八节点触达单台 44 vCPU PG 的 WAL 同步上限（约 199k 事件流/秒，应用 CPU 尚余 36% 空闲；分区感知路由） |
+| **在线故障切换与租约恢复**（三节点 PG & MongoDB） | `SIGTERM` 优雅下线 **0** 次 Saga 等待超时（`99.997–100%` 成功）· **1.2–1.4 s** 全部 64 个租约恢复 | 覆盖 32 轮稳态与切换实测及 20.1 秒 MongoDB 暂停恢复（`fdbd9dd709`） |
+| **对比 Axon Framework 4**（同配 GCP C3，PG 17，`--no-bus`） | **2.11–2.53×** 写入吞吐 · **2.38–3.21×** Saga 链 · **≥ 6.17–6.50×** 单热点账户 | 交替 W-A-A-W 批次；**单命令堆内存分配减少 54%** |
+
+<sub>完整方法、机器配置与原始报告见[性能评测](https://wow.ahoo.me/zh/guide/performance)。透明说明：吞吐与 Axon 对比数据采自构建 `826f205a09`，该版本使用了直连 Reactor Netty 入口（后续已移除并统一走标准 WebFlux；单节点配对验证未见收益，峰值与 Axon 对比未在 WebFlux 路径上重测）；切换与恢复数据采自 `fdbd9dd709`。</sub>
+
+## 几分钟内跑起来
+
+**方式 A — 零外部依赖，直接运行内置示例（需 JDK 21+）：**
+
+```bash
+git clone https://github.com/Ahoo-Wang/Wow.git && cd Wow
+
+# 内存模式启动银行示例服务（http://localhost:8080）
+./gradlew :quickstart:run
+
+# 或在单个 JVM 内一键启动全部 5 个 eShop 微服务（catalog / basket / ordering / inventory / payment）
+./gradlew :eshop-e2e:eshopLocal
+```
+
+**方式 B — 新建自己的服务：** 在 Gradle 中应用 `id("me.ahoo.wow.service")`，编写聚合，然后跟随[快速开始](https://wow.ahoo.me/zh/start/quickstart)或[跨上下文端到端教程](https://wow.ahoo.me/zh/start/tutorial)。
+
+## 生态一览
+
+### JVM 模块
+
+| 类别 | 制品 | 用途 |
+| --- | --- | --- |
+| **核心与构建** | `wow-bom`、`wow-api`、`wow-kernel`、`wow-spring-boot`、`wow-test` | 版本清单、领域注解、KSP 生成内核模型、Spring Boot 宿主与内存测试 DSL |
+| **存储与 Sink** | `wow-postgres`、`wow-mongo`、`wow-kafka`、`wow-clickhouse`、`wow-elasticsearch` | 事件日志、快照、租约、失败台账、跨上下文传输、数仓数据集与检索 |
+| **边缘与扩展** | `wow-cosec`、`wow-cosid`、`wow-cocache`、`wow-observability`、`wow-spring-cloud` | 鉴权与身份解析、分布式 ID、跨上下文状态缓存、OpenTelemetry / Micrometer 观测 |
+
+完整制品清单见[模块与制品](https://wow.ahoo.me/zh/reference/modules)。
+
+### TypeScript 包
+
+| 包名 | 用途 |
 | --- | --- |
-| `me.ahoo.wow:wow-bom` | 每个模块的版本 |
-| `me.ahoo.wow:wow-api` | 领域代码使用的注解和类型 |
-| `me.ahoo.wow:wow-kernel` | 生成的模型所基于的内核 |
-| `me.ahoo.wow:wow-spring-boot` | Spring Boot 宿主 |
-| `me.ahoo.wow:wow-test` | 测试 DSL |
-| `me.ahoo.wow:wow-postgres`、`wow-mongo` | 后端 |
-| `me.ahoo.wow:wow-kafka`、`wow-clickhouse`、`wow-elasticsearch` | 传输、数仓、检索 |
+| `@ahoo-wang/wow-client` | 强类型命令发送（支持 `WaitPlan` / SSE）、状态读取、快照/事件/数据集查询与 Problem 解码 |
+| `@ahoo-wang/wow-generator` | 直接从服务 Manifest（或 OpenAPI 3）生成强类型客户端与契约代码 |
+| `@ahoo-wang/wow-react` | 面向 React 19 的查询、加载状态与订阅 Hooks |
+| `@ahoo-wang/wow-view-engine` | 可配置数据工作台：表格、卡片、分析图表与持久化仪表盘（[在线 Storybook](https://wow.ahoo.me/storybook/)） |
+| `@ahoo-wang/wow-view-store` | 将用户配置的视图与仪表盘持久化在 Wow 服务中 |
+| [`@ahoo-wang/wow-ai-tools`](typescript/wow-ai-tools) | 协议无关的 AI 工具层，适配 MCP Server、CLI Agent 与前端助手，内置审批机制与幂等写入恢复 |
 
-## TypeScript
+### 平台服务与示例
 
-| 包 | 作用 |
-| --- | --- |
-| `@ahoo-wang/wow-client` | 带等待的命令、状态读取和查询 |
-| `@ahoo-wang/wow-generator` | 从服务的 Manifest 生成类型化客户端 |
-| `@ahoo-wang/wow-react` | 用于查询的 React hooks |
-| `@ahoo-wang/wow-view-engine` | 可配置的数据视图：记录、分析和仪表盘 |
-| `@ahoo-wang/wow-view-store` | 保存在 Wow 服务端的视图 |
+- [**Ops 运维服务与控制台**](platform/ops)：集中查看、诊断并重试所有服务的异常停放聚合。
+- [**视图存储服务**](platform/view-store)：持久化并共享视图引擎的配置与仪表盘。
+- [**分析目录**](platform/analytics/catalog)与 [**Wow Insights**](platform/analytics/insights)：受治理的跨服务 ClickHouse 数据集与分析工作台（孵化中）。
+- [**eShop**](examples/eshop)：基于 PostgreSQL、Kafka 与 ClickHouse 的五个限界上下文服务，附完整 React Web 应用。
+- [**Quickstart**](examples/quickstart)：快速开始指南对应的可运行银行示例服务。
 
-## 平台服务与示例
+### Agent Skills
 
-- [ops 服务与控制台](platform/ops)：把每个服务停放的聚合汇集到一处。
-- [视图存储](platform/view-store)：保存的视图和仪表盘。
-- [分析目录](platform/analytics/catalog)：跨服务的数据集（孵化中）。
-- [eShop](examples/eshop)：基于 PostgreSQL、Kafka 和 ClickHouse 的五个服务，带 Web 界面。
-- [quickstart](examples/quickstart)：快速开始页面中的那个服务。
+仓库内置七个 [Agent Skills](skills)（`wow-develop`、`wow-operate`、`wow-client`、`wow-data-query`、`wow-view-definition`、`wow-view-host`、`wow-migrate`），为 AI 编程与运维 Agent 提供 Wow 10 架构护栏与标准工作流。可从 Ahoo Skills Hub 安装 `ahoo-wow-skills` 插件，或从对应发行 tag 复制 [`skills/`](skills)（详见 [Agent Skills 指南](https://wow.ahoo.me/zh/start/skills)）。
 
 ## 环境要求
 
 | 组件 | 版本 |
 | --- | --- |
-| Java | 21 |
+| Java | 构建需 JDK 21+（生产环境推荐 JDK 25） |
 | Kotlin | 2.4.21 |
 | KSP | 2.3.14 |
 | Spring Boot | 4.2.1 |
 
 ## 从 9.x 迁移
 
-[从 9.x 迁移](https://wow.ahoo.me/zh/migrate/)涵盖源码、数据和切换。9.x 版本线在 [`v9`](https://github.com/Ahoo-Wang/Wow/tree/v9) 分支上维护。
+[从 9.x 迁移](https://wow.ahoo.me/zh/migrate/)涵盖源码改写（`wow-migrate` Skill）、数据导入（`migrate-data`）与安全切换。9.x 版本线继续在 [`v9`](https://github.com/Ahoo-Wang/Wow/tree/v9) 分支维护。
 
-## Agent Skills
+## 荣誉
 
-七个 Skill 帮助 Agent 编写、运维、迁移和查询 Wow 应用：从 Ahoo Skills Hub 安装插件 `ahoo-wow-skills`，或者把某个确切 Wow tag 下的 [skills](skills) 复制到 Agent 的 Skills 目录。
+<p align="center">
+  <a href="https://www.kaicode.org/2026.html"><img width="260" src="documentation/docs/public/images/kaicode-2026-wow.svg" alt="KaiCode'26 Excellent Award"/></a><br/>
+  <strong>KaiCode’26 Excellent Award</strong>
+</p>
 
 ## 社区
 
-- 阅读[贡献指南](CONTRIBUTING.md)、[行为准则](CODE_OF_CONDUCT.md)和[安全策略](SECURITY.md)。
-- Wow 荣获 [KaiCode’26 Excellent Award](https://www.kaicode.org/2026.html)。
-- 相关项目：[CosId](https://github.com/Ahoo-Wang/CosId)、[CoSec](https://github.com/Ahoo-Wang/CoSec)、[Simba](https://github.com/Ahoo-Wang/Simba) 和 [FluentAssert](https://github.com/Ahoo-Wang/FluentAssert)。
+- 请阅读[贡献指南](CONTRIBUTING.md)、[行为准则](CODE_OF_CONDUCT.md)与[安全策略](SECURITY.md)。
+- 相关项目：[CosId](https://github.com/Ahoo-Wang/CosId)、[CoSec](https://github.com/Ahoo-Wang/CoSec)、[Simba](https://github.com/Ahoo-Wang/Simba)、[FluentAssert](https://github.com/Ahoo-Wang/FluentAssert)。
 
 ## 许可证
 
-Wow 以 [Apache 2.0 许可证](LICENSE)发布。
+Wow 采用 [Apache 2.0 许可证](LICENSE)开源。

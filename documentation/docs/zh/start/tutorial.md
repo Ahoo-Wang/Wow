@@ -1,21 +1,31 @@
 ---
-title: 教程：端到端的两个上下文
-description: 跟随一次购物篮结账在 eShop 的两个限界上下文之间变成订单，途经聚合、跨上下文的 Saga、投影、查询和 Web 界面的类型化客户端。
+title: 端到端教程：跨两个限界上下文
+description: 跟随 eShop 中一次购物篮结账跨越两个限界上下文生成订单，串联聚合、跨上下文 Saga、投影、快照查询与带多跳 WaitPlan 的自动生成 TypeScript 客户端。
 ---
 
-# 教程：端到端的两个上下文
+# 端到端教程：跨两个限界上下文
 
-[快速开始](./quickstart)构建一个服务。而一个系统由多个服务组成，每个服务都是一个拥有自己聚合的限界上下文，彼此通过命令和事件通信。本教程跟随 Wow 仓库中 eShop 的一条流程：买家对购物篮结账，购物篮变成订单，从 basket 上下文进入 ordering 上下文，再出来到读模型和网页。每个示例都是 eShop 自己的代码。
+[快速开始](./quickstart)构建了单个服务，而真实业务系统往往由多个限界上下文协同组成，每个上下文各自拥有独立数据，通过命令与事件协作。本教程沿着 Wow 仓库中 [eShop](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop) 的一条完整业务链路展开：买家提交购物篮结账，Saga 在订单上下文中创建订单，读模型生成订单摘要，React 前端借助多跳等待实时跟踪全链路，无需轮询。
 
-## 运行它 {#run-it}
+```mermaid
+flowchart LR
+    UI[React Web 界面<br/>自动生成 TS 客户端] -->|CheckoutBasket + WaitPlan| B[eshop-basket<br/>Basket 聚合]
+    B -->|BasketCheckedOut| S[BasketCheckoutSaga]
+    S -->|SubmitOrder<br/>幂等跨服务调用| O[eshop-ordering<br/>Order 聚合]
+    O -->|OrderSubmitted| P[OrderSummaryProjection]
+    O -->|OrderProcessSaga| I[eshop-inventory 与 eshop-payment]
+    P --> Q[读模型与快照查询]
+```
 
-在 Wow 仓库的克隆中，用 JDK 21，在一个 JVM 中以内存后端启动 eShop 的五个服务，它们的 topic 保留在进程内：
+## 在单个 JVM 中运行全部五个服务 {#run-all-five-services-in-one-jvm}
+
+克隆 Wow 仓库后（需 JDK 21+），一条命令即可用内存后端与进程内共享主题启动 eShop 的全部五个微服务：
 
 ```bash
 ./gradlew :eshop-e2e:eshopLocal
 ```
 
-然后把十个杯子收入库存（订单会预留它们），把两个加入 Alice 的购物篮并结账，一直等到结账所提交的订单在 ordering 上下文中提交：
+往库存入库 10 个杯子，给 Alice 的购物篮加入 2 个并结账，同时等待订单在 `eshop-ordering` 中提交完成：
 
 ```bash
 BUYER=(-H 'Wow-User: alice' -H 'Wow-Owner: alice')
@@ -31,11 +41,15 @@ echo "$ORDER" # SO-261031-1
 curl -s "localhost:8083/eshop-ordering/order/$ORDER/state" "${BUYER[@]}"
 ```
 
-一个买家有一个购物篮，它的 ID 就是买家的用户 ID，所以购物篮的路由不带 ID：它们指调用方自己的购物篮 `alice`。结账提交的订单由 ordering 上下文编号，比如 `SO-261031-1`：先是开单的日期，再是一个序号。结账等待订单在 ordering 上下文中提交，所以它的应答就是这次提交的结果，订单号就是其中的聚合 ID。为了让示例简短，开发中的服务从 `Wow-User` 和 `Wow-Owner` 请求头读取调用方；真实的服务要认证调用方（[保护部署](../operate/security)）。[eShop README](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop) 把这些服务分开运行在 Kafka 和 PostgreSQL 上。
+注意上述几条请求背后零样板代码生效的三件事：
+
+- **按归属自动路由：** 每位买家只有一个购物篮，聚合 ID 即用户 ID，因此购物篮路由无需传 `{id}`，自动定位到 `alice`。
+- **跨服务因果等待：** `Wow-Wait` 从 `eshop-basket` 提交一路跟过 `BasketCheckoutSaga` 直到 `eshop-ordering` 提交，直接返回新生成的订单号（`SO-261031-1`）。
+- **归属自动传递：** 订单自动继承结账命令的归属者 `alice`。（开发模式通过 `Wow-User` / `Wow-Owner` 请求头模拟身份；生产环境由 CoSec 或自定义 `CallerResolver` 鉴权，见[保护部署](../operate/security)。）
 
 ## 1. 购物篮做出决定 {#_1-the-basket-decides}
 
-命令用 Jakarta 约束声明它必须具有的形状，这些约束在命令准入时、任何聚合看到它之前检查；违反约束的命令以 `wow.command.invalid` 被拒绝：
+输入合法性直接写在命令数据类的 Jakarta 校验注解上，在聚合加载之前由准入层统一检查；违规请求直接返回 `400 wow.command.invalid`：
 
 <!-- sample: examples/eshop/basket/basket-api/src/main/kotlin/me/ahoo/wow/example/eshop/basket/api/basket/BasketCommands.kt#add-item -->
 
@@ -54,7 +68,7 @@ data class AddBasketItem(
 )
 ```
 
-然后 basket 上下文的 `Basket` 聚合接收这条命令，查看它的状态，并决定事件。购物篮的 ID 就是它的所有者的 ID（`@AggregateRoot(idSource = AggregateIdSource.OWNER)`），所以内核已经把每个买家限定在自己的购物篮上，添加商品时只需守卫总数量不溢出（[每个所有者一个聚合](../guide/ownership#one-aggregate-per-owner)）：
+`Basket` 标注了 `@AggregateRoot(idSource = AggregateIdSource.OWNER)`，内核已自动把每位买家隔离在自己的购物篮内（[每个所有者一个聚合](../guide/ownership#one-aggregate-per-owner)）。聚合代码只专注业务不变式：
 
 <!-- sample: examples/eshop/basket/basket-domain/src/main/kotlin/me/ahoo/wow/example/eshop/basket/domain/basket/Basket.kt#add-item -->
 
@@ -70,7 +84,7 @@ fun onCommand(command: AddBasketItem): BasketItemAdded {
 }
 ```
 
-结账拒绝空的购物篮，并把它清空到一个事件里，下面的 Saga 再把这个事件变成订单：
+结账时拒绝空购物篮，否则把当前商品列表记入 `BasketCheckedOut` 事件：
 
 <!-- sample: examples/eshop/basket/basket-domain/src/main/kotlin/me/ahoo/wow/example/eshop/basket/domain/basket/Basket.kt#checkout -->
 
@@ -84,11 +98,11 @@ fun onCommand(command: CheckoutBasket): BasketCheckedOut {
 }
 ```
 
-两个函数都不写入任何东西。内核在下一个版本以一次提交追加这些事件，或者以拒绝码拒绝这条命令（[编写聚合](../guide/aggregates)）。
+两个方法都不直接操作数据库。内核会在下一个版本原子追加事件，或按声明的业务错误码拒绝命令（[编写聚合](../guide/aggregates)）。
 
-## 2. Saga 跨入 ordering {#_2-a-saga-crosses-into-ordering}
+## 2. Saga 跨越上下文进入订单服务 {#_2-a-saga-crosses-into-ordering}
 
-basket 上下文不创建订单：订单归 ordering 上下文所有。basket 上下文中的一个 Saga 处理 `BasketCheckedOut`，并调用 ordering 上下文的 `SubmitOrder`，它从 ordering 上下文的 `*-api` jar 得知这个类：
+购物篮上下文不直接创建订单，订单归 `eshop-ordering` 拥有。`BasketCheckoutSaga` 订阅 `BasketCheckedOut`，通过 `eshop-ordering-api` 发起 `SubmitOrder`：
 
 <!-- sample: examples/eshop/basket/basket-domain/src/main/kotlin/me/ahoo/wow/example/eshop/basket/domain/basket/BasketCheckoutSaga.kt#call -->
 
@@ -101,9 +115,12 @@ suspend fun onBasketCheckedOut(event: StateTypedEvent<BasketState, BasketChecked
 }
 ```
 
-这次调用不指定订单：ordering 上下文用它的订单号生成器为创建的订单编号。`context.call` 为命令赋予一个从提交推导出的请求 ID，所以 Saga 重试时发送的是同一条命令，ordering 上下文把它当作重复命令回答，给出同一个订单和订单号，而不会创建第二个订单。`calls = [SubmitOrder::class]` 在契约中声明这次调用，没有对端处理它时，服务拒绝启动（[Saga](../guide/sagas)）。
+无需手写事务外箱或幂等去重表，这一跨服务调用在生产环境天然安全：
 
-在 ordering 上下文中，`SubmitOrder` 的约束已在准入时检查过，所以 `Order` 聚合检查各条目合计数量后记录这个订单：
+- **确定性幂等：** `context.call` 会基于购物篮提交确定性地派生请求 ID。即使节点宕机后 Saga 重试，`eshop-ordering` 也能识别重复请求并返回同一个订单，绝不会重复下单。
+- **启动期契约校验：** `@Sends(calls = [SubmitOrder::class])` 会把跨服务依赖写入 Manifest；启动时若没有对端服务承接该命令，服务将直接拒绝启动（[Saga](../guide/sagas)）。
+
+在 `eshop-ordering` 中，`Order` 校验订单商品总数后发出 `OrderSubmitted`：
 
 <!-- sample: examples/eshop/ordering/ordering-domain/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/Order.kt#submit -->
 
@@ -123,11 +140,11 @@ fun onCommand(command: SubmitOrder): OrderSubmitted {
 }
 ```
 
-从这里开始，ordering 上下文自己的 Saga 在 inventory 上下文中预留库存，并向 payment 上下文请求支付，每一步都是一条命令以及它提交的事件（[订单流程](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop#the-order-flow)）。
+随后 `OrderProcessSaga` 向 `eshop-inventory` 预留库存，`OrderPaymentSaga` 向 `eshop-payment` 发起支付（[完整订单流程](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop#the-order-flow)）。
 
-## 3. 读模型随之更新 {#_3-a-read-model-follows}
+## 3. 读模型同步跟进，快照随时可查 {#_3-a-read-model-follows-and-snapshots-stay-queryable}
 
-每个订单都无需一行代码就能从它的快照查询，但买家的订单列表需要自己的形状。一个投影跟随 ordering 上下文的日志，为每个订单维护一份摘要，并以版本作为守卫，让重放的提交永远不会让它倒退：
+每个订单无需一行投影代码即可通过内置快照路由查询。当界面需要定制化的摘要表时，可以编写一个投影跟随订单日志，并以 `version` 守卫写入，防止重放时旧版本覆盖新状态：
 
 <!-- sample: examples/eshop/ordering/ordering-domain/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/OrderSummaryProjection.kt#project -->
 
@@ -151,9 +168,9 @@ fun onEvent(event: StateEvent<OrderState>) {
 }
 ```
 
-失败的投影会重试，然后把它的那一个订单停放在失败台账中；其他订单照常进行（[投影](../guide/projections)）。摘要随时可以删除并从日志重建。
+若投影处理某个订单时持续失败，Wow 重试后仅**隔离停放该单个订单**并记入异常台账，其他订单照常处理（[投影](../guide/projections)）。因为投影源自事件日志，摘要表随时可以清空并从头重建。
 
-订单本身通过快照查询路由查询，这里查询 Alice 已支付的订单：
+直接通过快照路由查询 Alice 已支付的订单：
 
 ```bash
 curl -s -X POST localhost:8083/eshop-ordering/order/snapshot/query "${BUYER[@]}" \
@@ -161,111 +178,33 @@ curl -s -X POST localhost:8083/eshop-ordering/order/snapshot/query "${BUYER[@]}"
   -d '{"kind":"list","filter":{"op":"eq","field":"state.status","value":"PAID"}}'
 ```
 
-每个调用方只看到自己的订单：订单从创建它的命令取得了它的所有者（[查询快照](../guide/queries)）。
+请求体中无需手动传入 `buyerId`，Wow 会自动按 Alice 的归属范围过滤数据（[查询快照](../guide/queries)）。
 
-## 4. 网页等待结果 {#_4-the-web-page-waits}
+## 4. Web 前端用 TypeScript 跟踪整条链路 {#_4-the-web-page-follows-the-chain-in-typescript}
 
-eShop 的 Web 界面通过从各服务的 Manifest 生成的 TypeScript 客户端调用服务（[生成客户端](../typescript/generate)）。它的结账发送 `CheckoutBasket`，带着一个跟随整条链的等待，即途中的每个 Saga 以及它导向的提交，直到支付记录到订单上，并在每一跳到达时显示它：
-
-<!-- typecheck: skip — compiled with the rest of the eShop web UI -->
-
-<!-- sample: examples/eshop/web/src/shop/checkout.ts#checkout -->
+eShop 前端直接使用从各服务 Manifest 生成的 TypeScript 客户端（[生成客户端](../typescript/generate)）。结账后无需反复轮询订单接口，只需传入强类型 `WaitPlan` 等待订单落库——或调用 `checkoutBasketOwnStream` 以 SSE 实时接收每一跳进度：
 
 ```ts
-/**
- * Checks the buyer's own basket out, waiting for the whole chain as server-sent events:
- * `onProgress` gets each hop's result as it arrives. An admission refusal
- * (an empty basket, say) rejects with its problem (a `WowProblemError`); a hop that does
- * not succeed ends the progress with its result as the `failure`, and a chain
- * that ends before its plan does with its last result as `ended`. Neither
- * says what became of the order (a wait that timed out, a hop that failed,
- * leave it going on or where it was), so a stream over short of the paid
- * order is followed by a read of the order's state.
- *
- * A stream lost after its head rejects with `wow.command.unknown`: whether
- * the checkout committed is unknown, and checking out again with the request
- * id the rejection carries (`requestIdOf(error)`, passed as `requestId`) is
- * answered as the duplicate of a checkout that did commit.
- */
-export async function checkout(
-  clients: ShopClients,
-  onProgress: (progress: CheckoutProgress) => void,
-  signal?: AbortSignal,
-  requestId?: string,
-): Promise<CheckoutProgress> {
-  const stream = await clients.basket.basket.commands.checkoutBasketOwnStream(
-    {},
-    {
-      wait: WaitPlan.of(...CHECKOUT_TO_PAID.map((step) => step.hop)),
-      timeout: CHECKOUT_TIMEOUT,
-      signal,
-      ...(requestId === undefined ? {} : { requestId }),
-    },
-  );
-  const results: CommandResult[] = [];
-  let progress: CheckoutProgress = { results, done: false };
-  const reader = stream.getReader();
-  let finished = false;
-  const onAbort = () => {
-    void reader.cancel().catch(() => {});
-  };
-  signal?.addEventListener("abort", onAbort, { once: true });
-  try {
-    for (;;) {
-      if (signal?.aborted) break;
-      const { value, done } = await reader.read();
-      if (signal?.aborted) break;
-      if (done) {
-        finished = true;
-        break;
-      }
-      results.push(value);
-      progress = {
-        results: [...results],
-        orderId: progress.orderId ?? orderIdOf(value),
-        failure:
-          value.status === CommandResultStatus.SUCCEEDED ? undefined : value,
-        ended: value.chainEnded ? value : undefined,
-        done: false,
-      };
-      onProgress(progress);
-      if (progress.failure || progress.ended) break;
-    }
-  } finally {
-    signal?.removeEventListener("abort", onAbort);
-    if (!finished) {
-      await reader.cancel().catch(() => {});
-    }
-    reader.releaseLock();
-  }
-  if (signal?.aborted) {
-    throw signal.reason ?? new DOMException("Aborted", "AbortError");
-  }
-  const over = { ...progress, done: true };
-  if (progress.orderId !== undefined && !isPaid(over)) {
-    const order = await clients.ordering.order.state
-      .get(progress.orderId, { signal })
-      .catch(() => undefined);
-    if (signal?.aborted) {
-      throw signal.reason ?? new DOMException("Aborted", "AbortError");
-    }
-    if (order)
-      progress = {
-        ...progress,
-        order: {
-          status: order.state.status,
-          cancelReason: order.state.cancelReason,
-        },
-      };
-  }
-  progress = { ...progress, done: true };
-  onProgress(progress);
-  return progress;
-}
+import { WaitPlan } from '@ahoo-wang/wow-client';
+import { EshopBasketContract } from './generated/basket/index.js';
+import { EshopOrderingContract } from './generated/ordering/index.js';
+
+const placed = await baskets.checkoutBasketOwn(
+  {},
+  {
+    wait: WaitPlan.of(
+      EshopBasketContract.Wait.committed(),
+      EshopBasketContract.Wait.handled('BasketCheckoutSaga.onBasketCheckedOut'),
+      EshopOrderingContract.Wait.committed(),
+    ),
+    timeout: 10_000,
+  },
+);
+console.log(`Order ${placed.ref.id} committed at version ${placed.version}`);
 ```
 
-准入时的拒绝，比如购物篮为空，会带着它的 problem reject；没有成功的一跳会带着它的结果结束进度；被 Saga 提前结束的链，比如支付被拒，会以那些不会到来的跳结束（[发送命令](../typescript/commands)）。
+若命令在准入阶段被拒绝（例如购物篮为空），调用会直接抛出强类型 `WowProblemError`。使用 `checkoutBasketOwnStream` 跟踪更长的跨服务链路时（eShop 界面全程跟踪 15 跳直到订单 `PAID`），每到达一跳都会实时推送结果；如果下游 Saga 提前结束流程（例如支付被拒），流会携带 `chainEnded` 清晰收尾，并列出不再执行的剩余步骤（[发送命令](../typescript/commands)）。包含取消控制与 `wow.command.unknown` 幂等重试的完整生产代码见 [`examples/eshop/web/src/shop/checkout.ts`](https://github.com/Ahoo-Wang/Wow/blob/main/examples/eshop/web/src/shop/checkout.ts)。
 
-## 你看到了什么 {#what-you-have-seen}
+## 回顾刚刚发生的一切 {#what-you-just-saw}
 
-两个上下文，各自是一个有自己日志的服务，在聚合之外什么都没写：路由、跨上下文的命令、重复检查、读模型的重试、查询和类型化客户端都来自领域模型。下一步：在[开发指南](../guide/)中深入了解其中的每一项，或者在[运行 Wow](../operate/) 中部署它们。
+跨越两个独立部署、各自拥有事件日志的服务，双方团队没有写一行 REST 控制器、事务外箱表、幂等去重表、手动归属过滤条件或手写 HTTP 客户端。下一步：深入阅读[开发指南](../guide/)、体验 [TypeScript 与视图引擎](../typescript/)，或在[运行 Wow](../operate/)中了解生产部署。

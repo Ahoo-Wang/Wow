@@ -74,7 +74,7 @@ Each term has one meaning across these pages. The second column is the term the 
 | Query model | 查询模型 | One of the three kinds of record queries read: `snapshot`, `events` and `dataset`. See [Read models](../concepts/read-models#three-query-models). |
 | Reactor | 反应器 | A processor that performs an effect for each commit and sends no commands. |
 | Receipt | 回执 | The message a context sends back on the sender's receipts topic when a command from another context is rejected, or on success when asked. See [Between contexts](../concepts/cross-context#commands-to-another-context). |
-| Rejection | 拒绝 | The outcome of a command that decide refused, with an error code, a message and optional field violations; nothing is written. |
+| Rejection | 拒绝 | The outcome of a command that decide refused, with an error code, a message and optional field violations; writes nothing unless the rejection carries events (`reject(code, message, events)`). |
 | Request facts | 请求事实 | The facts about a request admission records with the command, such as the authenticated application. See [Identity](../concepts/identity#request-facts). |
 | Request id | 请求 ID | The idempotency key of one business request; the same request id commits at most once per tenant and aggregate type (per partition on MongoDB). |
 | Reserved key | 预留键 | A unique key, such as a user name, that decide reserves across aggregates in the log's store. |

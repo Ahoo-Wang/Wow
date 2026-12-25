@@ -13,7 +13,7 @@
 
 import {DefaultTheme} from "vitepress/types/default-theme";
 
-// 视图引擎的指南自成一组，与 TypeScript 客户端和各包的参考并列。
+// 指南优先（客户端、视图引擎、AI 工具），随后是折叠的各包参考。
 const viewEngineGuides: DefaultTheme.SidebarItem = {
     base: '/zh/typescript/view-engine/',
     text: '视图引擎',
@@ -26,6 +26,14 @@ const viewEngineGuides: DefaultTheme.SidebarItem = {
         {text: '主题', link: 'theming'},
         {text: '可访问性', link: 'accessibility'},
         {text: '内容安全策略', link: 'csp'},
+    ],
+}
+
+const aiToolsGuides: DefaultTheme.SidebarItem = {
+    base: '/zh/typescript/',
+    text: 'AI 工具',
+    items: [
+        {text: 'AI 工具（wow-ai-tools）', link: 'ai-tools'},
     ],
 }
 
@@ -72,14 +80,10 @@ const viewEngineReference: DefaultTheme.SidebarItem[] = [
     },
 ]
 
-// 还没有页面的组不出现在侧边栏里。
-const viewEngine: DefaultTheme.SidebarItem[] = [viewEngineGuides, ...viewEngineReference]
-
-// TypeScript 客户端区域共用一个侧边栏：指南加上各个包的参考。
 const typescriptZh: DefaultTheme.SidebarItem[] = [
     {
         base: '/zh/typescript/',
-        text: 'TypeScript',
+        text: 'TypeScript 客户端',
         items: [
             {text: '概览', link: 'index.html'},
             {text: '生成客户端', link: 'generate'},
@@ -92,6 +96,8 @@ const typescriptZh: DefaultTheme.SidebarItem[] = [
             {text: '排障', link: 'troubleshooting'},
         ],
     },
+    viewEngineGuides,
+    aiToolsGuides,
     {
         base: '/zh/reference/typescript/wow-client/',
         text: 'wow-client',
@@ -139,7 +145,7 @@ const typescriptZh: DefaultTheme.SidebarItem[] = [
             {text: '符号索引', link: 'symbols'},
         ],
     },
-    ...viewEngine,
+    ...viewEngineReference,
 ]
 
 export const sidebarZh: DefaultTheme.Sidebar = {
@@ -147,43 +153,63 @@ export const sidebarZh: DefaultTheme.Sidebar = {
     '/zh/reference/typescript/': typescriptZh,
     '/zh/data/': [
         {
-            text: '数据',
+            text: '数据与 AI',
             base: '/zh/data/',
             items: [
                 {text: 'Wow 系统中的数据', link: 'index.html'},
                 {text: '分析查询', link: 'querying'},
                 {text: '数据集与分析目录', link: 'datasets'},
-                {text: '让 Agent 回答', link: 'agents'},
+                {text: 'Wow Insights 与联邦 BFF', link: 'insights'},
                 {text: '工作台', link: 'workbench'},
+                {text: '让 Agent 回答', link: 'agents'},
+                {text: 'AI 工具（wow-ai-tools）', base: '/zh/typescript/', link: 'ai-tools'},
             ],
         },
     ],
     '/zh/operate/': [
         {
             base: '/zh/operate/',
-            text: '运维',
+            text: '部署与配置',
             items: [
                 {text: '运行 Wow', link: 'index.html'},
                 {text: '部署模型', link: 'topology'},
                 {text: '配置服务', link: 'configuration'},
+                {text: 'Kubernetes', link: 'kubernetes'},
+                {text: 'Spring Cloud 服务发现', link: 'spring-cloud'},
+            ],
+        },
+        {
+            base: '/zh/operate/',
+            text: '存储与 Sink',
+            items: [
                 {text: '选择存储', link: 'choosing-storage'},
                 {text: 'PostgreSQL', link: 'postgresql'},
                 {text: 'MongoDB', link: 'mongodb'},
                 {text: 'Kafka', link: 'kafka'},
                 {text: 'ClickHouse', link: 'clickhouse'},
-                {text: 'Kubernetes', link: 'kubernetes'},
-                {text: 'Spring Cloud 服务发现', link: 'spring-cloud'},
+                {text: 'Elasticsearch', link: 'elasticsearch'},
+            ],
+        },
+        {
+            base: '/zh/operate/',
+            text: '安全与控制台',
+            items: [
+                {text: '保护部署', link: 'security'},
+                {text: 'ops 服务与控制台', link: 'ops-console'},
+                {text: '数据目录控制台', link: 'analytics-catalog-console'},
+            ],
+        },
+        {
+            base: '/zh/operate/',
+            text: '上线后运维',
+            items: [
                 {text: '健康、指标与追踪', link: 'observability'},
                 {text: '伸缩与容量', link: 'scaling'},
                 {text: '容量规划', link: 'performance'},
-                {text: 'Elasticsearch', link: 'elasticsearch'},
                 {text: '备份与恢复', link: 'backup'},
                 {text: '重建与重放', link: 'replay'},
                 {text: '升级部署', link: 'upgrades'},
                 {text: '故障排查', link: 'troubleshooting'},
-                {text: '保护部署', link: 'security'},
-                {text: 'ops 服务与控制台', link: 'ops-console'},
-                {text: '数据目录控制台', link: 'analytics-catalog-console'},
             ],
         },
     ],
@@ -312,6 +338,7 @@ export const sidebarZh: DefaultTheme.Sidebar = {
                 {text: '订阅、失败与重放', link: 'subscriptions'},
                 {text: '读模型', link: 'read-models'},
                 {text: '一份契约：Manifest', link: 'contract'},
+                {text: '从模型到视图、分析与 AI', link: 'views-datasets-ai'},
                 {text: '身份、租户与访问', link: 'identity'},
                 {text: '上下文之间', link: 'cross-context'},
             ],
@@ -320,22 +347,46 @@ export const sidebarZh: DefaultTheme.Sidebar = {
     '/zh/reference/': [
         {
             base: '/zh/reference/',
-            text: '参考',
+            text: '协议与核心规范',
             items: [
                 {text: '术语表', link: 'glossary'},
                 {text: 'HTTP API', link: 'http'},
                 {text: '查询语言', link: 'query-language'},
-                {text: '指标、Span 与健康', link: 'observability'},
                 {text: '线上协议', link: 'protocols'},
-                {text: 'migrate-data 命令行', link: 'migrate-data'},
+                {text: 'JSON 中的值', link: 'json-values'},
+                {text: '指标、Span 与健康', link: 'observability'},
+            ],
+        },
+        {
+            base: '/zh/reference/',
+            text: '契约与编译规则',
+            items: [
+                {text: 'Schema 与序列化', link: 'schema-and-serialization'},
+                {text: '兼容性规则', link: 'compatibility-rules'},
+                {text: '脱敏与可见性', link: 'masking-and-visibility'},
+                {text: '重试与幂等', link: 'retry-and-idempotency'},
+                {text: 'Test DSL 参考', link: 'test-dsl'},
+            ],
+        },
+        {
+            base: '/zh/reference/',
+            text: '自动生成参考',
+            items: [
                 {text: '配置项', link: 'configuration'},
                 {text: '模块配置项', link: 'module-configuration'},
                 {text: '错误码', link: 'error-codes'},
                 {text: '注解', link: 'annotations'},
                 {text: 'Manifest 格式', link: 'manifest'},
-                {text: 'JSON 中的值', link: 'json-values'},
                 {text: '模块与制品', link: 'modules'},
                 {text: 'API 级别', link: 'api-levels'},
+            ],
+        },
+        {
+            base: '/zh/reference/',
+            text: '命令行与 TypeScript',
+            items: [
+                {text: 'migrate-data 命令行', link: 'migrate-data'},
+                {text: 'TypeScript 包参考', link: 'typescript/'},
             ],
         },
     ],

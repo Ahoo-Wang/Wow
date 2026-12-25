@@ -1,68 +1,52 @@
 ---
 title: Architecture Overview
-description: What Wow does for a domain model, the rules it follows, and the five planes a command and its events pass through.
+description: How Wow turns a single domain model into a full-stack, event-sourced system across five planes—Write, Deliver, and Use—with zero drift.
 ---
 
 # Architecture Overview
 
-Wow lets you write only the domain model and get a system you can run in production. This page explains what that system is made of and why it is shaped that way. Each section links to a page that goes deeper.
+Most service architectures force teams to describe the same business rules five times: in database schemas, REST controllers, OpenAPI specs, frontend TypeScript clients, BI ETL pipelines, and AI tool definitions. Each copy drifts, and wiring them together takes more code than the domain itself.
 
-## Three jobs
+Wow reverses that equation. You write only the domain model, who may touch what, and what you want to see. Everything else—routes, contracts, typed clients, queries, governed views, analytics datasets, and AI tools—is derived from that single source of truth. For the business case, before/after comparison, and benchmark numbers, see [Why Wow](../start/why-wow) and [Performance](../guide/performance).
 
-Everything Wow does serves one of three jobs:
+## Three Constitutional Values
 
-1. **Write.** Turn a request into a change of state; however often it is retried with the same request id, the state changes at most once. A command is decided against the latest committed state, and its events are committed in one atomic append. When two writers race, the version of the aggregate decides which one wins.
-2. **Deliver.** Hand each subscription, from its start position on, every committed fact it subscribes to at least once, the facts of one aggregate in order. Under a new name, a handler can read again from the beginning.
-3. **Use.** Derive the HTTP routes, the clients, the queries, the views and the dashboards from the same model, without more code and without a separate BI system.
+Every mechanism in Wow exists to deliver one of three guarantees:
 
-The yardstick is simple: every line you write outside the domain model is a line Wow owes you, and every mechanism in Wow must follow from one of the three jobs.
+1. **Write** — Turn a request into committed state changes atomically. Retrying with the same request ID changes state at most once, and optimistic versioning resolves concurrent writers without lost updates.
+2. **Deliver** — Hand every subscription each committed fact at least once from its checkpoint, ordered per aggregate. When a handler fails repeatedly, Wow parks only that one aggregate so nothing is silently skipped and nothing else stalls.
+3. **Use** — Derive HTTP routes, OpenAPI, typed TypeScript clients, snapshot and event queries, interactive View Engine workbenches, governed ClickHouse datasets, and safe AI tools from the same model—with zero manual glue code.
 
-## The rules
+## Five Planes, One Source of Truth
 
-These rules hold everywhere in Wow. The concept pages explain each of them.
-
-| Rule | What it means |
-| --- | --- |
-| One write | The append to the log is the only write. Snapshots, projections, indexes, published streams and the warehouse are all derived by reading the log. |
-| The log is the bus | Inside a bounded context, a subscription is a reader of the log with a checkpoint. Between contexts, events travel on published streams. There is no separate event bus. |
-| Decide, then evolve | A command function decides which events happen. An evolve function applies an event to the state and does no I/O. |
-| Bound at compile time | The compiler generates the bindings between your functions and the runtime. Nothing is discovered by reflection or classpath scanning at run time. |
-| Identity is a value | An aggregate is addressed by one value: context, aggregate type, tenant and id. It is decided once, at admission. Every unique key includes the tenant, unless it is reserved across tenants. |
-| Read models replay | Every subscription has a checkpoint, so every read model can be rebuilt or backfilled from the log. |
-| Failures are data | A handler that keeps failing parks the one aggregate it failed on and records why. Nothing is skipped in silence. |
-| One contract | The Manifest is the single description of a service. HTTP routes, OpenAPI, the TypeScript client, the views and the agent Skills are derived from it. |
-| Host-neutral | The runtime does not depend on Spring. Spring Boot is one host. |
-| State is a read model | The latest state of each aggregate, the snapshot, is queryable as it is. You do not write a projection to read it. |
-
-## Five planes
-
-A command enters at the edge, is decided and appended, and its events flow on to everything that derives from them.
+A command enters at the edge, is decided against the latest state, and appends once to the event log. Every downstream capability—snapshots, workflows, analytics, UI workbenches, and AI assistants—flows from the log and the compiled Manifest.
 
 ```mermaid
 flowchart TB
-    subgraph Contract[Contract plane]
-        MODEL[Domain model]
-        COMPILER[Compiler]
+    subgraph Contract[Contract Plane]
+        MODEL[Domain Model<br/>Kotlin Aggregates & Processors]
+        COMPILER[KSP Compiler]
         MANIFEST[(Manifest)]
     end
-    subgraph Write[Write plane]
-        GATEWAY[Admission<br/>identity · authorization]
-        ROUTER[Router]
-        KERNEL[Kernel<br/>decide · evolve · append]
+    subgraph Write[Write Plane]
+        GATEWAY[Admission<br/>Identity · Authorization]
+        ROUTER[Partitioned Router]
+        KERNEL[Kernel<br/>Decide · Evolve · Append]
     end
-    LOG[(Event log<br/>one per context · partitioned)]
-    subgraph Flow[Subscription plane]
-        SUBS[Subscriptions<br/>leases · checkpoints · parking]
+    LOG[(Event Log<br/>One per Context · Partitioned)]
+    subgraph Flow[Subscription Plane]
+        SUBS[Subscriptions<br/>Leases · Checkpoints · Per-Aggregate Parking]
         SNAP[Snapshots]
-        PROCESSORS[Projections · sagas · reactors]
+        PROCESSORS[Projections · Sagas · Reactors]
         SINKS[Sinks<br/>Kafka · ClickHouse · Elasticsearch]
     end
-    subgraph Read[Read plane]
-        QUERY[Queries]
-        EDGE[HTTP]
-        UI[TypeScript client · views · consoles]
+    subgraph Use[Read & Use Plane]
+        QUERY[Unified Query Engine<br/>Snapshots · Events · Datasets]
+        EDGE[HTTP API & OpenAPI]
+        CLIENTS[TypeScript Client · View Engine · AI Tools]
+        CONSOLES[Ops · Analytics Catalog · Insights]
     end
-    CHANNEL[Internal port<br/>forwarding · signals]
+    CHANNEL[Internal Port<br/>Forwarding · Wait Signals · Service Calls]
 
     MODEL --> COMPILER --> MANIFEST
     COMPILER --> KERNEL
@@ -70,37 +54,36 @@ flowchart TB
     LOG --> SUBS --> SNAP & PROCESSORS & SINKS
     PROCESSORS --> GATEWAY
     SNAP & PROCESSORS & SINKS --> QUERY --> EDGE
-    MANIFEST --> EDGE & UI
+    MANIFEST --> EDGE & CLIENTS & CONSOLES
     ROUTER <-.-> CHANNEL
     SUBS -.-> CHANNEL
 ```
 
-| Plane | What it does | Read more |
+| Plane | What it eliminates | Go deeper |
 | --- | --- | --- |
-| Contract | The compiler turns your aggregates and processors into bindings and a Manifest. | [Deciding and evolving](./programming-model), [One contract](./contract) |
-| Write | Admission establishes who is calling and on which aggregate; the router picks the node; the kernel decides, evolves and appends. | [Writing: admission to append](./write-path), [Identity, tenancy and access](./identity) |
-| Log | Each bounded context has one partitioned, ordered log. It is the only source of truth. | [The log is the bus](./event-log) |
-| Subscription | Snapshots, projections, sagas, reactors and sinks all read the log, each with its own checkpoint. | [Subscriptions, failures and replay](./subscriptions), [Waiting for outcomes](./waits) |
-| Read | Queries read snapshots, event streams and datasets; the HTTP edge and the TypeScript client are derived from the Manifest. | [Read models](./read-models) |
+| **Contract** | Manual controllers, OpenAPI drift, hand-written clients, and runtime reflection | [Deciding and Evolving](./programming-model), [One Contract: the Manifest](./contract) |
+| **Write** | Lost updates, duplicate side effects on retries, and scattered auth checks | [Writing: Admission to Append](./write-path), [Identity, Tenancy and Access](./identity) |
+| **Log** | Dual-write bugs, transactional outbox tables, and separate internal message buses | [The Log Is the Bus](./event-log) |
+| **Subscription** | Poison-pill outages, silent DLQ drops, and painful read-model migration scripts | [Subscriptions, Failures and Replay](./subscriptions), [Waiting for Outcomes](./waits) |
+| **Read & Use** | Boilerplate CRUD projections, separate BI stacks, and unsafe ad-hoc AI wrappers | [Read Models](./read-models), [From Model to Views, Analytics & AI](./views-datasets-ai) |
 
-The nodes of one service talk to each other over one internal channel, the cluster channel, which forwards a command to the node that owns its aggregate. The signals that complete a wait go straight to the node the command came from. Services talk to each other through published event streams and command topics on Kafka, or through a synchronous call to the other service's internal port. [Between contexts](./cross-context) explains when to use which.
+## Deployment Footprint
 
-## Where Wow runs
+All services of a Wow system run in one cluster and listen on two ports:
 
-All the services of one system run in the same cluster and can call each other directly. Each service listens on two ports: a public port for its HTTP API, and an internal port for the cluster channel, wait signals and calls from other services. The internal port is never exposed outside the cluster; every request to it names the service it comes from (`Wow-Service`), and since it takes no token, the network policy that keeps it inside the cluster is its boundary.
+- **Public port**: serves the HTTP API derived from the Manifest (typically fronted by a gateway or CoSec).
+- **Internal port**: serves intra-service command forwarding, low-latency wait signals, and service-to-service calls. It is never exposed outside the cluster; network policy is its boundary ([The internal port](./identity#the-internal-port)).
 
-A service needs a log backend, PostgreSQL or MongoDB. Kafka is needed once events or commands cross contexts. ClickHouse is needed for datasets and analytics.
+Each service needs **PostgreSQL** or **MongoDB** for its event log. Add **Kafka** when events or commands cross bounded contexts ([Between Contexts](./cross-context)), **ClickHouse** for cross-service analytics datasets, and **Elasticsearch** when you need full-text search.
 
-## What Wow guarantees
+## Guided Reading Path
 
-These are the acceptance criteria the architecture is held to:
+Start with the pages that match what you want to understand next:
 
-1. A crash at any moment loses no committed fact.
-2. Every read model, the snapshots included, can be rebuilt from the start of the log.
-3. Two tenants that use the same aggregate id do not affect each other.
-4. In steady state, the read load on storage does not grow with the number of subscriptions. Only a subscription that is catching up reads more.
-5. Outside the domain model, you write no infrastructure code.
+- **How you model business rules**: [Deciding and Evolving](./programming-model) → [The Log Is the Bus](./event-log)
+- **How writes stay fast and consistent**: [Writing: Admission to Append](./write-path) → [Waiting for Outcomes](./waits)
+- **How workflows survive failure and change**: [Subscriptions, Failures and Replay](./subscriptions) → [Between Contexts](./cross-context)
+- **How one model powers UIs, analytics, and AI**: [Read Models](./read-models) → [One Contract: the Manifest](./contract) → [From Model to Views, Analytics & AI](./views-datasets-ai)
+- **How multi-tenant security stays unified**: [Identity, Tenancy and Access](./identity)
 
-## Terms
-
-The [glossary](../reference/glossary) defines every term these pages use, with the Chinese term the Chinese pages use for it.
+Every term used across these pages is defined in the [Glossary](../reference/glossary).

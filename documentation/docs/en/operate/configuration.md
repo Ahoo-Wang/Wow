@@ -6,7 +6,37 @@ outline: deep
 
 # Configure a Service
 
-A service is configured as any Spring Boot application is: `application.yaml`, profiles, environment variables and command-line arguments, under the prefix `wow`. Most keys have defaults that fit production. This page explains how the configuration takes effect and what the host checks. [Configuration Keys](../reference/configuration) lists every key, with its type and default.
+A Wow service uses standard Spring Boot configuration (`application.yaml`, profiles, environment variables, CLI arguments) under the `wow` prefix. **Most keys ship with production-safe defaults**—and unlike plain Spring Boot, Wow **fails fast at startup** on any unknown `wow.*` key, nonexistent subscription/aggregate name, or missing durable store so typos never silently fall back to defaults. [Configuration Keys](../reference/configuration) lists every key with its type and default.
+
+## Minimal production configuration
+
+Most production services only need to choose a store, lock DDL validation, pin `wow.log.partitions` before first launch, connect Kafka (if crossing contexts), and enable CoSec gateway mode:
+
+```yaml
+spring:
+  application:
+    name: ordering-service
+  datasource:
+    url: jdbc:postgresql://postgres:5432/ordering
+    username: ordering
+    password: ${SPRING_DATASOURCE_PASSWORD}
+server:
+  request:
+    header:
+      forwarded:
+        strategy: web-server
+wow:
+  ddl: validate
+  log:
+    partitions: 64
+  kafka:
+    bootstrap-servers: kafka:9092
+    ddl: validate
+  cosec:
+    mode: gateway
+```
+
+Everything else—state cache size, adaptive query concurrency, internal host binding, peer DNS discovery, and snapshot placement—is [derived automatically](#what-wow-derives).
 
 ## Where the values come from
 

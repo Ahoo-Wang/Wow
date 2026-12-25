@@ -5,7 +5,11 @@ description: Put the view engine into a React application — one engine over V1
 
 # Host the Engine
 
-Once the definitions are written, the application wires them in: one engine with its sources and store, and one `ViewHost` around the pages that bridges the engine to the application's router, language, theme and commands. This page goes through each part.
+Once your definitions are ready—or when you discover published datasets at run time—the application wires them in. Pick the wiring style that fits your app:
+
+- **L1 (Zero-boilerplate embed):** Drop `<QuickTable />` or `<QuickAnalysis />` straight into a page without creating an engine or `ViewHost` ([View Engine Concepts](./#progressive-adoption-l1-l2-l3)).
+- **L2 (One-stop app factory):** Call `createWowViewApp({ fetcher, datasets: true, store: { kind: 'auto', ... } })` and pass `<ViewHost app={app} />` to wire `ViewEngine`, runtime dataset discovery and view-store probing in one step ([below](#one-stop-app-factory-createwowviewapp)).
+- **L3 (Full manual wiring):** Construct `ViewEngine`, `ViewHost`, `bind(...)`, router ports, actions and embeds individually—walked through below.
 
 <!-- typecheck-generated: examples/eshop/web/src/generated/ordering -->
 
@@ -23,8 +27,44 @@ flowchart LR
     Theme["preset or host theme, colorMode"] --> Host
     Engine --> Host
     Bindings --> Host
-    Host --> Pages["DataWorkbench, DashboardWorkbench,<br>EmbeddedView, EmbeddedDashboard"]
+    Host --> Pages["DataWorkbench, DatasetWorkbench,<br>DashboardWorkbench, EmbeddedView"]
 ```
+
+## One-stop app factory (`createWowViewApp`) {#one-stop-app-factory-createwowviewapp}
+
+When your app serves runtime-discovered datasets (`GET /wow/dataset`, optionally federated behind `wow.bff.datasets.*`) alongside static definitions, `createWowViewApp` replaces manual `ViewEngine` + `DatasetClient` + `DatasetResources` + `ViewStore` setup with one call:
+
+```ts
+import { Fetcher } from '@ahoo-wang/fetcher';
+import { createWowViewApp } from '@ahoo-wang/wow-view-engine/ui/workbench';
+import { WowDatasetWordings, WowViewStore } from '@ahoo-wang/wow-view-store';
+
+const fetcher = new Fetcher({ baseURL: '/api', timeout: 30_000 });
+
+export const viewApp = createWowViewApp({
+  fetcher,
+  datasets: {
+    wordings: new WowDatasetWordings({ fetcher }),
+    route: (dataset, instanceId) =>
+      instanceId
+        ? `/datasets/${dataset.id}?view=${encodeURIComponent(instanceId)}`
+        : `/datasets/${dataset.id}`,
+  },
+  store: {
+    kind: 'auto',
+    remote: new WowViewStore({ fetcher }),
+    fallback: 'local',
+  },
+});
+
+// Probes GET /view-store/capabilities once and discovers GET /wow/dataset.
+void viewApp.ready();
+```
+
+Pass `<ViewHost app={viewApp} ...>` so `ViewHost` subscribes to discovered dataset routes and bindings automatically. If you manage `ViewEngine` manually instead, attach `new DatasetResources(engine, { catalogs: { ...datasetCatalogOf(new DatasetClient({ fetcher })), wordings: new WowDatasetWordings({ fetcher }) } })` and call `await datasets.refresh()`.
+
+> [!TIP] Wiring an in-app AI assistant
+> Wrap `<ViewHost>` with `<ToolRegistryProvider registry={registry}>` from `@ahoo-wang/wow-ai-tools/registry` to expose every mounted workbench, embed, dashboard and action dialog to your AI assistant with zero extra hooks ([AI Tools](../ai-tools)).
 
 ## One engine over V10 query routes
 

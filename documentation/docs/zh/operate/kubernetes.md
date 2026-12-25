@@ -6,6 +6,13 @@ outline: deep
 
 # Kubernetes
 
+::: tip Kubernetes 四步上线主路径（无 Operator、无 ZooKeeper、无消费组）
+1. **从契约自动生成 values 与 Dockerfile：** 运行 `./gradlew :<server>:generateWowHelmValues :<server>:generateWowDockerfile`，直接从 Manifest 生成服务名、对端契约、端口以及非 root JDK 25 Dockerfile。
+2. **编写环境专属 `values.yaml`：** 指定镜像、副本数、数据库密钥（`envFrom`）、Kafka 地址与 `networkPolicy.public` 网关选择器。
+3. **用官方 OCI Chart 部署或升级：** 运行 `helm upgrade --install <release> oci://ghcr.io/ahoo-wang/wow-service --version <wow-version> -f build/wow/helm/values.yaml -f deploy/<service>/values.yaml --wait`（或通过 `generateWowKubernetes` 渲染纯 Kustomize 基础清单）。
+4. **开箱自带生产级护栏：** 自动推导 `terminationGracePeriodSeconds`（默认 170 秒）、非 root 只读根文件系统、严格 `NetworkPolicy` 隔离（含 CoSec `onlyGateway` 校验）、`PodDisruptionBudget`、Actuator 探针，以及可选的 HPA / KEDA / ServiceMonitor。
+:::
+
 Wow 服务在 Kubernetes 上以一个 Deployment 运行：它的 Pod 就是服务的节点，它们通过服务的数据库互相发现，其他服务通过一个 headless Service 访问它们。别的都不需要：没有 Operator，没有 ZooKeeper，也没有 Kafka 消费组。Wow 的 Helm chart `wow-service` 为一个服务渲染出这些对象，随 Wow 发布，版本即 Wow 的版本。平台为每个服务各安装一次。本页用它安装 eShop 的 ordering 服务；背后的思路见[部署模型](./topology)。
 
 ## 安装一个服务 {#install-a-service}

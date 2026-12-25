@@ -1,247 +1,249 @@
 ---
 title: V10 中的 9.x 能力
-description: Wow 9.x 每项面向用户的能力在 V10 中的去向：保留、由别的机制替代、放弃，或计划在之后的 10.x 版本提供。
+description: 逐项对照 Wow 9.x 每项面向用户的能力在 V10 中的去向：保留、替代、放弃，或规划在后续 10.x 版本中提供。
 outline: deep
 ---
 
 # V10 中的 9.x 能力
 
-迁移之前，用这一页查清你的服务用到的每项 9.x 能力会怎样。迁移路径与迁移工具的当前成熟度见[从 9.x 迁移](./)。每一行说明这项能力的去向：
+动工迁移前，先对照本表盘点你的服务用到了哪些 9.x 能力，避免改代码或切换当天才发现方案差异。完整的迁移路线和工具成熟度见[从 9.x 迁移](./)。
 
-- **保留**：V10 有它。
-- **替代**：V10 用另一种方式提供它。说明一栏写明怎样提供；`wow-migrate` Skill 会改写用到它的代码。
-- **放弃**：V10 有意不提供它。说明一栏写明该怎么做。
-- **10.x**：10.0 里没有，计划在之后的 10.x 版本提供。
+每行标注了对应能力在 V10 中的去向：
+
+- **保留**：V10 继续提供，定位一致。
+- **替代**：V10 换用更简洁的新机制；`wow-migrate` Skill 会协助改写相关代码。
+- **放弃**：V10 有意移除；说明栏给出推荐替代做法。
+- **10.x**：暂未进入 10.0，规划在后续 10.x 次版本提供。
 
 ## 命令 {#commands}
 
-| 9.x 能力 | V10 中 | 说明 |
+| 9.x 能力 | V10 去向 | 说明 |
 | --- | --- | --- |
-| 命令网关：发送、等待、执行 | 保留 | 基于协程；结果以命令结果的 flow 到达。 |
-| Reactor 形态的命令网关 | 放弃 | 在协程里调用 `CommandClient`，或用 `.asFlux()`（`kotlinx-coroutines-reactor`）转换它的 `stream` 返回的流。处理函数仍可以经 `wow-reactor` 返回 `Mono` 或 `Flux`。 |
-| 等待阶段 `SENT`、`PROCESSED`、`SNAPSHOT`、`PROJECTED`、`EVENT_HANDLED`、`SAGA_HANDLED` | 替代 | 三个阶段 `accepted`、`committed` 和 `handled(subscription)`，默认 `snapshot`，在线上都是小写。见[等待结果](../concepts/waits)。 |
-| 等待链尾部请求头（`Command-Wait-Tail-*`） | 替代 | 多跳的 `Wow-Wait` 计划。 |
-| 跨上下文等待 | 保留 | 信号直接发往发起节点。 |
-| 用服务端推送事件返回结果 | 保留 | 每到达一跳一个事件。 |
-| 请求 ID 幂等 | 保留 | 请求 ID 在每个租户和聚合类型下唯一（MongoDB 上为每个分区）；用于另一种命令类型或另一个聚合时被拒绝。 |
-| 布隆过滤器幂等检查 | 替代 | 每个缓存的聚合保存它最近的请求（从日志推出）；其余由存储回答。 |
-| 命令改写器（`CommandBuilderRewriter`） | 替代 | 准入时的命令转换器；它不能改变命令的身份。会自己发送命令的改写器，像其他 bean 一样在构造参数中接收服务的 `CommandClient`。要拒绝命令的改写器，比如查找落空时，调用 `reject(code, message)`，错误码声明在命令所挂载的聚合上；它抛出的其他异常都是 500（[在转换器中拒绝](../guide/rejections#reject-in-a-transformer)）。 |
-| 挂在另一个聚合上的命令（`@AggregateRoot(commands)`） | 替代 | `@MountedCommand`；不指明聚合的命令用 `@Unaddressed`。 |
-| 命令校验（Jakarta Bean Validation） | 替代 | 在准入时校验：命令类上的 Jakarta 约束，对每条命令（HTTP、进程内、Saga、定时器、其他上下文）检查，回答 `wow.command.invalid`（400）。需要状态的规则是拒绝。 |
-| `@VoidCommand` | 放弃 | 发送命令，等待不超过 `accepted`。 |
-| 自定义路由（`@CommandRoute`、`@AggregateRoute`） | 放弃 | 路由从 Manifest 推出：`POST /{context}/{aggregate}/{id}/{command}`，创建命令不带 `{id}`。 |
-| 不开放 HTTP 路由的命令（`@CommandRoute(enabled = false)`） | 替代 | 只由平台发送时：`@InternalCommand`，公开端口不挂它的路由，内部端口受理调用它的服务（[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)）。由手写的用户路由发送时：命令保持公开，走生成的路由，原路由所做的事由转换器或 `Wow-Scope` 完成（[路由、租户与所有权](./source#routes-tenancy-and-ownership)）。 |
-| `Command-*` 请求头 | 替代 | `Wow-Wait`、`Wow-Wait-Timeout`、`Wow-Request-Id`、`If-Match`、`Wow-Scope`、`Wow-Space`。 |
-| 请求头别名 | 放弃 | 在你的网关里改写请求头。 |
-| 从请求头复制的请求事实 | 保留 | 一份配置的请求头列表，加上已认证的应用、远程地址和 User-Agent。 |
-| 命令的操作人 | 保留 | 每次提交都会记录。 |
-| 全局和按聚合的 ID 生成、CosId | 保留 | 决定函数也能通过决定作用域使用。 |
-| `GET /wow/id/global` | 放弃 | 已移除：V10 中没有使用者，且无需向任意已认证调用方开放全局 ID 生成端点。在服务内通过 `DecideScope.ids` 或 `GlobalIdGenerator` 生成 ID。 |
-| 命令批处理 | 替代 | 分区属主批量提交。 |
-| 额外的命令结果（`CommandResultAccessor`） | 替代 | 决定函数通过决定作用域返回额外结果；它们不存储，所以重复请求拿不到。 |
-| 跨聚合的唯一键（`PrepareKey`、`@PreparableKey`） | 替代 | 通过决定作用域使用预留键，存在日志旁边；数据工具导入 9.x 已确认的键。 |
-| 查找 `PrepareKey`、它的值、它的存活时间 | 放弃 | 把键留在聚合的状态里，按那个字段查询。要存活时间，就定时一条在决定中释放该键的命令。 |
-| 期望版本 | 保留 | `If-Match`；不匹配时返回 412。 |
-| 命令总线：内存、本地优先、Kafka | 替代 | 默认经集群通道分区路由；需要持久摄入时按聚合类型经 Kafka 路由。 |
+| 命令网关：发送、等待、执行 | 保留 | 全面基于协程；结果以命令结果流（Flow）返回。 |
+| Reactor 形态的命令网关 | 放弃 | 在协程中调用 `CommandClient`，或用 `.asFlux()`（`kotlinx-coroutines-reactor`）将 `stream` 转成 Flux。处理函数仍可通过 `wow-reactor` 返回 `Mono` 或 `Flux`。 |
+| 等待阶段 `SENT`、`PROCESSED`、`SNAPSHOT`、`PROJECTED`、`EVENT_HANDLED`、`SAGA_HANDLED` | 替代 | 精简为三个阶段：`accepted`、`committed` 与 `handled(subscription)`，默认为 `snapshot`，线上均使用小写。见[等待结果](../concepts/waits)。 |
+| 等待链尾部请求头（`Command-Wait-Tail-*`） | 替代 | 多跳 `Wow-Wait` 等待计划。 |
+| 跨上下文等待 | 保留 | 等待信号直达发起节点。 |
+| 用 SSE 流式返回结果 | 保留 | 每到达一跳推送一条事件。 |
+| 请求 ID 幂等 | 保留 | 请求 ID 在每个租户与聚合类型下唯一（MongoDB 上为每个分区）；复用于其他命令类型或聚合时直接拒绝。 |
+| 布隆过滤器幂等检查 | 替代 | 缓存中的聚合直接从日志保留最近请求；其余请求由存储层回答。 |
+| 命令改写器（`CommandBuilderRewriter`） | 替代 | 准入阶段的命令转换器，但不能修改命令身份。如需发命令，像普通 Bean 一样通过构造参数注入 `CommandClient`；如需拒绝命令（如查询不到目标），调用 `reject(code, message)` 并使用所挂载聚合声明的错误码，抛出其他异常一律返回 500（[在转换器中拒绝](../guide/rejections#reject-in-a-transformer)）。 |
+| 挂载到其他聚合的命令（`@AggregateRoot(commands)`） | 替代 | 使用 `@MountedCommand`；不指明目标聚合的命令使用 `@Unaddressed`。 |
+| 命令校验（Jakarta Bean Validation） | 替代 | 准入阶段统一校验：命令类上的 Jakarta 约束对所有来源（HTTP、进程内、Saga、定时器、其他上下文）生效，不通过时返回 `wow.command.invalid`（400）。依赖聚合状态的业务规则改为拒绝。 |
+| `@VoidCommand` | 放弃 | 发送命令并只等待至 `accepted` 即可。 |
+| 自定义路由（`@CommandRoute`、`@AggregateRoute`） | 放弃 | 路由完全由 Manifest 派生：`POST /{context}/{aggregate}/{id}/{command}`（创建命令不带 `{id}`）。 |
+| 禁用 HTTP 路由的命令（`@CommandRoute(enabled = false)`） | 替代 | 仅限平台内部发送的命令改用 `@InternalCommand`：公开端口不暴露路由，内部端口仍受理对端服务调用（[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)）。原本由手写用户路由转发的命令保持公开走生成路由，原路由逻辑改由转换器或 `Wow-Scope` 承担（[路由、租户与所有权](./source#routes-tenancy-and-ownership)）。 |
+| `Command-*` 请求头 | 替代 | 改为 `Wow-Wait`、`Wow-Wait-Timeout`、`Wow-Request-Id`、`If-Match`、`Wow-Scope`、`Wow-Space`。 |
+| 请求头别名 | 放弃 | 在 API 网关层改写请求头。 |
+| 从请求头复制请求事实 | 保留 | 按配置的请求头白名单提取，外加已认证应用、远程地址与 User-Agent。 |
+| 命令操作人 | 保留 | 随每次提交持久化记录。 |
+| 全局及按聚合 ID 生成、CosId | 保留 | 决定函数内也可通过 `DecideScope` 直接获取。 |
+| `GET /wow/id/global` | 放弃 | 已移除：V10 内部不再使用，也无需向任意已认证调用方开放全局 ID 签发端点。服务内请通过 `DecideScope.ids` 或 `GlobalIdGenerator` 生成。 |
+| 命令批处理 | 替代 | 由分区属主自动批量提交。 |
+| 额外命令结果（`CommandResultAccessor`） | 替代 | 决定函数通过 `DecideScope` 写入额外结果；不持久化，因此重复请求不会再拿到它们。 |
+| 跨聚合唯一键（`PrepareKey`、`@PreparableKey`） | 替代 | 在决定作用域内申请预留键并存放在日志旁；`migrate-data` 会导入 9.x 已确认的键。 |
+| 查询 `PrepareKey` 及其值、TTL | 放弃 | 将键保存在聚合状态中按字段查询；需要 TTL 时，通过定时命令在决定函数中释放该键。 |
+| 期望版本 | 保留 | 改用 `If-Match`；版本冲突返回 412。 |
+| 命令总线：内存、本地优先、Kafka | 替代 | 默认经集群通道分区路由；需要持久摄入时按聚合类型走 Kafka 命令主题。 |
 | Redis 命令总线 | 放弃 | — |
-| 单一命令端点（`/wow/command/send`） | 替代 | 每条命令一个路由。 |
-| 命令过滤器与埋点 | 替代 | 一个观测端口，由观测模块（`wow-observability`）实现。 |
-| 错误码到 HTTP 状态的映射 | 保留 | 用 `@ErrorCode` 声明，或按错误码配置。 |
-| 领域异常转换为 `ErrorInfo` | 替代 | 决定结果返回一个带已声明错误码的拒绝。 |
-| 其他异常转换为 `ErrorInfo`（`ErrorInfoConverterFactory`，经 `ServiceLoader`） | 替代 | `ProblemMapper` bean 按顺序用应用的错误码回答应用自己的失败；命令的失败仍是命令的结果（[HTTP API](../reference/http#mapped-failures)）。 |
+| 统一命令端点（`/wow/command/send`） | 替代 | 每条命令独立路由。 |
+| 命令过滤器与埋点 | 替代 | 统一观测端口，由 `wow-observability` 模块实现。 |
+| 错误码到 HTTP 状态映射 | 保留 | 通过 `@ErrorCode` 声明或按错误码配置。 |
+| 领域异常转 `ErrorInfo` | 替代 | 决定函数直接返回带已声明错误码的拒绝。 |
+| 其他异常转 `ErrorInfo`（`ErrorInfoConverterFactory`，经 `ServiceLoader`） | 替代 | 按顺序执行的 `ProblemMapper` Bean 将应用自身异常映射为错误码；命令失败仍作为命令结果返回（[HTTP API](../reference/http#mapped-failures)）。 |
 
 ## 领域模型 {#domain-model}
 
-| 9.x 能力 | V10 中 | 说明 |
+| 9.x 能力 | V10 去向 | 说明 |
 | --- | --- | --- |
-| 核心注解 | 保留 | 同一个包里一套更小、重新设计的注解。 |
-| 事件修订号与升级器（`EventUpgrader`） | 替代 | `@Revision`、`@Upgrade` 和 `@Alias`。 |
-| 丢弃的事件（`DroppedEvent`） | 替代 | 退役事件，列在聚合上。 |
-| 固定租户（`@StaticTenantId`） | 替代 | 在配置里为聚合类型指定固定租户。 |
+| 核心注解 | 保留 | 仍在同一包下，更精简且重新设计。 |
+| 事件修订号与升级器（`EventUpgrader`） | 替代 | `@Revision`、`@Upgrade` 与 `@Alias`。 |
+| 丢弃事件（`DroppedEvent`） | 替代 | 在 `@AggregateRoot` 上声明退役事件。 |
+| 固定租户（`@StaticTenantId`） | 替代 | 在宿主配置中按聚合类型指定固定租户。 |
 | 固定聚合 ID（`@StaticAggregateId`） | 放弃 | — |
-| 所有者和空间策略（`@AggregateOwner`、`@Spaced`） | 替代 | 按聚合类型声明归属（所有者或租户）；作用域来自调用方。见[身份、租户与访问](../concepts/identity)。 |
-| 命令体中的聚合 ID（`@AggregateId`） | 保留 | 命令体指明聚合，命令的路由不带 `{id}`：Saga 或客户端发送它时不带 ID。计算出的 ID 由服务算出。 |
-| 命令字段上的租户、所有者和版本（`@TenantId`、`@OwnerId`、`@AggregateVersion`） | 放弃 | 租户和所有者是调用方的，期望版本是 `If-Match`。 |
-| 从状态推出标签（`StateAggregateTagsExtractor`） | 替代 | 访问属性：状态的 `@Access` 成员（[声明访问属性](../guide/ownership#declare-access-attributes)）。 |
-| 打标签（`ApplyResourceTags`） | 替代 | 聚合自己的一条领域命令和一个领域事件，设置状态的访问属性；数据迁移把 9.x 的标签映射到它们（[标签与基于属性的访问](./source#tags-and-attribute-based-access)）。 |
+| 所有者与空间策略（`@AggregateOwner`、`@Spaced`） | 替代 | 按聚合类型声明归属（`OWNER` 或 `TENANT`）；作用域来自调用方。见[身份、租户与访问](../concepts/identity)。 |
+| 命令体中的聚合 ID（`@AggregateId`） | 保留 | 命令体指明聚合时路由不带 `{id}`，Saga 与客户端发送时无需传路径 ID；计算型 ID 由服务端算出。 |
+| 命令字段上的租户、所有者与版本（`@TenantId`、`@OwnerId`、`@AggregateVersion`） | 放弃 | 租户与所有者取自调用方，期望版本取自 `If-Match`。 |
+| 从状态推导标签（`StateAggregateTagsExtractor`） | 替代 | 访问属性：在状态上标注 `@Access` 的成员（[声明访问属性](../guide/ownership#declare-access-attributes)）。 |
+| 打标签（`ApplyResourceTags`） | 替代 | 由聚合自己的领域命令与事件更新 `@Access` 状态字段；数据迁移会将 9.x 标签映射过来（[标签与基于属性的访问](./source#tags-and-attribute-based-access)）。 |
 | 生命周期命令：删除、恢复、转移所有者或空间 | 保留 | — |
 | `@EntityObject`、`@ValueObject`、`@Order`、`Identifier` | 放弃 | — |
-| `@OnError` | 放弃 | 从决定函数返回拒绝，需要记录这次拒绝时带上事件；把补偿放进 Saga 的 `@OnRejected` 处理函数。 |
-| 用 Java 写的领域模型 | 放弃 | 不支持：Wow 10 的语言是 Kotlin，迁移时请把领域改写为 Kotlin。Kotlin 领域的命令、事件或状态仍可持有库中的 Java 类型。 |
-| 注入命令函数的领域服务 | 保留 | 通过生成的模型工厂绑定一次。 |
-| 错误事件（`IgnoreSourcing`） | 替代 | 带事件的拒绝（`reject(code, message, events)`），每个事件有溯源函数，不改变状态时为空，并在该函数的 `@OnCommand(produces = […])` 中声明；它们与拒绝一起提交（[拒绝](../guide/rejections#reject-with-events)）。 |
-| 状态类独立的聚合 | 保留 | — |
+| `@OnError` | 放弃 | 改为从决定函数返回拒绝（需留痕时携带事件）；补偿逻辑移至 Saga 的 `@OnRejected` 处理函数。 |
+| Java 编写的领域模型 | 放弃 | 不支持：Wow 10 领域语言为 Kotlin，迁移时需将领域改写为 Kotlin。Kotlin 领域仍可在命令、事件或状态中引用第三方库的 Java 类型。 |
+| 注入命令函数的领域服务 | 保留 | 通过生成的模型工厂一次性绑定。 |
+| 错误事件（`IgnoreSourcing`） | 替代 | 携带事件的拒绝（`reject(code, message, events)`），每个事件须有演化函数（不改状态可留空）并在 `@OnCommand(produces = […])` 中声明，随拒绝一并提交（[拒绝](../guide/rejections#reject-with-events)）。 |
+| 独立状态类的聚合 | 保留 | — |
 | `@AfterCommand`、`@Blocking`、`@CreateAggregate`、`@AllowCreate` | 保留 | — |
-| 快照系统字段 `eventId`、`snapshotTime`、`eventTime` | 替代 | `firstEventTime`、`lastEventTime`、`operator`、`firstOperator` 以及其他快照字段。 |
+| 快照系统字段 `eventId`、`snapshotTime`、`eventTime` | 替代 | `firstEventTime`、`lastEventTime`、`operator`、`firstOperator` 等 V10 快照字段。 |
 
 ## 事件与存储 {#events-and-storage}
 
-| 9.x 能力 | V10 中 | 说明 |
+| 9.x 能力 | V10 去向 | 说明 |
 | --- | --- | --- |
-| MongoDB 事件存储 | 保留 | 一等的日志后端；另一个是 PostgreSQL。 |
-| Redis 事件存储与快照存储 | 放弃 | 数据工具只读取 9.x 的 MongoDB 存储：先在 9.x 中把 Redis 数据迁到 MongoDB。 |
-| Elasticsearch 事件存储 | 放弃 | Elasticsearch 接收快照和事件流的副本用于检索，从不保存日志。迁移之前先把 9.x 数据迁到 MongoDB。 |
-| MongoDB 快照存储 | 保留 | 还有 PostgreSQL。 |
-| Elasticsearch 快照存储 | 保留 | Elasticsearch 作类型唯一的快照存储（`snapshot.store`），日志在 MongoDB 或 PostgreSQL 上（[作聚合唯一的快照存储](../operate/elasticsearch#only-snapshot-store)）。命令不能依赖 Elasticsearch 的类型，则把快照留在数据库上，另在 Elasticsearch 上放一份副本供查询使用（`query.snapshot.store`）；[唯一的存储，还是一份副本](../operate/choosing-storage#only-store-or-copy) 比较了两者。 |
-| 快照策略（每 n 个版本） | 替代 | 每个版本都写快照，按聚合批量写入。 |
-| 为聚合关闭快照 | 保留 | V10 新增。 |
-| 按聚合的存储（`storage-routing`） | 保留 | 命名的存储，按聚合为日志和快照选择。 |
-| 重新生成快照，单个或批量 | 保留 | 一条系统命令；状态修订号提高时自动重建。 |
-| 历史状态：按版本、按时间、轨迹 | 保留 | `GET …/state?version=`、`?at=` 和 `…/state/trace`。 |
-| 读取一个聚合的事件流 | 保留 | `events` 查询模型。 |
-| 恢复或跳过失败的处理 | 替代 | 停放与失败台账，通过 ops 服务操作。 |
-| 定向重放一个版本区间；批量重发状态事件 | 10.x | 在此之前，重试停放的聚合，或重建整个订阅。 |
-| 把已存储的事件重新投递给某个处理函数（`DomainEventCompensator`），用作回填 | 替代 | 一个新名字、从事件流开头开始的处理函数，把整段历史读一遍。见[重建与重放](../operate/replay)。 |
-| 领域事件总线与状态事件总线 | 替代 | 日志就是总线；其他上下文读取 Kafka 上发布的事件流。见[日志就是总线](../concepts/event-log)。 |
-| 创建集合与索引 | 保留 | 由存储的 DDL 设置管理。 |
+| MongoDB 事件存储 | 保留 | 与 PostgreSQL 并列为一等日志后端。 |
+| Redis 事件与快照存储 | 放弃 | `migrate-data` 仅读取 9.x MongoDB 存储：先在 9.x 中将 Redis 数据迁入 MongoDB。 |
+| Elasticsearch 事件存储 | 放弃 | Elasticsearch 只接收快照与事件流的检索副本，绝不承载事件日志。迁移前先将 9.x 数据迁至 MongoDB。 |
+| MongoDB 快照存储 | 保留 | 同时支持 PostgreSQL。 |
+| Elasticsearch 快照存储 | 保留 | 可作为聚合唯一的快照存储（`snapshot.store`），搭配 MongoDB 或 PostgreSQL 日志（[作聚合唯一的快照存储](../operate/elasticsearch#only-snapshot-store)）。若命令链路不能依赖 Elasticsearch，则把快照留在数据库并在 Elasticsearch 保存查询副本（`query.snapshot.store`），详见[唯一的存储，还是一份副本](../operate/choosing-storage#only-store-or-copy)。 |
+| 快照策略（每 n 个版本） | 替代 | 每个版本均写快照，按聚合批量落盘。 |
+| 关闭某聚合的快照 | 保留 | V10 新增能力。 |
+| 按聚合路由存储（`storage-routing`） | 保留 | 命名存储池，按聚合分别指定日志与快照存储。 |
+| 重新生成单个或批量快照 | 保留 | 提供系统命令，且状态修订号提升时自动重建。 |
+| 历史状态：按版本、按时间、轨迹 | 保留 | `GET …/state?version=`、`?at=` 与 `…/state/trace`。 |
+| 读取单聚合事件流 | 保留 | `events` 查询模型。 |
+| 恢复或跳过失败处理 | 替代 | 按聚合停放与失败台账，通过 ops 服务治理。 |
+| 按版本区间定向重放；批量重发状态事件 | 10.x | 在此之前可通过重试停放聚合或重建整个订阅处理。 |
+| 向单个处理函数重发已存事件（`DomainEventCompensator`）做回填 | 替代 | 新建一个从流开头启动的同名或新名处理函数，完整读一遍历史即可。见[重建与重放](../operate/replay)。 |
+| 领域事件总线与状态事件总线 | 替代 | 日志即总线；跨上下文通过 Kafka 发布的事件流通信。见[日志就是总线](../concepts/event-log)。 |
+| 自动创建集合与索引 | 保留 | 由存储层的 DDL 配置统一管理。 |
 
 ## 处理器与订阅 {#processors-and-subscriptions}
 
-| 9.x 能力 | V10 中 | 说明 |
+| 9.x 能力 | V10 去向 | 说明 |
 | --- | --- | --- |
-| Saga、投影、事件处理器 | 替代 | `@Saga`、`@Projection` 和 `@Reactor`；每个处理函数默认是一个独立的订阅，有自己的检查点。9.x 在一个服务的所有 Saga 函数之间按顺序处理一个聚合的事件；V10 在两个订阅之间不保证任何顺序，对同一个聚合也是如此，所以彼此依赖的步骤由一个处理函数，或由同一个 Saga 里共享一条订阅的处理函数派生（[处理函数之间的顺序](../guide/sagas#order-between-handlers)）。 |
-| `@OnStateEvent`、`@OnMessage` | 替代 | `@OnEvent`，接收状态事件，或其中一种事件类型。 |
-| 处理另一个上下文的事件 | 保留 | 通过它发布的事件流。 |
-| 把另一个上下文的事件解码成共享的类 | 保留 | 把对方上下文的 api jar 放在类路径上。 |
-| `@Retry`：次数、退避、超时 | 替代 | V10 的 `@Retry`，可按订阅配置，之后是停放聚合的长周期重试。 |
-| 可恢复与不可恢复的异常类 | 保留 | 在 `@Retry` 上声明，另有可插拔的失败分类器。 |
-| 订阅从哪里开始 | 保留 | V10 新增：在处理函数上声明或通过配置指定。 |
-| 外部调度器中的周期作业（Simba、`@Scheduled`） | 替代 | Saga 的 `@OnSchedule` 作业，按 cron 规则运行，不需要外部锁。要等每条命令的结果再发下一条的作业留在外部，通过命令客户端发送。见[定时命令](../guide/scheduling)。 |
+| Saga、投影、事件处理器 | 替代 | `@Saga`、`@Projection` 与 `@Reactor`；每个处理函数默认是独立订阅、各有检查点。V10 不保证两个独立订阅之间的执行顺序（同一聚合亦然），彼此有先后依赖的步骤应合并到同一个处理函数，或由同一 Saga 中共享订阅的处理函数完成（[处理函数之间的顺序](../guide/sagas#order-between-handlers)）。 |
+| `@OnStateEvent`、`@OnMessage` | 替代 | 统一为 `@OnEvent`，接收 `StateEvent` 或其中单一事件类型。 |
+| 处理其他上下文的事件 | 保留 | 消费对端发布的事件流。 |
+| 将对端事件解码为共享类 | 保留 | 在类路径引入对端上下文的 api jar。 |
+| `@Retry`：次数、退避、超时 | 替代 | V10 `@Retry`（可按订阅覆写），用尽后进入停放聚合的长周期重试。 |
+| 可恢复与不可恢复异常类 | 保留 | 在 `@Retry` 上声明，并支持可插拔失败分类器。 |
+| 指定订阅起始位置 | 保留 | V10 新增：可在处理函数上声明或通过配置指定。 |
+| 外部调度器周期作业（Simba、`@Scheduled`） | 替代 | Saga 的 `@OnSchedule` cron 作业，无需外部锁。需等待每条命令结果再发下一条的作业留在外部，经 `CommandClient` 调用。见[定时命令](../guide/scheduling)。 |
 | 处理器过滤器、拦截器、`@Order` | 放弃 | — |
-| 跳过无法解码的 Kafka 消息 | 替代 | V10 停放记录的键所指的聚合，直到运维人员跳过这个条目；键不指向任何聚合的记录则被越过。 |
-| 在处理函数里读取其他聚合的状态或查询 | 替代 | 类型化的查询 API，处理函数可以使用。 |
+| 跳过无法解码的 Kafka 消息 | 替代 | V10 停放记录键指向的聚合直至运维跳过；键未指向聚合的记录直接越过。 |
+| 在处理函数内读取其他聚合状态或发起查询 | 替代 | 处理器内直接注入类型化查询 API。 |
 
 ## 查询 {#queries}
 
-| 9.x 能力 | V10 中 | 说明 |
+| 9.x 能力 | V10 去向 | 说明 |
 | --- | --- | --- |
-| 单条、列表、分页、游标、计数和聚合查询 | 保留 | — |
+| 单条、列表、分页、游标、计数与聚合查询 | 保留 | — |
 | 过滤表达式、相对时间、元数据过滤、聚合窗口 | 保留 | — |
-| `Condition` 协议 | 放弃 | 使用过滤表达式；Skill 会改写条件。 |
-| Kotlin 查询 DSL 与生成的 `<State>Properties` | 保留 | `sort` 与 `projection` 像 `filter` 一样用 `"state".path { }` 指明路径之下的字段，取代 `nested(...)`；`beforeNow` 与 `afterNow` 接收 `kotlin.time.Duration`。 |
-| 存储在事件或状态中的 Wow 查询类型（`Condition`、`Sort`、`Projection`） | 放弃 | 内核的 JSON 没有查询协议的编解码，构建也会拒绝持有它的事件或状态：改存应用自己的类型，并把 9.x 的 JSON 升级过去。 |
-| 类路径上的查询 schema 覆盖（`META-INF/wow/query-schema`） | 放弃 | schema 来自状态类；把每个覆盖改为状态上的字段注解。由自定义序列化器写出的类型改为在 `wow { schemaOverrides }` 中声明它的结构（[由自定义序列化器写出的类型](../guide/manifest#a-type-written-by-a-custom-serializer)）。 |
-| 实现或继承查询类型（`IPagedList`） | 放弃 | V10 的查询类型是 final 类，用它们的工厂或 DSL 构建。 |
-| 查询字段注解（`@Sensitive`、`@QueryAlias`、`@QueryReference` 等） | 保留 | `@QueryReference` 的成员改为 `aggregate` 与 `context`，不再是 `aggregateName` 与 `contextName`；`@QueryReference("member")` 的写法不变。 |
-| 在查询和状态读取中脱敏敏感字段 | 保留 | — |
-| ABAC 查询策略、CoSec 的 `abac.` 属性 | 替代 | 由访问属性与访问策略取代（[编写访问策略](../guide/ownership#write-an-access-policy)）；`wow.query.abac.*` 启动时拒绝。 |
-| 查询策略 SPI 与作用域 | 替代 | 作用域保留。拒绝调用方的规则是 `ReadAuthorizer` Bean，收窄行的规则是访问策略；`QueryPolicy` 是 Wow 自己的。 |
-| MongoDB 与 Elasticsearch 上的快照查询 | 保留 | 还有 PostgreSQL。 |
-| 事件流查询与跨聚合的聚合 | 保留 | 快照、事件和数据集共用一个查询引擎。 |
-| HTTP 查询路由（`snapshot/list` 等） | 替代 | `POST /{context}/{aggregate}/{model}/query`，查询种类写在请求体里。 |
-| 流式返回列表 | 保留 | 可从停下处续读的服务端推送事件。 |
-| 查询 schema 路由与刷新 | 替代 | 对查询路由发 `GET`，描述模型能做什么；schema 来自 Manifest。 |
+| `Condition` 协议 | 放弃 | 改用过滤表达式；Skill 会自动改写条件。 |
+| Kotlin 查询 DSL 与生成的 `<State>Properties` | 保留 | `sort` 和 `projection` 统一与 `filter` 一样使用 `"state".path { }` 取代 `nested(...)`；`beforeNow`、`afterNow` 接收 `kotlin.time.Duration`。 |
+| 在事件或状态中保存 Wow 查询类型（`Condition`、`Sort`、`Projection`） | 放弃 | 内核 JSON 不含查询协议编解码，构建期会直接拒绝持有它们的事件或状态：改存自定义类型并编写升级函数转换 9.x JSON。 |
+| 类路径查询 schema 覆盖（`META-INF/wow/query-schema`） | 放弃 | Schema 直接来自状态类；将覆盖项迁为状态字段注解。自定义序列化类型改在 `wow { schemaOverrides }` 中声明线上结构（[由自定义序列化器写出的类型](../guide/manifest#a-type-written-by-a-custom-serializer)）。 |
+| 实现或继承查询类型（`IPagedList`） | 放弃 | V10 查询类型均为 final 类，请通过工厂方法或 DSL 构建。 |
+| 查询字段注解（`@Sensitive`、`@QueryAlias`、`@QueryReference` 等） | 保留 | `@QueryReference` 成员更名为 `aggregate` 与 `context`（原 `aggregateName`、`contextName`）；`@QueryReference("member")` 写法不变。 |
+| 查询与状态读取中的敏感字段脱敏 | 保留 | — |
+| ABAC 查询策略、CoSec `abac.` 属性 | 替代 | 改用访问属性与访问策略（[编写访问策略](../guide/ownership#write-an-access-policy)）；配置 `wow.query.abac.*` 会在启动时被拒绝。 |
+| 查询策略 SPI 与作用域 | 替代 | 作用域保留。拒绝调用方的逻辑实现为 `ReadAuthorizer` Bean，行级收窄逻辑实现为访问策略；`QueryPolicy` 归属 Wow 自身。 |
+| MongoDB 与 Elasticsearch 快照查询 | 保留 | 新增 PostgreSQL 支持。 |
+| 事件流查询与跨聚合统计 | 保留 | 快照、事件流与数据集共用同一套查询引擎。 |
+| HTTP 查询路由（`snapshot/list` 等） | 替代 | 统一为 `POST /{context}/{aggregate}/{model}/query`，查询种类写在请求体 `kind` 中。 |
+| 流式返回列表 | 保留 | 支持断点续读的 SSE 流。 |
+| 查询 schema 路由与刷新 | 替代 | 对查询路由发 `GET` 获取模型能力描述符；Schema 来自 Manifest。 |
 | 数据集：目录、网关、路由 | 保留 | — |
-| 数据集注册（dataset-registry） | 替代 | 分析目录，一个平台服务。 |
+| 数据集注册中心（`dataset-registry`） | 替代 | 分析目录平台服务。 |
 | ClickHouse 数据集后端 | 保留 | — |
-| 查询预算、有上限的计数、游标 | 保留 | 另有每个存储一个查询舱壁。 |
+| 查询预算、有上限计数、游标 | 保留 | 新增按存储隔离的查询舱壁。 |
 
 ## 消息、BI 与外部存储 {#messaging-bi-and-external-stores}
 
-| 9.x 能力 | V10 中 | 说明 |
+| 9.x 能力 | V10 去向 | 说明 |
 | --- | --- | --- |
-| Kafka 传输 | 替代 | 发布事件流的 Sink、对其他上下文事件流的订阅、命令主题与回执。 |
+| Kafka 传输 | 替代 | 承担发布事件流 Sink、消费对端事件流、命令主题与回执主题。 |
 | Kafka 主题前缀与主题管理 | 保留 | — |
-| 分开的生产者与消费者设置 | 替代 | 两者共用一个 `wow.kafka.properties`：把生产者与消费者的设置放在一起。两者都用的设置只有一个值。 |
-| BI 同步脚本（`/wow/bi/script`） | 替代 | ClickHouse Sink 直接写数仓，并为数据集提供展平的视图。它只建单机表：在集群上，按公布的列手工建表（[在集群上运行](../operate/clickhouse#run-it-on-a-cluster)）。 |
-| ClickHouse 命令表（`<ctx>_<agg>_command`） | 放弃 | Sink 写入的是提交，不是命令。提交保留着它的命令的 id、类型和操作者；命令历史见[命令不写入](../operate/clickhouse#commands-are-not-written)。 |
-| BI 表中状态的嵌套展开 | 替代 | 展平视图包含状态的顶层标量。分析目录的数据集按路径读取嵌套的值，用 `unnests` 展开数组。 |
-| 9.x 主题的外部消费者 | 放弃 | 切换时把每个消费者改到 V10 发布的事件流。没有 9.x 格式的 Sink。 |
-| 往 9.x 命令主题发命令的外部生产者 | 替代 | V10 读取 `wow.<context>.commands`，不读 9.x 的命令记录。切换时改每个生产者，最好改成调用命令路由（[迁移外部命令生产者](./cutover#move-the-external-command-producers)）。 |
+| 分离的生产者与消费者配置 | 替代 | 合并为单一 `wow.kafka.properties`；双方共用的键取同一配置值。 |
+| BI 同步脚本（`/wow/bi/script`） | 替代 | ClickHouse Sink 直接写入数仓并生成展平视图供数据集使用。Sink 只自动建单机表；集群部署请按公布的列手工建表（[在集群上运行](../operate/clickhouse#run-it-on-a-cluster)）。 |
+| ClickHouse 命令表（`<ctx>_<agg>_command`） | 放弃 | Sink 写入提交而非命令。每条提交都保留命令 ID、类型和操作人；需要命令历史见[命令不写入](../operate/clickhouse#commands-are-not-written)。 |
+| BI 表中状态的嵌套展开 | 替代 | 展平视图只含顶层标量；分析目录数据集按路径读取嵌套字段，并用 `unnests` 展开数组。 |
+| 9.x 主题的外部消费者 | 放弃 | 切换窗口内全部改接 V10 发布的事件流，不提供 9.x 格式 Sink。 |
+| 9.x 命令主题的外部生产者 | 替代 | V10 只消费 `wow.<context>.commands`，不读 9.x 命令记录。切换时一并改造，优先改调 HTTP 命令路由（[迁移外部命令生产者](./cutover#move-the-external-command-producers)）。 |
 
 ## 租户与安全 {#tenancy-and-security}
 
-| 9.x 能力 | V10 中 | 说明 |
+| 9.x 能力 | V10 去向 | 说明 |
 | --- | --- | --- |
 | CoSec 集成 | 保留 | — |
-| 租户与所有者的路由前缀 | 放弃 | 身份来自调用方；被允许在别处行事的调用方在 `Wow-Scope` 里指明作用域。 |
-| 把 CoSec 主体传播到消息 | 替代 | 操作人和会传播的请求事实，随 Saga 发出的每条命令一起传递。 |
-| 跨租户的上下文 | 保留 | — |
+| 租户与所有者路由前缀 | 放弃 | 身份由调用方决定；获准跨范围操作的调用方通过 `Wow-Scope` 指定目标作用域。 |
+| 将 CoSec 主体传播至消息 | 替代 | 操作人与配置的请求事实自动随 Saga 派生的每条命令传递。 |
+| 跨租户上下文 | 保留 | — |
 
 ## 契约、OpenAPI 与 HTTP {#contract-openapi-and-http}
 
-| 9.x 能力 | V10 中 | 说明 |
+| 9.x 能力 | V10 去向 | 说明 |
 | --- | --- | --- |
 | `wow-metadata.json` 与 `/wow/metadata` | 替代 | Manifest 与 `GET /wow/manifest`。见[一份契约](../concepts/contract)。 |
-| JSON Schema 生成 | 替代 | 在构建期依据 Jackson 自己对类的看法生成 schema。 |
-| 注册自定义 Jackson 模块 | 放弃 | Wow 的 JSON 注册一组固定的模块，所以线上形式不依赖宿主；[JSON 中的值](../reference/json-values)给出它为每个平台值类写出的形式。对于自定义值类型，可在类或属性上标注 `@JsonSerialize` / `@JsonDeserialize`（或 `@JsonValue`）并在 `wow { schemaOverrides }` 中声明其线上形状（[由自定义序列化器写出的类型](../guide/manifest#a-type-written-by-a-custom-serializer)），或将其建模为普通数据类或 record（例如用金额加币种配合 `@QueryMoney` 替代 Joda Money）。 |
-| OpenAPI 文档 | 保留 | 从 Manifest 推出；也有对应的 Gradle 任务。 |
+| JSON Schema 生成 | 替代 | 构建期直接依据 Jackson 对类的视图生成。 |
+| 注册自定义 Jackson 模块 | 放弃 | Wow JSON 固定内置模块集，保证线上格式与宿主无关（[JSON 中的值](../reference/json-values)）。自定义值类型请用 `@JsonSerialize` / `@JsonDeserialize`（或 `@JsonValue`）配合 `wow { schemaOverrides }` 声明线上结构（[由自定义序列化器写出的类型](../guide/manifest#a-type-written-by-a-custom-serializer)），或直接建模为普通数据类/record（例如用金额+币种配合 `@QueryMoney` 替代 Joda Money）。 |
+| OpenAPI 文档 | 保留 | 从 Manifest 派生，同时提供 Gradle 任务。 |
 | springdoc 集成 | 保留 | — |
-| 错误体（`ErrorInfo`） | 替代 | 带错误码的 `application/problem+json`（RFC 9457）。 |
+| 错误体（`ErrorInfo`） | 替代 | 携带错误码的 `application/problem+json`（RFC 9457）。 |
 
 ## 可观测性 {#observability}
 
-| 9.x 能力 | V10 中 | 说明 |
+| 9.x 能力 | V10 去向 | 说明 |
 | --- | --- | --- |
-| OpenTelemetry 追踪 | 保留 | 每个指标和 Span 都改了名：[指标与 Span](./metrics)。 |
+| OpenTelemetry 追踪 | 保留 | 全部指标与 Span 均已重命名，见[指标与 Span](./metrics)。 |
 | 指标 | 保留 | — |
-| 健康指示器 | 保留 | V10 新增：Actuator 的就绪与存活分组。 |
+| 健康指示器 | 保留 | V10 新增 Actuator 就绪（readiness）与存活（liveness）分组。 |
 
 ## 测试 {#testing}
 
-| 9.x 能力 | V10 中 | 说明 |
+| 9.x 能力 | V10 去向 | 说明 |
 | --- | --- | --- |
-| 聚合测试 | 保留 | V10 的测试 DSL，制品 `wow-test`。 |
-| `fork`、`givenState`、按类型的 `expectError` | 保留 | — |
+| 聚合测试 | 保留 | V10 测试 DSL（`wow-test`）。 |
+| `fork`、`givenState`、按类型 `expectError` | 保留 | — |
 | Saga、投影与反应器测试 | 保留 | — |
-| Java 测试 API | 放弃 | 用测试 DSL 以 Kotlin 编写测试。 |
+| Java 测试 API | 放弃 | 统一用 Kotlin 测试 DSL 编写。 |
 | `TestValidator` | 放弃 | — |
-| TCK 与 Testcontainers 测试夹具 | 保留 | 每个端口一个 spec，整个存储用 `StoreTck`；总线与分发器的 spec 随总线一起去掉，查询的 spec 在 `wow-query-tck` 中，测试夹具不再有 Redis。见[从 9.x 的 TCK 迁来](../contribute/backends#from-9x)。 |
+| TCK 与 Testcontainers 夹具 | 保留 | 按端口拆分为独立 spec，整套存储用 `StoreTck`；总线/分发器 spec 已随总线移除，查询 spec 迁至 `wow-query-tck`，不再包含 Redis 夹具。见[从 9.x 的 TCK 迁来](../contribute/backends#from-9x)。 |
 | `wow-mock` | 放弃 | — |
 
 ## 平台服务 {#platform-services}
 
-| 9.x 能力 | V10 中 | 说明 |
+| 9.x 能力 | V10 去向 | 说明 |
 | --- | --- | --- |
-| 补偿服务 | 替代 | 基于各服务失败台账的 ops 服务和控制台。数据工具导入未解决的执行。 |
+| 补偿服务 | 替代 | 基于各服务失败台账的 ops 服务与控制台；`migrate-data` 自动导入未解决执行。 |
 | 长周期自动重试 | 保留 | — |
-| 恢复、跳过、标记为可恢复、应用重试规格 | 保留 | 恢复在 V10 中称为 `retry`（重试）。 |
-| 修改执行的函数；强制准备 | 放弃 | — |
-| 企业微信 webhook | 保留 | 另有通用 webhook。 |
-| 通知中的控制台链接与模板 | 放弃 | webhook 的格式是固定的。让它指向自己的接收端，由接收端处理 Wow 的 JSON（`wow.ops.webhook.format: generic`），加上链接或文字。 |
-| 控制台里的堆栈信息 | 放弃 | — |
-| 控制台里的每日趋势分析 | 替代 | 控制台按状态画出停放条目随时间的变化。它不显示重试成功率与净积压。 |
-| 控制台里可编辑的看板 | 放弃 | — |
+| 恢复、跳过、标记可恢复、应用重试规格 | 保留 | 「恢复」在 V10 中更名为 `retry`（重试）。 |
+| 修改执行函数；强制准备 | 放弃 | — |
+| 企业微信 Webhook | 保留 | 同时提供通用 Webhook。 |
+| 通知中的控制台链接与自定义模板 | 放弃 | Webhook 格式固定。可配置 `wow.ops.webhook.format: generic` 指向自有接收服务，再拼装链接或文案。 |
+| 控制台展示堆栈信息 | 放弃 | — |
+| 控制台每日趋势分析 | 替代 | 控制台按状态绘制停放条目趋势图，不再展示重试成功率与净积压。 |
+| 控制台可编辑看板 | 放弃 | — |
 | 视图存储 | 保留 | — |
 | 数据集注册与分析服务 | 替代 | 分析目录。 |
 
 ## 扩展模块 {#extension-modules}
 
-| 9.x 能力 | V10 中 | 说明 |
+| 9.x 能力 | V10 去向 | 说明 |
 | --- | --- | --- |
-| `wow-models` | 保留 | 树的 `Create` 命令不再继承 `name` 上的 `@NotBlank`：在命令上声明自己的约束，或实现 `NotBlankNameCapable`。树自身以 `tree.name-blank` 拒绝空白名称。见[扩展](../guide/extensions#models-wow-models)。 |
-| `wow-cocache` | 替代 | 每个聚合类型一份共享缓存，由拥有它的上下文写入，读者以 `StateViewCache` 读取；读者自建的索引缓存与关联缓存没有对应物。 |
-| `wow-apiclient` | 替代 | 类型化的命令与查询客户端：对服务自己的上下文在进程内运行，对其他上下文经 HTTP。见[上下文之间](../concepts/cross-context#typed-clients)。 |
-| CosId | 保留 | 通过 CosId 5 上的 `wow-cosid`，用于聚合 ID：号段生成器改用 CosId 5 的配置，其状态用 CosId 的迁移工具迁移。 |
-| Spring 集成与 starter 功能 | 替代 | 一个 Spring Boot 宿主模块，按类路径装配各个后端。 |
+| `wow-models` | 保留 | 树结构的 `Create` 命令不再继承 `name` 上的 `@NotBlank`：请自行声明约束或实现 `NotBlankNameCapable`；树聚合自身仍会以 `tree.name-blank` 拒绝空白名称。见[扩展](../guide/extensions#models-wow-models)。 |
+| `wow-cocache` | 替代 | 每种聚合类型一份共享缓存，由所属上下文写入、消费方通过 `StateViewCache` 读取；消费方自建的索引缓存与关联缓存不再提供。 |
+| `wow-apiclient` | 替代 | 类型化命令与查询客户端：本服务上下文走进程内调用，其他上下文走 HTTP。见[上下文之间](../concepts/cross-context#typed-clients)。 |
+| CosId | 保留 | 基于 CosId 5 的 `wow-cosid` 用于聚合 ID：号段生成器改用 CosId 5 配置，号段状态通过 CosId 官方迁移工具迁移。 |
+| Spring 集成与多套 starter | 替代 | 统一为单一 `wow-spring-boot` 宿主模块，按类路径自动装配后端。 |
 
 ## 配置与运维 {#configuration-and-operations}
 
-| 9.x 能力 | V10 中 | 说明 |
+| 9.x 能力 | V10 去向 | 说明 |
 | --- | --- | --- |
-| `wow.*` 配置 | 替代 | 新的键。未知的 `wow.*` 键会让服务拒绝启动，并指明它。 |
-| 优雅关闭 | 保留 | — |
-| 没有持久存储时快速失败 | 保留 | — |
-| Maven 构建 | 放弃 | V10 的编译期绑定需要 Gradle。 |
-| TypeScript 客户端生成器 | 保留 | 它读取 Manifest。 |
+| `wow.*` 配置 | 替代 | 全新配置体系；未知的 `wow.*` 键会在启动时直接报错并点名。 |
+| 优雅停机 | 保留 | — |
+| 缺少持久存储时快速失败 | 保留 | — |
+| Maven 构建 | 放弃 | V10 编译期 KSP 绑定要求使用 Gradle。 |
+| TypeScript 客户端生成器 | 保留 | 直接读取 Manifest。 |
 
 ## TypeScript {#typescript}
 
-| 9.x 能力 | V10 中 | 说明 |
+| 9.x 能力 | V10 去向 | 说明 |
 | --- | --- | --- |
-| 命令客户端与经 SSE 等待 | 保留 | — |
-| 快照、事件、数据集与描述客户端 | 保留 | — |
-| `Condition` 与本地化的操作符 | 放弃 | — |
-| 按所有者路径读取状态 | 放弃 | 身份来自调用方。 |
-| React 查询 hooks（`wow-react`） | 保留 | — |
+| 命令客户端与 SSE 等待 | 保留 | — |
+| 快照、事件、数据集与能力描述客户端 | 保留 | — |
+| `Condition` 与本地化操作符 | 放弃 | — |
+| 按所有者路径读取状态 | 放弃 | 身份取自调用方。 |
+| React 查询 Hooks（`wow-react`） | 保留 | — |
 | 视图引擎与视图存储客户端 | 保留 | — |
 
 ## 数据迁移 {#data-migration}
 
-| 9.x 来源 | V10 中 | 说明 |
+| 9.x 数据源 | V10 去向 | 说明 |
 | --- | --- | --- |
 | MongoDB 事件存储：导入、追尾、比对、快照 | 保留 | 见[迁移数据](./data)。 |
-| Redis 事件存储 | 放弃 | 先在 9.x 中迁到 MongoDB。 |
-| Elasticsearch 事件存储 | 放弃 | 先在 9.x 中迁到 MongoDB。 |
-| `PrepareKey` 的键 | 保留 | 作为已确认的预留导入。 |
-| 未解决的补偿执行 | 保留 | 作为停放的聚合导入。 |
+| Redis 事件存储 | 放弃 | 先在 9.x 内迁至 MongoDB。 |
+| Elasticsearch 事件存储 | 放弃 | 先在 9.x 内迁至 MongoDB。 |
+| `PrepareKey` 键 | 保留 | 导入为已确认的预留键。 |
+| 未解决的补偿执行 | 保留 | 导入为失败台账中停放的聚合。 |

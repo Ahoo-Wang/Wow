@@ -46,6 +46,8 @@ Do not track files under `document/` or `docs/superpowers/`. `docs/superpowers/`
 
 Durable documentation defines a current contract, architecture boundary, supported migration, operational procedure, or exact reference. Update its canonical page in place in the same pull request that changes the behavior; a fix corrects each sentence it makes false, and each it finds false on the way. Public documentation changes keep the English and Chinese structure and technical meaning aligned.
 
+Keep task guides and contract specifications separate: **task guides** (`guide/`, `typescript/`, `data/`, `operate/`) stay concise, value-first, and focused on the Day-1/Day-2 golden path, while **exhaustive compiler, Jackson, masking, compatibility, and retry contract invariants** live in `reference/` (linked from the guides in one sentence) so bug-fix PRs do not re-bloat tutorials into specification walls.
+
 ### Co-located documentation
 
 Module READMEs, package design documents and Skill instructions are not competing documentation sites. They explain a local artifact or an executable agent capability and link to VitePress for broader concepts. Do not copy complete architecture, migration, or configuration guidance into them.
@@ -138,6 +140,7 @@ The Documentation job of the same workflow builds the VitePress site with the lo
 ## Review Checklist
 
 - Is there exactly one authoritative current page for the topic, updated in the same pull request as the behavior?
+- Do task guides stay concise and value/task-first, with exhaustive compiler, Jackson, masking, compatibility, and retry invariants placed in `reference/`?
 - Are English and Chinese public pages structurally aligned?
 - Do local READMEs, package designs and Skills link instead of copying broad guidance?
 - Did a changed design change its page in the same pull request, and has every user-visible contract reached the site?

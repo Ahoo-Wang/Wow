@@ -1,0 +1,195 @@
+---
+title: Schema Introspection and Serialization Rules
+description: Authoritative rules for how Wow's compiler and Gradle plugin derive JSON Schemas from Kotlin and Java domain models, validate round-trip serialization, generate query fields, and key Manifest definitions.
+outline: deep
+---
+
+# Schema Introspection and Serialization Rules
+
+This reference documents the exact build-time contract enforced by the Wow compiler (KSP) and `generateWowManifestFragment` when turning Kotlin and Java domain models into JSON Schemas, `<State>Properties` query constants, and `$defs` entries in the Manifest.
+
+For the day-to-day workflow, see [The Manifest and Compatibility](../guide/manifest) and [What the Compiler Generates](../guide/generated-code). For wire representations of built-in scalar types, see [JSON Values](./json-values).
+
+## Nullability and requiredness
+
+`generateWowManifestFragment` inspects compiled bytecode through Jackson 3 (`WowJson`) so the Manifest describes what Wow actually reads and writes on the wire. It runs on the module's Java toolchain (`kotlin { jvmToolchain(25) }`), not the JVM running Gradle.
+
+### Bean Validation constraints
+
+Jakarta Bean Validation constraints on commands, events, states, and nested types become JSON Schema validation keywords so clients see them before sending:
+
+- `@Positive` → `exclusiveMinimum: 0`
+- `@NotBlank` → `minLength: 1`
+- `@Size` → length or item bounds (`minLength`/`maxLength`, `minItems`/`maxItems`)
+- `@Pattern` → `pattern`
+- `@Email` → `format: "email"`
+
+### Nullability
+
+Whether a field may be `null` follows what Wow's JSON reads:
+
+- **Kotlin properties:** follow their Kotlin nullability, including type arguments (`List<Long?>` has nullable elements). A platform type inferred from Java (`String!`) may be `null`.
+- **Java references:** may be `null` regardless of `@NotNull`, JSpecify `@NonNull`, or `@NullMarked`. Wow's JSON reads omitted or `null` values as `null` and writes them back as `null`. Only Jackson's own marks (`@JsonSetter(nulls = FAIL)` or `required = true` on a creator parameter) or a Bean Validation provider (for Jakarta `@NotNull` on a command's field or getter) reject `null`. Use a non-null Kotlin property when a value is never `null`.
+- **Java primitives:** never `null`.
+- **Java list elements:** described as non-null even when an element can be `null`, because the plugin reads no nullability from Java type arguments.
+
+### Requiredness
+
+Requiredness follows the creator Jackson uses to deserialize the class: a Kotlin primary constructor, a secondary constructor or factory marked `@JsonCreator`, a Java record's canonical constructor, or a Java `@JsonCreator`.
+
+- **Required:** a creator parameter whose absence causes Wow's JSON to refuse the body — a non-null Kotlin parameter without a default, a Java primitive, a Kotlin non-null property forwarded by a Java creator, or a parameter with `required = true`.
+- **Optional references:** a reference type accepted by a Kotlin creator (`Optional<X>`, `AtomicReference<X>`, `OptionalInt`, or any Jackson reference type) is not required, even if marked `required = true`: Wow reads absence as empty, though it always writes empty as `null`. A Java reference taken by a non-null Kotlin constructor parameter is never `null`.
+- **Non-creator properties:** set only when present in JSON, so not required (including superclass constructor parameters fixed by a subclass, e.g. `class Sub : Base("x")`), **except** a non-null Kotlin class-body property (`var name: String = ""`), which Wow always writes.
+- `required = true` on a field or setter has no effect; Jackson honors it on creator parameters only.
+
+## Round-trip serialization checks
+
+### Commands and events
+
+A command body is re-serialized from its object on every hop (forward, command topic, peer relay, saga/timer command, schedule); an event is stored as Wow's JSON writes it. Any value read by the class but omitted by its writer would be silently lost (or fail to read if required). `generateWowManifestFragment` therefore fails, naming payload, property, and reader location, on:
+
+- a constructor parameter not backed by a written property;
+- a Kotlin `private val` that is not write-only;
+- a setter with no getter, or a builder property with no getter on the built class;
+- a `@JsonAnySetter` without a `@JsonAnyGetter` (on the class or any held value);
+- a value of a type Wow's JSON has no reader for (e.g. a Kotlin function type, written as `{}` and unconstructible);
+- an inner class (Kotlin `inner class`, non-`static` Java nested class) at any depth — make it a static/nested class instead.
+
+**Event-specific rules:**
+- Write-only properties (`@JsonProperty(access = WRITE_ONLY)`) are refused on events (allowed on commands, where the node's written command body preserves them).
+- Because the committing node evolves from the in-memory decided event while every replay reads the decoded JSON, events also refuse any constructor-given or post-construction-assigned member that Wow neither writes nor reads (`@JsonIgnore`, `@JsonIgnoreProperties`, `@JvmField @Transient`), or writes without reading back (`@JsonProperty(access = READ_ONLY)` including on constructor parameters, names in `@JsonIgnoreProperties(allowGetters = true)`, or `@JsonAnyGetter` without `@JsonAnySetter`), as well as lazy/cached mutable fields (`private var`, Java `transient`). Use a computed getter, a `by lazy` `val`, or a `val` computed from constructor arguments. A Java `final` field computed by the constructor without exclusion annotations is accepted.
+- Classes read by a custom deserializer, converter, or delegating creator are read whole and not introspected further.
+
+### States and snapshot round-trip probing
+
+Wow writes a state into snapshots, shared cluster states, and published state events. Generating the Manifest refuses any state (or nested value) that loses data across a snapshot round trip:
+
+- **Unwritten readers:** write-only properties, Kotlin `private val` or `internal` properties (Kotlin mangles `internal` names like `region$module` while reading `region`), unbacked constructor parameters/setters, builder properties without getters, and `@JsonAnySetter` without `@JsonAnyGetter`. Store secrets in a written property marked `@Sensitive` instead of `WRITE_ONLY` ([Masking and Visibility](./masking-and-visibility)). Kotlin-mangled setters (value classes, `setOpen` for `isOpen`) are accepted because Jackson uses the property name. If a previously unwritten field is later made written, existing snapshots lack it until rebuilt ([Rebuild and Replay](../operate/replay#snapshots-rebuild-some-on-request)).
+- **Mutable members not round-tripped:** any Kotlin `var` with a backing field or non-static non-final Java field in a state (or held value) that Wow's JSON does not both write and read back — via `@JsonIgnore` (including bundles/mix-ins), conflicting access marks (`WRITE_ONLY` getter + `READ_ONLY` field), `@JsonIgnoreProperties`, `@JvmField @Transient`, `@JsonIgnoreType`, `@JsonIncludeProperties`, `READ_ONLY` `var`, `@JsonIgnoreProperties(allowGetters = true)`, getter-only Java `transient`, `@JsonAnyGetter` without `@JsonAnySetter`, or invisible members (`private var`, private backing var behind getter-only `val items get() = _items`).
+- **Lossy `@JsonInclude` / `@JsonSetter`:** refused when a mutable member's omitted or `null` value round-trips back as a different construction default or empty value (e.g. `NON_NULL` or `@JsonSetter(nulls = SKIP / AS_EMPTY)`). Harmless matches (`var banner: String? = null` with `NON_NULL`; `var tags: List<String> = emptyList()` with `NON_EMPTY`) pass.
+- **Sample-instance probing:** the build instantiates states and held values with sample values (invoking constructors, `init` blocks, initializers, getters, and setters — avoid reading clocks, registries, or system properties in initializers). When an instance cannot be constructed (e.g. strict constructor validation), Jackson-invisible members with no reaching accessor/creator/`@JsonAnySetter` and getter-only `transient` fields are still refused; other unprobable members emit a single build warning per class (shown when `generateWowManifestFragment` runs, not on Gradle cache hits).
+- **Mutable collections in `val`:** for a `val` holding a `MutableSet`, `ArrayList`, `LongArray`, etc., the probe inserts an element and fails if the serialized JSON does not change (e.g. private or `@JsonIgnore` `val`). Use a public `val`, a `var` with `private set`, a read-only type (`Set<String>`, `List`) for constants, or `by lazy` for derived caches. A public getter exposing the collection (`val items: List<Item> get() = lines`) builds, but its snapshot does not match on reload so the kernel falls back to log replay; a getter exposing only a derived count (`val open get() = reserved.size - released.size`) cannot protect the collection. Unprobable cases (Java `final` fields, collections inside `AtomicReference` / `by lazy` / non-written objects, platform-inferred `Collections.synchronizedSet(…)`, or unconstructible classes) emit a warning and risk snapshot loss.
+
+## Custom serializers, value types, and unsupported shapes
+
+### Custom serializers and `@JsonValue` {#custom-serializers-and-jsonvalue}
+
+The plugin does not guess what a custom serializer writes. `generateWowManifestFragment` stops and requires a `wow { schemaOverrides }` entry for:
+
+- any class, interface, abstract class, or enum with `@JsonSerialize(using = …)` or `converter` (own or inherited);
+- any property with `@JsonSerialize(using / converter / contentUsing / contentConverter)` or `@JsonRawValue` (e.g. a `Long` written as a string with `ToStringSerializer`);
+- any **value type**: a class with a `@JsonValue` member (own, superclass, interface getter, or value-class function; `@JsonValue(false)` restores bean handling), an enum whose `@JsonValue` returns a non-scalar, or a Kotlin `value class` used as a collection/array element, map value, type argument (`Page<Holder>`), `Optional` referent, or any-getter value.
+
+A Kotlin `value class` held directly as a property (nullable or computed) is described as its underlying member type, except in two refused shapes:
+1. a value class written by a `@JsonValue` function of a different type than its property;
+2. an unbounded generic value class (`value class Box<T>(val value: T)`) whose type argument can hold an application object (`Box<Card>`, `Box<List<Card>>`), where sensitive fields could hide below any-value. Platform/scalar arguments (`Box<String>`, `Box<JsonNode>`) and star projections (`Box<*>`) become any-value; bounded parameters (`Box<T : Card>`) are described by their bound.
+
+An unwrapped (`@JsonUnwrapped`) value type is also refused — drop `@JsonUnwrapped` or unwrap the underlying class directly.
+
+### Declaring `schemaOverrides`
+
+Keys use the JVM binary class name (`Outer$Inner` for nested classes), or `<binaryName>#<propertyName>` for a property (named by the class declaring the accessor Jackson writes it by, using the declared property name regardless of JSON rename):
+
+<!-- sample: fragment -->
+
+```kotlin
+wow {
+    // Whole type with a custom serializer
+    schemaOverrides.put(
+        "com.example.ledger.Ledger",
+        """{"type":"object","properties":{"owner":{"type":"string"},"lines":{"type":"array","items":{"type":"integer","format":"int64"}}},"required":["owner","lines"]}""",
+    )
+    // Single property with a custom serializer (e.g. ToStringSerializer on a Long)
+    schemaOverrides.put("com.example.ledger.Order#id", """{"type":"string"}""")
+}
+```
+
+- A property key wins over a type key; unused keys are ignored (safe for shared convention plugins).
+- A declared type or property becomes a query leaf (`<State>Properties` stops at it).
+- For a declared property, the generator still adds `null` (when nullable) and query annotations.
+- Declared schemas are used by snapshot/event queries, OpenAPI, generated clients, and the compatibility check, **and must mark every `@Sensitive` field with `x-wow-sensitive`**. Nothing verifies that the serializer's runtime output still matches the declared schema — update both in the same commit.
+
+### Platform types, references, trees, and unsigned value classes
+
+- **Built-in scalars described automatically:** `Year` (integer), `YearMonth`, `MonthDay`, `ZoneOffset`, `TimeZone`, `Locale`, `Currency`, `URL` (strings), `ByteArray` (Base64), `kotlin.time.Duration` and `java.time.Duration` (ISO-8601), standard dates/times/numbers/UUIDs, and `Month` (enum). See [JSON Values](./json-values).
+- **Other non-object platform types** (`Charset`, `Path`, `AtomicLong`, value class over `kotlin.time.Duration`) stop the build — declare a `schemaOverrides` entry or store them as `String`.
+- **References:** `Optional<X>`, `AtomicReference<X>`, `Ref<T> : AtomicReference<T>`, and primitive optionals (`OptionalInt`, `OptionalLong`, `OptionalDouble`) are described as their referent (nullable). Fixed/wrapped references (`class CardRef : AtomicReference<Card>()`), references with non-referent type parameters, nested references, payloads that are themselves references, references as map keys, and `@JsonUnwrapped` references stop the build.
+- **Jackson trees:** Jackson 3 `tools.jackson.databind` `ObjectNode` (`{"type":"object"}`), `ArrayNode`, and `JsonNode` (`{}`) need no declaration. Jackson 2 `com.fasterxml.jackson.databind.JsonNode` is refused (even with an override) because Jackson 3 serializes it as a bean of its getters.
+- **Unsigned value classes:** a Kotlin `value class` over `UInt`, `ULong`, `UShort`, or `UByte` is **always refused** (even with `schemaOverrides`), because Jackson writes it as its signed carrier (`UInt.MAX_VALUE` as `-1`) and nullable forms do not round-trip. Use the unsigned type directly or wrap `Long`/`String`.
+- **Dashed Kotlin property names** (`` val `card-id` ``): refused in states, events, commands, and service route responses unless annotated `@get:JsonProperty("card-id")` (or renamed without a dash using `@JsonProperty("card-id")`, or `@JvmField`), because `jackson-module-kotlin` cuts getter names at the first dash.
+
+### `@JsonUnwrapped` rules {#jsonunwrapped-rules}
+
+Unwrapped properties are flattened into the enclosing object's schema with `prefix`/`suffix`:
+
+- **Nested prefix/suffix:** an unwrapped member with a `prefix`/`suffix` whose type unwraps another member is refused (except route requests) because Jackson writes inner properties without the outer prefix/suffix and reads them with it.
+- **Nullable unwrapped members** (`Home?`, or any Java member): refused in states, events, and commands read by Jackson's default readers (even with `schemaOverrides`), because Jackson omits all keys for `null` and cannot distinguish missing from empty on read. Make the member non-null, provide a custom `@JsonDeserialize(using = …)` (not delegating via `readTreeAsValue` and not a converter), or make it a regular nested property (raising event `@Revision` + `@Upgrade` / state revision if already stored). Computed properties and non-unwrapped types (maps) may be nullable.
+- **Asymmetric read/write unwrapped members:** refused in states, events, and commands (`@param:JsonUnwrapped` only, mismatched param prefix, constructor param without backing property, property-level serializer or non-unwrapping deserializer, scalar/collection/map unwrapped on constructor, write-only unwrapped in state/event, `Optional`, or command property-level deserializer/converter).
+- State unwrapped properties become flat fields on `<State>View` and `<Context>Contract` query constants.
+
+### Polymorphism, abstract types, and Jackson features
+
+- **Polymorphic types (`@JsonTypeInfo`):** described by `@JsonSubTypes`, or by all subclasses of a Kotlin/Java `sealed` class/interface (preserving type arguments). Refused when: an open/abstract class or interface with `@JsonTypeInfo` lists no subtypes; a sealed type has a non-final non-sealed subclass; `use` is neither `NAME` nor `CLASS`; `include = EXTERNAL_PROPERTY`; or a property declares `@JsonTypeInfo` without subtypes.
+- **Type-id include styles:** `PROPERTY` / `EXISTING_PROPERTY` (property on each subtype), `WRAPPER_OBJECT` (single-key object), `WRAPPER_ARRAY` (`prefixItems` tuple). If a payload holds `@Sensitive` under a non-query-path name (e.g. `$` in a nested class `WRAPPER_OBJECT` id, dots from `use = CLASS`, or non-identifier `@JsonProperty`), the build stops — use `@JsonTypeName` or `include = PROPERTY`.
+- **Unmarked abstract/interface/sealed application types:** any application interface, abstract class, or sealed type without `@JsonTypeInfo` (or `@JsonSerialize(as = …)` / `@JsonDeserialize(as = …)`) stops the build unless given a `schemaOverrides` entry, a type id + subtypes, or replaced with a concrete class. Platform types (`CharSequence`, `Number`, `Any`, collections, maps, references), Jackson trees, and `me.ahoo.wow.api.query` (on commands only) are exempt; open concrete classes are described by their own properties.
+- **Refused Jackson annotations:** `@JsonView`, `@JsonFilter`, `@JsonIdentityInfo`, `@JsonIdentityReference`, `@JsonManagedReference`, `@JsonBackReference` stop the build (remodel or declare `schemaOverrides`). Classes that cannot round-trip (delegating creator on an object, enum written as object, `@JsonAnyGetter` without `@JsonAnySetter`, map key without key deserializer) are refused even with `schemaOverrides`.
+- **`@JsonFormat`:** refused when `shape` changes the JSON type (e.g. `Instant` as number, `BigDecimal`/`Long` as string, enum as index, bean as array) or `pattern` changes the serialized string representation away from Wow's JSON format — remove `@JsonFormat` or declare `schemaOverrides`.
+- **Map keys:** must be a Wow scalar, enum, scalar value type, `@JsonKey` class, or property with `@JsonSerialize(keyUsing = …)`. Any other key (data class, interface, `Any`, value type over a class) serializes via `toString()` and is refused even with `schemaOverrides`. Sensitive value types or `@Sensitive` `@JsonKey` members are always refused as map keys.
+
+## Swagger `@Schema` fallback for field documentation {#swagger-schema-fallback-for-field-documentation}
+
+When a class or property has no `@Summary` or `@Description`, Wow falls back to `io.swagger.v3.oas.annotations.media.Schema`:
+
+- `@Schema(title = …)` supplies the summary (behind `@Summary`).
+- `@Schema(description = …)` supplies the description (behind `@Description`, ahead of KDoc).
+- Blank values are ignored; Wow needs no Swagger dependency on the classpath when `@Schema` is absent.
+- **Nothing else on `@Schema` is read:** `name`, `hidden`, `requiredMode`, `nullable`, `type`, `format`, bounds, `defaultValue`, examples, and `deprecated` have zero effect. No other Swagger annotation is read.
+- **Recognized targets:** `@get:Schema`, `@field:Schema`, bare `@Schema` on Kotlin constructor parameters or body properties, `@get:Schema` on computed properties and inherited interface/superclass properties (not `@set:` or `@setparam:`), and Java fields, getters, and record components.
+
+## Query-field (`<State>Properties`) generation and `queryLeaves` {#query-field-stateproperties-generation-and-queryleaves}
+
+With `wow-query-api` on the domain module's classpath, KSP generates `<State>Properties` constants before bytecode exists. Paths descend only into classes KSP can verify Jackson writes as plain beans; everywhere else, traversal stops at the property (keeping its own constant so queries can still use string paths `"state.…"` without broken constants):
+
+- **Plain bean:** an application class or interface that is not an enum, object, abstract/sealed/value class, sealed interface, or `@JsonSubTypes` type with ≥ 2 subtypes, whose supertypes are none of collection/map/`CharSequence`/number/date/`JsonNode`, and carrying no `@JsonValue`, `@JsonFormat`, `@JsonSerialize`, or wrapping type id.
+- **Collections:** lists, sets, `SortedSet`, `Deque`, arrays, and `Iterable` generate element fields for `elementMatch { }`. A `Sequence` of a class is a **compile error** (Jackson decodes elements as maps — use `List` or `Set`).
+- **No constants generated for:** `@JsonUnwrapped` properties and their inner fields, state classes with ≥ 2 `@JsonSubTypes`, properties with Jackson-opaque renaming/hiding (`@get:JvmName`, `@get:JvmSynthetic`, `@get:java.beans.Transient`, setter renames, ambiguous constructor-param annotations), `WRITE_ONLY` properties, `@JsonIgnoreType` properties, and `@Transient` / Java `transient` fields.
+- **Custom query leaves:** if Jackson writes a bean via a module serializer as a scalar/opaque value, stop traversal with `wow { queryLeaves.add("com.example.Audience") }` or `"com.example.Order#extra"` (escape nested `$` as `\$` in Kotlin/Groovy strings). Every `schemaOverrides` key is automatically a query leaf.
+- **Schema cross-check:** `generateWowManifestFragment` validates every generated constant against the compiled state schema and fails if a constant's path does not exist in the schema. For `@JsonAnyGetter`, place the annotation directly on the property getter (`@get:JsonAnyGetter`) or a non-property method so KSP and Jackson agree.
+
+## Manifest names, codes, `$defs` keys, and `requires` {#manifest-names-codes-defs-keys-and-requires}
+
+### Identifier grammars
+
+Both the compiler and Manifest readers (`META-INF/wow/manifest.schema.json`, contract generator, TypeScript generator) enforce ASCII grammars because names appear in Kafka topics, URL paths, and `Wow-Wait` hops:
+
+| Entry | Grammar | Example |
+| --- | --- | --- |
+| Context name | `[a-z][a-z0-9]*(?:-[a-z0-9]+)*` (no dots, no `--`; unique in Manifest) | `eshop-catalog` |
+| Aggregate name | `[A-Za-z](?:[_-]?[A-Za-z0-9])*[_-]?` (no dots, no consecutive `_`/`-`; unique after lowercasing & folding `-` to `_`; `schedule` and `snapshot` reserved) | `order-item` |
+| Command or event name | `[A-Za-z][A-Za-z0-9_-]*` or `wow(?:\.[A-Za-z][A-Za-z0-9_-]*)+` | `PlaceOrder`, `wow.lifecycle.DeleteAggregate` |
+| Subscription name | `<Processor>.<HandlerOrSharedName>` | `OrderProcessSaga.onOrderSubmitted` |
+| Error code | Dot-separated segments `[A-Za-z0-9][A-Za-z0-9_-]*` (cannot start with `wow.`) | `shop.cart.out-of-stock`, `404` |
+
+`manifest.schema.json` also rejects non-32-bit integers, `stateRevision`/`retryAfter < 1`, non-required path variables, mismatched `retry`/`retryAfter`, and access attributes named `owner` or `space`.
+
+### `$defs` schema keys {#defs-schema-keys}
+
+`$defs` keys are independent of JVM package names and call sites:
+
+| Definition | Key | Example |
+| --- | --- | --- |
+| Aggregate state | `<context>.<aggregate>` | `shop.cart` |
+| Command (mounted or not) or event | `<context>.<aggregate>.<name>` | `shop.cart.AddItem` |
+| System command | System name | `wow.lifecycle.TransferOwner` |
+| `me.ahoo.wow.api` model type | `wow.<subpath>` | `wow.result.CommandResult` |
+| Value, enum, polymorphic type/subtype, route payload | `<context>.<name>` (`@Name`, else enclosing + simple name) | `shop.CartItem`, `shop.Payment.Card` |
+| Parameterized type | `<key>(<arg1>,<arg2>?)` (platform args use simple name) | `shop.Page(shop.CartItem?)`, `shop.Box(String)` |
+
+- Two classes in one context colliding on a key stop the build (rename one with `@Name` or wrap it).
+- JVM binary names live only in `x-wow-class` (kept in internal/contract Manifests, omitted on the public port), alongside Jackson-reader metadata keywords used by compatibility checks: `x-wow-given-up` (`@JsonIgnoreProperties`), `x-wow-json-alias` (`@JsonAlias`), and `x-wow-json-reader` (`own` / `partial`).
+- Nullable references use `"anyOf": [{"type": "null"}, {"$ref": "#/$defs/<key>"}]` (nullable primitives use `"type": ["string", "null"]`). Hand-written `schemaOverrides` may also use `oneOf` or reverse order.
+- Subscription command references (`derives`, `calls`, `rejected`, `committed`, `schedules`) resolve to wire names (`<context>.<aggregate>.<Command>` or `wow.*`) when known on the classpath, falling back to `#/$defs/<key>` otherwise (similarly for `source.eventSchemas`).
+
+### `requires` feature markers
+
+A Manifest (or a specific context/aggregate within it) may declare `requires` markers when semantics change. Every compliant reader (JVM host/build/peer contract, `@ahoo-wang/wow-client`'s `checkManifest`/`fetchManifest`, and `wow-generator`) refuses the entire Manifest on any unknown marker, naming the level, node, and marker. Adding a marker at any level is a **breaking** change; removing one is **additive**. Format 1 defines no markers yet.

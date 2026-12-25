@@ -6,7 +6,9 @@ outline: deep
 
 # Projections and Reactors
 
-A projection and a reactor both follow an aggregate's committed events and return nothing. A **projection** writes a read model, such as a table a page reads. A **reactor** acts on the outside world: it sends a notification or calls another system. A processor that sends commands is a saga instead: [Write a Saga](./sagas). This page writes one of each for the eShop's order. [Subscriptions, Failures and Replay](../concepts/subscriptions) explains how they are delivered.
+Building read models and external notifications normally means hand-wiring message consumers, checkpoint tables, and dead-letter queues where a single poison event stalls an entire partition. Wow turns every `@Projection` and `@Reactor` into a durable, replayable subscription with **per-aggregate parking**, declarative retry budgets, and deterministic invocation keys for downstream idempotency.
+
+Both follow an aggregate's committed events and return nothing: a **projection** updates a read model (such as a denormalized table), while a **reactor** triggers an external side effect (such as sending a notification or calling a third-party system). Processors that send commands are sagas instead: [Write a Saga](./sagas). This page writes one of each for eShop's order; see [Subscriptions, Failures and Replay](../concepts/subscriptions) for the delivery model.
 
 ## Do you need a projection?
 
@@ -93,7 +95,11 @@ class ShipmentNotifier(private val notifications: BuyerNotifications) {
 }
 ```
 
-`context.invocationKey` is the same every time the same commit is handled by the same handler: `executionId` (`context.subscription:ref@version`: the subscription's context, which holds no dot, then its name, and the ref as `context.aggregate/tenant/id`) for a handler of the whole stream, `executionId:position` for a handler of one event type (where `position` is the event's 0-based stored position in the commit, counting earlier retired events on own-context logs and equal to `eventIndex` when none were retired). A `%` or `:` in the subscription's name, and a `%` or `/` in the tenant or the id, is percent-escaped (`%25`, `%3A`, `%2F`), so no two executions share a key; a name without them reads as it is. Pass it to the outside system as its idempotency key, so a notification asked for twice is sent once. `@Retry` gives the reactor its own retry budget: [Failures and Retries](./failures).
+`context.invocationKey` stays identical every time the same handler processes the same commit—pass it to the external system as an idempotency key so a retried delivery sends the notification once:
+
+- **Format:** `executionId` (`context.subscription:ref@version`, where the subscription's context holds no dot and `ref` is `context.aggregate/tenant/id`) for a whole-stream handler, or `executionId:position` for a single-event handler (where `position` is the event's 0-based stored position in the commit, counting earlier retired events on own-context logs and equal to `eventIndex` when none were retired).
+- **Collision-free escaping:** `%` and `:` in the subscription name, and `%` and `/` in the tenant or id, are percent-escaped (`%25`, `%3A`, `%2F`) so no two executions share a key; names without those characters stay verbatim.
+- **Retry budget:** `@Retry` configures the reactor's own backoff, timeout, and unrecoverable exceptions; see [Failures and Retries](./failures) and [Retry and Idempotency](../reference/retry-and-idempotency).
 
 ## Where they start
 
@@ -106,7 +112,11 @@ A subscription that has no checkpoint yet in a partition starts by its kind:
 | Reactor | At the end of the log | Deploying it does not notify anyone about the past |
 | Reactor, on another context's stream | Where its service joins the stream: at the beginning when no other subscription of the service has read it yet, else at the end (`JOIN` in the Manifest) | A service that joins later still gets what was published before, and a reactor added later does not act on the history again |
 
-`@OnEvent(start = ...)` overrides it, and so does the host's `wow.subscriptions.[<context>.<processor.function>].start`, `beginning`, `end` or an ISO-8601 instant. An instant starts at the first entry of each partition, in log order, written at or after it, and every entry after that one is handled, whatever its written time: written times are not ordered along the log, and an imported commit's written time is when the import wrote it, not its declared commit time ([Import from Another System](./importing#what-the-declared-time-changes)). When none is written at or after it yet, the subscription starts at the end. To find that entry, its first start in a partition reads the partition from the beginning (it handles none of the entries before it), so on a long log that first start takes a while; the node logs a line when the read begins and one when it ends. Either way the start applies only until the subscription has a checkpoint; after that it goes on from there.
+Override the default with `@OnEvent(start = ...)` or the host key `wow.subscriptions.[<context>.<processor.function>].start`, accepting `beginning`, `end`, or an ISO-8601 instant:
+
+- **Instant start semantics:** Starts at each partition's first entry (in log order) whose written time is at or after the instant, then processes every entry after it regardless of written time—written times are not monotonic along the log, and an imported commit's written time is when the import ran, not its declared commit time ([Import from Another System](./importing#what-the-declared-time-changes)). If no entry meets the instant yet, the subscription starts at the end.
+- **First-start scan:** To locate that entry, the first start in a partition scans from the beginning without handling earlier entries, so on a long log it takes some time; the node logs when the scan begins and ends.
+- **Checkpoints always win:** Start settings only apply before the subscription has a checkpoint; once checkpointed, it always resumes from its checkpoint.
 
 ## Rebuild a read model
 

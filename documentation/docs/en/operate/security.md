@@ -5,7 +5,22 @@ description: How to authenticate callers, authorize commands, close the internal
 
 # Secure a Deployment
 
-A Wow service has two doors: the public port, where callers send commands and queries, and the internal port, where the system's own nodes and services talk to each other. This page explains how to secure each, what the defaults are, and what the log means for personal data. [Identity, tenancy and access](../concepts/identity) explains the model behind it.
+A Wow service has two doors: the public port, where callers send commands and queries, and the internal port, where the system's own nodes and services talk to each other. **Declare tenant, owner, access policies, and `@Sensitive` masking once in the domain model**, and Wow enforces them uniformly across commands, snapshot/event queries, ClickHouse datasets, and consoles—while keeping a hard network boundary around both ports. [Identity, tenancy and access](../concepts/identity) explains the model behind it.
+
+## Recommended production boundary
+
+```mermaid
+flowchart LR
+    EXT["External Clients / Browsers"] -->|"HTTPS + Token / Cookie"| GW["CoSec Gateway<br/>AuthN · Route AuthZ · Strip Spoofed Headers"]
+    GW -->|"NetworkPolicy: onlyGateway<br/>CoSec-Identity"| PUB["Public Port (server.port)<br/>wow.cosec.mode: gateway"]
+    PEERS["Cluster Peers / Platform Services"] -->|"NetworkPolicy: wow.ahoo.me/platform<br/>Wow-Service + wow.callers"| INT["Internal Port (wow.internal.port)<br/>Never Exposed Externally"]
+    PUB & INT --> KERNEL["Kernel & Query Engine<br/>Scope · AccessPolicy · Masking"]
+```
+
+**3-step production setup (CoSec Gateway Mode):**
+1. **Put CoSec Gateway in front** and restrict the public port via Kubernetes `NetworkPolicy` (`networkPolicy.public.onlyGateway: true`), setting `wow.cosec.mode: gateway` and `server.request.header.forwarded.strategy: web-server`.
+2. **Close the internal port, Kafka, and stores** to everything outside the platform with `NetworkPolicy` / firewall rules, and explicitly allowlist peer commands via `wow.callers`.
+3. **Add `CommandAuthorizer.operational` / `ReadAuthorizer` beans** where tenant-wide actions or sensitive tenant-owned reads need role checks beyond the gateway.
 
 ## Checklist
 

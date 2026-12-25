@@ -6,7 +6,13 @@ outline: deep
 
 # 健康、指标与追踪
 
-节点通过 Spring Boot Actuator 的健康分组告诉平台是否该给它发流量、是否该重启它。有了 `wow-observability`，它还为工作的每个阶段记录一个 span，放在发起这项工作的请求、条目或消息的追踪中，并记录提交、订阅、定时器和查询的指标。本页说明两者，并列出应当对什么报警。
+::: tip 为事件溯源生产环境内置的零胶水可观测性
+- **抗存储抖动的存活探针：** `/actuator/health/liveness` 仅在节点真正卡死或遭遇 JVM 致命错误时失败，绝不因数据库抖动而失败，避免短暂存储故障引发全集群重启风暴。
+- **跨服务全链路因果追踪：** 引入 `wow-observability` 即可获得 OpenTelemetry span（`admit → execute → decide → append → handle / process`）与低基数 Micrometer 指标，且绝不把敏感业务值泄露到 span 上。
+- **直击根因的告警信号：** 重点盯防 `wow.subscription.parked.aggregates`、`paused.partitions`、`stalled` 与 `wow.command.refusals`（见[应当对什么报警](#what-to-alert-on)）。
+:::
+
+节点通过 Spring Boot Actuator 的健康分组向平台汇报就绪与存活状态；引入 `wow-observability` 后，还会沿请求、事件日志与 Kafka 消息的追踪上下文自动记录各阶段 span，并输出提交、订阅、定时器与查询指标。本页说明健康探针、追踪指标与生产告警清单。
 
 ## 健康 {#health}
 

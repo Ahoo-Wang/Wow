@@ -5,7 +5,7 @@ description: Keep writing handlers in Reactor with wow-reactor, take ids from Co
 
 # Reactor, Ids and Models
 
-Three optional modules extend what a domain can use. None is needed: a service without them writes `suspend` functions, takes UUIDv7 ids and defines its own models. A fourth, `wow-cocache`, shares aggregate states between services: [Share State through CoCache](./extensions/cocache).
+Wow keeps its core lean—coroutines by default, zero-coordination UUIDv7 IDs, and plain Kotlin domain classes—so you never pay for machinery you do not use. When your service actually needs them, three optional extension modules plug cleanly into the compiler and host for Reactor handlers (`wow-reactor`), compact sortable CosId sequences (`wow-cosid`), and reusable tree aggregates (`wow-models`), while a fourth, `wow-cocache`, shares aggregate states across services ([Share State through CoCache](./extensions/cocache)).
 
 ## Reactor handlers: `wow-reactor`
 

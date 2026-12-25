@@ -1,15 +1,15 @@
 ---
 title: Reactor、ID 与模型
-description: 用 wow-reactor 继续以 Reactor 编写处理函数，用 wow-cosid 从 CosId 获取 ID，并复用 wow-models 的能力接口和树形聚合。
+description: 按需引入可选扩展模块：用 wow-reactor 兼容 Reactor 处理函数，用 wow-cosid 接入 CosId 分布式 ID，用 wow-models 复用能力接口与树形聚合。
 ---
 
 # Reactor、ID 与模型
 
-三个可选模块扩展了领域能使用的东西。它们都不是必需的：不用它们的服务编写 `suspend` 函数，使用 UUIDv7 ID，并定义自己的模型。第四个模块 `wow-cocache` 在服务之间共享聚合状态：[经 CoCache 共享状态](./extensions/cocache)。
+Wow 保持核心精简——默认采用协程、免协调的 UUIDv7 ID 以及纯 Kotlin 领域类，不为用不到的能力增加负担。当业务确实需要时，可以按需引入三个可选扩展模块，分别接入 Reactor 处理函数（`wow-reactor`）、紧凑有序的 CosId 序列（`wow-cosid`）以及可复用的树形聚合与能力接口（`wow-models`）；第四个扩展模块 `wow-cocache` 则用于跨服务共享聚合状态（[经 CoCache 共享状态](./extensions/cocache)）。
 
 ## Reactor 处理函数：`wow-reactor` {#reactor-handlers-wow-reactor}
 
-Wow 的 API 处处是协程，但 decide 函数、处理器的处理函数或它调用的服务，可以继续返回 Reactor 类型。返回 `Mono` 的处理函数产出它的值，或者什么都不产出；返回 `Flux` 或任何其他 `Publisher` 的处理函数，产出它发出的每个元素，作为事件或命令的列表：
+Wow 的原生 API 全面基于协程，但决策函数、处理器或它们调用的领域服务依然可以返回 Reactor 类型。返回 `Mono` 的处理函数会产出单个结果（或空）；返回 `Flux` 或任意 `Publisher` 的处理函数会将发出的全部元素收集为事件或命令列表：
 
 <!-- sample: fragment -->
 
@@ -19,23 +19,23 @@ fun onCommand(command: ShipOrder, carriers: CarrierService): Mono<OrderShipped> 
     carriers.book(command.carrier).map { booking -> OrderShipped(booking.trackingNumber) }
 ```
 
-编译器生成通过 `wow-reactor` 等待 publisher 的代码；类路径上没有这个模块时，返回 Reactor 类型的处理函数无法编译。返回 publisher 的处理函数不标注 `@Blocking`：由 publisher 决定它的工作在哪里运行。调用 `suspend` 客户端 `CommandClient` 或 `QueryApi` 的 Reactor 代码，把每次调用包在 `kotlinx-coroutines-reactor` 的 `mono { … }` 中。
+编译器会通过 `wow-reactor` 自动生成等待 `Publisher` 的桥接代码；若类路径未引入该模块，返回 Reactor 类型的处理函数将无法编译。返回 `Publisher` 的处理函数无需标注 `@Blocking`，其执行线程由 `Publisher` 自身调度。如果 Reactor 代码需要调用基于 `suspend` 的 `CommandClient` 或 `QueryApi`，用 `kotlinx-coroutines-reactor` 的 `mono { … }` 包装即可。
 
 ## ID：`wow-cosid` {#ids-wow-cosid}
 
-节点生成两类 ID：全局 ID，即命令 ID、请求 ID、等待 ID 以及领域代码中的 `scope.ids.next()`；以及聚合类型的 ID，它分配给没有指明 ID 的创建命令，并由 `scope.ids.next(type)` 返回。默认情况下两者都是版本 7 的 UUID：按时间排序，无需协调即可唯一。
+节点会生成两类 ID：**全局 ID**（命令 ID、请求 ID、等待 ID 以及领域代码中的 `scope.ids.next()`）与**聚合 ID**（分配给未指定 ID 的创建命令，以及 `scope.ids.next(type)` 的返回值）。默认情况下两者均为 UUIDv7：按时间有序，且无需中心协调即可全局唯一。
 
-类路径上有 `wow-cosid` 与 [CosId](https://github.com/Ahoo-Wang/CosId) 5 的 starter 时，Spring Boot 宿主从 CosId 的运行时获取聚合类型的 ID。节点自己的 ID 仍是版本 7 的 UUID：CosId 的 ID 只在它的命名空间（默认为所在服务的）内唯一，而来自多个服务的请求 ID 会在同一个上下文的幂等键里相遇；聚合 ID 只需在所在服务的命名空间内唯一，因为只有拥有聚合类型的上下文才会创建它的聚合。
+当类路径上同时包含 `wow-cosid` 与 [CosId](https://github.com/Ahoo-Wang/CosId) 5 的 starter 时，Spring Boot 宿主会自动改用 CosId 运行时来生成聚合 ID。节点自身的全局 ID 仍保持 UUIDv7：CosId 仅在其命名空间（默认为服务名）内唯一，而来自多个服务的请求 ID 会汇聚到同一上下文的幂等键中；聚合 ID 则只需在所属服务的命名空间内唯一，因为只有拥有该聚合类型的上下文才会创建它的实例。
 
-Wow 不创建生成器。存在哪些生成器由 CosId 的配置决定，Wow 按名字查找类型的生成器，依次为：
+Wow 自身不会创建生成器，而是按以下优先级查找你在 CosId 中配置好的生成器：
 
-1. `wow.aggregates.[<context>.<aggregate>].id-generator` 指定的 CosId 生成器，它必须存在，否则节点不会启动，错误会写出这个键；
-2. 否则是以聚合限定名 `<context>.<aggregate>` 命名的生成器；
-3. 否则是 `wow.cosid.aggregate-generator` 指定的 CosId 生成器（未设置时为 `default`）。CosId 自己不提供这个生成器，需要配置它，否则节点不会启动，错误会写出这个键。
+1. `wow.aggregates.[<context>.<aggregate>].id-generator` 指定的 CosId 生成器；若不存在则拒绝启动并在错误中指明该配置键；
+2. 与聚合限定名 `<context>.<aggregate>` 同名的生成器；
+3. `wow.cosid.aggregate-generator` 指定的默认生成器（未设置时默认为 `default`）。CosId 本身不预置该生成器，必须显式配置，否则节点拒绝启动并指明该配置键。
 
-每个类型的生成器在它取第一个 ID 时以 INFO 级别记录。
+每个聚合类型在首次生成 ID 时会以 INFO 级别记录所选用的生成器名称。
 
-使用 radix-62 编码的 `cosid80` 生成器，ID 为 15 个字符，按生成时间排序，与 CosId 4.x 的 `CosIdGenerator` 形状相同。给某个聚合类型自己的序列空间或布局，只需再配置一个以它命名的生成器，Wow 中无需任何改动（带点的名字放在方括号里）：
+使用 62 进制编码（radix-62）的 `cosid80` 生成器可以生成 15 位按时间有序的字符串 ID，与 CosId 4.x 的 `CosIdGenerator` 形态一致。若要为某个聚合类型分配独立的序列空间或编码布局，只需在 CosId 中新增一个以该聚合限定名命名的生成器即可，无需修改任何 Wow 配置（含点号的名称用方括号括起）：
 
 ```yaml
 cosid:
@@ -54,13 +54,13 @@ cosid:
       codec: [{ radix: { radix: 62 } }]
 ```
 
-基于时间的生成器需要一个机器槽位：来自存储（`cosid.machine.leased`），或固定指定（`cosid.machine.static.slot`）；没有时 CosId 不会启动。本地或开发环境运行时，`cosid.machine.static.slot: 0` 不需要存储。一个应用的所有实例使用相同的 `cosid.namespace`（默认为 `spring.application.name`）、`bits` 与 `tolerance`，配置不同的实例会被拒绝。迁移 CosId 4.x 生成过的 ID 见 CosId 5 的[迁移指南](https://github.com/Ahoo-Wang/CosId/blob/main/documentation/docs/zh/guide/migration/from-4x.md)。
+基于时间的生成器必须分配机器槽位——可从存储租约分配（`cosid.machine.leased`），也可静态指定（`cosid.machine.static.slot`）；未配置时 CosId 无法启动。本地开发可直接使用 `cosid.machine.static.slot: 0`，无需依赖外部存储。同一应用的所有实例必须保持一致的 `cosid.namespace`（默认取 `spring.application.name`）、`bits` 与 `tolerance`，配置不一致的实例会被拒绝。如需迁移 CosId 4.x 生成的旧 ID，请参阅 CosId 5 [迁移指南](https://github.com/Ahoo-Wang/CosId/blob/main/documentation/docs/zh/guide/migration/from-4x.md)。
 
-自己定义了 `wowAggregateIdGenerator` bean 的应用会保留它：模块会让步。在 decide 函数中获取的 ID，在版本冲突之后重新做决定时会再获取一次，这是安全的：冲突的那次尝试什么都没有追加，重试的请求由它首次的提交回答。
+如果应用自行定义了 `wowAggregateIdGenerator` Bean，`wow-cosid` 会自动退让。在决策函数中生成的 ID 若因版本冲突而重试决策，会重新生成一次，这是完全安全的：冲突尝试不会追加任何事件，而重复请求会直接返回首次提交的结果。
 
 ## 模型：`wow-models` {#models-wow-models}
 
-`wow-models` 包含领域可以共享的模型辅助：能力接口（`NameCapable`、`TitleCapable`、`RemarkCapable`、`ReasonCapable`、`QuantityCapable`、`TypeCapable`、`StatusCapable` 等）、`EnumText`，以及带 `Trees.toTree` 的树形编码。它可复用的 `Tree` 聚合保存一个租户的编码树，带有 `Create`、`Update`、`Delete` 和 `Move` 命令。领域用自己的命令和事件继承它，编译器绑定它继承的处理函数；子类通过校验钩子加上自己的规则：
+`wow-models` 提供可跨领域复用的通用模型组件，包括常用能力接口（`NameCapable`、`TitleCapable`、`RemarkCapable`、`ReasonCapable`、`QuantityCapable`、`TypeCapable`、`StatusCapable` 等）、`EnumText`，以及配合 `Trees.toTree` 使用的树形编码。它还内置可复用的 `Tree` 聚合，用于维护租户级的树形编码结构，自带 `Create`、`Update`、`Delete` 与 `Move` 命令。领域层只需用自己的具体命令和事件继承它，编译器就会自动绑定继承的处理函数；业务专属规则通过覆写校验钩子添加：
 
 <!-- sample: extensions/models/src/test/kotlin/me/ahoo/wow/models/tree/aggregate/Category.kt#tree -->
 
@@ -99,8 +99,8 @@ class Category(state: CategoryState) :
 }
 ```
 
-为具体的创建命令标注 `@AllowCreate`：编译器读取的是命令自己的类。包仍是 `me.ahoo.wow.models.common` 和 `me.ahoo.wow.models.tree`，与 9.x 相同，所以迁移来的领域的导入保持不变。
+请为具体的创建命令标注 `@AllowCreate`，因为编译器只检查具体命令类本身。包名沿用 9.x 的 `me.ahoo.wow.models.common` 与 `me.ahoo.wow.models.tree`，从 9.x 迁移时无需修改导入语句。
 
-节点必须有名称：创建或更新后名称为空白时，树以 `tree.name-blank` 拒绝，无论宿主是否校验命令。`Create` 不在 `name` 上声明 Bean Validation 约束，所以入口处的约束由你声明：要自己的提示语，就在命令的 `name` 上写 `@get:NotBlank(message = …)`；要校验提供者的默认提示语，就实现 `NotBlankNameCapable`。在 9.x，每个创建命令都继承了那条默认约束，且无法替换。
+树节点必须有非空名称：无论宿主是否启用命令校验，创建或更新时名称为空白都会被树聚合以 `tree.name-blank` 拒绝。`Create` 接口本身不在 `name` 上强加 Bean Validation 约束，把入口校验交由业务掌控：如需自定义提示文案，直接在命令的 `name` 属性上标注 `@get:NotBlank(message = …)`；如需使用校验器的默认提示，实现 `NotBlankNameCapable` 即可（9.x 中每个创建命令都强制继承默认约束且无法覆盖）。
 
-`Move` 按新顺序列出同一父节点的每个子节点，每个一次，它们依次取排序号 0、1、2…… 其他列表以 `tree.invalid-move` 拒绝：漏掉的子节点会保留原来的排序号，树保留的顺序就不是请求的顺序。先读取父节点的子节点，再按想要的顺序全部发送。
+`Move` 命令必须按新顺序完整列出同一父节点下的所有子节点（每个仅出现一次），框架会依次赋予排序号 `0, 1, 2…`；否则会以 `tree.invalid-move` 拒绝，避免遗漏的子节点保留旧排序号而打乱预期顺序。发送前请先读取该父节点的全部子节点，再按目标顺序一并提交。

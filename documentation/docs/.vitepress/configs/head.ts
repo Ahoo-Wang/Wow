@@ -17,7 +17,7 @@ export const head: HeadConfig[] = [
     ['link', {rel: 'icon', href: '/favicon.ico'}],
     ['meta', {
         name: 'keywords',
-        content: 'Wow,领域驱动, DDD , Event-driven,事件驱动, Test , 测试驱动, 声明式设计, Reactor , Reactive ,响应式编程, CQRS , 命令查询职责分离, ES, 事件溯源'
+        content: 'Wow, Kotlin, Coroutines, KSP, DDD, CQRS, Event Sourcing, PostgreSQL, MongoDB, Kafka, ClickHouse, Elasticsearch, TypeScript, React, View Engine, AI Tools, MCP, Microservices, 领域模型即服务, 事件溯源, 微服务'
     }],
     ['link', {rel: 'manifest', href: '/manifest.webmanifest'}],
     ['meta', {name: 'application-name', content: 'Wow'}],

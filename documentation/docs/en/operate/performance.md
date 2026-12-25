@@ -6,6 +6,12 @@ outline: deep
 
 # Capacity Planning
 
+::: tip Executive sizing snapshot (dedicated GCP C3 VMs, full durability)
+- **Single node (`c3-standard-8`, open-loop sustainable, `p99 ≤ 200 ms`):** PostgreSQL 17 sustains **9,650/s** writes (E1), **2,700/s** saga chains (E3), and **27,500/s** point reads (E4); MongoDB 8.0 sustains **9,350/s** E1, **2,550/s** E3, and **38,000/s** E4. Closed-loop 1-node peak reaches **28.8k–50.3k/s** on PG and **26.0k/s** on MongoDB.
+- **Multi-node & sinks:** 3 nodes behind a plain round-robin load balancer sustain **57.9k–81.1k/s** E1 on PG; Elasticsearch and ClickHouse sinks keep **0 lag through 8,000/s** (burst 13.8k–15.9k/s); each additional projection adds only **+10.6 µs/op** node CPU and **~0 extra DB CPU**.
+- **Rule of thumb:** Start with the [open-loop sustainable table](#sustainable-open-loop) and the [node formula](#formulas) (60% utilization + N+1 redundancy), then discount multi-node round-robin forwarding using [What each added node yields](#round-robin-yield).
+:::
+
 This page turns your load into a deployment: how many nodes, how much database, what storage and ecosystem sinks cost, and where adding nodes stops helping. Its result tables and inline headline figures are generated from committed benchmark reports, and other metrics are cited from those same reports; the ratios of [What each added node yields](#round-robin-yield) are worked out from them, and a test of the documentation checks each one. Every result names the build, the CPU and the JDK it was measured on. For what Wow does with a command and how it compares, see [Performance](../guide/performance); for what a node does under load, [Scaling and Capacity](./scaling).
 
 - **Four inputs, storage per aggregate and unit costs, sustainable rates, storage and ecosystem calibration, ceilings, then the formulas.**

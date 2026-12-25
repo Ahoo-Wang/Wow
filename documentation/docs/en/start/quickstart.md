@@ -1,25 +1,38 @@
 ---
 title: Quickstart
-description: Build a small service in one Gradle module, from the build to a running node that takes commands and answers queries, in about thirty minutes.
+description: Run a working Wow service in two minutes, or build a bank account service from scratch in one Gradle module — from domain code and tests to HTTP routes, RFC 9457 rejections, and snapshot queries.
 outline: deep
 ---
 
 # Quickstart
 
-In Wow you write the domain as plain Kotlin: commands, events, a state, and an aggregate that decides. The compiler turns them into models and a contract, and the Spring Boot host serves them over HTTP, with no controller or repository to write. This page builds a small bank service in one Gradle module: an `account` aggregate, its test, and a server that keeps its data in memory.
+In Wow you write your domain in plain Kotlin: commands, events, state, and an aggregate that decides. The compiler binds them into models and a Manifest at build time, and the Spring Boot host turns them into HTTP routes, validation, RFC 9457 error responses, and snapshot queries — with no controller or repository to write.
 
 ::: warning Pre-release
-Wow 10.0.0-rc.32 is a pre-release. Its API, configuration and stored formats may still change before 10.0.0.
+Wow 10.0.0-rc.32 is a pre-release. Its API, configuration, and stored formats may still change before 10.0.0.
 :::
 
-## What you need
+## Option A: Run it in two minutes
 
-- JDK 21 or later; JDK 25 to run in production ([The JDK](../operate/kubernetes#the-jdk)).
-- Gradle 9 with the Kotlin JVM plugin. The Wow Gradle plugin applies KSP and the Wow compiler.
+Already have JDK 21+ installed? Clone the repository and start the sample bank service in memory with zero external dependencies:
 
-## Set up the build
+```bash
+git clone https://github.com/Ahoo-Wang/Wow.git && cd Wow
+./gradlew :quickstart:run
+```
 
-`settings.gradle.kts`:
+Once it listens on port `8080`, jump straight to [Send commands](#send-commands) below.
+
+## Option B: Build it from scratch
+
+### What you need
+
+- **JDK 21+** to build; **JDK 25** is recommended in production ([The JDK](../operate/kubernetes#the-jdk)).
+- **Gradle 9** with the Kotlin JVM plugin. The Wow Gradle plugin automatically applies KSP, `wow-compiler`, and `wow-bom`.
+
+### 1. Set up the build
+
+Create `settings.gradle.kts`:
 
 ```kotlin
 pluginManagement {
@@ -38,13 +51,12 @@ dependencyResolutionManagement {
 rootProject.name = "bank"
 ```
 
-`build.gradle.kts`:
+Create `build.gradle.kts`:
 
 ```kotlin
 plugins {
     kotlin("jvm") version "2.4.21"
-    // The service in one module: KSP with wow-compiler, the BOM and the kernel of the same version, and the
-    // service's Manifest.
+    // One-module service plugin: wires KSP + wow-compiler, wow-bom, wow-kernel, and the service Manifest.
     id("me.ahoo.wow.service") version "10.0.0-rc.32"
     application
 }
@@ -53,7 +65,7 @@ kotlin {
     jvmToolchain(21)
 }
 
-// The service as it names itself (spring.application.name), which its Manifest names.
+// Service name used by spring.application.name and the compiled Manifest.
 wow {
     service = "bank-service"
 }
@@ -62,18 +74,14 @@ application {
     mainClass.set("me.ahoo.wow.example.quickstart.BankServerKt")
 }
 
-// `./gradlew run` runs the service for development, the `dev` profile: its data in memory, its internal port on the
-// loopback interface alone, its callers named by request headers.
+// Development profile: in-memory store, loopback-only internal port, header-based caller identity.
 tasks.named<JavaExec>("run") {
     systemProperty("spring.profiles.include", "dev")
 }
 
 dependencies {
-    // The Spring Boot host: auto-configuration, the HTTP routes, the memory backend.
     implementation("me.ahoo.wow:wow-spring-boot")
-    // Jakarta Bean Validation: the host checks the commands' constraints (@field:Positive) at admission.
     implementation("org.springframework.boot:spring-boot-starter-validation")
-    // The aggregate test DSL, package me.ahoo.wow.test.
     testImplementation("me.ahoo.wow:wow-test")
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
@@ -86,21 +94,11 @@ tasks.test {
 }
 ```
 
-The plugin is published to Maven Central with its marker, so `pluginManagement` needs `mavenCentral()`. A pre-release has only exact versions there: write `10.0.0-rc.32`, not a range. A real service splits into an api, a domain and a server module ([Add Wow to an Existing Service](./existing-project)); one module is enough to try it.
+The plugin and its marker live on Maven Central, so `pluginManagement` needs `mavenCentral()`. Pre-releases require an exact version (`10.0.0-rc.32`).
 
-The plugin also registers an `integrationTest` test suite for the tests that run on real stores in containers: their sources go under `src/integrationTest/kotlin`, and `./gradlew integrationTest` runs them, apart from `check` ([Run it on real stores](../guide/testing-services#run-it-on-real-stores)). The bank needs none: its tests run in memory.
+### 2. Write the commands and events
 
-`./gradlew build` also checks the service's Manifest, the contract its clients see, against a baseline committed beside the build file, `manifest/baseline.json`, and fails while there is none (in a local build without `CI` set it writes the missing file first and still fails so you review and commit it before running again). Once the code below is written, you can also record it directly and commit it with the code:
-
-```bash
-./gradlew updateWowManifestBaseline
-```
-
-From then on `check` fails a change the baseline does not record, so the review of each change shows what its clients will see ([The Manifest](../guide/manifest#the-compatibility-check)).
-
-## Write the commands and events
-
-Name the context once, with `@BoundedContext`. Commands and events are data classes. A command carries no aggregate id: the id comes from the route. A deposit and a withdrawal are of a positive amount: that is the command's shape, a Jakarta constraint the host checks before the account decides.
+Declare the bounded context once with `@BoundedContext`. Commands and events are plain Kotlin data classes. A command carries no aggregate ID (the route provides it), and input shape rules use standard Jakarta Bean Validation annotations checked at admission before the aggregate runs:
 
 <!-- sample: examples/quickstart/src/main/kotlin/me/ahoo/wow/example/quickstart/Bank.kt -->
 
@@ -135,9 +133,9 @@ data class Deposited(val amount: Long)
 data class Withdrawn(val amount: Long)
 ```
 
-## Write the state and the aggregate
+### 3. Write the state and the aggregate
 
-The state applies each event in an `onSourcing` function. The aggregate decides each command in an `onCommand` function: it returns events, or a `Decision` that rejects the command with an error code, in which case nothing is written. It rejects only what needs its state, a withdrawal the balance does not cover.
+`AccountState` evolves purely from events via `onSourcing`. `Account` decides each command in `onCommand` against the latest state and returns events — or calls `reject(...)` with a declared `@ErrorCode` when a business rule fails:
 
 <!-- sample: examples/quickstart/src/main/kotlin/me/ahoo/wow/example/quickstart/Account.kt -->
 
@@ -188,11 +186,11 @@ class Account(private val state: AccountState) {
 }
 ```
 
-Each function returns the event it produces, and `Withdraw` rejects by throwing a `RejectedException`; the contract reads the events from the return types. [Write an Aggregate](../guide/aggregates) covers every rule.
+The compiler infers each command's produced events from its return type. See [Write an Aggregate](../guide/aggregates) for multi-event decisions, async checks, and unique keys.
 
-## Test it
+### 4. Test it in milliseconds
 
-The compiler generated `accountModel` beside `Account`. `aggregateSpec` runs it on the real kernel with an in-memory log: given these events, when this command, expect these events and this state.
+KSP generates `accountModel()` beside `Account`. `aggregateSpec` executes it on the real Wow kernel with an in-memory log — no Spring context or database needed:
 
 <!-- sample: examples/quickstart/src/test/kotlin/me/ahoo/wow/example/quickstart/AccountSpec.kt -->
 
@@ -239,11 +237,11 @@ class AccountSpec {
 ./gradlew test
 ```
 
-[Test Domain Code](../guide/testing) lists every expectation.
+See [Test Domain Code](../guide/testing) for conflict tests, sagas, projections, and schedules.
 
-## Run the service
+### 5. Run the service
 
-The server is a Spring Boot application. The host finds the generated models on the class path and serves them:
+Add a standard Spring Boot entry point. The host discovers the compiled models on the class path and wires every route automatically:
 
 <!-- sample: examples/quickstart/src/main/kotlin/me/ahoo/wow/example/quickstart/BankServer.kt -->
 
@@ -261,7 +259,7 @@ fun main(args: Array<String>) {
 }
 ```
 
-`src/main/resources/application.yaml` runs one node with its data in memory, and serves the snapshot queries from memory too:
+Add `src/main/resources/application.yaml`:
 
 <!-- sample: examples/quickstart/src/main/resources/application.yaml -->
 
@@ -278,17 +276,17 @@ wow:
     port: 9090
 ```
 
+Start the server:
+
 ```bash
 ./gradlew run
 ```
 
-With `wow-mongo` on the class path, or `wow-postgres` and a connection pool (`com.zaxxer:HikariCP`, from which the host makes the `DataSource`), `--args='--spring.profiles.active=mongo'` (or `postgres`) keeps the data on MongoDB or PostgreSQL instead, as the module's `application-mongo.yaml` and `application-postgres.yaml` set it ([MongoDB](../operate/mongodb), [PostgreSQL](../operate/postgresql)).
+The server listens on port `8080` (public HTTP API) and `9090` (loopback-only internal port in `dev`). In `dev`, requests without `Wow-User` run as anonymous so you can try routes immediately; outside `dev`, the host refuses to start without a real `CallerResolver` ([Serve and Call the HTTP API](../guide/http#who-the-caller-is)).
 
-The node serves its routes on port 8080 and its internal port on 9090, the internal port on the loopback interface alone, as in every development profile unless `wow.internal.host` names another address. It warns that its data is in memory, and that its callers come from request headers until the application authenticates callers ([Serve and Call the HTTP API](../guide/http#who-the-caller-is)): a request without `Wow-User` is the anonymous caller. Only a node in development, here the `dev` profile `./gradlew run` adds, starts without a caller resolver.
+## Send commands {#send-commands}
 
-## Send commands
-
-Each command has a route, `POST /<context>/<aggregate>/<id>/<command>`, the command's name in kebab case:
+Every command automatically gets a route `POST /<context>/<aggregate>/<id>/<command>` (kebab-case):
 
 ```bash
 curl -X POST localhost:8080/bank/account/alice/open-account \
@@ -299,20 +297,21 @@ curl -X POST localhost:8080/bank/account/alice/withdraw \
   -H 'Content-Type: application/json' -d '{"amount":150}'
 ```
 
-A command answers its result, `"status":"succeeded"` with the account's new `version`, once the snapshot holds its commit, so a read right after it sees the change. The withdrawal is rejected: the answer is an RFC 9457 problem, status 409, with `"code":"bank.account.insufficient-balance"`.
+- `open-account` and `deposit` return `"status":"succeeded"` and the new `version` once the snapshot holds the commit, so an immediate read sees the update.
+- `withdraw` (`150 > 100`) returns an **RFC 9457 `application/problem+json`** response with HTTP `409` and `"code":"bank.account.insufficient-balance"`.
 
-A deposit of nothing never reaches the account:
+Invalid command input is rejected at admission before reaching the aggregate:
 
 ```bash
 curl -X POST localhost:8080/bank/account/alice/deposit \
   -H 'Content-Type: application/json' -d '{"amount":0}'
 ```
 
-It answers status 400 with `"code":"wow.command.invalid"` and its `violations`, `[{"path":"amount","code":"positive","message":"must be greater than 0"}]`.
+This returns HTTP `400` with `"code":"wow.command.invalid"` and `violations: [{"path":"amount","code":"positive","message":"must be greater than 0"}]`.
 
 ## Read and query
 
-Read one account's state, then query all of them by balance:
+Without writing a single projection or SQL query, you can read any aggregate's current state and run structured queries over all snapshots:
 
 ```bash
 curl localhost:8080/bank/account/alice/state
@@ -321,11 +320,20 @@ curl -X POST localhost:8080/bank/account/snapshot/query \
   -d '{"kind":"list","filter":{"op":"gte","field":"state.balance","value":100}}'
 ```
 
-The first answers the version and the state, `{"balance":100,"owner":"Alice"}`; the second a list of snapshots, `alice`'s among them. [Query Snapshots](../guide/queries) describes filters, sorts, pages and the other kinds of query. On the memory backend the queries are served from memory by default, and `wow.query.memory.enabled: false` turns that off; PostgreSQL and MongoDB serve them themselves.
+The first returns `{"balance":100,"owner":"Alice"}` with its version; the second returns matching snapshots. See [Query Snapshots](../guide/queries) for filtering, sorting, paging, and aggregations. On PostgreSQL or MongoDB, the database executes these queries natively (and on the memory backend, in-memory query execution is enabled by default; set `wow.query.memory.enabled: false` to disable it).
 
-## Send commands from code
+## See what else you got for free
 
-Application code sends command objects through the host's `CommandClient`, with the same admission as the HTTP routes:
+From those same Kotlin classes, `./gradlew assemble` also generates:
+
+- **Service Manifest (`build/wow/manifest.json`)** — the single contract describing every command, event, rejection code, state schema, and query capability.
+- **OpenAPI 3.1 (`build/wow/openapi.json`)** — automatically merged into Swagger UI (`/swagger-ui.html`) when `springdoc-openapi-starter-webflux-ui` is on the class path.
+- **Typed TypeScript client** — run `wow-generator` against `build/wow/manifest.json` to generate strongly typed command, state, and query clients ([Generate a Client](../typescript/generate)).
+- **Deployment artifacts** — Helm chart values (`build/wow/helm/values.yaml`) and a multi-stage non-root `Dockerfile` (`build/wow/docker/Dockerfile`).
+
+## Send commands from Kotlin code
+
+Inside a service, inject `CommandClient` to send commands through the exact same admission pipeline as HTTP:
 
 <!-- sample: examples/quickstart/src/main/kotlin/me/ahoo/wow/example/quickstart/Teller.kt -->
 
@@ -344,11 +352,24 @@ class Teller(private val commands: CommandClient) {
 }
 ```
 
-`wait` answers once the command's wait ends, the snapshot by default; `send` answers once it is accepted. [Call Other Services](../guide/calling-services) shows the rest.
+`wait` resolves once the wait plan completes (snapshot by default); `send` returns as soon as the command passes admission ([Call Other Services](../guide/calling-services)).
 
-## Run several services locally
+## Next: Production guardrails & local multi-service runs
 
-A system of several services runs in one JVM, for development, a front end against its back ends, or a demo. `runWowLocal` from `wow-test-spring-boot` starts each service serving its own contexts, all on the memory backend and sharing one set of topics in memory. A saga's commands to another service and the streams the services publish then flow between them as they do on Kafka. Write its `main` in a source set that has every service on its class path, such as the `integrationTest` suite:
+When you move from trying Wow out to a real repository:
+
+- **Lock your API contract in CI:** `./gradlew build` runs `checkWowManifest`, which compares `build/wow/manifest.json` against `manifest/baseline.json` so breaking changes cannot slip into a release (in a local build without `CI` set, `checkWowManifest` writes the missing file first and still fails so you can review and commit it). You can also record the baseline explicitly and commit it:
+
+```bash
+./gradlew updateWowManifestBaseline
+```
+
+- **Switch to PostgreSQL or MongoDB:** Add `me.ahoo.wow:wow-postgres` (+ `com.zaxxer:HikariCP`) or `me.ahoo.wow:wow-mongo` and run with `--args='--spring.profiles.active=postgres'` (or `mongo`). See [PostgreSQL](../operate/postgresql) and [MongoDB](../operate/mongodb).
+- **Container integration tests:** The plugin registers an `integrationTest` source set (`src/integrationTest/kotlin`, run via `./gradlew integrationTest`) apart from `check` ([Run it on real stores](../guide/testing-services#run-it-on-real-stores)).
+
+### Run several services locally {#run-several-services-locally}
+
+A multi-service Wow system can run inside a single JVM for local development, frontend integration, or end-to-end tests using `runWowLocal` (or `wowLocal { … }` in tests) from `wow-test-spring-boot`. Every service runs in `dev` mode on the in-memory backend and shares one set of in-memory topics so cross-context sagas and streams flow just as they do on Kafka:
 
 <!-- sample: fragment -->
 
@@ -360,28 +381,12 @@ fun main() = runWowLocal {
 }
 ```
 
-- Each service runs in the `dev` profile, so a request names its caller in the `Wow-*` headers. It is named by `spring.application.name` and serves its own contexts alone (`wow.contexts.include`); `properties` add its own settings. The name is the one its build gives it: a service built with Wow's Gradle plugin refuses to start under another, so one build's contexts run as one service, not as two of different names.
-- The services start in the order listed, and each calls the ones listed before it: its `wow.peers.<context>.url` names their internal ports. List a called service before its callers, here the ordering before the basket, whose checkout calls it.
-- The ports are each service's own; `-Dwow-local.ports=random` lets the system choose every one, and a service may then name none.
-- Once every service listens, it prints one line with their public ports, `wow-local ready {"eshop-inventory-service":8084,…}`. With `-Dwow-local.exit-on-stdin-eof=true` the JVM exits when its standard input closes, so a process that started it, a front end's end-to-end test say, never leaves it running.
-- `wowLocal { … }` starts the same services from a test and gives them back (`servers`, `publicPorts`) to close.
-
-A task of the build runs it:
-
-<!-- sample: fragment -->
-
-```kotlin
-tasks.register<JavaExec>("runLocal") {
-    classpath = sourceSets["integrationTest"].runtimeClasspath
-    mainClass.set("com.example.shop.LocalKt")
-}
-```
+List called services before their callers so each service receives its peers' internal URLs (`wow.peers.<context>.url`). Pass `-Dwow-local.ports=random` for ephemeral ports and `-Dwow-local.exit-on-stdin-eof=true` to stop automatically when a parent test runner closes stdin. See [eShop](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop) (`./gradlew :eshop-e2e:eshopLocal`) for a complete five-service setup.
 
 ## Where to go next
 
-- **The concepts.** [Architecture Overview](../concepts/) explains what the host did for you.
-- **A real service.** [Add Wow to an Existing Service](./existing-project) lays a service out in modules.
-- **The guide.** [Developer Guide](../guide/) shows each task: sagas, projections, queries, tests.
-- **The full example.** The [eShop](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop) is five services on PostgreSQL, Kafka and ClickHouse, with sagas between contexts, scheduled commands, datasets and a web UI.
-- **Deploy it.** [Kubernetes](../operate/kubernetes) installs a service with Wow's Helm chart, the values its build generates and your own.
-- **This sample** is [`examples/quickstart`](https://github.com/Ahoo-Wang/Wow/tree/main/examples/quickstart), built and tested as a module of the repository's Gradle build (which supplies its third-party versions and test stack from the root build). For a standalone project outside the repository, use the `settings.gradle.kts` and `build.gradle.kts` above, and give an explicit version to any optional library outside `wow-bom` and Spring Boot's BOM (such as `org.springdoc:springdoc-openapi-starter-webflux-ui:3.2.1` for Swagger UI).
+- **Two contexts end to end:** Follow a basket checkout across sagas, projections, and a TypeScript frontend in the [Tutorial](./tutorial).
+- **Multi-module or existing Spring Boot app:** See [Multi-Module & Existing Service Adoption](./existing-project).
+- **Mental model:** Read [Architecture Overview](../concepts/) and [Views, Datasets & AI](../concepts/views-datasets-ai).
+- **Deploy it:** Go through [Running Wow](../operate/) and [Kubernetes](../operate/kubernetes).
+- **Sample source:** This guide is backed by [`examples/quickstart`](https://github.com/Ahoo-Wang/Wow/tree/main/examples/quickstart). For a standalone project outside the Wow repo, use the `settings.gradle.kts` and `build.gradle.kts` above and specify explicit versions for optional third-party libraries outside `wow-bom` and Spring Boot's BOM (such as `org.springdoc:springdoc-openapi-starter-webflux-ui:3.2.1`).

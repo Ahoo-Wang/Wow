@@ -5,7 +5,9 @@ description: What of Wow runs without Spring in 10.0, a domain, its tests and th
 
 # Host without Spring
 
-Wow's runtime does not depend on Spring: the kernel, the runtime and the backends are plain Kotlin, and Spring Boot is one host that composes them. In 10.0 it is the only supported host. This page says what runs without it and what does not.
+Framework lock-in shouldn't infect your domain model or force Spring onto every JVM client. Wow's kernel, runtime, backends, test DSL, and typed HTTP client are pure Kotlin with zero Spring dependencies—so your domain modules, unit tests, and cross-service callers run anywhere on the JVM, while Spring Boot stays cleanly isolated to the service host.
+
+In 10.0, Spring Boot is the only supported host for running a full service. This page explains what runs without Spring and what still requires the host.
 
 ## Without Spring
 

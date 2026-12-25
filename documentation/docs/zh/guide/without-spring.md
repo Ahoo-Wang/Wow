@@ -1,17 +1,19 @@
 ---
 title: 不用 Spring 运行
-description: 在 10.0 中，Wow 的哪些部分无需 Spring 就能运行：领域、它的测试以及对其他服务的调用；以及为什么提供服务仍然需要 Spring Boot 宿主。
+description: 说明 10.0 中哪些 Wow 能力可以完全脱离 Spring 运行（领域模块、测试与跨服务客户端），以及为什么承载完整服务目前仍需 Spring Boot 宿主。
 ---
 
 # 不用 Spring 运行
 
-Wow 的运行时不依赖 Spring：内核、运行时和后端都是纯 Kotlin，Spring Boot 只是组合它们的一种宿主。在 10.0 中，它是唯一受支持的宿主。本页说明没有它时什么能运行、什么不能。
+框架绑定不该侵入你的领域模型，也不该强迫每个 JVM 调用方引入 Spring。Wow 的内核、运行时、存储后端、测试 DSL 与类型化 HTTP 客户端均为零 Spring 依赖的纯 Kotlin 代码——你的领域模块、单元测试与跨服务调用方可以在任意 JVM 应用中直接运行，而 Spring Boot 仅负责最外层的服务宿主装配。
 
-## 不用 Spring {#without-spring}
+在 10.0 中，Spring Boot 是唯一受支持的完整服务宿主。本页说明哪些部分可脱离 Spring 独立运行，哪些部分仍需要宿主承载。
 
-- **领域模块。** 组成服务的 api 和 domain 模块依赖 `wow-api` 和 `wow-kernel`，编译器为它们生成的模型不使用任何 Spring 类型。领域 jar 可以与任何 JVM 应用共享。
-- **它的测试。** `wow-test` 的 `aggregateSpec`、`sagaSpec` 和处理器 spec 在内存存储上、在普通的 JUnit 测试中运行生成的模型（[测试领域代码](./testing)）。
-- **调用其他服务。** `WowClient` 基于 JDK 的 `HttpClient`，在类路径上没有 Spring 的情况下，向 `*-api` jar 中指明的对端发送命令，并通过 HTTP 读取它们的快照、事件、数据集和状态：
+## 脱离 Spring 运行 {#without-spring}
+
+- **领域模块**：构成服务的 `api` 与 `domain` 模块仅依赖 `wow-api` 和 `wow-kernel`，编译期生成的模型不包含任何 Spring 类型，领域 JAR 可直接复用到任何 JVM 应用中。
+- **领域测试**：`wow-test` 提供的 `aggregateSpec`、`sagaSpec` 及处理器规格测试直接在内存存储与标准 JUnit 环境中运行生成模型（[测试领域代码](./testing)）。
+- **调用其他服务**：`WowClient` 基于 JDK 原生 `HttpClient`，类路径完全不引入 Spring 即可根据 `*-api` 契约 JAR 向对端发送命令，并通过 HTTP 读取快照、事件、数据集与状态：
 
 <!-- sample: fragment -->
 
@@ -23,8 +25,8 @@ val client = WowClient.service(
 client.commands.of(caller).wait(SubmitOrder(items), to = OrderingContract.Order.ref(tenant, orderId))
 ```
 
-## 仍然需要宿主的部分 {#what-still-takes-the-host}
+## 仍需宿主承载的部分 {#what-still-takes-the-host}
 
-提供服务，即它的路由、带订阅、定时器和集群的节点，以及它的读取侧，是许多部分的组合；在 10.0 中，组合它们的类是内部 API（`@InternalWowApi`）：服务节点、查询引擎，以及提供状态读取和查询的读取门面。应用不选择使用内部 API 就无法用它们构建节点，而任何版本都不承诺保留内部 API（[API 级别](../reference/api-levels)）。HTTP 路由 `wow-http` 构建在 Spring WebFlux 之上。
+对外承载完整服务——包括 HTTP 路由、包含订阅/定时器/集群的服务节点以及读取侧——需要协调多个运行时组件。在 10.0 中，负责装配这些组件的核心类（服务节点、查询引擎以及提供状态读取与查询的读取门面）均属于内部 API（`@InternalWowApi`），应用无法在不显式引入内部 API 的前提下自行装配节点，而任何版本都不承诺保留内部 API 的兼容性（[API 级别](../reference/api-levels)）。同时，HTTP 路由模块 `wow-http` 构建在 Spring WebFlux 之上。
 
-所以服务运行在 Spring Boot 宿主上（[在 Spring Boot 上运行](./spring-boot)），由它把配置映射到这些部分，并负责它们的生命周期。存储也在其中：谁打开存储，谁关闭它，那就是宿主，而不是节点。停止节点（`ServiceNode.stop`）会关闭它的网关、执行器和日志，但不关闭任何存储；宿主在节点和读取存储的查询都停止之后，按打开的逆序关闭它打开的每个存储，在打开了部分存储之后启动失败时也是如此。其他框架的宿主要承担同样的职责。供其他宿主使用的公开组合 API 可能会在之后的某个 10.x 版本中提供；在此之前，无法使用 Spring Boot 的应用把它的领域和客户端留在 Wow 上，并通过旁边一个它自己的 Spring Boot 服务来提供服务。
+因此，完整服务需要运行在 Spring Boot 宿主上（[在 Spring Boot 上运行](./spring-boot)），由宿主负责将配置映射到各组件并管理其生命周期。存储生命周期同样由宿主负责（“谁打开、谁关闭”）：停止节点（`ServiceNode.stop`）只会关闭网关、执行器与日志而不会关闭存储；宿主会在节点及读查询全部停止后，按打开的逆序逐一关闭所有存储（启动中途失败时也会回收已打开的存储）。未来若引入其他框架宿主，也需承担相同职责。用于支持其他宿主的公开装配 API 可能会在后续 10.x 版本中推出；在此之前，无法使用 Spring Boot 的应用可以将领域逻辑与客户端保留在 Wow 中，并通过独立的 Spring Boot 服务对外承载运行。

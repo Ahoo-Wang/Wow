@@ -6,21 +6,21 @@ outline: deep
 
 # Query Event Streams
 
-Beside its snapshots, every aggregate type serves its log as a second query model, `events`: one row per committed stream, with its events. It answers what the state alone cannot, such as an aggregate's timeline, who changed what and when, or how often an event happens. This page queries it. The query language is the snapshots' ([Query Snapshots](./queries)); only the fields differ.
+Answer audit timelines, "who changed what and when," and per-event analytics directly from your event log—with zero custom ETL pipelines or read-model projections. Alongside snapshots, every aggregate type automatically exposes a second query model, `events`, speaking the exact same unified Query Language ([Query Snapshots](./queries)) while enforcing current caller visibility and `@Sensitive` masking out of the box.
 
 ## One row per commit
 
-Each aggregate type serves its event streams at `POST /<context>/<aggregate>/events/query`, and in Kotlin through `QueryApi`'s `events(type)`. A row is one commit:
+Query committed streams at `POST /<context>/<aggregate>/events/query` (or in Kotlin via `QueryApi.of(caller).events(type)`). Each row represents one committed event stream:
 
 | Field | Holds |
 | --- | --- |
-| `aggregateId`, `tenantId`, `version` | The aggregate and its version after the commit |
-| `commitTime` | When it committed, in epoch milliseconds |
-| `commandId`, `requestId`, `commandType` | The command that produced it |
-| `ownerId`, `spaceId`, `access`, `operator` | The aggregate's scope, its current access attributes (owner and space among them; `null` when not stamped), and in whose name the commit is recorded |
-| `events` | Its events in order, each with its `name`, `revision` and `body` |
+| `aggregateId`, `tenantId`, `version` | The aggregate identity and its version after the commit |
+| `commitTime` | Commit timestamp in epoch milliseconds |
+| `commandId`, `requestId`, `commandType` | The command that produced the commit |
+| `ownerId`, `spaceId`, `access`, `operator` | Commit-time scope, current stamped access attributes (including owner/space; `null` if unstamped), and the operator who issued the command |
+| `events` | Ordered list of events in the commit, each with `name`, `revision`, and `body` |
 
-The catalog reads a product's timeline, counts its commits that hold a given event, and counts its events by name:
+For example, the eShop catalog fetches a product's timeline, counts commits containing `ProductPublished`, and aggregates event counts by name:
 
 <!-- sample: examples/eshop/catalog/catalog-server/src/test/kotlin/me/ahoo/wow/example/eshop/catalog/server/CatalogQueryContract.kt#events -->
 
@@ -50,36 +50,36 @@ perEvent.values().map { it["event"].asString() to it["n"].asLong() }.assert().co
 )
 ```
 
-- **A timeline** is a `list` filtered by the aggregate's id (`id`), sorted by version.
-- **A condition on the events** is an `element-match` on `events`: a commit matches when one of its events matches the predicate, written relative to the event (`name`, a field of its body).
-- **Analytics per event** expand the events first: `"elements":[{"path":"events"}]` turns each event into a row of its own for the groups and metrics. A metric over an event field without the expansion is refused, since a commit may hold several events.
+Core query patterns:
 
-Events are read at their current revision, upgraded as the aggregate reads them. The log keeps each body as it was written, so a body field that an event past revision 1 declares takes no condition, sort, group or metric (`UNSUPPORTED_CAPABILITY`), for the other events that declare it too.
+- **Timeline:** `list` filtered by `id` (`aggregateId`) and sorted by `version`.
+- **Event predicate:** `element-match` over `events`—a commit matches when any of its events satisfies the predicate (written relative to the event, e.g. `name` or a body field).
+- **Per-event analytics:** Expand events first via `"elements":[{"path":"events"}]` so each event becomes its own row for `groupBy` and `metrics`. Aggregating an event field without expanding is refused because one commit can hold multiple events.
 
-A field of an event's body means that field in the events whose schema declares it, at a revision this node knows: a condition on it, a group by it, a metric of it and the expansion of an array in it read those events only. An event declares every field below a map, a value of unknown shape or a free object (`{"type": "object"}`, an `ObjectNode`) of its body, which may hold any name a read then shows; one whose whole body is a free object, as an undescribed event's is, declares none. A path below a free object or a value of unknown shape leaves its type open, so no store compares, sorts, groups or checks presence on it (`UNSUPPORTED_CAPABILITY`), even when another event types that path; reads still return the stored values as they are. Any other event is read as if it had no such field, as a masked read shows it: an event this node's Manifest does not know or at a newer revision than it lists (its body `null`), and an older revision of an event that no longer declares the field. So `eq`, a range or a string operator never matches such an event, while `ne`, `not-in`, `is-null` and `not-exists` do; a group by a body field holds only the events that declare it, its `null` group (or `missingKey`) those of them without a value; a sum or an average of a body field reads only them; a `search` of several body fields reads each of them only in the events that declare it, so an event that declares one of them is not matched by a word in another. Counting the expanded events counts every event, as a list shows each.
+How event schema evolution, open objects, and field masking apply to event queries (see also [Schema and Serialization](../reference/schema-and-serialization) and [Masking and Visibility](../reference/masking-and-visibility)):
 
-Each event's body is masked by its own event's schema. Two events may mask a field of one name by different rules, a prefix kept in one and a suffix in the other, and each event's value is answered by its own. A condition on such a field and a group by it are held to the most protective of the events that declare it: a field one of them marks `CONFIDENTIAL` is compared in none of them, and one that an event marks `DISPLAY` and another leaves plain is compared in both only when `wow.query.sensitivity.display-comparable` is enabled and grouped in neither.
+- **Upgraded reads vs. stored-body filters:** Events are returned upcast to their current revision. Because the log stores raw written bodies, any body field declared by an event past revision `1` refuses filters, sorts, groups, and metrics (`UNSUPPORTED_CAPABILITY`)—even across other events declaring the same field name.
+- **Per-event field scoping & open shapes:** Filtering, grouping, aggregating, or array-expanding a body field reads only events whose known Manifest schema declares that field. Fields under a map, unknown-shape value, or free object (`{"type": "object"}`, `ObjectNode`) count as declared (except when the entire event body is a free object, which declares none), but open paths refuse comparison, sorting, grouping, and presence checks (`UNSUPPORTED_CAPABILITY`) even when another event types that path; list reads still return stored values. Unknown events, newer-revision events (whose `body` returns `null`), and older revisions missing the field behave as if the field is absent: `eq`/range/string operators never match them, `ne`/`not-in`/`is-null`/`not-exists` do match them, `groupBy`/`sum`/`avg` include only declaring events (`null`/`missingKey` only for declaring events with no value), and multi-field `search` checks each field only on events that declare it. Counting expanded events counts every event.
+- **Strictest-event masking:** Each event's `body` is masked according to its own schema (two events can even apply different masks to a same-named field). Filters and groups over a shared field enforce the strictest sensitivity among all declaring events: if any marks it `CONFIDENTIAL`, no event allows comparing it; if one marks it `DISPLAY` and another leaves it plain, comparison requires `wow.query.sensitivity.display-comparable: true` and grouping is refused on both.
 
 ## Who sees what
 
-An events query shows only the commits of aggregates the caller may see now. Each stream records its aggregate's current access attributes, `access`, its owner and space among them, and the node filters the streams on them as it filters the snapshots:
+Event queries expose only commits of aggregates the caller is permitted to read **now**, filtered by each stream's stamped `access` attributes (mirroring snapshot visibility):
 
-- An aggregate with an access policy shows its streams to the callers its policy's `read` lets read it ([Where a policy applies](./ownership#where-a-policy-applies)).
-- Any other aggregate shows them within the caller's tenant and, to a caller acting as an owner or in a space, by the aggregate's owner and space of now (`access.owner`, `access.space`). After a transfer, the new owner sees the whole history and the former owner sees none. A filter of the query's own on `ownerId` or `spaceId` reads the values recorded at the commit.
-- A stream not yet stamped has `access` null: one an import from 9.x appended, until `migrate-data snapshot`, or else the access walk of its type, stamps it. It shows neither under an access policy nor to a caller acting as an owner or in a space ([Rebuild and Replay](../operate/replay#access-attributes)).
-
-When an aggregate's attributes change, its earlier streams are stamped again, normally within seconds, by the store that serves its events model: every log of Wow's backends does, and so does the Elasticsearch events store; a node whose events model a store would serve without stamping refuses to start, naming the type, the store and what it lacks. Until then, an events query reads them by the attributes they were stamped with; on the Elasticsearch events store, until the index's next refresh after the stamp, within its refresh interval ([Event search](../operate/elasticsearch#event-search)). An application that gives its own `EventQueryBackend` bean reads stores the host does not know, so the host does not check them: keeping their histories' attributes current is then the application's. A state read is checked on the aggregate's latest state, and a version, a time and a trace on that state caught up with the log, so they are never behind ([Read State](./reading-state#who-sees-a-state)).
-
-A read authorizer that refuses a caller refuses its events queries too, before anything is read ([Authorize reads](../operate/security#authorize-reads)). Fields the state schema masks are masked in the events too.
+- **Access policy:** Shows streams only for aggregates whose policy's `read` grants the caller access ([Where a policy applies](./ownership#where-a-policy-applies)).
+- **Standard scope:** Bounded by the caller's tenant and, for owner- or space-scoped callers, by the aggregate's *current* `access.owner` and `access.space`. After ownership transfer, the new owner sees the full history and the former owner sees none. Explicit query filters on `ownerId` or `spaceId` evaluate commit-time values.
+- **Unstamped streams (`access == null`):** Streams imported from 9.x remain hidden under access policies and owner/space scopes until `migrate-data snapshot` or the type's access walk stamps them ([Rebuild and Replay](../operate/replay#access-attributes)).
+- **Restamping & freshness:** When an aggregate's access attributes change, Wow's backend logs and the Elasticsearch events store restamp earlier streams automatically (typically within seconds; Elasticsearch reflects changes after the next index refresh, [Event search](../operate/elasticsearch#event-search)). Startup fails if a store would serve an events model without restamping support. Custom `EventQueryBackend` beans bypass host checks and are responsible for keeping stamped attributes current. Point state reads and traces always authorize against the latest state caught up with the log, so they never lag ([Who sees a state](./reading-state#who-sees-a-state)).
+- **Read authorizers & masking:** Read authorizers reject unauthorized callers before scanning any data ([Authorize reads](../operate/security#authorize-reads)), and `@Sensitive` fields are masked consistently ([Masking and Visibility](../reference/masking-and-visibility)).
 
 ## Unpinned queries
 
-A query that names its aggregates by id is cheap: it reads each aggregate's streams by their key. On PostgreSQL and MongoDB, a log also indexes the access attributes, the owner and the space and each one the aggregate declares, so a query under an access policy reads its attributes' indexes. Any other query that names none scans the aggregate type's log, on the store the appends write to. Such queries run by default, bounded by the budget and the store's query bulkhead. A deployment that wants none of them on its write store refuses them:
+Queries pinned to specific aggregate ids are inexpensive direct key lookups. On PostgreSQL and MongoDB, logs also index access attributes (owner, space, and declared attributes) so access-policy queries hit indexes. Any other unpinned query scans the aggregate type's write-side event log (bounded by query budgets and the store's bulkhead). To protect write stores from log scans, disable unpinned queries at any scope:
 
 | Key | Applies to |
 | --- | --- |
-| `wow.query.events.unpinned: refuse` | Every events query |
-| `wow.stores.<name>.query.events.unpinned` | The aggregate types on one store |
+| `wow.query.events.unpinned: refuse` | All event queries |
+| `wow.stores.<name>.query.events.unpinned` | Aggregate types on one store |
 | `wow.aggregates.[<context>.<aggregate>].query.events.unpinned` | One aggregate type |
 
-A refused query answers `400 wow.query.invalid` (`storage-unsupported` on `aggregateId`), and the model's descriptor lists the constraint `aggregate-required`, so clients know to pin their queries. On MongoDB, `wow.mongo.query-read-preference` sends events queries to a secondary instead ([Configuration Keys](../reference/configuration#wow-query-events)).
+Refused unpinned queries return `400 wow.query.invalid` (`storage-unsupported` on `aggregateId`), and the model descriptor advertises `aggregate-required` so clients know to pin queries. On MongoDB, set `wow.mongo.query-read-preference` to route event queries to secondaries ([Configuration Keys](../reference/configuration#wow-query-events)).

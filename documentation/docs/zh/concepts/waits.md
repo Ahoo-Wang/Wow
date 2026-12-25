@@ -1,45 +1,53 @@
 ---
 title: 等待结果
-description: 发出命令后调用方可以等待什么、为什么默认等待快照，以及等待怎样跟随一串跨上下文的命令。
+description: 声明式等待计划如何根治事件溯源“写后读不到”的交互痛点，并让调用方跨上下文追踪多跳 Saga 流程。
 ---
 
 # 等待结果
 
-发出一条命令，和知道它带来了什么，是两回事。一条命令可以被准入、被提交，然后被任意多个订阅处理，其中一些还在别的上下文里。本页说明调用方可以等待什么、默认等待什么，以及等待是怎样实现的。
+采用事件溯源和 CQRS 的团队最常遇到的痛点就是**“写后读不到”的糟糕体验**：用户点击保存，接口返回 `202 Accepted`，页面一刷新，刚才提交的记录还没出现。前端被迫写各种脆弱的 `setTimeout` 轮询，或者干脆放弃异步投影。
 
-## 三个阶段 {#three-stages}
+Wow 把“等待结果”变成了**一等的声明式协议**。每条命令都可以明确指定想等到流水线的哪一阶段——从发完即走的 `accepted`，到默认“写后即可查”的 `snapshot`，再到跨越多个限界上下文的 Saga 等待链。
 
-| 阶段 | 已经发生了什么 |
-| --- | --- |
-| `accepted` | 命令通过了准入。只有写进了 Kafka 命令主题，它才是持久的。 |
-| `committed` | 命令的事件已追加到日志，或者命令没有追加就有了结论：拒绝、无变化或重复。 |
-| `handled(subscription)` | 某个指定的订阅已处理了这次提交。这个订阅可以在另一个上下文里。 |
+## 等待阶段 {#wait-stages}
 
-`snapshot` 是 `handled(wow.snapshot)` 的简写：内置的快照订阅 `wow.snapshot` 已经把这次提交写入聚合自己的快照存储。`queryable` 是 `handled(wow.queryable)` 的简写：聚合的快照查询所读的存储已经包含这次提交；查询读另一个存储时是它的副本（[Elasticsearch](../operate/elasticsearch#reading-your-own-write)），否则是它自己的存储，与 `snapshot` 同时到达。`handled(snapshot)` 指的是名为 `snapshot` 的应用订阅。订阅的种类（投影、Saga 或反应器）来自 Manifest，所以不需要各自的阶段。
+```mermaid
+flowchart LR
+    A[accepted<br/>通过准入] --> B[committed<br/>已追加至日志]
+    B --> C[snapshot<br/>快照已落盘 · 默认]
+    C --> D[queryable<br/>查询副本已更新]
+    B --> E[handled&#40;sub&#41;<br/>投影 / 反应器 / Saga 已处理]
+    E -. Saga 派生命令 .-> F[committed&#40;其他上下文&#41;<br/>→ snapshot&#40;其他上下文&#41;]
+```
 
-阶段在线上一律写成小写，和 Wow 放到线上的所有取值一样：`Wow-Wait` 请求头里、结果的 `hop.stage` 里、TypeScript 客户端的 `WaitPlan` 里都是如此。Kotlin 里它们是 `Stage.ACCEPTED`、`Stage.COMMITTED` 和 `Stage.HANDLED`，用 `Hop.accepted()`、`Hop.committed()`、`Hop.handled(subscription)`、`Hop.snapshot()` 和 `Hop.queryable()` 构建跳。请求头里的关键字不区分大小写；JSON 里的阶段只按小写读取，新版本写入方加的阶段读作未知，而不是拒绝。
+| 阶段 | 已完成什么 | 适用场景 |
+| --- | --- | --- |
+| `accepted` | 通过准入校验（仅在走 Kafka 命令主题时持久化） | 高吞吐、发后即忘的异步接入 |
+| `committed` | 事件已追加到日志（或因拒绝、无变化、重复而完结） | 服务间内部调用或高并发写入接口 |
+| `snapshot` | 内置 `wow.snapshot` 订阅已更新快照（公开路由默认） | 表单保存后立即展示、测试发命令后立刻校验状态 |
+| `queryable` | 承担快照查询的副本存储（如 Elasticsearch）已包含本次提交 | 由独立检索库支撑的列表刷新 |
+| `handled(sub)` | 指定的投影、反应器或 Saga（本上下文或跨上下文）已处理 | 需要等待特定下游业务动作完成的流程 |
+
+线上协议（`Wow-Wait` 请求头、JSON 中的 `hop.stage` 以及 TypeScript 的 `WaitPlan`）一律使用小写阶段名（`accepted`、`committed`、`snapshot`、`queryable`、`handled(...)`）。在 Kotlin 中通过 `Hop.accepted()`、`Hop.committed()`、`Hop.snapshot()`、`Hop.queryable()` 和 `Hop.handled(subscription)` 构建。
 
 ## 默认等待快照 {#the-default-is-the-snapshot}
 
-没有指定等待的命令，等待 `snapshot`；发往[其他服务](#to-another-service)的，等待 `committed`。等待 `snapshot` 的命令返回时，快照里已经是这次提交的版本，所以调用方接下来发的查询能看到自己写的东西。这正是多数调用方想要的：表单保存后展示刚保存的记录，测试发出命令后读取状态。提交在报告时已经持久。在 PostgreSQL 上，上下文的日志和全部快照都在同一个存储时，它的快照立即可见，但要等下一次等待刷盘的提交才持久，最多几百毫秒：PostgreSQL 恰在那时崩溃，会丢掉最后一个持久的检查点之后的快照，快照订阅随后把它们重新写入。分在多个存储上的上下文，每个快照都持久地写入。
+公开 HTTP 路由上，不带等待头的命令默认等待 **`snapshot`**。HTTP 响应返回时，聚合快照已经包含最新提交，紧随其后的列表或详情查询直接就能看到自己刚写的数据，完全不需要前端轮询。
 
-默认值有一点代价：回答在快照订阅处理完这次提交之后才到，而不是紧接着追加。快照订阅落后时，默认的等待会超时；这时结果会说明命令已达到 `committed`，调用方因此知道事实已经提交。快照订阅停放了这个聚合时，等待立即以 `wow.subscription.parked` 失败。关闭了快照的聚合没有快照阶段，它的默认等待是 `committed`。只有默认值会这样退回：对这样的聚合显式要求 `snapshot`，会在准入时被拒绝。
-
-快照查询读另一个存储上的副本的聚合，`snapshot` 到不了副本：调用方紧接着重新加载的列表可能还不包含这次提交。这样的调用方等待 `queryable`，它在副本包含这次提交后结束，比 `snapshot` 晚。唯一的快照存储是 Elasticsearch 的聚合，`snapshot` 与 `queryable` 是同一个等待，在索引包含这次提交时结束：这时按 ID 读取已有它，列表则只有在那个存储设 `refresh: wait-for` 时才有（[Elasticsearch](../operate/elasticsearch#only-snapshot-store)）。
-
-需要得少的调用方可以等待 `committed` 或 `accepted`；需要得多的可以指定更后面的阶段，或者一条等待链。
-
-### 发往其他服务 {#to-another-service}
-
-一个服务经命令主题、或向内部端口（命令客户端的 service 模式，即默认模式）发往另一个服务的命令，只跟到它的提交为止。没有指定等待的，在 `committed` 返回，所以调用方接下来发的查询可能还看不到这次写入：按结果返回的版本读聚合的状态（[写后即可查](./read-models#reading-your-own-writes)）。计划越过提交的，即含有 `handled` 跳（`snapshot` 与 `queryable` 也是）或另一个上下文的跳，在发送之前就以 `wow.wait.invalid` 拒绝。公开路由，即客户端调用的、以及服务在 user 模式下调用的，每种计划都跟到底（[调用其他服务](../guide/calling-services#how-far-a-wait-goes)）。
+- **清晰可控的权衡**：等待 `snapshot` 只在日志追加后多等一次极快的本地订阅处理。若快照订阅积压导致超时，响应会返回 `wow.wait.timeout` **并明确告知已到达 `committed`**，调用方确知事实已落盘。如果聚合关闭了快照，默认自动退回 `committed`。
+- **独立查询副本**：若快照查询走的是 Elasticsearch 副本而非主快照库，改等 `queryable` 即可确保列表立即可见。
+- **跨服务调用边界**：服务间通过命令主题或内部端口（service 模式）发送的命令默认在 `committed` 返回且不跨出提交阶段；若紧接着需要读最新状态，只需把返回的版本号作为最小版本传给状态查询即可（见[写后即可查](./read-models#reading-your-own-writes)）。
 
 ## 等待一条链 {#waiting-for-a-chain}
 
-等待计划是由跳组成的链。每一跳是一个阶段，带一个上下文，`handled` 还要带一个订阅。例如：订单已提交，然后支付上下文的 Saga 已处理它，再然后那个 Saga 发出的命令已在库存上下文里提交。
+**等待计划（Wait Plan）** 可以沿着 Saga 和跨上下文链路串联多跳。通过 HTTP 只需一个请求头：
 
-在 HTTP 上，等待链是一个请求头：`Wow-Wait: committed > handled(payment/PaymentSaga.onOrderSubmitted) > committed(inventory)`，配合 `Wow-Wait-Timeout: 10s`。不带上下文的跳在命令自己的上下文里；`handled(context/subscription)` 用 `/` 隔开上下文，因为订阅名（`Processor.function`）里有点号。链上的命令通过根命令的 ID 关联起来，所以每一跳都能认出属于这次等待的命令。
+```http
+Wow-Wait: committed > handled(payment/PaymentSaga.onOrderSubmitted) > committed(inventory)
+Wow-Wait-Timeout: 10s
+```
 
-在 Kotlin 里，等待计划串起上下文的 `<Context>Contract.Wait` 里的跳点，它生成在上下文的 api 模块中：上下文的每个阶段一个，契约列出的每个处理提交的订阅一个（Saga 只处理拒绝的 `@OnRejected` 处理器没有：它处理的拒绝已结束了等待），所以不必手写任何订阅的名字（[api 模块的契约代码](../guide/generated-code#the-contract-code-of-the-api-module)）。订单服务的测试这样等它的 Saga 和快照：
+在 Kotlin 中无需手写订阅名字符串。编译器已在每个上下文的 API 模块中生成类型安全的 `<Context>Contract.Wait` 常量：
 
 <!-- sample: examples/eshop/ordering/ordering-server/src/test/kotlin/me/ahoo/wow/example/eshop/ordering/server/OrderingServerTest.kt#wait-plan -->
 
@@ -51,47 +59,46 @@ val TO_VALIDATION: WaitPlan = WaitPlan.of(
 )
 ```
 
-Saga 跳点之后的快照，是 Saga 的命令所去往的上下文的快照，因为其后的跳点作用于那些命令，而跳点的上下文是写明的，不是推断的：`OrderProcessSaga.onOrderSubmitted` 把 `AwaitStockValidation` 发给订单自己，所以它后面跟 `EshopOrderingContract.Wait.SNAPSHOT`；`OrderProcessSaga.onOrderAwaitingValidation` 把 `ReserveStock` 发给库存，所以它的计划是 `WaitPlan.of(EshopOrderingContract.Wait.ORDER_PROCESS_SAGA__ON_ORDER_AWAITING_VALIDATION, EshopInventoryContract.Wait.SNAPSHOT)`。上下文写错的快照跳点会在准入时被拒绝（见下）。
+五条规则确保多跳等待链清晰可靠：
 
-等待链的规则：
+1. **只有 Saga 跳后面才能接后续跳点**：后续跳作用于该 Saga 派生的命令；投影和反应器跳是链路终点。
+2. **等待全部派生命令完成**：Saga 派生的每一条命令都到达下一跳后，该跳才算完成。
+3. **提前终止如实报告**：如果 Saga 处理完事件后因业务分支没有派生新命令（例如支付被拒），等待会立刻停在当前跳，标记 `chainEnded: true`，未到达的跳列为 `pending`，绝不伪报成功。
+4. **任意环节失败立即熔断**：任何一跳发生业务拒绝或聚合停放，等待立即返回具体错误，不必苦等超时。
+5. **准入期即校验**：对照已知 Manifest 即可判定无效的等待链，在命令执行前就会被拒绝。
 
-- **只有 Saga 那一跳后面才能接别的跳。** 它后面的跳适用于这个 Saga 为这次提交发出的命令。投影或反应器那一跳是链的终点。
-- **Saga 那一跳在它发出的每条命令都达到下一跳时完成。** Saga 的信号列出它派生的命令；它一条都没发时，这一跳立即完成。
-- **提前结束的链会明说。** 如果 Saga 处理了这次提交却什么也没发（例如支付被拒），而计划在它后面还有跳，等待就在这里结束。最终结果停在实际到达的最后一跳，带着它真实的状态，标记 `chainEnded`，并把没有到达的跳列为 `pending`。它不会被报告成计划终点的成功。
-- **任何地方失败都立即结束等待。** 任意一跳被拒绝或停放时，等待者立刻得到失败及其原因，而不是等到超时。上下文的命令主题送来的命令，如果被挡在命令入口停放的同一聚合的更早命令之后，也是如此：它在 `committed` 跳被回答为 `wow.subscription.parked`，说明它没有执行，会在被停放的命令重试或跳过后执行；以同一请求 ID 再次发送是安全的。
-- **等待链在准入时检查。** 计划对照节点已知的 Manifest 检查：据此无效的计划在命令运行之前就被拒绝，而不是到超时才发现。节点不知道其 Manifest 的上下文里的跳，默认放行（`wow.wait.unknown-contexts: allow`），在链到达的地方检查；那里没有时，等待会超时。一个计划默认最多 16 跳。
+若调用方请求 `Accept: text/event-stream`，网关会按每跳到达的节奏实时推送 SSE 进度；普通请求则返回最后一跳结果或首个失败。
 
-调用方接受 `text/event-stream` 时，边缘每到达一跳就发送这一跳的结果，最后一跳之后关闭流。否则它返回最后一跳的结果，或者第一个失败。
+## 超时与重复请求 {#timeouts-and-duplicates}
 
-## 超时 {#timeouts}
+默认等待超时为 10 秒（服务默认设上限 1 分钟）。**超时绝不代表命令失败**，只说明等待方停止了等待，响应会明确报告已完成的最后一跳（例如 `committed`）。
 
-除非请求指定了别的超时，等待在 10 秒后超时。服务给每个超时设上限，默认一分钟。
-
-超时只说明等待者不再等了，不表示命令失败。结果报告 `wow.wait.timeout`，以及已到达的最后一跳，所以调用方知道链停在了哪里：在 `committed` 之后超时的命令，已经提交了。截止时间随命令沿链传递，过了截止时间，任何一跳都不再发信号。
-
-## 重复 {#duplicates}
-
-重复的请求早已提交，它后面的阶段可能早就发生过，信号也早已发出。计划在 `committed` 之后只剩一跳、且是同一上下文里的订阅时，节点检查它的检查点和停放的聚合：检查点已越过这次提交、又没有停放这个聚合的订阅，就是已经处理过。更长的链，或另一个上下文里的跳，没法这样检查；这时结果停在 `committed` 并标记为重复，由调用方决定怎么办。
+对于重复请求（`Request-Id` 早已提交），若计划在 `committed` 后仅剩同一上下文内的单个订阅跳，节点会直接核对检查点与停放记录并立即给出结论；更长的跨上下文链则停在 `committed` 并标记为重复，由调用方决定后续动作。
 
 ## 等待怎样实现 {#how-a-wait-works}
 
-等待是一种观察，不是让系统正确的一部分：信号丢了，等待者超时，事实不受影响。所以信号是尽力而为的：低延迟发送，只在暂时失败时于等待期限内重发，从不存储。计划中指名的成功的 HANDLED 跳带着命令的决策函数放入的结果，而这些结果只随提交一起到达。这一跳的信号先到时，它会为等提交被暂留，最多一秒，且不超过截止时间。失败或被拒的 HANDLED 跳不会被暂留——它会立即结束等待——因此只在提交先于结算到达时携带提交结果。提交的信号可能丢失：发送方在队列已满、持续失败或源节点拒收时会丢弃它；拥有者无法得知自己追加的结果时也不会发送。这时，一秒一到，这一跳就按已到达回答，不带这些结果。
+等待纯属**旁路观察机制**——即便等待信号丢失，也绝不影响事实数据的持久性与一致性。信号追求低延迟、尽力投递，从不落盘存储。
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant Caller as 调用方
-    participant A as 上下文 A，发起节点
-    participant B as 上下文 B，订阅或命令
-    Caller->>A: 命令，等待计划：committed(A) > handled(B/…)
-    A->>A: 登记等待：ID、本服务与节点 ID、剩余的跳、截止时间
-    A-->>B: 发布的事件流或命令主题，带着等待上下文
-    B->>A: 信号，直接发往发起节点
-    A-->>Caller: 链已完成
+    participant A as 上下文 A（发起节点）
+    participant B as 上下文 B（订阅或命令）
+    Caller->>A: 命令 + 等待计划：committed(A) > handled(B/…)
+    A->>A: 派发前先登记等待（ID、服务与节点、剩余跳、截止时间）
+    A-->>B: 发布的事件流或命令主题携带等待上下文
+    B->>A: 经内部端口直接向发起节点发送信号
+    A-->>Caller: 等待链完成（或按跳推送 SSE 流）
 ```
 
-- **等待在命令发出之前登记。** 后面一跳的信号可能比前面一跳的先到，例如派生命令先提交了，Saga 自己那一跳才报告。发起节点保留提前到达的信号，按链的顺序重放。
-- **等待上下文随消息传递。** 它是传输段。命令主题上的命令在等待止于 `committed` 时也带着它；日志条目和发布的事件流的信封只在等待越过 `committed` 时才带。领域代码永远看不到它。
-- **信号直接发往发起节点。** 等待上下文只写明那个节点的服务名和节点 ID，从不携带内部地址。发信号的节点在自己这一侧把 `(service, node)` 解析为内部 `host:port`（同一服务内从活着的租约成员解析，跨服务经对端发现与 `GET /wow/internal/members` 解析），所以任何服务里的一跳都能一步到达发起节点，不经负载均衡，也不经转发。只是暂时失败的请求（节点启动或被替换时拒绝连接或回答 503），连接失败时会失效缓存地址，并在等待期限内以短暂退避重发；节点收到同一信号两次只会采纳一次。节点已经不在了或无法解析时，调用方的连接也随之断开，信号就丢弃。
-- **信号不拖慢处理函数。** 订阅在处理完一个条目之后发信号，不在它的检查点和失败处理之内。
-- **信号留在内部。** 信号端点只在内部端口上，绝不在公开端口上：如果信号能从外部到达，任何人都能伪造任意命令的结果。只让平台自己的 Pod 访问内部端口的网络策略是它的边界，它接受系统里任何声明了自己（`Wow-Service`）的服务发来的信号。见[身份、租户与访问](./identity#the-internal-port)。
+- **先登记再派发**：下游极快返回的信号若早于前序跳到达，发起节点会先暂存并按链序重放。
+- **一步直达发起节点**：等待上下文只携带 `(service, nodeId)` 而非原始 IP。下游节点通过集群成员信息直接解析地址并回发到发起节点的内部端口，绕过负载均衡与多余中转。
+- **不拖慢订阅处理**：信号在订阅处理完记录后异步发出，完全独立于检查点推进与失败重试预算。
+- **严格隔离在集群内部**：信号端点仅监听内部端口，外部调用方无法伪造命令结果（见[内部端口](./identity#the-internal-port)）。
+
+## 延伸阅读 {#go-deeper}
+
+- 在 TypeScript 客户端中使用等待计划：[发送命令](../typescript/commands)
+- 了解 HTTP `Wow-Wait` 请求头与 SSE 流式响应：[提供和调用 HTTP API](../guide/http)
+- 了解跨服务调用的等待边界：[调用其他服务](../guide/calling-services)
