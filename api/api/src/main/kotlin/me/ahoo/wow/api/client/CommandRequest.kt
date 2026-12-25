@@ -46,7 +46,11 @@ import kotlin.time.toKotlinDuration
  *   (`Wow-Wait-Timeout`).
  * - [requestId], which makes the command idempotent (`Wow-Request-Id`). When null, each send takes a new one, which the
  *   client's own retries keep; a request sent again by the application is then another request. For an
- *   application-level retry, set [requestId] and send that request again. Of a command sent over HTTP the exception
+ *   application-level retry, set [requestId] and send that request again. Over HTTP, the Kotlin client carries it in
+ *   the `Wow-Request-Id` header and refuses an id outside printable ASCII (`0x20..0x7E`) or with a space at either end
+ *   before sending anything (`wow.command.malformed`); in-process sends and command topics also take text outside ASCII
+ *   within admission's limits (at most 256 characters, no unpaired UTF-16 surrogate, never starting with `wow:`), while
+ *   a saga's business keys accept any non-blank text. Of a command sent over HTTP the exception
  *   names the id it went with too ([WowProblemException.requestId]); otherwise it names none. A result reports one, but
  *   past a saga it is that of the command the saga derived, and a request sent under it is a new one.
  * - [expectedVersion] of the aggregate (`If-Match`; 0 for one never written).
