@@ -536,6 +536,12 @@ class PostgresDatasetSchemaAndBackendTest {
             "infinity" to OffsetDateTime.MAX,
             "-infinity" to OffsetDateTime.MIN,
             finite.toString() to OffsetDateTime.ofInstant(finite, ZoneOffset.UTC),
+            SqlParameter.TimestampTz.EARLIEST.toString() to
+                OffsetDateTime.ofInstant(SqlParameter.TimestampTz.EARLIEST, ZoneOffset.UTC),
+            SqlParameter.TimestampTz.LATEST.toString() to
+                OffsetDateTime.ofInstant(SqlParameter.TimestampTz.LATEST, ZoneOffset.UTC),
+            "+294276-12-31T23:59:59.999999999Z" to
+                OffsetDateTime.ofInstant(SqlParameter.TimestampTz.LATEST, ZoneOffset.UTC),
         ).forEach { (position, expected) ->
             boundObjects.clear()
             backend.page(cursor, PageWindow.Keyset(CursorPosition(listOf(position, "t1", "id1")), 1))

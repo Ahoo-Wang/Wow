@@ -20,10 +20,15 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.GreaterThanFilter
+import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
+import me.ahoo.wow.api.query.LessThanFilter
+import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.RecentDaysFilter
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.query.admission.QueryAdmission
@@ -32,6 +37,7 @@ import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.backend.chunks
 import me.ahoo.wow.query.backend.cursor
+import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryExecutionException
@@ -50,6 +56,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 /**
@@ -263,6 +272,96 @@ class PostgresDatasetInfiniteTimeIntegrationTest {
             Unit
         }
 
+    private data class BoundFilterTable(
+        val name: String,
+        val sqlType: String,
+        val bcLiteral: String,
+        val minLiteral: String,
+        val midLiteral: String,
+        val maxLiteral: String,
+        val maxFilterLower: String,
+    )
+
+    private fun seedBoundFilterTable(t: BoundFilterTable) {
+        PostgresFixture.dataSource.connection.use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute(
+                    "CREATE TABLE \"$schema\".\"${t.name}\" " +
+                        "(id text NOT NULL, tenant_id text NOT NULL, valid_to ${t.sqlType} NOT NULL)",
+                )
+                statement.execute(
+                    "INSERT INTO \"$schema\".\"${t.name}\" (id, tenant_id, valid_to) VALUES " +
+                        "('neg_inf', 't1', '-infinity'), " +
+                        "('bc_row', 't1', '${t.bcLiteral}'), " +
+                        "('min_row', 't1', '${t.minLiteral}'), " +
+                        "('mid_row', 't1', '${t.midLiteral}'), " +
+                        "('max_row', 't1', '${t.maxLiteral}'), " +
+                        "('pos_inf', 't1', 'infinity')",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `temporal filters outside Postgres finite range are refused with StorageUnsupported instead of binding -infinity`(): Unit =
+        runBlocking {
+            BOUND_FILTER_TABLES.forEach { t ->
+                seedBoundFilterTable(t)
+                val case = ColumnCase(t.name, t.sqlType, viaView = false, finiteLiteral = t.midLiteral)
+                val ds = dataset(case)
+                val modelSchema = schemaOf(ds)
+                val backend = checkNotNull(bindings.binding(ds)).backend
+                REFUSED_TEMPORAL_FILTERS.forEach { filter ->
+                    val error = runCatching {
+                        backend.list(QueryAdmission.Trusted.list(ListQuery(filter), modelSchema)).toList()
+                    }.exceptionOrNull()
+                    error.assert().describedAs("${t.sqlType} filter=$filter")
+                        .isInstanceOf(QuerySchemaValidationException::class.java)
+                    (error as QuerySchemaValidationException).violation
+                        .assert().isInstanceOf(QueryViolation.StorageUnsupported::class.java)
+                }
+
+                suspend fun listIds(filter: me.ahoo.wow.api.query.FilterExpression): List<String> =
+                    backend.list(
+                        QueryAdmission.Trusted.list(
+                            ListQuery(
+                                filter,
+                                projection = Projection(include = listOf(QueryField("id"))),
+                                sort = listOf(Sort(VALID_TO, Sort.Direction.ASC)),
+                            ),
+                            modelSchema,
+                        ),
+                    ).toList().map { it.path("id").stringValue() }
+
+                listIds(LessThanFilter(VALID_TO, "-4712-01-01T00:00:00Z"))
+                    .assert().describedAs("${t.sqlType} lt earliest").isEqualTo(listOf("neg_inf", "bc_row"))
+                listIds(EqualFilter(VALID_TO, "-4712-01-01T00:00:00Z"))
+                    .assert().describedAs("${t.sqlType} eq earliest").isEqualTo(listOf("min_row"))
+                listIds(GreaterThanOrEqualFilter(VALID_TO, t.maxFilterLower))
+                    .assert().describedAs("${t.sqlType} gte latest").isEqualTo(listOf("max_row", "pos_inf"))
+            }
+        }
+
+    @Test
+    fun `pgjdbc round-trips Postgres finite timestamptz bounds and maps one microsecond earlier to non-finite`() {
+        val earliest = OffsetDateTime.ofInstant(Instant.parse("-4712-01-01T00:00:00Z"), ZoneOffset.UTC)
+        val latest = OffsetDateTime.ofInstant(Instant.parse("+294276-12-31T23:59:59.999999Z"), ZoneOffset.UTC)
+        val beforeEarliest = OffsetDateTime.ofInstant(Instant.parse("-4713-12-31T23:59:59.999999Z"), ZoneOffset.UTC)
+        PostgresFixture.dataSource.connection.use { connection ->
+            connection.prepareStatement("SELECT ?::timestamptz, ?::timestamptz, isfinite(?::timestamptz)").use { ps ->
+                ps.setObject(1, earliest)
+                ps.setObject(2, latest)
+                ps.setObject(3, beforeEarliest)
+                ps.executeQuery().use { rs ->
+                    rs.next().assert().isTrue()
+                    rs.getObject(1, OffsetDateTime::class.java).toInstant().assert().isEqualTo(earliest.toInstant())
+                    rs.getObject(2, OffsetDateTime::class.java).toInstant().assert().isEqualTo(latest.toInstant())
+                    rs.getBoolean(3).assert().isFalse()
+                }
+            }
+        }
+    }
+
     fun cases(): List<ColumnCase> = CASES
 
     data class ColumnCase(
@@ -293,6 +392,43 @@ class PostgresDatasetInfiniteTimeIntegrationTest {
         const val CONTEXT = "inf"
         const val MAX_ROWS = 50
         val VALID_TO = QueryField("valid_to")
+        val BOUND_FILTER_TABLES = listOf(
+            BoundFilterTable(
+                "bound_date",
+                "date",
+                "4714-12-01 BC",
+                "4713-01-01 BC",
+                "2025-06-15",
+                "294276-12-31",
+                "+294276-12-31T00:00:00Z",
+            ),
+            BoundFilterTable(
+                "bound_ts",
+                "timestamp",
+                "4714-12-01 00:00:00 BC",
+                "4713-01-01 00:00:00 BC",
+                "2025-06-15 12:34:56.123456",
+                "294276-12-31 23:59:59.999999",
+                "+294276-12-31T23:59:59.999Z",
+            ),
+            BoundFilterTable(
+                "bound_tstz",
+                "timestamptz",
+                "4714-12-01 00:00:00 BC+00",
+                "4713-01-01 00:00:00 BC+00",
+                "2025-06-15 12:34:56.123456+00",
+                "294276-12-31 23:59:59.999999+00",
+                "+294276-12-31T23:59:59.999Z",
+            ),
+        )
+        val REFUSED_TEMPORAL_FILTERS = listOf(
+            EqualFilter(VALID_TO, "-4713-12-01T00:00:00Z"),
+            NotEqualFilter(VALID_TO, "-4713-12-01T00:00:00Z"),
+            GreaterThanOrEqualFilter(VALID_TO, "-9999-01-01T00:00:00Z"),
+            RecentDaysFilter.of(VALID_TO, 3_000_000),
+            LessThanFilter(VALID_TO, "-4713-12-02T00:00:00Z"),
+            LessThanOrEqualFilter(VALID_TO, "+294276-12-31T23:59:59.999999Z"),
+        )
         val CASES = listOf(
             ColumnCase("valid_date_view", "date", viaView = true, finiteLiteral = "2025-06-15"),
             ColumnCase("valid_date_nn", "date", viaView = false, finiteLiteral = "2025-06-15"),

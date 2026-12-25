@@ -62,9 +62,6 @@ import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.Temporal
 import java.math.BigDecimal
 import java.time.Instant
-import java.time.OffsetDateTime
-import java.time.ZoneOffset
-import java.time.temporal.ChronoUnit
 import me.ahoo.wow.query.backend.toBigDecimalOrNull as coerceBigDecimalOrNull
 
 /**
@@ -476,10 +473,13 @@ internal class PostgresDatasetFilterCompiler(
                 }
             }
             PostgresDatasetTypeFamily.DATE, PostgresDatasetTypeFamily.TIMESTAMP -> {
-                // PostgreSQL keeps microseconds, and its driver rounds a finer operand half up: the last instant of a
-                // millisecond (`.000999999`) would reach it as the next millisecond's first (#10166).
-                val instant = parseInstant(operand, field).truncatedTo(ChronoUnit.MICROS)
-                parameters.bind(SqlParameter.TimestampTz(OffsetDateTime.ofInstant(instant, ZoneOffset.UTC)))
+                val parameter = SqlParameter.TimestampTz.ofOrNull(parseInstant(operand, field))
+                    ?: throw QueryViolation.StorageUnsupported(
+                        "a date operand outside ${SqlParameter.TimestampTz.EARLIEST} to " +
+                            "${SqlParameter.TimestampTz.LATEST}",
+                        field,
+                    ).rejection()
+                parameters.bind(parameter)
             }
             else -> throw QueryExecutionException(
                 "Column [${column.name}] of type [${column.typeName}] has no scalar operand."

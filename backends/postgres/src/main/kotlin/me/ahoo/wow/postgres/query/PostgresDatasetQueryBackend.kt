@@ -66,7 +66,6 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
-import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.sql.DataSource
@@ -473,13 +472,12 @@ internal class PostgresDatasetQueryBackend(
         private fun bindPosition(column: PostgresDatasetColumn, value: Any): String {
             if (!column.temporal) return filters.bindScalar(column, value)
             return when (value) {
-                INFINITY -> parameters.bind(SqlParameter.TimestampTz(OffsetDateTime.MAX))
-                NEGATIVE_INFINITY -> parameters.bind(SqlParameter.TimestampTz(OffsetDateTime.MIN))
+                INFINITY -> parameters.bind(SqlParameter.TimestampTz.INFINITY)
+                NEGATIVE_INFINITY -> parameters.bind(SqlParameter.TimestampTz.NEGATIVE_INFINITY)
                 is String -> {
-                    val instant = parseIsoInstantOrNull(value)?.truncatedTo(ChronoUnit.MICROS)
-                        ?.takeIf { it in MIN_FINITE_POSITION..MAX_FINITE_POSITION }
+                    val parameter = parseIsoInstantOrNull(value)?.let(SqlParameter.TimestampTz::ofOrNull)
                         ?: throw QueryViolation.InvalidCursor.rejection()
-                    parameters.bind(SqlParameter.TimestampTz(OffsetDateTime.ofInstant(instant, ZoneOffset.UTC)))
+                    parameters.bind(parameter)
                 }
                 else -> throw QueryViolation.InvalidCursor.rejection()
             }
@@ -494,12 +492,6 @@ internal class PostgresDatasetQueryBackend(
     internal companion object {
         const val INFINITY = "infinity"
         const val NEGATIVE_INFINITY = "-infinity"
-
-        // pgjdbc sends any finite OffsetDateTime before 4713-01-01 BC (ISO -4712-01-01) as "-infinity", and
-        // PostgreSQL timestamptz ends at 294276-12-31 23:59:59.999999 UTC.
-        val MIN_FINITE_POSITION: Instant = OffsetDateTime.of(-4712, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC).toInstant()
-        val MAX_FINITE_POSITION: Instant =
-            OffsetDateTime.of(294_276, 12, 31, 23, 59, 59, 999_999_000, ZoneOffset.UTC).toInstant()
 
         /** PostgreSQL SQLSTATEs indicating cached dataset table/column metadata drifted from the database schema. */
         private val SCHEMA_DRIFT_SQL_STATES = setOf(
@@ -544,7 +536,7 @@ internal class PostgresDatasetQueryBackend(
             OffsetDateTime.MAX -> INFINITY
             OffsetDateTime.MIN -> NEGATIVE_INFINITY
             else -> time.toInstant().also { instant ->
-                if (instant < MIN_FINITE_POSITION) {
+                if (instant < SqlParameter.TimestampTz.EARLIEST) {
                     throw QueryExecutionException(
                         "Query result [${column.name}] is before the earliest timestamp the driver can bind.",
                     )

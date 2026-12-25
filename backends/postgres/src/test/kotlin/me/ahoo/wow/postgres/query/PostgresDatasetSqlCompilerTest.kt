@@ -86,7 +86,6 @@ import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.sql.PreparedStatement
-import java.sql.Types
 import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -392,13 +391,25 @@ class PostgresDatasetSqlCompilerTest {
             table.ownName("id").assert().isEqualTo("_id")
             table.toString().assert().contains("analytics.events")
 
-            // TimestampTz binds both non-null and null cleanly.
+            // TimestampTz binds finite instants in range (truncated to microseconds) and +/-infinity cleanly.
             val ps = mockk<PreparedStatement>(relaxed = true)
             val now = OffsetDateTime.ofInstant(Instant.EPOCH, ZoneOffset.UTC)
-            SqlParameter.TimestampTz(now).bind(ps, 1)
-            SqlParameter.TimestampTz(null).bind(ps, 2)
+            checkNotNull(SqlParameter.TimestampTz.ofOrNull(Instant.EPOCH)).bind(ps, 1)
+            SqlParameter.TimestampTz.INFINITY.bind(ps, 2)
+            SqlParameter.TimestampTz.NEGATIVE_INFINITY.bind(ps, 3)
             verify { ps.setObject(1, now) }
-            verify { ps.setNull(2, Types.TIMESTAMP_WITH_TIMEZONE) }
+            verify { ps.setObject(2, OffsetDateTime.MAX) }
+            verify { ps.setObject(3, OffsetDateTime.MIN) }
+            SqlParameter.TimestampTz.ofOrNull(SqlParameter.TimestampTz.EARLIEST)
+                .assert().isNotNull()
+            SqlParameter.TimestampTz.ofOrNull(SqlParameter.TimestampTz.EARLIEST.minusNanos(1))
+                .assert().isNull()
+            SqlParameter.TimestampTz.ofOrNull(SqlParameter.TimestampTz.LATEST)
+                .assert().isNotNull()
+            SqlParameter.TimestampTz.ofOrNull(SqlParameter.TimestampTz.LATEST.plusNanos(999))?.value?.toInstant()
+                .assert().isEqualTo(SqlParameter.TimestampTz.LATEST)
+            SqlParameter.TimestampTz.ofOrNull(SqlParameter.TimestampTz.LATEST.plusNanos(1_000))
+                .assert().isNull()
 
             // TTL cache + reload after expiry + failed load not cached.
             var clockNanos = 0L
