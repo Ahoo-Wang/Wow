@@ -83,12 +83,6 @@ internal class ClickHouseDatasetAccess(
         requireFinalSupport(state.table())
     }
 
-    /** Whether the dataset reads the bound aggregate's `_state_flat` view (which wraps `_state FINAL`). */
-    fun readsStateFlat(): Boolean {
-        val binding = storage ?: return false
-        return binding.database == database && binding.table == ClickHouseSinkSchema.stateFlatOf(bound.aggregate)
-    }
-
     private fun requireFinalSupport(stateTable: ClickHouseTable) {
         stateTable.finalProblem()?.let { reason ->
             throw QuerySchemaValidationException(

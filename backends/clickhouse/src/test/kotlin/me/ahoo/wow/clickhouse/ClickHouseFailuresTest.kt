@@ -20,6 +20,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.clickhouse.query.ClickHouseExecutor
+import me.ahoo.wow.clickhouse.query.ClickHouseStreamException
 import me.ahoo.wow.clickhouse.sink.ClientStatements
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageTimeoutException
@@ -50,18 +51,77 @@ class ClickHouseFailuresTest {
 
     @Test
     fun `an overloaded server is unavailable, a failed statement stays the client's`() {
+        ClickHouseFailures.UNAVAILABLE_CODES.assert().contains(225, 243, 279).doesNotContain(60, 241)
         ClickHouseFailures.UNAVAILABLE_CODES.forEach {
             ClickHouseFailures.translate(server(it)).assert().isInstanceOf(StorageUnavailableException::class.java)
+            ClickHouseFailures.translate(ClickHouseStreamException("Code: $it. DB::Exception: failed"))
+                .assert().isInstanceOf(StorageUnavailableException::class.java)
         }
-        // At its capacity, too many queries or no connection free, it is busy; a lost replica is not.
+        // At its capacity, too many queries or no connection free, it is busy; a lost replica, Keeper, disk or shard is not.
         ClickHouseFailures.BUSY_CODES.forEach {
             ClickHouseFailures.translate(server(it)).assert().isInstanceOf(StorageBusyException::class.java)
         }
-        ClickHouseFailures.translate(server(285)).assert().isNotInstanceOf(StorageBusyException::class.java)
+        listOf(225, 243, 279, 285).forEach {
+            ClickHouseFailures.translate(server(it)).assert().isNotInstanceOf(StorageBusyException::class.java)
+        }
         val notFound = server(ServerException.TABLE_NOT_FOUND)
+        ClickHouseFailures.isUnavailable(notFound).assert().isFalse()
         ClickHouseFailures.translate(notFound).assert().isSameAs(notFound)
         val broken = IllegalStateException("broken")
         ClickHouseFailures.translate(broken).assert().isSameAs(broken)
+        val uncodedStream = ClickHouseStreamException("unexpected response")
+        ClickHouseFailures.codeOf(uncodedStream).assert().isNull()
+        ClickHouseFailures.translate(uncodedStream).assert().isSameAs(uncodedStream)
+    }
+
+    @Test
+    fun `memory limit exceeded is unavailable only for the server's total limit`() {
+        val nonTotalMessages = listOf(
+            "Code: 241. DB::Exception: Memory limit (for query) exceeded: would use 1.00 GiB. (MEMORY_LIMIT_EXCEEDED)",
+            "Code: 241. DB::Exception: Memory limit (for user) exceeded: would use 4.00 GiB. (MEMORY_LIMIT_EXCEEDED)",
+            "Code: 241. DB::Exception: Query memory limit exceeded: would use 1.00 GiB. (MEMORY_LIMIT_EXCEEDED)",
+            "Code: 241. DB::Exception: User memory limit exceeded: would use 4.00 GiB. (MEMORY_LIMIT_EXCEEDED)",
+            "Code: 241. DB::Exception: Query memory limit exceeded: would use 1.00 GiB: " +
+                "while executing 'FUNCTION toString(total : 0) -> toString(total) String : 1'. (MEMORY_LIMIT_EXCEEDED)",
+        )
+        val nonTotalFailures = nonTotalMessages.flatMap { message ->
+            listOf(
+                ServerException(241, message, 500, "q-limit"),
+                ClickHouseStreamException(message),
+            )
+        } + listOf(
+            ServerException(241, null, 500, "q-null"),
+            IllegalStateException(
+                "Memory limit (total) wrapper",
+                ServerException(241, nonTotalMessages.first(), 500, "q-wrapped"),
+            ),
+        )
+
+        nonTotalFailures.forEach { failure ->
+            ClickHouseFailures.isUnavailable(failure).assert().isFalse()
+            ClickHouseFailures.translate(failure).assert().isSameAs(failure)
+        }
+
+        val totalMessages = listOf(
+            "Code: 241. DB::Exception: Memory limit (total) exceeded: would use 16.00 GiB. (MEMORY_LIMIT_EXCEEDED)",
+            "Code: 241. DB::Exception: (total) memory limit exceeded: would use 16.00 GiB. (MEMORY_LIMIT_EXCEEDED)",
+        )
+        val totalFailures = totalMessages.flatMap { message ->
+            val server = ServerException(241, message, 500, "q-total")
+            listOf(
+                server,
+                IllegalStateException("insert failed", server),
+                ClickHouseStreamException(message),
+            )
+        }
+
+        totalFailures.forEach { failure ->
+            ClickHouseFailures.isUnavailable(failure).assert().isTrue()
+            ClickHouseFailures.translate(failure).assert()
+                .isInstanceOf(StorageUnavailableException::class.java)
+                .isNotInstanceOf(StorageBusyException::class.java)
+                .hasCause(failure)
+        }
     }
 
     @Test

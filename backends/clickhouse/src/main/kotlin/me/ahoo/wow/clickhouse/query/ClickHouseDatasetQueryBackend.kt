@@ -40,7 +40,6 @@ import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.RebuildingAware
 import me.ahoo.wow.query.backend.RebuildingTracker
-import me.ahoo.wow.query.dataset.DatasetAccessSql
 import me.ahoo.wow.query.dataset.DatasetFloatPlan
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
@@ -80,7 +79,6 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
     override val aggregateType: AggregateType = dataset.name
     override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
     private val fields: List<String> = dataset.declaration.fields.keys.map(QueryField<*>::path)
-    private val hasMaskedSources: Boolean = dataset.scope.accessSources.any(DatasetAccessSql::isMaskSource)
 
     override fun isRebuilding(): Boolean = coldStart?.rebuilding == true
 
@@ -112,14 +110,9 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
                 )
             }
         }
-        if (access != null && needsAccessLoad(access, resolved)) {
-            access.load()
-        }
+        access?.load()
         return resolved
     }
-
-    private fun needsAccessLoad(access: ClickHouseDatasetAccess, resolved: ClickHouseTable): Boolean =
-        !access.hasInlinedAccess(resolved) || hasMaskedSources || access.readsStateFlat()
 
     /** The dataset's table, or `null` when a provisional query finds the cold-start Sink table not created yet. */
     private suspend fun tableOrMissing(query: AdmittedQuery<*>): ClickHouseTable? = try {
