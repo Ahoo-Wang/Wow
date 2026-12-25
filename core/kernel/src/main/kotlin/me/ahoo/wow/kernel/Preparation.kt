@@ -103,6 +103,8 @@ internal class Preparation(
                 }
             }
         }
+        // The decision and its child coroutines have ended: fix what the stream carries before anything reads it.
+        scope.seal()
         // Checked for every decision, a rejection that writes nothing included: its state is cached again as it is.
         if (before != null) {
             check(codec.stateText(state) == before) {
