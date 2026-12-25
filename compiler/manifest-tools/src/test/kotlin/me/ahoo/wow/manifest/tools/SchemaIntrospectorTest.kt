@@ -236,23 +236,32 @@ class SchemaIntrospectorTest {
         // Wow's reader takes a schema object for a property, a member of allOf, an alternative and a tuple's position,
         // and refuses a boolean schema there; a module that declares one would build and fail at its start.
         val declared = mapOf(
-            """{"type":"object","properties":{"note":true}}""" to "properties.note (true)",
-            """{"allOf":[true]}""" to "allOf[0] (true)",
-            """{"anyOf":[{"type":"string"},false]}""" to "anyOf[1] (false)",
-            """{"type":"array","prefixItems":[true]}""" to "prefixItems[0] (true)",
-            """{"type":"array","items":{"type":"object","properties":{"n":true}}}""" to "items.properties.n (true)",
-            """{"oneOf":[{"type":"string"},true]}""" to "oneOf[1] (true)",
+            """{"type":"object","properties":{"note":true}}""" to
+                "properties.note is true, where a schema object belongs: write {}.",
+            """{"type":"object","properties":{"note":false}}""" to
+                "properties.note is false, where a schema object belongs: leave the property out.",
+            """{"type":"object","properties":{"note":{"not":{}}}}""" to
+                "properties.note uses {\"not\": {}}, which is outside the Manifest's schema dialect: leave the property out.",
+            """{"allOf":[true]}""" to "allOf[0] is true, where a schema object belongs: write {}.",
+            """{"anyOf":[{"type":"string"},false]}""" to
+                "anyOf[1] is false, where a schema object belongs: leave that entry out.",
+            """{"type":"array","prefixItems":[true]}""" to
+                "prefixItems[0] is true, where a schema object belongs: write {}.",
+            """{"type":"array","items":{"type":"object","properties":{"n":true}}}""" to
+                "items.properties.n is true, where a schema object belongs: write {}.",
+            """{"oneOf":[{"type":"string"},true]}""" to
+                "oneOf[1] is true, where a schema object belongs: write {}.",
             // Below a property and below a member, as far down as the reader reads.
             """{"type":"object","properties":{"a":{"type":"object","properties":{"b":true}}}}""" to
-                "properties.a.properties.b (true)",
-            """{"allOf":[{"type":"object","properties":{"n":false}}]}""" to "allOf[0].properties.n (false)",
+                "properties.a.properties.b is true, where a schema object belongs: write {}.",
+            """{"allOf":[{"type":"object","properties":{"n":false}}]}""" to
+                "allOf[0].properties.n is false, where a schema object belongs: leave the property out.",
         )
-        declared.forEach { (schema, place) ->
+        declared.forEach { (schema, expected) ->
             assertThrows<IllegalArgumentException> {
                 SchemaIntrospector(javaClass.classLoader, mapOf(Money::class.java.name to schema)).complete(fragment())
             }.message.assert().describedAs(schema).isEqualTo(
-                "The schema override of ${Money::class.java.name} holds $place where Wow's reader takes a schema " +
-                    "object: write {} for true (any value) and {\"not\": {}} for false (no value).",
+                "The schema override of ${Money::class.java.name}: $expected",
             )
         }
         // A map's values may be a boolean: the reader takes `additionalProperties` of true or false.

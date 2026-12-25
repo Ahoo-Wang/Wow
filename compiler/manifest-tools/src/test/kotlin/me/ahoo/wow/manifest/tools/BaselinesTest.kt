@@ -260,16 +260,30 @@ class BaselinesTest {
         ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
 
         // A malformed schema in the current manifest (not the baseline) must never be bypassed by allowBreaking.
+        assertRefusesMalformedCurrent(current) {
+            ManifestTools.recordBaseline(current, baseline, true, recordReport, owner)
+        }
+    }
+
+    private fun assertRefusesMalformedCurrent(current: File, action: () -> Unit) {
         val malformedCurrent = BASELINE.copyWith(
             service = ServiceInfo("shop-service", "10.1.0"),
             defs = BASELINE.defs + ("shop.AddItem" to mapOf("type" to "object", "allOf" to "bad-current")),
         )
         ManifestJson.write(malformedCurrent, current)
-        assertThrows<MalformedSchemaException> {
-            ManifestTools.recordBaseline(current, baseline, true, recordReport, owner)
-        }.also { failure ->
+        assertThrows<IllegalArgumentException>(action).message.assert().contains(current.name, "allOf")
+
+        val cyclicCurrent = BASELINE.copyWith(
+            service = ServiceInfo("shop-service", "10.1.0"),
+            defs = BASELINE.defs + mapOf(
+                "shop.AddItem" to mapOf("\$ref" to "#/\$defs/shop.Loop"),
+                "shop.Loop" to mapOf("\$ref" to "#/\$defs/shop.AddItem"),
+            ),
+        )
+        ManifestJson.write(cyclicCurrent, current)
+        assertThrows<MalformedSchemaException>(action).also { failure ->
             failure.source.assert().isEqualTo(current.name)
-            failure.message.assert().contains(current.name, "allOf")
+            failure.message.assert().contains(current.name, "Cyclic \$ref")
         }
     }
 
@@ -302,16 +316,8 @@ class BaselinesTest {
         ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
 
         // A malformed schema in the current manifest (not the baseline) is not blamed on the baseline.
-        val malformedCurrent = BASELINE.copyWith(
-            service = ServiceInfo("shop-service", "10.1.0"),
-            defs = BASELINE.defs + ("shop.AddItem" to mapOf("type" to "object", "allOf" to "bad-current")),
-        )
-        ManifestJson.write(malformedCurrent, current)
-        assertThrows<MalformedSchemaException> {
+        assertRefusesMalformedCurrent(current) {
             ManifestTools.checkCompatibility(baseline, current, report, owner)
-        }.also { failure ->
-            failure.source.assert().isEqualTo(current.name)
-            failure.message.assert().contains(current.name, "allOf")
         }
     }
 

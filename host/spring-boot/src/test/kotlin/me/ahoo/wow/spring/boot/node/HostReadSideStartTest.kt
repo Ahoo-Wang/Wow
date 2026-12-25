@@ -40,7 +40,7 @@ class HostReadSideStartTest {
     lateinit var classPath: File
 
     private val vault by lazy { VaultFragments(classPath) }
-    private val unread = mapOf("cards" to mapOf("type" to "object", "patternProperties" to mapOf("^.+$" to SENSITIVE)))
+    private val unread = mapOf("cards" to mapOf("type" to "object", "items" to SENSITIVE))
 
     @TestFactory
     fun `a fragment whose state the read side refuses fails the start, read or published`(): List<DynamicTest> =
@@ -49,7 +49,7 @@ class HostReadSideStartTest {
                 val failure = vault.rootCause(vault.loader(locker = unread, publishes = running.publishes), running)
                 failure.assert().contains(
                     "fragment $FRAGMENT: the read side refuses the state of vault.locker, #/\$defs/$LOCKER: Masked " +
-                        "query schema holds a @Sensitive value below patternProperties at [state.cards], which no " +
+                        "query schema holds a @Sensitive value below items at [state.cards], which no " +
                         "read walks;",
                 )
                 // Said once: the host's own compile of the payload, which would refuse it too, does not run after it.
@@ -64,7 +64,7 @@ class HostReadSideStartTest {
                 val failure = vault.failure(vault.loader(rented = unread, publishes = running.publishes), running)
                 failure.assert().contains(
                     "fragment $FRAGMENT: the read side refuses the body of event LockerRented of vault.locker, " +
-                        "#/\$defs/$RENTED: Masked query schema holds a @Sensitive value below patternProperties at " +
+                        "#/\$defs/$RENTED: Masked query schema holds a @Sensitive value below items at " +
                         "[state.cards], which no read walks;",
                 ).doesNotContain("the state of vault.locker")
             }

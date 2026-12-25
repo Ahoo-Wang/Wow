@@ -19,7 +19,7 @@ outline: deep
 | `DISPLAY` | 是（保留配置的前后缀） | 默认禁止；开启 `wow.query.sensitivity.display-comparable: true` 后允许过滤与排序 | 必须显式调用 `trusted().revealed()`、`context.queries.revealed()`，或在发布流上声明 `@AggregateRoot(revealsDisplay = true)`（`wow.query.sensitivity.display-shared: false` 时仍强制脱敏） |
 | `CONFIDENTIAL` | 是（全保密数组/Map 折叠为 `[]` / `{}`；混合容器保留结构并脱敏保密叶节点） | 永不允许 | 查询与发布流永不提供明文；仅决策函数内存中的状态和订阅收到的 `StateEvent` 持有原值 |
 
-- **未知的未来 10.x 级别**：在其他服务目录行中遇到不认识的敏感级别时，按 `CONFIDENTIAL` 降级保护（默认拒绝）。在节点自身 Manifest 片段（`x-wow-sensitive`）中遇到未知级别则启动失败；在定时命令 schema 中该命令返回 `null`。
+- **未知的未来 10.x 级别**：在其他服务目录行中遇到不认识的敏感级别时，按 `CONFIDENTIAL` 降级保护（默认拒绝）。Manifest 的 `x-wow-sensitive` 中遇到未知级别会在读取 Manifest（含节点启动）时直接拒绝，与任何方言外取值一致。
 - **服务需要读回的机密**：若业务代码需通过查询读回第三方 API 密钥等机密，切勿放在 `@Sensitive(CONFIDENTIAL)` 状态字段中。请在状态里仅保存引用键（实际密钥存放在配置或密钥库），或以密文保存在非 `@Sensitive` 字段中。
 - **禁止全模型搜索**：包含不可比较敏感字段或 `writeOnly` 字段的查询模型会拒绝全模型 `search`（`model-search-unsupported`），以防底层全文索引泄露原始值。
 
@@ -55,7 +55,7 @@ outline: deep
 
 脱敏与裁剪仅沿以下 JSON Schema 关键字遍历：`#/$defs/<key>` 形式的 `$ref`、`properties`、`additionalProperties`、`items`、`prefixItems`、`allOf`、`anyOf` 与 `oneOf`。
 
-- 任何位于不支持关键字之下（`patternProperties`、`if`/`then`、`contentSchema`、非数组 `allOf`、非对象 `type` 上的 `properties` 或自定义关键字）或不支持引用（`$dynamicRef`、`$recursiveRef`、外部 `$ref`）下的 `@Sensitive` 字段，在构建期与节点启动期均会被拒绝（状态与事件），非启动加载的 Manifest 会在读取时返回 `500 wow.query.failed`，定时命令则返回 `null`。
+- 落在 Wow 封闭 Schema 方言之外的关键字（`patternProperties`、`if`/`then`、`contentSchema`、`$dynamicRef`、`$recursiveRef`、非 `#/$defs/` 的 `$ref`、非数组 `allOf` 或自定义关键字）会在所有构建入口（声明的 `schemaOverrides`、补全片段、构建合并）及节点启动时对全部载荷（含定时命令）直接拒绝（见[声明 `schemaOverrides`](./schema-and-serialization#declaring-schemaoverrides)）。任何位于方言内但脱敏不遍历位置（如 `propertyNames`，或被 `type` 排除的 `properties`/`items`）下的 `@Sensitive` 字段，在构建期与节点启动期均会被拒绝（状态与事件），非启动加载的 Manifest 会在读取时返回 `500 wow.query.failed`，定时命令则返回 `null`。
 - 无 `type` 的 schema 按其关键字隐含的全部类型对待；无结构关键字（或仅有 `x-wow-class`，如 `Any` / `JsonNode`）的 schema 接受任意 JSON 值。
 
 ### 封闭对象与类型不匹配裁剪 {#closed-object-and-mismatched-kind-trimming}

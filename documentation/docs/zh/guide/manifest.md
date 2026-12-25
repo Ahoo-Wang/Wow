@@ -70,6 +70,7 @@ wow {
 
 声明后的 schema 会自动成为查询叶节点（`<State>Properties` 到此为止），并驱动快照/事件查询、OpenAPI、生成客户端与兼容性检查。
 
+- **封闭 Schema 方言**：仅使用 Wow 封闭的 JSON Schema 2020-12 方言关键字（用 `{}` 代替 `true`；直接省略属性或列表条目而非写 `false` 或 `{"not": {}}`；封闭元组允许 `items: false`）。方言外的关键字与非法值会在构建和节点启动时被拒绝（见[声明 `schemaOverrides`](../reference/schema-and-serialization#declaring-schemaoverrides)）。
 - **标记敏感字段**：若自定义序列化器输出中包含敏感值，必须在声明的 schema 中以 `x-wow-sensitive` 显式标记。
 - **同步维护**：`checkWowManifest` 校验的是你声明的 schema，而非序列化器的运行时输出——改动两者时务必放在同一次提交中。
 - **自动支持的常见类型**：Java/Kotlin 标准日期时间、`kotlin.time.Duration` 与 `java.time.Duration`、`Year`、`YearMonth`、`MonthDay`、`Currency`、`Locale`、`URL`、`ByteArray`、`Optional<X>`、`AtomicReference<X>` 以及 Jackson 3 `ObjectNode`/`ArrayNode`/`JsonNode` 均无需额外声明（见[JSON 值](../reference/json-values)）。

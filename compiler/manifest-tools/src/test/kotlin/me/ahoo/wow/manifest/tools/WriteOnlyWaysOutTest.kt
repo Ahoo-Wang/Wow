@@ -76,22 +76,27 @@ class WriteOnlyWaysOutTest {
         val items = """{"type":"array","items":{"type":"string","writeOnly":true}}"""
         refusal(Stock::class.java, mapOf("${Stock::class.java.name}#items" to items)).assert()
             .contains("a write-only mark on no property", "mark the property that holds the value write-only")
+        // Out-of-dialect keywords (`patternProperties`, non-array `allOf`) are refused directly by the schema dialect.
         val unread = """{"type":"object","patternProperties":{"^x":""" +
             """{"type":"object","properties":{"p":{"type":"string","writeOnly":true}}}}}"""
-        refusal(Stock::class.java, mapOf("${Stock::class.java.name}#items" to unread)).assert()
-            .contains("patternProperties, which no walk reads", "declare it under properties")
+        assertThrows<IllegalArgumentException> {
+            SchemaIntrospector(javaClass.classLoader, mapOf("${Stock::class.java.name}#items" to unread))
+                .complete(SchemaIntrospectorFixtures.commandFragment(Stock::class.java))
+        }.message.assert().contains("patternProperties")
         // `properties` of a schema whose `type` names no object: its type is what to change.
         val unnamed = """{"type":"array","properties":{"p":{"type":"string","writeOnly":true}}}"""
         refusal(Stock::class.java, mapOf("${Stock::class.java.name}#items" to unnamed)).assert()
             .contains("below properties, which no walk reads", "its type names no object", "name object in it")
-        // `items` of a schema whose `type` names no array, and `allOf` written as an object.
+        // `items` of a schema whose `type` names no array: its type is what to change.
         val itemsOfNoArray = """{"type":"object","items":{"type":"object","properties":""" +
             """{"p":{"type":"string","writeOnly":true}}}}"""
         refusal(Stock::class.java, mapOf("${Stock::class.java.name}#items" to itemsOfNoArray)).assert()
             .contains("below items, which no walk reads", "its type names no array", "name array in it")
         val allOfObject = """{"allOf":{"type":"object","properties":{"p":{"type":"string","writeOnly":true}}}}"""
-        refusal(Stock::class.java, mapOf("${Stock::class.java.name}#items" to allOfObject)).assert()
-            .contains("below allOf, which no walk reads", "write allOf as a list of schemas")
+        assertThrows<IllegalArgumentException> {
+            SchemaIntrospector(javaClass.classLoader, mapOf("${Stock::class.java.name}#items" to allOfObject))
+                .complete(SchemaIntrospectorFixtures.commandFragment(Stock::class.java))
+        }.message.assert().contains("allOf")
         // A mark on the payload itself: its properties are what to mark.
         val root = """{"type":"object","writeOnly":true,"properties":{"items":{"type":"string"}}}"""
         refusal(Stock::class.java, mapOf(Stock::class.java.name to root)).assert()

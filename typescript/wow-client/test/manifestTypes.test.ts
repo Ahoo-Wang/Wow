@@ -25,7 +25,12 @@ import { manifestTypes, OUTPUT, SCHEMA } from '../scripts/manifest-types.mjs';
 describe('the Manifest types', () => {
   it('should be what the Manifest schema generates', async () => {
     const schema = JSON.parse(readFileSync(SCHEMA, 'utf8'));
-    expect(readFileSync(OUTPUT, 'utf8')).toBe(await manifestTypes(schema));
+    const generated = await manifestTypes(schema);
+    expect(readFileSync(OUTPUT, 'utf8')).toBe(generated);
+    expect(generated).not.toContain('export interface SchemaManifest');
+    expect(generated).toContain(
+      'readonly $defs: Readonly<Record<string, Readonly<Record<string, unknown>>>>;',
+    );
   });
 
   it('should open every enumeration, as a newer writer may add a value', async () => {

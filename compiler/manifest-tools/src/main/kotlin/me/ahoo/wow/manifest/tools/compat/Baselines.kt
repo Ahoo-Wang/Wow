@@ -106,7 +106,7 @@ internal data class Baseline(
             val storedCommands = StoredCommands.read(file, tree[STORED_COMMANDS])
             val eventUpgrades = EventUpgrades.read(file, tree[EVENT_UPGRADES])
             val manifest = try {
-                ManifestTree.read(tree, ManifestTree.REFUSE)
+                ManifestTree.readRecorded(tree, ManifestTree.REFUSE)
             } catch (failure: IllegalArgumentException) {
                 unreadable(file, failure.message ?: "invalid Manifest structure", failure)
             } catch (failure: IllegalStateException) {

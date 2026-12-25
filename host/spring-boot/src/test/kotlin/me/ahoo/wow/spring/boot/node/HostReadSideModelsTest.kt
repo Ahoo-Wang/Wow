@@ -112,17 +112,19 @@ class HostReadSideModelsTest {
 
     @Test
     fun `a malformed alias of a queried aggregate fails the start, naming the snapshot model`() {
-        val owner = mapOf("type" to "string", "x-wow-alias" to "holder")
+        val owner = mapOf("type" to "string", "x-wow-alias" to listOf("aggregateId"))
         val loader = vault.loader(locker = mapOf("owner" to owner), queries = listOf("snapshot"))
-        vault.failure(loader, Running.READS, queried).assert()
-            .contains("the snapshot model of vault.locker: Invalid x-wow-alias on [state.owner]")
+        vault.failure(loader, Running.READS, queried).assert().contains(
+            "the snapshot model of vault.locker: Query field alias [aggregateId] of [state.owner] names another field",
+        )
     }
 
     @Test
     fun `a malformed x-wow-index of a queried aggregate fails the start, naming the snapshot model`() {
-        val loader = vault.loader(lockerKeywords = mapOf("x-wow-index" to "owner"), queries = listOf("snapshot"))
+        val badIndex = listOf(mapOf("name" to "bad-name", "keys" to listOf("state.owner")))
+        val loader = vault.loader(lockerKeywords = mapOf("x-wow-index" to badIndex), queries = listOf("snapshot"))
         vault.failure(loader, Running.READS, queried).assert()
-            .contains("the snapshot model of vault.locker: x-wow-index of vault.locker must be an array")
+            .contains("the snapshot model of vault.locker: Index name [bad-name]")
     }
 
     @Test
@@ -138,13 +140,23 @@ class HostReadSideModelsTest {
 
     @Test
     fun `a malformed alias of an aggregate no query reads starts, and its state is read`() {
-        val owner = mapOf("type" to "string", "x-wow-alias" to "holder")
+        val owner = mapOf("type" to "string", "x-wow-alias" to listOf("aggregateId"))
         vault.start(vault.loader(locker = mapOf("owner" to owner)), Running.READS).use { host ->
             host.post("/vault/locker/l-1/rent-locker", """{"owner":"mona"}""").status.assert().isEqualTo(200)
             val state = host.get("/vault/locker/l-1/state")
             state.status.assert().describedAs("${state.body}").isEqualTo(200)
             state.body.toString().assert().contains("mona")
         }
+    }
+
+    @Test
+    fun `a schema outside the closed dialect fails the start even when no query reads the aggregate`() {
+        val badAlias = mapOf("type" to "string", "x-wow-alias" to "holder")
+        vault.failure(vault.loader(locker = mapOf("owner" to badAlias)), Running.READS).assert()
+            .contains("x-wow-alias", "must be an array of strings")
+        val badIndex = mapOf("x-wow-index" to "owner")
+        vault.failure(vault.loader(lockerKeywords = badIndex), Running.READS).assert()
+            .contains("x-wow-index", "must be an array")
     }
 
     @Test

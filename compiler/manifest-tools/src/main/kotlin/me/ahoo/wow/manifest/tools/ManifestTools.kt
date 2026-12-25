@@ -19,6 +19,7 @@ import me.ahoo.wow.manifest.ManifestAssembly
 import me.ahoo.wow.manifest.ManifestFragment
 import me.ahoo.wow.manifest.PeerContracts
 import me.ahoo.wow.manifest.PeerSources
+import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.ServiceBuild
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.SubscriptionManifest
@@ -63,10 +64,11 @@ object ManifestTools {
 
     /**
      * Completes the compiler's [fragment] into [output] ([SchemaIntrospector]). The classes it refers to are loaded
-     * from this object's class loader, the worker's, which holds the module's classes. A completed fragment that holds
-     * a reference whose schema it does not fails, naming it ([SchemaReferences]), and so does a state whose query
-     * constants name a path its schema does not hold ([StateQueryFields]). A state's class the snapshot probes cannot
-     * round-trip, whose members' snapshot checks are then not run, is told to [warn] ([UnprobedClasses]).
+     * from this object's class loader, the worker's, which holds the module's classes. A completed fragment holding a
+     * schema outside [SchemaDialect], a reference whose schema it lacks ([SchemaReferences]), or a state whose query
+     * constants name a path its schema does not hold ([StateQueryFields]) fails, naming it. A state's class the
+     * snapshot probes cannot round-trip, whose members' snapshot checks are then not run, is told to [warn]
+     * ([UnprobedClasses]).
      */
     @JvmStatic
     fun completeFragment(
@@ -80,26 +82,29 @@ object ManifestTools {
         val introspector =
             SchemaIntrospector(ManifestTools::class.java.classLoader, schemaOverrides, models, warn::accept)
         val completed = introspector.complete(ManifestJson.read(fragment))
+        checkCompletedFragment(completed, fragment.name)
         SchemaReferences.check(completed, "The completed fragment ${fragment.name}")
         val unqueryable = StateQueryFields.problems(completed, ManifestTools::class.java.classLoader)
         check(unqueryable.isEmpty()) { StateQueryFields.problem(unqueryable) }
         ManifestJson.write(completed, output)
     }
 
+    /** Fails when [completed] holds any schema outside [SchemaDialect], naming [name]. */
+    internal fun checkCompletedFragment(completed: Manifest, name: String) {
+        val dialectProblems = SchemaDialect.problems(completed)
+        check(dialectProblems.isEmpty()) {
+            "The completed fragment $name holds schemas outside Wow's schema dialect:\n" +
+                dialectProblems.joinToString("\n") { "- $it" }
+        }
+    }
+
     /**
-     * Assembles the fragments found in the [classpath] entries into [output] as the node does at startup
-     * ([ManifestAssembly]), each named after its entry's owner in [owners] (a project or a module, by the entry's
-     * path), describing the service [serviceOf] names: the one the contracts of its contexts and its own [serviceName]
-     * agree on. Fails on two fragments of one name ([fragmentsOf]); on a contract whose classes its types lack
-     * ([ContractClasses]); on a fragment that refers to a schema it does not hold, before it assembles
-     * ([SchemaReferences]), as a node's start refuses one, so that every reference the assembled Manifest's members
-     * make, and every one of a schema they reach, has its schema (the assembly adds none); on a conflict; on another
-     * context's event a handler takes whose aggregate the peer contracts on the [classpath] do not say ([PeerSources],
-     * naming the entry its class is in); or on a command a saga derives or calls by its class that neither a context
-     * of the service nor a peer contract on the [classpath] decides, or a call of a system command or of a command of
-     * the service's own context ([untakenCommands]). A peer contract holding a value this version does not know, from
-     * a peer on the next minor version, is read as a node reads it, and what it leaves out is told to [warn]
-     * ([ManifestJson.contract]). Returns the number of fragments merged.
+     * Assembles the fragments in [classpath] into [output] as a node does at startup ([ManifestAssembly]), naming each
+     * by [owners] and the service by [serviceOf]. Fails on schemas outside [SchemaDialect], duplicate fragment names
+     * ([fragmentsOf]), contract/class mismatches ([ContractClasses]), dangling schema refs ([SchemaReferences]),
+     * conflicts, unknown peer event sources ([PeerSources]), or untaken saga commands ([untakenCommands]). Peer
+     * contracts from a newer minor warn on unknown enum values or `x-wow-*` keywords ([ManifestJson.contract]).
+     * Returns the number of fragments merged.
      */
     @JvmStatic
     fun merge(
@@ -127,10 +132,7 @@ object ManifestTools {
             "The contracts on the class path do not match their types:\n" + mismatched.joinToString("\n") { "- $it" }
         }
         // A node checks each of its fragments by itself (ManifestLoader): so does its build.
-        fragments.forEach {
-            SchemaReferences.check(it.manifest, "The fragment ${it.source}")
-            SchemaReferences.checkPayloadSchemas(it.manifest, "The fragment ${it.source}")
-        }
+        fragments.forEach { SchemaReferences.check(it.manifest, "The fragment ${it.source}") }
         val served = fragments.flatMap { it.manifest.contexts }.map { it.name }
         val peerConflicts = PeerContracts.conflicts(PeerContracts.outside(served, contracts))
         check(peerConflicts.isEmpty()) {
@@ -159,17 +161,16 @@ object ManifestTools {
         output.writeText(ManifestJson.pretty(ServiceBuild.treeOf(ManifestJson.read(manifest))) + "\n")
     }
 
-    /**
-     * The fragments of the [classpath] entries, each named by its entry's owner in [owners] and its resource
-     * (`project ':shop-domain' META-INF/wow/manifest/shop-domain.json`), the entry's file name when it has none.
-     *
-     * @throws IllegalStateException when two entries hold a fragment of one name: the node reads one of them alone at
-     * startup, dropping the other's contexts, so the build refuses them, naming both owners.
-     */
+    /** Fragments of [classpath] named by [owners] and resource; fails when two entries share one fragment name. */
     internal fun fragmentsOf(classpath: List<File>, owners: Map<String, String>): List<ManifestFragment> {
         val found = classpath.flatMap { entry ->
             val owner = owners[entry.path] ?: entry.name
-            ManifestJson.fragments(entry).map { fragment ->
+            val entryFragments = try {
+                ManifestJson.fragments(entry)
+            } catch (invalid: IllegalArgumentException) {
+                throw IllegalArgumentException("$owner: ${invalid.message}", invalid)
+            }
+            entryFragments.map { fragment ->
                 val resource = ManifestJson.resourceOf(fragment.source)
                 resource to ManifestFragment("$owner $resource", fragment.manifest)
             }

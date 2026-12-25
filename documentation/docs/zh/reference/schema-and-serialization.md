@@ -110,6 +110,7 @@ wow {
 - 声明后的类型或属性自动成为查询叶节点（`<State>Properties` 到此为止）。
 - 对于属性级声明，生成器仍会自动补充可空性（`null`）与查询注解关键字。
 - 声明的 schema 同时服务于快照/事件查询、OpenAPI、客户端生成与兼容检查，**必须用 `x-wow-sensitive` 标明其中每个敏感字段**。构建期无法校验序列化器运行时输出是否与声明一致，请务必在同一次提交中同步修改。
+- **封闭 Schema 方言**：声明的 schema、补全片段、构建合并与节点启动仅接受 Wow 封闭的 JSON Schema 2020-12 方言（匹配 `#/$defs/...` 的 `$ref`、`type`、`enum`、`const`、`properties`、取 schema 对象或 `false` 的 `items`、取 schema 对象或布尔值的 `additionalProperties`、`propertyNames`、`prefixItems`、`allOf`、`anyOf`、`oneOf`、`required`、`$comment`、`title`、`description`、`default`、`examples`、`deprecated`、`readOnly`、`writeOnly`、`minLength`/`maxLength`/`minItems`/`maxItems`/`minProperties`/`maxProperties`、`minimum`/`maximum`/`exclusiveMinimum`/`exclusiveMaximum`、`pattern`、`multipleOf`、`format`、`uniqueItems` 以及 Wow 的 `x-wow-*` 关键字）。任何方言之外的普通关键字（如 `not`、`patternProperties`、`if`/`then`、`contentSchema`、`$defs` 或拼错的键）与非法值（如 `"type": "text"`，或在 `properties`/`allOf`/`anyOf`/`oneOf`/`prefixItems` 中写布尔 schema）都会在四处统一拒绝：用 `{}` 代替 `true`，直接省略该属性或条目而不是写 `false` 或 `{"not": {}}`。对端契约与拉取的 Manifest 遇到未知 `x-wow-*` 关键字会告警并跳过以兼容后续 10.x 次版本，但同样拒绝未知普通关键字与非法值。
 
 ### 平台类型、引用类型、JSON 树与无符号值类 {#platform-types-references-trees-and-unsigned-value-classes}
 
@@ -217,7 +218,7 @@ Value classes that Wow's JSON writes and does not read back as the same value, o
 | 订阅名 | `<处理器名>.<方法名或共享订阅名>` | `OrderProcessSaga.onOrderSubmitted` |
 | 错误码 | 点分段落 `[A-Za-z0-9][A-Za-z0-9_-]*`（不得以 `wow.` 开头） | `shop.cart.out-of-stock`、`404` |
 
-`manifest.schema.json` 同时拒绝非 32 位整数、小于 1 的 `stateRevision`/`retryAfter`、非必填路径变量、与 `retry` 矛盾的 `retryAfter`，以及名为 `owner` 或 `space` 的自定义访问属性。
+`manifest.schema.json` 同时拒绝非 32 位整数、小于 1 的 `stateRevision`/`retryAfter`、非必填路径变量、与 `retry` 矛盾的 `retryAfter`、名为 `owner` 或 `space` 的自定义访问属性，以及 `$defs` 或服务路由内联 schema 中落在 Wow 封闭方言之外的关键字与取值（为向前兼容接受未知 `x-wow-*` 关键字及任意字符串 `format`）。
 
 ### `$defs` Schema 键 {#defs-schema-keys}
 

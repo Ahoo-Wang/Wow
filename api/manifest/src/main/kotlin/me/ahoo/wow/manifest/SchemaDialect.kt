@@ -16,11 +16,10 @@ package me.ahoo.wow.manifest
 import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
- * The closed vocabulary of the JSON Schema dialect the Manifest's `$defs` are written in: every keyword a definition
- * may carry, each with the [Role] it plays, JSON Schema 2020-12's and Wow's own `x-wow-*` alike. The readers of a
- * definition take the keywords of a role from here ([keywords]), so a classification of the dialect is written once,
- * and `SchemaDialectTest` (in `manifest-tools`) holds this vocabulary to the meta-schema of what the Manifest's
- * writer writes.
+ * The closed vocabulary of the JSON Schema dialect the Manifest's `$defs` and inline service-route schemas are written
+ * in: every keyword a definition may carry, each with the [Role] it plays, JSON Schema 2020-12's and Wow's own
+ * `x-wow-*` alike. The readers of a definition take the keywords of a role from here ([keywords]), the runtime doors
+ * validate against the same table ([problems]), and [ManifestSchema] publishes it to `manifest.schema.json`.
  */
 @InternalWowApi
 object SchemaDialect {
@@ -80,62 +79,58 @@ object SchemaDialect {
     }
 
     /** Every keyword of the dialect, with its role, in the order the readers walk the ones they walk. */
-    val KEYWORDS: Map<String, Role> = linkedMapOf(
-        "\$ref" to Role.REFERENCE,
-        "type" to Role.SHAPE,
-        "enum" to Role.SHAPE,
-        "const" to Role.SHAPE,
-        "properties" to Role.SHAPE,
-        "items" to Role.SHAPE,
-        "additionalProperties" to Role.SHAPE,
-        "propertyNames" to Role.SHAPE,
-        "prefixItems" to Role.POSITION,
-        "allOf" to Role.PART,
-        "anyOf" to Role.ALTERNATIVE,
-        "oneOf" to Role.ALTERNATIVE,
-        "required" to Role.STRUCTURE,
-        "\$comment" to Role.ANNOTATION,
-        "title" to Role.ANNOTATION,
-        "description" to Role.ANNOTATION,
-        ENUM_DESCRIPTIONS to Role.ANNOTATION,
-        "default" to Role.ANNOTATION,
-        "examples" to Role.ANNOTATION,
-        "deprecated" to Role.ANNOTATION,
-        "readOnly" to Role.ANNOTATION,
-        "writeOnly" to Role.ANNOTATION,
-        "minLength" to Role.LOWER_BOUND,
-        "minItems" to Role.LOWER_BOUND,
-        "minProperties" to Role.LOWER_BOUND,
-        "minimum" to Role.LOWER_BOUND,
-        "exclusiveMinimum" to Role.LOWER_BOUND,
-        "maxLength" to Role.UPPER_BOUND,
-        "maxItems" to Role.UPPER_BOUND,
-        "maxProperties" to Role.UPPER_BOUND,
-        "maximum" to Role.UPPER_BOUND,
-        "exclusiveMaximum" to Role.UPPER_BOUND,
-        "pattern" to Role.CONSTRAINT,
-        "multipleOf" to Role.CONSTRAINT,
-        "format" to Role.FORMAT,
-        "uniqueItems" to Role.UNIQUE,
-        CLASS_KEYWORD to Role.WOW_CLASS,
-        "x-wow-given-up" to Role.WOW_CLASS,
-        "x-wow-json-alias" to Role.WOW_CLASS,
-        "x-wow-json-reader" to Role.WOW_CLASS,
-        "x-wow-sensitive" to Role.WOW_VALUE,
-        "x-wow-mask" to Role.WOW_VALUE,
-        "x-wow-temporal" to Role.WOW_VALUE,
-        "x-wow-decimal" to Role.WOW_VALUE,
-        "x-wow-money" to Role.WOW_VALUE,
-        "x-wow-duration" to Role.WOW_VALUE,
-        "x-wow-reference" to Role.WOW_VALUE,
-        "x-wow-alias" to Role.WOW_QUERY,
-        "x-wow-text" to Role.WOW_QUERY,
-        "x-wow-index" to Role.WOW_QUERY,
-        "\$schema" to Role.DOCUMENT,
-        "\$id" to Role.DOCUMENT,
-        "\$defs" to Role.DOCUMENT,
-    )
+    val KEYWORDS: Map<String, Role> = SchemaDialectCheck.TABLE.mapValuesTo(LinkedHashMap()) { it.value.role }
 
     /** The keywords of [roles], in [KEYWORDS]' order. */
     fun keywords(vararg roles: Role): List<String> = KEYWORDS.filterValues { it in roles }.keys.toList()
+
+    /**
+     * What puts [schema] outside the Manifest's `$defs` dialect at [place]; empty when [schema] is valid (#10490).
+     *
+     * When [later] is null, an unknown `x-wow-*` keyword is refused as a problem (for a node's own fragment, a
+     * declared override, or a build output). When [later] is non-null, an unknown `x-wow-*` keyword is told to [later]
+     * and skipped without walking its value (for a peer's contract or fetched Manifest from a later minor). Unknown
+     * plain JSON Schema keywords and invalid keyword values are always refused.
+     */
+    fun problems(schema: Any?, place: String = "", later: ((String) -> Unit)? = null): List<String> =
+        SchemaDialectCheck.problems(schema, place, later)
+
+    /**
+     * What puts any `$defs` entry or inline service-route schema of [manifest] outside the dialect; empty when every
+     * schema conforms (#10490). See [problems] for [later].
+     */
+    fun problems(manifest: Manifest, later: ((String) -> Unit)? = null): List<String> {
+        val out = mutableListOf<String>()
+        manifest.defs.forEach { (key, definition) ->
+            out += problems(definition, "\$defs.$key", later)
+        }
+        manifest.contexts.forEach { context ->
+            context.routes.forEach { route ->
+                val at = "contexts[${context.name}].routes[${route.name}]"
+                route.parameters.forEach { param ->
+                    out += problems(param.schema, "$at.parameters[${param.name}].schema", later)
+                }
+                route.request?.let { out += problems(it, "$at.request", later) }
+                route.response?.let { out += problems(it, "$at.response", later) }
+            }
+        }
+        return out
+    }
+
+    /** Fails with [IllegalArgumentException] when any schema of [manifest] is outside the dialect (#10490). */
+    internal fun requireValid(manifest: Manifest, later: ((String) -> Unit)? = null) {
+        val problems = problems(manifest, later)
+        require(problems.isEmpty()) {
+            "The Manifest holds schemas outside Wow's schema dialect:\n" + problems.joinToString("\n") { "- $it" }
+        }
+    }
+
+    /** The published JSON Schema 2020-12 definition of a dialect schema (`ManifestSchema.SCHEMA`). */
+    internal fun definition(): Map<String, Any?> = SchemaDialectCheck.definition()
+
+    /** Single-subschema keywords of the dialect (`items`, `additionalProperties`, `propertyNames`). */
+    internal fun singleSubschemaKeywords(): Set<String> = SchemaDialectCheck.singleSubschemaKeywords()
+
+    /** Child-schema multiplicity of every non-document dialect keyword (`one`, `list`, `named`, `value`). */
+    fun childShapes(): Map<String, String> = SchemaDialectCheck.childShapes()
 }

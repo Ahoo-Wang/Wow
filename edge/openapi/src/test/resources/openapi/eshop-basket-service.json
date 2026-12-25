@@ -3792,7 +3792,7 @@
             "type" : "object",
             "description" : "The JSON Schema 2020-12 of every payload, by key.",
             "additionalProperties" : {
-              "type" : "object"
+              "$ref" : "#/components/schemas/wow.Manifest.Schema"
             }
           }
         }
@@ -3896,11 +3896,11 @@
             }
           },
           "request" : {
-            "type" : "object",
+            "$ref" : "#/components/schemas/wow.Manifest.Schema",
             "description" : "An inline JSON Schema: a $ref into $defs, or an array of one."
           },
           "response" : {
-            "type" : "object",
+            "$ref" : "#/components/schemas/wow.Manifest.Schema",
             "description" : "An inline JSON Schema: a $ref into $defs, or an array of one."
           },
           "responseOptional" : {
@@ -3936,7 +3936,7 @@
             "description" : "Where the parameter is read from."
           },
           "schema" : {
-            "type" : "object",
+            "$ref" : "#/components/schemas/wow.Manifest.Schema",
             "description" : "An inline JSON Schema of a scalar."
           },
           "required" : {
@@ -4507,6 +4507,335 @@
             "description" : "What the job does with the slots it missed."
           }
         }
+      },
+      "wow.Manifest.Schema" : {
+        "type" : "object",
+        "description" : "A payload schema in Wow's closed JSON Schema 2020-12 dialect.",
+        "properties" : {
+          "$ref" : {
+            "type" : "string",
+            "pattern" : "^#/\\$defs/"
+          },
+          "type" : {
+            "anyOf" : [ {
+              "enum" : [ "null", "boolean", "object", "array", "number", "integer", "string" ]
+            }, {
+              "type" : "array",
+              "items" : {
+                "enum" : [ "null", "boolean", "object", "array", "number", "integer", "string" ]
+              },
+              "minItems" : 1,
+              "uniqueItems" : true
+            } ]
+          },
+          "enum" : {
+            "type" : "array",
+            "minItems" : 1
+          },
+          "const" : { },
+          "properties" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "$ref" : "#/components/schemas/wow.Manifest.Schema"
+            }
+          },
+          "items" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/wow.Manifest.Schema"
+            }, {
+              "const" : false
+            } ]
+          },
+          "additionalProperties" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/wow.Manifest.Schema"
+            }, {
+              "type" : "boolean"
+            } ]
+          },
+          "propertyNames" : {
+            "$ref" : "#/components/schemas/wow.Manifest.Schema"
+          },
+          "prefixItems" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/wow.Manifest.Schema"
+            },
+            "minItems" : 1
+          },
+          "allOf" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/wow.Manifest.Schema"
+            },
+            "minItems" : 1
+          },
+          "anyOf" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/wow.Manifest.Schema"
+            },
+            "minItems" : 1
+          },
+          "oneOf" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/wow.Manifest.Schema"
+            },
+            "minItems" : 1
+          },
+          "required" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            },
+            "uniqueItems" : true
+          },
+          "$comment" : {
+            "type" : "string"
+          },
+          "title" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "x-wow-enum-descriptions" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "string",
+              "minLength" : 1
+            },
+            "minProperties" : 1
+          },
+          "default" : { },
+          "examples" : {
+            "type" : "array"
+          },
+          "deprecated" : {
+            "type" : "boolean"
+          },
+          "readOnly" : {
+            "type" : "boolean"
+          },
+          "writeOnly" : {
+            "type" : "boolean"
+          },
+          "minLength" : {
+            "type" : "integer",
+            "minimum" : 0
+          },
+          "minItems" : {
+            "type" : "integer",
+            "minimum" : 0
+          },
+          "minProperties" : {
+            "type" : "integer",
+            "minimum" : 0
+          },
+          "minimum" : {
+            "type" : "number"
+          },
+          "exclusiveMinimum" : {
+            "type" : "number"
+          },
+          "maxLength" : {
+            "type" : "integer",
+            "minimum" : 0
+          },
+          "maxItems" : {
+            "type" : "integer",
+            "minimum" : 0
+          },
+          "maxProperties" : {
+            "type" : "integer",
+            "minimum" : 0
+          },
+          "maximum" : {
+            "type" : "number"
+          },
+          "exclusiveMaximum" : {
+            "type" : "number"
+          },
+          "pattern" : {
+            "type" : "string"
+          },
+          "multipleOf" : {
+            "type" : "number",
+            "exclusiveMinimum" : 0
+          },
+          "format" : {
+            "type" : "string"
+          },
+          "uniqueItems" : {
+            "type" : "boolean"
+          },
+          "x-wow-sensitive" : {
+            "type" : "object",
+            "properties" : {
+              "level" : {
+                "enum" : [ "display", "confidential" ]
+              }
+            },
+            "required" : [ "level" ],
+            "additionalProperties" : false
+          },
+          "x-wow-mask" : {
+            "oneOf" : [ {
+              "type" : "object",
+              "properties" : {
+                "keepPrefix" : {
+                  "type" : "integer",
+                  "minimum" : 0
+                },
+                "keepSuffix" : {
+                  "type" : "integer",
+                  "minimum" : 0
+                }
+              },
+              "required" : [ "keepPrefix", "keepSuffix" ],
+              "additionalProperties" : false
+            }, {
+              "type" : "object",
+              "properties" : {
+                "strategy" : {
+                  "type" : "string",
+                  "minLength" : 1
+                }
+              },
+              "required" : [ "strategy" ],
+              "additionalProperties" : false
+            } ]
+          },
+          "x-wow-temporal" : {
+            "oneOf" : [ {
+              "type" : "object",
+              "properties" : {
+                "unit" : {
+                  "enum" : [ "nanoseconds", "microseconds", "milliseconds", "seconds", "minutes", "hours", "days" ]
+                }
+              },
+              "required" : [ "unit" ],
+              "additionalProperties" : false
+            }, {
+              "type" : "object",
+              "properties" : {
+                "pattern" : {
+                  "type" : "string",
+                  "minLength" : 1
+                }
+              },
+              "required" : [ "pattern" ],
+              "additionalProperties" : false
+            } ]
+          },
+          "x-wow-decimal" : {
+            "type" : "object",
+            "properties" : {
+              "scale" : {
+                "type" : "integer"
+              }
+            },
+            "required" : [ "scale" ],
+            "additionalProperties" : false
+          },
+          "x-wow-money" : {
+            "type" : "object",
+            "properties" : {
+              "currency" : {
+                "type" : "string"
+              },
+              "currencyField" : {
+                "type" : "string"
+              },
+              "scale" : {
+                "type" : "integer"
+              }
+            },
+            "oneOf" : [ {
+              "required" : [ "currency" ]
+            }, {
+              "required" : [ "currencyField" ]
+            } ],
+            "additionalProperties" : false
+          },
+          "x-wow-duration" : {
+            "type" : "object",
+            "properties" : {
+              "unit" : {
+                "enum" : [ "nanoseconds", "microseconds", "milliseconds", "seconds", "minutes", "hours", "days" ]
+              }
+            },
+            "required" : [ "unit" ],
+            "additionalProperties" : false
+          },
+          "x-wow-reference" : {
+            "type" : "object",
+            "properties" : {
+              "aggregate" : {
+                "type" : "string",
+                "minLength" : 1
+              },
+              "context" : {
+                "type" : "string",
+                "minLength" : 1
+              },
+              "tenantField" : {
+                "type" : "string",
+                "minLength" : 1
+              }
+            },
+            "required" : [ "aggregate" ],
+            "additionalProperties" : false
+          },
+          "x-wow-alias" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "minLength" : 1
+            },
+            "minItems" : 1
+          },
+          "x-wow-text" : {
+            "type" : "object",
+            "maxProperties" : 0
+          },
+          "x-wow-index" : {
+            "type" : "array",
+            "items" : {
+              "type" : "object",
+              "properties" : {
+                "name" : {
+                  "type" : "string",
+                  "minLength" : 1
+                },
+                "keys" : {
+                  "type" : "array",
+                  "items" : {
+                    "type" : "string",
+                    "minLength" : 1
+                  },
+                  "minItems" : 1
+                },
+                "descending" : {
+                  "type" : "array",
+                  "items" : {
+                    "type" : "string",
+                    "minLength" : 1
+                  },
+                  "minItems" : 1,
+                  "uniqueItems" : true
+                }
+              },
+              "required" : [ "name", "keys" ],
+              "additionalProperties" : false
+            }
+          }
+        },
+        "patternProperties" : {
+          "^x-wow-" : { }
+        },
+        "additionalProperties" : false
       },
       "wow.Snapshot" : {
         "type" : "object",

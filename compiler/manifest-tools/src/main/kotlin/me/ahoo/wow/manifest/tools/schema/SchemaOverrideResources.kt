@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools.schema
 
+import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.tools.ManifestJson
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.DeserializationFeature
@@ -137,7 +138,7 @@ internal object SchemaOverrideResources {
                 failure,
             )
         }
-        return validateSchemaObject(type, node, exactTree(schema, mapper), schema, mapper)
+        return validateSchemaObject(type, node, exactTree(schema, mapper), schema)
     }
 
     /** Reads and validates one classpath [RESOURCE] file from [url], naming [source] in any error. */
@@ -169,7 +170,7 @@ internal object SchemaOverrideResources {
             require(key.isNotBlank()) {
                 "A schema override key in $source must not be blank."
             }
-            parsed[key] = validateSchemaObject(key, value, exactOverrides.get(key), value.toString(), mapper, source)
+            parsed[key] = validateSchemaObject(key, value, exactOverrides.get(key), value.toString(), source)
         }
         return parsed
     }
@@ -182,17 +183,20 @@ internal object SchemaOverrideResources {
         node: JsonNode,
         exact: JsonNode,
         rawDescription: String,
-        mapper: JsonMapper,
         source: String? = null,
     ): ObjectNode {
         val location = source?.let { " in $it" }.orEmpty()
         require(node is ObjectNode) {
             "The schema override of $type$location is not a JSON object: $rawDescription"
         }
-        val other = otherThanSchemaIn(schemaMap(node, mapper), "")
-        require(other == null) {
-            "The schema override of $type$location holds $other where Wow's reader takes a schema object: write {} " +
-                "for true (any value) and {\"not\": {}} for false (no value)."
+        val dialectProblems = SchemaDialect.problems(plainValue(exact))
+        require(dialectProblems.isEmpty()) {
+            if (dialectProblems.size == 1) {
+                "The schema override of $type$location: ${dialectProblems.single()}."
+            } else {
+                "The schema override of $type$location is outside Wow's schema dialect:\n" +
+                    dialectProblems.joinToString("\n") { "- $it" }
+            }
         }
         val unbounded = unboundedIntegerIn(exact as ObjectNode, "")
         if (unbounded != null) {
@@ -206,36 +210,24 @@ internal object SchemaOverrideResources {
         return node
     }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun schemaMap(schema: ObjectNode, mapper: JsonMapper): Map<String, Any?> =
-        mapper.convertValue(schema, Map::class.java) as Map<String, Any?>
-
-    /**
-     * The first place of [schema] where Wow's reader takes a schema object and the override holds another value, a
-     * boolean schema say, with that value (`properties.note (true)`); null when it holds none. The reader takes one for
-     * a property, a member of the lists of schemas ([SchemaShapes.BRANCHES]) and what it reads below them and the
-     * contained schemas ([SchemaShapes.CONTAINED]); a map's values may be `true` or `false`. It looks further than the
-     * reader reads: below a `writeOnly` property, a property whose name is no query path segment, and the keywords a
-     * `type` excludes, which the reader leaves unread. That is a refusal too many there, never one too few.
-     */
-    private fun otherThanSchemaIn(schema: Map<*, *>, place: String): String? {
-        val properties = (schema[SchemaShapes.PROPERTIES] as? Map<*, *>).orEmpty()
-            .map { (name, child) -> "${place}properties.$name" to child }
-        val members = SchemaShapes.BRANCHES.flatMap { keyword ->
-            (schema[keyword] as? List<*>).orEmpty().mapIndexed { index, child -> "$place$keyword[$index]" to child }
+    /** Converts [node] (parsed with [DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS]) to plain JDK values. */
+    private fun plainValue(node: JsonNode): Any? = when {
+        node.isNull || node.isMissingNode -> null
+        node.isBoolean -> node.booleanValue()
+        node.isNumber -> node.decimalValue()
+        node.isString -> node.asString()
+        node is ArrayNode -> List(node.size()) { plainValue(node.get(it)) }
+        node is ObjectNode -> linkedMapOf<String, Any?>().apply {
+            node.properties().forEach { (k, v) -> put(k, plainValue(v)) }
         }
-        val contained = SchemaShapes.CONTAINED.keys.map { "$place$it" to schema[it] }.filter { it.second is Map<*, *> }
-        return (properties + members).firstOrNull { it.second !is Map<*, *> }?.let { (at, value) -> "$at ($value)" }
-            ?: (properties + members + contained).firstNotNullOfOrNull { (at, child) ->
-                otherThanSchemaIn(child as Map<*, *>, "$at.")
-            }
+        else -> node.toString()
     }
 
     /**
      * The first place of [schema] declaring an `integer` with neither a width format ([WireTypes.INTEGER_FORMATS]) nor
-     * bounds keeping every value within `±(2^53 - 1)` ([MAX_SAFE_INTEGER]), or null when none does. Walks the same
-     * schema positions as [otherThanSchemaIn] (already checked to hold schema objects), using [BigDecimal]-backed
-     * numbers so fractional bounds past `2^52` are never rounded into false acceptance.
+     * bounds keeping every value within `±(2^53 - 1)` ([MAX_SAFE_INTEGER]), or null when none does. Walks the schema
+     * positions already validated by [SchemaDialect], using [BigDecimal]-backed numbers so fractional bounds past
+     * `2^52` are never rounded into false acceptance.
      */
     private fun unboundedIntegerIn(schema: ObjectNode, place: String): String? {
         if (needsIntegerFormat(schema)) return place

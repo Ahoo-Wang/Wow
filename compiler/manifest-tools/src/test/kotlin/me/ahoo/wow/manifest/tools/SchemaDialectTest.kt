@@ -13,10 +13,8 @@
 
 package me.ahoo.wow.manifest.tools
 
-import com.networknt.schema.InputFormat
-import com.networknt.schema.SchemaRegistry
-import com.networknt.schema.SpecificationVersion
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.ManifestSchema
 import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.SchemaDialect.Role
 import me.ahoo.wow.manifest.SensitiveSchemas
@@ -35,47 +33,41 @@ import tools.jackson.module.kotlin.readValue
 import java.io.File
 
 /**
- * The dialect of the Manifest's `$defs` ([SchemaDialect]) is closed against the writer and the readers:
+ * The dialect of the Manifest's `$defs` ([SchemaDialect]) is closed against the writer, the readers, and the shipped
+ * validator (#10490):
  *
- * - the meta-schema of a definition (`dialect/defs.meta-schema.json`, test data only) allows exactly the dialect's
- *   keywords, each with the values the writer gives it;
+ * - the published `manifest.schema.json` `Schema` definition allows exactly the dialect's non-document keywords;
  * - every keyword a schema reader of the Manifest tools classes is the dialect's;
  * - the golden fragments, a definition of each shape the writer describes, are what the writer writes today, and they
- *   satisfy the meta-schema;
- * - every Manifest of the repository satisfies it in its `$defs`, but for an exact list of known failures, which fails
- *   once an entry stops failing.
- *
- * Nothing here runs at build time: the meta-schema is no part of `manifest.schema.json`, and no build stops on it.
+ *   pass [SchemaDialect.problems];
+ * - every Manifest of the repository passes [SchemaDialect.problems] in its `$defs`, but for an exact list of known
+ *   failures, which fails once an entry stops failing.
  */
 class SchemaDialectTest {
     private val mapper = jacksonObjectMapper()
-    private val metaText = requireNotNull(javaClass.getResource(META_SCHEMA)) { META_SCHEMA }.readText()
-    private val meta = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
-        .getSchema(metaText, InputFormat.JSON)
 
-    /** What the meta-schema says of [definition], each failure as `<keyword>` or `<keyword> <property>`, at its place. */
-    private fun failures(definition: Any?): List<String> =
-        meta.validate(mapper.writeValueAsString(definition), InputFormat.JSON).map { error ->
-            listOfNotNull("${error.instanceLocation}", error.keyword, error.property).joinToString(" ")
-        }
+    /** What the shipped dialect rule says of [definition]. */
+    private fun failures(definition: Any?): List<String> = SchemaDialect.problems(definition)
 
     @Test
-    fun `the meta-schema allows the dialect's keywords, the document's aside`() {
-        val tree: Map<String, Any?> = mapper.readValue(metaText)
-        val schema = ((tree.getValue("\$defs") as Map<*, *>)["schema"] as Map<*, *>)["properties"] as Map<*, *>
+    fun `the published Schema definition allows the dialect's keywords, the document's aside`() {
+        val defs = ManifestSchema.schema.getValue("\$defs") as Map<*, *>
+        val schema = (defs["Schema"] as Map<*, *>)["properties"] as Map<*, *>
         schema.keys.assert().containsExactlyInAnyOrderElementsOf(
             SchemaDialect.KEYWORDS.keys - SchemaDialect.keywords(Role.DOCUMENT).toSet(),
         )
     }
 
     @Test
-    fun `the meta-schema refuses a keyword outside the dialect and a value the writer does not write`() {
+    fun `the dialect rule refuses a keyword outside the dialect and a value the writer does not write`() {
         val definition = mapOf(
             "type" to "object",
             "properties" to mapOf("pin" to mapOf("type" to "text", "x-wow-sensitive" to mapOf("level" to "secret"))),
             "x-wow-later" to true,
         )
-        failures(definition).assert().containsExactlyInAnyOrderElementsOf(REFUSED)
+        failures(definition).assert().hasSize(3)
+        failures(definition).joinToString("\n").assert()
+            .contains("properties.pin.type", "properties.pin.x-wow-sensitive.level", "x-wow-later")
     }
 
     @Test
@@ -146,7 +138,7 @@ class SchemaDialectTest {
     }
 
     @TestFactory
-    fun `each golden fragment is what the writer writes, and satisfies the meta-schema`(): List<DynamicTest> =
+    fun `each golden fragment is what the writer writes, and satisfies the closed dialect`(): List<DynamicTest> =
         goldens.map { type ->
             DynamicTest.dynamicTest(type.simpleName) {
                 val written = written(type)
@@ -171,7 +163,7 @@ class SchemaDialectTest {
         }
 
     @Test
-    fun `every Manifest of the repository satisfies the meta-schema in its definitions, but the known failures`() {
+    fun `every Manifest of the repository satisfies the closed dialect in its definitions, but the known failures`() {
         val root = File(requireNotNull(System.getProperty(SelfComparisonTest.ROOT)))
         val found = root.walkTopDown()
             .onEnter { it.name !in SelfComparisonTest.SKIPPED }
@@ -191,23 +183,14 @@ class SchemaDialectTest {
     }
 
     private companion object {
-        const val META_SCHEMA = "/dialect/defs.meta-schema.json"
         const val GOLDEN = "/dialect/golden"
 
         /** Each known failure: the Manifest, the definition, and where and by which keyword it fails. */
         val KNOWN_FAILURES = listOf<String>()
 
-        /** What the meta-schema says of a definition with a keyword outside the dialect and two values out of place. */
-        val REFUSED = listOf(
-            "/properties/pin/type enum",
-            "/properties/pin/type type",
-            "/properties/pin/x-wow-sensitive/level enum",
-            " additionalProperties x-wow-later",
-        )
-
         /**
-         * The dialect's keywords no golden fragment carries yet, so the meta-schema's shape of each is checked against
-         * the repository's Manifests at most. The list shortens as fixtures are added.
+         * The dialect's keywords no golden fragment carries yet, so the closed dialect's shape of each is checked
+         * against the repository's Manifests at most. The list shortens as fixtures are added.
          */
         val UNCARRIED = listOf(
             "oneOf",

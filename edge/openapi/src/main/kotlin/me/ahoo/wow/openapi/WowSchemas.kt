@@ -17,6 +17,8 @@ import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.ManifestSchema
+import me.ahoo.wow.manifest.SchemaDialect
+import me.ahoo.wow.manifest.SchemaDialect.Role
 import me.ahoo.wow.manifest.SystemCommands
 import me.ahoo.wow.openapi.Json.array
 import me.ahoo.wow.openapi.Json.constString
@@ -256,7 +258,23 @@ internal object WowSchemas {
         val definitions = schema.getValue(DEFS) as Map<*, *>
         val root = schema.filterKeys { it != "\$schema" && it != DEFS }
         return linkedMapOf<String, Any?>(MANIFEST to manifestRefs(root)) +
-            definitions.entries.associate { (name, definition) -> "$MANIFEST.$name" to manifestRefs(definition) }
+            definitions.entries.associate { (name, definition) ->
+                "$MANIFEST.$name" to manifestRefs(
+                    if (name == ManifestSchema.SCHEMA) stripWowClass(definition) else definition,
+                )
+            }
+    }
+
+    /** Strips internal JVM-class keywords (`WOW_CLASS`) from the public OpenAPI `wow.Manifest.Schema` component. */
+    private fun stripWowClass(definition: Any?): Any? {
+        val map = definition as? Map<*, *> ?: return definition
+        val properties = map["properties"] as? Map<*, *> ?: return definition
+        val hidden = SchemaDialect.keywords(Role.WOW_CLASS).toSet()
+        return linkedMapOf<String, Any?>().apply {
+            map.forEach { (k, v) ->
+                put(k.toString(), if (k == "properties") properties.filterKeys { it !in hidden } else v)
+            }
+        }
     }
 
     /** [node] with each reference into the Manifest schema's definitions pointing at its component. */

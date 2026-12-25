@@ -159,7 +159,7 @@ abstract class EventQueryFixtures internal constructor() {
                     "customerId" to mapOf(
                         "type" to "string",
                         "x-wow-sensitive" to mapOf("level" to "display"),
-                        "x-wow-mask" to mapOf("keepPrefix" to 1),
+                        "x-wow-mask" to mapOf("keepPrefix" to 1, "keepSuffix" to 0),
                     ),
                     "amount" to INT,
                 ),

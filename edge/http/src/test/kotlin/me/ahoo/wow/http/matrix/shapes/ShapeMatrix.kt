@@ -102,6 +102,7 @@ sealed interface ShapeAnswer {
  */
 object ShapePhrases {
     const val UNREAD_KEY = "unread-key"
+    const val OUTSIDE_DIALECT = "outside-dialect"
     const val UNFOLLOWED_REFERENCE = "unfollowed-reference"
     const val DANGLING_SCHEMA = "dangling-schema"
     const val NO_SCHEMA_REFERENCE = "no-schema-reference"
@@ -119,6 +120,13 @@ object ShapePhrases {
     const val ANY = "any"
 
     private val TEXTS: List<Pair<String, List<String>>> = listOf(
+        OUTSIDE_DIALECT to listOf(
+            "outside Wow's schema dialect",
+            "no keyword of the Manifest's schema dialect",
+            "where a schema object belongs",
+            "must be an array of schema objects",
+            "must be a #/\$defs/<key> reference",
+        ),
         UNREAD_KEY to listOf("holds a @Sensitive value below", "which no read walks"),
         UNFOLLOWED_REFERENCE to listOf("where no walk follows"),
         DANGLING_SCHEMA to listOf("refers to schemas it does not hold", "missing from \$defs"),

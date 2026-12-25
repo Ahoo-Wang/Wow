@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.schedule.JobScope
@@ -207,12 +208,12 @@ object ManifestTree {
         "handlers" to subscription.handlers.ifEmpty { null }?.map(::writeSubscriptionHandler),
     )
 
-    private fun writeSubscriptionHandler(handler: SubscriptionHandlerManifest): Map<String, Any?> = obj(
-        "name" to handler.name,
-        "events" to handler.events,
-        "derives" to handler.derives,
-        "schedules" to handler.schedules,
-        "calls" to handler.calls,
+    private fun writeSubscriptionHandler(h: SubscriptionHandlerManifest): Map<String, Any?> = obj(
+        "name" to h.name,
+        "events" to h.events,
+        "derives" to h.derives,
+        "schedules" to h.schedules,
+        "calls" to h.calls,
     )
 
     /** The markers of a `requires`, sorted and distinct, so the written Manifest is byte-stable; null for none. */
@@ -223,27 +224,20 @@ object ManifestTree {
         entries.filter { it.second != null }.toMap(LinkedHashMap())
 
     /**
-     * Reads [tree], the JSON object of a Manifest; fails on a missing field, another [Manifest.FORMAT], a marker of
-     * `requires` this reader does not understand ([ManifestFeatures]) on the Manifest, a context or an aggregate (the
-     * whole read is refused, naming where the marker stands), a context whose name breaks [ContextName], a context name
-     * listed twice, an aggregate whose name breaks [NameRules.isAggregateName] or clashes in storage
-     * ([NameRules.storagePart]), an aggregate name listed twice in one context, an access attribute whose name breaks
-     * [AccessAttributeName], or a state's, a command's or an event's `schema` that is not `#/$defs/<key>`
-     * ([Manifest.isSchemaRef]). A name is an entry's identity (its routes, its topics, its generated code), so a reader
-     * never takes one of two entries of a name for the other; and a schema is found by its key alone, so every check
-     * of a Manifest's references ([Manifest.danglingSchemaRefs]) and every read of a payload's schema holds one.
+     * Reads [tree], the JSON object of a Manifest; fails on a missing field, another [Manifest.FORMAT], an unknown
+     * `requires` marker ([ManifestFeatures]), invalid or repeated context/aggregate/access-attribute names, a schema
+     * ref that is not `#/$defs/<key>` ([Manifest.isSchemaRef]), or a `$defs` / inline route schema outside
+     * [SchemaDialect] (#10490).
      *
-     * A value it does not know of an enumeration, which a newer writer may have added, leaves out what it belongs to,
-     * told to [warn]: a command of an unknown `creation`, an aggregate of an unknown `ownership`, `idSource` or access
-     * attribute `type`, a subscription of an unknown `kind`, function `kind` (a built-in one too), `start`, or job
-     * `scope` or `misfire`, an error entry of an unknown `retry`. Each of them decides behaviour (how a command routes,
-     * whom an aggregate is scoped to and who may see it, how a subscription runs, whether a caller sends again), so a
-     * reader never guesses it: it reads what it understands and leaves out what it does not. A reader has then no entry
-     * of that error code, as of a code no Manifest declares: what a retry may do it takes from the problem itself,
-     * which carries its own `retry`. No enumeration of the format is merely descriptive. Each caller says what is done
-     * with what is left out: a peer's Manifest logs it, and one never newer than its reader passes [REFUSE].
+     * Unknown enumeration values from a newer writer leave out what they belong to and tell [warn]; unknown `x-wow-*`
+     * schema keywords warn and are skipped when [warn] is not [REFUSE], and are refused when [warn] is [REFUSE].
      */
-    fun read(tree: Map<*, *>, warn: (String) -> Unit): Manifest {
+    fun read(tree: Map<*, *>, warn: (String) -> Unit): Manifest =
+        readRecorded(tree, warn).also { SchemaDialect.requireValid(it, warn.takeUnless { it === REFUSE }) }
+
+    /** Reads [tree] without enforcing [SchemaDialect]: for committed baselines so updates can repair them (#10490). */
+    @InternalWowApi
+    fun readRecorded(tree: Map<*, *>, warn: (String) -> Unit): Manifest {
         val root = Node(tree, "manifest", warn)
         val format = root.int("format")
         require(format == Manifest.FORMAT) {

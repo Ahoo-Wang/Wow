@@ -19,7 +19,7 @@ For task-oriented guides, see [Query Snapshots](../guide/queries), [Ownership an
 | `DISPLAY` | Yes (keeps configured prefix/suffix) | Disabled by default; `wow.query.sensitivity.display-comparable: true` opts into filtering and sorting | Explicitly via `trusted().revealed()`, `context.queries.revealed()`, or `@AggregateRoot(revealsDisplay = true)` (unless `wow.query.sensitivity.display-shared: false`) |
 | `CONFIDENTIAL` | Yes (purely confidential arrays/maps fold to `[]` / `{}`; mixed containers mask confidential leaves) | Never | Never via queries or streams; raw value exists only in the decide function's in-memory state and a subscription's `StateEvent` |
 
-- **Unknown future 10.x levels:** any unknown sensitivity level encountered in another service's catalog row is treated as `CONFIDENTIAL` (fail-closed). In a node's own Manifest fragment (`x-wow-sensitive`), an unknown level fails startup; in a scheduled command's schema, the command answers `null`.
+- **Unknown future 10.x levels:** any unknown sensitivity level encountered in another service's catalog row is treated as `CONFIDENTIAL` (fail-closed). In a Manifest (`x-wow-sensitive`), an unknown level fails reading the Manifest (and node startup), as any value outside the closed schema dialect.
 - **Secrets a service must read back:** do not store an API key or credential in a `@Sensitive(CONFIDENTIAL)` state field if the service needs to read it back via queries. Store a lookup reference in the state (backed by configuration or a secrets manager) or store ciphertext in a non-`@Sensitive` field.
 - **No model-wide search:** any query model containing a non-comparable sensitive field or a `writeOnly` field rejects model-wide `search` (`model-search-unsupported`) because store-level text indexes could leak stored values.
 
@@ -55,7 +55,7 @@ Application-authored outputs — `@ServiceRoute` custom return values not read v
 
 Masking and trimming walk only these JSON Schema keywords: `#/$defs/<key>` `$ref`, `properties`, `additionalProperties`, `items`, `prefixItems`, `allOf`, `anyOf`, and `oneOf`.
 
-- Any `@Sensitive` field beneath an unsupported keyword (`patternProperties`, `if`/`then`, `contentSchema`, non-array `allOf`, `properties` on a non-object `type`, or custom keywords) or an unsupported reference (`$dynamicRef`, `$recursiveRef`, external `$ref`) is refused at **both** build time and node startup (for states and events), fails non-startup Manifest reads with `500 wow.query.failed`, and answers `null` for scheduled commands.
+- Keywords outside Wow's closed schema dialect (`patternProperties`, `if`/`then`, `contentSchema`, `$dynamicRef`, `$recursiveRef`, non-`#/$defs/` `$ref`, non-array `allOf`, unknown custom keywords) are refused at **every** build door (declared `schemaOverrides`, completed fragments, build merges) and at node startup across all payloads, scheduled commands included ([Declaring `schemaOverrides`](./schema-and-serialization#declaring-schemaoverrides)). Any `@Sensitive` field beneath an in-dialect keyword that masking does not walk (`propertyNames`, or `properties`/`items` excluded by `type`) is refused at build time and node startup (for states and events), fails non-startup Manifest reads with `500 wow.query.failed`, and answers `null` for scheduled commands.
 - A schema with no `type` is treated as every kind its keywords imply; a schema with no structure (or `x-wow-class` alone, e.g. `Any` / `JsonNode`) admits any JSON value.
 
 ### Closed-object and mismatched-kind trimming

@@ -43,26 +43,13 @@ internal object SchemaEquivalence {
     private const val NULL = "null"
     private val NULL_SCHEMA: Map<String, Any?> = mapOf(TYPE to NULL)
 
-    private val SINGLE_SUBSCHEMA: Set<String> = setOf(
-        "items",
-        "additionalProperties",
-        "not",
-        "if",
-        "then",
-        "else",
-        "contains",
-        "propertyNames",
-        "unevaluatedItems",
-        "unevaluatedProperties",
-        "contentSchema",
-    )
+    private val SINGLE_SUBSCHEMA: Set<String> = SchemaDialect.singleSubschemaKeywords()
 
-    private val LIST_SUBSCHEMAS: Set<String> = setOf(
-        ALL_OF,
-        ANY_OF,
-        ONE_OF,
-        "prefixItems",
-    )
+    private val LIST_SUBSCHEMAS: Set<String> = SchemaDialect.keywords(
+        SchemaDialect.Role.POSITION,
+        SchemaDialect.Role.PART,
+        SchemaDialect.Role.ALTERNATIVE,
+    ).toSet()
 
     private class DefEntry(
         val fragment: ManifestFragment,
