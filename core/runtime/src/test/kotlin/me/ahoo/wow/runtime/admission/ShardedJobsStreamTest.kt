@@ -232,7 +232,13 @@ class ShardedJobsStreamTest {
         job.cancel()
         assertThrows<CancellationException> { job.await() }
 
-        val fatal = gateway(router = CommandRouter { _, _, _, _ -> throw OutOfMemoryError("fatal") })
+        // Only one shard is fatal: a second one, its waiter already cancelled, would leak its error uncaught.
+        val shard0 = ScheduleJobModel.shardRef("shop", sweep.name, 0, 2)
+        val fatal = gateway(
+            router = CommandRouter { _, command, _, local ->
+                if (command.ref == shard0) throw OutOfMemoryError("fatal") else local()
+            },
+        )
         assertThrows<OutOfMemoryError> { fatal.send(request()).toList() }
     }
 
