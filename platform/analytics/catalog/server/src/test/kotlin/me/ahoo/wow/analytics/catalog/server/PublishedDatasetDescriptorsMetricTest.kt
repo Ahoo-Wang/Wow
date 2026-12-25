@@ -28,8 +28,10 @@ import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSchema
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetStorage
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.query.dataset.DatasetPublicationCodec
 import me.ahoo.wow.query.dataset.QueryDataset
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
@@ -114,23 +116,18 @@ class PublishedDatasetDescriptorsMetricTest {
             PublishedDatasetMetric(name = "p95", metric = "percentile", field = "amount", quantile = 0.95),
         )
         val queryDataset = PublishedDatasetDescriptors.toQueryDataset(baseDescriptor(metrics))
-        queryDataset.metrics.map { it.name }.assert().containsExactly(
-            "sum_amt",
-            "avg_amt",
-            "min_amt",
-            "max_amt",
-            "sd_amt",
-            "var_amt",
-            "buyers",
-            "p95",
-        )
+        val expected = listOf("sum_amt", "avg_amt", "min_amt", "max_amt", "sd_amt", "var_amt", "buyers", "p95")
+        queryDataset.metrics.map { it.name }.assert().containsExactlyElementsOf(expected)
         val avgAmt = queryDataset.metrics.first { it.name == "avg_amt" }.metric as AggregationMetric.Numeric
         avgAmt.filter.assert().isEqualTo(MatchAllFilter)
+        (queryDataset.metrics.first { it.name == "p95" }.metric as AggregationMetric.Percentile)
+            .percentile.assert().isEqualTo(95.0)
     }
 
-    /** The WARN and higher events of [PublishedDatasetDescriptors]' log while [block] runs. */
+    /** The WARN and higher events of [DatasetPublicationCodec]'s log while [block] runs. */
+    @OptIn(InternalWowApi::class)
     private fun logged(block: () -> Unit): List<ILoggingEvent> {
-        val logger = LoggerFactory.getLogger(PublishedDatasetDescriptors::class.java) as Logger
+        val logger = LoggerFactory.getLogger(DatasetPublicationCodec::class.java) as Logger
         val appender = ListAppender<ILoggingEvent>().apply { start() }
         logger.addAppender(appender)
         return try {
@@ -166,17 +163,25 @@ class PublishedDatasetDescriptorsMetricTest {
     }
 
     @Test
-    fun `toQueryDataset skips malformed KPI metric declarations cleanly`() {
+    fun `toQueryDataset skips malformed KPI metric declarations cleanly and withholds out-of-range percentile`() {
         val malformed = listOf(
             PublishedDatasetMetric(name = "", metric = "count"),
             PublishedDatasetMetric(name = "bad_f", metric = "count", filter = DatasetMetricFilter(field = "")),
             PublishedDatasetMetric(name = "bad_sum", metric = "sum"),
             PublishedDatasetMetric(name = "bad_dc", metric = "distinct_count"),
             PublishedDatasetMetric(name = "bad_p1", metric = "percentile"),
-            PublishedDatasetMetric(name = "bad_p2", metric = "percentile", field = "amount", quantile = 1.5),
             PublishedDatasetMetric(name = "bad_kind", metric = "unknown", field = "amount"),
         )
         val queryDataset = PublishedDatasetDescriptors.toQueryDataset(baseDescriptor(malformed))
         queryDataset.metrics.assert().isEmpty()
+
+        val outOfRange = listOf(
+            PublishedDatasetMetric(name = "bad_p2", metric = "percentile", field = "amount", quantile = 1.5),
+        )
+        val decoded = PublishedDatasetDescriptors.decode(baseDescriptor(outOfRange))
+        (decoded is DecodedPublication.Withheld).assert().isTrue()
+        org.junit.jupiter.api.assertThrows<IllegalArgumentException> {
+            PublishedDatasetDescriptors.toQueryDataset(baseDescriptor(outOfRange))
+        }
     }
 }

@@ -190,7 +190,7 @@ internal class DatasetLineages(
 
         /** Whether [declared] reveals more than [source]: a lower level, or a mask that keeps more of the value. */
         fun looser(declared: MaskRule, source: MaskRule): Boolean =
-            declared.level < source.level || keepsMore(declared.mask, source.mask)
+            declared.level.isLooserThan(source.level) || keepsMore(declared.mask, source.mask)
 
         /**
          * Whether [declared] keeps more of a value than [source]: more of either end. A redacted mask reveals nothing

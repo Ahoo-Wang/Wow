@@ -48,6 +48,7 @@ import me.ahoo.wow.clickhouse.query.ClickHouseDatasetBindings
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.dataset.RoutingDatasetBindings
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.policy.AccessRuleJson
 import me.ahoo.wow.tck.containers.WowContainers
@@ -197,8 +198,9 @@ class DatasetRollupAccessTest {
 
     private fun paid(published: DatasetArtifact, regions: List<String>): Map<String, Long?> = runBlocking {
         val dataset = DatasetPublicationWatcher.datasetOf(published)
+        val bindings = RoutingDatasetBindings.of(mapOf("clickhouse" to ClickHouseDatasetBindings(client)))
         val gateway = QueryEngine.Builder(Manifest())
-            .datasets(QueryDatasets(listOf(dataset)), ClickHouseDatasetBindings(client))
+            .datasets(QueryDatasets(listOf(dataset)), bindings)
             .build()
             .datasets[dataset.name]!!
         val caller = Caller.of(subject = "alice", tenantId = "t1", attributes = mapOf("region" to regions))

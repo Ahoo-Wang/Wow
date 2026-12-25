@@ -157,6 +157,9 @@ class InternalOptInTest {
         private const val CATALOG_ACTIONS =
             "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
                 "DatasetReferenceActions.kt"
+        private const val CATALOG_DESCRIPTORS =
+            "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
+                "PublishedDatasetDescriptors.kt"
 
         /**
          * The analytics catalog server's reading of a command body's schema goes through `wow-manifest`'s one reader of
@@ -178,7 +181,18 @@ class InternalOptInTest {
                 "runs the ops topology polling loop through ServiceNode.launchWorker (#10347)",
         )
 
-        val ALLOWED: Map<String, String> =
-            BENCHMARK_INSTRUMENTS + CATALOG_PROTOCOL_READERS + CATALOG_SCHEMA_READERS + OPS_TOPOLOGY_LOOP
+        /**
+         * The analytics catalog server decodes its published descriptors through `wow-query`'s one publication codec
+         * so the catalog node and remote host subscribers decode identical publications identically.
+         */
+        val CATALOG_PUBLICATION_CODEC: Map<String, String> = mapOf(
+            "$CATALOG_DESCRIPTORS#decode" to
+                "decodes published dataset descriptors through wow-query's DatasetPublicationCodec",
+            "$CATALOG_DESCRIPTORS#unavailableDataset" to
+                "builds unavailable placeholders through wow-query's DatasetPublicationCodec",
+        )
+
+        val ALLOWED: Map<String, String> = BENCHMARK_INSTRUMENTS + CATALOG_PROTOCOL_READERS +
+            CATALOG_SCHEMA_READERS + OPS_TOPOLOGY_LOOP + CATALOG_PUBLICATION_CODEC
     }
 }

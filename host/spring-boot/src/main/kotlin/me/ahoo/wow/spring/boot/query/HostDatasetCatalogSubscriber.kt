@@ -42,8 +42,8 @@ import java.time.Clock
  *   `reconcileInterval`.
  * - Persists the active dataset set atomically to `lkgPath` when configured; on cold-start outage loads the LKG
  *   snapshot and surfaces `degraded = "catalog-unreachable"` so queries continue serving without interruption.
- * - Serves a dataset whose publication it cannot read the protection of as unavailable (not at all, when a
- *   dataset listener refuses that too), until one it can read arrives; any other publication it refuses leaves what it served under that name.
+ * - Serves a dataset whose newest publication cannot be decoded as unavailable (withdrawn if a listener refuses that
+ *   too) until a readable publication arrives; a listener refusal on a decoded dataset leaves what was served before.
  * - Enforces [DatasetPrecedence] (`FILE_FIRST`, `CATALOG_FIRST`, `REJECT_CONFLICT`) against initial file datasets.
  */
 @InternalWowApi
@@ -245,23 +245,33 @@ class HostDatasetCatalogSubscriber internal constructor(
         return serve(descriptor)
     }
 
-    /** Serves [descriptor]'s dataset, or refuses it: whether what the node serves changed. */
+    /** Serves [descriptor]'s dataset, or withholds/refuses it: whether what the node serves changed. */
     private fun serve(descriptor: CatalogDatasetPublications.Descriptor): Boolean {
         val name = descriptor.aggregateType
-        try {
-            datasets.put(CatalogDatasetPublications.toQueryDataset(descriptor))
-        } catch (unreadable: CatalogDatasetPublications.UnreadableProtectionException) {
-            return withhold(descriptor, unreadable)
-        } catch (refused: IllegalArgumentException) {
-            return refuse(name, refused)
-        } catch (refused: IllegalStateException) {
-            return refuse(name, refused)
-        }
-        applied[name] = descriptor
-        withheld.remove(name)
-        unreadable.remove(name)
-        if (refusedByName.remove(name) != null) publishRefused()
-        return true
+        return CatalogDatasetPublications.decode(
+            descriptor,
+            onServable = { dataset ->
+                try {
+                    datasets.put(dataset)
+                } catch (refused: IllegalArgumentException) {
+                    return@decode refuse(name, refused)
+                } catch (refused: IllegalStateException) {
+                    return@decode refuse(name, refused)
+                }
+                applied[name] = descriptor
+                withheld.remove(name)
+                unreadable.remove(name)
+                if (refusedByName.remove(name) != null) publishRefused()
+                true
+            },
+            onWithheld = { reason, cause, protection ->
+                withhold(
+                    descriptor,
+                    cause as? RuntimeException ?: IllegalArgumentException(reason, cause),
+                    protection = protection,
+                )
+            },
+        )
     }
 
     /**
@@ -296,15 +306,21 @@ class HostDatasetCatalogSubscriber internal constructor(
     }
 
     /**
-     * Refuses [descriptor] because this node cannot read its protection ([unreadable]): what the node served under its
-     * name may protect less than the publication asks for, so the name is served unavailable until one it can read
-     * arrives. The publication is applied as such, so the LKG snapshot holds it and a restart refuses it again.
+     * Withholds [descriptor] because this node cannot decode it ([unreadable]): the node serves the newest publication
+     * or withholds the dataset as unavailable until a readable publication arrives, reporting [UNREADABLE_PROTECTION]
+     * when [protection] failed and [UNREADABLE_PUBLICATION] otherwise. The publication is applied as such so the LKG
+     * snapshot persists the withheld state across restarts.
      */
-    private fun withhold(descriptor: CatalogDatasetPublications.Descriptor, unreadable: RuntimeException): Boolean {
+    private fun withhold(
+        descriptor: CatalogDatasetPublications.Descriptor,
+        unreadable: RuntimeException,
+        protection: Boolean,
+    ): Boolean {
         val name = descriptor.aggregateType
+        val unavailableReason = if (protection) UNREADABLE_PROTECTION else UNREADABLE_PUBLICATION
         refuse(name, unreadable)
-        val dataset = datasets[name]?.withUnavailable(UNREADABLE_PROTECTION)
-            ?: CatalogDatasetPublications.toUnavailableDataset(descriptor, UNREADABLE_PROTECTION)
+        val dataset = datasets[name]?.withUnavailable(unavailableReason)
+            ?: CatalogDatasetPublications.toUnavailableDataset(descriptor, unavailableReason)
         val changed = try {
             datasets.put(dataset)
             true
@@ -330,9 +346,10 @@ class HostDatasetCatalogSubscriber internal constructor(
     }
 
     /**
-     * Lists [name]'s publication among the refused, by [refusal] (its conversion's, or a dataset listener's, such as a
-     * dataset of an aggregate this node does not host): one publication does not stop the rest of the feed or the
-     * sync's bookkeeping (#9804). What the node served under that name stays, but for [withhold].
+     * Lists [name]'s publication among the refused, by [refusal] (decode failure or a dataset listener's refusal, such
+     * as a dataset of an aggregate this node does not host): one publication does not stop the rest of the feed or the
+     * sync's bookkeeping (#9804). Listener refusals on a decoded dataset leave the previously served version; decode
+     * failures withhold the dataset via [withhold].
      */
     private fun refuse(name: AggregateType, refusal: RuntimeException): Boolean {
         val message = "Dataset [$name] of the analytics catalog is refused: ${refusal.message}"

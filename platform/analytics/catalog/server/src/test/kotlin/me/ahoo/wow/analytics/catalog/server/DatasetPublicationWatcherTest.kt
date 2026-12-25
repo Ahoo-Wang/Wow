@@ -32,6 +32,8 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionConfigured
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionTargets
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetric
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRetired
@@ -39,6 +41,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
+import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.analytics.catalog.server.DatasetPublicationsRoute.FeedQuery
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -386,6 +389,149 @@ class DatasetPublicationWatcherTest {
         }
 
     @Test
+    fun `a node serves the newest publication or withholds the dataset when a newer version cannot be decoded`(): Unit =
+        runBlocking {
+            val orders = AggregateType("shop", "orders")
+            rows = listOf(row("orders", 1, at = now))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[orders]!!.unavailable.assert().isNull()
+
+            // Newer version with an unreadable declarative access policy must withhold v1 rather than leave it live.
+            now += 1_000
+            val unreadableAccess = listOf(
+                PublishedDatasetAccessSource(
+                    alias = "o",
+                    context = "shop",
+                    aggregate = "order",
+                    policyMode = "declarative",
+                    policyRule = """{"type":"future-rule"}""",
+                ),
+            )
+            rows = listOf(row("orders", 2, at = now, accessSources = unreadableAccess))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[orders]!!.unavailable.assert().isEqualTo(DatasetPublicationWatcher.UNREADABLE_PROTECTION)
+            watcher.refused.keys.assert().containsExactly(orders)
+
+            // Repeated poll of the same withheld version is a no-op and keeps the refusal recorded.
+            now += 1_000
+            watcher.sync().assert().isEqualTo(0)
+            datasets[orders]!!.unavailable.assert().isEqualTo(DatasetPublicationWatcher.UNREADABLE_PROTECTION)
+            watcher.refused.keys.assert().containsExactly(orders)
+
+            // Newer version with an out-of-range percentile quantile also withholds the dataset as unreadable publication.
+            now += 1_000
+            val badMetric = listOf(
+                DatasetMetric(name = "p_bad", kind = DatasetMetricKind.PERCENTILE, field = "note", quantile = 1.5),
+            )
+            rows = listOf(row("orders", 3, at = now, metrics = badMetric))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[orders]!!.unavailable.assert().isEqualTo(DatasetPublicationWatcher.UNREADABLE_PUBLICATION)
+
+            // A readable version restores live serving and clears refused.
+            now += 1_000
+            rows = listOf(row("orders", 4, at = now))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[orders]!!.unavailable.assert().isNull()
+            datasets[orders]!!.storage["table"].asString().assert().isEqualTo("wow_datasets.ds_shop_orders_v4")
+            watcher.refused.assert().isEmpty()
+
+            // A brand-new dataset whose first publication is withheld gets an unavailable placeholder directly,
+            // and a NEEDS_REVISION withheld dataset preserves NEEDS_REVISION as its unavailable reason.
+            val fresh = AggregateType("shop", "fresh_withheld")
+            val revising = AggregateType("shop", "revising_withheld")
+            rows = listOf(
+                row("orders", 4, at = now),
+                row("fresh_withheld", 1, at = now, accessSources = unreadableAccess),
+                row("revising_withheld", 1, at = now, revision = false, accessSources = unreadableAccess),
+            )
+            watcher.sync().assert().isEqualTo(2)
+            datasets[fresh]!!.unavailable.assert().isEqualTo(DatasetPublicationWatcher.UNREADABLE_PROTECTION)
+            datasets[revising]!!.unavailable.assert().isEqualTo(DatasetPublicationWatcher.NEEDS_REVISION)
+        }
+
+    @Test
+    fun `withholding falls back to removal when putting the unavailable dataset is refused by a listener`(): Unit =
+        runBlocking {
+            val orders = AggregateType("shop", "orders")
+            var rejectRemove = false
+            datasets.listen(
+                object : QueryDatasetListener {
+                    override fun validate(change: QueryDatasetChange) {
+                        if (change !is QueryDatasetChange.Removed && change.dataset.unavailable != null) {
+                            error("unavailable refused")
+                        }
+                        if (rejectRemove && change is QueryDatasetChange.Removed && change.dataset.name == orders) {
+                            error("remove refused")
+                        }
+                    }
+
+                    override fun apply(change: QueryDatasetChange) = Unit
+                },
+            )
+            rows = listOf(row("orders", 1, at = now))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[orders].assert().isNotNull()
+
+            // When both unavailable put and fallback remove fail, applied keeps the entry so a later retirement retries removal.
+            rejectRemove = true
+            now += 1_000
+            val unreadableAccess = listOf(
+                PublishedDatasetAccessSource(
+                    alias = "o",
+                    context = "shop",
+                    aggregate = "order",
+                    policyMode = "declarative",
+                    policyRule = "{}",
+                ),
+            )
+            rows = listOf(row("orders", 2, at = now, accessSources = unreadableAccess))
+            watcher.sync().assert().isEqualTo(0)
+            datasets[orders].assert().isNotNull()
+            watcher.refused.keys.assert().containsExactly(orders)
+
+            // Once removal succeeds, retiring removes the dataset cleanly.
+            rejectRemove = false
+            now += 1_000
+            rows = listOf(row("orders", 2, at = now, retired = true))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[orders].assert().isNull()
+            watcher.refused.assert().isEmpty()
+
+            // When unavailable put is refused and fallback remove succeeds, the dataset is withdrawn immediately.
+            now += 1_000
+            rows = listOf(row("orders", 3, at = now))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[orders].assert().isNotNull()
+
+            now += 1_000
+            rows = listOf(row("orders", 4, at = now, accessSources = unreadableAccess))
+            watcher.sync().assert().isEqualTo(1)
+            datasets[orders].assert().isNull()
+            watcher.refused.keys.assert().containsExactly(orders)
+        }
+
+    @Test
+    fun `a failing publication in one dataset does not abort sync for later datasets in the same pass`(): Unit =
+        runBlocking {
+            val bad = AggregateType("shop", "broken")
+            val good = AggregateType("shop", "healthy")
+            val badMetric = listOf(
+                DatasetMetric(name = "p_bad", kind = DatasetMetricKind.PERCENTILE, field = "note", quantile = 1.5),
+            )
+            rows = listOf(
+                row("broken", 1, at = now, metrics = badMetric),
+                row("healthy", 1, at = now + 100),
+            )
+            watcher.sync().assert().isEqualTo(2)
+            watcher.synced.assert().isTrue()
+            watcher.lastSuccess.assert().isEqualTo(now)
+            datasets[bad]!!.unavailable.assert().isEqualTo(DatasetPublicationWatcher.UNREADABLE_PUBLICATION)
+            datasets[good]!!.unavailable.assert().isNull()
+            datasets[good]!!.storage["table"].asString().assert().isEqualTo("wow_datasets.ds_shop_healthy_v1")
+            watcher.refused.keys.assert().containsExactly(bad)
+        }
+
+    @Test
     fun `the watcher should start and stop`() {
         rows = emptyList()
         watcher.start()
@@ -424,13 +570,18 @@ class DatasetPublicationWatcherTest {
         tags: Set<String> = emptySet(),
         stableChannelVersion: Int? = null,
         recorded: Boolean = true,
+        accessSources: List<PublishedDatasetAccessSource> = emptyList(),
+        metrics: List<DatasetMetric> = emptyList(),
     ): Snapshot<DatasetState> {
         val definition =
             DatasetDefinition(listOf(DatasetSource("o", "s")), "o", listOf(DatasetColumn("phone", from = "o.p")))
         val state = DatasetState().apply {
             onSourcing(DatasetDrafted(context, name, definition, listOf("s")))
-            (1..version).map { artifact(name, it, context) }
-                .map { if (recorded) it else it.copy(sourceColumns = null) }
+            (1..version).map { v ->
+                val base = artifact(name, v, context)
+                val shaped = if (v == version) base.copy(accessSources = accessSources, metrics = metrics) else base
+                if (recorded) shaped else shaped.copy(sourceColumns = null)
+            }
                 .forEach { onSourcing(DatasetPublished(it, definition)) }
             if (!catalogHosted || tags.isNotEmpty()) {
                 onSourcing(

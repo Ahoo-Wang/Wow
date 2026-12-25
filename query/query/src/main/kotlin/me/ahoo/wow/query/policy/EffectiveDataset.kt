@@ -41,6 +41,7 @@ import me.ahoo.wow.query.descriptor.SensitivityDescriptor
 import me.ahoo.wow.query.descriptor.StreamDescriptor
 import me.ahoo.wow.query.mask.MaskedPaths
 import me.ahoo.wow.query.schema.DeclarationValue
+import me.ahoo.wow.query.schema.QueryMask
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySemanticType
 import me.ahoo.wow.query.schema.mayHold
@@ -62,12 +63,23 @@ class EffectiveDataset private constructor(
     val dataset: QueryDataset,
     val decision: DatasetPolicyDecision,
     private val aliases: Map<String, String>,
+    private val verdicts: Map<String, ColumnVerdict>,
     private val deniedKeys: Set<String>,
     private val nonComparable: Set<String>,
     val denied: DeniedColumns,
     val protectsPosition: Boolean,
     val rowFilter: FilterExpression,
 ) {
+    /** The effective [ColumnVerdict] for [column] (canonicalized across aliases and enclosing ancestors). */
+    fun verdictOf(column: String): ColumnVerdict {
+        if (verdicts.isEmpty()) return ColumnVerdict.PLAIN
+        val canonical = canonicalize(column, aliases)
+        return verdicts.entries
+            .filter { (key, _) -> canonical == key || canonical.startsWith("$key.") }
+            .map { it.value }
+            .fold(ColumnVerdict.PLAIN, ColumnVerdict::join)
+    }
+
     /** Whether k-anonymity hides small groups for this caller. */
     val hidesGroups: Boolean
         get() = decision.hidesGroups
@@ -112,7 +124,7 @@ class EffectiveDataset private constructor(
      */
     @Suppress("ThrowsCount")
     fun validateQuery(query: Any) {
-        if (decision.columnActions.isEmpty() || nonComparable.isEmpty()) return
+        if (verdicts.isEmpty() || nonComparable.isEmpty()) return
         if (query is Queryable<*>) {
             projectionPaths(query.projection)
                 .firstOrNull { matchesProtected(canonicalize(it, aliases), deniedKeys) != null }
@@ -146,17 +158,22 @@ class EffectiveDataset private constructor(
         }
     }
 
-    /** Applies [decision]'s `columnActions` to a response row after static schema masking. */
+    /** Applies each column's [ColumnVerdict] to a response row after static schema masking. */
     fun applyRecord(record: ObjectNode): ObjectNode {
-        if (decision.columnActions.isEmpty()) return record
-        decision.columnActions.forEach { (column, action) ->
-            when (action) {
-                ColumnAction.DENY -> record.at(column) { holder, name -> holder.remove(name) }
-                ColumnAction.REDACT -> record.at(column) { holder, name -> holder.putNull(name) }
-                ColumnAction.MASK -> if (!dataset.masksStatically(column)) {
-                    record.at(column) { holder, name -> if (!holder[name].isNull) holder.put(name, MASKED_LITERAL) }
+        if (verdicts.isEmpty()) return record
+        verdicts.forEach { (column, verdict) ->
+            when (verdict.shown) {
+                ColumnVerdict.Shown.ABSENT -> record.at(column) { holder, name -> holder.remove(name) }
+                ColumnVerdict.Shown.NULLED -> record.at(column) { holder, name -> holder.putNull(name) }
+                ColumnVerdict.Shown.MASKED -> if (!dataset.masksStatically(column)) {
+                    record.at(column) { holder, name ->
+                        val current = holder[name]
+                        if (!current.isNull) {
+                            if (current.isString) holder.put(name, MASKED_LITERAL) else holder.putNull(name)
+                        }
+                    }
                 }
-                ColumnAction.ALLOW -> Unit
+                ColumnVerdict.Shown.PLAIN -> Unit
             }
         }
         return record
@@ -178,7 +195,7 @@ class EffectiveDataset private constructor(
 
     /** Applies [decision]'s `columnActions` to every response row in [records]. */
     fun applyRecords(records: List<ObjectNode>): List<ObjectNode> =
-        if (decision.columnActions.isEmpty()) records else records.map(::applyRecord)
+        if (verdicts.isEmpty()) records else records.map(::applyRecord)
 
     /**
      * Applies [decision]'s `columnActions` and `minGroupCount` to [descriptor] and recomputes
@@ -226,7 +243,7 @@ class EffectiveDataset private constructor(
                 access.copy(maskedColumns = access.maskedColumns?.filterNot { it in denied })
             },
         )
-        return updated.copy(version = versionOf(updated, policyFingerprint(decision)))
+        return updated.copy(version = versionOf(updated, policyFingerprint(verdicts, decision)))
     }
 
     /**
@@ -252,15 +269,17 @@ class EffectiveDataset private constructor(
         SemanticMetricDescriptor(name, metric, title, description, semantic, group)
 
     /**
-     * [field] as this caller sees it, or `null` when denied: a column's action is that of every column below it,
-     * the strictest where several hold. [hidden] says whether no query may compare it.
+     * [field] as this caller sees it, or `null` when denied: a column's verdict is the join of every verdict at or
+     * above its path. [hidden] says whether no query may compare it.
      */
     private fun fieldUnder(field: FieldDescriptor, hidden: Boolean): FieldDescriptor? {
-        val action = decision.columnActions.filterKeys { matchesProtected(field.path, setOf(it)) != null }.values
-            .reduceOrNull(ColumnAction::stricterOf)
-        if (action == ColumnAction.DENY) return null
-        if (!hidden) return field
-        val level = if (action == ColumnAction.REDACT) {
+        val verdict = verdicts.entries
+            .filter { (key, _) -> matchesProtected(field.path, setOf(key)) != null }
+            .map { it.value }
+            .fold(ColumnVerdict.PLAIN, ColumnVerdict::join)
+        if (!verdict.projectable) return null
+        if (!hidden && verdict.comparable) return field
+        val level = if (verdict.shown == ColumnVerdict.Shown.NULLED) {
             SensitivityLevel.CONFIDENTIAL
         } else {
             field.sensitivity?.level ?: SensitivityLevel.DISPLAY
@@ -325,6 +344,7 @@ class EffectiveDataset private constructor(
             dataset = dataset,
             decision = DatasetPolicyDecision.ALLOW,
             aliases = emptyMap(),
+            verdicts = emptyMap(),
             deniedKeys = emptySet(),
             nonComparable = emptySet(),
             denied = DeniedColumns.NONE,
@@ -336,14 +356,26 @@ class EffectiveDataset private constructor(
         fun of(dataset: QueryDataset, decision: DatasetPolicyDecision): EffectiveDataset {
             if (decision === DatasetPolicyDecision.ALLOW) return unrestricted(dataset)
             val aliases = aliasMapOf(dataset)
-            val deniedKeys = decision.columnActions.filterValues { it == ColumnAction.DENY }.keys
-            val nonComparable = decision.columnActions.filter { (column, action) ->
-                when (action) {
-                    ColumnAction.DENY, ColumnAction.REDACT -> true
-                    ColumnAction.MASK -> !dataset.masksStatically(column)
-                    ColumnAction.ALLOW -> false
-                }
-            }.keys
+            val verdicts = linkedMapOf<String, ColumnVerdict>()
+            decision.columnActions.forEach { (column, action) ->
+                val canonical = canonicalize(column, aliases)
+                val declaration = fieldDeclarationOf(dataset, canonical)
+                val staticRule = (declaration?.maskRule as? DeclarationValue.Set)?.value
+                val staticFloor = ColumnVerdict.fromStatic(
+                    level = staticRule?.level,
+                    displayComparable = staticRule?.level == SensitivityLevel.DISPLAY,
+                    redacted = staticRule?.mask == QueryMask.REDACT,
+                )
+                val dynamic = ColumnVerdict.fromDynamic(
+                    action = action,
+                    textValued = isTextValued(declaration),
+                    staticallyMasked = staticRule != null,
+                )
+                val joined = staticFloor join dynamic
+                verdicts[canonical] = verdicts[canonical]?.join(joined) ?: joined
+            }
+            val deniedKeys = verdicts.filterValues { !it.projectable }.keys
+            val nonComparable = verdicts.filterValues { !it.comparable }.keys
             val denied = if (deniedKeys.isEmpty()) {
                 DeniedColumns.NONE
             } else {
@@ -356,6 +388,7 @@ class EffectiveDataset private constructor(
                 dataset = dataset,
                 decision = decision,
                 aliases = aliases,
+                verdicts = verdicts,
                 deniedKeys = deniedKeys,
                 nonComparable = nonComparable,
                 denied = denied,
@@ -373,12 +406,19 @@ class EffectiveDataset private constructor(
         }
 
         private fun QueryDataset.masksStatically(column: String): Boolean =
-            declaration.fields[QueryField(column)]?.maskRule is DeclarationValue.Set
+            fieldDeclarationOf(this, column)?.maskRule is DeclarationValue.Set
 
-        private fun policyFingerprint(decision: DatasetPolicyDecision): String = buildString {
+        private fun policyFingerprint(
+            verdicts: Map<String, ColumnVerdict>,
+            decision: DatasetPolicyDecision,
+        ): String = buildString {
             append("policy:")
-            decision.columnActions.entries.sortedBy { it.key }.forEach { (col, action) ->
-                append(col).append('=').append(action.name).append(';')
+            verdicts.entries.sortedBy { it.key }.forEach { (col, verdict) ->
+                append(col).append('=')
+                    .append(if (verdict.comparable) 'C' else 'N')
+                    .append(':')
+                    .append(verdict.shown.name)
+                    .append(';')
             }
             decision.minGroupCount?.let { append("minGroupCount=").append(it) }
         }

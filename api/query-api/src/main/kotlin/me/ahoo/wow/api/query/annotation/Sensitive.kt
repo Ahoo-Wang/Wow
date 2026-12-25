@@ -31,20 +31,83 @@ import kotlin.reflect.KClass
  * level at build time and startup; a peer contract or fetched Manifest warns on an unknown level so a peer on a later
  * 10.x minor still reads, and a scheduled command of such a schema is answered `null`.
  */
-enum class SensitivityLevel {
+enum class SensitivityLevel(private val rank: Int) {
     /**
      * Masked in results. Not compared by default; when `wow.query.sensitivity.display-comparable` is enabled, filters
      * and paged sorts compare the raw value (where range conditions can approach it step by step). Grouping, `ANY`,
      * field metrics, arithmetic references and cursor sorts are always rejected.
      */
-    DISPLAY,
+    DISPLAY(1),
 
     /**
      * Masked in results and never compared: no filter, sort, search, grouping or metric may reference the field.
      * Purely confidential arrays and maps fold to `[]` / `{}` in masked responses so neither count nor emptiness is
      * disclosed.
      */
-    CONFIDENTIAL,
+    CONFIDENTIAL(2),
+    ;
+
+    /** The stricter of this level and [other] under the protection order (`CONFIDENTIAL > DISPLAY`). */
+    fun stricterOf(other: SensitivityLevel): SensitivityLevel = if (rank >= other.rank) this else other
+
+    /** Whether this level protects less than [other]. */
+    fun isLooserThan(other: SensitivityLevel): Boolean = rank < other.rank
+
+    companion object {
+        private const val UNKNOWN_WIRE_RANK: Int = Int.MAX_VALUE
+
+        /**
+         * Compares two optional sensitivity levels under the protection order (`null < DISPLAY < CONFIDENTIAL`).
+         */
+        @JvmStatic
+        fun compare(left: SensitivityLevel?, right: SensitivityLevel?): Int =
+            (left?.rank ?: 0).compareTo(right?.rank ?: 0)
+
+        /** The stricter of [left] and [right], or `null` when both are unprotected (`null`). */
+        @JvmStatic
+        fun stricterOf(left: SensitivityLevel?, right: SensitivityLevel?): SensitivityLevel? = when {
+            left == null -> right
+            right == null -> left
+            else -> left.stricterOf(right)
+        }
+
+        /**
+         * Compares two wire sensitivity level names (`"display"`, `"confidential"`, ...): `null` or blank ranks lowest,
+         * known levels follow the protection order, and any unrecognized non-blank name ranks above every known level
+         * so a level added in a newer release never ranks below a known one.
+         */
+        @JvmStatic
+        fun compareWireNames(left: String?, right: String?): Int =
+            wireRank(left).compareTo(wireRank(right))
+
+        /**
+         * Parses a wire or enum sensitivity level name case-insensitively (`"display"`, `"DISPLAY"`, `"confidential"`),
+         * returning `null` when absent, blank, or unrecognized.
+         */
+        @JvmStatic
+        fun parseOrNull(wireName: String?): SensitivityLevel? {
+            val normalized = wireName?.trim()?.takeIf(String::isNotEmpty) ?: return null
+            return entries.firstOrNull {
+                it.name.equals(normalized, ignoreCase = true) ||
+                    it.name.replace('_', '-').equals(normalized, ignoreCase = true)
+            }
+        }
+
+        /**
+         * Parses a wire sensitivity level name, returning `null` when absent or blank and defaulting any unrecognized
+         * non-blank name to [CONFIDENTIAL], the strongest level this version enforces.
+         */
+        @JvmStatic
+        fun fromWireNameOrConfidential(wireName: String?): SensitivityLevel? {
+            val normalized = wireName?.trim()?.takeIf(String::isNotEmpty) ?: return null
+            return parseOrNull(normalized) ?: CONFIDENTIAL
+        }
+
+        private fun wireRank(wireName: String?): Int {
+            val normalized = wireName?.trim()?.takeIf(String::isNotEmpty) ?: return 0
+            return parseOrNull(normalized)?.rank ?: UNKNOWN_WIRE_RANK
+        }
+    }
 }
 
 /**
