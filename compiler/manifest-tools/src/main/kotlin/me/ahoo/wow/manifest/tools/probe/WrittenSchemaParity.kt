@@ -30,6 +30,8 @@ import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
  * - Every `writeOnly` property present in the schema must carry `writeOnly: true`, and every non-`writeOnly` property
  *   declared in the schema (excluding union discriminators) must actually be written by Jackson (catching class-level
  *   `@JsonSerialize(as = View::class)` omitting a state property, #7850 item 5).
+ * - Every polymorphic union subtype whose schema describes a type id must agree with what Jackson writes (`PROPERTY`,
+ *   `EXISTING_PROPERTY`, `WRAPPER_OBJECT`, `WRAPPER_ARRAY`, via [WrittenTypeIdParity]).
  * - Open objects (`@JsonAnyGetter`), arrays, maps, references, unions, scalars, and enums must agree in kind.
  *
  * Classes and properties explicitly declared in `wow { schemaOverrides }` are skipped (their authors own those schemas).
@@ -40,7 +42,6 @@ internal object WrittenSchemaParity {
     private const val ADDITIONAL_PROPERTIES = "additionalProperties"
     private const val SENSITIVE = "x-wow-sensitive"
     private const val WRITE_ONLY = "writeOnly"
-    private const val WOW_CLASS = "x-wow-class"
 
     private val UNWALKED = WrittenShapes.UNWALKED_PACKAGES
 
@@ -83,12 +84,19 @@ internal object WrittenSchemaParity {
         }
     }.distinct()
 
+    fun expectedBranchesOf(node: Node.Union): List<Node.Branch> {
+        val base = node.type.rawClass
+        val listed = base.getAnnotation(JsonSubTypes::class.java)?.value ?: return node.branches
+        val listsSelf = listed.any { it.value.java == base }
+        return if (listsSelf) node.branches else node.branches.filterNot { it.node.type.rawClass == base }
+    }
+
     fun problem(problems: List<String>): String =
         "Generated schemas disagree with what Wow's JSON writes: ${problems.joinToString("; ")}. " +
             "Fix the type's Jackson annotations so its written JSON and schema agree, or declare the schema explicitly " +
             "in wow { schemaOverrides.put(\"<class or class#property>\", \"<JSON Schema>\") }."
 
-    private class Walk(
+    internal class Walk(
         private val defs: Map<String, Any?>,
         private val declared: Set<String>,
     ) {
@@ -321,23 +329,25 @@ internal object WrittenSchemaParity {
             val inclusion = node.typeId?.inclusion
             for (branch in branches) {
                 val leaf = branch.node.type.rawClass
-                if (leaf.name in declared) continue
                 val branchPath = if (leaf == node.type.rawClass || node.readAs) path else "$path<${leaf.simpleName}>"
-                val matched = matchBranch(branch, inclusion, node.typeId?.property, alternatives)
+                val matched = WrittenTypeIdParity.matchBranch(
+                    this,
+                    branch,
+                    inclusion,
+                    node.typeId?.property,
+                    alternatives,
+                    branchPath,
+                    found,
+                )
                 if (matched == null) {
-                    found += "$branchPath (${leaf.name}): union subtype is written by Jackson " +
-                        "but missing from schema alternatives"
+                    if (leaf.name !in declared) {
+                        found += "$branchPath (${leaf.name}): union subtype is written by Jackson " +
+                            "but missing from schema alternatives"
+                    }
                     continue
                 }
                 check(model, branch.node, matched.first, branchPath, discriminator = matched.second)
             }
-        }
-
-        private fun expectedBranchesOf(node: Node.Union): List<Node.Branch> {
-            val base = node.type.rawClass
-            val listed = base.getAnnotation(JsonSubTypes::class.java)?.value ?: return node.branches
-            val listsSelf = listed.any { it.value.java == base }
-            return if (listsSelf) node.branches else node.branches.filterNot { it.node.type.rawClass == base }
         }
 
         private fun checkSingleOrMissingUnion(
@@ -349,50 +359,28 @@ internal object WrittenSchemaParity {
         ) {
             if (branches.size == 1) {
                 val only = branches.single()
+                val inclusion = node.typeId?.inclusion
+                val typeIdProp = node.typeId?.property
                 val effective = effectiveObject(schema)
-                val matched = matchBranch(only, node.typeId?.inclusion, node.typeId?.property, listOf(effective))
+                val matched = WrittenTypeIdParity.matchBranch(
+                    this,
+                    only,
+                    inclusion,
+                    typeIdProp,
+                    listOf(effective),
+                    path,
+                    found,
+                )
                 if (matched != null) {
                     check(model, only.node, matched.first, path, discriminator = matched.second)
                 } else {
-                    check(model, only.node, schema, path, discriminator = node.typeId?.property)
+                    WrittenTypeIdParity.checkPropertyTypeId(this, only, inclusion, typeIdProp, schema, path, found)
+                    check(model, only.node, schema, path, discriminator = typeIdProp)
                 }
             } else if (branches.size > 1 && !node.readAs) {
                 found += "$path (${node.type.rawClass.name}): polymorphic union has ${branches.size} subtypes, " +
                     "but schema has no anyOf/oneOf alternatives"
             }
-        }
-
-        private fun matchBranch(
-            branch: Node.Branch,
-            inclusion: Node.TypeIdInclusion?,
-            typeIdProp: String?,
-            alternatives: List<Map<String, Any?>>,
-        ): Pair<Map<String, Any?>, String?>? {
-            val leafName = branch.node.type.rawClass.name
-            if (inclusion == Node.TypeIdInclusion.WRAPPER_OBJECT && branch.name != null) {
-                val wrapper = alternatives.firstOrNull { branch.name in it[PROPERTIES].asSchemaMap() } ?: return null
-                val inner = wrapper[PROPERTIES].asSchemaMap()[branch.name] ?: return null
-                return inner to null
-            }
-            if (inclusion == Node.TypeIdInclusion.WRAPPER_ARRAY) {
-                val tuple = alternatives.firstOrNull { alt ->
-                    val prefix = alt["prefixItems"] as? List<*> ?: return@firstOrNull false
-                    val first = prefix.firstOrNull().asSchema()
-                    first?.get("const") == branch.name ||
-                        (first?.get("enum") as? List<*>)?.singleOrNull() == branch.name
-                } ?: return null
-                val inner = (tuple["prefixItems"] as? List<*>)?.getOrNull(1).asSchema() ?: return null
-                return inner to null
-            }
-            val direct = alternatives.firstOrNull { effectiveObject(it)[WOW_CLASS] == leafName }
-                ?: if (typeIdProp != null && branch.name != null) {
-                    alternatives.firstOrNull { alt ->
-                        effectiveObject(alt)[PROPERTIES].asSchemaMap()[typeIdProp]?.get("const") == branch.name
-                    }
-                } else {
-                    null
-                }
-            return direct?.let { it to typeIdProp }
         }
 
         private fun checkValueShape(node: Node, schema: Map<String, Any?>, path: String) {
@@ -408,7 +396,7 @@ internal object WrittenSchemaParity {
             }
         }
 
-        private fun resolve(schema: Map<String, Any?>, seen: Set<String> = emptySet()): Map<String, Any?> {
+        fun resolve(schema: Map<String, Any?>, seen: Set<String> = emptySet()): Map<String, Any?> {
             val ref = schema[REF] as? String ?: return schema
             if (ref in seen || !Manifest.isSchemaRef(ref)) return schema
             val target = defs[Manifest.schemaKey(ref)].asSchema() ?: return schema
@@ -425,7 +413,7 @@ internal object WrittenSchemaParity {
             return result
         }
 
-        private fun unwrapNullable(schema: Map<String, Any?>): Map<String, Any?> {
+        fun unwrapNullable(schema: Map<String, Any?>): Map<String, Any?> {
             val branches = ((schema["anyOf"] ?: schema["oneOf"]) as? List<*>)?.mapNotNull { it.asSchema() }
                 ?: return schema
             val nonNull = branches.filterNot { isNullSchema(it) }
@@ -438,13 +426,13 @@ internal object WrittenSchemaParity {
             }
         }
 
-        private fun alternativesOf(schema: Map<String, Any?>): List<Map<String, Any?>> {
+        fun alternativesOf(schema: Map<String, Any?>): List<Map<String, Any?>> {
             val branches = ((schema["anyOf"] ?: schema["oneOf"]) as? List<*>)?.mapNotNull { it.asSchema() }
                 ?: return emptyList()
             return branches.filterNot { isNullSchema(it) }.map { resolve(it) }
         }
 
-        private fun effectiveObject(
+        fun effectiveObject(
             schema: Map<String, Any?>,
             seenRefs: Set<String> = emptySet(),
         ): Map<String, Any?> {

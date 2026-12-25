@@ -24,6 +24,7 @@ import com.github.victools.jsonschema.generator.SchemaGeneratorConfigBuilder
 import com.github.victools.jsonschema.generator.SchemaKeyword
 import me.ahoo.wow.manifest.tools.probe.WrittenTypes
 import me.ahoo.wow.spi.json.StateJson
+import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.Modifier
@@ -46,7 +47,8 @@ import java.lang.reflect.Modifier
  *   build refuses such a type ([problems]), and a sealed one with a subclass that is open (not final, not sealed), and a
  *   type whose type id no schema can name (a use other than `NAME` or `CLASS`, or an `EXTERNAL_PROPERTY`). So does a
  *   property that declares a type id itself and lists no subtypes, which the generator describes as its declared type
- *   alone.
+ *   alone, and any subtype that Wow's JSON reads under more than one type id (such as `@JsonSubTypes.Type(names = …)`
+ *   or listing one class under two names, #11116), since a schema describes only the single id Jackson writes.
  *
  * A type with no type id, whose class Jackson writes no id of, is not one: an interface, an abstract class or a sealed
  * type held so stops the generation where the generator meets it ([SchemaOverrides]).
@@ -350,15 +352,70 @@ internal object PolymorphicTypes {
     }
 
     /**
+     * Any subtype Jackson's deserializer subtype resolver maps to more than one distinct type id at [path] (for
+     * `use = NAME` on [member] or [type], e.g. `@JsonSubTypes.Type(names = …)` or listing one class under two names):
+     * a schema describes only the single id Jackson writes (#11116).
+     */
+    fun multiTypeIdProblemsFor(
+        type: Class<*>,
+        member: AnnotatedMember?,
+        path: String,
+        subtype: Boolean,
+        content: Boolean,
+    ): List<String> {
+        val config = StateJson.mapper.deserializationConfig()
+        val introspector = config.annotationIntrospector
+        val propTypeId = member?.let { introspector.findPolymorphicTypeInfo(config, it) }
+        val resolved = buildList {
+            if (propTypeId != null) {
+                if (propTypeId.idType == JsonTypeInfo.Id.NAME) {
+                    val declared = member.type
+                    val base = if (declared.isContainerType || declared.isReferenceType) {
+                        declared.contentType
+                    } else {
+                        declared
+                    }
+                    addAll(config.subtypeResolver.collectAndResolveSubtypesByTypeId(config, member, base))
+                }
+            } else if (!subtype && !content) {
+                val annotated = config.classIntrospectorInstance()
+                    .introspectClassAnnotations(StateJson.mapper.constructType(type))
+                if (introspector.findPolymorphicTypeInfo(config, annotated)?.idType == JsonTypeInfo.Id.NAME) {
+                    addAll(config.subtypeResolver.collectAndResolveSubtypesByTypeId(config, annotated))
+                }
+            }
+        }
+        if (resolved.isEmpty()) return emptyList()
+        return resolved
+            .groupBy({ it.type }, { it.name })
+            .mapNotNull { (sub, names) ->
+                val ids = names.filterNotNull().distinct()
+                if (ids.size > 1) {
+                    "$path (${sub.name}): Wow's JSON reads it under more than one type id " +
+                        "(${ids.joinToString(", ")}), and a schema describes only the one it writes: " +
+                        "give it one name, in one place, without names (use @Revision and @Upgrade, or a state " +
+                        "revision, for retired type ids)"
+                } else {
+                    null
+                }
+            }
+    }
+
+    /**
      * Where the [roots], the classes a fragment refers to, hold a polymorphic type no schema can describe
-     * ([problemOf]), anywhere in what Wow's JSON writes of them, each named by its path and the class; a class or a
-     * property whose schema the module declares ([declared], the keys of `wow { schemaOverrides }`) is not looked into.
+     * ([problemOf]), or a subtype read under more than one type id ([multiTypeIdProblemsFor]), anywhere in what Wow's
+     * JSON writes of them, each named by its path and the class; a class or a property whose schema the module
+     * declares ([declared], the keys of `wow { schemaOverrides }`) is not looked into.
      */
     fun problems(roots: Collection<Class<*>>, declared: Set<String>): List<String> = buildList {
         val walk = WrittenTypes { step ->
             (step.type.name in declared || step.property in declared).also { skipped ->
-                val problem = if (skipped) null else propertyProblemOf(step) ?: problemOf(step.type)
-                problem?.let { add("${step.path} (${step.type.name}): $it") }
+                if (!skipped) {
+                    (propertyProblemOf(step) ?: problemOf(step.type))?.let {
+                        add("${step.path} (${step.type.name}): $it")
+                    }
+                    addAll(multiTypeIdProblemsFor(step.type, step.member, step.path, step.subtype, step.content))
+                }
             }
         }
         roots.distinct().forEach(walk::walk)

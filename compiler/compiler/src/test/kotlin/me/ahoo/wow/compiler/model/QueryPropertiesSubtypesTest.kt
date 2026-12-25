@@ -139,9 +139,9 @@ class QueryPropertiesSubtypesTest {
         data class Solid(val width: Int) : Stroke { override fun getType(): String = "solid" }
         data class Dashed(val gap: Int) : Stroke { override fun getType(): String = "dashed" }
 
-        // One class under two names is two entries, which the generator writes as two alternatives.
+        // One class listed twice is two entries, which the generator writes as two alternatives.
         @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
-        @JsonSubTypes(JsonSubTypes.Type(Pin::class, name = "pin"), JsonSubTypes.Type(Pin::class, name = "tack"))
+        @JsonSubTypes(JsonSubTypes.Type(Pin::class, name = "pin"), JsonSubTypes.Type(Pin::class, name = "pin"))
         interface Fastener { val length: Int }
 
         data class Pin(override val length: Int) : Fastener
