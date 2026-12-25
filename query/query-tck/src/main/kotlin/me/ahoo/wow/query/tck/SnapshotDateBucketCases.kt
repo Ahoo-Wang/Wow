@@ -170,7 +170,39 @@ abstract class SnapshotDateBucketCases internal constructor() : SnapshotAggregat
         }
     }
 
+    @Test
+    fun `an hour whose local start falls inside an off-hour spring-forward gap never starts after its records`() {
+        // Pacific/Chatham, 2026-09-27: 02:45 +12:45 becomes 03:45 +13:45 (14:00Z). 03:50 +13:45 (14:05Z) lies in the
+        // 03:00 hour whose local start was skipped; 04:05 +13:45 (14:20Z) lies in the 04:00 hour (14:15Z).
+        val first = Instant.parse("2026-09-26T14:05:00Z")
+        val second = Instant.parse("2026-09-26T14:20:00Z")
+        val buckets = blocking {
+            createdAtBuckets(
+                listOf(first.toString(), second.toString()),
+                AggregationDateUnit.HOUR,
+                "Pacific/Chatham",
+            )
+        }
+        // Invariant for every backend: the two hours never merge and no bucket key lies after its record.
+        buckets.map { it.second }.assert().containsExactly(1L, 1L)
+        Instant.parse(buckets[0].first).isAfter(first).assert().isFalse()
+        buckets[1].first.assert().isEqualTo("2026-09-26T14:15:00Z")
+        standard(GAP_MID_HOUR, semanticDivergences, BUCKET_RULE) {
+            buckets.assert().containsExactly(
+                "2026-09-26T14:00:00Z" to 1L,
+                "2026-09-26T14:15:00Z" to 1L,
+            )
+        }
+    }
+
     companion object {
+        /**
+         * The case id of an hour whose local start lies inside an off-hour spring-forward gap (Pacific/Chatham's
+         * 2026-09-27 02:45 -> 03:45 jump, skipping local 03:00), for [semanticDivergences]: a store that keeps the
+         * bucket key at or before the record rather than starting it at the transition (14:00Z).
+         */
+        const val GAP_MID_HOUR = "date-histogram.gap-mid-hour"
+
         /**
          * The case id of a unit whose local start a change skipped, the gap beginning at that start (Africa/Monrovia's
          * 1972 hour 00:00), for [semanticDivergences]: a store that resolves the skipped start otherwise than to the

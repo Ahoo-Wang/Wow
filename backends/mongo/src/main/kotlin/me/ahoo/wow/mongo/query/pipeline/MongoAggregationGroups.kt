@@ -207,12 +207,18 @@ private fun wallHourTruncation(input: Any, zone: String, region: Boolean): Docum
         listOf(
             Document("\$eq", listOf("\$\$cp.hour", "\$\$p.hour")),
             Document("\$eq", listOf("\$\$cp.minute", 0)),
+            Document("\$eq", listOf("\$\$cp.second", 0)),
         ),
     )
+    // Accept the resolved local hour start only when it is <= input so an off-hour spring-forward gap
+    // (e.g. Pacific/Chatham 02:45 -> 03:45) never produces a bucket key after its record.
+    val resolvedOrCandidate = letExpr("r", wallHourFromParts(zone)) {
+        Document("\$cond", listOf(Document("\$lte", listOf("\$\$r", input)), "\$\$r", "\$\$c"))
+    }
     return letExpr("p", parts) {
         letExpr("c", candidate) {
             letExpr("cp", candidateParts) {
-                Document("\$cond", listOf(sameLocalHour, "\$\$c", wallHourFromParts(zone)))
+                Document("\$cond", listOf(sameLocalHour, "\$\$c", resolvedOrCandidate))
             }
         }
     }

@@ -35,6 +35,7 @@ import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.tck.QueryBackendSpec
+import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_MID_HOUR
 import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_MID_UNIT
 import me.ahoo.wow.query.tck.SnapshotMatrixCases.Companion.SEARCH_UNDER_OR_REFUSED
 import me.ahoo.wow.spi.json.WowJson
@@ -64,9 +65,10 @@ class MongoSnapshotQueryBackendTest : QueryBackendSpec() {
         snapshots.forEach { store.save(it) }
     }
 
-    // MongoDB's time zone offsets are whole minutes: Africa/Monrovia's -00:44:30 reads as -00:44, so its minute
-    // buckets on the day of its 1972 change start 30 seconds off.
-    override val semanticDivergences: Set<String> = setOf(GAP_MID_UNIT, SEARCH_UNDER_OR_REFUSED)
+    // When a unit's local start lies inside a spring-forward gap, MongoDB's `$dateTrunc(minute)` (Monrovia 00:44)
+    // and `$dateFromParts` (Pacific/Chatham 03:00) do not align to the transition instant; for hours the `<= input`
+    // guard falls back to the pre-gap key (never after the record).
+    override val semanticDivergences: Set<String> = setOf(GAP_MID_HOUR, GAP_MID_UNIT, SEARCH_UNDER_OR_REFUSED)
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
         checkNotNull(

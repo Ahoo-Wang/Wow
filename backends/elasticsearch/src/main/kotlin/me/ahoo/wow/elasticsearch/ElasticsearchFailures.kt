@@ -260,6 +260,9 @@ internal object ElasticsearchFailures {
         "illegal_index_shard_state_exception",
         "unavailable_shards_exception",
         "primary_missing_action_exception",
+        "shard_not_found_exception",
+        "index_shard_closed_exception",
+        "index_shard_not_started_exception",
     )
 
     /** The error types of a node that left or cannot be reached while it served a request. */
@@ -278,15 +281,18 @@ internal object ElasticsearchFailures {
     private val BUSY = setOf("es_rejected_execution_exception", CIRCUIT_BREAKING)
 
     private val TIMEOUT_SHARD_STATUSES = setOf("REQUEST_TIMEOUT", "408", "GATEWAY_TIMEOUT", "504")
-    private val TIMEOUT_TYPES = setOf("timeout_exception", "search_timeout_exception", "task_cancelled_exception")
+    private val TIMEOUT_TYPES = setOf(
+        "timeout_exception",
+        "search_timeout_exception",
+        "task_cancelled_exception",
+        "receive_timeout_transport_exception",
+    )
     private val BUSY_SHARD_STATUSES = setOf("TOO_MANY_REQUESTS", "429")
     private val UNAVAILABLE_SHARD_STATUSES = setOf(
         "SERVICE_UNAVAILABLE",
         "503",
         "BAD_GATEWAY",
         "502",
-        "GATEWAY_TIMEOUT",
-        "504",
     )
 
     private const val INDEX_NOT_FOUND = "index_not_found_exception"

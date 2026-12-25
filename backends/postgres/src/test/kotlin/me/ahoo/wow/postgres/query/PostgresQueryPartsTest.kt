@@ -277,8 +277,8 @@ class PostgresQueryPartsTest {
             val admitted = QueryAdmission.Trusted.aggregate(query, QueryTestSchemas.SCHEMA)
             return compiler.compile(admitted, GroupWindow.All).sql
         }
-        sql(AggregationDateUnit.HOUR).assert().contains("CASE WHEN (date_trunc('hour'")
-        sql(AggregationDateUnit.MINUTE).assert().contains("CASE WHEN (date_trunc('minute'")
+        sql(AggregationDateUnit.HOUR).assert().contains("CASE WHEN (date_trunc('hour'").contains("<= to_timestamp(")
+        sql(AggregationDateUnit.MINUTE).assert().contains("CASE WHEN (date_trunc('minute'").contains("<= to_timestamp(")
         sql(AggregationDateUnit.DAY).assert().contains("date_trunc('day'").doesNotContain("CASE WHEN")
         sql(AggregationDateUnit.SECOND).assert().contains("date_trunc('second'").doesNotContain("CASE WHEN")
         sql(AggregationDateUnit.HOUR, "+10:30").assert().doesNotContain("CASE WHEN")

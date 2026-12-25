@@ -534,12 +534,14 @@ public final class me/ahoo/wow/query/tck/SnapshotAggregationCases$Companion {
 
 public abstract class me/ahoo/wow/query/tck/SnapshotDateBucketCases : me/ahoo/wow/query/tck/SnapshotAggregationCases {
 	public static final field Companion Lme/ahoo/wow/query/tck/SnapshotDateBucketCases$Companion;
+	public static final field GAP_MID_HOUR Ljava/lang/String;
 	public static final field GAP_MID_UNIT Ljava/lang/String;
 	public static final field GAP_START Ljava/lang/String;
 	public final fun a dense hourly histogram fills an hour a half-hour fall-back makes 90 minutes long ()V
 	public final fun a dense hourly histogram fills the buckets between, a repeated hour twice ()V
 	public final fun a minute whose local start a change skipped begins at the transition, not after its records ()V
 	public final fun an hour whose local start a change skipped begins at the transition ()V
+	public final fun an hour whose local start falls inside an off-hour spring-forward gap never starts after its records ()V
 	public final fun an hourly bucket in a half-hour zone starts at its local hour ()V
 	public final fun an hourly bucket in a region starts where its local hour does, a repeated hour twice ()V
 	public final fun an hourly bucket keeps whole the hour a half-hour fall-back makes 90 minutes long ()V

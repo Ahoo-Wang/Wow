@@ -129,13 +129,28 @@ interface IndexedStoreQueries : QueryBindings<AggregateType> {
     fun prepare(type: AggregateType) = Unit
 
     /** Manages [plan], [type]'s indexes as the core planned them on its query model, as the contract above says. */
-    fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport = QueryIndexReport.NONE
+    fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
+        if (!managesIndexes) return QueryIndexReport.NONE
+        throw UnsupportedOperationException(
+            "${javaClass.name} declares managesIndexes = true and must implement manageIndexes.",
+        )
+    }
 
     /** [type]'s indexes against [plan] as they stand, changing nothing, as the contract above says. */
-    fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport = QueryIndexReport.NONE
+    fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
+        if (!managesIndexes) return QueryIndexReport.NONE
+        throw UnsupportedOperationException(
+            "${javaClass.name} declares managesIndexes = true and must implement inspectIndexes.",
+        )
+    }
 
     /** Drops [type]'s managed indexes [plan] does not name, once it is valid, as the contract above says. */
-    fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> = emptyList()
+    fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> {
+        if (!managesIndexes) return emptyList()
+        throw UnsupportedOperationException(
+            "${javaClass.name} declares managesIndexes = true and must implement dropUnplannedIndexes.",
+        )
+    }
 }
 
 /**

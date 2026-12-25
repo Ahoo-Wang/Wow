@@ -371,8 +371,10 @@ internal object PostgresAggregationSql {
      * For [AggregationDateUnit.HOUR] and [AggregationDateUnit.MINUTE], PostgreSQL's `date_trunc(unit, ts, tz)` keeps
      * `ts`'s current offset across a partial-unit fall-back (such as Australia/Lord_Howe's 30-minute shift or
      * pre-1970 LMT shifts), landing mid-unit; when its local wall clock differs from the truncated local unit start,
-     * resolve that local start in `tz` instead. Coarser units and seconds have no sub-unit offset shift, so plain
-     * `date_trunc(unit, ts, tz)` avoids the extra evaluations.
+     * resolve that local start in `tz` instead — but only when the resolved instant is `<= ts`, so an off-hour
+     * spring-forward gap (e.g. Pacific/Chatham) never emits a bucket key after its record or merges into the next unit.
+     * Coarser units and seconds have no sub-unit offset shift, so plain `date_trunc(unit, ts, tz)` avoids the extra
+     * evaluations.
      */
     private fun regionDateTrunc(
         unit: AggregationDateUnit,
@@ -388,6 +390,8 @@ internal object PostgresAggregationSql {
         return "(CASE WHEN (date_trunc('$unitSql', $instant, ${z()}) AT TIME ZONE ${z()}) = " +
             "date_trunc('$unitSql', $instant AT TIME ZONE ${z()}) " +
             "THEN date_trunc('$unitSql', $instant, ${z()}) " +
-            "ELSE (date_trunc('$unitSql', $instant AT TIME ZONE ${z()}) AT TIME ZONE ${z()}) END)"
+            "WHEN (date_trunc('$unitSql', $instant AT TIME ZONE ${z()}) AT TIME ZONE ${z()}) <= $instant " +
+            "THEN (date_trunc('$unitSql', $instant AT TIME ZONE ${z()}) AT TIME ZONE ${z()}) " +
+            "ELSE date_trunc('$unitSql', $instant, ${z()}) END)"
     }
 }

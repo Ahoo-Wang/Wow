@@ -243,6 +243,7 @@ class MongoAggregationCompilerTest {
             ),
         )
         region.assert().contains(""""${'$'}dateToParts"""").contains(""""${'$'}dateFromParts"""")
+            .contains(""""${'$'}${'$'}cp.second"""").contains(""""${'$'}lte"""")
 
         val fixed = json(
             AggregationQuery(

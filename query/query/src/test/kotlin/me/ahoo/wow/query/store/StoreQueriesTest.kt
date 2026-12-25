@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StorePool
 import me.ahoo.wow.spi.store.facet
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 /** The values and defaults of the store query SPI (review R3.3-1), and the bounds a store's pool gives its queries. */
 class StoreQueriesTest {
@@ -114,6 +115,19 @@ class StoreQueriesTest {
         queries.manageIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
         queries.inspectIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
         queries.dropUnplannedIndexes(type, plan).assert().isEmpty()
+    }
+
+    @Test
+    fun `indexed queries declaring managesIndexes must implement the index methods`() {
+        val queries: IndexedStoreQueries = object : SnapshotStoreQueries {
+            override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend>? = null
+
+            override val managesIndexes: Boolean get() = true
+        }
+        val plan = emptyPlan()
+        assertThrows<UnsupportedOperationException> { queries.manageIndexes(type, plan) }
+        assertThrows<UnsupportedOperationException> { queries.inspectIndexes(type, plan) }
+        assertThrows<UnsupportedOperationException> { queries.dropUnplannedIndexes(type, plan) }
     }
 
     private fun emptyPlan(): QueryIndexPlan =

@@ -396,12 +396,13 @@ internal class ElasticsearchQueryTimeoutTest {
 
             // 1. Unavailable shard (by cause type or status) -> StorageUnavailableException (503) on both _count & _search.
             val unavailableByType = shardFailure("no_shard_available_action_exception")
+            val unavailableNotFound = shardFailure("shard_not_found_exception")
             val unavailableByCause = shardFailure(
                 "search_phase_execution_exception",
                 causedBy = ErrorCause.of { it.type("node_not_connected_exception").reason("gone") },
             )
             val unavailableByStatus = shardFailure("search_phase_execution_exception", status = "SERVICE_UNAVAILABLE")
-            listOf(unavailableByType, unavailableByCause, unavailableByStatus).forEach { failure ->
+            listOf(unavailableByType, unavailableNotFound, unavailableByCause, unavailableByStatus).forEach { failure ->
                 assertThrows<StorageUnavailableException> { countBackend(failure).count(untimedCount) }
                 assertThrows<StorageUnavailableException> { searchBackend(failure).count(timedCount) }
             }
@@ -418,6 +419,7 @@ internal class ElasticsearchQueryTimeoutTest {
             // 3. Shard timeout: StorageUnavailableException when untimed, StorageTimeoutException under query timeout.
             listOf(
                 shardFailure("timeout_exception"),
+                shardFailure("receive_timeout_transport_exception"),
                 shardFailure("search_phase_execution_exception", status = "REQUEST_TIMEOUT"),
             ).forEach { failure ->
                 assertThrows<StorageUnavailableException> { countBackend(failure).count(untimedCount) }
