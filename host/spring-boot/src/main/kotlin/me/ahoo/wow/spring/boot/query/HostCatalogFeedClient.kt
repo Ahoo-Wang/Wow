@@ -28,7 +28,7 @@ import kotlin.time.toKotlinDuration
 
 /** HTTP transport abstraction for polling the analytics catalog publication feed. */
 internal fun interface CatalogFeedClient {
-    suspend fun fetch(since: Long?, ifNoneMatch: String?): CatalogFeedResult
+    suspend fun fetch(since: Long?): CatalogFeedReading.Read
 }
 
 /** Validated configuration of [HostDatasetCatalogSubscriber]. */
@@ -44,8 +44,6 @@ internal data class HostDatasetCatalogOptions(
     val lkgPath: Path? = null,
     val precedence: DatasetPrecedence = DatasetPrecedence.FILE_FIRST,
     val headers: Map<String, String> = emptyMap(),
-    val sseEnabled: Boolean = false,
-    val sseReconnectDelay: Duration = QueryProperties.DEFAULT_CATALOG_SSE_RECONNECT_DELAY,
 ) {
     companion object {
         fun from(dataset: QueryProperties.Dataset): HostDatasetCatalogOptions {
@@ -69,12 +67,6 @@ internal data class HostDatasetCatalogOptions(
                 catalog.requestTimeout,
                 "Set wow.query.dataset.catalog.request-timeout to a positive duration.",
             ) { "wow.query.dataset.catalog.request-timeout must be positive." }
-            configCheck(
-                !catalog.sse.reconnectDelay.isZero && !catalog.sse.reconnectDelay.isNegative,
-                "${QueryProperties.PREFIX}.dataset.catalog.sse.reconnect-delay",
-                catalog.sse.reconnectDelay,
-                "Set wow.query.dataset.catalog.sse.reconnect-delay to a positive duration.",
-            ) { "wow.query.dataset.catalog.sse.reconnect-delay must be positive." }
             return HostDatasetCatalogOptions(
                 endpoint = endpoint,
                 app = catalog.app,
@@ -87,8 +79,6 @@ internal data class HostDatasetCatalogOptions(
                 lkgPath = catalog.lkgPath?.trim()?.takeIf(String::isNotEmpty)?.let(Path::of),
                 precedence = dataset.precedence,
                 headers = LinkedHashMap(catalog.headers),
-                sseEnabled = catalog.sse.enabled,
-                sseReconnectDelay = catalog.sse.reconnectDelay,
             )
         }
     }
@@ -112,14 +102,13 @@ internal class HttpCatalogFeedClient private constructor(
         ownsClient = false,
     )
 
-    override suspend fun fetch(since: Long?, ifNoneMatch: String?): CatalogFeedResult {
+    override suspend fun fetch(since: Long?): CatalogFeedReading.Read {
         val uri = buildUri(since)
         val builder = HttpRequest.newBuilder(uri)
             .GET()
             .timeout(options.requestTimeout)
             .header("Accept", "application/json")
         options.headers.forEach { (name, value) -> builder.header(name, value) }
-        ifNoneMatch?.takeIf(String::isNotBlank)?.let { builder.header("If-None-Match", it) }
 
         val shown = TopologySyncer.shownEndpoint(uri)
         val response = BoundedHttpExchange.sendBytes(
@@ -129,12 +118,7 @@ internal class HttpCatalogFeedClient private constructor(
             maxBytes = MAX_FEED_BYTES,
         ) { "Analytics catalog publication feed [$shown] timed out after ${options.requestTimeout}." }
         return when (val status = response.statusCode()) {
-            HTTP_NOT_MODIFIED -> CatalogFeedResult.NotModified
-            HTTP_OK -> {
-                val read = CatalogFeedReading.read(response.body())
-                val etag = response.headers().firstValue("ETag").orElse(null)
-                CatalogFeedResult.Updated(read.feed, etag, read.unread)
-            }
+            HTTP_OK -> CatalogFeedReading.read(response.body())
             else -> throw IOException("Analytics catalog publication feed [$shown] returned HTTP $status.")
         }
     }
@@ -151,7 +135,6 @@ internal class HttpCatalogFeedClient private constructor(
     companion object {
         private const val PUBLICATIONS_PATH = "/analytics-catalog/publications"
         private const val HTTP_OK = 200
-        private const val HTTP_NOT_MODIFIED = 304
         private const val MAX_FEED_BYTES = 16 * 1024 * 1024
 
         internal fun buildUri(options: HostDatasetCatalogOptions, since: Long?): URI {

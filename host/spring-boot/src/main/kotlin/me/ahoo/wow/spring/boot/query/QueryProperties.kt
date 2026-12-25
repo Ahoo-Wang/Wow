@@ -416,27 +416,6 @@ class QueryProperties {
 
             /** Additional HTTP headers sent on requests to the analytics catalog publication feed. */
             var headers: MutableMap<String, String> = LinkedHashMap()
-
-            /**
-             * Optional Server-Sent Events (`GET /analytics-catalog/publications/events`) Pull-on-Notify wakeup settings
-             * (`wow.query.dataset.catalog.sse.*`).
-             */
-            var sse: Sse = Sse()
-
-            @InternalWowApi
-            class Sse {
-                /**
-                 * Whether to open the catalog's SSE notification stream for sub-second Pull-on-Notify incremental sync
-                 * wakeups; periodic polling and reconciliation remain active as fallback.
-                 */
-                var enabled: Boolean = false
-
-                /**
-                 * Initial reconnect delay when the analytics catalog SSE wakeup stream disconnects (exponentially
-                 * backed off up to 30s).
-                 */
-                var reconnectDelay: Duration = DEFAULT_CATALOG_SSE_RECONNECT_DELAY
-            }
         }
     }
 
@@ -453,9 +432,6 @@ class QueryProperties {
 
         @JvmField
         val DEFAULT_CATALOG_REQUEST_TIMEOUT: Duration = Duration.ofSeconds(10)
-
-        @JvmField
-        val DEFAULT_CATALOG_SSE_RECONNECT_DELAY: Duration = Duration.ofSeconds(1)
 
         private val ROOT: ConfigurationPropertyName = ConfigurationPropertyName.of(PREFIX)
 

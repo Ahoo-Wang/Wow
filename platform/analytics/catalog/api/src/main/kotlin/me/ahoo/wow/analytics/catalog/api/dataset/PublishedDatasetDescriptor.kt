@@ -202,17 +202,6 @@ data class PublishedDatasetMetric(
 )
 
 /**
- * Minimal publication change notification emitted over `GET /analytics-catalog/publications/events` (SSE) to wake
- * host subscribers for an immediate incremental pull.
- */
-data class DatasetPublicationNotification(
-    val name: String,
-    val channel: String,
-    val catalogVersion: Int,
-    val status: DatasetStatus,
-)
-
-/**
  * Incremental publication feed returned by `GET /analytics-catalog/publications`.
  *
  * Carries only the active resolved [PublishedDatasetDescriptor] per matching dataset (never `DatasetState.versions`

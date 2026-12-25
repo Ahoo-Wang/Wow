@@ -120,23 +120,14 @@ class AnalyticsCatalogConfiguration {
         environment,
     )
 
-    /** Broadcast hub for SSE publication change notifications (`GET /analytics-catalog/publications/events`). */
-    @Bean
-    fun datasetPublicationEvents(): DatasetPublicationEvents = DatasetPublicationEvents()
-
-    /**
-     * Incremental dataset publication feed (`GET /analytics-catalog/publications`) and SSE change notification stream
-     * (`GET /analytics-catalog/publications/events`).
-     */
+    /** Incremental dataset publication feed (`GET /analytics-catalog/publications`). */
     @Bean
     fun analyticsCatalogPublicationsRouter(
         queries: ObjectProvider<NodeQueryApi>,
         callers: PublicCallers,
-        events: DatasetPublicationEvents,
     ): RouterFunction<ServerResponse> = DatasetPublicationsRoute(
         queries = { queries.getObject() },
         callers = callers,
-        events = events,
     ).router()
 
     /**

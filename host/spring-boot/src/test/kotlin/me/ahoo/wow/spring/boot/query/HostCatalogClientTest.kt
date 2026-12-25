@@ -18,7 +18,6 @@ package me.ahoo.wow.spring.boot.query
 import com.sun.net.httpserver.HttpServer
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -37,7 +36,7 @@ import java.util.concurrent.atomic.AtomicReference
 /** Unit tests for [HttpCatalogFeedClient] and [HostDatasetCatalogOptions] lifecycle and validation. */
 class HostCatalogClientTest {
     @Test
-    fun `http catalog feed client closes its owned HttpClient and subscriber closes shared client on stop`() {
+    fun `http catalog feed client closes its owned HttpClient and subscriber closes client on stop`() {
         val options = HostDatasetCatalogOptions(endpoint = "http://127.0.0.1:1")
         HttpCatalogFeedClient(options).use { feedClient ->
             feedClient.buildUri(null).toString().assert()
@@ -45,17 +44,18 @@ class HostCatalogClientTest {
         }
         val subscriber = HostDatasetCatalogSubscriber(
             QueryDatasets(),
-            options.copy(sseEnabled = true),
+            options,
         )
         subscriber.close()
         subscriber.isRunning.assert().isFalse()
     }
 
     @Test
-    fun `http catalog feed client sends headers, handles 200, 304, and non-200 status codes`() {
+    fun `http catalog feed client sends headers without If-None-Match and handles 200 and non-200 status codes`() {
         runBlocking {
             val seenHeader = AtomicReference<String>()
-            val server = startFeedServer(seenHeader)
+            val seenIfNoneMatch = AtomicReference<String?>()
+            val server = startFeedServer(seenHeader, seenIfNoneMatch)
             try {
                 val options = HostDatasetCatalogOptions(
                     endpoint = "http://127.0.0.1:${server.address.port}",
@@ -65,12 +65,11 @@ class HostCatalogClientTest {
                     headers = mapOf("X-Feed-Token" to "secret"),
                 )
                 HttpCatalogFeedClient(options).use { feedClient ->
-                    val updated = feedClient.fetch(since = null, ifNoneMatch = null) as CatalogFeedResult.Updated
-                    updated.etag.assert().isEqualTo("\"v1\"")
+                    val read = feedClient.fetch(since = null)
+                    read.feed.cursor.assert().isEqualTo(1L)
                     seenHeader.get().assert().isEqualTo("secret")
-                    feedClient.fetch(since = 1L, ifNoneMatch = "\"v1\"")
-                        .assert().isEqualTo(CatalogFeedResult.NotModified)
-                    assertThrows<IOException> { feedClient.fetch(since = 99L, ifNoneMatch = null) }
+                    seenIfNoneMatch.get().assert().isNull()
+                    assertThrows<IOException> { feedClient.fetch(since = 99L) }
                 }
             } finally {
                 server.stop(0)
@@ -97,23 +96,10 @@ class HostCatalogClientTest {
     }
 
     @Test
-    fun `catalog feed and SSE errors redact endpoint userinfo and query parameters (#9809)`(): Unit = runBlocking {
+    fun `catalog feed errors redact endpoint userinfo and query parameters (#9809)`(): Unit = runBlocking {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/analytics-catalog/publications") { exchange ->
-                when (exchange.requestURI.path) {
-                    "/analytics-catalog/publications/events" -> {
-                        if (exchange.requestHeaders.getFirst("X-Mode") == "end") {
-                            exchange.responseHeaders.add("Content-Type", "text/event-stream")
-                            exchange.sendResponseHeaders(200, 0)
-                            exchange.responseBody.close()
-                        } else {
-                            exchange.sendResponseHeaders(503, -1)
-                        }
-                    }
-                    else -> {
-                        exchange.sendResponseHeaders(500, -1)
-                    }
-                }
+                exchange.sendResponseHeaders(500, -1)
                 exchange.close()
             }
             start()
@@ -127,7 +113,7 @@ class HostCatalogClientTest {
                 requestTimeout = Duration.ofMillis(100),
             )
             HttpCatalogFeedClient(baseOptions).use { client ->
-                assertRedacted(base) { client.fetch(since = null, ifNoneMatch = null) }
+                assertRedacted(base) { client.fetch(since = null) }
             }
             val hangingClient = mockk<HttpClient> {
                 every {
@@ -138,13 +124,7 @@ class HostCatalogClientTest {
                 baseOptions.copy(requestTimeout = Duration.ofMillis(25)),
                 hangingClient,
             ).use { client ->
-                assertRedacted(base) { client.fetch(since = null, ifNoneMatch = null) }
-            }
-            HttpCatalogEventStream(baseOptions).use { stream ->
-                assertRedacted("$base/events") { stream.open().collect() }
-            }
-            HttpCatalogEventStream(baseOptions.copy(headers = mapOf("X-Mode" to "end"))).use { stream ->
-                assertRedacted("$base/events") { stream.open().collect() }
+                assertRedacted(base) { client.fetch(since = null) }
             }
         } finally {
             server.stop(0)
@@ -157,26 +137,24 @@ class HostCatalogClientTest {
         error.message.assert().doesNotContain("s3cret", "user:", "secret-channel")
     }
 
-    private fun startFeedServer(seenHeader: AtomicReference<String>): HttpServer =
-        HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-            createContext("/analytics-catalog/publications") { exchange ->
-                seenHeader.set(exchange.requestHeaders.getFirst("X-Feed-Token"))
-                val query = exchange.requestURI.rawQuery.orEmpty()
-                when {
-                    query.contains("since=99") -> exchange.sendResponseHeaders(500, -1)
-                    exchange.requestHeaders.getFirst("If-None-Match") == "\"v1\"" -> {
-                        exchange.sendResponseHeaders(304, -1)
-                    }
-                    else -> {
-                        val bytes = """{"channel":"stable","cursor":1,"incremental":false,"datasets":[]}""".toByteArray()
-                        exchange.responseHeaders.add("Content-Type", "application/json")
-                        exchange.responseHeaders.add("ETag", "\"v1\"")
-                        exchange.sendResponseHeaders(200, bytes.size.toLong())
-                        exchange.responseBody.use { it.write(bytes) }
-                    }
-                }
-                exchange.close()
+    private fun startFeedServer(
+        seenHeader: AtomicReference<String>,
+        seenIfNoneMatch: AtomicReference<String?>,
+    ): HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+        createContext("/analytics-catalog/publications") { exchange ->
+            seenHeader.set(exchange.requestHeaders.getFirst("X-Feed-Token"))
+            seenIfNoneMatch.set(exchange.requestHeaders.getFirst("If-None-Match"))
+            val query = exchange.requestURI.rawQuery.orEmpty()
+            if (query.contains("since=99")) {
+                exchange.sendResponseHeaders(500, -1)
+            } else {
+                val bytes = """{"channel":"stable","cursor":1,"incremental":false,"datasets":[]}""".toByteArray()
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(200, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
             }
-            start()
+            exchange.close()
         }
+        start()
+    }
 }

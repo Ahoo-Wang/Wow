@@ -245,11 +245,6 @@
     "description" : "Subscription to an analytics catalog's incremental publication feed (`wow.query.dataset.catalog.*`).",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset"
   }, {
-    "name" : "wow.query.dataset.catalog.sse",
-    "type" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset$Catalog$Sse",
-    "description" : "Optional Server-Sent Events (`GET /analytics-catalog/publications/events`) Pull-on-Notify wakeup settings (`wow.query.dataset.catalog.sse.*`).",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset$Catalog"
-  }, {
     "name" : "wow.query.events",
     "type" : "me.ahoo.wow.spring.boot.query.QueryProperties$Events",
     "description" : "The `events` model, served from each aggregate's log store, or the store its `wow.aggregates.[<context>.<aggregate>].query.events.store` names.",
@@ -1442,18 +1437,6 @@
     "description" : "HTTP request timeout for each call to the analytics catalog publication feed.",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset$Catalog",
     "defaultValue" : "PT10S"
-  }, {
-    "name" : "wow.query.dataset.catalog.sse.enabled",
-    "type" : "java.lang.Boolean",
-    "description" : "Whether to open the catalog's SSE notification stream for sub-second Pull-on-Notify incremental sync wakeups; periodic polling and reconciliation remain active as fallback.",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset$Catalog$Sse",
-    "defaultValue" : false
-  }, {
-    "name" : "wow.query.dataset.catalog.sse.reconnect-delay",
-    "type" : "java.time.Duration",
-    "description" : "Initial reconnect delay when the analytics catalog SSE wakeup stream disconnects (exponentially backed off up to 30s).",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset$Catalog$Sse",
-    "defaultValue" : "PT1S"
   }, {
     "name" : "wow.query.dataset.catalog.tags",
     "type" : "java.util.List<java.lang.String>",

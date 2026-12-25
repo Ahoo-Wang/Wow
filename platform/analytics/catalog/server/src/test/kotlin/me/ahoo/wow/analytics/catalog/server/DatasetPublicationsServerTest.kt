@@ -46,7 +46,7 @@ import org.springframework.web.reactive.function.server.ServerRequest
 /**
  * Contract tests for the incremental publications HTTP feed (`GET /analytics-catalog/publications`):
  * authentication/authorization, OR target filtering, channel & `appOverrides` resolution, storage-neutral JSON
- * without ClickHouse DDL/SQL leakage, `ETag`/`If-None-Match` (`304 Not Modified`), `Cache-Control`, and `since`
+ * without ClickHouse DDL/SQL leakage, `Cache-Control`, polling-only responses without `ETag`/304 or SSE, and `since`
  * incremental cursors including `RETIRED` tombstones.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -132,6 +132,9 @@ class DatasetPublicationsServerTest {
             .assertProblem(BAD_REQUEST, "wow.request.malformed")
         node.get("/analytics-catalog/publications?channel=bad+channel", Who.VIEWER)
             .assertProblem(BAD_REQUEST, "wow.request.malformed")
+        val noEvents = node.get("/analytics-catalog/publications/events", Who.VIEWER)
+        noEvents.status.assert().isEqualTo(NOT_FOUND)
+        noEvents.text.assert().contains("No route GET /analytics-catalog/publications/events")
     }
 
     @Test
@@ -268,12 +271,12 @@ class DatasetPublicationsServerTest {
     }
 
     @Test
-    fun `publications feed should filter by OR targets, resolve channels and overrides, emit storage-neutral JSON, and support ETag 304 and incremental since`() {
+    fun `publications feed should filter by OR targets, resolve channels and overrides, emit storage-neutral JSON without ETag, and support incremental since`() {
         val (ordersId, createdViewsBefore) = publishDistributedOrders()
 
         val stableResp = node.get("/analytics-catalog/publications?app=eshop-web&channel=stable", Who.VIEWER).assertOk()
         stableResp.header(HttpHeaders.CACHE_CONTROL).assert().isEqualTo("private, no-cache")
-        val etag = stableResp.header(HttpHeaders.ETAG)!!
+        stableResp.header(HttpHeaders.ETAG).assert().isNull()
         val stableJson = stableResp.json
         stableJson["channel"].asString().assert().isEqualTo("stable")
         stableJson["incremental"].asBoolean().assert().isFalse()
@@ -281,40 +284,32 @@ class DatasetPublicationsServerTest {
         cursor1.assert().isGreaterThan(0L)
         assertStorageNeutralDescriptor(ordersId, stableJson["datasets"].values().single(), stableResp.text)
 
-        val notModified = node.server.http.get(
+        // Conditional If-None-Match headers are ignored: the feed always answers 200 without an ETag header.
+        val unconditional = node.server.http.get(
             "/analytics-catalog/publications?app=eshop-web&channel=stable",
-            Who.VIEWER.headers + (HttpHeaders.IF_NONE_MATCH to etag),
-        )
-        notModified.status.assert().isEqualTo(NOT_MODIFIED)
-        notModified.header(HttpHeaders.ETAG).assert().isEqualTo(etag)
-        notModified.header(HttpHeaders.CACHE_CONTROL).assert().isEqualTo("private, no-cache")
-        node.server.http.get(
-            "/analytics-catalog/publications?app=eshop-web&channel=stable",
-            Who.VIEWER.headers + (HttpHeaders.IF_NONE_MATCH to "W/$etag"),
-        ).status.assert().isEqualTo(NOT_MODIFIED)
+            Who.VIEWER.headers + (HttpHeaders.IF_NONE_MATCH to "*"),
+        ).assertOk()
+        unconditional.header(HttpHeaders.ETAG).assert().isNull()
+        unconditional.header(HttpHeaders.CACHE_CONTROL).assert().isEqualTo("private, no-cache")
 
         assertOrFilteringAndChannels()
 
         val unchanged = node.get("/analytics-catalog/publications?app=eshop-web&since=$cursor1", Who.VIEWER)
             .assertOk().json
         unchanged["incremental"].asBoolean().assert().isTrue()
-        // The last changes are answered again, with the same entity tag at each poll.
+        // The last changes are answered again; subscribers apply an equal descriptor as no change.
         unchanged["datasets"].values().single()["catalogVersion"].asInt().assert().isEqualTo(1)
         unchanged["cursor"].asLong().assert().isEqualTo(cursor1)
-        val poll = "/analytics-catalog/publications?app=eshop-web&since=$cursor1"
-        val polled = node.get(poll, Who.VIEWER).assertOk().header(HttpHeaders.ETAG)!!
-        node.server.http.get(poll, Who.VIEWER.headers + (HttpHeaders.IF_NONE_MATCH to polled)).status.assert()
-            .isEqualTo(NOT_MODIFIED)
 
         Thread.sleep(5)
         node.datasetCommand(ordersId, "promote-dataset-channel", """{"channel":"stable","version":2}""", Who.EDITOR)
             .assertOk()
         views.created.size.assert().isEqualTo(createdViewsBefore)
-        val promotedResp = node.server.http.get(
+        val promotedResp = node.get(
             "/analytics-catalog/publications?app=eshop-web&channel=stable",
-            Who.VIEWER.headers + (HttpHeaders.IF_NONE_MATCH to etag),
+            Who.VIEWER,
         ).assertOk()
-        promotedResp.header(HttpHeaders.ETAG).assert().isNotEqualTo(etag)
+        promotedResp.header(HttpHeaders.ETAG).assert().isNull()
         promotedResp.json["datasets"][0]["catalogVersion"].asInt().assert().isEqualTo(2)
 
         val delta = node.get("/analytics-catalog/publications?app=eshop-web&since=$cursor1", Who.VIEWER).assertOk().json
@@ -330,6 +325,41 @@ class DatasetPublicationsServerTest {
         retiredDelta["datasets"][0]["status"].asString().assert().isEqualTo("RETIRED")
         node.get("/analytics-catalog/publications?app=eshop-web", Who.VIEWER).assertOk().json["datasets"].size()
             .assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `publications feed carries semantic annotations and KPI metrics`() {
+        val sourceId = prepareSource("kpi_orders")
+        val datasetId = AnalyticsCatalogContext.datasetIdOf("shop", "kpi_orders")
+        val definition = """{"sources":[{"alias":"o","sourceId":"$sourceId"}],"subject":"o","identity":"order_id",""" +
+            """"description":"Orders with KPIs","columns":[""" +
+            """{"name":"order_id","from":"o.order_id","group":"order","semantic":{"type":"REFERENCE","contextName":"shop","aggregateName":"order","tenantField":"tenant"}},""" +
+            """{"name":"total","from":"o.total","description":"Order total","group":"finance","exactNumber":true,"semantic":{"type":"MONEY","currency":"CNY","scale":2}}],""" +
+            """"metrics":[{"name":"gmv","kind":"SUM","field":"total","title":"GMV","semantic":{"type":"MONEY","currency":"CNY","scale":2},"group":"revenue"}]}"""
+        node.datasetCommand(
+            datasetId,
+            "draft-dataset",
+            """{"context":"shop","name":"kpi_orders","definition":$definition,"title":"KPI Orders"}""",
+            Who.EDITOR,
+        ).assertOk()
+        node.datasetCommand(datasetId, "publish-dataset", "{}", Who.EDITOR).assertOk()
+        node.datasetCommand(
+            datasetId,
+            "promote-dataset-channel",
+            """{"channel":"canary","version":1}""",
+            Who.EDITOR,
+        ).assertOk()
+
+        val feedResponse = node.get("/analytics-catalog/publications?channel=canary", Who.VIEWER).assertOk()
+        val kpi = feedResponse.json["datasets"].values().single { it["name"].asString() == datasetId }
+        kpi["description"].asString().assert().isEqualTo("Orders with KPIs")
+        val total = kpi["schema"]["fields"]["total"]
+        total["group"].asString().assert().isEqualTo("finance")
+        total["exactNumber"].asBoolean().assert().isTrue()
+        total["semantic"]["currency"].asString().assert().isEqualTo("CNY")
+        val metric = kpi["metrics"].values().single()
+        metric["name"].asString().assert().isEqualTo("gmv")
+        metric["metric"].asString().assert().isEqualTo("sum")
     }
 
     @Test
@@ -386,9 +416,9 @@ class DatasetPublicationsServerTest {
     }
 
     private companion object {
-        const val NOT_MODIFIED = 304
         const val BAD_REQUEST = 400
         const val UNAUTHORIZED = 401
         const val FORBIDDEN = 403
+        const val NOT_FOUND = 404
     }
 }

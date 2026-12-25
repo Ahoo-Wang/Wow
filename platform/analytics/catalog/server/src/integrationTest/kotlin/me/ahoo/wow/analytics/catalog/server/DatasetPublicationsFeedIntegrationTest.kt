@@ -24,23 +24,13 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.springframework.http.HttpHeaders
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.nio.charset.StandardCharsets
-import java.time.Duration
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
  * End-to-end ClickHouse integration test covering the incremental publications feed
- * (`GET /analytics-catalog/publications`), SSE notification stream (`GET /analytics-catalog/publications/events`),
- * rich ClickHouse column type mapping, channel promotion & app overrides, `ETag`/`304`, incremental `since` cursors
- * with retirement tombstones, and tag-filtered `/wow/dataset?tag=...` discovery.
+ * (`GET /analytics-catalog/publications`), rich ClickHouse column type mapping, channel promotion & app overrides,
+ * polling-only responses without `ETag`/304 or SSE, incremental `since` cursors with retirement tombstones, and
+ * tag-filtered `/wow/dataset?tag=...` discovery.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DatasetPublicationsFeedIntegrationTest {
@@ -92,7 +82,7 @@ class DatasetPublicationsFeedIntegrationTest {
 
     @Test
     @Suppress("LongMethod")
-    fun `publications feed, SSE notifications, typed descriptors, channels, and tag discovery work end to end on ClickHouse`() {
+    fun `publications feed, typed descriptors, channels, and tag discovery work end to end on ClickHouse`() {
         startCatalog(
             "wow.clickhouse.endpoint" to container.httpUrl,
             "wow.clickhouse.username" to container.username,
@@ -104,8 +94,8 @@ class DatasetPublicationsFeedIntegrationTest {
             "wow.analytics.catalog.datasets.database" to VIEWS,
             "wow.analytics.catalog.datasets.refresh-interval" to "100ms",
         ).use { node ->
-            // Auth & parameter guards on publications feed and SSE stream
-            assertFeedAndSseGuards(node)
+            // Auth & parameter guards on publications feed (and 404 on removed SSE route)
+            assertFeedGuards(node)
 
             val sourceId = prepareRichOrdersSource(node)
             val datasetId = AnalyticsCatalogContext.datasetIdOf("shop", "rich_orders")
@@ -126,43 +116,37 @@ class DatasetPublicationsFeedIntegrationTest {
                 Who.EDITOR,
             ).assertOk()
             node.datasetCommand(datasetId, "publish-dataset", "{}", Who.EDITOR).assertOk()
+            node.datasetCommand(
+                datasetId,
+                "configure-dataset-distribution",
+                """{"distribution":{"targets":{"apps":["retail-app","pilot-app"],"contexts":["ordering"],"tags":["crm","insights"],"catalogHosted":true},"channels":{"stable":1,"canary":2},"appOverrides":{"pilot-app":2}}}""",
+                Who.EDITOR,
+            ).assertOk()
 
-            // Subscribe to live SSE stream before configuring distribution and promoting channel
-            val sseLines = readFirstSseEvent(node) {
-                node.datasetCommand(
-                    datasetId,
-                    "configure-dataset-distribution",
-                    """{"distribution":{"targets":{"apps":["retail-app","pilot-app"],"contexts":["ordering"],"tags":["crm","insights"],"catalogHosted":true},"channels":{"stable":1,"canary":2},"appOverrides":{"pilot-app":2}}}""",
-                    Who.EDITOR,
-                ).assertOk()
-            }
-            sseLines.any { it.startsWith("event:") && it.contains("publication") }.assert().isTrue()
-            sseLines.any { it.contains("shop.rich_orders") }.assert().isTrue()
-
-            // Full feed + ETag / 304 Not Modified + storage-neutral typed descriptor verification
+            // Full feed without ETag / 304 + storage-neutral typed descriptor verification
             val stableResp = node.get(
                 "/analytics-catalog/publications?app=retail-app&channel=stable",
                 Who.VIEWER,
             ).assertOk()
             stableResp.header(HttpHeaders.CACHE_CONTROL).assert().isEqualTo("private, no-cache")
-            val etag = checkNotNull(stableResp.header(HttpHeaders.ETAG))
+            stableResp.header(HttpHeaders.ETAG).assert().isNull()
             val stableFeed = stableResp.json
             stableFeed["incremental"].asBoolean().assert().isFalse()
             val desc = stableFeed["datasets"][0]
             assertRichTypedDescriptor(datasetId, desc, stableResp.text)
 
-            val notModified = node.get(
+            val unconditional = node.get(
                 "/analytics-catalog/publications?app=retail-app&channel=stable",
                 Who(
                     mapOf(
                         USER to "viewer",
                         TENANT to "(platform)",
                         ROLES to AnalyticsCatalogRoles.VIEWER,
-                        HttpHeaders.IF_NONE_MATCH to etag,
+                        HttpHeaders.IF_NONE_MATCH to "*",
                     ),
                 ),
-            )
-            notModified.status.assert().isEqualTo(NOT_MODIFIED)
+            ).assertOk()
+            unconditional.header(HttpHeaders.ETAG).assert().isNull()
 
             // Channel resolution & OR target filters
             node.get("/analytics-catalog/publications?app=retail-app&channel=canary", Who.VIEWER)
@@ -221,7 +205,7 @@ class DatasetPublicationsFeedIntegrationTest {
         }
     }
 
-    private fun assertFeedAndSseGuards(node: CatalogNode) {
+    private fun assertFeedGuards(node: CatalogNode) {
         node.get("/analytics-catalog/publications", Who(emptyMap()))
             .assertProblem(UNAUTHORIZED, "wow.auth.unauthenticated")
         node.get("/analytics-catalog/publications", Who.NOBODY_IN_PARTICULAR)
@@ -230,12 +214,9 @@ class DatasetPublicationsFeedIntegrationTest {
             .assertProblem(BAD_REQUEST, "wow.request.malformed")
         node.get("/analytics-catalog/publications?channel=bad+chan", Who.VIEWER)
             .assertProblem(BAD_REQUEST, "wow.request.malformed")
-        node.get("/analytics-catalog/publications/events", Who(emptyMap()))
-            .assertProblem(UNAUTHORIZED, "wow.auth.unauthenticated")
-        node.get("/analytics-catalog/publications/events", Who.NOBODY_IN_PARTICULAR)
-            .assertProblem(FORBIDDEN, "wow.auth.forbidden")
-        node.get("/analytics-catalog/publications/events?channel=bad+chan", Who.VIEWER)
-            .assertProblem(BAD_REQUEST, "wow.request.malformed")
+        val noEvents = node.get("/analytics-catalog/publications/events", Who.VIEWER)
+        noEvents.status.assert().isEqualTo(NOT_FOUND)
+        noEvents.text.assert().contains("No route GET /analytics-catalog/publications/events")
     }
 
     private fun prepareRichOrdersSource(node: CatalogNode): String {
@@ -307,55 +288,10 @@ class DatasetPublicationsFeedIntegrationTest {
         rawBody.assert().doesNotContain("CREATE OR REPLACE VIEW").doesNotContain("LowCardinality")
     }
 
-    private fun readFirstSseEvent(node: CatalogNode, trigger: () -> Unit): List<String> {
-        val request = HttpRequest.newBuilder(
-            URI.create(
-                "http://127.0.0.1:${node.server.publicPort}/analytics-catalog/publications/events?channel=*&tags=crm",
-            ),
-        )
-            .GET()
-            .header(HttpHeaders.ACCEPT, "text/event-stream")
-            .header(USER, "viewer")
-            .header(TENANT, "(platform)")
-            .header(ROLES, AnalyticsCatalogRoles.VIEWER)
-            .build()
-        val executor = Executors.newSingleThreadExecutor()
-        val connected = CountDownLatch(1)
-        try {
-            return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build().use { http ->
-                val response = http.send(request, HttpResponse.BodyHandlers.ofInputStream())
-                response.statusCode().assert().isEqualTo(OK)
-                val future = executor.submit<List<String>> {
-                    BufferedReader(InputStreamReader(response.body(), StandardCharsets.UTF_8)).use { reader ->
-                        val collected = mutableListOf<String>()
-                        var line = reader.readLine()
-                        while (line != null) {
-                            collected += line
-                            if (line.startsWith(":")) {
-                                connected.countDown()
-                            }
-                            if (line.startsWith("data:") && line.contains("shop.rich_orders")) {
-                                break
-                            }
-                            line = reader.readLine()
-                        }
-                        collected
-                    }
-                }
-                connected.await(10, TimeUnit.SECONDS).assert().isTrue()
-                trigger()
-                future.get(15, TimeUnit.SECONDS)
-            }
-        } finally {
-            executor.shutdownNow()
-        }
-    }
-
     private companion object {
         const val DATABASE = "wow_dataset_pub_feed_it"
         const val VIEWS = "wow_datasets_feed_it"
         const val OK = 200
-        const val NOT_MODIFIED = 304
         const val BAD_REQUEST = 400
         const val UNAUTHORIZED = 401
         const val FORBIDDEN = 403

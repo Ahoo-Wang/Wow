@@ -45,7 +45,7 @@ import java.time.ZoneOffset
 class HostDatasetCatalogLkgTest {
     private val savedAt = 1_700_000_000_123L
     private val fixedClock = Clock.fixed(Instant.ofEpochMilli(savedAt), ZoneOffset.UTC)
-    private val failingClient = CatalogFeedClient { _, _ -> throw IOException("catalog down") }
+    private val failingClient = CatalogFeedClient { throw IOException("catalog down") }
 
     private fun canaryFeed(): CatalogDatasetPublications.Feed = CatalogDatasetPublications.Feed(
         channel = "canary",
@@ -81,7 +81,7 @@ class HostDatasetCatalogLkgTest {
             val writer = HostDatasetCatalogSubscriber(
                 QueryDatasets(),
                 options,
-                client = CatalogFeedClient { _, _ -> CatalogFeedResult.Updated(canaryFeed(), "\"e1\"") },
+                client = CatalogFeedClient { CatalogFeedReading.Read(canaryFeed()) },
                 clock = fixedClock,
             )
             writer.sync().assert().isEqualTo(1)
@@ -135,7 +135,7 @@ class HostDatasetCatalogLkgTest {
         HostDatasetCatalogSubscriber(
             QueryDatasets(),
             options,
-            client = CatalogFeedClient { _, _ -> CatalogFeedResult.Updated(feed, "\"e1\"") },
+            client = CatalogFeedClient { CatalogFeedReading.Read(feed) },
             clock = fixedClock,
         ).sync().assert().isEqualTo(1)
 
@@ -151,7 +151,7 @@ class HostDatasetCatalogLkgTest {
         HostDatasetCatalogSubscriber(
             QueryDatasets(),
             withSecrets,
-            client = CatalogFeedClient { _, _ -> CatalogFeedResult.Updated(feed, "\"e1\"") },
+            client = CatalogFeedClient { CatalogFeedReading.Read(feed) },
             clock = fixedClock,
         ).sync().assert().isEqualTo(1)
         Files.list(tempDir).use { it.toList() }.assert().containsExactly(savedFile)
