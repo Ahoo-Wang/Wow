@@ -293,6 +293,7 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
             ),
         )
         f32.count(EqualFilter(score, 0.1)).assert().isEqualTo(1L)
+        f32.count(EqualFilter(score, 0.100000001)).assert().isEqualTo(1L)
         f32.count(EqualFilter(score, Float.MIN_VALUE)).assert().isEqualTo(1L)
         f32.count(EqualFilter(score, 0.0)).assert().isEqualTo(1L)
         assertThrows<QuerySchemaValidationException> { f32.count(EqualFilter(score, 1e39)) }

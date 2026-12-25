@@ -530,7 +530,7 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
             LessThanFilter(SCORE, 1.14) to 0L,
         ).forEach { (filter, count) -> doubles.count(filter).assert().describedAs("$filter").isEqualTo(count) }
 
-        // A 32-bit float column rounds each numeric operand to the nearest IEEE-754 Float32 value across every store.
+        // SQL 32-bit float columns round operands to the nearest IEEE-754 Float32 value; in-memory stores doubles directly.
         val singles = target(SINGLES)
         mapOf(
             EqualFilter(SCORE, 0.1) to 2L,

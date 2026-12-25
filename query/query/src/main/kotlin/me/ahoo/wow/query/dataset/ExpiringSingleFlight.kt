@@ -24,7 +24,8 @@ import java.time.Duration
  * Callers finding no fresh entry share one in-flight load: the first leads it and concurrent callers await its result.
  * Failed loads are never cached, so subsequent calls recover immediately. A leader cancelled while loading completes
  * the shared deferred with `null` rather than failing it, handing off the load cleanly to any waiting caller.
- * Calling [invalidate] marks any cached entry (and any load already in flight) expired without clearing [current].
+ * Calling [invalidate] marks any cached entry expired and detaches any in-flight load so the next [get] starts a fresh
+ * load immediately without clearing [current].
  */
 @InternalWowApi
 class ExpiringSingleFlight<T : Any>(
@@ -39,7 +40,12 @@ class ExpiringSingleFlight<T : Any>(
 
     private var loading: CompletableDeferred<T?>? = null
 
-    private data class Entry<T : Any>(val value: T, val readAt: Long, val expired: Boolean = false)
+    private data class Entry<T : Any>(
+        val value: T,
+        val readAt: Long,
+        val generation: Long,
+        val expired: Boolean = false,
+    )
 
     /** Returns a fresh cached value, or loads one (coalescing concurrent callers). */
     suspend fun get(): T {
@@ -63,11 +69,15 @@ class ExpiringSingleFlight<T : Any>(
     /** The value as last loaded; callers must call [get] before reading [current]. */
     fun current(): T = checkNotNull(cached) { "The value is loaded before it is used." }.value
 
-    /** Marks the cached entry expired so the next [get] reloads immediately without clearing [current]. */
+    /**
+     * Marks the cached entry expired and detaches any in-flight load so the next [get] starts a fresh load immediately
+     * without clearing [current].
+     */
     fun invalidate() {
         synchronized(this) {
             generation++
             cached = cached?.copy(expired = true)
+            loading = null
         }
     }
 
@@ -81,8 +91,14 @@ class ExpiringSingleFlight<T : Any>(
             val value = load()
             val readAt = clock()
             synchronized(this) {
-                cached = Entry(value, readAt, expired = generation != attempt.startGeneration)
-                loading = null
+                val current = generation == attempt.startGeneration
+                val existing = cached
+                if (existing == null || attempt.startGeneration >= existing.generation) {
+                    cached = Entry(value, readAt, attempt.startGeneration, expired = !current)
+                }
+                if (loading === attempt.pending) {
+                    loading = null
+                }
             }
             attempt.pending.complete(value)
             return value
@@ -99,7 +115,11 @@ class ExpiringSingleFlight<T : Any>(
         pending: CompletableDeferred<T?>,
         end: (CompletableDeferred<T?>) -> Unit,
     ) {
-        synchronized(this) { loading = null }
+        synchronized(this) {
+            if (loading === pending) {
+                loading = null
+            }
+        }
         end(pending)
     }
 

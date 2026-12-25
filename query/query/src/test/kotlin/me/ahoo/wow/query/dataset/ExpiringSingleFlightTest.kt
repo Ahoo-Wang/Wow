@@ -129,4 +129,35 @@ class ExpiringSingleFlightTest {
         cache.get().assert().isEqualTo("v2")
         attempts.get().assert().isEqualTo(2)
     }
+
+    @Test
+    fun `post-invalidation get starts a fresh load immediately instead of joining stale in-flight load`() = runTest {
+        val staleGate = CompletableDeferred<Unit>()
+        val staleEntered = CompletableDeferred<Unit>()
+        val attempts = AtomicInteger(0)
+        val cache = ExpiringSingleFlight(Duration.ofMinutes(1)) {
+            val n = attempts.incrementAndGet()
+            if (n == 1) {
+                staleEntered.complete(Unit)
+                staleGate.await()
+            }
+            "v$n"
+        }
+
+        val stale = async { cache.get() }
+        staleEntered.await()
+
+        // Invalidate while load 1 is still suspended: load 2 must run immediately without waiting for staleGate.
+        cache.invalidate()
+        cache.get().assert().isEqualTo("v2")
+        cache.current().assert().isEqualTo("v2")
+        attempts.get().assert().isEqualTo(2)
+
+        // When the superseded load 1 eventually completes, it must not overwrite the fresher cached v2.
+        staleGate.complete(Unit)
+        stale.await().assert().isEqualTo("v1")
+        cache.current().assert().isEqualTo("v2")
+        cache.get().assert().isEqualTo("v2")
+        attempts.get().assert().isEqualTo(2)
+    }
 }

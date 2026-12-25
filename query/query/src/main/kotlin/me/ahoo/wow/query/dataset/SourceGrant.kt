@@ -14,7 +14,6 @@
 package me.ahoo.wow.query.dataset
 
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.MatchNoneFilter
@@ -50,14 +49,6 @@ sealed interface SourceGrant {
     /** No row of the source is admitted. */
     @InternalWowApi
     data object Denied : SourceGrant
-
-    /** Conjoins two grants for the same source: the stricter decision holds. */
-    infix fun and(other: SourceGrant): SourceGrant = when {
-        this is Denied || other is Denied -> Denied
-        this is Trusted -> other
-        other is Trusted -> this
-        else -> Restricted(AndFilter(listOf((this as Restricted).predicate, (other as Restricted).predicate)))
-    }
 
     @InternalWowApi
     companion object {

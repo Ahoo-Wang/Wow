@@ -73,7 +73,9 @@ import me.ahoo.wow.query.backend.toBigDecimalOrNull as coerceBigDecimalOrNull
  * Null semantics follow the canonical matrix (`FilterSemantics`): `NE` and `NOT_IN` match `NULL`, comparisons never
  * do, `NOR` wraps operands in `coalesce(..., false)`, strings compare by code point (`COLLATE "C"`), NUL operands are
  * answered without binding them (PostgreSQL refuses NUL in `text`), and `text[]` columns support element matching,
- * `contains-all`, `is-empty` (`cardinality = 0` on non-null arrays), and exact array equality.
+ * `contains-all`, exact array equality, and empty-as-missing presence (`is-empty`, `is-null`, and `not-exists` match
+ * `NULL` or `cardinality = 0`; `is-not-null` and `exists` require a non-null array with `cardinality > 0`, matching
+ * `AbsentValues.AS_MISSING`).
  */
 @Suppress("LargeClass")
 internal class PostgresDatasetFilterCompiler(

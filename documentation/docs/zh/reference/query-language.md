@@ -135,7 +135,7 @@ outline: deep
 | `op` | 属性 | 匹配 |
 | --- | --- | --- |
 | `contains-all` | `field`，`values`：非空的标量数组 | 数组字段包含 `values` 中的每一个 |
-| `is-empty` | `field` | 数组字段为空 |
+| `is-empty` | `field` | 数组字段为空（在声明 `null-or-empty-as-missing` 的存储上也匹配 `null` 或缺失，见[存在性](#presence)） |
 | `element-match` | `field`，`predicate`：一个过滤 | 数组字段中有一个元素匹配 `predicate`，其中的字段相对于元素 |
 
 <!-- sample: fragment -->
@@ -158,7 +158,7 @@ outline: deep
 
 ### 存在性 {#presence}
 
-缺失的字段和显式的 `null` 都是 null；只有缺失的字段才是不存在。与某个值的比较、字符串操作符或范围，从不匹配 null 字段，而 `ne` 和 `not-in` 会匹配。在数组字段上，标量操作数匹配任意元素，带数组操作数的 `eq`（仅在进程内）匹配整个数组。`between` 要求由同一个元素满足两端，每个后端都是如此：`[2, 9]` 里没有 3 到 6 之间的元素。[相对日期](#relative-time)的窗口也是如此：只含昨天和明天的列表不匹配 `today`。用 `and` 连起来的两个比较是两个条件，可以各由一个元素满足：`gte` 3 加 `lte` 6 匹配 `[2, 9]`。存在性问的是字段的值，而不是它的元素：含 `null` 元素的数组（`[null, "x"]`）是存在且非 null 的，所以在每个后端上 `is-null` 都不匹配它，`is-not-null` 都匹配它。
+缺失的字段和显式的 `null` 都是 null；只有缺失的字段才是不存在。与某个值的比较、字符串操作符或范围，从不匹配 null 字段，而 `ne` 和 `not-in` 会匹配。在数组字段上，标量操作数匹配任意元素，带数组操作数的 `eq`（仅在进程内）匹配整个数组。`between` 要求由同一个元素满足两端，每个后端都是如此：`[2, 9]` 里没有 3 到 6 之间的元素。[相对日期](#relative-time)的窗口也是如此：只含昨天和明天的列表不匹配 `today`。用 `and` 连起来的两个比较是两个条件，可以各由一个元素满足：`gte` 3 加 `lte` 6 匹配 `[2, 9]`。存在性问的是字段的值，而不是它的元素：含 `null` 元素的数组（`[null, "x"]`）是存在且非 null 的，所以在每个后端上 `is-null` 都不匹配它，`is-not-null` 都匹配它。当存储的模型描述符将某个字段列在 `null-or-empty-as-missing` 约束下时（Elasticsearch、ClickHouse 数据集和 PostgreSQL 数据集），显式的 `null` 或空数组（`[]`）与缺失字段不可区分：`is-null`、`not-exists` 和 `is-empty` 都会匹配这三种情况，而 `is-not-null` 和 `exists` 要求字段非 `null` 且非空。
 
 | `op` | 属性 | 匹配 |
 | --- | --- | --- |

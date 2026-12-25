@@ -121,11 +121,11 @@ class AdmittedQuery<out Q : Any> internal constructor(
         get() = (query as? FilterCapable<*>)?.filter?.let(::tenantsRequiredBy)
 
     /**
-     * The one tenant every record [query] matches belongs to, or `null` when its filter does not pin one. Its filter
-     * pins a tenant when it requires a [TenantIdFilter]: alone, or among the operands of an `AND` (at any depth of
-     * `AND`s), as admission ANDs a caller's scope, all of one value. Any other shape (an `OR`, a `NOT`, several values)
-     * pins none, so a trusted cross-tenant query is never read as one tenant's. A backend whose order breaks ties by
-     * the tenant reads that key as a constant under a pinned tenant: it orders nothing and bounds nothing.
+     * The one tenant every record [query] matches belongs to, or `null` when [requiredTenants] does not narrow to a
+     * single tenant (unconstrained, several tenants, or contradictory tenant conjuncts). An `OR` pins a tenant only
+     * when every branch constrains to the same single tenant (or an enclosing `AND` intersects it down to one), so a
+     * trusted cross-tenant query is never read as one tenant's. A backend whose order breaks ties by the tenant reads
+     * that key as a constant under a pinned tenant: it orders nothing and bounds nothing.
      */
     @InternalWowApi
     val pinnedTenant: String?

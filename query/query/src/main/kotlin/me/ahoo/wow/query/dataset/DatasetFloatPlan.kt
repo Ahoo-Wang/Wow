@@ -14,30 +14,52 @@
 package me.ahoo.wow.query.dataset
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.query.AggregateIdFilter
+import me.ahoo.wow.api.query.AggregateIdsFilter
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.BetweenFilter
+import me.ahoo.wow.api.query.ContainsAllFilter
+import me.ahoo.wow.api.query.ContainsFilter
+import me.ahoo.wow.api.query.DeletionFilter
+import me.ahoo.wow.api.query.ElementMatchFilter
+import me.ahoo.wow.api.query.EndsWithFilter
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
+import me.ahoo.wow.api.query.IdFilter
+import me.ahoo.wow.api.query.IdsFilter
 import me.ahoo.wow.api.query.InFilter
+import me.ahoo.wow.api.query.IsEmptyFilter
+import me.ahoo.wow.api.query.IsEmptyStringFilter
+import me.ahoo.wow.api.query.IsNotEmptyStringFilter
+import me.ahoo.wow.api.query.IsNotNullFilter
+import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
+import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
+import me.ahoo.wow.api.query.OwnerIdFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.RelativeTimeFilter
+import me.ahoo.wow.api.query.SearchFilter
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.query.SpaceIdFilter
+import me.ahoo.wow.api.query.StartsWithFilter
+import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.toBigDecimalOrNull
-import me.ahoo.wow.query.filter.predicateField
 import me.ahoo.wow.query.schema.QueryViolation
 
 /**
@@ -192,10 +214,19 @@ object DatasetFloatPlan {
             is GreaterThanFilter, is GreaterThanOrEqualFilter, is LessThanFilter, is LessThanOrEqualFilter,
             is BetweenFilter,
             -> {
-                val col = columnOf(checkNotNull(filter.predicateField()))
+                val col = columnOf(filter.field)
                 if (isFloat(col)) target.putIfAbsent(columnName(col), col)
             }
-            else -> Unit
+            MatchAllFilter, MatchNoneFilter,
+            is IdFilter, is IdsFilter, is AggregateIdFilter, is AggregateIdsFilter,
+            is TenantIdFilter, is OwnerIdFilter, is SpaceIdFilter, is DeletionFilter,
+            is SearchFilter,
+            is ContainsFilter, is StartsWithFilter, is EndsWithFilter,
+            is ContainsAllFilter, is ElementMatchFilter,
+            is IsEmptyFilter, is IsEmptyStringFilter, is IsNotEmptyStringFilter,
+            is IsNullFilter, is IsNotNullFilter, is ExistsFilter, is NotExistsFilter,
+            is RelativeTimeFilter,
+            -> Unit
         }
     }
 

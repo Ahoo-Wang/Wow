@@ -139,9 +139,8 @@ class DatasetPlanningTest {
     )
 
     @Test
-    fun `SourceGrant models explicit decisions and conjoins strictly`() {
+    fun `SourceGrant models explicit decisions`() {
         val dept = EqualFilter(QueryField("department"), "sales")
-        val region = EqualFilter(QueryField("region"), "east")
         SourceGrant.of(MatchAllFilter).assert().isSameAs(SourceGrant.Trusted)
         SourceGrant.of(MatchNoneFilter).assert().isSameAs(SourceGrant.Denied)
         val restricted = SourceGrant.of(dept)
@@ -151,14 +150,6 @@ class DatasetPlanningTest {
 
         assertThrows<IllegalArgumentException> { SourceGrant.Restricted(MatchAllFilter) }
         assertThrows<IllegalArgumentException> { SourceGrant.Restricted(MatchNoneFilter) }
-
-        (SourceGrant.Trusted and SourceGrant.Trusted).assert().isSameAs(SourceGrant.Trusted)
-        (SourceGrant.Trusted and restricted).assert().isEqualTo(restricted)
-        (restricted and SourceGrant.Trusted).assert().isEqualTo(restricted)
-        (SourceGrant.Denied and SourceGrant.Trusted).assert().isSameAs(SourceGrant.Denied)
-        (restricted and SourceGrant.Denied).assert().isSameAs(SourceGrant.Denied)
-        (restricted and SourceGrant.Restricted(region))
-            .assert().isEqualTo(SourceGrant.Restricted(AndFilter(listOf(dept, region))))
     }
 
     @Test
