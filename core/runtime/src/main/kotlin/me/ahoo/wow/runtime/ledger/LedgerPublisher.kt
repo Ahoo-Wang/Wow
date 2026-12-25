@@ -50,6 +50,9 @@ import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -96,12 +99,17 @@ class LedgerPublishing @InternalWowApi constructor(
  *   a tenant's own.
  * - **When**: at once when an entry parks or spends its retries (the node's [ParkedNotifier]), and when an operator's
  *   ledger command acts on one ([parked], [resolved]); and on every [scan], every [LedgerPublishing.interval], the
- *   reconciliation loop: every entry whose partition this node runs ([ParkedOps.owns]) is published again, and an entry
- *   this node published that has since left the ledger, not to another owner, is published as resolved. A record that
- *   is lost (the broker down, the node killed) is so published again; one entry's failure does not stop the others. A
- *   resolution whose send failed is kept in memory as it was and sent again by each scan of this node, whether or
- *   not it still runs the partition, until it is delivered, the aggregate is published parked again first, or the
- *   node stops.
+ *   reconciliation loop: every new, changed, or unacknowledged entry whose partition this node runs ([ParkedOps.owns])
+ *   is published, each newly observed or changed entry gets a one-shot confirmation re-send after [confirm] (healing
+ *   short cross-node clock skew where ops ignored an older `recordedAt`), unchanged delivered entries are re-sent once
+ *   per [reconcile] period (phase-spread by key so steady-state drift reconciles never burst in one tick; initial scan,
+ *   restart, and gate reopen still publish all standing entries), and an entry this node published that has since left
+ *   the ledger, not to another owner, is published as resolved. Entries of [LedgerPublishing.context] itself are never
+ *   self-published by scans or notices (explicit operator answers still go out and remain tracked until resolved). A
+ *   record that is lost (the broker down, the node killed) is retried on the next scan or healed on drift
+ *   reconciliation; one entry's failure does not stop the others. A resolution whose send failed is kept in memory as
+ *   it was and sent again by each scan of this node, whether or not it still runs the partition, until it is delivered,
+ *   the aggregate is published parked again first, or the node stops.
  * - **Idempotence**: a record's request id is deterministic: a digest of the entry's ops id and its content, and of
  *   when this node first saw that content, so a record sent twice is one request to the ops aggregate, while an entry
  *   that comes back to an earlier content (an operator's request taken, say) is a new request. The ops aggregate
@@ -131,7 +139,15 @@ class LedgerPublisher internal constructor(
     private val available: (suspend () -> Boolean)? = null,
     /** How often [available] is asked. */
     private val availability: Duration = options.interval,
+    /** How often an unchanged delivered entry is re-sent for drift reconciliation. */
+    private val reconcile: Duration = RECONCILE_INTERVAL,
+    /** One-shot confirmation delay after a new or changed entry is first published, to heal cross-node clock skew. */
+    private val confirm: Duration = CONFIRM_DELAY,
 ) {
+    init {
+        require(reconcile >= 1.milliseconds) { "Drift reconciliation interval must be at least 1ms." }
+        require(!confirm.isNegative()) { "Confirmation delay must not be negative." }
+    }
     private val lock = Mutex()
 
     /** Whether the records are sent: always without [available], else as it last said. */
@@ -154,7 +170,13 @@ class LedgerPublisher internal constructor(
     @Volatile
     private var loop: Job? = null
 
-    private class Observed(val record: LedgerEntry, val at: Long, var pendingAnswer: String? = null)
+    private class Observed(
+        val record: LedgerEntry,
+        val at: Long,
+        var sentAt: Long? = null,
+        var confirmAt: Long? = null,
+        var pendingAnswer: String? = null,
+    )
 
     /**
      * The resolutions whose send failed, by key, each as it was built: every scan sends them again, the same record
@@ -177,6 +199,7 @@ class LedgerPublisher internal constructor(
      */
     @InternalWowApi
     suspend fun parked(view: ParkedView, answering: String? = null) {
+        if (answering == null && view.context == options.context) return
         if (open) lock.withLock { publishParked(view, answering) }
     }
 
@@ -219,13 +242,18 @@ class LedgerPublisher internal constructor(
     suspend fun scan() {
         if (!open) return
         lock.withLock {
+            // An ops-only host (such as ops-server) skips ledger reads completely while no operator answer is tracked.
+            if (published.isEmpty() && unsent.isEmpty() && parked.subscriptions.all { it.context == options.context }) {
+                return
+            }
             val seen = HashSet<ParkedKey>()
             var after: ParkedKey? = null
             do {
                 val page = parked.list(after = after, limit = ParkedOps.MAX_LIMIT)
                 page.entries.forEach { view ->
                     val key = ParkedKey(view.id, view.entry.ref)
-                    if (parked.owns(key.subscription, key.ref)) {
+                    if (view.context == options.context && key !in published) return@forEach
+                    if (parked.owns(view)) {
                         seen += key
                         if (!acting.containsKey(key)) {
                             publishParked(view)
@@ -241,13 +269,28 @@ class LedgerPublisher internal constructor(
                     unsent.remove(key)
                 }
             }
-            (published.keys - seen - acting.keys).forEach { key ->
-                val gone = published.getValue(key).record
-                // An entry whose partition moved to another node is that node's to publish now.
-                if (parked.get(key.subscription, key.ref) == null) {
-                    publishResolved(key, gone.failedAt, LedgerResolution.RESOLVED)
+            reconcileUnseen(seen)
+        }
+    }
+
+    private suspend fun reconcileUnseen(seen: Set<ParkedKey>) {
+        (published.keys - seen - acting.keys).forEach { key ->
+            val observed = published.getValue(key)
+            val current = parked.get(key.subscription, key.ref)
+            when {
+                current == null -> {
+                    publishResolved(key, observed.record.failedAt, LedgerResolution.RESOLVED)
+                    published.remove(key)
                 }
-                published.remove(key)
+                observed.pendingAnswer != null || observed.sentAt == null -> {
+                    // Retry an undelivered operator answer or send even when another node owns the partition;
+                    // once delivered, hand tracking back to that owner.
+                    publishParked(current)
+                    if (published[key]?.let { it.pendingAnswer == null && it.sentAt != null } == true) {
+                        published.remove(key)
+                    }
+                }
+                else -> published.remove(key)
             }
         }
     }
@@ -298,8 +341,13 @@ class LedgerPublisher internal constructor(
         if (now == open) {
             return
         }
-        open = now
         if (now) {
+            // Reset delivery timestamps (without dropping keys) so standing entries re-publish at once on catch-up
+            // while entries resolved while closed still emit RecordResolved (#10711).
+            lock.withLock {
+                published.values.forEach { it.sentAt = null }
+                open = true
+            }
             logger.info { "${options.context} takes the failure ledger now: $service publishes it (the ops publication)." }
             try {
                 scan()
@@ -309,15 +357,41 @@ class LedgerPublisher internal constructor(
                 logger.warn(failure) { "Failed to scan the ledger of $service for ${options.context}." }
             }
         } else {
+            open = false
             logger.info { "${options.context} does not take the failure ledger: $service stops publishing it." }
         }
     }
 
     private suspend fun publishParked(view: ParkedView, answering: String? = null) {
-        val entry = view.entry
-        val key = ParkedKey(view.id, entry.ref)
+        val key = ParkedKey(view.id, view.entry.ref)
         val now = clock.millis()
-        val record = LedgerEntry(
+        val record = entryOf(view, now)
+        // A parking published after a resolution not sent yet is a later one, which supersedes it.
+        unsent.remove(key)
+        val content = record.copyWith(recordedAt = 0)
+        val unchanged = published[key]?.takeIf { it.record == content }
+        val observed = unchanged ?: Observed(
+            content,
+            now,
+            confirmAt = if (confirm.isPositive()) now + confirm.inWholeMilliseconds else null,
+        )
+        published[key] = observed
+        // The scans publish an unchanged entry under the request id of its first publication: ops passes them over.
+        // An operator answer whose send failed stays pending on the entry until a scan delivers it (#9042).
+        val effectiveAnswer = if (unchanged != null) answering ?: unchanged.pendingAnswer else null
+        if (effectiveAnswer == null && !due(key, observed, now)) {
+            return
+        }
+        val answer = if (effectiveAnswer != null) "\nanswering:$effectiveAnswer" else ""
+        // The text the record is sent as ([trySend]), so an unchanged record keeps its request id.
+        val requestId = digest(key, CommandBodyJson.text(content) + answer, observed.at)
+        val sent = trySend(key, Ledger.RECORD_PARKED, mapOf(Ledger.ENTRY to record), requestId)
+        recordDelivery(observed, now, effectiveAnswer, sent)
+    }
+
+    private fun entryOf(view: ParkedView, now: Long): LedgerEntry {
+        val entry = view.entry
+        return LedgerEntry(
             service = service,
             context = view.context,
             subscription = entry.subscription.name,
@@ -341,22 +415,26 @@ class LedgerPublisher internal constructor(
             nextRetryAt = view.nextRetryAt,
             recordedAt = now,
         )
-        // A parking published after a resolution not sent yet is a later one, which supersedes it.
-        unsent.remove(key)
-        val content = record.copyWith(recordedAt = 0)
-        val unchanged = published[key]?.takeIf { it.record == content }
-        val observed = unchanged ?: Observed(content, now)
-        published[key] = observed
-        // The scans publish an unchanged entry under the request id of its first publication: ops passes them over.
-        // An operator answer whose send failed stays pending on the entry until a scan delivers it (#9042).
-        val effectiveAnswer = if (unchanged != null) answering ?: unchanged.pendingAnswer else null
-        val answer = if (effectiveAnswer != null) "\nanswering:$effectiveAnswer" else ""
-        // The text the record is sent as ([trySend]), so an unchanged record keeps its request id.
-        val requestId = digest(key, CommandBodyJson.text(content) + answer, observed.at)
-        val sent = trySend(key, Ledger.RECORD_PARKED, mapOf(Ledger.ENTRY to record), requestId)
+    }
+
+    private fun recordDelivery(observed: Observed, now: Long, effectiveAnswer: String?, sent: Boolean) {
+        if (sent) {
+            observed.sentAt = now
+            if (effectiveAnswer == null && observed.confirmAt?.let { now >= it } == true) {
+                observed.confirmAt = null
+            }
+        }
         if (effectiveAnswer != null) {
             observed.pendingAnswer = if (sent) null else effectiveAnswer
         }
+    }
+
+    private fun due(key: ParkedKey, observed: Observed, now: Long): Boolean {
+        val sentAt = observed.sentAt ?: return true
+        if (observed.confirmAt?.let { now >= it } == true) return true
+        val period = reconcile.inWholeMilliseconds
+        val phase = Math.floorMod(key.hashCode().toLong(), period)
+        return Math.floorDiv(now + phase, period) != Math.floorDiv(sentAt + phase, period)
     }
 
     private suspend fun publishResolved(key: ParkedKey, failedAt: Long?, outcome: String) {
@@ -419,6 +497,12 @@ class LedgerPublisher internal constructor(
         /** The operator of the records: the ledger, a framework component. */
         @JvmField
         val OPERATOR: Operator = Operator.system("ledger")
+
+        /** How often an unchanged delivered entry is re-sent for drift reconciliation (#10711). */
+        val RECONCILE_INTERVAL: Duration = 24.hours
+
+        /** One-shot confirmation delay after a new or changed entry is first published (#10711). */
+        val CONFIRM_DELAY: Duration = 5.minutes
 
         private val logger = KotlinLogging.logger {}
     }

@@ -41,10 +41,11 @@ import java.time.Instant
  * One service's entry of one parked aggregate, its id a hash of the entry's service, context, subscription and
  * aggregate (`Ledger.parkedId`): the read model of the owning service's failure ledger, and where an operator acts on it.
  *
- * - **Records**: the owning service publishes the entry as it stands ([RecordParked]), again on every scan, and that
- *   it is resolved ([RecordResolved]). A record that says what the entry holds already changes nothing, so the scans
- *   leave the log as it is; a record of a parking at or before the latest one resolved (one a scan sent before the
- *   resolution, delivered after it), and one published before the record the entry holds, change nothing either.
+ * - **Records**: the owning service publishes the entry as it stands ([RecordParked]), on changes and on periodic
+ *   drift reconciliation, and that it is resolved ([RecordResolved]). A record that says what the entry holds already
+ *   changes nothing, so drift reconciliations leave the log as it is; a record of a parking at or before the latest
+ *   one resolved (one sent before the resolution, delivered after it), and one published before the record the entry
+ *   holds, change nothing either.
  *   A record, the parking or the resolution, whose service, context, subscription and aggregate do not hash to the
  *   entry's id, or that names another entry than the one recorded under that id, is refused
  *   ([ParkedRejections.MISMATCHED]): two entries never merge.

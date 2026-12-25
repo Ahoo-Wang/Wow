@@ -994,7 +994,7 @@
   }, {
     "name" : "wow.ops.publish.interval",
     "type" : "java.time.Duration",
-    "description" : "How often the node scans its ledger and publishes it; an entry is also published at once when it parks.",
+    "description" : "How often the node scans its ledger for new, changed, resolved, or unacknowledged entries (new or changed entries get a one-shot 5-minute confirmation re-send, and unchanged delivered entries are re-sent once every 24 hours for drift reconciliation); an entry is also published at once when it parks.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.PublishProperties",
     "defaultValue" : "PT30S"
   }, {

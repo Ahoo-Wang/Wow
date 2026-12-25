@@ -409,7 +409,7 @@ Publishing the failure ledger to the ops context.
 | --- | --- | --- | --- |
 | `wow.ops.publish.context` | `String` | `ops` | The ops context the ledger is published to, a context name (lower-case letters, digits and hyphens, starting with a letter): its command topic is named after it, so another name would never be found, and `auto` would never publish. Another name refuses the start. |
 | `wow.ops.publish.enabled` | `Switch` | `auto` | Whether the node publishes its failure ledger to the ops context: `auto` (the default) while the ops context's command topic exists on the node's transport, which the ops service creates once it is deployed, checked at start and every `wow.kafka.topics.partition-refresh-interval`, and not at all without a transport; `true` always, which needs a transport; `false` never. |
-| `wow.ops.publish.interval` | `Duration` | `PT30S` | How often the node scans its ledger and publishes it; an entry is also published at once when it parks. |
+| `wow.ops.publish.interval` | `Duration` | `PT30S` | How often the node scans its ledger for new, changed, resolved, or unacknowledged entries (new or changed entries get a one-shot 5-minute confirmation re-send, and unchanged delivered entries are re-sent once every 24 hours for drift reconciliation); an entry is also published at once when it parks. |
 
 ## `wow.ops.webhook`
 

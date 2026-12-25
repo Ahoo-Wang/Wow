@@ -563,6 +563,9 @@ class SubscriptionRuntime internal constructor(
     fun stalled(now: Long = System.nanoTime()): List<StalledPartition> =
         running?.workers?.values?.let { stalls.of(it, now) }.orEmpty()
 
+    internal suspend fun runsPartitionOf(entry: ParkedAggregate): Boolean =
+        running?.workers?.containsKey(entry.subscription.name to source.partitionOf(entry)) == true
+
     /**
      * Where an operator's action on [subscription]'s [ref] runs: the worker where its parked entry's later entries are
      * ([EntrySource.partitionOf]), else its ref's; [Place.NotParked] for an aggregate not parked that the source places
