@@ -13,13 +13,13 @@
 
 package me.ahoo.wow.cosec
 
-import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.spi.json.WowJson
 import org.springframework.web.reactive.function.server.ServerRequest
 import tools.jackson.core.JacksonException
+import tools.jackson.core.StreamReadFeature
 import tools.jackson.databind.JsonNode
 import java.time.Clock
 import java.util.Base64
@@ -29,9 +29,11 @@ import java.util.Base64
  * outside CoSec's public WebFlux filter chain, such as the internal partial-evaluation endpoint
  * `POST /wow/internal/access/resolve`.
  *
- * Unlike bare `Wow-Call` vouched service callers (which strip `roles` and custom `attributes`), this resolver preserves
- * the principal's full `roles`, `app`, `space`, `tenant`, and custom `attributes`/`claims` while failing closed
- * (returning `null`) on missing, malformed, unsupported-version, blank-subject, or expired headers.
+ * An identity header is read by its published format: unpadded base64url JSON with version `1`, required members
+ * `tenant` (mapping CoSec's default tenant `(0)` to [CoSecCallerOptions.defaultTenant]), `sub`, `scope` (`app`,
+ * `space`), `roles`, `auth` (`method`, `jti`, unexpired `exp`), `iat`, `rid`, and optional `claims` and `crit`.
+ * An identity missing a required member, carrying a malformed member, expired, or naming a critical extension this
+ * resolver does not handle is refused (`null`).
  */
 @ExperimentalWowApi
 class CoSecIdentityCallerResolver(
@@ -46,48 +48,37 @@ class CoSecIdentityCallerResolver(
     }
 
     /** Parses a raw `CoSec-Identity` header value into a full [Caller], or `null` when invalid or expired. */
-    fun parseHeader(header: String): Caller? = try {
-        parseNode(WowJson.mapper.readTree(Base64.getUrlDecoder().decode(header)))
-    } catch (_: IllegalArgumentException) {
-        null
-    } catch (_: JacksonException) {
-        null
+    fun parseHeader(header: String): Caller? {
+        if (header.isEmpty() || header.length > MAX_HEADER_BYTES || header.endsWith('=')) return null
+        return try {
+            val node = JSON_READER.readTree(Base64.getUrlDecoder().decode(header)) ?: return null
+            parseNode(node)
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: JacksonException) {
+            null
+        }
     }
 
     private fun parseNode(node: JsonNode): Caller? {
-        if (!node.isObject || !isSupportedVersion(node.get("v"))) return null
-        val subject = node.get("sub")?.takeIf { it.isString }?.asString()?.takeIf { it.isNotBlank() }
-            ?: return null
-        val exp = node.get("auth")?.get("exp")
-            ?.takeIf { it.isIntegralNumber && it.canConvertToLong() }
-            ?.longValue()
-            ?: return null
+        if (!node.isObject || !isSupportedVersion(node.get("v")) || !checkCrit(node.get("crit"), node)) return null
+        val rawTenant = readNonBlankText(node.get("tenant")) ?: return null
+        val subject = readNonBlankText(node.get("sub")) ?: return null
+        val scope = readScope(node.get("scope")) ?: return null
+        val roles = readRoles(node.get("roles")) ?: return null
+        val exp = readAuthExpiry(node.get("auth")) ?: return null
         if (exp <= clock.instant().epochSecond) return null
+        if (readSeconds(node.get("iat")) == null || readNonBlankText(node.get("rid")) == null) return null
+        val claims = readClaims(node.get("claims")) ?: return null
 
-        val rawTenant = node.get("tenant")?.takeIf { it.isString }?.asString()?.takeIf { it.isNotBlank() }
-        val tenantId = rawTenant?.takeUnless { it == CoSecIdentity.DEFAULT_TENANT } ?: options.defaultTenant
-        val roles = readRoles(node.get("roles"))
-        val scopeNode = node.get("scope")
-        val app = scopeNode?.get("app")?.takeIf { it.isString }?.asString()?.trim()?.ifEmpty { null }
-        val space = scopeNode?.get("space")?.takeIf { it.isString }?.asString()?.trim()?.ifEmpty { null }
-        val tenantLevel = roles.any { it in options.tenantRoles }
-        val crossScope = tenantId == Caller.PLATFORM_TENANT && roles.any { it in options.crossScopeRoles }
-
-        val attributes = LinkedHashMap<String, List<String>>()
-        if (roles.isNotEmpty()) {
-            attributes[Caller.ROLES] = roles
-        }
-        readAttributes(node.get("attributes"), attributes)
-        if (app != null) {
-            attributes[Caller.APP] = listOf(app)
-        }
-        return Caller(
-            tenantId = tenantId,
-            scope = Scope(ownerId = subject.takeUnless { tenantLevel }, spaceId = space),
+        return CoSecCallerResolver.buildCaller(
+            options = options,
+            rawTenant = rawTenant,
             subject = subject,
-            crossScope = crossScope,
-            attributes = attributes,
-            service = false,
+            rawRoles = roles,
+            rawApp = scope.first,
+            rawSpace = scope.second,
+            claims = claims,
         )
     }
 
@@ -97,45 +88,130 @@ class CoSecIdentityCallerResolver(
             version.canConvertToInt() &&
             version.intValue() == SUPPORTED_VERSION
 
-    private fun readRoles(node: JsonNode?): List<String> {
-        if (node == null || !node.isArray) return emptyList()
-        return buildList(node.size()) {
-            for (item in node) {
-                if (item.isString) {
-                    item.asString().trim().takeIf { it.isNotEmpty() }?.let(::add)
-                }
-            }
-        }.distinct().sorted()
+    private fun checkCrit(crit: JsonNode?, root: JsonNode): Boolean {
+        if (crit == null) return true
+        if (!crit.isArray) return false
+        val seen = HashSet<String>(crit.size() * 2)
+        for (item in crit) {
+            if (!item.isString) return false
+            val path = item.asString()
+            if (path !in SUPPORTED_CRIT_MEMBERS || !seen.add(path) || !hasMemberPath(root, path)) return false
+        }
+        return true
     }
 
-    private fun readAttributes(node: JsonNode?, target: MutableMap<String, List<String>>) {
-        if (node == null || !node.isObject) return
-        node.properties().forEach { (key, value) ->
-            if (key.isBlank() || key in RESERVED) return@forEach
-            val parsed = parseAttributeValues(value)
+    private fun hasMemberPath(root: JsonNode, path: String): Boolean {
+        var current: JsonNode? = root
+        for (segment in path.split('.')) {
+            current = current?.get(segment) ?: return false
+        }
+        return true
+    }
+
+    private fun readText(node: JsonNode?): String? =
+        node?.takeIf { it.isString }?.asString()?.takeIf(::isWellFormed)
+
+    private fun readNonEmptyText(node: JsonNode?): String? =
+        readText(node)?.takeIf { it.isNotEmpty() }
+
+    private fun readNonBlankText(node: JsonNode?): String? =
+        readText(node)?.takeIf { it.isNotBlank() }
+
+    private fun readSeconds(node: JsonNode?): Long? {
+        if (node == null || !node.isIntegralNumber || !node.canConvertToLong()) return null
+        val seconds = node.longValue()
+        return seconds.takeIf { it in 0L..MAX_SECONDS }
+    }
+
+    private fun readAuthExpiry(authNode: JsonNode?): Long? {
+        if (authNode == null || !authNode.isObject) return null
+        if (readNonEmptyText(authNode.get("method")) == null) return null
+        if (readNonEmptyText(authNode.get("jti")) == null) return null
+        return readSeconds(authNode.get("exp"))
+    }
+
+    private fun readScope(scopeNode: JsonNode?): Pair<String, String>? {
+        if (scopeNode == null || !scopeNode.isObject) return null
+        val app = readText(scopeNode.get("app")) ?: return null
+        val space = readText(scopeNode.get("space")) ?: return null
+        return app to space
+    }
+
+    private fun readRoles(node: JsonNode?): List<String>? {
+        if (node == null || !node.isArray) return null
+        val roles = LinkedHashSet<String>(node.size() * 2)
+        for (item in node) {
+            val role = readNonEmptyText(item) ?: return null
+            if (!roles.add(role)) return null
+        }
+        return roles.toList()
+    }
+
+    private fun readClaims(node: JsonNode?): Map<String, List<String>>? {
+        if (node == null) return emptyMap()
+        if (!node.isObject) return null
+        val claims = LinkedHashMap<String, List<String>>()
+        for ((key, value) in node.properties()) {
+            if (key.isEmpty()) return null
+            val parsed = readClaimValue(value) ?: return null
             if (parsed.isNotEmpty()) {
-                target[key] = parsed
+                claims[key] = parsed
             }
         }
+        return claims
     }
 
-    private fun parseAttributeValues(value: JsonNode): List<String> = when {
-        value.isArray -> parseAttributeArray(value)
-        value.isString -> value.asString().split(',').map(String::trim).filter(String::isNotEmpty).distinct()
-        value.isValueNode && !value.isNull -> listOf(value.asString().trim()).filter(String::isNotEmpty)
-        else -> emptyList()
-    }
-
-    private fun parseAttributeArray(array: JsonNode): List<String> = buildList(array.size()) {
-        for (item in array) {
-            if (item.isValueNode && !item.isNull) {
-                item.asString().trim().takeIf { it.isNotEmpty() }?.let(::add)
-            }
+    private fun readClaimValue(value: JsonNode): List<String>? = when {
+        value.isString -> {
+            val text = value.asString()
+            if (text.length > MAX_CLAIM_LENGTH) null else CoSecCallerResolver.valuesOf(text)
         }
-    }.distinct()
+        value.isBoolean -> listOf(value.booleanValue().toString())
+        value.isIntegralNumber -> if (value.canConvertToLong()) listOf(value.longValue().toString()) else null
+        value.isNumber -> {
+            val number = value.doubleValue()
+            if (number.isFinite()) listOf(number.toString()) else null
+        }
+        else -> null
+    }
+
+    private fun isWellFormed(text: CharSequence): Boolean {
+        var index = 0
+        while (index < text.length) {
+            val ch = text[index]
+            if (ch.isSurrogate()) {
+                if (!ch.isHighSurrogate() || index + 1 >= text.length || !text[index + 1].isLowSurrogate()) {
+                    return false
+                }
+                index++
+            }
+            index++
+        }
+        return true
+    }
 
     private companion object {
         const val SUPPORTED_VERSION = 1
-        val RESERVED = setOf(Caller.ROLES, Caller.APP)
+        const val MAX_HEADER_BYTES = 8192
+        const val MAX_CLAIM_LENGTH = 1024
+        const val MAX_SECONDS = 253_402_300_799L
+        val SUPPORTED_CRIT_MEMBERS = setOf(
+            "v",
+            "tenant",
+            "sub",
+            "scope",
+            "scope.app",
+            "scope.space",
+            "roles",
+            "auth",
+            "auth.method",
+            "auth.jti",
+            "auth.exp",
+            "iat",
+            "rid",
+            "claims",
+            "crit",
+        )
+        val JSON_READER = WowJson.mapper.reader().with(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
     }
 }

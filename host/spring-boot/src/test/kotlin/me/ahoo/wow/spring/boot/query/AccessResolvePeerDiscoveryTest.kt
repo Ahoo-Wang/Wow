@@ -89,9 +89,7 @@ import org.junit.jupiter.api.assertThrows
 import org.springframework.mock.env.MockEnvironment
 import tools.jackson.databind.node.ObjectNode
 import java.net.URI
-import java.nio.charset.StandardCharsets
-import java.time.Instant
-import java.util.Base64
+import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -123,18 +121,13 @@ class AccessResolvePeerDiscoveryTest {
         ),
     )
 
-    private fun cosecIdentityHeader(subject: String, region: String): String {
-        val payload = linkedMapOf<String, Any>(
-            "v" to 1,
-            "sub" to subject,
-            "tenant" to "t1",
-            "roles" to listOf("analyst"),
-            "attributes" to mapOf("region" to listOf(region)),
-            "auth" to mapOf("exp" to Instant.now().epochSecond + 300),
-        )
-        val json = WowJson.mapper.writeValueAsString(payload)
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray(StandardCharsets.UTF_8))
-    }
+    private fun cosecIdentityHeader(subject: String, region: String): String = CoSecIdentity(
+        subject = subject,
+        roles = listOf("analyst"),
+        tenant = "t1",
+        ttl = Duration.ofMinutes(5),
+        attributes = mapOf("region" to listOf(region)),
+    ).header()
 
     private fun startCrmInternalPort(hits: AtomicInteger): InternalPort {
         val policy = accessPolicy<CustomerState> {

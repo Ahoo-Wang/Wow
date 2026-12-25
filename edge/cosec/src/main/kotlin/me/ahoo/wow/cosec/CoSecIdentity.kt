@@ -37,6 +37,11 @@ import java.util.UUID
  * `schema/cosec-identity.schema.json`): CoSec's own codec is its internal API, which only CoSec's modules use. The
  * services' tests that run behind CoSec's gateway mode read it through CoSec's own pipeline, so a change of the format
  * fails them. It is a test's and a developer's tool, never a gateway's: a service believes whoever sends it.
+ *
+ * [attributes] are written under CoSec's `claims` member as comma-joined scalar strings (matching how
+ * [CoSecCallerResolver] and [CoSecIdentityCallerResolver] read multi-valued claims): each key must be non-empty, each
+ * value list must be non-empty with non-blank entries containing no comma, and each joined claim value must not exceed
+ * 1,024 characters.
  */
 @ExperimentalWowApi
 class CoSecIdentity(
@@ -48,6 +53,20 @@ class CoSecIdentity(
     val ttl: Duration = Duration.ofHours(1),
     val attributes: Map<String, List<String>> = emptyMap(),
 ) {
+    init {
+        attributes.forEach { (key, values) ->
+            require(key.isNotEmpty()) { "A claim name is not empty." }
+            require(values.isNotEmpty()) { "Claim '$key' has at least one value." }
+            values.forEach { value ->
+                require(value.isNotBlank()) { "Claim '$key' contains no blank value." }
+                require(',' !in value) { "Claim '$key' contains no comma." }
+            }
+            require(values.joinToString(",").length <= MAX_CLAIM_LENGTH) {
+                "Claim '$key' exceeds $MAX_CLAIM_LENGTH characters."
+            }
+        }
+    }
+
     /** The header's value, its token valid for [ttl] from now. */
     fun header(): String {
         val now = Instant.now()
@@ -67,7 +86,7 @@ class CoSecIdentity(
             "rid" to UUID.randomUUID().toString(),
         )
         if (attributes.isNotEmpty()) {
-            identity["attributes"] = attributes
+            identity["claims"] = attributes.mapValues { (_, values) -> values.joinToString(",") }
         }
         return Base64.getUrlEncoder().withoutPadding().encodeToString(WowJson.mapper.writeValueAsBytes(identity))
     }
@@ -81,5 +100,7 @@ class CoSecIdentity(
 
         /** CoSec's default tenant, `(0)`, which a principal of no tenant is in. */
         const val DEFAULT_TENANT: String = "(0)"
+
+        private const val MAX_CLAIM_LENGTH: Int = 1024
     }
 }

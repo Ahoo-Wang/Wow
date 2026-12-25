@@ -57,8 +57,7 @@ import org.springframework.mock.web.reactive.function.server.MockServerRequest
 import org.springframework.mock.web.server.MockServerWebExchange
 import org.springframework.test.web.reactive.server.WebTestClient
 import org.springframework.web.reactive.function.server.ServerRequest
-import java.time.Instant
-import java.util.Base64
+import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
 
 class CoSecAccessResolveDecoratingCallerTest {
@@ -187,16 +186,16 @@ class CoSecAccessResolveDecoratingCallerTest {
             val resolveCaller = NodeInternalPort.accessResolveCallerResolver(listOf(dedicated.resolver), primary)
             val client = accessResolveClient(resolveCaller)
 
-            // Even if CoSec-Identity carries a spoofed visibleAll=true claim, VisibilityDecorator strips it
+            // Even if CoSec-Identity carries a visibleAll=true claim, VisibilityDecorator strips it
             // and injects authoritative visibleMembers, and TeamDecorator (via BeanPostProcessor) appends team.
-            val identityHeader = encodeIdentity(
+            val identityHeader = CoSecIdentity(
                 subject = "user-42",
-                tenant = "acme",
                 roles = listOf("(employee)"),
+                tenant = "acme",
                 app = "web",
+                ttl = Duration.ofHours(1),
                 attributes = mapOf("visibleAll" to listOf("true")),
-                exp = Instant.now().epochSecond + 3600,
-            )
+            ).header()
             val body = postAccessResolve(client, identityHeader)
                 .expectStatus().isOk
                 .expectBody(String::class.java)
@@ -215,11 +214,11 @@ class CoSecAccessResolveDecoratingCallerTest {
 
             // Missing or expired CoSec-Identity fails closed with 401.
             postAccessResolve(client, identityHeader = null).expectStatus().isUnauthorized
-            val expiredHeader = encodeIdentity(
+            val expiredHeader = CoSecIdentity(
                 subject = "user-42",
                 tenant = "acme",
-                exp = Instant.now().epochSecond - 60,
-            )
+                ttl = Duration.ofSeconds(-60),
+            ).header()
             postAccessResolve(client, expiredHeader).expectStatus().isUnauthorized
         }
     }
@@ -273,11 +272,11 @@ class CoSecAccessResolveDecoratingCallerTest {
 
     @Test
     fun `access resolve fails closed when DecoratingCallerResolver denies or throws and cleans up attributes`() {
-        val validHeader = encodeIdentity(
+        val validHeader = CoSecIdentity(
             subject = "user-42",
             tenant = "acme",
-            exp = Instant.now().epochSecond + 3600,
-        )
+            ttl = Duration.ofHours(1),
+        ).header()
 
         runner.withConfiguration(AutoConfigurations.of(DenyingAutoConfig::class.java)).run { context ->
             val dedicated = context.getBean(AccessResolveCallerResolver::class.java)
@@ -298,12 +297,12 @@ class CoSecAccessResolveDecoratingCallerTest {
 
     @Test
     fun `access resolve uses plain CoSec-Identity directly when no CoSec DecoratingCallerResolver is registered`() {
-        val validHeader = encodeIdentity(
+        val validHeader = CoSecIdentity(
             subject = "user-99",
-            tenant = "acme",
             roles = listOf("analyst"),
-            exp = Instant.now().epochSecond + 3600,
-        )
+            tenant = "acme",
+            ttl = Duration.ofHours(1),
+        ).header()
 
         // Plain CoSecCallerResolver without decorators.
         runner.run { context ->
@@ -344,30 +343,5 @@ class CoSecAccessResolveDecoratingCallerTest {
             .header(CoSecIdentity.HEADER, header)
             .exchange(exchange)
             .build()
-    }
-
-    private fun encodeIdentity(
-        subject: String,
-        tenant: String,
-        roles: List<String> = emptyList(),
-        app: String? = null,
-        attributes: Map<String, List<String>> = emptyMap(),
-        exp: Long,
-    ): String {
-        val payload = linkedMapOf<String, Any>(
-            "v" to 1,
-            "sub" to subject,
-            "tenant" to tenant,
-            "roles" to roles,
-            "auth" to mapOf("exp" to exp),
-        )
-        if (app != null) {
-            payload["scope"] = mapOf("app" to app)
-        }
-        if (attributes.isNotEmpty()) {
-            payload["attributes"] = attributes
-        }
-        val bytes = WowJson.mapper.writeValueAsBytes(payload)
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     }
 }

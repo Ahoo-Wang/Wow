@@ -127,6 +127,10 @@ class CoSecCallerResolverTest {
         // A role in another space is not the principal's in this request's scope.
         callerOf("emma;acme;employee@s1", resolver = tenantLevel)!!.scope.assert().isEqualTo(Scope("emma"))
         callerOf("bob;acme;buyer", resolver = tenantLevel)!!.scope.assert().isEqualTo(Scope("bob"))
+        // Role identifiers are matched verbatim without trimming.
+        val padded = tenantLevel.callerOf(handBuilt("emma", roles = listOf(" employee ")))!!
+        padded.roles.assert().containsExactly(" employee ")
+        padded.scope.assert().isEqualTo(Scope("emma"))
     }
 
     @Test
