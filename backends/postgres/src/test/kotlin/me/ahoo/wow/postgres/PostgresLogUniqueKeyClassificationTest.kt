@@ -176,7 +176,7 @@ class PostgresLogUniqueKeyClassificationTest {
         if (failCatalog) {
             val catalogStatement = mockk<PreparedStatement>(relaxed = true)
             every { catalogStatement.executeQuery() } throws SQLException("catalog unreadable", "42501")
-            every { connection.prepareStatement(match { "pg_index" in it }) } returns catalogStatement
+            every { connection.prepareStatement(match { "pg_constraint" in it }) } returns catalogStatement
         }
 
         if (singleSequences.isNotEmpty()) {

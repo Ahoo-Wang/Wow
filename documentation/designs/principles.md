@@ -57,7 +57,7 @@
   解：决定途中调用别的聚合，是另一个命令，各自提交。
 - 〔最新的状态〕凭缓存或快照作出的提交、拒绝与“没有变化”，都经日志确认没有更新的版本。守 `KernelStateCacheTest` `KernelClusterTest`。缺 模拟里也判“没有变化”。
   解：成组决定可以依据前一条刚算出的状态；前一条没写成，后面的重来。
-- 〔最新的状态〕所依赖的唯一约束不在，就一条也写不进去，并点名缺哪个：`auto` 与 `validate` 在启动时拒绝，`none` 最迟在第一次写时拒绝。核对约束本身，不只核对名字。守 `PostgresKeysValidateTest` `MongoStoreDdlTest`（只管 `auto` 与 `validate`）。缺▲ `none` 下撤掉约束，每种存储都写不进去。
+- 〔最新的状态〕所依赖的唯一约束不在，就一条也写不进去，并点名缺哪个：`auto` 与 `validate` 在启动时拒绝，`none` 最迟在第一次写时拒绝。核对约束本身，不只核对名字。守 `PostgresKeysValidateTest` `PostgresNoneKeysTest` `MongoStoreDdlTest` `MongoNoneKeysTest`。
   解：节点运行时有人把表删掉，属于绕过 Wow 改数据，在前提之外。
 - 〔一次提交全部事件〕一个命令的事件与它设的定时，要么全部提交，要么一个也没有；读的人看不到一半。缺▲ 合同测试里提交多个事件，写到一半断开，再读只有全部或没有。
 

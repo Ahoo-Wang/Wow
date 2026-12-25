@@ -32,13 +32,13 @@ internal class PostgresTypeRefusals(
     private val catalog: PostgresLogCatalog,
 ) {
     /**
-     * [type]'s refusal, when the store cannot take it: [PostgresLogCatalog.tableOf]'s [IllegalStateException], or a
-     * privilege the store's account lacks to make sure of the table (`42501`: its schema's CREATE, the format table's,
-     * the catalogs' reads), naming the table and what PostgreSQL refused. Before a statement of the chunk, nothing of
-     * the type's streams was sent. Without [grants] (the re-check after a `42P01` once a statement of the chunk may
-     * have committed some), a `42501` — direct or wrapped by `ensureRecord` — is thrown, never a refusal. Without
-     * [refuse] (a type that already ran in an earlier partition of the chunk), every refusal of [type] is thrown so
-     * already-committed streams stay unknown (#8202).
+     * [type]'s refusal, when the store cannot take it: [PostgresLogCatalog.tableOf]'s or
+     * [PostgresLogCatalog.requireKeys]'s [IllegalStateException], or a privilege the store's account lacks to make sure
+     * of the table (`42501`: its schema's CREATE, the format table's, the catalogs' reads), naming the table and what
+     * PostgreSQL refused. Before a statement of the chunk, nothing of the type's streams was sent. Without [grants]
+     * (the re-check after a `42P01` once a statement of the chunk may have committed some), a `42501` — direct or
+     * wrapped by `ensureRecord` — is thrown, never a refusal. Without [refuse] (a type that already ran in an earlier
+     * partition of the chunk), every refusal of [type] is thrown so already-committed streams stay unknown (#8202).
      */
     fun refusalOf(
         connection: Connection,
@@ -47,7 +47,7 @@ internal class PostgresTypeRefusals(
         refuse: Boolean = true,
     ): IllegalStateException? {
         if (!refuse) {
-            catalog.tableOf(connection, type)
+            catalog.requireKeys(connection, catalog.tableOf(connection, type))
             return null
         }
         return ensureRefusal(connection, type, grants)
@@ -55,7 +55,7 @@ internal class PostgresTypeRefusals(
 
     private fun ensureRefusal(connection: Connection, type: AggregateType, grants: Boolean): IllegalStateException? =
         try {
-            catalog.tableOf(connection, type)
+            catalog.requireKeys(connection, catalog.tableOf(connection, type))
             null
         } catch (refused: IllegalStateException) {
             if (!grants && causesOf(refused).any { it is SQLException && it.sqlState == INSUFFICIENT_PRIVILEGE }) {

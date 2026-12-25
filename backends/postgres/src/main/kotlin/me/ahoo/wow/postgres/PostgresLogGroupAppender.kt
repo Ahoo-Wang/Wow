@@ -95,9 +95,10 @@ internal class PostgresLogGroupAppender(
      * chunks before it answered stands.
      *
      * **Unwritable**. A stream whose aggregate's table the store, as it now stands, cannot make sure of (the
-     * [IllegalStateException] of [PostgresLogCatalog.tableOf]: a table missing under `ddl: validate`, a format or a
-     * registry record it cannot take) is [AppendOutcome.Unwritable] with it, and its chunk goes on with the other
-     * types; a chunk of such streams alone sends nothing. A table gone under the statement (`42P01`) that the store
+     * [IllegalStateException] of [PostgresLogCatalog.tableOf] or [PostgresLogCatalog.requireKeys]: missing under
+     * `ddl: validate`, missing its unique keys under `ddl: none`, or a format or registry record it cannot take) is
+     * [AppendOutcome.Unwritable] with it, and its chunk goes on with the other types; a chunk of such streams alone
+     * sends nothing. A table gone under the statement (`42P01`) that the store
      * then cannot make sure of again, or that still does not exist (`ddl: none`), is answered so too, the chunk's other
      * types appended again without it; so is a table the store's account may not insert into or read, read after
      * PostgreSQL refused the statement for a privilege (`42501`), which ran nothing ([appendRefusing]); not for a grant
