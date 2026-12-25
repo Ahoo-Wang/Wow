@@ -105,7 +105,7 @@ data class ClickHouseMaterializedView(
                         index++
                     }
                     ch == '\'' -> index = appendStringLiteral(unwrapped, index, out)
-                    ch == '`' || ch == '"' -> index = appendNormalizedIdentifier(unwrapped, index, ch, out)
+                    ch == '`' || ch == '"' -> index = appendNormalizedIdentifier(unwrapped, index, out)
                     else -> {
                         out.append(ch)
                         index++
@@ -134,8 +134,7 @@ data class ClickHouseMaterializedView(
             while (index < text.length) {
                 val ch = text[index]
                 when {
-                    ch == '\'' -> index = skipQuoted(text, index, '\'')
-                    ch == '`' || ch == '"' -> index = skipQuoted(text, index, ch)
+                    ClickHouseSql.isQuote(ch) -> index = skipQuoted(text, index)
                     ch == '(' -> {
                         depth++
                         index++
@@ -152,13 +151,13 @@ data class ClickHouseMaterializedView(
         }
 
         private fun appendStringLiteral(text: String, start: Int, out: StringBuilder): Int {
-            val end = skipQuoted(text, start, '\'')
+            val end = skipQuoted(text, start)
             out.append(text, start, end)
             return end
         }
 
-        private fun appendNormalizedIdentifier(text: String, start: Int, quote: Char, out: StringBuilder): Int {
-            val (name, end) = readQuoted(text, start, quote)
+        private fun appendNormalizedIdentifier(text: String, start: Int, out: StringBuilder): Int {
+            val (name, end) = readQuoted(text, start)
             if (SIMPLE_IDENTIFIER.matches(name)) {
                 out.append(name)
             } else {
@@ -167,42 +166,13 @@ data class ClickHouseMaterializedView(
             return end
         }
 
-        private fun skipQuoted(text: String, start: Int, quote: Char): Int {
-            var index = start + 1
-            while (index < text.length) {
-                val ch = text[index]
-                when {
-                    ch == '\\' && index + 1 < text.length -> index += 2
-                    ch == quote && index + 1 < text.length && text[index + 1] == quote -> index += 2
-                    ch == quote -> return index + 1
-                    else -> index++
-                }
-            }
-            return text.length
-        }
+        private fun skipQuoted(text: String, start: Int): Int =
+            ClickHouseSql.scanQuoted(text, start)?.plus(1) ?: text.length
 
-        private fun readQuoted(text: String, start: Int, quote: Char): Pair<String, Int> {
+        private fun readQuoted(text: String, start: Int): Pair<String, Int> {
             val out = StringBuilder()
-            var index = start + 1
-            while (index < text.length) {
-                val ch = text[index]
-                when {
-                    ch == '\\' && index + 1 < text.length -> {
-                        out.append(text[index + 1])
-                        index += 2
-                    }
-                    ch == quote && index + 1 < text.length && text[index + 1] == quote -> {
-                        out.append(quote)
-                        index += 2
-                    }
-                    ch == quote -> return out.toString() to (index + 1)
-                    else -> {
-                        out.append(ch)
-                        index++
-                    }
-                }
-            }
-            return out.toString() to text.length
+            val next = ClickHouseSql.scanQuoted(text, start, out)?.plus(1) ?: text.length
+            return out.toString() to next
         }
 
         /** Lightweight cursor over a ClickHouse `CREATE MATERIALIZED VIEW` header. */
@@ -259,7 +229,7 @@ data class ClickHouseMaterializedView(
             fun skipStringLiteral(): Boolean {
                 skipWhitespace()
                 if (pos >= text.length || text[pos] != '\'') return false
-                pos = skipQuoted(text, pos, '\'')
+                pos = skipQuoted(text, pos)
                 return true
             }
 
@@ -286,7 +256,7 @@ data class ClickHouseMaterializedView(
                 if (pos >= text.length) return null
                 val ch = text[pos]
                 if (ch == '`' || ch == '"') {
-                    val (name, next) = readQuoted(text, pos, ch)
+                    val (name, next) = readQuoted(text, pos)
                     pos = next
                     return name
                 }

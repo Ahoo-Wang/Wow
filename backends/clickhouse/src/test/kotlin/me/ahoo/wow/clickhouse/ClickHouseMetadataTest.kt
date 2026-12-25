@@ -39,9 +39,23 @@ class ClickHouseMetadataTest {
 
     @Test
     fun `querySettings carries metadata READ_SETTINGS without table filters, while catalog protocol adds them`() {
+        val expectedReadSettings = FinalReads.BASE + mapOf(
+            "final" to "0",
+            "additional_result_filter" to "",
+        )
         ClickHouseMetadata.READ_SETTINGS.assert()
+            .isEqualTo(expectedReadSettings)
+            .doesNotContainKey("use_skip_indexes_if_final")
+            .doesNotContainKey("do_not_merge_across_partitions_select_final")
+            .doesNotContainKey("optimize_move_to_prewhere_if_final")
             .doesNotContainKey("additional_table_filters")
             .doesNotContainKey("output_format_json_named_tuples_as_objects")
+        FinalReads.SETTINGS.assert()
+            .containsAllEntriesOf(FinalReads.BASE)
+            .containsEntry("use_skip_indexes_if_final", "0")
+            .containsEntry("do_not_merge_across_partitions_select_final", "0")
+            .containsEntry("optimize_move_to_prewhere_if_final", "0")
+            .hasSize(FinalReads.BASE.size + 3)
         ClickHouseCatalogProtocol.READ_SETTINGS.assert()
             .containsAllEntriesOf(ClickHouseMetadata.READ_SETTINGS)
             .containsEntry("additional_table_filters", "{}")

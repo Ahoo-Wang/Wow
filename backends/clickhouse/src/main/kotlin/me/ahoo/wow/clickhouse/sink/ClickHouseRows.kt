@@ -139,6 +139,51 @@ internal object ClickHouseRows {
     }
 
     /**
+     * Splits [items] into non-empty batches bounded by [batchSize] items and [maxBatchBytes] bytes, flushing buffered
+     * items before any single item larger than [maxBatchBytes]. When [items] has a single element or [batchSize] is 1,
+     * invokes [onSingle] (defaulting to [action]) directly without allocating chunk buffers; otherwise calls [sizeOf]
+     * and [onAdded] per item and flushes each accumulated chunk to [action].
+     */
+    suspend fun <T> forEachBatch(
+        items: List<T>,
+        batchSize: Int,
+        maxBatchBytes: Int,
+        sizeOf: (T) -> Long,
+        onAdded: (T) -> Unit = {},
+        onSingle: (suspend (List<T>) -> Unit)? = null,
+        action: suspend (List<T>) -> Unit,
+    ) {
+        val direct = onSingle ?: action
+        if (items.size == 1) {
+            direct(items)
+            return
+        }
+        if (batchSize == 1) {
+            for (item in items) {
+                direct(listOf(item))
+            }
+            return
+        }
+        val limit = maxBatchBytes.toLong()
+        val chunk = ArrayList<T>()
+        var chunkBytes = 0L
+        for (item in items) {
+            val itemBytes = sizeOf(item)
+            if (chunk.isNotEmpty() && (chunk.size >= batchSize || chunkBytes + itemBytes > limit)) {
+                action(chunk)
+                chunk.clear()
+                chunkBytes = 0L
+            }
+            chunk.add(item)
+            onAdded(item)
+            chunkBytes += itemBytes
+        }
+        if (chunk.isNotEmpty()) {
+            action(chunk)
+        }
+    }
+
+    /**
      * Splits [records] into non-empty batches bounded by both [batchSize] rows and [maxBatchBytes] UTF-8 payload
      * bytes, encoding each record at most once. Single-record inserts stream directly without buffering; a single
      * record larger than [maxBatchBytes] flushes any buffered rows first and runs in a one-record batch of its own.
@@ -151,37 +196,29 @@ internal object ClickHouseRows {
         includeClientFacts: Boolean = false,
         action: suspend (chunk: List<StateEventRecord>, write: (OutputStream) -> Unit) -> Unit,
     ) {
-        if (records.size == 1) {
-            val record = records[0]
-            action(records) { writeRow(record, it, history, includeClientFacts) }
-            return
-        }
-        if (batchSize == 1) {
-            for (record in records) {
-                action(listOf(record)) { writeRow(record, it, history, includeClientFacts) }
-            }
-            return
-        }
-        val limit = maxBatchBytes.toLong()
-        val rowBuffer = ByteArrayOutputStream()
-        val chunkBuffer = ByteArrayOutputStream()
-        val chunkRecords = ArrayList<StateEventRecord>()
-        for (record in records) {
-            rowBuffer.reset()
-            writeRow(record, rowBuffer, history, includeClientFacts)
-            val rowBytes = rowBuffer.size().toLong()
-            if (chunkRecords.isNotEmpty() &&
-                (chunkRecords.size >= batchSize || chunkBuffer.size().toLong() + rowBytes > limit)
-            ) {
-                action(chunkRecords) { chunkBuffer.writeTo(it) }
-                chunkRecords.clear()
-                chunkBuffer.reset()
-            }
-            chunkRecords.add(record)
-            rowBuffer.writeTo(chunkBuffer)
-        }
-        if (chunkRecords.isNotEmpty()) {
-            action(chunkRecords) { chunkBuffer.writeTo(it) }
+        var rowBuffer: ByteArrayOutputStream? = null
+        var chunkBuffer: ByteArrayOutputStream? = null
+        forEachBatch(
+            items = records,
+            batchSize = batchSize,
+            maxBatchBytes = maxBatchBytes,
+            sizeOf = { record ->
+                val row = (rowBuffer ?: ByteArrayOutputStream().also { rowBuffer = it }).apply { reset() }
+                writeRow(record, row, history, includeClientFacts)
+                row.size().toLong()
+            },
+            onAdded = {
+                val chunk = chunkBuffer ?: ByteArrayOutputStream().also { chunkBuffer = it }
+                checkNotNull(rowBuffer).writeTo(chunk)
+            },
+            onSingle = { chunk ->
+                val record = chunk[0]
+                action(chunk) { writeRow(record, it, history, includeClientFacts) }
+            },
+        ) { chunk ->
+            val buffer = checkNotNull(chunkBuffer)
+            action(chunk) { buffer.writeTo(it) }
+            buffer.reset()
         }
     }
 

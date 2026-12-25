@@ -89,6 +89,15 @@ class ClickHouseEngineTest {
     fun `an engine without arguments or a TTL should have none`() {
         ClickHouseEngine.of("MergeTree", "MergeTree ORDER BY tuple()", "", "").assert()
             .isEqualTo(ClickHouseEngine("MergeTree", null, "", "", null))
+        ClickHouseEngine.of("MergeTree", "MergeTree() ORDER BY tuple()", "", "").assert()
+            .isEqualTo(ClickHouseEngine("MergeTree", null, "", "", null))
+        ClickHouseEngine.of(
+            "ReplicatedReplacingMergeTree",
+            "ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/a,b', '{replica}', version) " +
+                "ORDER BY (tenant_id, aggregate_id)",
+            "tenant_id, aggregate_id",
+            "",
+        ).assert().isEqualTo(state)
         ClickHouseEngine.of("View", "", "", "").version.assert().isNull()
     }
 

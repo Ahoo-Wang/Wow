@@ -96,44 +96,6 @@ internal object ClickHouseAccessStamps {
     }
 
     /**
-     * Splits [rows] into non-empty batches bounded by [batchSize] and [maxBatchBytes], flushing buffered rows before
-     * any single row larger than [maxBatchBytes].
-     */
-    suspend fun forEachBatch(
-        rows: List<StampedRow>,
-        batchSize: Int,
-        maxBatchBytes: Int,
-        action: suspend (List<StampedRow>) -> Unit,
-    ) {
-        if (rows.size == 1) {
-            action(rows)
-            return
-        }
-        if (batchSize == 1) {
-            for (row in rows) {
-                action(listOf(row))
-            }
-            return
-        }
-        val limit = maxBatchBytes.toLong()
-        var chunk = ArrayList<StampedRow>()
-        var chunkBytes = 0L
-        for (row in rows) {
-            val rowBytes = row.bytes.size.toLong()
-            if (chunk.isNotEmpty() && (chunk.size >= batchSize || chunkBytes + rowBytes > limit)) {
-                action(chunk)
-                chunk = ArrayList()
-                chunkBytes = 0L
-            }
-            chunk.add(row)
-            chunkBytes += rowBytes
-        }
-        if (chunk.isNotEmpty()) {
-            action(chunk)
-        }
-    }
-
-    /**
      * Builds a unique, strictly monotonic deduplication token for a re-stamp batch so rapid `A -> B -> A` oscillations
      * within ClickHouse's `non_replicated_deduplication_window` are never silently dropped, while retries remain
      * idempotent via [sameAccess].

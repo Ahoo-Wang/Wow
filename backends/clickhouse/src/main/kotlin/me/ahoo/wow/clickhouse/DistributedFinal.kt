@@ -14,6 +14,7 @@
 package me.ahoo.wow.clickhouse
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.clickhouse.sink.ClickHouseSql
 
 /**
  * Unified rule for reading ClickHouse tables with `FINAL`, shared by the ClickHouse Sink, dataset query backend, and
@@ -27,7 +28,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 @InternalWowApi
 object DistributedFinal {
     const val DISTRIBUTED: String = "Distributed"
-    private const val ENGINE_PREFIX = "$DISTRIBUTED("
+    internal const val REPLACING_MERGE_TREE: String = "ReplacingMergeTree"
     private const val MIN_LOCAL_ARGS = 3
     private const val MIN_SHARDING_ARGS = 4
     private const val MAX_ARGS = 5
@@ -36,7 +37,7 @@ object DistributedFinal {
 
     private val REPLICATED_PREFIXES = listOf("Replicated", "Shared")
     private val MERGING_ENGINES = setOf(
-        "ReplacingMergeTree",
+        REPLACING_MERGE_TREE,
         "CollapsingMergeTree",
         "VersionedCollapsingMergeTree",
         "SummingMergeTree",
@@ -106,7 +107,8 @@ object DistributedFinal {
         data class Unsupported(val reason: String) : Verdict
     }
 
-    private fun baseEngine(engine: String): String =
+    /** Strips a leading `Replicated` or `Shared` prefix from [engine], returning [engine] unchanged otherwise. */
+    internal fun baseEngine(engine: String): String =
         REPLICATED_PREFIXES.firstOrNull { engine.startsWith(it) && engine.length > it.length }
             ?.let { engine.removePrefix(it) } ?: engine
 
@@ -185,17 +187,22 @@ object DistributedFinal {
     }
 
     /** Parses top-level arguments of `Distributed(...)`, respecting quotes, escapes, parentheses, and brackets. */
-    fun arguments(engineFull: String): List<String>? {
+    fun arguments(engineFull: String): List<String>? = engineArguments(DISTRIBUTED, engineFull)
+
+    /** Parses top-level arguments of `[engine](...)`, respecting quotes, escapes, parentheses, and brackets. */
+    internal fun engineArguments(engine: String, engineFull: String): List<String>? {
         val trimmed = engineFull.trim()
-        if (!trimmed.startsWith(ENGINE_PREFIX)) return null
+        val prefix = "$engine("
+        if (!trimmed.startsWith(prefix)) return null
         val args = mutableListOf<String>()
         val current = StringBuilder()
         val opens = ArrayDeque<Char>()
-        var index = ENGINE_PREFIX.length
+        var index = prefix.length
         while (index < trimmed.length) {
             val ch = trimmed[index]
-            if (isQuote(ch)) {
-                val end = scanQuoted(trimmed, index, current) ?: return null
+            if (ClickHouseSql.isQuote(ch)) {
+                val end = ClickHouseSql.scanQuoted(trimmed, index) ?: return null
+                current.append(trimmed, index, end + 1)
                 index = end + 1
                 continue
             }
@@ -291,9 +298,7 @@ object DistributedFinal {
     private fun extractColumnName(item: String): String? {
         if (item.isEmpty()) return null
         if (item[0] == '`' || item[0] == '"') {
-            val end = scanQuoted(item, 0) ?: return null
-            if (end != item.lastIndex) return null
-            return unquote(item).takeIf { it.isNotEmpty() }
+            return unquoteExact(item)?.takeIf { it.isNotEmpty() }
         }
         if (!BARE_IDENTIFIER.matches(item)) return null
         if (item.lowercase() in RESERVED_KEYWORDS) return null
@@ -306,8 +311,8 @@ object DistributedFinal {
         var index = 0
         while (index < text.length) {
             val ch = text[index]
-            if (isQuote(ch)) {
-                val end = scanQuoted(text, index) ?: return text
+            if (ClickHouseSql.isQuote(ch)) {
+                val end = ClickHouseSql.scanQuoted(text, index) ?: return text
                 index = end + 1
                 continue
             }
@@ -330,8 +335,9 @@ object DistributedFinal {
         var index = 0
         while (index < text.length) {
             val ch = text[index]
-            if (isQuote(ch)) {
-                val end = scanQuoted(text, index, current) ?: return null
+            if (ClickHouseSql.isQuote(ch)) {
+                val end = ClickHouseSql.scanQuoted(text, index) ?: return null
+                current.append(text, index, end + 1)
                 index = end + 1
                 continue
             }
@@ -367,70 +373,25 @@ object DistributedFinal {
     ): String? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
-        if (isQuote(trimmed[0])) {
-            val end = scanQuoted(trimmed, 0) ?: return null
-            if (end != trimmed.lastIndex) return null
-        } else if (!BARE_IDENTIFIER.matches(trimmed)) {
-            return null
+        val unquoted = when {
+            ClickHouseSql.isQuote(trimmed[0]) -> unquoteExact(trimmed) ?: return null
+            BARE_IDENTIFIER.matches(trimmed) -> trimmed
+            else -> return null
         }
-        val unquoted = unquote(trimmed)
         if (unquoted.isEmpty()) return if (allowEmpty) "" else null
         if (unquoted.isBlank() || (!allowMacroChars && unquoted.any { it in MACRO_CHARS })) return null
         return unquoted
     }
 
-    private fun isQuote(ch: Char): Boolean = ch == '\'' || ch == '`' || ch == '"'
+    private fun unquoteExact(text: String): String? {
+        val out = StringBuilder(text.length)
+        val end = ClickHouseSql.scanQuoted(text, 0, out) ?: return null
+        return out.toString().takeIf { end == text.lastIndex }
+    }
 
     private fun isIdentifierStart(ch: Char): Boolean = ch == '_' || ch in 'a'..'z' || ch in 'A'..'Z'
 
     private fun isIdentifierPart(ch: Char): Boolean = isIdentifierStart(ch) || ch in '0'..'9'
-
-    /** Scans a quoted literal/identifier starting at [start], returning the closing quote index or null if unclosed. */
-    private fun scanQuoted(text: String, start: Int, out: StringBuilder? = null): Int? {
-        val quote = text[start]
-        out?.append(quote)
-        var i = start + 1
-        while (i < text.length) {
-            val ch = text[i]
-            out?.append(ch)
-            when {
-                ch == '\\' && i + 1 < text.length -> {
-                    i++
-                    out?.append(text[i])
-                }
-                ch == quote && i + 1 < text.length && text[i + 1] == quote -> {
-                    i++
-                    out?.append(text[i])
-                }
-                ch == quote -> return i
-            }
-            i++
-        }
-        return null
-    }
-
-    private fun unquote(text: String): String {
-        if (text.length < 2 || !isQuote(text.first()) || text.last() != text.first()) return text
-        val quote = text.first()
-        val inner = text.substring(1, text.length - 1)
-        val result = StringBuilder(inner.length)
-        var i = 0
-        while (i < inner.length) {
-            val ch = inner[i]
-            when {
-                ch == '\\' && i + 1 < inner.length -> {
-                    result.append(inner[++i])
-                }
-                ch == quote && i + 1 < inner.length && inner[i + 1] == quote -> {
-                    result.append(quote)
-                    i++
-                }
-                else -> result.append(ch)
-            }
-            i++
-        }
-        return result.toString()
-    }
 
     private class ParsedShardingKey(val columns: List<String>)
 
@@ -502,7 +463,7 @@ object DistributedFinal {
 
         private fun parseStringLiteral(allowed: Boolean): Boolean {
             if (!allowed) return false
-            val end = scanQuoted(text, pos) ?: return false
+            val end = ClickHouseSql.scanQuoted(text, pos) ?: return false
             pos = end + 1
             return true
         }
@@ -516,8 +477,9 @@ object DistributedFinal {
         }
 
         private fun parseQuotedIdentifier(): Boolean {
-            val end = scanQuoted(text, pos) ?: return false
-            val name = unquote(text.substring(pos, end + 1))
+            val out = StringBuilder()
+            val end = ClickHouseSql.scanQuoted(text, pos, out) ?: return false
+            val name = out.toString()
             if (name.isEmpty()) return false
             pos = end + 1
             skipWhitespace()
