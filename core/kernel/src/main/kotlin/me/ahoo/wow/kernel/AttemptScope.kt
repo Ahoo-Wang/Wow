@@ -86,6 +86,9 @@ internal class AttemptScope(
     private var scheduled: LinkedHashMap<String, Any>? = null
 
     override fun schedule(key: String, rule: ScheduleRule, command: Any, target: AggregateRef) {
+        if (settled) {
+            throw Misuse.State("Cannot schedule a command after the attempt has settled.")
+        }
         if (key.isBlank()) throw Misuse.Argument("A schedule needs a key.")
         ScheduleSlots.problemOf(key, rule)?.let { throw Misuse.Argument("$it ${ScheduleSlots.FROM_INPUT}") }
         val (type, body) = encode(target, command)
@@ -96,6 +99,9 @@ internal class AttemptScope(
     }
 
     override fun cancelSchedule(key: String) {
+        if (settled) {
+            throw Misuse.State("Cannot cancel a schedule after the attempt has settled.")
+        }
         if (key.isBlank()) throw Misuse.Argument("A schedule needs a key.")
         changes().apply {
             // Only a schedule the aggregate keeps is cancelled: a key set earlier in this decision and not kept before

@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.kernel
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -22,17 +25,24 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.Misuse
+import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * Registering an `afterAppend` hook from inside `afterAppend`, or an `onAppendFailure` hook from inside
  * `onAppendFailure`, must neither throw `ConcurrentModificationException` nor silently drop the nested hook (#11164).
+ * What a hook asks of the attempt that settled before it ran, a key or a schedule, fails with [Misuse.State]: its
+ * commit is made, or never will be, so the call would be dropped without a word (#11196).
  */
 class KernelHookRegistrationTest {
     data class Open(val by: String)
@@ -405,5 +415,331 @@ class KernelHookRegistrationTest {
         Kernel(log).execute(model, command(ref, Act(1)))
             .assert().isInstanceOf(CommandOutcome.Rejected::class.java)
         trail.assert().containsExactly("after", "comp")
+    }
+
+    private val soon = ScheduleRule.after(30.minutes)
+
+    /** Every way a hook may schedule or cancel, on a key the decision scheduled ("kept") and on one it did not. */
+    private val lateCalls: List<DecideScope.() -> Unit> = listOf(
+        { schedule("late", soon, Act(2)) },
+        { schedule("late", soon, Act(2), command.ref.type.ref("t", "other")) },
+        { schedule("kept", ScheduleRule.after(1.minutes), Act(3)) },
+        { cancelSchedule("kept") },
+    )
+
+    /** Calls whose arguments the scope refuses while the command is decided. */
+    private val invalidCalls: List<DecideScope.() -> Unit> = listOf(
+        { schedule(" ", soon, Act(2)) },
+        { schedule("late", ScheduleRule.cron("nonsense"), Act(2)) },
+        { schedule("late", soon, "no command of the model") },
+        { cancelSchedule(" ") },
+    )
+
+    /** What each of [calls] fails with on this scope; null for one that does not. */
+    private fun DecideScope.failuresOf(calls: List<DecideScope.() -> Unit>): List<Throwable?> =
+        calls.map { call -> runCatching { call() }.exceptionOrNull() }
+
+    /** Each of the [calls] made once the attempt had settled failed with [Misuse.State]. */
+    private fun List<Throwable?>.assertSettled(calls: List<DecideScope.() -> Unit>, on: String = "a settled attempt") {
+        assert().describedAs(on).hasSize(calls.size)
+        forEach { it.assert().describedAs(on).isInstanceOf(Misuse.State::class.java) }
+    }
+
+    private suspend fun EventLog.eventNames(ref: AggregateRef): List<List<String>> =
+        read(ref).toList().map { stream -> stream.events.map { it.name } }
+
+    @Test
+    fun `schedule and cancelSchedule inside a running afterAppend hook fail with Misuse State and leave the commit as it was`(): Unit =
+        runBlocking {
+            lateinit var scope: AttemptScope
+            var decided = emptyList<Any>()
+            var failures = emptyList<Throwable?>()
+            val model = modelWith(
+                onOpen = { cmd ->
+                    schedule("kept", soon, Act(1))
+                    scope = this as AttemptScope
+                    decided = scope.scheduleEvents()
+                    afterAppend { failures = failuresOf(lateCalls) }
+                    Decision.events(Opened(cmd.by))
+                },
+                onAct = { cmd ->
+                    cancelSchedule("kept")
+                    Decision.events(Acted(cmd.step))
+                },
+            )
+            val log = InMemoryEventLog()
+            val ref = model.type.ref("t", "c-late-after")
+            val committed = Kernel(log).execute(model, command(ref, Open("me"))) as CommandOutcome.Committed
+            decided.assert().hasSize(1)
+            scope.scheduleEvents().assert().isEqualTo(decided)
+            failures.assertSettled(lateCalls)
+            committed.schedules.assert().isEqualTo(mapOf("kept" to soon))
+            log.eventNames(ref).assert().containsExactly(listOf("test.counter.Opened", Schedules.SCHEDULE_SET))
+
+            // The schedule stands, and the next command, an attempt of its own, cancels it.
+            Kernel(log).execute(model, command(ref, Act(1))).assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            log.eventNames(ref).last().assert().containsExactly("test.counter.Acted", Schedules.SCHEDULE_CANCELLED)
+        }
+
+    @Test
+    fun `a hook that schedules too late is logged and fails neither the commit nor the hooks after it`(): Unit =
+        runBlocking {
+            val model = modelWith(
+                onOpen = { cmd ->
+                    lateCalls.forEach { call ->
+                        afterAppend {
+                            call()
+                            trail += "unreached"
+                        }
+                    }
+                    afterAppend { trail += "next" }
+                    Decision.events(Opened(cmd.by))
+                },
+                onAct = {
+                    onAppendFailure { trail += "first registered" }
+                    lateCalls.forEach { call ->
+                        onAppendFailure {
+                            call()
+                            trail += "unreached"
+                        }
+                    }
+                    Decision.reject("nope", "rejected")
+                },
+            )
+            val log = InMemoryEventLog()
+            val ref = model.type.ref("t", "c-late-logged")
+            val afterFailures = loggedFailures {
+                Kernel(log).execute(model, command(ref, Open("me")))
+                    .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            }
+            trail.assert().containsExactly("next")
+            // A rejection has no cause that a compensation's failure could join.
+            val compensationFailures = loggedFailures {
+                Kernel(log).execute(model, command(ref, Act(1)))
+                    .assert().isInstanceOf(CommandOutcome.Rejected::class.java)
+            }
+            trail.assert().containsExactly("next", "first registered")
+            val misuses = List(lateCalls.size) { Misuse.State::class.java.name }
+            afterFailures.assert().isEqualTo(misuses)
+            compensationFailures.assert().isEqualTo(misuses)
+            log.eventNames(ref).assert().containsExactly(listOf("test.counter.Opened"))
+        }
+
+    /** The class of each failure the kernel logs while [block] runs, in order. */
+    private suspend fun loggedFailures(block: suspend () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger(Kernel::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list.mapNotNull { it.throwableProxy?.className }
+    }
+
+    @Test
+    fun `schedule and cancelSchedule inside a compensation of a failed decision join its cause as Misuse State`(): Unit =
+        runBlocking {
+            lateinit var scope: AttemptScope
+            var decided = emptyList<Any>()
+            val model = modelWith(
+                onOpen = {
+                    schedule("kept", soon, Act(1))
+                    scope = this as AttemptScope
+                    decided = scope.scheduleEvents()
+                    lateCalls.forEach { call -> onAppendFailure { call() } }
+                    throw UnsupportedOperationException("decide failed")
+                },
+            )
+            val log = InMemoryEventLog()
+            val ref = model.type.ref("t", "c-late-thrown")
+            val failure = runCatching { Kernel(log).execute(model, command(ref, Open("me"))) }.exceptionOrNull()
+            failure.assert().isInstanceOf(UnsupportedOperationException::class.java)
+            decided.assert().hasSize(1)
+            scope.scheduleEvents().assert().isEqualTo(decided)
+            failure!!.suppressed.toList().assertSettled(lateCalls)
+            log.eventNames(ref).assert().isEmpty()
+        }
+
+    /** An attempt that ends compensated: what it decides, scheduling "kept" or not, and what the log answers it. */
+    private class Ending(
+        val name: String,
+        val decision: Decision,
+        val schedules: Boolean = true,
+        val appended: AppendOutcome? = null,
+    )
+
+    @Test
+    fun `schedule and cancelSchedule inside a compensation fail with Misuse State whatever ended the attempt`(): Unit =
+        runBlocking {
+            val opened = Decision.events(Opened("me"))
+            val endings = listOf(
+                Ending("a rejection", Decision.reject("nope", "rejected")),
+                Ending("a rejection that commits events", Decision.reject("nope", "rejected", listOf(Opened("no")))),
+                Ending("a decision of nothing", Decision.NoOp, schedules = false),
+                Ending("a refused append", opened, appended = AppendOutcome.Rejected(ExactCause(3, "refused"))),
+                Ending("an unwritable append", opened, appended = AppendOutcome.Unwritable(ExactCause(4, "down"))),
+                Ending("a voided request", opened, appended = AppendOutcome.Voided),
+            )
+            endings.forEachIndexed { at, ending ->
+                lateinit var scope: AttemptScope
+                var decided = emptyList<Any>()
+                var failures = emptyList<Throwable?>()
+                val model = modelWith(
+                    onOpen = {
+                        if (ending.schedules) schedule("kept", soon, Act(1))
+                        scope = this as AttemptScope
+                        decided = scope.scheduleEvents()
+                        onAppendFailure { failures = failuresOf(lateCalls) }
+                        ending.decision
+                    },
+                )
+                val base = InMemoryEventLog()
+                val log = object : EventLog by base {
+                    override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
+                        ending.appended ?: base.append(stream, transport)
+                }
+                val ref = model.type.ref("t", "c-late-ending-$at")
+                runCatching { Kernel(log).execute(model, command(ref, Open("me"))) }
+                scope.scheduleEvents().assert().describedAs(ending.name).isEqualTo(decided)
+                failures.assertSettled(lateCalls, ending.name)
+                base.eventNames(ref).flatten().assert().describedAs(ending.name)
+                    .doesNotContain(Schedules.SCHEDULE_SET, Schedules.SCHEDULE_CANCELLED)
+            }
+        }
+
+    @Test
+    fun `a conflicting attempt refuses its compensation's schedules and the next attempt commits its own`(): Unit =
+        runBlocking {
+            val failures = ArrayList<List<Throwable?>>()
+            var attempts = 0
+            val model = modelWith(
+                onAct = { cmd ->
+                    attempts++
+                    schedule("attempt-$attempts", soon, Act(1))
+                    onAppendFailure { failures += failuresOf(lateCalls) }
+                    Decision.events(Acted(cmd.step))
+                },
+            )
+            val base = InMemoryEventLog()
+            val ref = model.type.ref("t", "c-late-conflict")
+            Kernel(base).execute(model, command(ref, Open("me")))
+            val conflictingOnce = object : EventLog by base {
+                override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
+                    if (attempts == 1) AppendOutcome.Conflict(1) else base.append(stream, transport)
+            }
+            val committed =
+                Kernel(conflictingOnce).execute(model, command(ref, Act(1))) as CommandOutcome.Committed
+            attempts.assert().isEqualTo(2)
+            failures.single().assertSettled(lateCalls)
+            committed.schedules.assert().isEqualTo(mapOf("attempt-2" to soon))
+            base.eventNames(ref).last().assert().containsExactly("test.counter.Acted", Schedules.SCHEDULE_SET)
+        }
+
+    @Test
+    fun `a settled attempt answers Misuse State before it looks at the arguments of schedule and cancelSchedule`(): Unit =
+        runBlocking {
+            var deciding = emptyList<Throwable?>()
+            var after = emptyList<Throwable?>()
+            var compensating = emptyList<Throwable?>()
+            val model = modelWith(
+                onOpen = { cmd ->
+                    deciding = failuresOf(invalidCalls)
+                    afterAppend { after = failuresOf(invalidCalls) }
+                    Decision.events(Opened(cmd.by))
+                },
+                onAct = {
+                    onAppendFailure { compensating = failuresOf(invalidCalls) }
+                    Decision.reject("nope", "rejected")
+                },
+            )
+            val log = InMemoryEventLog()
+            val ref = model.type.ref("t", "c-late-invalid")
+            Kernel(log).execute(model, command(ref, Open("me")))
+                .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            Kernel(log).execute(model, command(ref, Act(1)))
+                .assert().isInstanceOf(CommandOutcome.Rejected::class.java)
+            // The control: while the command is decided, each call is refused for its arguments.
+            deciding.assert().hasSize(invalidCalls.size)
+            deciding.forEach { it.assert().isInstanceOf(Misuse.Argument::class.java) }
+            after.assertSettled(invalidCalls)
+            compensating.assertSettled(invalidCalls)
+        }
+
+    @Test
+    fun `schedule and cancelSchedule inside a nested hook fail with Misuse State`(): Unit = runBlocking {
+        var after = emptyList<Throwable?>()
+        var compensating = emptyList<Throwable?>()
+        val model = modelWith(
+            onOpen = { cmd ->
+                afterAppend { afterAppend { after = failuresOf(lateCalls) } }
+                Decision.events(Opened(cmd.by))
+            },
+            onAct = {
+                onAppendFailure { onAppendFailure { compensating = failuresOf(lateCalls) } }
+                Decision.reject("nope", "rejected")
+            },
+        )
+        val log = InMemoryEventLog()
+        val ref = model.type.ref("t", "c-late-nested")
+        Kernel(log).execute(model, command(ref, Open("me")))
+            .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        Kernel(log).execute(model, command(ref, Act(1)))
+            .assert().isInstanceOf(CommandOutcome.Rejected::class.java)
+        after.assertSettled(lateCalls)
+        compensating.assertSettled(lateCalls)
+        log.eventNames(ref).assert().containsExactly(listOf("test.counter.Opened"))
+    }
+
+    @Test
+    fun `the hooks of a batch's members fail with Misuse State when they schedule or cancel`(): Unit = runBlocking {
+        val failures = LinkedHashMap<String, List<Throwable?>>()
+        val model = syncBatchModel { cmd ->
+            schedule("step-${cmd.step}", soon, Act(1))
+            onAppendFailure { failures["undo ${cmd.step}"] = failuresOf(lateCalls) }
+            // Only the last member of a batch may read its state after the append: this action ends the batch.
+            if (cmd.step == 2) afterAppend { failures["after 2"] = failuresOf(lateCalls) }
+            check(cmd.step != 5) { "The decision failed." }
+            Decision.events(Acted(cmd.step))
+        }
+        val base = InMemoryEventLog()
+        val ref = model.type.ref("t", "c-late-batch")
+        Kernel(base).execute(model, command(ref, Open("me")))
+        var refusing = false
+        val batches = ArrayList<Int>()
+        val log = object : EventLog by base {
+            override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
+                batches += streams.size
+                return if (refusing) {
+                    listOf(AppendOutcome.Rejected(ExactCause(5, "member 3 refused")), AppendOutcome.Conflict(3))
+                } else {
+                    base.appendAll(streams)
+                }
+            }
+        }
+        suspend fun batch(vararg steps: Int) =
+            Kernel(log).executeBatch(model, steps.map { QueuedCommand(command(ref, Act(it))) })
+
+        batch(1, 2).forEach { it.assert().isInstanceOf(BatchOutcome.Done::class.java) }
+        failures.keys.assert().containsExactly("after 2")
+        val committed = listOf("test.counter.Acted", Schedules.SCHEDULE_SET)
+        base.eventNames(ref).drop(1).assert().containsExactly(committed, committed)
+
+        // The first member's stream is refused, the one behind it is handed back.
+        refusing = true
+        val refused = batch(3, 4)
+        refused[0].assert().isInstanceOf(BatchOutcome.Failed::class.java)
+        refused[1].assert().isSameAs(BatchOutcome.Again)
+        failures.keys.assert().containsExactly("after 2", "undo 3", "undo 4")
+
+        // A member that fails deciding ends the batch before it.
+        refusing = false
+        batch(6, 5)[1].assert().isSameAs(BatchOutcome.Again)
+        failures.keys.assert().containsExactly("after 2", "undo 3", "undo 4", "undo 5")
+
+        batches.assert().containsExactly(2, 2, 1)
+        failures.forEach { (hook, met) -> met.assertSettled(lateCalls, hook) }
+        base.eventNames(ref).drop(1).assert().containsExactly(committed, committed, committed)
     }
 }

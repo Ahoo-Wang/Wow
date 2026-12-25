@@ -174,7 +174,8 @@ interface DecideScope {
      *
      * A cron rule whose expression or time zone cannot be read, or that names no time that ever comes (`0 0 0 30 2 *`),
      * is the code's mistake: the command fails and commits nothing. A rule from input is checked by the domain
-     * before it is scheduled, so that its decide function rejects it with a rejection of its own.
+     * before it is scheduled, so that its decide function rejects it with a rejection of its own. Calling [schedule]
+     * after the attempt has settled (from [afterAppend] or [onAppendFailure]) fails with [Misuse.State].
      */
     fun schedule(key: String, rule: ScheduleRule, command: Any, target: AggregateRef)
 
@@ -184,6 +185,8 @@ interface DecideScope {
     /**
      * Cancels the schedule this aggregate keeps under [key], scheduled by an earlier command or this one (the system
      * event `wow.schedule.ScheduleCancelled`); nothing when there is none. A command already sent is not recalled: its target's state guards it.
+     * Calling [cancelSchedule] after the attempt has settled (from [afterAppend] or [onAppendFailure]) fails with
+     * [Misuse.State].
      */
     fun cancelSchedule(key: String)
 }
