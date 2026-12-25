@@ -501,7 +501,7 @@ class ClickHouseSqlCompilerTest {
         aggregate(having = HavingExpression.Condition.of("orders", ComparisonOperator.GT, 1e-75)).assert()
             .contains("`orders` > toInt256('0')")
         aggregate(having = HavingExpression.Condition.of("orders", ComparisonOperator.LT, 1e100)).assert()
-            .contains("`orders` < toFloat64(1")
+            .contains("`orders` < toFloat64(1.0E100)")
         val composed = HavingExpression.Or(
             listOf(
                 HavingExpression.And(
@@ -533,7 +533,7 @@ class ClickHouseSqlCompilerTest {
         aggregate(metrics, HavingExpression.Condition.of("total", ComparisonOperator.EQ, 0.25)).assert()
             .contains("`total` = toDecimal256('0.25', 2)")
         aggregate(metrics, HavingExpression.Condition.of("total", ComparisonOperator.LT, 1e75)).assert()
-            .contains("`total` < toFloat64(1")
+            .contains("`total` < toFloat64(1.0E75)")
         aggregate(metrics, HavingExpression.Condition.of("total", ComparisonOperator.LT, 1e73)).assert()
             .contains("`total` < toDecimal256('1${"0".repeat(73)}.00', 2)")
         // An average is a Float64 to ClickHouse: the operand is the double, never a Decimal it would round again.
