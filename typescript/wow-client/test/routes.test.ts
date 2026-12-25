@@ -434,6 +434,16 @@ describe('ServiceRoutes', () => {
       ),
     ).toThrow(TypeError);
 
+    expect(() =>
+      previewRouteRequest(
+        client(),
+        'shop',
+        'summary',
+        { method: 'GET', path: '/shop/summaries/{day}' },
+        { path: { day: null as unknown as string } },
+      ),
+    ).toThrow(/needs its path variable day/);
+
     for (const badPath of [
       '/shop/entries/{unclosed',
       '/shop/entries/a}b',
@@ -441,6 +451,9 @@ describe('ServiceRoutes', () => {
       '/shop/entries/{*}',
       '/shop/entries/{:[a-z]+}',
       '/shop/entries/{*rest:[a-z]+}',
+      '/shop/entries/{*rest}x',
+      '/shop/entries/prefix-{*rest}',
+      '/shop/entries/{*rest}/more',
       '/shop/entries/{a}b}c',
     ]) {
       expect(

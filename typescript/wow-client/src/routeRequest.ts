@@ -35,6 +35,7 @@ function catchAllPath(value: string, what: string): string {
  */
 function fillSegment(
   segment: string,
+  isLastSegment: boolean,
   context: string,
   name: string,
   values: ServiceRouteCall['path'],
@@ -62,7 +63,9 @@ function fillSegment(
           : colon >= 0
             ? body.slice(0, colon)
             : body;
-        if (!VARIABLE_NAME.test(variable)) {
+        const validCatchAll =
+          !catchAll || (isLastSegment && segment === `{*${variable}}`);
+        if (!VARIABLE_NAME.test(variable) || !validCatchAll) {
           out += segment.substring(start - 1, index + 1);
           continue;
         }
@@ -71,7 +74,7 @@ function fillSegment(
           Object.prototype.hasOwnProperty.call(values, variable)
             ? values[variable]
             : undefined;
-        if (value === undefined) {
+        if (value === undefined || value === null) {
           throw new WowRequestError(
             `The service route ${context}.${name} needs its path variable ${variable}.`,
           );
@@ -94,8 +97,8 @@ function fillSegment(
 /**
  * (internal) The path and query of a call of the route `context`.`name`: its
  * path variables filled from the call's own path values, each one encoded
- * segment (or slash-separated encoded segments for a catch-all `{*rest}`),
- * and its query parameters as text.
+ * segment (or slash-separated encoded segments for a trailing catch-all
+ * `{*rest}`), and its query parameters as text.
  *
  * @throws TypeError when a path variable is missing, invalid, or any template
  *   brace remains unfilled
@@ -109,9 +112,17 @@ export function routeRequest(
   readonly path: string;
   readonly query?: Record<string, string | undefined>;
 } {
-  const path = route.path
-    .split('/')
-    .map(segment => fillSegment(segment, context, name, call.path))
+  const segments = route.path.split('/');
+  const path = segments
+    .map((segment, index) =>
+      fillSegment(
+        segment,
+        index === segments.length - 1,
+        context,
+        name,
+        call.path,
+      ),
+    )
     .join('/');
   if (path.includes('{') || path.includes('}')) {
     throw new WowRequestError(

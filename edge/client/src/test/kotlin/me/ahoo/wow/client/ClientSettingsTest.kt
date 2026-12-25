@@ -319,6 +319,9 @@ class ClientSettingsTest {
             maxRetryAfter = 5.seconds,
             backoff = 200.milliseconds,
         ).delayBefore(10, null).assert().isEqualTo(5.seconds)
+        val tightMax = RetryPolicy.of(maxAttempts = 4, maxRetryAfter = 1.milliseconds, backoff = 200.milliseconds)
+        tightMax.delayBefore(1, null).assert().isEqualTo(200.milliseconds)
+        tightMax.delayBefore(2, null).assert().isEqualTo(200.milliseconds)
         val noRetryAfter = RetryPolicy.of(maxAttempts = 4, maxRetryAfter = Duration.ZERO, backoff = 200.milliseconds)
         noRetryAfter.delayBefore(1, null).assert().isEqualTo(200.milliseconds)
         noRetryAfter.delayBefore(2, null).assert().isEqualTo(400.milliseconds)

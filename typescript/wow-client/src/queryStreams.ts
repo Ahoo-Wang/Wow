@@ -186,7 +186,8 @@ function streamLost(detail: string, cause?: unknown): WowProblemError {
 /**
  * The error of a query stream row whose JSON data is not a JSON object
  * (internal): a non-retryable `wow.query.failed` (502) problem naming only the
- * JSON kind, never any row value, matching Kotlin's `HttpQueryApi.kt`.
+ * JSON kind, never any row value, failing immediately without retry as
+ * Kotlin's `HttpQueryApi.kt` does (which throws `IllegalStateException`).
  */
 function invalidRow(reason: string): WowProblemError {
   const code = FrameworkErrorCodes.QUERY_FAILED;

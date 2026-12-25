@@ -89,7 +89,8 @@ function isErrorInfoShape(value: unknown): boolean {
 /**
  * Whether `value` is a readable {@link RefusedResult} of
  * {@link COMMAND_RESULT_FORMAT} (internal): carries the required structural
- * members and invariants Kotlin's `CommandResults.readOrNull` requires,
+ * members and core `CommandResult` invariants (`ref`, `hop`, `function`,
+ * `error`/status consistency, and `chainEnded`/`pending` consistency),
  * allowing an unassigned `ref.id` (`null` or absent).
  */
 export function isReadableResult(value: unknown): value is RefusedResult {
@@ -105,6 +106,8 @@ export function isReadableResult(value: unknown): value is RefusedResult {
     function: fn,
     signalTime,
     error,
+    chainEnded,
+    pending,
   } = value;
   if (format !== undefined && format !== COMMAND_RESULT_FORMAT) return false;
   if (
@@ -130,5 +133,14 @@ export function isReadableResult(value: unknown): value is RefusedResult {
   ) {
     return false;
   }
+  if (chainEnded !== undefined && typeof chainEnded !== 'boolean') return false;
+  if (
+    pending !== undefined &&
+    (!Array.isArray(pending) || !pending.every(isHopShape))
+  ) {
+    return false;
+  }
+  const hasPending = Array.isArray(pending) && pending.length > 0;
+  if ((chainEnded === true) !== hasPending) return false;
   return true;
 }
