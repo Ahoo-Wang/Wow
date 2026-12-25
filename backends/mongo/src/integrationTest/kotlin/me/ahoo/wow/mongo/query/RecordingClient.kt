@@ -38,6 +38,7 @@ internal class RecordingClient : AutoCloseable {
         val w: String?,
         val maxTimeMs: Long?,
         val indexes: List<String>,
+        val readConcern: String? = null,
     )
 
     val sent = ConcurrentLinkedQueue<Sent>()
@@ -61,6 +62,7 @@ internal class RecordingClient : AutoCloseable {
                             },
                             command["maxTimeMS"]?.asNumber()?.longValue(),
                             command.getArray("indexes", BsonArray()).map { it.asDocument().getString("name").value },
+                            command.getDocument("readConcern", null)?.getString("level")?.value,
                         )
                     }
                 },

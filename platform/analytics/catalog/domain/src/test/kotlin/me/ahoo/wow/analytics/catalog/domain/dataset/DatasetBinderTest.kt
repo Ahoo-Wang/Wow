@@ -385,7 +385,7 @@ class DatasetBinderTest {
     }
 
     @Test
-    fun `governed source with physical access columns but missing access_attributes metadata emits actionable diagnostic`() {
+    fun `governed source with missing access_attributes or missing physical access columns emits the right refusal`() {
         fun governedMembers(
             extraColumns: List<SourceColumn>,
             accessAttributes: List<me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute> = emptyList(),
@@ -433,7 +433,8 @@ class DatasetBinderTest {
             columns = listOf(DatasetColumn("id", from = "m.id")),
         )
 
-        // Case 1: Physical access / access_* columns exist, but owning service has not synced access_attributes yet.
+        // Case 1: Physical access / access_* columns exist, but wow_catalog has no access_attributes metadata:
+        // falls through to the owning-service refusal.
         val missingMetadata = governedMembers(
             extraColumns = listOf(
                 SourceColumn("access", "String"),
@@ -445,10 +446,9 @@ class DatasetBinderTest {
             as DatasetBinder.Result.Invalid
         missingMetadataResult.absent.assert().isFalse()
         missingMetadataResult.problems.single().assert()
-            .contains("wow_catalog")
-            .contains("access_attributes")
-            .contains("ClickHouse Sink")
-            .doesNotContain("only the service that owns shop.member can evaluate the policy")
+            .contains("only the service that owns shop.member can evaluate the policy")
+            .contains("scope.access")
+            .doesNotContain("Upgrade the owning service")
 
         // Case 2: access_attributes is populated, but one or more physical access/access_* columns are missing.
         val missingAttrColumn = governedMembers(
@@ -487,8 +487,9 @@ class DatasetBinderTest {
             as DatasetBinder.Result.Invalid
         attrOnlyResult.absent.assert().isFalse()
         attrOnlyResult.problems.single().assert()
-            .contains("wow_catalog")
-            .contains("access_attributes")
+            .contains("only the service that owns shop.member can evaluate the policy")
+            .contains("scope.access")
+            .doesNotContain("Upgrade the owning service")
     }
 
     @Test

@@ -21,7 +21,10 @@ import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.CallerAnswer
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.RetryCheckUnknownException
+import me.ahoo.wow.kernel.Sameness
+import me.ahoo.wow.kernel.UndecidedRetryException
 import me.ahoo.wow.kernel.WritePolicies
+import me.ahoo.wow.kernel.sameCommand
 import me.ahoo.wow.runtime.admission.CommandGateway.Companion.UNADDRESSED
 import me.ahoo.wow.runtime.wait.KnownAnswer
 import me.ahoo.wow.runtime.wait.WaitCoordinator
@@ -77,7 +80,10 @@ internal class TransformedRetries(
         return when (val held = find(asked, model, target.tenantId)) {
             null -> null
             RequestLookup.Voided -> voided(asked.facts)
-            is EventStreamRecord -> if (asked.madeOf(held)) answer(asked, model, held, target) else null
+            is EventStreamRecord -> when (val same = asked.madeOf(held, ::knownCommandType)) {
+                Sameness.OTHER -> null
+                Sameness.SAME, Sameness.UNDECIDED -> answer(asked, model, held, target, same)
+            }
         }
     }
 
@@ -87,16 +93,27 @@ internal class TransformedRetries(
             return null
         }
         var voided = false
+        val undecided = ArrayList<Pair<AggregateModel<*>, EventStreamRecord>>()
         for (model in registry.models.sortedByDescending { it.type == asked.facts.type }) {
             val admitted = asked.admittedTo(model, policies, tenants) as? CallerAdmission ?: continue
             when (val held = find(asked, model, admitted.tenantId)) {
                 null -> Unit
                 RequestLookup.Voided -> voided = true
-                is EventStreamRecord -> if (asked.madeOf(held)) return answer(asked, model, held)
+                is EventStreamRecord -> when (asked.madeOf(held, ::knownCommandType)) {
+                    Sameness.OTHER -> Unit
+                    Sameness.SAME -> return answer(asked, model, held, target = null, Sameness.SAME)
+                    Sameness.UNDECIDED -> undecided += model to held
+                }
             }
+        }
+        for ((model, held) in undecided) {
+            answer(asked, model, held, target = null, Sameness.UNDECIDED)?.let { return it }
         }
         return if (voided) voided(asked.facts) else null
     }
+
+    private fun knownCommandType(name: String): CommandType? =
+        registry.models.firstNotNullOfOrNull { it.knownCommandType(name) }
 
     private suspend fun find(asked: TransformerRequest, model: AggregateModel<*>, tenantId: String): RequestLookup? =
         findOrUnknown { committed.find(model.type, tenantId, asked.facts.requestId) }
@@ -123,7 +140,8 @@ internal class TransformedRetries(
         asked: TransformerRequest,
         model: AggregateModel<*>,
         stream: EventStreamRecord,
-        target: AggregateRef? = null,
+        target: AggregateRef?,
+        sameness: Sameness,
     ): Admission.Admitted? {
         val request = asked.request
         val scope = asked.origin.scope
@@ -153,6 +171,11 @@ internal class TransformedRetries(
         val outcome = coordinator.executor.answerOf(model, command, stream) ?: run {
             asked.facts.withheld = stream.ref != target
             return null
+        }
+        if (sameness == Sameness.UNDECIDED) {
+            val recorded = stream.headers[CommandTransformer.TRANSFORMED_FROM]
+            val reason = "${asked.facts.type} cannot decide whether ${asked.input.name} is a retry of $recorded."
+            throw RetryCheckUnknownException(UndecidedRetryException(reason))
         }
         if (type == null) {
             val gone = "${stream.commandType}, which committed the request, is no command of ${model.type} any more."
@@ -194,10 +217,18 @@ internal class TransformerRequest(
         return AdmissionIdentity.headersOf(request, origin, headers + provenance)
     }
 
-    /** Whether [stream] was made of this input: of its type, by its name now or a former one, naming the same aggregate. */
-    fun madeOf(stream: EventStreamRecord): Boolean =
-        stream.headers[CommandTransformer.TRANSFORMED_FROM]?.let(input::isNamed) == true &&
-            stream.headers[CommandTransformer.TRANSFORMED_FROM_ID] == request.aggregateId
+    /**
+     * Whether [stream] was made of this input: [Sameness.SAME] by name or alias and matching aggregate id,
+     * [Sameness.UNDECIDED] when input ids match and the recorded input name is unknown to [known] (#11246), else
+     * [Sameness.OTHER].
+     */
+    fun madeOf(stream: EventStreamRecord, known: (String) -> CommandType?): Sameness {
+        val recorded = stream.headers[CommandTransformer.TRANSFORMED_FROM] ?: return Sameness.OTHER
+        if (stream.headers[CommandTransformer.TRANSFORMED_FROM_ID] != request.aggregateId) {
+            return Sameness.OTHER
+        }
+        return sameCommand(input.name, recorded, known)
+    }
 
     /**
      * This request admitted as one of [model]'s type is ([CallerAdmission.admit]): the backstop of the platform tenant

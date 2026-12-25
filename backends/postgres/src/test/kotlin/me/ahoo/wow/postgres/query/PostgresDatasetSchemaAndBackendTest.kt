@@ -446,21 +446,22 @@ class PostgresDatasetSchemaAndBackendTest {
                 backend.count(QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), compiled))
             }
 
-            // Direct conversion helpers for remaining JDBC temporal/numeric types.
+            // Direct conversion helpers for numeric/array types; untyped temporal values are refused (#11163).
             with(PostgresDatasetQueryBackend) {
-                Instant.EPOCH.toJsonNode().stringValue().assert().isEqualTo("1970-01-01T00:00:00Z")
-                Timestamp.from(Instant.EPOCH).toJsonNode().stringValue().assert().isEqualTo("1970-01-01T00:00:00Z")
-                SqlDate.valueOf(LocalDate.of(2025, 1, 1)).toJsonNode().stringValue()
-                    .assert().isEqualTo("2025-01-01T00:00:00Z")
-                LocalDate.of(2025, 1, 1).toJsonNode().stringValue().assert().isEqualTo("2025-01-01T00:00:00Z")
-                LocalDateTime.of(2025, 1, 1, 0, 0).toJsonNode().stringValue()
-                    .assert().isEqualTo("2025-01-01T00:00:00Z")
                 BigDecimal("12.34").toJsonNode().decimalValue().assert().isEqualByComparingTo(BigDecimal("12.34"))
-                OffsetDateTime.ofInstant(Instant.EPOCH, ZoneOffset.UTC).toJsonNode().stringValue()
-                    .assert().isEqualTo("1970-01-01T00:00:00Z")
                 val emptySqlArray = mockk<SqlArray>(relaxed = true) { every { array } returns "not-an-array" }
                 emptySqlArray.toJsonNode().isArray.assert().isTrue()
-                assertThrows<QueryExecutionException> { Any().toJsonNode() }
+                listOf<Any>(
+                    Instant.EPOCH,
+                    Timestamp.from(Instant.EPOCH),
+                    SqlDate.valueOf(LocalDate.of(2025, 1, 1)),
+                    LocalDate.of(2025, 1, 1),
+                    LocalDateTime.of(2025, 1, 1, 0, 0),
+                    OffsetDateTime.ofInstant(Instant.EPOCH, ZoneOffset.UTC),
+                    Any(),
+                ).forEach { unsupported ->
+                    assertThrows<QueryExecutionException> { unsupported.toJsonNode() }
+                }
 
                 // readColumn null branches for date/timestamptz/timestamp.
                 val nullRs = mockk<ResultSet>(relaxed = true) {

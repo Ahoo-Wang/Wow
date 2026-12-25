@@ -401,13 +401,18 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
         fun sent(block: suspend () -> Boolean): List<CountedMongo.Sent> =
             CountedMongo.commandsOf { runBlocking { block() }.assert().isTrue() }.second
 
-        sent { store.save(first).written }.assert().containsExactly(CountedMongo.Sent("findAndModify", name))
+        sent { store.save(first).written }.assert().containsExactly(CountedMongo.Sent("update", name))
         sent { store.save(first.copyWith(version = 2)).written }.assert()
-            .containsExactly(CountedMongo.Sent("findAndModify", name))
-        // A stale mark up to the saved version is cleared by a second write; one above it is kept without one.
+            .containsExactly(CountedMongo.Sent("update", name))
+        // A marked document misses the fast upsert and settles with one majority head read and one CAS update.
         store.markStale(first.ref).assert().isTrue()
-        sent { store.save(first.copyWith(version = 3)).written }.assert()
-            .containsExactly(CountedMongo.Sent("findAndModify", name), CountedMongo.Sent("update", name))
+        val markedSent = sent { store.save(first.copyWith(version = 3)).written }
+        markedSent.assert().containsExactly(
+            CountedMongo.Sent("update", name),
+            CountedMongo.Sent("find", name),
+            CountedMongo.Sent("update", name),
+        )
+        markedSent[1].readConcern.assert().isEqualTo("majority")
         store.pending(type, 1, limit = 10).assert().isEmpty()
         val tag = checkNotNull(store.load(first.ref)).tag
         sent { store.rewrite(first.copyWith(version = 3), tag) }.assert()
@@ -465,23 +470,19 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
                 }
             }
             second.assert().containsExactly(SnapshotSaveOutcome.Written, SnapshotSaveOutcome.WrittenPending)
-            marked.map { it.name }.assert().containsExactly("update", "findAndModify", "update", "findAndModify")
+            marked.map { it.name }.assert().containsExactly("update", "find", "update", "find", "update")
             store.pending(type, 2, limit = 10).map { it.ref }.assert().contains(type.ref("tenant", "above"))
             store.pending(type, 1, limit = 10).map { it.ref }.assert().doesNotContain(batch[0].ref)
-            // A refused one meets the key and is saved again alone.
+            // A refused one meets the key and settles in one majority head read with no write.
             val (third, refused) = CountedMongo.commandsOf {
                 runBlocking { store.saveAll(listOf(of("s2", 1), of("s3", 2))) }
             }
             third.assert().containsExactly(SnapshotSaveOutcome.Refused, SnapshotSaveOutcome.Written)
-            refused.map { it.name }.assert().containsExactly(
-                "update",
-                "findAndModify",
-                "findAndModify",
-                "findAndModify",
-            )
+            refused.map { it.name }.assert().containsExactly("update", "find")
+            refused[1].readConcern.assert().isEqualTo("majority")
         }
 
-    /** A rollback rewrite lowering `state_revision` between Step 1 and Step 2 of `saveNow` retries instead of refusing. */
+    /** A rollback rewrite lowering `state_revision` at equal epoch before the head-CAS retries and writes. */
     @Test
     fun `a save racing with a rollback rewrite retries and writes instead of answering Refused`(): Unit = runBlocking {
         val context = MongoLogFixture.newContext()
@@ -490,12 +491,13 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
         val v5Rev2 = snapshot("rb-1", 5, aggregate = type).copyWith(stateRevision = 2, epoch = 2)
         store.save(v5Rev2).assert().isEqualTo(SnapshotSaveOutcome.Written)
         val beforeTag = checkNotNull(store.load(v5Rev2.ref)).tag
-        val v5Rev1Rebuilt = v5Rev2.copyWith(stateRevision = 1, epoch = 3)
-        val v6Rev1 = v5Rev2.copyWith(version = 6, stateRevision = 1, epoch = 3)
+        val v5Rev1Rebuilt = v5Rev2.copyWith(stateRevision = 1, epoch = 2)
+        val v6Rev1 = v5Rev2.copyWith(version = 6, stateRevision = 1, epoch = 2)
 
-        var raced = 0
-        heldRefuseMarks = {
-            if (raced++ == 0) {
+        var updates = 0
+        heldClears = {
+            // Update #1 is fast-path upsert (misses); update #2 is head-CAS MarkStale (raced by rollback rewrite).
+            if (++updates == 2) {
                 runBlocking { store.rewrite(v5Rev1Rebuilt, beforeTag).assert().isTrue() }
             }
         }
@@ -503,13 +505,13 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
             MongoSnapshotStore(gatedClient, MongoLogFixture.DATABASE, context)
                 .save(v6Rev1).assert().isEqualTo(SnapshotSaveOutcome.Written)
         } finally {
-            heldRefuseMarks = {}
+            heldClears = {}
         }
-        raced.assert().isEqualTo(1)
+        updates.assert().isGreaterThanOrEqualTo(2)
         val stored = checkNotNull(store.load(v6Rev1.ref))
         stored.version.assert().isEqualTo(6)
         stored.stateRevision.assert().isEqualTo(1)
-        stored.epoch.assert().isEqualTo(3)
+        stored.epoch.assert().isEqualTo(2)
         stored.staleVersion.assert().isNull()
     }
 
@@ -741,18 +743,14 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
         @Volatile
         var heldWrites: () -> Unit = {}
 
-        /** What [gatedClient] calls before each `update` of a snapshot: a batch's write, or a stale mark's clearing. */
+        /** What [gatedClient] calls before each `update` of a snapshot: a batch's write or a settle CAS update. */
         @Volatile
         var heldClears: () -> Unit = {}
 
-        /** What [gatedClient] calls before the refused-save pipeline `findAndModify` on a snapshot. */
-        @Volatile
-        var heldRefuseMarks: () -> Unit = {}
-
         /**
-         * A client whose writes to [MongoSnapshotStore.TABLES] each call [heldWrites] first, its updates of a
-         * snapshot [heldClears], and its refused-save pipeline [heldRefuseMarks]: the driver announces a command on the
-         * thread that sends it, before it sends it, and waits while the listener runs.
+         * A client whose writes to [MongoSnapshotStore.TABLES] each call [heldWrites] first and whose updates of a
+         * snapshot call [heldClears]: the driver announces a command on the thread that sends it, before it sends it,
+         * and waits while the listener runs.
          */
         val gatedClient: MongoClient by lazy {
             MongoClients.create(
@@ -767,10 +765,6 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
                                     if (event.commandName in RECORD_WRITES) heldWrites()
                                 } else if (event.commandName == "update") {
                                     heldClears()
-                                } else if (event.commandName == "findAndModify" &&
-                                    event.command["update"]?.isArray == true
-                                ) {
-                                    heldRefuseMarks()
                                 }
                             }
                         },

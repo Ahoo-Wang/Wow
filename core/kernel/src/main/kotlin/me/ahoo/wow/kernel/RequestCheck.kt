@@ -67,6 +67,7 @@ internal class RequestCheck(
     /** Where the state before a transferring stream is replayed from, at most [maxReplay] streams ([stateBefore]). */
     private val history: StateHistory,
     private val maxReplay: Int,
+    private val commandTypes: CommandTypes = CommandTypes.NONE,
 ) {
     /** Whether the decide function and its after hooks do no I/O ([DecideFunction.Sync], [AfterFunction.Sync]). */
     val pure = decider is DecideFunction.Sync &&
@@ -202,7 +203,7 @@ internal class RequestCheck(
             val before = if (moved) scopeBefore(existing) else existing.scope
             if (!reach.retries(existing, before, codec)) return notFound(command)
             val replayed = if (moved && reach.governed) stateBefore(existing) else null
-            duplicate(existing, command, commandType, model, reach, replayed)
+            duplicate(existing, command, commandType, model, reach, replayed, commandTypes)
         }
     }
 
@@ -380,6 +381,7 @@ internal class RequestChecks(
     private val policies: WritePolicies,
     private val codec: EventCodec,
     private val history: StateHistory,
+    private val commandTypes: CommandTypes = CommandTypes.NONE,
 ) {
     /** The check of [command], of [commandType], which [decider] of [model] decides, if anything, run under [lease]. */
     fun of(
@@ -401,6 +403,7 @@ internal class RequestChecks(
         codec,
         history,
         options.maxReplay,
+        commandTypes,
     )
 }
 
@@ -414,8 +417,9 @@ internal class RequestChecks(
  * may tell its sender that the request committed. Nothing is decided, loaded or appended for the command, and it says
  * nothing of one whose request committed nothing.
  *
- * What cannot be told, as a store that fails or a history the log lost a part of, is thrown, never false: the request
- * did commit, so no refusal may say that it did not.
+ * What cannot be told, as a store that fails, a history the log lost a part of, or a committed command type this
+ * release does not know ([UndecidedRetryException], #11246), is thrown, never false: the request did commit, so no
+ * refusal may say that it did not.
  */
 @InternalWowApi
 suspend fun Kernel.retries(model: AggregateModel<*>, admitted: Command<*>, existing: EventStreamRecord): Boolean {

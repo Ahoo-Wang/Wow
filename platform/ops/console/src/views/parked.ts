@@ -26,7 +26,10 @@ import type {
   SystemView,
   Text,
 } from "@ahoo-wang/wow-view-engine";
-import { textKeys, type Words } from "@ahoo-wang/wow-console-kit";
+import { textKeys } from "@ahoo-wang/wow-console-kit";
+import { PARKED_WORDS } from "./parkedWords.ts";
+
+export { PARKED_WORDS } from "./parkedWords.ts";
 
 /** The definition's id: what saved views and routes name it by. */
 export const PARKED = "ops-parked";
@@ -52,134 +55,6 @@ export const RECOVERABLES = [
 
 /** How often the open view reads the entries again, in seconds. */
 export const REFRESH_SECONDS = 15;
-
-/** Every word the definition shows, per language. */
-export const PARKED_WORDS = {
-  en: {
-    title: "Parked entries",
-    recordNoun: "parked entry",
-    groupWhere: "Where",
-    groupStatus: "Status",
-    groupRetry: "Retry",
-    groupTime: "Time",
-    id: "Entry ID",
-    service: "Service",
-    context: "Context",
-    subscription: "Subscription",
-    aggregateName: "Aggregate",
-    aggregateId: "Aggregate ID",
-    aggregateTenant: "Aggregate tenant",
-    fromVersion: "From version",
-    reason: "Cause",
-    errorType: "Error type",
-    status: "Status",
-    statusScheduled: "Scheduled",
-    statusExhausted: "Exhausted",
-    statusUnrecoverable: "Unrecoverable",
-    statusResolved: "Resolved",
-    recoverable: "Recoverability",
-    recoverableYes: "Recoverable",
-    recoverableNo: "Unrecoverable",
-    recoverableUnknown: "Unknown",
-    requested: "Requested",
-    requestedRetry: "Retry",
-    requestedSkip: "Skip",
-    requestedMark: "Mark recoverable",
-    requestedSpec: "Apply retry spec",
-    refusedAction: "Refused action",
-    refusalCode: "Refusal code",
-    refusalReason: "Refusal reason",
-    outcome: "Outcome",
-    outcomeRetried: "Retried",
-    outcomeSkipped: "Skipped",
-    outcomeResolved: "Resolved",
-    outcomeNotParked: "Not parked",
-    retries: "Attempts",
-    maxRetries: "Max retries",
-    initialBackoff: "Initial backoff",
-    claimTtl: "Claim TTL",
-    nextRetryAt: "Next retry",
-    lastRetryAt: "Last retry",
-    failedAt: "Failed at",
-    recordedAt: "Recorded at",
-    resolvedAt: "Resolved at",
-    viewAttention: "Needs attention",
-    viewScheduled: "Scheduled",
-    viewUnrecoverable: "Unrecoverable",
-    viewResolved: "Resolved",
-    viewAll: "All",
-    viewByContext: "Parked by context",
-    viewActive: "Parked",
-    viewClusters: "Failure clusters",
-    viewBySubscription: "Top failing subscriptions",
-    viewOverTime: "Parked over time",
-    clusterCount: "Parked",
-    clusterOldest: "First failed",
-    clusterLatest: "Last failed",
-  },
-  "zh-CN": {
-    title: "停放条目",
-    recordNoun: "停放条目",
-    groupWhere: "位置",
-    groupStatus: "状态",
-    groupRetry: "重试",
-    groupTime: "时间",
-    id: "条目 ID",
-    service: "服务",
-    context: "上下文",
-    subscription: "订阅",
-    aggregateName: "聚合",
-    aggregateId: "聚合 ID",
-    aggregateTenant: "聚合租户",
-    fromVersion: "起始版本",
-    reason: "原因",
-    errorType: "错误类型",
-    status: "状态",
-    statusScheduled: "计划重试",
-    statusExhausted: "重试耗尽",
-    statusUnrecoverable: "不可恢复",
-    statusResolved: "已解决",
-    recoverable: "可恢复性",
-    recoverableYes: "可恢复",
-    recoverableNo: "不可恢复",
-    recoverableUnknown: "未知",
-    requested: "已请求",
-    requestedRetry: "重试",
-    requestedSkip: "跳过",
-    requestedMark: "标记可恢复性",
-    requestedSpec: "应用重试规格",
-    refusedAction: "被拒绝的操作",
-    refusalCode: "拒绝代码",
-    refusalReason: "拒绝原因",
-    outcome: "结果",
-    outcomeRetried: "已重试",
-    outcomeSkipped: "已跳过",
-    outcomeResolved: "已解决",
-    outcomeNotParked: "未停放",
-    retries: "已尝试次数",
-    maxRetries: "最大重试次数",
-    initialBackoff: "初始退避",
-    claimTtl: "认领租期",
-    nextRetryAt: "下次重试",
-    lastRetryAt: "上次重试",
-    failedAt: "失败时间",
-    recordedAt: "记录时间",
-    resolvedAt: "解决时间",
-    viewAttention: "需要处理",
-    viewScheduled: "计划重试",
-    viewUnrecoverable: "不可恢复",
-    viewResolved: "已解决",
-    viewAll: "全部",
-    viewByContext: "按上下文统计",
-    viewActive: "停放中",
-    viewClusters: "失败集群",
-    viewBySubscription: "失败最多的订阅",
-    viewOverTime: "停放趋势",
-    clusterCount: "停放中",
-    clusterOldest: "最早失败",
-    clusterLatest: "最近失败",
-  },
-} satisfies Words;
 
 const t = textKeys("parked", PARKED_WORDS.en);
 
@@ -538,6 +413,12 @@ export const parked: DataViewDefinition = {
       ],
     },
     {
+      name: "state.skipOnly",
+      label: t.skipOnly,
+      kind: "boolean",
+      sortable: true,
+    },
+    {
       name: "state.recoverable",
       label: t.recoverable,
       kind: "enum",
@@ -610,6 +491,7 @@ export const parked: DataViewDefinition = {
       label: t.groupStatus,
       fields: [
         "state.status",
+        "state.skipOnly",
         "state.recoverable",
         "state.requested",
         "state.outcome",
@@ -642,7 +524,8 @@ export const parked: DataViewDefinition = {
     paging: "paged",
     layouts: ["table", "card"],
     // What the actions read to decide what an entry takes, whichever
-    // columns the open view shows.
+    // columns the open view shows (`state.errorType` is also fetched so the
+    // detail drawer shows it before the full record arrives).
     // The parking a retry or a skip names: one parked again since is stale.
     // Where an entry is parked, which a question names: one aggregate may be
     // parked in several subscriptions.
@@ -651,6 +534,8 @@ export const parked: DataViewDefinition = {
       "state.context",
       "state.subscription",
       "state.status",
+      "state.skipOnly",
+      "state.errorType",
       "state.recoverable",
       "state.requested",
       "state.failedAt",

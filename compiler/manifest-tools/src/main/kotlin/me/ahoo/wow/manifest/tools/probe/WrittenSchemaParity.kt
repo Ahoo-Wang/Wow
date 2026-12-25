@@ -102,19 +102,23 @@ internal object WrittenSchemaParity {
     ) {
         val found = mutableListOf<String>()
         private val visited = IdentityHashMap<Node.Object, MutableSet<Map<String, Any?>>>()
+        private val visitedHeld = HashSet<Pair<Int, Map<String, Any?>>>()
 
         fun check(
             model: WrittenModel,
-            node: Node,
+            written: Node,
             rawSchema: Map<String, Any?>,
             path: String,
             discriminator: String?,
         ) {
+            if (model.isDeclared(written, declared)) return
+            val node = model.heldAt(written)
             val rawClass = node.type.rawClass
-            if (rawClass.name in declared) return
             val schema = unwrapNullable(resolve(rawSchema))
-            if (isSensitiveClass(rawClass) && !isSensitiveSchema(rawSchema) && !isSensitiveSchema(schema)) {
-                found += "$path (${rawClass.name}): @Sensitive type is written without $SENSITIVE in its schema"
+            if (written is Node.Declared && written.ref != null && !visitedHeld.add(written.ref to schema)) return
+            val sensitiveClass = written.type.rawClass.takeIf(::isSensitiveClass) ?: rawClass.takeIf(::isSensitiveClass)
+            if (sensitiveClass != null && !isSensitiveSchema(rawSchema) && !isSensitiveSchema(schema)) {
+                found += "$path (${sensitiveClass.name}): @Sensitive type is written without $SENSITIVE in its schema"
             }
             checkNode(model, node, rawSchema, schema, path, discriminator)
         }

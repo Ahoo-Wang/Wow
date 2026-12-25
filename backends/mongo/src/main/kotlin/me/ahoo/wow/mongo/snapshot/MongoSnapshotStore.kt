@@ -55,6 +55,7 @@ import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.PendingSnapshots
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotSaveDecision
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
@@ -83,10 +84,12 @@ import kotlin.time.Duration
  * The state and the access attributes are BSON documents, so the snapshot can be queried in place as the default
  * read model; the
  * state's decimals are `Decimal128`, exact ([ExactBson]).
- * A save is one conditional upsert whose filter carries the version and state revision guard (`version < new`, the
- * stored `state_revision` not above the new one): no transaction, and concurrent saves leave the highest version (see
- * [conditionalUpsert]). A save refused for a higher state revision then marks the document stale (`stale_version`).
- * The claimed state revision of each collection is a document of [TABLES], keyed by the collection.
+ * A save tries one fast-path conditional upsert whose filter carries the unmarked, version, state revision, and epoch
+ * guard (`version < new`, `state_revision <= new`, `claim_epoch <= new`, no stale mark when complete): no transaction,
+ * and concurrent saves leave the highest version. Any marked, higher-epoch, or refused document settles with a
+ * majority head read, [SnapshotSaveDecision.decide], and one atomic 4-field head-CAS update.
+ * The claimed state revision of each collection is a document of [TABLES], keyed by the collection, read linearizably
+ * and updated by whole-record CAS.
  *
  * Calls run on [dispatcher], virtual threads by default. A failure of the database is a defect and is
  * thrown: a snapshot is a cache, so the caller may drop it and rebuild later.
@@ -199,7 +202,9 @@ class MongoSnapshotStore(
     override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome = dispatcher.mongo {
         require(snapshot.ref.type.context == context) { "${snapshot.ref} is not in context $context." }
         val snapshots = collectionOf(snapshot.ref.type.name) ?: return@mongo SnapshotSaveOutcome.Refused
-        MongoFailures.refusing("the snapshot of ${snapshot.ref}") { MongoSnapshotWrites.saveNow(snapshots, snapshot) }
+        MongoFailures.refusing("the snapshot of ${snapshot.ref}") {
+            MongoSnapshotWrites.saveNow(snapshots, snapshot)
+        }
     }
 
     /**
@@ -208,10 +213,11 @@ class MongoSnapshotStore(
      * `$set`, guarded as [save] guards one and over a document without a stale mark (any, for an incomplete one). Each
      * operation either applied (it matched and wrote the snapshot, or found no document and inserted it: written) or
      * met the key with its insert (the document exists and the filter did not match it: the guard refused the version,
-     * the document carries a stale mark, or a concurrent insert won the key). Such a snapshot is saved again alone, as
-     * [save] would ([conditionalUpsert]), which tells the three apart: it writes over a stale mark and clears one of a
-     * version up to its own, and marks a higher state revision stale. So a batch that all lands is one round trip; a
-     * marked document, during a rebuild, costs its save alone; one the server refused with another error, or whose
+     * the document carries a stale mark, its claim epoch is higher, or a concurrent insert won the key). Such a
+     * snapshot settles alone via [MongoSnapshotWrites.settle] (majority head read, [SnapshotSaveDecision.decide], and
+     * one atomic 4-field head-CAS update), which writes over a stale mark and clears or updates `stale_version` in one
+     * statement, or marks a higher state revision or lower-epoch row stale. So a batch that all lands is one round
+     * trip; a marked or contended document costs its settle alone; one the server refused with another error, or whose
      * state cannot be BSON, is [SnapshotSaveOutcome.Failed] alone. A type whose collection cannot be made sure of
      * (missing under `ddl: validate`, a format or an index the store does not hold) fails its own snapshots, each as
      * its [save] would; MongoDB unavailable, or this node's client closed, is thrown for the whole call.
@@ -313,19 +319,17 @@ class MongoSnapshotStore(
         }
         written.forEach { index ->
             if (outcomes[index] == null && index !in again) {
-                outcomes[index] = if (batch[index].incomplete) {
-                    SnapshotSaveOutcome.WrittenPending
-                } else {
-                    SnapshotSaveOutcome.Written
-                }
+                outcomes[index] = SnapshotSaveDecision.decide(null, batch[index]).outcome
             }
         }
-        again.forEach { index -> outcomes[index] = alone(snapshots, batch[index]) }
+        again.forEach { index -> outcomes[index] = settleAlone(snapshots, batch[index]) }
     }
 
-    /** [snapshot] saved alone, as [save] saves it: one the store can never take fails alone, refused. */
-    private fun alone(snapshots: MongoCollection<Document>, snapshot: SnapshotRecord): SnapshotSaveOutcome = try {
-        MongoFailures.refusing("the snapshot of ${snapshot.ref}") { MongoSnapshotWrites.saveNow(snapshots, snapshot) }
+    /** Settles [snapshot] after its batch upsert missed (or a batch hit size limits): a value refusal fails alone. */
+    private fun settleAlone(snapshots: MongoCollection<Document>, snapshot: SnapshotRecord): SnapshotSaveOutcome = try {
+        MongoFailures.refusing("the snapshot of ${snapshot.ref}") {
+            MongoSnapshotWrites.settle(snapshots, snapshot)
+        }
     } catch (refused: StorageRefusedException) {
         SnapshotSaveOutcome.Failed(refused)
     }

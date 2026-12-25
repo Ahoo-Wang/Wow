@@ -114,7 +114,7 @@ class ClickHouseRollupAccessIntegrationTest {
             `pay`.`paid` AS `paid`,
             `pay`.`__access_pay__records` AS `__access_pay__records`
         FROM $DB.`orders` AS `o`
-        $join JOIN (SELECT `pay`.`tenant_id` AS `tenant_id`, `pay`.`order_id` AS `order_id`, sum(`pay`.`paid`) AS `paid`,
+        GLOBAL $join JOIN (SELECT `pay`.`tenant_id` AS `tenant_id`, `pay`.`order_id` AS `order_id`, sum(`pay`.`paid`) AS `paid`,
             CAST(groupUniqArray(tuple(`pay`.`access`, `pay`.`access_owner`, `pay`.`access_region`, `pay`.`access_teams`,
                 `pay`.`access_level`)), 'Array(Tuple(`access` String, `access_owner` Nullable(String),
                 `access_region` Nullable(String), `access_teams` Array(String), `access_level` Nullable(Int64)))')

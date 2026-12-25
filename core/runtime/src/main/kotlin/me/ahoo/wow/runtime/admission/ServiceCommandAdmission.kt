@@ -203,7 +203,7 @@ internal class ServiceCommandAdmission(
             null -> null
             RequestLookup.Voided -> UnreadRetry.Voided(CreationIds.voided(wire.requestId))
             is EventStreamRecord ->
-                coordinator.unreadRetryOf(model, type, setOf(wire.type), unread.copyWith(ref = ref), held)
+                coordinator.unreadRetryOf(model, type?.name ?: wire.type, unread.copyWith(ref = ref), held)
         }
     }
 

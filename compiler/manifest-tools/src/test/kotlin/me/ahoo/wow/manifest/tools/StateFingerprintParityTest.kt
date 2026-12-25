@@ -164,6 +164,20 @@ class StateFingerprintParityTest {
             .isEqualTo(StateJson.fingerprint(HoldsPaymentList::class.java))
     }
 
+    /** A concrete subtype held as itself (#11249) carries the same discriminator in its fingerprint and schema. */
+    @Test
+    fun `a concrete subtype held as itself agrees in both`() {
+        val manifest = SchemaIntrospector(javaClass.classLoader)
+            .complete(stateFragment(InheritedTypeIdsTest.Plan::class.java))
+        val circle = Polymorphs.property(manifest.defs, InheritedTypeIdsTest.Plan::class.java, "circle")
+        val expectedId = Polymorphs.constOf(circle, "kind") as String
+        val written = Shape.of(StateJson.shape(InheritedTypeIdsTest.Shape.Round.Circle::class.java))
+        written.typeId.assert().isEqualTo("kind")
+        written.ids.assert().containsExactly(expectedId)
+        manifest.contexts.single().aggregates.single().state.fingerprint.assert()
+            .isEqualTo(StateJson.fingerprint(InheritedTypeIdsTest.Plan::class.java))
+    }
+
     /** Jackson also finds the subclass this sealed type does not list. */
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
     @JsonSubTypes(JsonSubTypes.Type(Partial.Listed::class, name = "listed"))

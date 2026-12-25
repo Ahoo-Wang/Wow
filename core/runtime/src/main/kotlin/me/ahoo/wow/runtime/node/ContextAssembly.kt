@@ -170,6 +170,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         codec: EventCodec,
         application: SubscriptionFactory,
         jobs: List<ScheduleJob>?,
+        nodeModels: Collection<AggregateModel<*>> = models,
     ): Parts {
         val states = stateCacheOf(context, codec)
         // Each group's own commits reach its tails in memory; its sequences are its own.
@@ -182,7 +183,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             wiring.contextOf(Component.APPEND_QUEUE, context),
             capacity = options.executor.maxInFlight,
         )
-        val names = ContextCommandTypes(models, contracts)
+        val names = ContextCommandTypes(models, contracts, nodeModels)
         val reserved = reservationsOf(backends, groups)
         val group = LeaseGroup.of(service, context)
         val ttl = minOf(options.snapshots.memberTtl, options.access.memberTtl)

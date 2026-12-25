@@ -20,13 +20,14 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.clickhouse.query.ClickHouseExecutor
-import me.ahoo.wow.clickhouse.query.ClickHouseStreamException
 import me.ahoo.wow.clickhouse.sink.ClientStatements
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
+import java.io.EOFException
 import java.net.ConnectException
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.time.Duration
@@ -42,7 +43,10 @@ class ClickHouseFailuresTest {
             ConnectException("Server returned 503"),
             SocketTimeoutException("Read timed out"),
             UnknownHostException("clickhouse"),
+            SocketException("Connection reset"),
+            EOFException("Premature end of chunk coded message body"),
             IllegalStateException("The insert failed.", ConnectException("refused")),
+            IllegalStateException("The read failed.", SocketException("Connection reset")),
         ).forEach { failure ->
             ClickHouseFailures.translate(failure).assert().isInstanceOf(StorageUnavailableException::class.java)
                 .hasCause(failure)
@@ -72,6 +76,8 @@ class ClickHouseFailuresTest {
         val uncodedStream = ClickHouseStreamException("unexpected response")
         ClickHouseFailures.codeOf(uncodedStream).assert().isNull()
         ClickHouseFailures.translate(uncodedStream).assert().isSameAs(uncodedStream)
+        val alreadyUnavailable = StorageUnavailableException("already translated")
+        ClickHouseFailures.translate(alreadyUnavailable).assert().isSameAs(alreadyUnavailable)
     }
 
     @Test
@@ -132,6 +138,11 @@ class ClickHouseFailuresTest {
         ClickHouseExecutor.translate(exceeded, timeout).assert().isInstanceOf(StorageTimeoutException::class.java)
         (ClickHouseExecutor.translate(exceeded, timeout) as StorageTimeoutException).timeout.assert().isEqualTo(timeout)
         ClickHouseExecutor.translate(exceeded, null).assert().isSameAs(exceeded)
+        val tooSlow = server(160)
+        ClickHouseFailures.translate(tooSlow).assert().isSameAs(tooSlow)
+        ClickHouseExecutor.translate(tooSlow, timeout).assert().isInstanceOf(StorageTimeoutException::class.java)
+        (ClickHouseExecutor.translate(tooSlow, timeout) as StorageTimeoutException).timeout.assert().isEqualTo(timeout)
+        ClickHouseExecutor.translate(tooSlow, null).assert().isSameAs(tooSlow)
         ClickHouseExecutor.translate(
             server(203),
             timeout

@@ -60,8 +60,9 @@ outline: deep
   - **使用完全相同的请求 ID** 安全重试：若已提交，Wow 会按幂等重复请求直接返回原始结果。
   - 等待后续阶段（`HANDLED`、Saga 跳转或 `SNAPSHOT`）依赖订阅执行，请排查链路中是否存在停放或积压的订阅（[等待结果](../concepts/waits)）。
 - **`wow.command.decide-timeout`（504）：** 决策函数运行超过 `wow.executor.decide-timeout`（默认 2 分钟）、存储中止了语句、查询超时或 `withTimeout` 块超时。**未提交任何事件。** 查看节点 `WARN` 日志定位阻塞调用；若某聚合决策确需更长耗时，单独调高 `wow.aggregates.[<context>.<aggregate>].decide-timeout`（[聚合](../guide/aggregates)）。
-- **`wow.command.unknown`（503）：** 提交结果不确定，或对 `SHARDED` 任务的命令只有部分分区实例接受了它（转发给属主超时、命令主题未确认、存储未返回追加结果，或滚动升级期间新节点返回了旧节点不认识的状态——查看 problem `detail` 并完成滚动升级）。
+- **`wow.command.unknown`（503）：** 提交结果不确定，或对 `SHARDED` 任务的命令只有部分分区实例接受了它（转发给属主超时、命令主题未确认、存储未返回追加结果、旧节点在滚动升级期间遇到由新版本通过 `@Alias` 改名后提交的重试，或新节点返回了旧节点不认识的状态）。
   - 使用**同一请求 ID** 重试始终安全（对 `SHARDED` 任务，problem 还会带上 `taken` 与 `total` 两个计数及未接受实例的原因：拒绝了该命令的实例在原因解决之前仍会给出同样的拒绝）。
+  - *滚动升级 `@Alias` 改名或回滚：* 查看节点 `WARN` 日志确认未知的命令类型名（HTTP problem 的 `detail` 为通用文案）。完成滚动升级后，重试落到新节点即可自动恢复为幂等重复。若**回滚**到了改名之前的版本，集群中不再有节点认识新名称：HTTP 重试会持续返回 `503`，Saga、定时器与命令主题入口会在耗尽重试后停放。对于停放的 **Saga**（或任何滞留后续事件的条目），请升回带有 `@Alias` 认识该名称的版本并**重试**该条目——跳过停放的 Saga 会丢弃该源聚合滞留的后续事件以及处理函数尚未发出的后续命令（[失败与重试](../guide/failures#parked-aggregates)）。仅在不滞留其他事件的单条条目上（例如在事件日志中已确认提交的单条 `wow.commands` 命令或 `wow.timers.sends` 定时槽位），才可在明确该跳过会丢弃对应命令或槽位的前提下执行跳过。
   - *访问策略下移交聚合的边界情况：* 若重试一条在访问策略下移交过聚合的命令时无法重放移交前状态（超过 10,000 次提交或存在不可读事件），节点每次都会返回 `wow.command.unknown`：命令已提交，但无法确认当前调用方是否有权得知结果（见节点日志）。若经命令主题重读，每次重试都会停放在 `wow.commands` 下——请在事件日志中确认该请求已提交，随后跳过该台账条目即可（不会丢数据）。
 
 ## 命令被拒绝 {#commands-are-refused}
@@ -71,7 +72,7 @@ outline: deep
 | `wow.command.busy`（429） | 节点或聚合在途命令过多，或发往分区属主的转发过载（`wow.command.forward.failures` 且 `wow.outcome=busy`） | 按 `Retry-After` 重试；若持续出现则扩容节点（[伸缩与容量](./scaling#limits-a-node-enforces)） |
 | `wow.aggregate.version-mismatch`（409；带 `If-Match` 为 412） | 聚合当前版本与客户端预期不符 | 重新读取最新状态后决定是否重试 |
 | `wow.command.contended`（409） | 并发写入反复抢先赢得乐观锁版本 | 用同一请求 ID 重试 |
-| `wow.command.request-id-reused`（409） | 请求 ID 已被其他命令类型或同类型另一聚合占用（MongoDB 上限于同一分区内：在另一个分区复用的请求 ID 识别不到，会提交）。`CommandTransformer` 接手的请求，只要命令类型与指明的聚合（或都没有指明）和第一次相同，就不算复用，不论命令体里写了什么、转换器现在把它变成什么：以第一次的提交应答，标记为重复 | 为每条命令生成唯一请求 ID |
+| `wow.command.request-id-reused`（409） | 请求 ID 已被其他已知命令类型或同类型另一聚合占用（MongoDB 上限于同一分区内：在另一个分区复用的请求 ID 识别不到，会提交；滚动升级期间任一侧命令名未知且不同时，改为返回 `503 wow.command.unknown`）。`CommandTransformer` 接手的请求，只要命令类型与指明的聚合（或都没有指明）和第一次相同，就不算复用，不论命令体里写了什么、转换器现在把它变成什么：以第一次的提交应答，标记为重复 | 为每条命令生成唯一请求 ID |
 | `wow.command.request-voided`（409） | 唯一键预留在提交前过期，且另一聚合抢占了该键，导致本次请求永久作废。同一个请求 ID 发给调用方自己选定的两个聚合 ID，也会这样作废自己 | 使用**新**请求 ID 重新发送命令，每条命令一个 |
 | `wow.aggregate.forbidden`（403） | 创建命令指向了其他属主/空间的聚合（其他命令会返回 `404 wow.aggregate.not-found`），或在访问策略下调用方可读但无权修改/创建/变更其访问属性 | 核查调用方作用域与目标 ID（[内核检查什么](../guide/ownership#what-the-kernel-checks)），或核对策略 `write` 规则与声明（[策略在哪里生效](../guide/ownership#where-a-policy-applies)） |
 | `wow.auth.forbidden`（403） | 授权器拒绝调用方执行该命令 | 检查调用方角色或授权策略 |

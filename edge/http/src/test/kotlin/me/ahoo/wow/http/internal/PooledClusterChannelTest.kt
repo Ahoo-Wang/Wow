@@ -209,6 +209,44 @@ class PooledClusterChannelTest {
     }
 
     @Test
+    fun `fast forward handler emits RFC 9457 catalog titles on 401 and 403 service refusals`() {
+        val handler = ClusterChannelHandler { request ->
+            ForwardReply(result = committed(request.command.id, request.command.ref.type.context))
+        }
+        val port = startPort(handler, service = SERVICE)
+        val address = "127.0.0.1:${port.boundPort}"
+        val jdkHttp1 = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()
+        val body = ClusterCodec.encode(forwardCommand("c-raw"))
+
+        val raw401 = jdkHttp1.send(
+            HttpRequest.newBuilder(URI.create("http://$address${InternalHttp.FORWARD_PATH}"))
+                .header("Content-Type", InternalHttp.JSON)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body))
+                .build(),
+            HttpResponse.BodyHandlers.ofByteArray(),
+        )
+        raw401.statusCode().assert().isEqualTo(401)
+        me.ahoo.wow.http.HttpJson.mapper.readTree(raw401.body()).let { problem ->
+            problem["code"].asString().assert().isEqualTo("wow.auth.unauthenticated")
+            problem["title"].asString().assert().isEqualTo("Unauthenticated")
+        }
+
+        val raw403 = jdkHttp1.send(
+            HttpRequest.newBuilder(URI.create("http://$address${InternalHttp.FORWARD_PATH}"))
+                .header(WowHeaders.SERVICE, "other-service")
+                .header("Content-Type", InternalHttp.JSON)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body))
+                .build(),
+            HttpResponse.BodyHandlers.ofByteArray(),
+        )
+        raw403.statusCode().assert().isEqualTo(403)
+        me.ahoo.wow.http.HttpJson.mapper.readTree(raw403.body()).let { problem ->
+            problem["code"].asString().assert().isEqualTo("wow.auth.forbidden")
+            problem["title"].asString().assert().isEqualTo("Forbidden")
+        }
+    }
+
+    @Test
     fun `fast forward handler refuses unknown format, logs malformed without secrets, and keeps detached execution running`():
         Unit = runBlocking {
         val release = CompletableDeferred<Unit>()

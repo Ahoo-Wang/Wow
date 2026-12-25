@@ -20,7 +20,9 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
@@ -28,11 +30,16 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.DateDiffUnit
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
@@ -60,6 +67,7 @@ import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.Temporal
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
 
@@ -71,8 +79,11 @@ class PostgresFloatGuardTest {
         columns = listOf(
             PostgresDatasetColumn("id", "text", NOT_NULL),
             PostgresDatasetColumn("tenant_id", "text", NOT_NULL),
+            PostgresDatasetColumn("qty", "int4", NOT_NULL),
             PostgresDatasetColumn("score", "float8", NOT_NULL),
             PostgresDatasetColumn("right_score", "float8", NULLABLE),
+            PostgresDatasetColumn("started_at", "timestamptz", NOT_NULL),
+            PostgresDatasetColumn("right_valid_to", "timestamptz", NULLABLE),
             PostgresDatasetColumn("__access_ord_department", "text", NULLABLE),
             PostgresDatasetColumn("__access_ord__raw", "text", NULLABLE),
             PostgresDatasetColumn("__access_cust_region", "text", NULLABLE),
@@ -101,7 +112,7 @@ class PostgresFloatGuardTest {
                 mode = DatasetJoinAccessMode.MASK_COLUMNS,
                 accessColumnPrefix = "__access_cust_",
                 rawAccessColumn = "__access_cust__raw",
-                dependentColumns = setOf("right_score"),
+                dependentColumns = setOf("right_score", "right_valid_to"),
             ),
         )
         field("id") {
@@ -112,12 +123,26 @@ class PostgresFloatGuardTest {
             types(QueryValueType.STRING)
             nullable(false)
         }
+        field("qty") {
+            types(QueryValueType.INTEGER)
+            nullable(false)
+        }
         field("score") {
             types(QueryValueType.DECIMAL)
             nullable(false)
         }
         field("right_score") {
             types(QueryValueType.DECIMAL)
+            nullable(true)
+        }
+        field("started_at") {
+            types(QueryValueType.STRING)
+            semantic(Temporal.Date)
+            nullable(false)
+        }
+        field("right_valid_to") {
+            types(QueryValueType.STRING)
+            semantic(Temporal.Date)
             nullable(true)
         }
     }
@@ -227,5 +252,230 @@ class PostgresFloatGuardTest {
             "LIMIT ?",
         )
         statement.sql.count { it == '?' }.assert().isEqualTo(statement.parameters.size)
+    }
+
+    @Test
+    fun `temporal computations emit isfinite guards, OFFSET 0 masked fence and materialized HAVING`() {
+        val span = AggregationExpression.DateDiff(
+            QueryField("started_at"),
+            QueryField("right_valid_to"),
+            DateDiffUnit.DAY
+        )
+        val filter = AndFilter(
+            listOf(
+                NotEqualFilter(QueryField("id"), "s1"),
+                ExpressionFilter(span, ComparisonOperator.GT, 30.0),
+            ),
+        )
+        val admitted = QueryAdmission.Trusted.list(ListQuery(filter), schema())
+        val params = SqlParameters()
+        val sql = PostgresDatasetFilterCompiler(admitted, table, params).compileGuarded(admitted.query.filter)
+        sql.assert().contains(
+            "WHEN (NOT isfinite(\"started_at\")) THEN (('<<WOW_NON_FINITE:Query expression over [started_at] must be finite.:WOW_NON_FINITE>>'",
+            "WHEN (NOT isfinite(\"right_valid_to\")) THEN (('<<WOW_NON_FINITE:Query expression over [right_valid_to] must be finite.:WOW_NON_FINITE>>'",
+        )
+        sql.count { it == '?' }.assert().isEqualTo(params.statement(sql).parameters.size)
+
+        val restrictions = AndFilter(
+            listOf(
+                DatasetAccess.sourceRestriction("ord", EqualFilter(QueryField("department"), "sales")),
+                DatasetAccess.sourceRestriction("cust", EqualFilter(QueryField("region"), "east")),
+            ),
+        )
+        val fenced = PostgresDatasetAccessPlan.of(
+            dataset,
+            admitList(ExpressionFilter(span, ComparisonOperator.GT, 30.0), restrictions),
+            table,
+            SqlParameters(),
+        )
+        fenced.fromSource.assert().contains("OFFSET 0) AS _wow_masked")
+
+        val agg = AggregationQuery(
+            groupBy = listOf(
+                AggregationGroup.DateHistogram(QueryField("right_valid_to"), "bucket", AggregationDateUnit.DAY)
+            ),
+            metrics = listOf(AggregationMetric.Numeric(AggregationFunction.MIN, span, "span")),
+            having = HavingExpression.Condition.of("span", ComparisonOperator.LT, 10.0),
+            limit = 1,
+        )
+        val aggStmt = PostgresDatasetAggregationCompiler(dataset, table)
+            .compile(QueryAdmission.Trusted.aggregate(agg, schema()), GroupWindow.First(1))
+        aggStmt.sql.assert().contains(
+            "WITH _agg AS MATERIALIZED (",
+            "(NOT isfinite(t.\"right_valid_to\"))",
+            "Aggregation group [bucket] must be finite.",
+            "Aggregation metric [span] must be finite.",
+        )
+        aggStmt.sql.count { it == '?' }.assert().isEqualTo(aggStmt.parameters.size)
+    }
+
+    @Test
+    fun `ordinary views fence raising guards with OFFSET 0 while pushing non-float filters inside`() {
+        val span = AggregationExpression.DateDiff(
+            QueryField("started_at"),
+            QueryField("right_valid_to"),
+            DateDiffUnit.DAY,
+        )
+        val filter = AndFilter(
+            listOf(
+                EqualFilter(QueryField("id"), "s1"),
+                ExpressionFilter(span, ComparisonOperator.GT, 30.0),
+            ),
+        )
+        val admitted = QueryAdmission.Trusted.list(ListQuery(filter), schema())
+        val viewTable = PostgresDatasetTable(table.schema, table.name, table.columns.values.toList(), isView = true)
+        val params = SqlParameters()
+        val viewPlan = PostgresDatasetAccessPlan.of(dataset, admitted, viewTable, params, admitted.query.filter)
+        viewPlan.fromSource.assert().contains(
+            "SELECT \"id\", \"tenant_id\", \"qty\", \"score\", \"right_score\", \"started_at\", \"right_valid_to\" " +
+                "FROM \"analytics\".\"scores_wide\" WHERE ",
+            "OFFSET 0) AS _wow_view",
+        )
+        viewPlan.fromSource.assert().doesNotContain("SELECT *")
+        viewPlan.where.assert().doesNotContain("\"id\"")
+        viewPlan.where.assert().contains("NOT isfinite(_wow_view.\"right_valid_to\")")
+        (viewPlan.fromSource + viewPlan.where).count { it == '?' }.assert().isEqualTo(
+            params.statement("").parameters.size,
+        )
+
+        val unguardedView = PostgresDatasetAccessPlan.of(
+            dataset,
+            QueryAdmission.Trusted.list(ListQuery(NotEqualFilter(QueryField("id"), "s1")), schema()),
+            viewTable,
+            SqlParameters(),
+        )
+        unguardedView.fromSource.assert().doesNotContain("OFFSET 0")
+    }
+
+    @Test
+    fun `masked ordinary view without row restrictions fences with OFFSET 0 and pushes unmasked filters inside`() {
+        val span = AggregationExpression.DateDiff(
+            QueryField("started_at"),
+            QueryField("right_valid_to"),
+            DateDiffUnit.DAY,
+        )
+        val filter = AndFilter(
+            listOf(
+                EqualFilter(QueryField("id"), "s1"),
+                IsNotNullFilter(QueryField("right_valid_to")),
+                ExpressionFilter(span, ComparisonOperator.GT, 30.0),
+            ),
+        )
+        val admitted = admitList(
+            filter,
+            AndFilter(
+                listOf(
+                    DatasetAccess.sourceRestriction("ord", MatchAllFilter),
+                    DatasetAccess.sourceRestriction("cust", EqualFilter(QueryField("region"), "east")),
+                ),
+            ),
+        )
+        val viewTable = PostgresDatasetTable(table.schema, table.name, table.columns.values.toList(), isView = true)
+        val params = SqlParameters()
+        val plan = PostgresDatasetAccessPlan.of(dataset, admitted, viewTable, params, admitted.query.filter)
+        plan.fromSource.assert().contains("WHERE ((\"id\" COLLATE \"C\") = ?) OFFSET 0) AS _wow_masked")
+        plan.where.assert().doesNotContain("\"id\"")
+        plan.where.assert().contains("_wow_masked.\"right_valid_to\" IS NOT NULL")
+        plan.where.assert().contains("NOT isfinite(_wow_masked.\"right_valid_to\")")
+        (plan.fromSource + plan.where).count { it == '?' }.assert().isEqualTo(
+            params.statement("").parameters.size,
+        )
+    }
+
+    @Test
+    fun `fenced plans keep parameter counts exact on denied sources and MatchNoneFilter`() {
+        val span = AggregationExpression.DateDiff(
+            QueryField("started_at"),
+            QueryField("right_valid_to"),
+            DateDiffUnit.DAY,
+        )
+        val viewTable = PostgresDatasetTable(table.schema, table.name, table.columns.values.toList(), isView = true)
+
+        val deniedAdmitted = admitList(
+            AndFilter(listOf(EqualFilter(QueryField("id"), "s1"), ExpressionFilter(span, ComparisonOperator.GT, 30.0))),
+            AndFilter(
+                listOf(
+                    DatasetAccess.sourceRestriction("ord", MatchNoneFilter),
+                    DatasetAccess.sourceRestriction("cust", EqualFilter(QueryField("region"), "east")),
+                ),
+            ),
+        )
+        val deniedParams = SqlParameters()
+        val deniedPlan = PostgresDatasetAccessPlan.of(
+            dataset,
+            deniedAdmitted,
+            viewTable,
+            deniedParams,
+            deniedAdmitted.query.filter,
+        )
+        (deniedPlan.fromSource + deniedPlan.where).count { it == '?' }.assert().isEqualTo(
+            deniedParams.statement("").parameters.size,
+        )
+
+        val matchNoneAdmitted = admitList(
+            AndFilter(listOf(MatchNoneFilter, ExpressionFilter(span, ComparisonOperator.GT, 30.0))),
+            AndFilter(
+                listOf(
+                    DatasetAccess.sourceRestriction("ord", EqualFilter(QueryField("department"), "sales")),
+                    DatasetAccess.sourceRestriction("cust", EqualFilter(QueryField("region"), "east")),
+                ),
+            ),
+        )
+        val noneParams = SqlParameters()
+        val nonePlan = PostgresDatasetAccessPlan.of(
+            dataset,
+            matchNoneAdmitted,
+            table,
+            noneParams,
+            matchNoneAdmitted.query.filter,
+        )
+        (nonePlan.fromSource + nonePlan.where).count { it == '?' }.assert().isEqualTo(
+            noneParams.statement("").parameters.size,
+        )
+    }
+
+    @Test
+    fun `fenced plans keep expression filters outside OFFSET 0`() {
+        val span = AggregationExpression.DateDiff(
+            QueryField("started_at"),
+            QueryField("right_valid_to"),
+            DateDiffUnit.DAY
+        )
+        val nonFloatExpr = ExpressionFilter(
+            AggregationExpression.Binary(
+                AggregationExpressionOperator.MULTIPLY,
+                AggregationExpression.Field(QueryField("qty")),
+                AggregationExpression.Constant(1e308),
+            ),
+            ComparisonOperator.GT,
+            0.0,
+        )
+        val viewTable = PostgresDatasetTable(table.schema, table.name, table.columns.values.toList(), isView = true)
+        val exprFilter = AndFilter(
+            listOf(
+                EqualFilter(QueryField("id"), "s1"),
+                nonFloatExpr,
+                ExpressionFilter(span, ComparisonOperator.GT, 30.0)
+            ),
+        )
+        fun assertOutside(admitted: AdmittedQuery<ListQuery>) {
+            val params = SqlParameters()
+            val plan = PostgresDatasetAccessPlan.of(dataset, admitted, viewTable, params, admitted.query.filter)
+            plan.fromSource.assert().doesNotContain(" * ")
+            plan.where.assert().contains(" * ")
+            (plan.fromSource + plan.where).count { it == '?' }.assert().isEqualTo(params.statement("").parameters.size)
+        }
+        assertOutside(QueryAdmission.Trusted.list(ListQuery(exprFilter), schema()))
+        assertOutside(
+            admitList(
+                exprFilter,
+                AndFilter(
+                    listOf(
+                        DatasetAccess.sourceRestriction("ord", MatchAllFilter),
+                        DatasetAccess.sourceRestriction("cust", EqualFilter(QueryField("region"), "east")),
+                    ),
+                ),
+            ),
+        )
     }
 }

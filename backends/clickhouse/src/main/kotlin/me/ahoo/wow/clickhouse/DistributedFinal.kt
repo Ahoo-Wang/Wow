@@ -23,7 +23,8 @@ import me.ahoo.wow.clickhouse.sink.ClickHouseSql
  * `FINAL` merges rows within each shard by the local table's sorting key. Over a `Distributed` table, `FINAL` is valid
  * only when the local table can be inspected on the server, its engine is a merging `MergeTree` engine, and the
  * `Distributed` sharding key is a pure deterministic expression from the accepted function set referencing columns of
- * the local sorting key only.
+ * the local sorting key only. Forwarding table engines (`Merge`, `Buffer`, `Alias`) are refused as
+ * [Verdict.Unsupported] because their underlying storage cannot be verified.
  */
 @InternalWowApi
 object DistributedFinal {
@@ -45,6 +46,7 @@ object DistributedFinal {
         "CoalescingMergeTree",
     )
     private val DIRECT_LOCAL_ENGINES = setOf("MergeTree", "Memory", "Log", "TinyLog", "StripeLog")
+    private val FORWARDING_ENGINES = setOf("Merge", "Buffer", "Alias")
 
     private val MACRO_CHARS = setOf('{', '}', '(', ')')
     private val BINARY_OPERATORS = setOf('+', '-', '*', '%')
@@ -102,7 +104,7 @@ object DistributedFinal {
         @InternalWowApi
         data object Final : Verdict
 
-        /** `Distributed` table cannot be safely read because local storage or sharding alignment is invalid. */
+        /** Table cannot be safely read because its underlying storage or sharding alignment cannot be verified. */
         @InternalWowApi
         data class Unsupported(val reason: String) : Verdict
     }
@@ -129,6 +131,11 @@ object DistributedFinal {
         localSortingKey: String? = null,
     ): Verdict {
         if (isMergingEngine(engine)) return Verdict.Final
+        if (engine in FORWARDING_ENGINES) {
+            return Verdict.Unsupported(
+                "is a [$engine] table, whose underlying storage cannot be verified; read the table behind it instead",
+            )
+        }
         if (engine != DISTRIBUTED) return Verdict.Direct
         if (localEngine == null || localSortingKey == null) {
             return Verdict.Unsupported(

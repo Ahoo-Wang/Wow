@@ -28,7 +28,7 @@ export const OpsContract = {
 } as const;
 
 /** An error code of `ops`, of the context or of one of its aggregates. */
-export type OpsErrorCode = 'ops.parked.invalid' | 'ops.parked.mismatched' | 'ops.parked.resolved' | 'ops.parked.stale' | 'ops.topology.invalid' | 'ops.topology.mismatched';
+export type OpsErrorCode = 'ops.parked.invalid' | 'ops.parked.mismatched' | 'ops.parked.resolved' | 'ops.parked.skip-only' | 'ops.parked.stale' | 'ops.topology.invalid' | 'ops.topology.mismatched';
 
 /** The subscriptions of `ops` a `handled` hop names. */
 export type OpsSubscription = 'ParkedOperationSaga.onParkedChanged';

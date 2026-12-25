@@ -108,8 +108,9 @@ class DatasetRollupPartialJoinTest {
         invalidSingle.absent.assert().isFalse()
         invalidSingle.problems.assert().containsExactly(
             "The join of pay leaves out the rollup's groupBy keys [region], which repeats the subject's rows and " +
-                "breaks unique identity order_id: join on all groupBy keys, include the omitted keys in order_id, " +
-                "remove them from groupBy, or drop identity if finer rows are intended.",
+                "breaks unique identity order_id: join on all groupBy keys, include the omitted keys in order_id as " +
+                "values that are never null, such as ifNull(toString(pay.region), ''), remove them from groupBy, or drop " +
+                "identity if finer rows are intended.",
         )
 
         val multiOmitted = paymentRollupDefinition(
@@ -185,7 +186,7 @@ class DatasetRollupPartialJoinTest {
 
         val exprIdentity = paymentRollupDefinition(identity = "row_id").let { def ->
             def.copy(
-                columns = def.columns + DatasetColumn("row_id", expression = "concat(o.member_id, '/', pay.region)"),
+                columns = def.columns + DatasetColumn("row_id", expression = "concat(o.member_id, '/', ifNull(pay.region, ''))"),
             )
         }
         val exprCompiled = DatasetCompiler.compile(exprIdentity, orderSources, "shop", "expr_finer_id", 1)

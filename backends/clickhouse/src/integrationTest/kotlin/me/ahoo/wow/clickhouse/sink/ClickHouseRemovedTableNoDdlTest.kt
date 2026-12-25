@@ -305,7 +305,7 @@ class ClickHouseRemovedTableNoDdlTest {
             execute("DROP TABLE $db.shop__order__state SYNC")
             assertThrows<SinkDestinationRemovedException> { sink.write(listOf(recordOf(version = 2))) }
 
-            // Restore _state with a foreign format comment -> formatChecked was reset, so the next write refuses it.
+            // Restore _state with a foreign format comment -> recheckOnWrite re-checks format on the next write and refuses it.
             sink.schema.ddl.forEach(::execute)
             execute("ALTER TABLE $db.shop__order__state MODIFY COMMENT 'wow-sink-format:2'")
             assertThrows<SinkRefusedException> { sink.write(listOf(recordOf(version = 2))) }

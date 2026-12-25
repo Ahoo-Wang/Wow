@@ -24,7 +24,6 @@ import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.WowRouterDsl
 import me.ahoo.wow.http.awaitBytesOrNull
-import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.http.jsonBytesResponse
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.tooLargeProblem
@@ -175,11 +174,9 @@ private fun WowRouterDsl.standbyRoutes(
         request.refusal(service, anyService = false)?.let { return@post it.toResponse() }
         val body = request.decode { HttpJson.failures.requestReader.readTree(it) }
         val by = body?.get("by")?.takeIf { it.isString }?.stringValue()?.takeIf(String::isNotBlank)
-            ?: return@post Problem(
-                HttpStatus.BAD_REQUEST.value(),
-                HttpStatus.BAD_REQUEST.reasonPhrase,
-                "An activation names who activates the node, for the audit: {\"by\": \"…\", \"reason\": \"…\"}.",
+            ?: return@post InternalServiceTarget.DEFAULT_STATUSES.problemOf(
                 FrameworkCodes.COMMAND_MALFORMED,
+                "An activation names who activates the node, for the audit: {\"by\": \"…\", \"reason\": \"…\"}.",
             ).toResponse()
         val reason = body.get("reason")?.takeIf { it.isString }?.stringValue()
         ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait(standby.activate(by, reason))
@@ -224,33 +221,12 @@ private val logger = KotlinLogging.logger {}
  * or with [anyService] any service, or there is no [service]. A request that names none is 401, one that names
  * another service 403.
  */
-private fun ServerRequest.refusal(service: String?, anyService: Boolean): Problem? {
-    service ?: return null
-    val named = DeclaredServices.nameOf(this)
-    if (named == null) {
-        logger.debug { "A request on ${path()} names no service." }
-        return Problem(
-            HttpStatus.UNAUTHORIZED.value(),
-            HttpStatus.UNAUTHORIZED.reasonPhrase,
-            "The internal port takes this request from a service that names itself (${WowHeaders.SERVICE}).",
-            FrameworkCodes.AUTH_UNAUTHENTICATED,
-        )
-    }
-    if (anyService || named == service) {
-        return null
-    }
-    return forbidden(this, "Only the nodes of service $service use ${path()}; the request names service $named.")
-}
-
-private fun forbidden(request: ServerRequest, detail: String): Problem {
-    logger.warn { "Refused a request on ${request.path()}: $detail" }
-    return Problem(
-        HttpStatus.FORBIDDEN.value(),
-        HttpStatus.FORBIDDEN.reasonPhrase,
-        detail,
-        FrameworkCodes.AUTH_FORBIDDEN
-    )
-}
+private fun ServerRequest.refusal(service: String?, anyService: Boolean): Problem? = InternalServiceTarget.refusal(
+    rawServiceHeader = headers().firstHeader(WowHeaders.SERVICE),
+    path = path(),
+    expectedService = service.takeUnless { anyService },
+    required = service != null,
+)
 
 /** The body read by [decode], or null when it is missing or not that message. */
 @Suppress("TooGenericExceptionCaught") // A JSON `null` fails the codec's non-null result check.
@@ -268,12 +244,8 @@ private suspend fun <T : Any> ServerRequest.decode(decode: (ByteArray) -> T): T?
 }
 
 /** The 400 of a body of signals this node cannot read, `wow.request.malformed`: its sender sends them again in parts. */
-private suspend fun malformed(detail: String): ServerResponse = Problem(
-    HttpStatus.BAD_REQUEST.value(),
-    HttpStatus.BAD_REQUEST.reasonPhrase,
-    detail,
-    FrameworkCodes.REQUEST_MALFORMED,
-).respond()
+private suspend fun malformed(detail: String): ServerResponse =
+    InternalServiceTarget.DEFAULT_STATUSES.problemOf(FrameworkCodes.REQUEST_MALFORMED, detail).respond()
 
 /** The forward refused with [code]: this node did not run it. */
 private fun refused(code: String): ServerResponse =

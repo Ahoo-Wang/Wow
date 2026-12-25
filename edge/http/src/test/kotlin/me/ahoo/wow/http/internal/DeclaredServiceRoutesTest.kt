@@ -73,11 +73,16 @@ class DeclaredServiceRoutesTest {
     fun `a forward naming no service is 401 and another service 403, and never runs`(): Unit = runBlocking {
         val missing = post(InternalHttp.FORWARD_PATH, forwardCommand())
         missing.statusCode().assert().isEqualTo(401)
-        String(missing.body()).assert().contains("wow.auth.unauthenticated")
+        val missingProblem = me.ahoo.wow.http.HttpJson.mapper.readTree(missing.body())
+        missingProblem["code"].asString().assert().isEqualTo("wow.auth.unauthenticated")
+        missingProblem["title"].asString().assert().isEqualTo("Unauthenticated")
         missing.headers().firstValue("Content-Type").get().assert().contains("problem+json")
         val other = post(InternalHttp.FORWARD_PATH, forwardCommand(), mapOf(WowHeaders.SERVICE to OTHER))
         other.statusCode().assert().isEqualTo(403)
-        String(other.body()).assert().contains("wow.auth.forbidden").contains(OTHER)
+        val otherProblem = me.ahoo.wow.http.HttpJson.mapper.readTree(other.body())
+        otherProblem["code"].asString().assert().isEqualTo("wow.auth.forbidden")
+        otherProblem["title"].asString().assert().isEqualTo("Forbidden")
+        otherProblem["detail"].asString().assert().contains(OTHER)
         // A value that is no service name names none.
         post(InternalHttp.FORWARD_PATH, forwardCommand(), mapOf(WowHeaders.SERVICE to "bank service"))
             .statusCode().assert().isEqualTo(401)

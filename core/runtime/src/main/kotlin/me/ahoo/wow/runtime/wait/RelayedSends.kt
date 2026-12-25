@@ -38,10 +38,10 @@ import kotlin.time.Duration.Companion.milliseconds
  * peer's), each within its wait's deadline ([sendThrough]).
  *
  * A send runs in the coordinator's [executions], apart from its waiter, and the deadline leaves it there (#7496): a
- * send may block its thread past any deadline, which no cancellation cuts short, as Kafka's producer does for up to
- * `max.block.ms` while it has no metadata for the topic or its buffer is full, and a peer's relay while it looks up the
- * topic's partitions. Joined, it would answer the wait that late and hold its registration all that time, until the
- * node's waits were all taken and it refused every command that waits.
+ * send may block past its wait's deadline (up to `max.block.ms` on Kafka when metadata is missing or the buffer is
+ * full, or while a peer's relay looks up partitions), and the wait leaves it running rather than cancelling it so the
+ * broker outcome is not masked as a cancellation. Joined, it would answer the wait that late and hold its registration
+ * all that time, until the node's waits were all taken and it refused every command that waits.
  *
  * A send its wait left, at the deadline or with its caller, runs on to its own end, as an execution its waiter left
  * does: the command may be written all the same, which the answer says, and a failure is logged, the client's own

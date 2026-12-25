@@ -14,7 +14,6 @@
 package me.ahoo.wow.clickhouse
 
 import com.clickhouse.client.api.ServerException
-import me.ahoo.wow.clickhouse.query.ClickHouseStreamException
 import me.ahoo.wow.clickhouse.sink.UnheldNumberException
 import me.ahoo.wow.spi.subscription.FailureDescriber
 import me.ahoo.wow.spi.subscription.FailureDescription

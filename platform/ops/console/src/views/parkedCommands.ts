@@ -14,8 +14,6 @@
 import type { Fetcher } from "@ahoo-wang/fetcher";
 import {
   CommandRejectedError,
-  FrameworkErrorCodes,
-  mayHaveCommitted,
   requestIdOf,
   settlesCommand,
   type CommandOptions,
@@ -23,6 +21,11 @@ import {
   WaitPlan,
   WowProblemError,
 } from "@ahoo-wang/wow-client";
+import {
+  isUnknownOutcome,
+  problemText,
+  unknownOutcome,
+} from "@ahoo-wang/wow-console-kit";
 import { OpsClient, OpsContract, type ApplyRetrySpec } from "@/generated/index.ts";
 
 /**
@@ -75,16 +78,15 @@ function actionOf(
 }
 
 /**
- * Whether `error` may be retried only as the same request: the command may
- * have been carried out, or still will be (`mayHaveCommitted`), and a new
- * request id could carry it out twice; or the client's advice says so
- * (`retry: 'same-request'`), as of a busy node or a contended commit.
+ * The press sent a kept request id after an earlier press whose answer was
+ * lost, and the service answered `duplicate: true`: that earlier press had
+ * already been taken, so this one added nothing (#10658).
  */
-export function isUnknownOutcome(error: unknown): boolean {
-  return (
-    mayHaveCommitted(error) ||
-    (error instanceof WowProblemError && error.retry === "same-request")
-  );
+export class EarlierPressTakenError extends Error {
+  constructor() {
+    super("The earlier request had already been taken.");
+    this.name = "EarlierPressTakenError";
+  }
 }
 
 /**
@@ -93,16 +95,9 @@ export function isUnknownOutcome(error: unknown): boolean {
  * still, not a failure, in words that keep the answer's own (#10749).
  */
 function stillUnknown(answer: unknown): WowProblemError {
-  const code = FrameworkErrorCodes.COMMAND_UNKNOWN;
-  return new WowProblemError(
-    {
-      type: `urn:wow:error:${code}`,
-      title: "Command outcome unknown",
-      status: 503,
-      code,
-      detail: `Whether an earlier attempt was carried out is unknown. This one was answered: ${problemText(answer)}`,
-    },
-    { cause: answer },
+  return unknownOutcome(
+    `Whether an earlier attempt was carried out is unknown. This one was answered: ${problemText(answer)}`,
+    answer,
   );
 }
 
@@ -111,15 +106,17 @@ function stillUnknown(answer: unknown): WowProblemError {
  * outcome is unknown (its answer was lost) keeps its request id: the next
  * press of the same command (the same action, entry and body, the parking
  * among it) sends it again under that id, which the service answers as the
- * first if that one committed, rather than as a second request. The id is
- * let go once an answer settles the command (`settlesCommand`); until then
- * each press after one that may have been carried out (`mayHaveCommitted`)
- * ends as unknown, whatever this one was answered. An answer that says that
- * its press carried nothing out, as of a busy or closing node, keeps the id
- * alone. A failure by a framework code of a newer service keeps it too, and is
- * told as it came: the engine, which knows no codes, says that it failed.
- * Another body is another request: the service matches a request id by
- * command type, not by body, so it would be answered as the first's duplicate.
+ * first if that one committed (`duplicate: true`, reported as
+ * {@link EarlierPressTakenError} rather than as a new request sent), rather
+ * than as a second request. The id is let go once an answer settles the
+ * command (`settlesCommand`); until then each press after one whose outcome
+ * was unknown (`isUnknownOutcome`) ends as unknown, whatever this one was
+ * answered. An answer that says that its press carried nothing out, as of a
+ * busy or closing node (`retry: 'same-request'`), keeps the id alone. A
+ * failure by a framework code of a newer service keeps it too, and is told as
+ * it came: the engine, which knows no codes, says that it failed. Another
+ * body is another request: the service matches a request id by command type,
+ * not by body, so it would be answered as the first's duplicate.
  */
 export function parkedCommands(fetcher: Fetcher): ParkedCommands {
   const client = new OpsClient({ fetcher }).parked.commands;
@@ -131,26 +128,38 @@ export function parkedCommands(fetcher: Fetcher): ParkedCommands {
   ): Promise<T> => {
     const sameAs = JSON.stringify(key);
     const before = kept.get(sameAs);
+    let result: T;
     try {
-      const result = await command(
+      result = await command(
         before === undefined
           ? OPTIONS
           : { ...OPTIONS, requestId: before.requestId },
       );
-      kept.delete(sameAs);
-      return result;
     } catch (error) {
       const requestId = requestIdOf(error);
       if (settlesCommand(error)) {
         kept.delete(sameAs);
         throw error;
       }
-      const itself = mayHaveCommitted(error);
-      const open = before?.open === true || itself;
-      if (isUnknownOutcome(error) && requestId !== undefined)
+      const unknown = isUnknownOutcome(error);
+      const keepId =
+        unknown ||
+        (error instanceof WowProblemError && error.retry === "same-request");
+      const open = before?.open === true || unknown;
+      if (keepId && requestId !== undefined)
         kept.set(sameAs, { requestId, open });
-      throw open && !itself ? stillUnknown(error) : error;
+      throw open && !unknown ? stillUnknown(error) : error;
     }
+    kept.delete(sameAs);
+    if (
+      before?.open &&
+      typeof result === "object" &&
+      result !== null &&
+      (result as { duplicate?: unknown }).duplicate === true
+    ) {
+      throw new EarlierPressTakenError();
+    }
+    return result;
   };
   return {
     retry: (id, reason, failedAt) => {
@@ -178,32 +187,6 @@ export function parkedCommands(fetcher: Fetcher): ParkedCommands {
       );
     },
   };
-}
-
-/**
- * What an operator reads of a failure: the problem's own words and its
- * code (RFC 9457, `application/problem+json`) — `[ops.parked.resolved]
- * … no longer parks …`, `[wow.auth.forbidden] … needs ops.operator.` —
- * else the error's message.
- */
-export function problemText(error: unknown): string {
-  // A rejection reads as the problem it came in, else as its result's error.
-  if (error instanceof CommandRejectedError) {
-    if (error.cause instanceof WowProblemError) return problemText(error.cause);
-    const words = error.result.error?.message ?? error.message;
-    return error.code ? `${words} (${error.code})` : words;
-  }
-  if (error instanceof WowProblemError) {
-    const { problem } = error;
-    // A gateway's over HTTP/2 has no reason phrase, and so an empty title.
-    const words = problem.detail || problem.title || `HTTP ${problem.status}`;
-    const violations = error.violations
-      .map((violation) => violation.message)
-      .filter(Boolean);
-    const said = [words, ...violations].join(" ");
-    return error.code ? `${said} (${error.code})` : said;
-  }
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**

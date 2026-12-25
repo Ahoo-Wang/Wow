@@ -25,7 +25,8 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
  *   source is a shared dimension (tenantless), declared and approved as such.
  * - A reference to a source's column is `<alias>.<column>`, or `<alias>.<column>.<path>` for a value inside a JSON
  *   column; a computed column and a filter are expressions over such references and the functions the catalog allows.
- * - [identity] and [eventTime] name columns of the dataset: the one that identifies a row, and when it last changed.
+ * - [identity] and [eventTime] name columns of the dataset: the one that identifies a row (must be non-null, non-array,
+ *   and never read a `LEFT` `MASK_COLUMNS` governed source), and when it last changed.
  */
 data class DatasetDefinition(
     val sources: List<DatasetSource>,
@@ -205,7 +206,7 @@ enum class JoinAccessMode {
     /**
      * Default for `LEFT JOIN`: outer `WHERE` retains the left/subject policy so main-table metrics stay intact,
      * while columns sourced from or computed from this joined alias are masked for unauthorized rows: to `NULL`, an
-     * array column to an empty array.
+     * array column to an empty array. Columns derived from a `MASK_COLUMNS` source cannot back [DatasetDefinition.identity].
      */
     MASK_COLUMNS,
 

@@ -14,7 +14,6 @@
 package me.ahoo.wow.http.internal
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import io.netty.buffer.ByteBuf
 import io.netty.buffer.Unpooled
 import io.netty.handler.codec.http.HttpHeaderNames
 import io.netty.handler.codec.http.HttpMethod
@@ -23,9 +22,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
-import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
@@ -35,13 +32,11 @@ import me.ahoo.wow.runtime.cluster.ForwardReply
 import me.ahoo.wow.runtime.cluster.Refusal
 import me.ahoo.wow.runtime.cluster.UnknownFormatException
 import me.ahoo.wow.runtime.health.NodeFatals
-import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import reactor.core.publisher.Mono
 import reactor.netty.http.server.HttpServerRequest
 import reactor.netty.http.server.HttpServerResponse
 import tools.jackson.core.JacksonException
-import java.io.ByteArrayOutputStream
 
 /**
  * Direct Reactor Netty handler for `POST /wow/internal/forward`: bypasses Spring WebFlux's `RouterFunction` /
@@ -81,31 +76,11 @@ class FastForwardHandler(
             }
     }
 
-    private fun refusalProblem(request: HttpServerRequest): Problem? {
-        val expected = service ?: return null
-        val named = request.requestHeaders().get(WowHeaders.SERVICE)?.trim()?.takeIf(DeclaredServices::isName)
-        if (named == null) {
-            logger.debug { "A request on ${InternalHttp.FORWARD_PATH} names no service." }
-            return Problem(
-                HttpStatus.UNAUTHORIZED.value(),
-                HttpStatus.UNAUTHORIZED.reasonPhrase,
-                "The internal port takes this request from a service that names itself (${WowHeaders.SERVICE}).",
-                FrameworkCodes.AUTH_UNAUTHENTICATED,
-            )
-        }
-        if (named == expected) {
-            return null
-        }
-        val detail = "Only the nodes of service $expected use ${InternalHttp.FORWARD_PATH}; the request names " +
-            "service $named."
-        logger.warn { "Refused a request on ${InternalHttp.FORWARD_PATH}: $detail" }
-        return Problem(
-            HttpStatus.FORBIDDEN.value(),
-            HttpStatus.FORBIDDEN.reasonPhrase,
-            detail,
-            FrameworkCodes.AUTH_FORBIDDEN,
-        )
-    }
+    private fun refusalProblem(request: HttpServerRequest): Problem? = InternalServiceTarget.refusal(
+        rawServiceHeader = request.requestHeaders().get(WowHeaders.SERVICE),
+        path = InternalHttp.FORWARD_PATH,
+        expectedService = service,
+    )
 
     @Suppress("TooGenericExceptionCaught")
     private fun dispatch(response: HttpServerResponse, bytes: ByteArray): Mono<Void> {
@@ -146,39 +121,8 @@ class FastForwardHandler(
         }
     }
 
-    private fun readBoundedBody(request: HttpServerRequest, maxMessageSize: Int): Mono<ByteArray> {
-        var single: ByteArray? = null
-        var stream: ByteArrayOutputStream? = null
-        var total = 0L
-        return request.receive()
-            .handle<ByteBuf> { buf, sink ->
-                val readable = buf.readableBytes()
-                if (readable == 0) {
-                    return@handle
-                }
-                total += readable
-                if (total > maxMessageSize) {
-                    sink.error(BodyTooLargeException(maxMessageSize))
-                    return@handle
-                }
-                val chunk = ByteArray(readable)
-                buf.getBytes(buf.readerIndex(), chunk)
-                val first = single
-                if (first == null && stream == null) {
-                    single = chunk
-                } else {
-                    val out = stream ?: ByteArrayOutputStream(
-                        (first!!.size + readable).coerceAtLeast(INITIAL_MULTI_CHUNK_CAPACITY),
-                    ).also {
-                        it.write(first)
-                        single = null
-                        stream = it
-                    }
-                    out.write(chunk)
-                }
-            }
-            .then(Mono.fromSupplier { stream?.toByteArray() ?: single ?: EMPTY_BYTES })
-    }
+    private fun readBoundedBody(request: HttpServerRequest, maxMessageSize: Int): Mono<ByteArray> =
+        request.receive().readBoundedBytes(maxMessageSize, ::BodyTooLargeException)
 
     private fun sendJson(response: HttpServerResponse, bytes: ByteArray): Mono<Void> =
         response.status(HttpResponseStatus.OK)
@@ -199,8 +143,6 @@ class FastForwardHandler(
     private class BodyTooLargeException(limit: Int) : RuntimeException("Exceeded limit on max bytes to buffer : $limit")
 
     private companion object {
-        const val INITIAL_MULTI_CHUNK_CAPACITY = 256
-        val EMPTY_BYTES = ByteArray(0)
         val REFUSED_MALFORMED: ByteArray = ClusterCodec.encode(ForwardReply.refused(Refusal.MALFORMED))
         val REFUSED_TOO_LARGE: ByteArray = ClusterCodec.encode(ForwardReply.refused(Refusal.TOO_LARGE))
         val REFUSED_UNKNOWN_FORMAT: ByteArray = ClusterCodec.encode(ForwardReply.refused(Refusal.UNKNOWN_FORMAT))

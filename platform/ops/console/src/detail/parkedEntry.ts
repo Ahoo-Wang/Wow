@@ -61,18 +61,6 @@ export function optionWord(
   return field ? PARKED_WORDS[locale][field] : value;
 }
 
-/**
- * A recorded failure split as the runtime writes it, `<type>: <message>`:
- * the type the entry is clustered by (`state.errorType`) and the message;
- * a reason naming no type is all message, under itself as the type.
- */
-export function failureOf(reason: string): { type: string; message: string } {
-  const at = reason.indexOf(": ");
-  return at < 0
-    ? { type: reason.trim(), message: "" }
-    : { type: reason.slice(0, at).trim(), message: reason.slice(at + 2) };
-}
-
 /** What a row holds of an entry, as far as it holds it. */
 export function entryOf(row: RecordRow): Partial<ParkedState> {
   return (row.data.state ?? {}) as Partial<ParkedState>;

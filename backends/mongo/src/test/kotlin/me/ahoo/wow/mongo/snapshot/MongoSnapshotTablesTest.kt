@@ -74,11 +74,13 @@ class MongoSnapshotTablesTest {
         val formats = mockk<MongoCollection<Document>> {
             every { find(any<Bson>()) } returns found(listOf(Document("_id", TABLES).append("version", FORMAT)))
         }
+        every { tables.withReadConcern(any()) } returns tables
         every { tables.find(any<Bson>()) } returns found(records)
         val collection = mockk<MongoCollection<Document>> {
             every { listIndexes() } returnsMany indexes.map(::listed)
         }
         return mockk {
+            every { runCommand(any<Bson>()) } returns Document("setName", "rs0")
             every { withTimeout(any(), any()) } returns mockk {
                 every { getCollection(MongoFormat.COLLECTION) } returns formats
             }
@@ -130,8 +132,11 @@ class MongoSnapshotTablesTest {
         val registry = MongoSnapshotTables(database, Ddl.VALIDATE, STORE)
         return when (reader) {
             CHECKED -> registry.checked(STRUCTURE)
-            REMOVED_UNDER ->
-                MongoSnapshotTables.removedUnder(database(listOf(record), listOf(listOf(OWNER_INDEX))), STRUCTURE)
+            REMOVED_UNDER -> MongoSnapshotTables.removedUnder(
+                tables,
+                database(listOf(record), listOf(listOf(OWNER_INDEX))),
+                STRUCTURE,
+            )
             else -> error("No reader $reader.")
         }
     }
@@ -171,16 +176,16 @@ class MongoSnapshotTablesTest {
 
     @Test
     fun `a recorded collection without its owner index should be read as removed, its record left as it is`() {
-        MongoSnapshotTables.removedUnder(database(listOf(record())), STRUCTURE).assert().isTrue()
-        MongoSnapshotTables.removedUnder(database(listOf(null)), STRUCTURE).assert().isFalse()
+        MongoSnapshotTables.removedUnder(tables, database(listOf(record())), STRUCTURE).assert().isTrue()
+        MongoSnapshotTables.removedUnder(tables, database(listOf(null)), STRUCTURE).assert().isFalse()
         updates.assert().isZero()
     }
 
     @Test
     fun `a record that says removed should be read so whatever stands of its collection`() {
         fun standing(record: Document) = database(listOf(record), listOf(listOf(OWNER_INDEX)))
-        MongoSnapshotTables.removedUnder(standing(record(removed = true)), STRUCTURE).assert().isTrue()
-        MongoSnapshotTables.removedUnder(standing(record()), STRUCTURE).assert().isFalse()
+        MongoSnapshotTables.removedUnder(tables, standing(record(removed = true)), STRUCTURE).assert().isTrue()
+        MongoSnapshotTables.removedUnder(tables, standing(record()), STRUCTURE).assert().isFalse()
         updates.assert().isZero()
     }
 

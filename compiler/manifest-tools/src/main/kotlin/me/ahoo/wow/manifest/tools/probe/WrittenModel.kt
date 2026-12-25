@@ -32,15 +32,35 @@ import java.util.concurrent.ConcurrentHashMap
  * [WrittenNode.Unknown]), and each user decides what to do with it. A user reads what an object writes in its own
  * place through [writtenOf], never by unwrapping a property itself.
  */
-internal class WrittenModel(val root: WrittenNode, val objects: List<WrittenNode.Object>) {
-    /** The object [bean] stands for. */
-    fun objectOf(bean: WrittenNode.Bean): WrittenNode.Object = objects[bean.ref]
+internal class WrittenModel(
+    val root: WrittenNode,
+    private val all: List<WrittenNode.Object>,
+    reached: Int,
+    private val held: List<WrittenNode>,
+) {
+    /** Objects reached directly in the primary walk (excluding phase-two held value-class interiors). */
+    val objects: List<WrittenNode.Object> = all.subList(0, reached)
+
+    /** The object [bean] stands for (from either the primary walk or a phase-two held value-class walk). */
+    fun objectOf(bean: WrittenNode.Bean): WrittenNode.Object = all[bean.ref]
 
     /** The object [node] is, through a [WrittenNode.Bean]; null for a node of another kind. */
     fun objectOf(node: WrittenNode): WrittenNode.Object? = when (node) {
         is WrittenNode.Bean -> objectOf(node)
         is WrittenNode.Object -> node
         else -> null
+    }
+
+    /** The held node at [node]'s place when [node] is a [WrittenNode.Declared] with a phase-two [WrittenNode.Declared.ref]. */
+    fun heldAt(node: WrittenNode): WrittenNode =
+        (node as? WrittenNode.Declared)?.ref?.let(held::get) ?: node
+
+    /** Whether [node] (or its phase-two held node) is skipped by [declared] class overrides. */
+    fun isDeclared(node: WrittenNode, declared: Set<String>): Boolean {
+        if (node !is WrittenNode.Declared || node.ref == null || node.honorsOwnOverride) {
+            if (node.type.rawClass.name in declared) return true
+        }
+        return heldAt(node).type.rawClass.name in declared
     }
 
     /**
@@ -238,7 +258,7 @@ internal sealed interface WrittenNode {
         enum class Kind { PROPERTY, TYPE_ID, ANY_GETTER, APPENDED }
     }
 
-    /** A bean at a position: the [Object] the writer writes there, [ref] its index in [WrittenModel.objects]. */
+    /** A bean at a position: the [Object] the writer writes there, [ref] resolved via [WrittenModel.objectOf]. */
     data class Bean(override val type: JavaType, val ref: Int) : WrittenNode
 
     /** A scalar Wow's JSON writes by the [serializer] of that class. */
@@ -312,12 +332,17 @@ internal sealed interface WrittenNode {
     /**
      * A value written by a member or a serializer of its own ([Shape.VALUE]): `@JsonValue`, a value class, a converter
      * or a serializer an application or a module gives, [why] naming which. [held] is the type of what a value class
-     * holds, which Wow's JSON writes in its place; null for any other value.
+     * holds, which Wow's JSON writes in its place; null for any other value. [ref] indexes [WrittenModel]'s phase-two
+     * held nodes when Wow's JSON writes the value class as what it holds at this place (#11248); [honorsOwnOverride]
+     * is true when a class-level `schemaOverrides` entry for [type] applies at this place (boxed container value
+     * classes, unlike unboxed properties whose schema generator sees the held type).
      */
     data class Declared(
         override val type: JavaType,
         val why: String,
         val held: JavaType? = null,
+        val ref: Int? = null,
+        val honorsOwnOverride: Boolean = false,
     ) : WrittenNode
 
     /** A value written by a [serializer] no row classes, or one that cannot be read, [reason] saying which. */

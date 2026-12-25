@@ -39,7 +39,9 @@ import me.ahoo.wow.spi.log.RequestLookup
  * 2. The kernel says whether it would answer the command as that commit's duplicate
  *    ([me.ahoo.wow.kernel.retries]): the same command, on the same aggregate or one admission chose, from a caller within
  *    the aggregate's scope and access policy. Only then may its sender learn that the request committed: the command
- *    goes on, to the aggregate its request created when it names none, and the kernel answers it. Any other keeps the
+ *    goes on, to the aggregate its request created when it names none, and the kernel answers it. When the recorded
+ *    command name is not known to this node's model (for instance, renamed with `@Alias` by a newer release), the
+ *    kernel throws [RetryCheckUnknownException] so the refusal is not answered as final (#11246). Any other keeps the
  *    validators' refusal, word for word what an unused request id gets: it tells no caller of another's commit.
  * 3. A request that was voided is refused for good, as every attempt of it is ([CreationIds.voided]).
  * 4. One the log does not hold may be in flight still: the lookup reads the log outside the aggregate's lane. When this

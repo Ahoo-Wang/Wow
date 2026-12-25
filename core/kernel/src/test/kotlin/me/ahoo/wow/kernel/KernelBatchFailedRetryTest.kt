@@ -296,6 +296,28 @@ class KernelBatchFailedRetryTest {
     }
 
     @Test
+    fun `an undecided command name on the first failed batch member does not block looking up later members`() = runTest {
+        val originals = retried("retry-1", "retry-2")
+        // Replace member 1's stored commandType with an unknown newer name while keeping member 2 as a known Add.
+        val unknownStream = originals[0].stream.copyWith(commandType = "test.counter.RenamedAdd")
+        val secondCommitted = originals[1].stream
+        val logWithRenamed = object : EventLog by log {
+            override suspend fun findByRequestId(ref: AggregateRef, requestId: String) =
+                if (requestId == "retry-1") unknownStream else log.findByRequestId(ref, requestId)
+        }
+        val failingKernel = Kernel(logWithRenamed, options = KernelOptions(recentRequests = 2))
+        val cause = IOException("The collection does not exist.")
+        log.appending = { streams -> streams.map { AppendOutcome.Unwritable.of(cause) } }
+        val outcomes = failingKernel.executeBatch(
+            model,
+            listOf(queued(Add(1), "retry-1"), queued(Add(2), "retry-2")),
+        )
+        val firstOutcome = outcomes[0].outcome() as CommandOutcome.Unknown
+        firstOutcome.cause.assert().isInstanceOf(UndecidedRetryException::class.java)
+        outcomes[1].outcome().assert().isEqualTo(CommandOutcome.AlreadyCommitted(secondCommitted))
+    }
+
+    @Test
     fun `a lookup that meets a fatal error ends the failed batch with it, and no more lookups are sent`() = runTest {
         retried()
         val fatal = OutOfMemoryError("not really")

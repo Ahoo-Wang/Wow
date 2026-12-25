@@ -22,7 +22,6 @@ import { parkedDetail } from "./parkedDetail.tsx";
 import { ParkedReading } from "./ParkedReading.tsx";
 import {
   durationSeconds,
-  failureOf,
   formatDuration,
   formatTime,
   parkedTitle,
@@ -46,6 +45,7 @@ const PARKED = rowOf({
   },
   fromVersion: 2,
   fromPosition: 41,
+  errorType: "me.ahoo.wow.kernel.HandlerTimeoutException",
   reason:
     "me.ahoo.wow.kernel.HandlerTimeoutException: timed out after 10000 ms",
   failedAt: FAILED_AT,
@@ -79,7 +79,9 @@ describe("a parked entry's reading", () => {
     expect(failure).toHaveTextContent(
       "Error typeme.ahoo.wow.kernel.HandlerTimeoutException",
     );
-    expect(failure).toHaveTextContent("timed out after 10000 ms");
+    expect(failure.querySelector("pre")).toHaveTextContent(
+      "me.ahoo.wow.kernel.HandlerTimeoutException: timed out after 10000 ms",
+    );
     expect(reading).toHaveTextContent("payment-service");
     expect(reading).toHaveTextContent("eshop-payment.payment");
     expect(reading).toHaveTextContent("From position41");
@@ -141,11 +143,53 @@ describe("a parked entry's reading", () => {
     expect(screen.queryByTestId("parked-refusal")).toBeNull();
   });
 
-  it("reads a cause that names no type as its own type", () => {
-    read(rowOf({ reason: "The gateway is down." }));
+  it("reads a cause that names no type as its own type without repeating it", () => {
+    read(
+      rowOf({
+        errorType: "The gateway is down.",
+        reason: "The gateway is down.",
+      }),
+    );
     const failure = screen.getByTestId("parked-failure");
     expect(failure).toHaveTextContent("Error typeThe gateway is down.");
     expect(failure.querySelector("pre")).toBeNull();
+  });
+
+  it("shows state.errorType and the whole reason for a skip-only entry, and handles missing errorType or reason (#10658)", () => {
+    read(
+      rowOf({
+        skipOnly: true,
+        errorType: "skip-only",
+        reason: "orders gained partitions: cannot retry",
+      }),
+    );
+    const skipFailure = screen.getByTestId("parked-failure");
+    expect(skipFailure).toHaveTextContent("Error typeskip-only");
+    expect(skipFailure.querySelector("pre")).toHaveTextContent(
+      "orders gained partitions: cannot retry",
+    );
+  });
+
+  it("shows a dash for an absent errorType while keeping the whole reason, and omits pre and copy when reason is empty (#10658)", () => {
+    const { unmount } = render(
+      <I18nProvider initial="en">
+        <ParkedReading
+          row={rowOf({ reason: "orders gained partitions: cannot retry" })}
+        />
+      </I18nProvider>,
+    );
+    const noType = screen.getByTestId("parked-failure");
+    expect(noType).toHaveTextContent("Error type—");
+    expect(noType.querySelector("pre")).toHaveTextContent(
+      "orders gained partitions: cannot retry",
+    );
+    unmount();
+
+    read(rowOf({ errorType: "skip-only", reason: "" }));
+    const noReason = screen.getByTestId("parked-failure");
+    expect(noReason).toHaveTextContent("Error typeskip-only");
+    expect(noReason.querySelector("pre")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy the cause" })).toBeNull();
   });
 
   it("copies the whole cause", async () => {
@@ -222,13 +266,6 @@ describe("a time", () => {
     expect(formatTime(FAILED_AT, "en")).toMatch(/2026/);
     expect(formatTime(null, "en")).toBeUndefined();
     expect(formatTime(Number.NaN, "en")).toBeUndefined();
-  });
-});
-
-describe("a failure", () => {
-  it("is the type before the first colon and the message after it", () => {
-    expect(failureOf("a.B: c: d")).toEqual({ type: "a.B", message: "c: d" });
-    expect(failureOf("plain")).toEqual({ type: "plain", message: "" });
   });
 });
 

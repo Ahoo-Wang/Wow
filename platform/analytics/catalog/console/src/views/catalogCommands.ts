@@ -13,7 +13,6 @@
 
 import type { Fetcher } from "@ahoo-wang/fetcher";
 import {
-  CommandRejectedError,
   type CommandOptions,
   FrameworkErrorCodes,
   WaitPlan,
@@ -154,29 +153,4 @@ export function isVersionConflict(error: unknown): boolean {
       ? error.code
       : (error as { code?: unknown } | null)?.code;
   return code === FrameworkErrorCodes.AGGREGATE_VERSION_MISMATCH;
-}
-
-/**
- * What a data owner reads of a failure: the problem's own words and its code
- * (RFC 9457, `application/problem+json`), such as
- * `… nothing is not a column … (analytics.catalog.definition-invalid)`;
- * else the error's message.
- */
-export function problemText(error: unknown): string {
-  // A rejection reads as the problem it came in, else as its result's error.
-  if (error instanceof CommandRejectedError) {
-    if (error.cause instanceof WowProblemError) return problemText(error.cause);
-    const words = error.result.error?.message ?? error.message;
-    return error.code ? `${words} (${error.code})` : words;
-  }
-  if (error instanceof WowProblemError) {
-    const { problem } = error;
-    const words = problem.detail ?? problem.title ?? `HTTP ${problem.status}`;
-    const violations = error.violations
-      .map((violation) => violation.message)
-      .filter(Boolean);
-    const said = [words, ...violations].join(" ");
-    return error.code ? `${said} (${error.code})` : said;
-  }
-  return error instanceof Error ? error.message : String(error);
 }

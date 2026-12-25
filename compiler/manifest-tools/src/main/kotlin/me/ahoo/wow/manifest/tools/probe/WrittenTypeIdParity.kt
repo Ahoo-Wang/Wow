@@ -285,10 +285,11 @@ internal object WrittenTypeIdParity {
     ) {
         val found = mutableListOf<String>()
         private val visited = IdentityHashMap<Node.Object, MutableSet<Pair<Map<String, Any?>, Boolean>>>()
+        private val visitedHeld = HashSet<Triple<Int, Map<String, Any?>, Boolean>>()
 
         fun check(
             model: WrittenModel,
-            node: Node,
+            written: Node,
             rawSchema: Map<String, Any?>,
             path: String,
             inWriteOnly: Boolean,
@@ -296,25 +297,40 @@ internal object WrittenTypeIdParity {
             subtype: Boolean,
             content: Boolean,
         ) {
+            if (model.isDeclared(written, declared)) return
+            val node = model.heldAt(written)
             val rawClass = node.type.rawClass
-            if (rawClass.name in declared) return
+            val schema = walk.unwrapNullable(walk.resolve(rawSchema))
+            if (written is Node.Declared && written.ref != null &&
+                !visitedHeld.add(Triple(written.ref, schema, inWriteOnly))
+            ) {
+                return
+            }
             if (inWriteOnly) {
                 found += PolymorphicTypes.multiTypeIdProblemsFor(rawClass, member, path, subtype, content)
             }
-            val schema = walk.unwrapNullable(walk.resolve(rawSchema))
-            val contentTyped = member != null && hasPolymorphicInfo(member)
-            when (node) {
-                is Node.Bean -> checkObject(model, model.objectOf(node), schema, path, inWriteOnly)
-                is Node.Array -> schema["items"].asSchema()?.let {
-                    check(model, node.element, it, "$path[]", inWriteOnly, null, false, contentTyped)
-                }
-                is Node.Map -> schema[ADDITIONAL_PROPERTIES].asSchema()?.let {
-                    check(model, node.value, it, "$path{}", inWriteOnly, null, false, contentTyped)
-                }
-                is Node.Reference -> check(model, node.content, rawSchema, path, inWriteOnly, null, false, contentTyped)
-                is Node.Union -> checkUnion(model, node, schema, path, inWriteOnly)
-                is Node.Object, is Node.Scalar, is Node.Enum, is Node.Tree, is Node.Declared, is Node.Unknown -> Unit
+            checkNode(model, node, rawSchema, schema, path, inWriteOnly, member != null && hasPolymorphicInfo(member))
+        }
+
+        private fun checkNode(
+            model: WrittenModel,
+            node: Node,
+            rawSchema: Map<String, Any?>,
+            schema: Map<String, Any?>,
+            path: String,
+            inWriteOnly: Boolean,
+            contentTyped: Boolean,
+        ) = when (node) {
+            is Node.Bean -> checkObject(model, model.objectOf(node), schema, path, inWriteOnly)
+            is Node.Array -> schema["items"].asSchema()?.let {
+                check(model, node.element, it, "$path[]", inWriteOnly, null, false, contentTyped)
             }
+            is Node.Map -> schema[ADDITIONAL_PROPERTIES].asSchema()?.let {
+                check(model, node.value, it, "$path{}", inWriteOnly, null, false, contentTyped)
+            }
+            is Node.Reference -> check(model, node.content, rawSchema, path, inWriteOnly, null, false, contentTyped)
+            is Node.Union -> checkUnion(model, node, schema, path, inWriteOnly)
+            is Node.Object, is Node.Scalar, is Node.Enum, is Node.Tree, is Node.Declared, is Node.Unknown -> Unit
         }
 
         private fun checkObject(

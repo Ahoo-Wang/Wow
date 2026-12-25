@@ -216,4 +216,44 @@ class DistributedSourceSpec {
         rollupInvalid.absent.assert().isFalse()
         rollupInvalid.problems.first().assert().contains("shop__bad__state", "has no sharding key")
     }
+
+    @Test
+    fun `Merge, Buffer, and Alias sources without a recorded readMode should fail closed as UNSUPPORTED with their own reason`() {
+        listOf("Merge", "Buffer", "Alias").forEach { engine ->
+            val source = SourceState().apply {
+                onSourcing(
+                    SourceDrafted(
+                        "warehouse",
+                        "clickhouse",
+                        "analytics",
+                        "shop__${engine.lowercase()}__state",
+                        "uuid-$engine",
+                        engine,
+                        listOf(SourceColumn("tenant_id", "String"), SourceColumn("quantity", "Int64")),
+                        tableReadMode = null,
+                        tableReadProblem = null,
+                    ),
+                )
+                onSourcing(SourceRevised(tenantColumn = "tenant_id"))
+                onSourcing(SourceSensitivityReviewed(listOf(FieldSensitivity("tenant_id"))))
+                onSourcing(SourceReviewed)
+            }
+            source.effectiveReadMode().assert().describedAs(engine).isEqualTo(TableReadMode.UNSUPPORTED)
+            val compiled = DatasetCompiler.compile(
+                DatasetDefinition(
+                    sources = listOf(DatasetSource("s", "fwd")),
+                    subject = "s",
+                    columns = listOf(DatasetColumn("quantity", from = "s.quantity")),
+                ),
+                mapOf("fwd" to source),
+                "shop",
+                "fwd_ds",
+                1,
+            ) as DatasetCompilation.Invalid
+            compiled.absent.assert().isFalse()
+            compiled.problems.single().assert()
+                .contains("shop__${engine.lowercase()}__state", "[$engine]", "read the table behind it instead")
+                .doesNotContain("Distributed")
+        }
+    }
 }

@@ -204,7 +204,7 @@ outline: deep
 }
 ```
 
-时刻以时刻的形式传递：纪元数字，或带偏移量的 ISO-8601 字符串（`2026-10-21T08:00:00Z`）。在一天的边界有意义的地方，请求要指明它的时区；调用方给出时区时，TypeScript DSL 总会发送 `timeZone`。
+时刻以时刻的形式传递：纪元数字，或带偏移量的 ISO-8601 字符串（`2026-10-21T08:00:00Z`）；PostgreSQL 数据集列中存储的 `'infinity'` 与 `'-infinity'` 在记录读取时返回 `"infinity"` 与 `"-infinity"`，在日期计算（`date-histogram`、`date-part`、`date-diff`）中返回 `500 wow.query.failed`。在一天的边界有意义的地方，请求要指明它的时区；调用方给出时区时，TypeScript DSL 总会发送 `timeZone`。
 
 ### 系统字段 {#system-fields}
 

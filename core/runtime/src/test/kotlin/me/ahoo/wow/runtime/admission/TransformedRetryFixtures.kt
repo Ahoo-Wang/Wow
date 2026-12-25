@@ -29,6 +29,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandType
+import me.ahoo.wow.kernel.CommandTypes
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
@@ -213,8 +214,8 @@ abstract class TransformedRetryFixtures {
         tenants: TenantPolicy = TenantPolicy.CALLERS,
         directory: SubscriptionDirectory = SubscriptionDirectory.NONE,
         inputs: List<CommandType> = listOf(put, drop),
-        kernel: Kernel = Kernel(log, policies = policies),
         models: List<AggregateModel<*>> = listOf(ledger, account),
+        kernel: Kernel = Kernel(log, policies = policies, commandTypes = CommandTypes.of(models)),
     ): CommandGateway {
         val origin = Origin(CONTEXT, "node-1")
         val waits = WaitRegistry()

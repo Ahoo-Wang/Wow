@@ -346,7 +346,15 @@ internal class NodeAssembly(
     private val topicAssembly = TopicAssembly(wiring, manifest)
 
     private val parts: List<ContextAssembly.Parts> = served.groupBy { it.type.context }.map { (context, contextModels) ->
-        contextAssembly.assemble(context, contextModels, opened.getValue(context), codec, subscriptions, jobs[context])
+        contextAssembly.assemble(
+            context,
+            contextModels,
+            opened.getValue(context),
+            codec,
+            subscriptions,
+            jobs[context],
+            nodeModels = served,
+        )
     }
 
     /** Where commands run: [Routing.PARTITIONED] over every context's lease group, or [Routing.LOCAL]. */

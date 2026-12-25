@@ -216,10 +216,12 @@ class MongoSnapshotLoadFilterTest {
             every { listIndexes() } returns indexListing
         }
         val tables = mockk<MongoCollection<Document>>(relaxed = true) {
+            every { withReadConcern(any()) } returns this
             every { find(any<Bson>()) } returns emptyFind
         }
         val format = recordedFormats("wow_snapshot__shop__order", MongoSnapshotStore.TABLES)
         return mockk(relaxed = true) {
+            every { runCommand(any<Bson>()) } returns Document("setName", "rs0")
             every { withCodecRegistry(any()) } returns this
             every { withReadConcern(any()) } returns this
             every { withWriteConcern(any()) } returns this

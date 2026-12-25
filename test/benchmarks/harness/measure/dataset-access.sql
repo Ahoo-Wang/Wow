@@ -83,7 +83,7 @@ SELECT
     `r`.`amount` AS `amount`,
     `r`.`created_at` AS `created_at`
 FROM `default`.`account_rows` AS `r`
-INNER JOIN (SELECT `tenant_id`, `aggregate_id` FROM `default`.`transfer__account__state` FINAL) AS `a`
+GLOBAL INNER JOIN (SELECT `tenant_id`, `aggregate_id` FROM `default`.`transfer__account__state` FINAL) AS `a`
     ON `r`.`tenant_id` = `a`.`tenant_id` AND `r`.`account_id` = `a`.`aggregate_id`;
 
 CREATE OR REPLACE VIEW `default`.`account_rows_inlined` AS
@@ -98,5 +98,5 @@ SELECT
     `a`.`access_owner` AS `__access_a_owner`,
     `a`.`access_space` AS `__access_a_space`
 FROM `default`.`account_rows` AS `r`
-INNER JOIN (SELECT `tenant_id`, `aggregate_id`, `access`, `access_owner`, `access_space` FROM `default`.`transfer__account__state` FINAL) AS `a`
+GLOBAL INNER JOIN (SELECT `tenant_id`, `aggregate_id`, `access`, `access_owner`, `access_space` FROM `default`.`transfer__account__state` FINAL) AS `a`
     ON `r`.`tenant_id` = `a`.`tenant_id` AND `r`.`account_id` = `a`.`aggregate_id`;

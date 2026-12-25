@@ -266,7 +266,10 @@ class HttpClusterChannelTest {
     private fun HttpResponse<ByteArray>.assertMalformedSignals() {
         statusCode().assert().isEqualTo(400)
         headers().firstValue("Content-Type").orElse("").assert().startsWith("application/problem+json")
-        HttpJson.mapper.readTree(body())["code"].asString().assert().isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
+        HttpJson.mapper.readTree(body()).let { problem ->
+            problem["code"].asString().assert().isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
+            problem["title"].asString().assert().isEqualTo("Malformed request")
+        }
     }
 
     @Test

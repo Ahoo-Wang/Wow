@@ -19,13 +19,9 @@ import {
   WowProblemError,
 } from "@ahoo-wang/wow-client";
 import { commandResultOf } from "@ahoo-wang/wow-client/testing";
+import { isUnknownOutcome, problemText } from "@ahoo-wang/wow-console-kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  isUnknownOutcome,
-  parkedCommands,
-  problemText,
-  refusedInput,
-} from "./parkedCommands.ts";
+import { parkedCommands, refusedInput } from "./parkedCommands.ts";
 import { parkedActions } from "./parkedActions.ts";
 
 const ID = "payment-service:Saga.onEvent:eshop-payment.payment:(0):p-1";
@@ -442,6 +438,29 @@ describe("a command whose outcome is unknown (#9964)", () => {
     expect(error).not.toBeInstanceOf(WowProblemError);
     expect((error as Error).message).toBe("No. (wow.auth.forbidden)");
   });
+
+  it("keeps its request id and stays unknown after a dropped connection (#10658)", async () => {
+    const sentIds: (string | null)[] = [];
+    let attempt = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        sentIds.push(request.headers.get(WowHeaders.REQUEST_ID));
+        attempt += 1;
+        if (attempt === 1) throw new TypeError("Failed to fetch");
+        if (attempt === 2) return REFUSED(403, "wow.auth.forbidden", "accepted")();
+        return OK();
+      }),
+    );
+    const parked = commands();
+    const first = await pressed(parked);
+    expect(isUnknownOutcome(first)).toBe(true);
+    const second = await pressed(parked);
+    expect((second as WowProblemError).code).toBe("wow.command.unknown");
+    await parked.retry(ID, undefined, "1");
+    expect(new Set(sentIds).size).toBe(1);
+  });
 });
 
 describe("a problem's words", () => {
@@ -581,6 +600,7 @@ describe("a refusal of what the form sent", () => {
     for (const code of [
       "ops.parked.invalid",
       "ops.parked.resolved",
+      "ops.parked.skip-only",
       "ops.parked.stale",
       "wow.auth.forbidden",
       "wow.request.malformed",

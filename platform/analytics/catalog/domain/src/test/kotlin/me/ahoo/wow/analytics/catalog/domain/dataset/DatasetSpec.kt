@@ -18,6 +18,7 @@ import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRefused
@@ -27,6 +28,8 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRetired
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevised
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevisionCleared
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRolledBack
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetViewsDropped
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
@@ -69,13 +72,16 @@ class MemoryDatasetWarehouse : DatasetWarehouse {
     val dropped = mutableListOf<String>()
     var failing: String? = null
 
+    /** The columns [create] returns for newly created views. */
+    var createdColumns: List<SourceColumn> = COLUMNS
+
     /** The columns a recompiled view would give; [COLUMNS] unless a test changes them, none when it cannot tell. */
     var described: List<SourceColumn>? = COLUMNS
 
     override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> {
         failing?.let { throw DatasetWarehouseException(it) }
         created["${artifact.database}.${artifact.view}"] = artifact
-        return COLUMNS
+        return createdColumns
     }
 
     override suspend fun describe(select: String): List<SourceColumn>? = if (select.startsWith("SELECT * FROM ")) {
@@ -741,5 +747,34 @@ class DatasetSpec {
     private companion object {
         const val DROP_VIEWS = "analytics-catalog.dataset.DropDatasetViews"
         val ID = AnalyticsCatalogContext.datasetIdOf("shop", "orders")
+    }
+}
+
+class DatasetTenantlessSpec {
+    @Test
+    fun `a published tenantless dataset keeps its tenantless scope across an unchanged revision`() {
+        val regions = DatasetDefinition(
+            sources = listOf(DatasetSource("r", REGIONS_ID)),
+            subject = "r",
+            columns = listOf(DatasetColumn("name", from = "r.name")),
+        )
+        aggregateSpec(
+            datasetModel(
+                datasetSources = DatasetSources { SOURCES[it] },
+                knownAggregates = KnownAggregates { _, _ -> false },
+                datasetWarehouse = MemoryDatasetWarehouse(),
+                datasetPolicy = DatasetPolicy(database = "bi", retention = 7.days),
+            ),
+            id = "shop.regions",
+            tenantId = AnalyticsCatalogContext.TENANT_ID,
+        ) {
+            givenCommands(DraftDataset("shop", "regions", regions), PublishDataset)
+            whenCommand(ReviseDataset(regions)) {
+                expectUnchanged()
+                expectState {
+                    serving()!!.scope.assert().isEqualTo(DatasetScope(tenantless = true))
+                }
+            }
+        }
     }
 }

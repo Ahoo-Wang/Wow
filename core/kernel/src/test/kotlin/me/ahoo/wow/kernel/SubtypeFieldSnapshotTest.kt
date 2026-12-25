@@ -19,6 +19,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.fasterxml.jackson.annotation.JsonTypeName
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
@@ -30,9 +31,13 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.ObservedEvent.SnapshotLoaded.Outcome
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 
@@ -276,6 +281,28 @@ class SubtypeFieldSnapshotTest {
         abstract val coupon: String?
     }
 
+    @JsonTypeName("card_v2")
+    abstract class CardRenamed
+
+    /** A plain data class with no `@JsonTypeInfo`, so a boxed value-class subtype wrapping it round-trips cleanly. */
+    data class PlainCard(val number: String, val coupon: String? = null)
+
+    data class PlainCardPaid(val card: PlainCard)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed interface Medium
+
+    @JvmInline
+    @JsonTypeName("card_vc")
+    value class CardMedium(val card: PlainCard) : Medium
+
+    @JsonTypeName("card_vc_v2")
+    abstract class CardMediumRenamed
+
+    class CardMediumOrder {
+        var items: List<CardMedium> = emptyList()
+    }
+
     /** #11157: the subtype is held by a value class, in a list. */
     @Test
     fun `a snapshot is discarded for a field its subtype within a value class in a list lacks`() =
@@ -322,6 +349,96 @@ class SubtypeFieldSnapshotTest {
         val kernel = Kernel(log, snapshots = InMemorySnapshotStore().also { it.save(oldSnapshot) })
         val outcome = kernel.execute(newer, Command("c-1", "r-1", ref, Look("from log")))
         (outcome as CommandOutcome.Committed).stream.events.single().body.assert().contains("coupon=C10")
+    }
+
+    /** #11249: renaming @JsonTypeName on a concrete final subtype discards the v1 snapshot as a SCHEMA misfit. */
+    @Test
+    fun `a snapshot is discarded as SCHEMA misfit when a concrete subtype renames its type id`() =
+        discardsOnRenamedTypeId(
+            order(
+                { PlainOrder() },
+                { PlainPaid(Card("1", it.coupon)) },
+                { payment = it.payment },
+                { it.payment },
+            ),
+            Card::class.java,
+            CardRenamed::class.java,
+        )
+
+    /** #11249: renaming @JsonTypeName on a boxed value-class subtype discards the v1 snapshot as a SCHEMA misfit. */
+    @Test
+    fun `a snapshot is discarded as SCHEMA misfit when a boxed value-class subtype renames its type id`() =
+        discardsOnRenamedTypeId(
+            order(
+                { CardMediumOrder() },
+                { PlainCardPaid(PlainCard("1", it.coupon)) },
+                { items = items + CardMedium(it.card) },
+                { it.items },
+            ),
+            CardMedium::class.java,
+            CardMediumRenamed::class.java,
+        )
+
+    private fun <S : Any> discardsOnRenamedTypeId(
+        model: AggregateModel<S>,
+        target: Class<*>,
+        renamedMixIn: Class<*>,
+    ) = runTest {
+        val log = CountingLog(InMemoryEventLog(partitions = 1))
+        val ref = model.type.ref("t", "o-1")
+        val v1Codec = EventCodec()
+        val v2Codec = EventCodec(mapper = StateJson.mapper.rebuild().addMixIn(target, renamedMixIn).build())
+        Kernel(log, v1Codec).execute(model, Command("c-0", "r-0", ref, Pay("C10")))
+        repeat(5) { Kernel(log, v1Codec).execute(model, Command("c-1$it", "r-1$it", ref, Look("seed"))) }
+        val streams = log.read(ref).toList()
+        val v1Snapshot = snapshotOf(model, streams, passLeftOut = true)
+
+        // Control: unchanged id fits and decodes from the snapshot without replaying the log (only 1 verification read).
+        v1Codec.misfitOf(model, v1Snapshot).assert().isNull()
+        val v1Loaded = ArrayList<ObservedEvent.SnapshotLoaded>()
+        val v1Told = ArrayList<AggregateRef>()
+        val v1Kernel = Kernel(
+            log,
+            v1Codec,
+            snapshots = InMemorySnapshotStore().also { it.save(v1Snapshot) },
+            observer = object : Observer {
+                override fun observed(event: ObservedEvent) {
+                    if (event is ObservedEvent.SnapshotLoaded) v1Loaded += event
+                }
+            },
+            discarded = v1Told::add,
+        )
+        log.streamsRead = 0
+        val v1Seen = (v1Kernel.execute(model, Command("c-1", "r-1", ref, Look("v1"))) as CommandOutcome.Committed)
+            .stream.events.single().body
+        v1Seen.assert().contains("coupon=C10")
+        log.streamsRead.assert().isEqualTo(1)
+        v1Loaded.map { it.outcome }.assert().containsExactly(Outcome.HIT)
+        v1Told.assert().isEmpty()
+
+        // Renamed id: SCHEMA misfit, DISCARDED, handed over for rewrite, and full log replay restores state.
+        v2Codec.misfitOf(model, v1Snapshot).assert().isEqualTo(SnapshotMisfit.SCHEMA)
+        val v2Loaded = ArrayList<ObservedEvent.SnapshotLoaded>()
+        val v2Told = ArrayList<AggregateRef>()
+        val v2Kernel = Kernel(
+            log,
+            v2Codec,
+            snapshots = InMemorySnapshotStore().also { it.save(v1Snapshot) },
+            observer = object : Observer {
+                override fun observed(event: ObservedEvent) {
+                    if (event is ObservedEvent.SnapshotLoaded) v2Loaded += event
+                }
+            },
+            discarded = v2Told::add,
+        )
+        log.streamsRead = 0
+        val v2Seen = (v2Kernel.execute(model, Command("c-2", "r-2", ref, Look("v2"))) as CommandOutcome.Committed)
+            .stream.events.single().body
+        v2Seen.assert().contains("coupon=C10")
+        // The tail read beside the discarded snapshot (2) plus the full log replay (streams + v1's Look).
+        log.streamsRead.assert().isEqualTo(2 + streams.size + 1)
+        v2Loaded.map { it.outcome }.assert().containsExactly(Outcome.DISCARDED)
+        v2Told.assert().containsExactly(ref)
     }
 
     /** The one of the same subtypes is read instead of the log; the older release's costs the whole of it. */

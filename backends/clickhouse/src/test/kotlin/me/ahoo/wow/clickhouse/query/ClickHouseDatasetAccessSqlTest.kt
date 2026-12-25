@@ -61,7 +61,7 @@ class ClickHouseDatasetAccessSqlTest {
     @Test
     fun `the restriction should be one semi-join on the newest record of the query's tenants`() {
         sql(InFilter(department, listOf("sales")), TenantIdFilter("t1")).assert().isEqualTo(
-            "(`tenant_id`, `id`) IN (SELECT tenant_id, aggregate_id FROM `wow`.`bi__document__state` FINAL " +
+            "(`tenant_id`, `id`) GLOBAL IN (SELECT tenant_id, aggregate_id FROM `wow`.`bi__document__state` FINAL " +
                 "WHERE tenant_id IN ({p0:String}) AND access != '' AND `access_department` IN ({p2:String}))",
         )
         sql(MatchAllFilter, OrFilter(listOf(TenantIdFilter("t1"), TenantIdFilter("t2"))))
@@ -81,9 +81,34 @@ class ClickHouseDatasetAccessSqlTest {
             field("id") { types(QueryValueType.STRING) }
         }
         sql(MatchAllFilter, MatchAllFilter, tenantless).assert().isEqualTo(
-            "`id` IN (SELECT aggregate_id FROM `wow`.`bi__document__state` FINAL " +
+            "`id` GLOBAL IN (SELECT aggregate_id FROM `wow`.`bi__document__state` FINAL " +
                 "WHERE tenant_id = {p0:String} AND access != '' AND 1)",
         )
+    }
+
+    @Test
+    fun `a semi-join unconditionally disables distributed subquery AST pushdown for local and Distributed _state`() {
+        val admitted = QueryAdmission.Trusted.list(ListQuery(TenantIdFilter("t1")), ClickHouseQueryFixtures.SCHEMA)
+        val expected = mapOf(ClickHouseDatasetAccess.PUSH_PREDICATE_AST_SETTING to "0")
+
+        val localParams = SqlParameters()
+        val localMeta = ClickHouseTableMetadata(Duration.ofMinutes(1)) { STATE }
+        val localAccess = ClickHouseDatasetAccess(BOUND, "wow", localMeta)
+        runBlocking { localAccess.load() }
+        localAccess.compile(SourceGrant.Trusted, admitted, TABLE, localParams)
+        localParams.statement("SELECT 1").settings.assert().isEqualTo(expected)
+
+        val distState = distributedState(
+            "wow",
+            STATE.columns.values.map { it.column },
+            "sipHash64(tenant_id, aggregate_id)",
+        )
+        val distParams = SqlParameters()
+        val distMeta = ClickHouseTableMetadata(Duration.ofMinutes(1)) { distState }
+        val distAccess = ClickHouseDatasetAccess(BOUND, "wow", distMeta)
+        runBlocking { distAccess.load() }
+        distAccess.compile(SourceGrant.Trusted, admitted, TABLE, distParams)
+        distParams.statement("SELECT 1").settings.assert().isEqualTo(expected)
     }
 
     @Test

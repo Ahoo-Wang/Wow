@@ -64,7 +64,7 @@ The event stream is the fact: the events one command produced, committed by one 
 | `ref` | The aggregate. |
 | `version` | The aggregate's version after this commit: 1 for its first, one more for each next. |
 | `commandId`, `requestId` | The command that produced it and its idempotency key. |
-| `commandType` | The type name of that command. A request id reused with another command type, or on another aggregate, is refused; with the same type on the same aggregate, it is answered as a retry whatever its body (the body is not compared, and no digest of it is stored). |
+| `commandType` | The type name of that command. A request id reused with another known command type, or on another aggregate, is refused (an unknown name on either side when the names differ during a rolling upgrade with `@Alias` answers `503 wow.command.unknown`); with the same type on the same aggregate, it is answered as a retry whatever its body (the body is not compared, and no digest of it is stored). |
 | `commitTime` | When it was committed. |
 | `events` | Each event's `name`, `revision` and `body`, its data, in order. Schedules set or cancelled are among them, as the system events `wow.schedule.ScheduleSet` and `wow.schedule.ScheduleCancelled`; a `ScheduleSet` holds the scheduled command's body in `command`, a JSON object. |
 | `scope` | The aggregate's owner and space after this commit. |

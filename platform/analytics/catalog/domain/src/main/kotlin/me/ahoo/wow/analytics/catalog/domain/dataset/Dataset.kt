@@ -132,7 +132,6 @@ class Dataset(private val state: DatasetState) {
         val artifact = when (val compiled = compiled(definition, sources, policy)) {
             is DatasetCompilation.Invalid ->
                 return Decision.reject(DatasetRejections.DEFINITION_INVALID, compiled.problems.joinToString(" "))
-
             is DatasetCompilation.Compiled -> compiled.artifact
         }
         val published = state.published()
@@ -142,19 +141,21 @@ class Dataset(private val state: DatasetState) {
             return eventsOf(pinsHeld(published, sources, policy))
         }
         val reasons = artifact.approvals + listOfNotNull(EVERY_PUBLICATION.takeIf { policy.approvePublications })
-        if (reasons.isNotEmpty()) {
-            return requested(definition, reasons)
-        }
+        if (reasons.isNotEmpty()) return requested(artifact, definition, reasons, warehouse)
         return served(published(artifact, definition, warehouse, scope), sources, policy)
     }
 
-    /** The publication of [definition] requested for [reasons]; nothing when it awaits an approver for them already. */
-    private fun requested(definition: DatasetDefinition, reasons: List<String>): Decision =
-        if (state.requested == definition && state.requestReasons == reasons) {
-            Decision.NoOp
-        } else {
-            Decision.events(DatasetPublicationRequested(definition, reasons))
-        }
+    /** Requests approval for [definition] and [reasons], refusing [artifact] first if a key is invalid. */
+    private suspend fun requested(
+        artifact: DatasetArtifact,
+        definition: DatasetDefinition,
+        reasons: List<String>,
+        warehouse: DatasetWarehouse,
+    ): Decision {
+        DatasetKeys.requireDescribedKeys(artifact, warehouse)
+        if (state.requested == definition && state.requestReasons == reasons) return Decision.NoOp
+        return Decision.events(DatasetPublicationRequested(definition, reasons))
+    }
 
     /**
      * Publishes the requested definition as it compiles against the sources now, for the reasons the request gave: one
@@ -417,7 +418,7 @@ class Dataset(private val state: DatasetState) {
         val problems = retyped.ifEmpty { incompatibility(current, artifact, warehouse) }
         if (problems.isNotEmpty()) return needsRevision(problems)
         val columns = try {
-            warehouse.create(artifact)
+            DatasetKeys.createRecompiledView(artifact, warehouse)
         } catch (failed: DatasetWarehouseException) {
             val problem = "The view ${artifact.database}.${artifact.view}: ${failed.message}"
             return needsRevision(listOf(problem))
@@ -480,7 +481,7 @@ class Dataset(private val state: DatasetState) {
         scope: DecideScope,
     ): DatasetPublished {
         val columns = try {
-            warehouse.create(artifact)
+            DatasetKeys.createCommandView(artifact, warehouse)
         } catch (failed: DatasetWarehouseException) {
             failedView(artifact, failed)
         }
@@ -522,18 +523,15 @@ class Dataset(private val state: DatasetState) {
         ) {
             is DatasetCompilation.Invalid ->
                 return Decision.reject(DatasetRejections.DEFINITION_INVALID, compiled.problems.joinToString(" "))
-
             is DatasetCompilation.Compiled -> compiled.artifact
         }
         val reasons = artifact.approvals + listOfNotNull(EVERY_PUBLICATION.takeIf { policy.approvePublications })
-        if (reasons.isNotEmpty()) {
-            return requested(version.definition, reasons)
-        }
+        if (reasons.isNotEmpty()) return requested(artifact, version.definition, reasons, warehouse)
         if (!same(version.artifact, artifact)) {
             return served(published(artifact, version.definition, warehouse, scope), sources, policy)
         }
         try {
-            warehouse.create(version.artifact)
+            DatasetKeys.createCommandView(version.artifact, warehouse)
         } catch (failed: DatasetWarehouseException) {
             failedView(version.artifact, failed)
         }

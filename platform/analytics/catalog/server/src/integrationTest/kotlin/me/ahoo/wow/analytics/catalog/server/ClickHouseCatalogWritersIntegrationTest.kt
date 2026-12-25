@@ -16,6 +16,8 @@ package me.ahoo.wow.analytics.catalog.server
 import com.clickhouse.client.api.Client
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogTrust
+import me.ahoo.wow.analytics.catalog.domain.warehouse.TrustedWriters
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
 import me.ahoo.wow.tck.containers.WowContainers
@@ -159,6 +161,58 @@ class ClickHouseCatalogWritersIntegrationTest {
             .map { it.getString("name") }
         ClickHouseCatalogProtocol.READ_SETTINGS.keys.assert().containsAll(modes)
     }
+
+    @Test
+    fun `malformed path_types row is refused per-row without blocking sibling policy claims while empty string syncs`(): Unit =
+        runBlocking {
+            createCatalog("`database`, `table`, fingerprint, writer")
+            execute("CREATE USER IF NOT EXISTS rogue_pt IDENTIFIED BY 'rogue_pt'")
+            execute("GRANT INSERT ON $DB.wow_catalog TO rogue_pt")
+            val catalog = ClickHouseWarehouseCatalog(client, "warehouse", listOf(DB))
+            val table = checkNotNull(catalog.table(DB, TABLE))
+            val cols = "[('id', 'String')]"
+
+            // Rolling-upgrade empty path_types syncs cleanly with empty pathTypes.
+            execute(
+                "INSERT INTO $DB.wow_catalog (format, `database`, `table`, table_uuid, context, aggregate, `columns`, " +
+                    "fingerprint, access, path_types, written_at) VALUES " +
+                    "(1, '$DB', '$TABLE', '${table.uuid}', 'shop', 'order', $cols, 'fp-empty', 'default', '', '2026-12-01 10:00:01')",
+            )
+            val clean = catalog.catalogRows(DB, TABLE)
+            clean.single().pathTypes.assert().isEmpty()
+            clean.single().pathTypesProblem.assert().isNull()
+
+            // An untrusted writer inserts a corrupted path_types row carrying a policy claim: catalogRows still
+            // returns every row so governedBy policy claims are not blocked.
+            clientOf("rogue_pt", "rogue_pt").use { rogue ->
+                execute(
+                    "INSERT INTO $DB.wow_catalog (format, `database`, `table`, table_uuid, context, aggregate, `columns`, " +
+                        "fingerprint, access, path_types, written_at) VALUES " +
+                        "(1, '$DB', '$TABLE', '${table.uuid}', 'shop', 'order', $cols, 'fp-rogue-bad', 'policy', " +
+                        "'{corrupt-secret-token', '2026-12-01 10:00:02')",
+                    by = rogue,
+                )
+            }
+            // A trusted writer inserting a malformed path_types row becomes a RefusedRow in CatalogTrust.evaluate.
+            execute(
+                "INSERT INTO $DB.wow_catalog (format, `database`, `table`, table_uuid, context, aggregate, `columns`, " +
+                    "fingerprint, access, path_types, written_at) VALUES " +
+                    "(1, '$DB', '$TABLE', '${table.uuid}', 'shop', 'order', $cols, 'fp-trusted-bad', 'default', " +
+                    "'{trusted-secret-token', '2026-12-01 10:00:03')",
+            )
+            val rows = catalog.catalogRows(DB, TABLE)
+            rows.size.assert().isEqualTo(3)
+            val writers = TrustedWriters.of(mapOf(container.username to listOf("shop")))
+            val verdict = CatalogTrust.evaluate(table, rows, writers) as CatalogTrust.Verdict.Trusted
+            verdict.row.fingerprint.assert().isEqualTo("fp-empty")
+            val refusedTrusted = verdict.refusedTrusted.single()
+            refusedTrusted.row.fingerprint.assert().isEqualTo("fp-trusted-bad")
+            refusedTrusted.reason.assert()
+                .contains(DB, TABLE, container.username, "path_types")
+                .doesNotContain("trusted-secret-token")
+            CatalogTrust.governedBy(DB, TABLE, table.uuid, rows).single().assert()
+                .contains("rogue_pt", "access policy")
+        }
 
     private companion object {
         const val DB = "by_writer"

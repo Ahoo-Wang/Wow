@@ -56,7 +56,8 @@ class EventRecord @InternalWowApi constructor(val name: String, val revision: In
  * - [version] is the aggregate's version after this stream; the first stream of an aggregate is version 1 and each
  *   next one is exactly one more.
  * - [commandType] is the model's name of the command that produced it (`context.aggregate.Command`, not a class
- *   name): a request id reused by a command of another type is told apart from a retry by it.
+ *   name): a request id reused by another known command type is told apart from a retry by it (an unknown name on
+ *   either side is undecided during a rolling upgrade, #11246).
  * - [scope] is the aggregate's owner and space **after** this commit, not the caller's: every fact carries it,
  *   so projections and query authorization read it without replaying history.
  * - [causation] and [headers] come from the command: the chain it belongs to and the request facts admission kept.

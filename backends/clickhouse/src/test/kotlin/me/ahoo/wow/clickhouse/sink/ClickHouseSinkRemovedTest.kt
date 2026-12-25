@@ -290,7 +290,7 @@ class ClickHouseSinkRemovedTest {
         }
 
     @Test
-    fun `UNKNOWN_TABLE under ddl none resets formatChecked and catalogTried for a re-created table`(): Unit =
+    fun `UNKNOWN_TABLE under ddl none arms recheckOnWrite for a re-created table`(): Unit =
         runTest {
             val base = RecordingStatements()
             val failInsert = AtomicReference<Throwable?>(null)

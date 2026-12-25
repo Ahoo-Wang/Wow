@@ -23,12 +23,13 @@ import type { ApplyRetrySpec } from "@/generated/index.ts";
 import { PARKED_WORDS } from "./parked.ts";
 import { isDuration } from "./kotlinDuration.ts";
 import type { ParkedCommands } from "./parkedCommands.ts";
+import { EarlierPressTakenError, refusedInput } from "./parkedCommands.ts";
 import {
   isUnknownOutcome,
   problemText,
-  refusedInput,
-} from "./parkedCommands.ts";
-import { textKeys, type Words } from "@ahoo-wang/wow-console-kit";
+  textKeys,
+  type Words,
+} from "@ahoo-wang/wow-console-kit";
 
 /** The words of the actions, per language; a `-one` form where English counts one apart. */
 export const PARKED_ACTION_WORDS = {
@@ -62,10 +63,14 @@ export const PARKED_ACTION_WORDS = {
     initialBackoff: "Initial backoff",
     claimTtl: "Claim TTL",
     resolved: "This entry is resolved: nothing is parked to act on.",
+    skipOnly:
+      "This entry can only be skipped: what was parked cannot be handled again.",
     noParking: "This entry shows no parking to skip: read it again.",
     alreadyMarked: "Already marked so.",
     sent: "{count} sent to the owning service",
     "sent-one": "{record} sent to the owning service",
+    alreadySent:
+      "The earlier request had already been taken, so this one added nothing. Press again to ask anew.",
     wholeNumber: "A whole number from 0 to 2147483647.",
     duration: "A duration such as PT3M, 3m or 1h 30m, not negative.",
   },
@@ -97,10 +102,12 @@ export const PARKED_ACTION_WORDS = {
     initialBackoff: "初始退避",
     claimTtl: "认领租期",
     resolved: "此条目已解决，没有可操作的停放内容。",
+    skipOnly: "此条目仅可跳过，停放的内容无法重新处理。",
     noParking: "此条目没有显示可跳过的停放，请重新读取。",
     alreadyMarked: "已经是这个标记。",
     sent: "{count} 项已发送给所属服务",
     "sent-one": "{record} 已发送给所属服务",
+    alreadySent: "之前的请求已被接受，这次没有新增请求。再按一次即可重新提交。",
     wholeNumber: "填 0 到 2147483647 之间的整数。",
     duration: "填一个不为负的时长，例如 PT3M、3m 或 1h 30m。",
   },
@@ -117,18 +124,30 @@ const RECOVERABILITY = [
 ];
 
 /** What a row holds of an entry's state for the actions (`record.rowFields`). */
-function stateOf(row: RecordRow): { status?: string; recoverable?: string } {
+function stateOf(row: RecordRow): {
+  status?: string;
+  recoverable?: string;
+  skipOnly: boolean;
+} {
   const state = (row.data.state ?? {}) as Record<string, unknown>;
   return {
     status: typeof state.status === "string" ? state.status : undefined,
     recoverable:
       typeof state.recoverable === "string" ? state.recoverable : undefined,
+    skipOnly: state.skipOnly === true,
   };
 }
 
 /** A resolved entry takes no action (`ops.parked.resolved`). */
 function parked(row: RecordRow): true | string {
   return stateOf(row).status === "resolved" ? t.resolved : true;
+}
+
+/** A retry of an entry that can only be skipped is refused (`ops.parked.skip-only`). */
+function retryable(row: RecordRow): true | string {
+  const open = parked(row);
+  if (open !== true) return open;
+  return stateOf(row).skipOnly ? t.skipOnly : true;
 }
 
 /**
@@ -249,6 +268,8 @@ async function said<T>(command: Promise<T>): Promise<T> {
   try {
     return await command;
   } catch (error) {
+    if (error instanceof EarlierPressTakenError)
+      throw new Error(t.alreadySent, { cause: error });
     if (isUnknownOutcome(error)) throw error;
     const fields = refusedInput(error);
     if (fields) throw new ActionInputError(problemText(error), fields);
@@ -279,7 +300,7 @@ export function parkedActions(
       hidden,
       label: t.retry,
       primary: true,
-      available: parked,
+      available: retryable,
       form: { reason: { label: t.reason, required: false } },
       confirm: asking({ title: t.retryConfirm, body: t.retryBody }),
       done: t.sent,

@@ -15,8 +15,15 @@ package me.ahoo.wow.mongo
 import com.mongodb.client.MongoClients
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.log.MongoLogFixture
+import me.ahoo.wow.mongo.query.MongoSnapshotQueryStorage
+import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.mongo.subscription.MongoCheckpointStore
+import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -42,6 +49,35 @@ class MongoStandaloneTest {
                 val asked = new + Checkpoint.of("standing", 0, 9)
                 repeat(2) { store.begin(group, asked).assert().containsExactlyInAnyOrderElementsOf(expected) }
                 store.list(group).assert().containsExactlyInAnyOrderElementsOf(expected)
+
+                // Snapshot table reads, contended saves, and index management fall back cleanly on standalone mongod.
+                val snapshots = MongoSnapshotStore(client, "standalone", "shop")
+                val order = AggregateType("shop", "order")
+                snapshots.prepare(order)
+                val claimed = SnapshotTable(
+                    revision = 1,
+                    accessSchema = "",
+                    epoch = 1,
+                    rebuilding = false,
+                    backfilled = true,
+                    fill = SnapshotFill.SUBSCRIPTION,
+                )
+                snapshots.replace(order, before = null, after = claimed).assert().isTrue()
+                snapshots.table(order).assert().isEqualTo(claimed)
+                val v1 = SnapshotRecord.of(
+                    ref = order.ref("t", "o1"),
+                    version = 1,
+                    schemaFingerprint = "fp",
+                    state = "{}",
+                    firstEventTime = 1,
+                    lastEventTime = 1,
+                    epoch = 1,
+                )
+                snapshots.save(v1).assert().isEqualTo(SnapshotSaveOutcome.Written)
+                snapshots.markStale(v1.ref).assert().isTrue()
+                snapshots.save(v1.copyWith(version = 2)).assert().isEqualTo(SnapshotSaveOutcome.Written)
+                snapshots.save(v1.copyWith(version = 2)).assert().isEqualTo(SnapshotSaveOutcome.Refused)
+                MongoSnapshotQueryStorage(client, "standalone", "shop").manageIndexes("order", emptyList())
             }
         }
     }

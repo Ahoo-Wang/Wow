@@ -25,6 +25,7 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourcePathType
 import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
+import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.json.JsonMapper
@@ -341,16 +342,95 @@ class ClickHouseWarehouseCatalogTest {
             SourcePathType("state.items.amount", SourcePathType.SCALAR, "number", "decimal", arrayDepth = 1),
         )
         ClickHouseWarehouseCatalog.catalogRowOf(rowJson("\"\"")).pathTypes.assert().isEmpty()
-        ClickHouseWarehouseCatalog.catalogRowOf(rowJson("\"{}\"")).pathTypes.assert().isEmpty()
-        ClickHouseWarehouseCatalog.catalogRowOf(rowJson("\"{not-json\"")).pathTypes.assert().isEmpty()
+        ClickHouseWarehouseCatalog.catalogRowOf(rowJson("\"   \"")).pathTypes.assert().isEmpty()
+        ClickHouseWarehouseCatalog.catalogRowOf(rowJson("\"[]\"")).pathTypes.assert().isEmpty()
+        // Absent or null path_types stays empty for rolling upgrades.
+        val withoutPathTypes = (rowJson("\"\"") as tools.jackson.databind.node.ObjectNode).apply {
+            remove("path_types")
+        }
+        ClickHouseWarehouseCatalog.catalogRowOf(withoutPathTypes).pathTypes.assert().isEmpty()
+        ClickHouseWarehouseCatalog.catalogRowOf(rowJson("null")).pathTypes.assert().isEmpty()
+        // Unknown kind, extra keys, null/empty valueType/format, and omitted arrayDepth remain accepted.
         ClickHouseWarehouseCatalog.catalogRowOf(
             rowJson(
-                "\"[{\\\"path\\\":\\\"\\\",\\\"kind\\\":\\\"scalar\\\"}," +
-                    "{\\\"path\\\":\\\"state.a\\\",\\\"kind\\\":\\\"scalar\\\"," +
-                    "\\\"valueType\\\":null,\\\"format\\\":null}]\"",
+                "\"[{\\\"path\\\":\\\"state.a\\\",\\\"kind\\\":\\\"future_kind\\\"," +
+                    "\\\"valueType\\\":null,\\\"format\\\":\\\"\\\",\\\"extra\\\":true}]\"",
             ),
-        ).pathTypes.assert().containsExactly(SourcePathType("state.a", SourcePathType.SCALAR))
+        ).pathTypes.assert().containsExactly(SourcePathType("state.a", "future_kind"))
+
+        // Malformed path_types values record pathTypesProblem (never throwing or quoting content) for CatalogTrust.
+        listOf(
+            "123" to "123",
+            "\"{\\\"a\\\":\\\"Int64\\\"}\"" to "Int64",
+            "\"{}\"" to "{}",
+            "\"null\"" to "null",
+            "\"[1]\"" to "[1]",
+            "\"{not-json-secret\"" to "not-json-secret",
+            "\"[{\\\"path\\\":\\\"state.secret\\\"\"" to "state.secret",
+            "\"[{\\\"path\\\":\\\"\\\",\\\"kind\\\":\\\"scalar\\\"}]\"" to "scalar",
+            "\"[{\\\"path\\\":123,\\\"kind\\\":\\\"scalar\\\"}]\"" to "scalar",
+            "\"[{\\\"kind\\\":\\\"scalar\\\"}]\"" to "scalar",
+            "\"[{\\\"path\\\":\\\"state.secret\\\"}]\"" to "state.secret",
+            "\"[{\\\"path\\\":\\\"state.secret\\\",\\\"kind\\\":\\\"\\\"}]\"" to "state.secret",
+            "\"[{\\\"path\\\":\\\"state.secret\\\",\\\"kind\\\":123}]\"" to "state.secret",
+            "\"[{\\\"path\\\":\\\"state.secret\\\",\\\"kind\\\":\\\"scalar\\\",\\\"valueType\\\":123}]\"" to "state.secret",
+            "\"[{\\\"path\\\":\\\"state.secret\\\",\\\"kind\\\":\\\"scalar\\\",\\\"format\\\":123}]\"" to "state.secret",
+            "\"[{\\\"path\\\":\\\"state.secret\\\",\\\"kind\\\":\\\"scalar\\\",\\\"arrayDepth\\\":-1}]\"" to "state.secret",
+            "\"[{\\\"path\\\":\\\"state.secret\\\",\\\"kind\\\":\\\"scalar\\\",\\\"arrayDepth\\\":\\\"1\\\"}]\"" to "state.secret",
+            "\"[{\\\"path\\\":\\\"state.secret\\\",\\\"kind\\\":\\\"scalar\\\",\\\"arrayDepth\\\":1.5}]\"" to "state.secret",
+            "\"[{\\\"path\\\":\\\"state.secret\\\",\\\"kind\\\":\\\"scalar\\\",\\\"arrayDepth\\\":99999999999999}]\"" to "state.secret",
+            "\"[{\\\"path\\\":\\\"state.secret\\\",\\\"kind\\\":\\\"scalar\\\",\\\"arrayDepth\\\":null}]\"" to "state.secret",
+        ).forEach { (bad, secret) ->
+            val badRow = ClickHouseWarehouseCatalog.catalogRowOf(rowJson(bad))
+            badRow.pathTypes.assert().describedAs(bad).isEmpty()
+            badRow.pathTypesProblem.assert().describedAs(bad)
+                .isNotNull()
+                .contains("db", "billing__invoice__state", "wow_sink", "path_types")
+                .doesNotContain(secret)
+        }
     }
+
+    @Test
+    fun `Merge, Buffer, and Alias tables and state_flat views over them are classified as UNSUPPORTED`(): Unit =
+        runBlocking {
+            val backingRows = mapOf(
+                "shop__merged__state" to """{"engine":"Merge","engine_full":"Merge('db', 'shop__order__state_.*')"}""" + "\n",
+                "shop__buffered__state" to """{"engine":"Buffer","engine_full":"Buffer('db', 'shop__order__state', 16, 10, 100, 10000, 1000000, 10000000, 100000000)"}""" + "\n",
+                "shop__aliased__state" to """{"engine":"Alias","engine_full":"Alias('db', 'shop__order__state')"}""" + "\n",
+            )
+            val tableRows = mapOf(
+                "shop__merged__state" to """{"uuid":"u1","engine":"Merge","engine_full":"Merge('db', 'shop__order__state_.*')","comment":""}""" + "\n",
+                "shop__buffered__state" to """{"uuid":"u2","engine":"Buffer","engine_full":"Buffer('db', 'shop__order__state', 16, 10, 100, 10000, 1000000, 10000000, 100000000)","comment":""}""" + "\n",
+                "shop__aliased__state" to """{"uuid":"u5","engine":"Alias","engine_full":"Alias('db', 'shop__order__state')","comment":""}""" + "\n",
+                "shop__merged__state_flat" to """{"uuid":"u3","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n",
+                "shop__buffered__state_flat" to """{"uuid":"u4","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n",
+                "shop__aliased__state_flat" to """{"uuid":"u6","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n",
+            )
+            val client = mockk<Client>()
+            every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+                val sql = firstArg<String>()
+                val table = secondArg<Map<String, Any>>()["table"]?.toString()
+                when {
+                    "FROM system.columns" in sql -> responseOf("""{"name":"tenant_id","type":"String"}""" + "\n")
+                    "SELECT engine, engine_full FROM system.tables" in sql -> responseOf(backingRows[table].orEmpty())
+                    "FROM system.tables" in sql -> responseOf(tableRows[table].orEmpty())
+                    else -> error("Unexpected SQL: $sql")
+                }
+            }
+            val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("db"))
+            listOf("merged" to "Merge", "buffered" to "Buffer", "aliased" to "Alias").forEach { (kind, engine) ->
+                val direct = checkNotNull(catalog.table("db", "shop__${kind}__state"))
+                direct.readMode.assert().describedAs(engine).isEqualTo(TableReadMode.UNSUPPORTED)
+                direct.readProblem.assert().describedAs(
+                    engine
+                ).contains("[$engine]", "read the table behind it instead")
+
+                val flat = checkNotNull(catalog.table("db", "shop__${kind}__state_flat"))
+                flat.readMode.assert().describedAs("$engine flat").isEqualTo(TableReadMode.UNSUPPORTED)
+                flat.readProblem.assert().describedAs("$engine flat")
+                    .contains("shop__${kind}__state", "[$engine]", "read the table behind it instead")
+            }
+        }
 
     @Test
     fun `watchSnapshot isolates per-database Distributed local lookup failures and preserves cross-db Distributed links on batch fallback`(): Unit =
@@ -370,7 +450,9 @@ class ClickHouseWarehouseCatalogTest {
 
             failBatchScan = true
             val fallback = catalog.watchSnapshot()
-            fallback.getValue("bad_db").failure.assert().isInstanceOf(IOException::class.java)
+            val badFailure = checkNotNull(fallback.getValue("bad_db").failure)
+            badFailure.assert().isInstanceOf(StorageUnavailableException::class.java)
+            generateSequence<Throwable>(badFailure) { it.cause }.any { it is IOException }.assert().isTrue()
             fallback.getValue("bad_db").tables.assert().isEmpty()
             fallback.getValue("local_db").tables.map { it.name }.assert().containsExactly("part")
             fallback.getValue("local_db").changes.assert().isEqualTo(mapOf("part" to "t1|7"))

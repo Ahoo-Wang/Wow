@@ -273,6 +273,45 @@ class ParkedSpec {
     }
 
     @Test
+    fun `a skip-only entry refuses Retry while allowing Skip, MarkRecoverable and ApplyRetrySpec`() {
+        val gone = entry(
+            "skipOnly" to true,
+            "reason" to "orders gained partitions while the order was parked: it cannot be retried.",
+            "recordedAt" to 300,
+        )
+        parkedSpec {
+            given(ParkedRecorded(gone))
+            whenCommand(Retry()) { expectRejected(ParkedRejections.SKIP_ONLY) }
+            whenCommand(Retry("try anyway", failedAt = 100)) { expectRejected(ParkedRejections.SKIP_ONLY) }
+            // Stale parking still fails as stale before skip-only.
+            whenCommand(Retry("old", failedAt = 99)) { expectRejected(ParkedRejections.STALE) }
+            // Skip, mark and retry spec stay available on a skip-only entry.
+            whenCommand(MarkRecoverable("unrecoverable", failedAt = 100)) {
+                expectEvents(MarkRecoverableRequested("unrecoverable", 100))
+            }
+            whenCommand(ApplyRetrySpec(maxRetries = 1, failedAt = 100)) {
+                expectEvents(ApplyRetrySpecRequested(maxRetries = 1, failedAt = 100))
+            }
+            whenCommand(Skip("discard", failedAt = 100)) {
+                expectEvents(SkipRequested("discard", 100))
+            }
+            // Once resolved, resolved takes precedence over skip-only.
+            whenCommand(RecordResolved(resolution(failedAt = 100, outcome = ParkedResolution.SKIPPED))) {
+                expectEvents(ParkedResolved(ParkedResolution.SKIPPED, 100, 400))
+            }
+            whenCommand(Retry()) { expectRejected(ParkedRejections.RESOLVED) }
+            // Parked again without skipOnly: Retry is allowed once more.
+            val again = entry("failedAt" to 500, "recordedAt" to 510, "skipOnly" to false)
+            whenCommand(RecordParked(again)) {
+                expectEvents(ParkedRecorded(again))
+            }
+            whenCommand(Retry("back", failedAt = 500)) {
+                expectEvents(RetryRequested("back", 500))
+            }
+        }
+    }
+
+    @Test
     fun `a resolution its service did not date resolves the entry`() {
         parkedSpec {
             given(ParkedRecorded(ENTRY))
