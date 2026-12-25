@@ -40,6 +40,8 @@ describe('doubleHolds', () => {
 
 describe('plainNumber', () => {
   it.each([
+    ['1E-7', '0.0000001'],
+    ['0E-8', '0.00000000'],
     ['1.23456789012345678901E-7', '0.000000123456789012345678901'],
     ['1.2300E-8', '0.000000012300'],
     ['-1.00000000000000000001E+3', '-1000.00000000000000001'],
@@ -48,6 +50,9 @@ describe('plainNumber', () => {
     ['1e2', '100'],
     ['0.5E-3', '0.0005'],
     ['-0.0E0', '-0.0'],
+    ['1E-350', `0.${'0'.repeat(349)}1`],
+    ['1E-399', `0.${'0'.repeat(398)}1`],
+    ['1E+399', `1${'0'.repeat(399)}`],
   ])('writes %s as %s', (text, plain) => {
     expect(plainNumber(text)).toBe(plain);
   });
@@ -60,6 +65,8 @@ describe('plainNumber', () => {
   );
 
   it('keeps an exponent form whose plain digits would run past 400', () => {
+    expect(plainNumber('1E-400')).toBe('1E-400');
+    expect(plainNumber('1E+400')).toBe('1E+400');
     expect(plainNumber('1.5E+999')).toBe('1.5E+999');
     expect(plainNumber('1.5E-999')).toBe('1.5E-999');
   });

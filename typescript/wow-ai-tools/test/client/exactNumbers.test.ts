@@ -39,7 +39,12 @@ const SHARED = JSON.parse(
   ),
 ) as {
   $defs: { Pay: { properties: object }; Node: object };
-  cases: { name: string; value: ToolJsonObject; json: string }[];
+  cases: {
+    name: string;
+    value: ToolJsonObject;
+    parsed?: ToolJsonObject;
+    json: string;
+  }[];
 };
 
 const DECIMAL = { type: 'number', format: 'decimal' };
@@ -555,14 +560,17 @@ describe('a route', () => {
     },
   );
 
-  it.each(SHARED.cases.map(({ name, value, json }) => [name, value, json]))(
-    'gives %s of its answer as its digits',
-    async (_name, value, json) => {
-      const { ask } = serve(answered(`[${json as string}]`));
-      const { output } = await ask('wow_service_route', settleArgs({}));
-      expect(output.data).toEqual([value]);
-    },
-  );
+  it.each(
+    SHARED.cases.map(({ name, value, parsed, json }) => [
+      name,
+      parsed ?? value,
+      json,
+    ]),
+  )('gives %s of its answer as its digits', async (_name, value, json) => {
+    const { ask } = serve(answered(`[${json as string}]`));
+    const { output } = await ask('wow_service_route', settleArgs({}));
+    expect(output.data).toEqual([value]);
+  });
 
   it('gives a wide number of its answer that the Manifest does not name as its digits', async () => {
     const { ask } = serve(

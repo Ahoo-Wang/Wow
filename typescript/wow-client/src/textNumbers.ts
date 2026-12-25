@@ -16,8 +16,10 @@
  * text: an `int64`, `bigint` or `decimal` field of a Manifest, which
  * JavaScript's `number` would round. The wire keeps JSON numbers (decision
  * D122); such a field is a `string` in the generated types, its digits
- * exactly as the server wrote them. A generated client carries the marks of
- * its Manifest; a hand-written one writes them in these forms:
+ * normalized to plain decimal spelling with its scale kept (exponents up to
+ * 400 digits expanded, e.g. `1E-7` as `0.0000001`, `0E-8` as `0.00000000`). A
+ * generated client carries the marks of its Manifest; a hand-written one writes
+ * them in these forms:
  *
  * - `true`: this value is such a number — `{ price: true }`.
  * - Members: the marks of an object's members by name, `'*'` for every item

@@ -18,6 +18,12 @@ import { errorConstantName } from './names';
 import { TEXT_NUMBER_FORMATS } from './textNumbers';
 import { packagesOf, qualifiedName } from './typeNames';
 import { compound, doc, join, literal } from './typeText';
+import {
+  computedNames,
+  isReadOnly,
+  requiredNames,
+  schemaParts,
+} from './readOnly';
 import { declaredNames, isWriteOnly, writeOnlyNames } from './writeOnly';
 
 /**
@@ -202,7 +208,7 @@ export class SchemaTypes {
    * keys it refers to.
    */
   inputsOf(keys: Iterable<string>): string[] {
-    return this.holding(keys, schema => readOnlyWithin(schema));
+    return this.holding(keys, schema => this.readOnlyWithin(schema));
   }
 
   /**
@@ -241,16 +247,6 @@ export class SchemaTypes {
   schemaOf(key: string): JsonSchema | undefined {
     const schema = this.defs[key];
     return isObject(schema) ? schema : undefined;
-  }
-
-  /** The schema a reference resolves to, through `$ref`s. */
-  resolve(schema: JsonSchema, seen = new Set<string>()): JsonSchema {
-    const ref = schema.$ref;
-    if (typeof ref !== 'string') return schema;
-    const key = schemaKey(ref);
-    if (key === undefined || seen.has(key)) return schema;
-    const target = this.schemaOf(key);
-    return target ? this.resolve(target, new Set([...seen, key])) : schema;
   }
 
   /** The keys a schema refers to, directly. */
@@ -343,6 +339,7 @@ export class SchemaTypes {
     where: string,
     position: Position = 'output',
     within?: ReadonlySet<string>,
+    place?: readonly JsonSchema[],
   ): string {
     if (schema === true || schema === undefined) return 'unknown';
     if (schema === false) return 'never';
@@ -355,12 +352,13 @@ export class SchemaTypes {
         : undefined;
     const removed =
       marked !== undefined && marked.size > 0 ? marked : undefined;
+    const here = place ?? this.schemaParts(schema);
     const key =
       typeof schema.$ref === 'string' ? schemaKey(schema.$ref) : undefined;
     const reference =
       key === undefined
         ? []
-        : [this.referenceType(key, where, position, removed)];
+        : [this.referenceType(key, where, position, removed, here)];
     const compositions: string[] = [];
     for (const [member, separator] of [
       ['oneOf', ' | '],
@@ -375,6 +373,11 @@ export class SchemaTypes {
             where,
             position,
             member === 'allOf' ? removed : undefined,
+            member === 'allOf'
+              ? here
+              : isObject(option)
+                ? [...here, ...this.schemaParts(option)]
+                : undefined,
           ),
         );
         // At `read`, a part left with nothing to say is no part.
@@ -393,6 +396,7 @@ export class SchemaTypes {
         compositions.length > 0 ||
         within !== undefined,
       removed,
+      here,
     );
     // The reference first, then the keywords beside it, then the compositions.
     const parts = [
@@ -417,13 +421,15 @@ export class SchemaTypes {
     where: string,
     position: Position,
     removed: ReadonlySet<string> | undefined,
+    place: readonly JsonSchema[],
   ): string {
-    const type = this.refType(key, where, position);
-    if (removed === undefined) return type;
     const target = this.schemaOf(key);
-    if (target === undefined) return type;
     // A parameterized part, written in place, is a part like any other.
-    if (this.inlined(key)) return this.type(target, where, position, removed);
+    if (target !== undefined && this.inlined(key)) {
+      return this.type(target, where, position, removed, place);
+    }
+    const type = this.refType(key, where, position);
+    if (removed === undefined || target === undefined) return type;
     const own = writeOnlyNames(target, this.definitionOf, new Set([key]));
     const declared = declaredNames(target, this.definitionOf, new Set([key]));
     const omitted = [...removed]
@@ -440,6 +446,42 @@ export class SchemaTypes {
   /** The names of an object that a part of it marks write-only ([writeOnlyNames]). */
   writeOnlyNames(schema: unknown): Set<string> {
     return writeOnlyNames(schema, this.definitionOf);
+  }
+
+  /** Whether a property's schema is read-only, resolved through `$ref`, `allOf`, and nullable unions. */
+  isReadOnly(property: unknown): boolean {
+    return isReadOnly(property, this.definitionOf);
+  }
+
+  /** The schema parts that hold together at `schema`: itself, its `$ref` targets and its `allOf` parts. */
+  schemaParts(schema: JsonSchema): JsonSchema[] {
+    return schemaParts(schema, this.definitionOf);
+  }
+
+  /** Whether `name` is a computed (`readOnly`) property of `schema`, resolved through `$ref` and `allOf`. */
+  isComputedProperty(schema: JsonSchema, name: string): boolean {
+    return computedNames(this.schemaParts(schema), this.definitionOf).has(name);
+  }
+
+  /** Whether a schema holds a read-only property anywhere within it, its own `$ref` not followed. */
+  private readOnlyWithin(schema: unknown): boolean {
+    if (Array.isArray(schema)) {
+      return schema.some(item => this.readOnlyWithin(item));
+    }
+    if (!isObject(schema)) return false;
+    if (
+      isObject(schema.properties) &&
+      Object.values(schema.properties).some(property =>
+        this.isReadOnly(property),
+      )
+    ) {
+      return true;
+    }
+    return Object.entries(schema).some(
+      ([member, value]) =>
+        member !== '$ref' &&
+        schemaChildren(member, value).some(child => this.readOnlyWithin(child)),
+    );
   }
 
   /** Whether a schema holds a write-only property anywhere within it, its references not followed. */
@@ -477,6 +519,7 @@ export class SchemaTypes {
     position: Position,
     beside: boolean,
     removed?: ReadonlySet<string>,
+    place?: readonly JsonSchema[],
   ): string | undefined {
     if ('const' in schema) return literal(schema.const);
     if (Array.isArray(schema.enum)) {
@@ -499,7 +542,7 @@ export class SchemaTypes {
     }
     if (types.length === 0) {
       return isObject(schema.properties)
-        ? this.objectType(schema, where, position, removed)
+        ? this.objectType(schema, where, position, removed, place)
         : undefined;
     }
     if (
@@ -512,7 +555,9 @@ export class SchemaTypes {
       return undefined;
     }
     return join(
-      types.map(type => this.primitive(type, schema, where, position, removed)),
+      types.map(type =>
+        this.primitive(type, schema, where, position, removed, place),
+      ),
       ' | ',
     );
   }
@@ -523,6 +568,7 @@ export class SchemaTypes {
     where: string,
     position: Position,
     removed?: ReadonlySet<string>,
+    place?: readonly JsonSchema[],
   ): string {
     switch (type) {
       case 'string':
@@ -548,7 +594,7 @@ export class SchemaTypes {
         return compound(item) ? `(${item})[]` : `${item}[]`;
       }
       case 'object':
-        return this.objectType(schema, where, position, removed);
+        return this.objectType(schema, where, position, removed, place);
       default:
         return 'unknown';
     }
@@ -583,8 +629,9 @@ export class SchemaTypes {
     where: string,
     position: Position,
     removed?: ReadonlySet<string>,
+    place?: readonly JsonSchema[],
   ): string {
-    const properties = this.properties(schema, where, position, removed);
+    const properties = this.properties(schema, where, position, removed, place);
     const extra = this.additional(schema, where, position);
     if (properties.length === 0) {
       // An object whose every property no read answers is read empty.
@@ -641,17 +688,19 @@ export class SchemaTypes {
     removed: ReadonlySet<string> | undefined = position === 'read'
       ? this.writeOnlyNames(schema)
       : undefined,
+    place: readonly JsonSchema[] = this.schemaParts(schema),
   ): PropertyModel[] {
     if (!isObject(schema.properties)) return [];
-    const required = this.required(schema, position);
+    const required = this.required(schema, position, place);
     return Object.entries(schema.properties)
       .filter(([name]) => removed === undefined || !removed.has(name))
       .map(([name, property]) => {
+        const computed = this.isReadOnly(property);
         return {
           name: resolvePropertyName(name),
           type: this.type(property, `${where}.${name}`, position),
-          optional: !required.has(name),
-          ...(readOnly(property) ? { readonly: true } : {}),
+          optional: !required.has(name) || (position === 'input' && computed),
+          ...(computed ? { readonly: true } : {}),
           // The property's own words, falling back to its referenced schema when absent (#8706).
           ...this.wordsOf(property),
         };
@@ -659,16 +708,15 @@ export class SchemaTypes {
   }
 
   /**
-   * The properties an object schema requires at `position`: what `required`
-   * lists, but for a read-only property in an input.
+   * The properties an object schema requires at `position`, resolved across
+   * `place` (by default `schema`, its `$ref` targets and its `allOf` parts).
    */
-  required(schema: JsonSchema, position: Position): Set<string> {
-    const listed = Array.isArray(schema.required)
-      ? (schema.required as string[])
-      : [];
-    if (position !== 'input') return new Set(listed);
-    const properties = isObject(schema.properties) ? schema.properties : {};
-    return new Set(listed.filter(name => !readOnly(properties[name])));
+  required(
+    schema: JsonSchema,
+    position: Position,
+    place: readonly JsonSchema[] = this.schemaParts(schema),
+  ): Set<string> {
+    return requiredNames(place, position, this.definitionOf);
   }
 
   /** The type of an object's additional properties, if it allows a typed set. */
@@ -791,7 +839,6 @@ function nullableAlternative(schema: JsonSchema): unknown {
   return held.length === 1 ? held[0] : undefined;
 }
 
-/** Whether a property's schema is read-only: computed, written by the service and never read back. */
 /**
  * The words of a schema: its `title` and its `description`, each when it is
  * a string. Any `title` or `description` the schema lacks is taken from the
@@ -859,24 +906,4 @@ function indentLines(text: string, prefix: string): string {
     .split('\n')
     .map(line => `${prefix}${line}`)
     .join('\n');
-}
-
-function readOnly(property: unknown): boolean {
-  return isObject(property) && property.readOnly === true;
-}
-
-/** Whether a schema holds a read-only property anywhere within it, its references not followed. */
-function readOnlyWithin(schema: unknown): boolean {
-  if (Array.isArray(schema)) return schema.some(readOnlyWithin);
-  if (!isObject(schema)) return false;
-  if (
-    isObject(schema.properties) &&
-    Object.values(schema.properties).some(readOnly)
-  ) {
-    return true;
-  }
-  return Object.entries(schema).some(
-    ([member, value]) =>
-      member !== '$ref' && schemaChildren(member, value).some(readOnlyWithin),
-  );
 }

@@ -50,10 +50,10 @@ function unsafeInteger(text: string): boolean {
 }
 
 /**
- * A number token's value under `marks`: its text where they mark it; its
- * text in plain digits where they mark it {@link pastSafeIntegers} and it is
- * an integer `Number.isSafeInteger` refuses, or {@link pastDoubles} and a
- * double does not hold it, or either whatever they mark, where `wide` is
+ * A number token's value under `marks`: its text in plain digits where they
+ * mark it; its text in plain digits where they mark it {@link pastSafeIntegers}
+ * and it is an integer `Number.isSafeInteger` refuses, or {@link pastDoubles}
+ * and a double does not hold it, or either whatever they mark, where `wide` is
  * asked for; else the `number` `JSON.parse` reads.
  */
 function numberValue(
@@ -62,7 +62,7 @@ function numberValue(
   wide: boolean,
 ): unknown {
   const mine = kind(marks, false);
-  if (mine === true) return text;
+  if (mine === true) return plainNumber(text);
   return ((wide || pastSafe(mine)) && unsafeInteger(text)) ||
     ((wide || pastDouble(mine)) && !doubleHolds(text))
     ? plainNumber(text)
@@ -385,7 +385,9 @@ class Parser {
 
 /**
  * `text` read as `JSON.parse` reads it, but each number `marks` marks comes
- * back as its exact text, a string. Without marks it is
+ * back as its exact text, a string. Marked numbers written in scientific
+ * notation are expanded into plain decimal digits with their scale kept (up
+ * to 400 digits; wider exponents stay as written). Without marks it is
  * `JSON.parse` itself. Malformed text throws a `SyntaxError`.
  */
 export function parseJson(text: string, marks?: TextNumbers): unknown {

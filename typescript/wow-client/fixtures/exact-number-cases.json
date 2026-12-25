@@ -183,6 +183,9 @@
       "value": {
         "amount": "1E-7"
       },
+      "parsed": {
+        "amount": "0.0000001"
+      },
       "json": "{\"amount\":1E-7}"
     },
     {

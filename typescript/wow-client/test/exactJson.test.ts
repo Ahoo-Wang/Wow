@@ -17,6 +17,8 @@ import {
   parseJson,
   stringifyJson,
   textNumbersBy,
+  textNumbersMap,
+  textNumbersOr,
   type TextNumbers,
   pastSafeIntegers,
 } from '../src/exactJson.js';
@@ -341,6 +343,46 @@ describe('exact JSON (review R4-Q, Q-9)', () => {
     );
     // A generous bound: not a benchmark gate, only a guard against a pathological parser.
     expect(exact).toBeLessThan(plain * 20 + 50);
+  });
+
+  it('normalizes marked scientific-notation tokens into plain decimals while preserving scale', () => {
+    const marks: TextNumbers = {
+      tiny: true,
+      zero: true,
+      scaled: true,
+      negLarge: true,
+      veryTiny: true,
+      tooWide: true,
+      plain: true,
+      orNum: textNumbersOr({ amount: true }),
+      mapped: textNumbersMap(true),
+      event: textNumbersBy('kind', { decimal: { value: true } }),
+    };
+    const raw =
+      '{"tiny":1E-7,"zero":0E-8,"scaled":1.2300E-8,"negLarge":-1.5E+2,' +
+      '"veryTiny":1E-350,"tooWide":1.5E+999,"plain":19.90,' +
+      '"orNum":1E-7,"mapped":{"rate":1.2300E-8},' +
+      '"event":{"value":0E-8,"kind":"decimal"}}';
+    const parsed = parseJson(raw, marks);
+    const tiny350 = `0.${'0'.repeat(349)}1`;
+    expect(parsed).toStrictEqual({
+      tiny: '0.0000001',
+      zero: '0.00000000',
+      scaled: '0.000000012300',
+      negLarge: '-150',
+      veryTiny: tiny350,
+      tooWide: '1.5E+999',
+      plain: '19.90',
+      orNum: '0.0000001',
+      mapped: { rate: '0.000000012300' },
+      event: { value: '0.00000000', kind: 'decimal' },
+    });
+    expect(stringifyJson(parsed, marks)).toBe(
+      `{"tiny":0.0000001,"zero":0.00000000,"scaled":0.000000012300,"negLarge":-150,` +
+        `"veryTiny":${tiny350},"tooWide":1.5E+999,"plain":19.90,` +
+        `"orNum":0.0000001,"mapped":{"rate":0.000000012300},` +
+        `"event":{"value":0.00000000,"kind":"decimal"}}`,
+    );
   });
 });
 

@@ -69,7 +69,7 @@ function markOf(
 }
 
 /** Whether `node` is a null alternative by its `type`: `null`, or a list that names `null` alone. */
-function isNullAlternative(node: unknown): boolean {
+export function isNullAlternative(node: unknown): boolean {
   if (!isObject(node)) return false;
   const type = node.type;
   if (type === 'null') return true;

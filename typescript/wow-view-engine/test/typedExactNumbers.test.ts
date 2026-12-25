@@ -198,6 +198,9 @@ describe('a field the source reads as doubles', () => {
     expect(issuesOf(tree(FilterOperator.EQ, '1e3'))).toEqual([
       'filter.value.expected-number',
     ]);
+    expect(issuesOf(tree(FilterOperator.EQ, '9'.repeat(309)), plain)).toEqual([
+      'filter.value.expected-number',
+    ]);
   });
 });
 

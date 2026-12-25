@@ -136,6 +136,7 @@ function admitsEmpty(
   types: SchemaTypes,
   schema: JsonSchema,
   seen: ReadonlySet<string>,
+  place: readonly JsonSchema[] = types.schemaParts(schema),
 ): boolean {
   const key =
     typeof schema.$ref === 'string' ? schemaKey(schema.$ref) : undefined;
@@ -144,29 +145,31 @@ function admitsEmpty(
     if (
       target !== undefined &&
       !seen.has(key) &&
-      !admitsEmpty(types, target, new Set([...seen, key]))
+      !admitsEmpty(types, target, new Set([...seen, key]), place)
     ) {
       return false;
     }
     // A subtype's discriminator is written beside the reference to its class.
-    return admitsEmpty(types, { ...schema, $ref: undefined }, seen);
+    return admitsEmpty(types, { ...schema, $ref: undefined }, seen, place);
   }
   const kinds = typesOf(schema);
   if (kinds.length > 0 && !kinds.includes('object')) return false;
   if ('const' in schema || Array.isArray(schema.enum)) return false;
-  if (types.required(schema, 'input').size > 0) return false;
+  if (types.required(schema, 'input', place).size > 0) return false;
   const parts = (member: string): JsonSchema[] =>
     Array.isArray(schema[member])
       ? (schema[member] as unknown[]).filter(isObject)
       : [];
-  if (!parts('allOf').every(part => admitsEmpty(types, part, seen))) {
+  if (!parts('allOf').every(part => admitsEmpty(types, part, seen, place))) {
     return false;
   }
   for (const member of ['anyOf', 'oneOf']) {
     const alternatives = parts(member);
     if (
       alternatives.length > 0 &&
-      !alternatives.some(part => admitsEmpty(types, part, seen))
+      !alternatives.some(part =>
+        admitsEmpty(types, part, seen, [...place, ...types.schemaParts(part)]),
+      )
     ) {
       return false;
     }
@@ -180,10 +183,7 @@ function computedProperty(
   schema: JsonSchema | undefined,
   name: string,
 ): boolean {
-  if (schema === undefined) return false;
-  const properties = types.resolve(schema).properties;
-  const property = isObject(properties) ? properties[name] : undefined;
-  return isObject(property) && property.readOnly === true;
+  return schema !== undefined && types.isComputedProperty(schema, name);
 }
 
 /**
