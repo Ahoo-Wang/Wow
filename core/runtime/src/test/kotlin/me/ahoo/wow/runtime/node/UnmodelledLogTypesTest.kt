@@ -95,7 +95,13 @@ class UnmodelledLogTypesTest {
                 type.cast(
                     object : HeldLogs {
                         override suspend fun placeOf(type: AggregateType): Any? =
-                            database.logs[type.context]?.takeIf { it.aggregates(type, null, 1).refs.isNotEmpty() }
+                            database.logs[type.context]?.takeIf {
+                                it.accessWalks.aggregates(
+                                    type,
+                                    null,
+                                    1
+                                ).refs.isNotEmpty()
+                            }
 
                         override suspend fun types(): Set<AggregateType> = this@DatabaseStore.recordedTypes()
                     },

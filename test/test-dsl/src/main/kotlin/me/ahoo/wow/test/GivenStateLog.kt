@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -104,6 +105,8 @@ internal class ExecutionTracker : Observer {
  * reads a map's keys in another order than the commit wrote them in.
  */
 internal class GivenStateLog(private val delegate: EventLog, private val stored: StoredForm) : EventLog by delegate {
+    override val accessWalks: AccessWalks? get() = null
+
     /** The version of the given state; 0 without one. */
     var offset: Int = 0
 

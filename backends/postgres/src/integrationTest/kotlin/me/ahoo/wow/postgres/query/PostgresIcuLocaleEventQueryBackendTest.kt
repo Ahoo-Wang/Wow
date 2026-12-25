@@ -51,7 +51,7 @@ class PostgresIcuLocaleEventQueryBackendTest : EventQueryBackendSpec() {
         from: Int,
         until: Int,
     ): Boolean {
-        log().stamp(AccessStamp(ref, access, asOf, epoch = 1, from = from, until = until))
+        log().accessWalks.stamp(AccessStamp(ref, access, asOf, epoch = 1, from = from, until = until))
         return true
     }
 

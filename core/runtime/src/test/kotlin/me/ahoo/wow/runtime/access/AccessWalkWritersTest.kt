@@ -54,7 +54,6 @@ import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.access.AccessWalk
-import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
@@ -306,7 +305,8 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             appendStamped(log, ref, 1, "sales")
             // The walk waits for a node of the revision before.
             val before = AccessSchema.of(model)
-            (log as AccessWalks).replace(type, null, AccessWalk.first(before, mapOf(0 to 1L), completed = true))
+            checkNotNull(log.accessWalks)
+                .replace(type, null, AccessWalk.first(before, mapOf(0 to 1L), completed = true))
             val served = setOf(ModelMembership.groupOf(type, 1, before))
             leases.heartbeat("office-service", "node-0", "node-0", 1.hours, served, "office#model")
 
@@ -515,22 +515,30 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             )
 
             val walking = node("n-1")
-            val stamping = AccessStamping("office", listOf(raised), Kernel(log), { log }, options, walking).subscription
+            val stamping =
+                AccessStamping(
+                    "office",
+                    listOf(raised),
+                    Kernel(log),
+                    { log.accessWalks },
+                    options,
+                    walking
+                ).subscription
             appendStamped(log, ref, 1, "sales")
             passed()
             lateinit var read: LogEntry
             meanwhile = {
                 appendStamped(log, ref, 2, "legal")
                 read = log.readEntries(ref, 2).toList().single()
-                val current = checkNotNull(log.walk(raised.type))
-                log.replace(raised.type, current, current.claimed(schema, mapOf(0 to 2L))).assert().isTrue()
+                val current = checkNotNull(log.accessWalks.walk(raised.type))
+                log.accessWalks.replace(raised.type, current, current.claimed(schema, mapOf(0 to 2L))).assert().isTrue()
             }
             walking.maintain().assert().isFalse()
             // `wow.access` handles the commit it had read by then; the walk is left for any node.
             stamping.handle(stamping.decoder.decode(read.stream, read.position, null))
             passed()
             node("n-2").maintain().assert().isFalse()
-            checkNotNull(log.walk(raised.type)).completed.assert().isTrue()
+            checkNotNull(log.accessWalks.walk(raised.type)).completed.assert().isTrue()
             val expected = AccessValues.ofStream(mapOf("department" to "new-legal"), Scope("alice"))
             log.read(ref).toList().map { it.access }.assert().containsExactly(expected, expected)
         }
@@ -623,7 +631,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             val log = InMemoryEventLog(partitions = 1)
             unstamped(log, listOf("d-1"), "a", "b")
             // A sequence below them stays in flight (MongoDB, #8429).
-            val stuck = object : EventLog by log, AccessWalks by log {
+            val stuck = object : WalkLog(log) {
                 override suspend fun frontier(partition: Int): Long = 1
             }
             val leases = InMemoryLeaseStore()
@@ -636,7 +644,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
                 time = walkTime,
             )
             walking.maintain()
-            val claimed = log.walk(type)!!
+            val claimed = log.accessWalks.walk(type)!!
             leases.heartbeat(
                 "service",
                 "n-0",
@@ -651,14 +659,14 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
 
             passes(2)
             repeat(2) { walking.maintain() }
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.epoch.assert().isEqualTo(claimed.epoch + 1)
                 it.walked.assert().isEqualTo(0)
                 it.completed.assert().isFalse()
             }
             passes(3)
             walking.maintain()
-            log.walk(type)!!.walked.assert().isEqualTo(2)
+            log.accessWalks.walk(type)!!.walked.assert().isEqualTo(2)
             walking.pending(type).assert().isFalse()
         }
 

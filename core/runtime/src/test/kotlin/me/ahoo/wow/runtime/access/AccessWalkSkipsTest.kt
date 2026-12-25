@@ -36,7 +36,6 @@ import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
-import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventLog
@@ -73,7 +72,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
     }
 
     /** [log], whose reads and stamps of `b` fail with [read] and [stamp] while they are set. */
-    private class Faulty(val log: InMemoryEventLog) : EventLog by log, AccessWalks by log {
+    private class Faulty(log: InMemoryEventLog) : WalkLog(log) {
         var read: Exception? = null
         var stamp: Exception? = null
 
@@ -84,7 +83,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
 
         override suspend fun stamp(stamp: AccessStamp): Int {
             this.stamp?.takeIf { stamp.ref.id == "b" }?.let { throw it }
-            return log.stamp(stamp)
+            return super.stamp(stamp)
         }
     }
 

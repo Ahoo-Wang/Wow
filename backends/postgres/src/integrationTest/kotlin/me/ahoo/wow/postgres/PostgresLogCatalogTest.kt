@@ -64,8 +64,9 @@ class PostgresLogCatalogTest : PostgresLogFixtures() {
             assertThrownBy<IllegalArgumentException> { runBlocking { log.append(stream, null) } }
                 .hasMessage("$ref is not in context $context.")
             // The checks of a type's table, which create none.
-            assertThrownBy<IllegalArgumentException> { runBlocking { log.holds(elsewhere) } }.hasMessage(refused)
-            assertThrownBy<IllegalArgumentException> { runBlocking { log.aggregates(elsewhere, null, 1) } }
+            assertThrownBy<IllegalArgumentException> { runBlocking { log.accessWalks.holds(elsewhere) } }
+                .hasMessage(refused)
+            assertThrownBy<IllegalArgumentException> { runBlocking { log.accessWalks.aggregates(elsewhere, null, 1) } }
                 .hasMessage(refused)
         }
 

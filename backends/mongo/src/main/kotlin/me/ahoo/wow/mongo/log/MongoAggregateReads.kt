@@ -69,11 +69,11 @@ internal class MongoAggregateReads(
     private val everyPartition: Bson = Filters.`in`(PARTITION, (0 until partitions).toList())
 
     /**
-     * A page of [VersionPages.SIZE] streams a `find`, each emitted before the next is read. Consumes [MongoReadPoint]
-     * from the coroutine context when present so reads inside [MongoEventLog.afterClaim] are causally ordered after
-     * the linearizable claim read.
+     * A page of [VersionPages.SIZE] streams a `find`, each emitted before the next is read. When [point] is non-null,
+     * opens a short-lived causal session per page so reads inside [MongoClaimedLog] are ordered at or after the
+     * linearizable claim read.
      */
-    fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+    fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int, point: MongoReadPoint?): Flow<EventStreamRecord> =
         VersionPages.byVersion(fromVersion, toVersion, EventStreamRecord::version) { from ->
             dispatcher.mongo {
                 val collection = collections.of(ref.type)
@@ -82,7 +82,7 @@ internal class MongoAggregateReads(
                     Filters.gte(VERSION, from),
                     Filters.lte(VERSION, toVersion),
                 )
-                coroutineContext.readingAfter(client, standalone) { session ->
+                point.withCausalSession(client, standalone) { session ->
                     val found = if (session == null) {
                         collection.committed.find(filter)
                     } else {
@@ -149,11 +149,19 @@ internal class MongoAggregateReads(
             }
         }
 
-    suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? = dispatcher.mongo {
-        collections.of(ref.type).committed.find(Filters.and(lookups.refFilter(ref), Filters.eq(VERSION, version)))
-            .projection(POSITION_PROJECTION)
-            .first()
-            ?.let { LogPosition(it.getInteger(PARTITION), it.getLong(SEQUENCE)) }
+    suspend fun positionOf(ref: AggregateRef, version: Int, point: MongoReadPoint?): LogPosition? = dispatcher.mongo {
+        val collection = collections.of(ref.type)
+        val filter = Filters.and(lookups.refFilter(ref), Filters.eq(VERSION, version))
+        point.withCausalSession(client, standalone) { session ->
+            val found = if (session == null) {
+                collection.committed.find(filter)
+            } else {
+                collection.committed.find(session, filter)
+            }
+            found.projection(POSITION_PROJECTION)
+                .first()
+                ?.let { LogPosition(it.getInteger(PARTITION), it.getLong(SEQUENCE)) }
+        }
     }
 
     /**

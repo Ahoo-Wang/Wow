@@ -30,7 +30,6 @@ import me.ahoo.wow.runtime.store.StoreLayout
 import me.ahoo.wow.runtime.store.StorePlacements
 import me.ahoo.wow.runtime.store.StoreTypes
 import me.ahoo.wow.spi.Closing
-import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.config.configCheck
@@ -87,7 +86,7 @@ internal class MemoryStore(
     /** The place of a type's history is the store: each has its own memory. */
     private val heldLogs = object : HeldLogs {
         override suspend fun placeOf(type: AggregateType): Any? {
-            val log = openedLog(type.context) as? AccessWalks
+            val log = openedLog(type.context)?.accessWalks
             return this@MemoryStore.takeIf {
                 log?.aggregates(type, after = null, limit = 1)?.refs.orEmpty().isNotEmpty()
             }

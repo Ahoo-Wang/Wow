@@ -202,7 +202,7 @@ class MongoStoreDdlTest {
 
         listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
             val starting = MongoEventLog(client, database, context, 1, options = MongoEventLogOptions(ddl = ddl))
-            starting.serve(mapOf(AggregateType(context, "order") to "schema"))
+            starting.accessWalks.serve(mapOf(AggregateType(context, "order") to "schema"))
             assertThrows<IllegalStateException> { starting.createSchema() }.message.assert()
                 .contains("The index version_key of $name is not the one this version of Wow creates")
                 .contains("it is not unique")

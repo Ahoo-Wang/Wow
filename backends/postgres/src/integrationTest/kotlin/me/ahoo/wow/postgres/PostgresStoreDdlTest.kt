@@ -183,8 +183,8 @@ class PostgresStoreDdlTest {
             ).also { it.createSchema() }
 
             log.createTable("cart")
-            log.holds(cartRef.type).assert().isFalse()
-            log.aggregates(cartRef.type, after = null, limit = 10).refs.assert().isEmpty()
+            log.accessWalks.holds(cartRef.type).assert().isFalse()
+            log.accessWalks.aggregates(cartRef.type, after = null, limit = 10).refs.assert().isEmpty()
 
             // Steady state on an existing log table checks the catalog once and never again.
             log.append(stream(orderRef)).assert().isInstanceOf(AppendOutcome.Committed::class.java)

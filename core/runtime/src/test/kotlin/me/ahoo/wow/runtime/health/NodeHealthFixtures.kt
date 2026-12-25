@@ -45,6 +45,7 @@ import me.ahoo.wow.runtime.node.accountsManifest
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -209,6 +210,8 @@ abstract class NodeHealthFixtures {
 
     /** An event log that is down, every call failing as the backend says an unreachable store fails, while [down]. */
     class FlakyLog(private val log: EventLog) : EventLog by log {
+        override val accessWalks: AccessWalks? get() = null
+
         @Volatile
         var down = false
 

@@ -37,6 +37,7 @@ import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.node.Routing
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.ServiceNodeOptions
+import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
@@ -114,7 +115,9 @@ class AggregateLogPresenceWiringTest {
             absentPresence.hasCommits(account).assert().isFalse()
 
             val backingLog = InMemoryEventLog(2)
-            val plainLog: EventLog = object : EventLog by backingLog {}
+            val plainLog: EventLog = object : EventLog by backingLog {
+                override val accessWalks: AccessWalks? get() = null
+            }
             val manifest = ManifestLoader(javaClass.classLoader, WowJson.mapper).load("bank-service")
             val node = ServiceNode(
                 service = "bank-service",

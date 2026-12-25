@@ -62,7 +62,6 @@ import me.ahoo.wow.runtime.timer.TimersSubscription
 import me.ahoo.wow.runtime.wait.AcceptedCommands
 import me.ahoo.wow.runtime.wait.ReceiptHops
 import me.ahoo.wow.runtime.wait.WaitCoordinator
-import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
@@ -288,7 +287,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             context,
             models,
             kernel,
-            { logs[it] as? AccessStamps },
+            { logs[it]?.accessWalks },
             options.access,
             walking,
             observer,

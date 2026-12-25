@@ -308,7 +308,7 @@ internal class AccessWalkClaims(
         }.awaitAll().toMap()
     }
 
-    private fun walksOf(type: AggregateType): AccessWalks? = logOf(type) as? AccessWalks
+    private fun walksOf(type: AggregateType): AccessWalks? = logOf(type)?.accessWalks
 
     private companion object {
         val logger = KotlinLogging.logger(AccessWalking::class.java.name)

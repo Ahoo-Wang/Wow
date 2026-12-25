@@ -32,9 +32,7 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessWalk
-import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
-import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
@@ -50,19 +48,18 @@ import kotlin.time.TestTimeSource
 class AccessWalkRunsTest : AccessWalkingFixtures() {
     /** [log], whose claims, or advances, another node's claim of the schema `other` precedes. */
     private class Contended(
-        val log: InMemoryEventLog,
+        log: InMemoryEventLog,
         val claims: Boolean = false,
         val advances: Boolean = false,
-    ) : EventLog by log,
-        AccessWalks by log {
+    ) : WalkLog(log) {
         override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
             if (claims && before == null) {
-                log.replace(type, null, AccessWalk.first("other", after.heads))
+                super.replace(type, null, AccessWalk.first("other", after.heads))
             }
             if (advances && isAdvance(before, after)) {
-                log.replace(type, before, before!!.claimed("other", emptyMap()))
+                super.replace(type, before, before!!.claimed("other", emptyMap()))
             }
-            return log.replace(type, before, after)
+            return super.replace(type, before, after)
         }
 
         private fun isAdvance(before: AccessWalk?, after: AccessWalk): Boolean =
@@ -76,13 +73,13 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         unstamped(log, ids, "sales", "legal")
         val clock = TestClock()
         val leases = InMemoryLeaseStore(clock)
-        val inWalkOrder = log.aggregates(type, null, ids.size).refs.map { it.id }
+        val inWalkOrder = log.accessWalks.aggregates(type, null, ids.size).refs.map { it.id }
         // A slow walk that its run's deadline leaves part way, its lease held: what a node's death leaves behind. Each
         // page it reads takes 100 ms of its clock, so the deadline 250 ms on passes after its third page (#8489).
         val time = TestTimeSource()
-        val slow = object : EventLog by log, AccessWalks by log {
+        val slow = object : WalkLog(log) {
             override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
-                log.aggregates(type, after, limit).also { time += 100.milliseconds }
+                super.aggregates(type, after, limit).also { time += 100.milliseconds }
         }
         val dying = AccessWalking(
             "office",
@@ -96,7 +93,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
             time = time,
         )
         dying.maintain().assert().isTrue()
-        val left = log.walk(type)!!
+        val left = log.accessWalks.walk(type)!!
         left.completed.assert().isFalse()
         left.cursor.assert().isNotNull()
         val recorded = left.walked.toInt()
@@ -117,7 +114,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         // While the dead node's lease lives, the walk stays its own.
         next.maintain().assert().isFalse()
         taking.calls.assert().isEmpty()
-        log.walk(type).assert().isEqualTo(left)
+        log.accessWalks.walk(type).assert().isEqualTo(left)
 
         clock.advance(options.leaseTtl + 1.milliseconds)
         withTimeout(10.seconds) {
@@ -127,7 +124,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         taking.calls.filter { it.startsWith("read") }.assert()
             .containsExactlyElementsOf(inWalkOrder.drop(recorded).map { "read $it" })
         ids.forEach { history(log, it).assert().containsExactly(access("legal"), access("legal")) }
-        log.walk(type)!!.let {
+        log.accessWalks.walk(type)!!.let {
             it.completed.assert().isTrue()
             it.walked.assert().isEqualTo(ids.size.toLong())
             it.schema.assert().isEqualTo(left.schema)
@@ -163,9 +160,9 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         // Two runs failed, each logged once it ended: the second ran after the first.
         eventually { synchronized(warnings) { warnings.list.count { "they run again" in it.formattedMessage } } >= 2 }
         logger.detachAppender(warnings)
-        log.walk(type).assert().isNull()
+        log.accessWalks.walk(type).assert().isNull()
         broken = false
-        eventually(5.seconds) { log.walk(type)?.completed == true }
+        eventually(5.seconds) { log.accessWalks.walk(type)?.completed == true }
         leases.members("service", "office#model").map { it.node }.assert().containsExactly("n-1")
         walking.stop()
         leases.members("service", "office#model").assert().isEmpty()
@@ -182,7 +179,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
                 "walks of [office.document] record their claim and their progress."
             var failure: Exception = IllegalStateException(refusal)
             val claims = AtomicInteger()
-            val refusing = object : EventLog by log, AccessWalks by log {
+            val refusing = object : WalkLog(log) {
                 override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
                     claims.incrementAndGet()
                     throw failure
@@ -229,11 +226,11 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
             time = testScheduler.timeSource,
         )
         walking.maintain().assert().isTrue()
-        log.walk(type)!!.walked.assert().isLessThan(3)
+        log.accessWalks.walk(type)!!.walked.assert().isLessThan(3)
         var runs = 1
         while (walking.maintain()) runs++
         runs.assert().isGreaterThan(1)
-        log.walk(type)!!.let {
+        log.accessWalks.walk(type)!!.let {
             it.completed.assert().isTrue()
             it.walked.assert().isEqualTo(3)
         }
@@ -251,7 +248,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
             // No node serves `other`: this node's schema is claimed in its place, and moves again after a page.
             val moved = walkingOf(Contended(log, advances = true))
             moved.maintain().assert().isFalse()
-            log.walk(type)!!.schema.assert().isEqualTo("other")
+            log.accessWalks.walk(type)!!.schema.assert().isEqualTo("other")
             moved.walks().getValue(type).schema.assert().isEqualTo("other")
         }
 
@@ -264,7 +261,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         val walking = walkingOf(log, leases)
         walking.ownWalk(type).assert().isNull()
         walking.maintain().assert().isFalse()
-        log.walk(type)!!.walked.assert().isEqualTo(0)
+        log.accessWalks.walk(type)!!.walked.assert().isEqualTo(0)
         // Claimed for this node's schema, not completed: pending.
         walking.ownWalk(type)!!.completed.assert().isFalse()
         walking.pending(type).assert().isTrue()

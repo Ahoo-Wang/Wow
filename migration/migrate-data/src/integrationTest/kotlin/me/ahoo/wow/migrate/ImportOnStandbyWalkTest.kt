@@ -79,7 +79,7 @@ class ImportOnStandbyWalkTest {
             // The node's assembly, then its start on standby: its query indexes make sure of the table.
             walking.serve()
             nodeLog.createTable(type.name)
-            nodeLog.walk(type).assert().isEqualTo(AccessWalk.created(schema))
+            nodeLog.accessWalks.walk(type).assert().isEqualTo(AccessWalk.created(schema))
 
             // The import, through a log of its own that serves no schema.
             EventStreamImporter(
@@ -88,14 +88,14 @@ class ImportOnStandbyWalkTest {
                 { log() },
                 InMemoryCheckpointRepository(),
             ).importAll(NineXAggregate("example-service", "order"))
-            nodeLog.walk(type).assert().isEqualTo(AccessWalk(IMPORTING, epoch = 2, heads = emptyMap()))
-            val refs = nodeLog.aggregates(type, null, 10).refs
+            nodeLog.accessWalks.walk(type).assert().isEqualTo(AccessWalk(IMPORTING, epoch = 2, heads = emptyMap()))
+            val refs = nodeLog.accessWalks.aggregates(type, null, 10).refs
             refs.assert().isNotEmpty()
             refs.flatMap { nodeLog.read(it).toList() }.map { it.access }.assert().containsOnlyNulls()
 
             // Activated: its first run claims the import's walk and walks it.
             walking.maintain().assert().isFalse()
-            nodeLog.walk(type)!!.let {
+            nodeLog.accessWalks.walk(type)!!.let {
                 it.schema.assert().isEqualTo(schema)
                 it.walked.assert().isEqualTo(refs.size.toLong())
                 it.completed.assert().isTrue()

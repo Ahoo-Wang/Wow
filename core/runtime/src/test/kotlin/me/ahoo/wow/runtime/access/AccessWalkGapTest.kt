@@ -29,7 +29,6 @@ import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.SkipLedger
 import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
-import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -55,18 +54,18 @@ class AccessWalkGapTest : AccessWalkingFixtures() {
      * empty-log aggregate [ghost] in [aggregates].
      */
     private class BrokenWalkLog(
-        val log: InMemoryEventLog,
+        log: InMemoryEventLog,
         private val broken: AggregateRef,
         var override: List<EventStreamRecord>? = null,
         private val ghost: AggregateRef? = null,
-    ) : EventLog by log, AccessWalks by log {
+    ) : WalkLog(log) {
         override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
             val served = override?.takeIf { ref == broken } ?: return log.read(ref, fromVersion, toVersion)
             return served.filter { it.version in fromVersion..toVersion }.asFlow()
         }
 
         override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage {
-            val base = log.aggregates(type, after, limit)
+            val base = super.aggregates(type, after, limit)
             if (ghost == null || after != null) return base
             return AggregatePage((base.refs + ghost).distinct(), base.next)
         }
@@ -207,13 +206,13 @@ class AccessWalkGapTest : AccessWalkingFixtures() {
             val completedWalkLog = BrokenWalkLog(emptyLog, broken, override = listOf(full[0], full[2]))
             val completedWalking = walkingWithSkips(completedWalkLog)
             // No walk claimed yet: simulate a completed walk with empty heads (as after migration) so covers() is false.
-            emptyLog.serve(mapOf(type to AccessSchema.of(model)))
+            emptyLog.accessWalks.serve(mapOf(type to AccessSchema.of(model)))
             emptyLog.append(full[0].copyWith(access = null))
             val follower = AccessStamping(
                 "office",
                 listOf(model),
                 Kernel(completedWalkLog),
-                { completedWalkLog },
+                { completedWalkLog.accessWalks },
                 options,
                 walking = completedWalking,
                 observer = observer,

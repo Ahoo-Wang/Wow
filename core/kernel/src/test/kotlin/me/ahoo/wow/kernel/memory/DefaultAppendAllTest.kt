@@ -14,7 +14,6 @@
 package me.ahoo.wow.kernel.memory
 
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -57,7 +56,7 @@ class DefaultAppendAllTest : EventLogSpec() {
     }
 
     /** [log], but for its own [EventLog.appendAll]. */
-    private class OneByOne(private val log: InMemoryEventLog) : EventLog by log, AccessWalks by log {
+    private class OneByOne(private val log: InMemoryEventLog) : EventLog by log {
         override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> = super<EventLog>.appendAll(streams)
     }
 }

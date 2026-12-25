@@ -95,11 +95,15 @@ class AccessWalkClaimsTest {
 
                 // Store holds a completed walk of this schema: warned once for this epoch, and crossings bumped once.
                 Kernel(log).execute(model, Command("c-1", "r-1", type.ref("t", "d-1"), Touch(1)))
-                log.replace(type, null, AccessWalk.first(schema, mapOf(0 to 3L), completed = true)).assert().isTrue()
+                log.accessWalks.replace(
+                    type,
+                    null,
+                    AccessWalk.first(schema, mapOf(0 to 3L), completed = true)
+                ).assert().isTrue()
                 repeat(2) { claims.refresh() }
                 claims.pending(type).assert().isTrue()
                 warnings().assert().isEqualTo(1)
-                log.walk(type)!!.crossings.assert().isEqualTo(1)
+                log.accessWalks.walk(type)!!.crossings.assert().isEqualTo(1)
             }
         }
 }

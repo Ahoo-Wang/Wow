@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Command
@@ -30,7 +31,10 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessValues
+import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
+import me.ahoo.wow.spi.access.AggregatePage
+import me.ahoo.wow.spi.access.ClaimedLog
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
@@ -87,7 +91,7 @@ abstract class AccessWalkingFixtures {
     protected fun access(department: String) = AccessValues.ofStream(mapOf("department" to department), Scope("alice"))
 
     /** Appends to [log] the streams of [ids], each moved to [departments] in turn, without attributes. */
-    protected fun unstamped(log: InMemoryEventLog, ids: List<String>, vararg departments: String) = runBlocking {
+    protected fun unstamped(log: EventLog, ids: List<String>, vararg departments: String) = runBlocking {
         val written = InMemoryEventLog()
         val kernel = Kernel(written)
         ids.forEach { id ->
@@ -99,7 +103,7 @@ abstract class AccessWalkingFixtures {
         }
     }
 
-    protected fun history(log: InMemoryEventLog, id: String) =
+    protected fun history(log: EventLog, id: String) =
         runBlocking { log.read(type.ref("tenant", id)).toList().map { it.access } }
 
     protected fun walking(log: InMemoryEventLog, leases: InMemoryLeaseStore = InMemoryLeaseStore()) = AccessWalking(
@@ -133,10 +137,57 @@ abstract class AccessWalkingFixtures {
         time = time,
     )
 
+    /**
+     * Test double base over [log] whose [accessWalks] forwards every [AccessWalks] method to overridable methods here,
+     * and whose [afterClaim] constructs a [ClaimedLog] backed by `this` so overrides of [read], [positionOf], [walk],
+     * and [aggregates] are always observed inside `afterClaim`.
+     */
+    protected open class WalkLog(val log: EventLog) : EventLog by log {
+        protected val delegateWalks: AccessWalks get() = checkNotNull(log.accessWalks)
+
+        open suspend fun stamp(stamp: AccessStamp): Int = delegateWalks.stamp(stamp)
+
+        open suspend fun stampAll(stamps: List<AccessStamp>): Int = delegateWalks.stampAll(stamps)
+
+        open suspend fun holds(type: AggregateType): Boolean = delegateWalks.holds(type)
+
+        open suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
+            delegateWalks.aggregates(type, after, limit)
+
+        open suspend fun walk(type: AggregateType): AccessWalk? = delegateWalks.walk(type)
+
+        open suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean =
+            delegateWalks.replace(type, before, after)
+
+        open fun serve(schemas: Map<AggregateType, String>) = delegateWalks.serve(schemas)
+
+        open suspend fun <T> afterClaim(type: AggregateType, block: suspend (ClaimedLog) -> T): T =
+            block(ClaimedLog.of(this, accessWalks, type, walk(type)))
+
+        override val accessWalks: AccessWalks = object : AccessWalks {
+            override suspend fun stamp(stamp: AccessStamp): Int = this@WalkLog.stamp(stamp)
+
+            override suspend fun stampAll(stamps: List<AccessStamp>): Int = this@WalkLog.stampAll(stamps)
+
+            override suspend fun holds(type: AggregateType): Boolean = this@WalkLog.holds(type)
+
+            override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
+                this@WalkLog.aggregates(type, after, limit)
+
+            override suspend fun walk(type: AggregateType): AccessWalk? = this@WalkLog.walk(type)
+
+            override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean =
+                this@WalkLog.replace(type, before, after)
+
+            override fun serve(schemas: Map<AggregateType, String>) = this@WalkLog.serve(schemas)
+
+            override suspend fun <T> afterClaim(type: AggregateType, block: suspend (ClaimedLog) -> T): T =
+                this@WalkLog.afterClaim(type, block)
+        }
+    }
+
     /** [log], recording the reads and stamps the walk makes, in order, by aggregate id. */
-    protected class Recording(val log: InMemoryEventLog) :
-        EventLog by log,
-        AccessWalks by log {
+    protected class Recording(log: InMemoryEventLog) : WalkLog(log) {
         val calls = CopyOnWriteArrayList<String>()
 
         override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
@@ -146,12 +197,12 @@ abstract class AccessWalkingFixtures {
 
         override suspend fun stamp(stamp: AccessStamp): Int {
             calls += "stamp ${stamp.ref.id}"
-            return log.stamp(stamp)
+            return super.stamp(stamp)
         }
 
         override suspend fun stampAll(stamps: List<AccessStamp>): Int {
             calls += "stampAll"
-            return log.stampAll(stamps)
+            return super.stampAll(stamps)
         }
     }
 }

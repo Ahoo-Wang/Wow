@@ -28,9 +28,7 @@ import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
-import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
-import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
@@ -52,9 +50,7 @@ class AccessWalkStoresTest : AccessWalkingFixtures() {
     private enum class Refuses { READS, CLAIMS, STAMPS }
 
     /** [log], refusing what [down] says; each page of a walk passes a run's deadline while it is [paged]. */
-    private inner class Store(val log: InMemoryEventLog = InMemoryEventLog()) :
-        EventLog by log,
-        AccessWalks by log {
+    private inner class Store(log: InMemoryEventLog = InMemoryEventLog()) : WalkLog(log) {
         var down: Refuses? = null
         var paged = false
 
@@ -64,20 +60,20 @@ class AccessWalkStoresTest : AccessWalkingFixtures() {
 
         override suspend fun walk(type: AggregateType): AccessWalk? {
             refuse(Refuses.READS)
-            return log.walk(type)
+            return super.walk(type)
         }
 
         override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
             refuse(Refuses.CLAIMS)
-            return log.replace(type, before, after)
+            return super.replace(type, before, after)
         }
 
         override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
-            log.aggregates(type, after, limit).also { if (paged) walkTime += 2.seconds }
+            super.aggregates(type, after, limit).also { if (paged) walkTime += 2.seconds }
 
         override suspend fun stamp(stamp: AccessStamp): Int {
             refuse(Refuses.STAMPS)
-            return log.stamp(stamp)
+            return super.stamp(stamp)
         }
     }
 
@@ -147,13 +143,13 @@ class AccessWalkStoresTest : AccessWalkingFixtures() {
                 models.forEach { stores.getValue(it.type).commit(it, "a-1", "sales") }
                 val staying = node("n-1", models, stores)
                 staying.maintain().assert().describedAs(case).isFalse()
-                val before = models.associate { it.type to stores.getValue(it.type).log.walk(it.type) }
+                val before = models.associate { it.type to stores.getValue(it.type).log.accessWalks!!.walk(it.type) }
 
                 stores.getValue(down.type).down = refuses
                 crossed(staying, models) { stores.getValue(up.type).commit(up, "a-2", "hr") }
                 staying.failureOfARun()
                     .assert().describedAs(case).isInstanceOf(StorageUnavailableException::class.java)
-                val after = models.associate { it.type to stores.getValue(it.type).log.walk(it.type) }
+                val after = models.associate { it.type to stores.getValue(it.type).log.accessWalks!!.walk(it.type) }
                 after[down.type].assert().describedAs(case).isEqualTo(before[down.type])
                 after[up.type]!!.heads.assert().describedAs(case).isNotEqualTo(before[up.type]!!.heads)
 
@@ -180,7 +176,7 @@ class AccessWalkStoresTest : AccessWalkingFixtures() {
                 models.forEach { model -> ids.forEach { stores.getValue(model.type).commit(model, it, "sales") } }
                 if (!underWay) {
                     val completed = AccessWalk.first(AccessSchema.of(down), mapOf(0 to 4L), completed = true)
-                    stores.getValue(down.type).log.replace(down.type, null, completed).assert().isTrue()
+                    stores.getValue(down.type).log.accessWalks!!.replace(down.type, null, completed).assert().isTrue()
                 }
                 // A run is over after a page of one type.
                 stores.values.forEach { it.paged = true }
@@ -192,7 +188,7 @@ class AccessWalkStoresTest : AccessWalkingFixtures() {
                 stores.getValue(down.type).down = refuses
                 val failures = (0..ids.size + 1).mapNotNull { node.failureOfARun() }
                 failures.assert().describedAs(case).isNotEmpty().allMatch { it is StorageUnavailableException }
-                stores.getValue(up.type).log.walk(up.type)!!.completed.assert().describedAs(case).isTrue()
+                stores.getValue(up.type).log.accessWalks!!.walk(up.type)!!.completed.assert().describedAs(case).isTrue()
                 node.pending(up.type).assert().describedAs(case).isFalse()
                 node.stop()
             }

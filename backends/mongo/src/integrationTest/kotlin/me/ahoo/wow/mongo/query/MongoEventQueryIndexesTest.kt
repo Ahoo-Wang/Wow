@@ -363,7 +363,9 @@ class MongoEventQueryIndexesTest {
         log.read(owned.ref).toList().single().access.assert().isEqualTo(owned.access)
 
         val restamped = checkNotNull(stream(6, region = null, teams = emptyList()).access)
-        log.stamp(AccessStamp(appended.ref, restamped, asOf = 1, epoch = 1, from = 1, until = 2)).assert().isEqualTo(1)
+        log.accessWalks.stamp(
+            AccessStamp(appended.ref, restamped, asOf = 1, epoch = 1, from = 1, until = 2)
+        ).assert().isEqualTo(1)
         document("o-6").get("access", Document::class.java).keys.assert().containsExactly("region", "teams")
         document("o-6").containsKey(MongoEventLog.ACCESS_KEY).assert().isFalse()
         read().assert().isEqualTo(restamped)

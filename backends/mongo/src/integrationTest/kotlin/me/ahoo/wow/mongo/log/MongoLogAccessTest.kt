@@ -47,11 +47,11 @@ class MongoLogAccessTest : MongoLogFixtures() {
             log.append(stream("o-1", 1, aggregate = order))
             // What a walk's run reads and writes of a type, all of it, before the type's first stream.
             val walk = AccessWalk.first("", mapOf(0 to (log.head(0) ?: 0L), 1 to (log.head(1) ?: 0L)))
-            log.holds(snapshot).assert().isFalse()
-            log.walk(snapshot).assert().isNull()
-            log.replace(snapshot, before = null, after = walk).assert().isFalse()
-            log.replace(snapshot, before = walk, after = walk.copy(completed = true)).assert().isFalse()
-            log.aggregates(snapshot, null, limit = 10).refs.assert().isEmpty()
+            log.accessWalks.holds(snapshot).assert().isFalse()
+            log.accessWalks.walk(snapshot).assert().isNull()
+            log.accessWalks.replace(snapshot, before = null, after = walk).assert().isFalse()
+            log.accessWalks.replace(snapshot, before = walk, after = walk.copy(completed = true)).assert().isFalse()
+            log.accessWalks.aggregates(snapshot, null, limit = 10).refs.assert().isEmpty()
             val database = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
             val registered = {
                 database.getCollection(MongoEventLog.REGISTRY).find(Filters.eq(MongoEventLog.CONTEXT, context))
@@ -69,13 +69,15 @@ class MongoLogAccessTest : MongoLogFixtures() {
             registered().assert().containsExactly("order", "snapshot")
             // Another node finds it through the registry, and claims its walk beside it.
             val other = MongoLogFixture.log(2, context)
-            other.holds(snapshot).assert().isTrue()
-            other.replace(snapshot, before = null, after = walk).assert().isTrue()
-            log.walk(snapshot).assert().isEqualTo(walk)
-            log.afterClaim(snapshot) { claimed ->
-                claimed.assert().isEqualTo(walk)
-                log.aggregates(snapshot, null, limit = 10).refs.assert().containsExactly(snapshot.ref("tenant", "s-1"))
-                log.read(snapshot.ref("tenant", "s-1")).toList().map { it.version }.assert().containsExactly(1)
+            other.accessWalks.holds(snapshot).assert().isTrue()
+            other.accessWalks.replace(snapshot, before = null, after = walk).assert().isTrue()
+            log.accessWalks.walk(snapshot).assert().isEqualTo(walk)
+            log.accessWalks.afterClaim(snapshot) { claimed ->
+                claimed.walk.assert().isEqualTo(walk)
+                val ref = snapshot.ref("tenant", "s-1")
+                claimed.aggregates(null, limit = 10).refs.assert().containsExactly(ref)
+                claimed.read(ref).toList().map { it.version }.assert().containsExactly(1)
+                claimed.positionOf(ref, 1).assert().isNotNull()
             }
         }
 
@@ -93,10 +95,16 @@ class MongoLogAccessTest : MongoLogFixtures() {
             "beyond the document size limit" to access("x".repeat(OVERSIZED_BYTES)),
         ).forEach { (row, access) ->
             assertThrows<StorageRefusedException>(row) {
-                runBlocking { log.stamp(AccessStamp(ref, access, asOf = 2, epoch = 1, from = 1, until = 2)) }
+                runBlocking {
+                    log.accessWalks.stamp(
+                        AccessStamp(ref, access, asOf = 2, epoch = 1, from = 1, until = 2)
+                    )
+                }
             }
             assertThrows<StorageRefusedException>(row) {
-                runBlocking { log.stampAll(listOf(AccessStamp(ref, access, asOf = 2, epoch = 1, from = 1, until = 2))) }
+                runBlocking {
+                    log.accessWalks.stampAll(listOf(AccessStamp(ref, access, asOf = 2, epoch = 1, from = 1, until = 2)))
+                }
             }
         }
         log.read(ref).toList().single().access.assert().isNull()
@@ -118,14 +126,18 @@ class MongoLogAccessTest : MongoLogFixtures() {
             val grown = access("x".repeat(AccessValues.MAX_VALUE_BYTES))
 
             val alone = assertThrows<StorageRefusedException> {
-                runBlocking { log.stamp(AccessStamp(full.ref, grown, asOf = 2, epoch = 1, from = 1, until = 2)) }
+                runBlocking {
+                    log.accessWalks.stamp(
+                        AccessStamp(full.ref, grown, asOf = 2, epoch = 1, from = 1, until = 2)
+                    )
+                }
             }
             alone.driverFailure().code.assert().isEqualTo(UPDATE_TOO_LARGE)
 
             val small = order.ref("tenant", "small")
             val paged = assertThrows<StorageRefusedException> {
                 runBlocking {
-                    log.stampAll(
+                    log.accessWalks.stampAll(
                         listOf(
                             AccessStamp(full.ref, grown, asOf = 2, epoch = 1, from = 1, until = 2),
                             AccessStamp(small, grown, asOf = 2, epoch = 1, from = 1, until = 2),
@@ -154,8 +166,12 @@ class MongoLogAccessTest : MongoLogFixtures() {
             val west = access("west")
 
             // (asOf = 3, epoch = 2) followed by (asOf = 4, epoch = 1): higher version wins despite lower epoch.
-            log.stamp(AccessStamp(ref, east, asOf = 3, epoch = 2, from = 1, until = 5)).assert().isEqualTo(4)
-            log.stamp(AccessStamp(ref, west, asOf = 4, epoch = 1, from = 1, until = 5)).assert().isEqualTo(4)
+            log.accessWalks.stamp(
+                AccessStamp(ref, east, asOf = 3, epoch = 2, from = 1, until = 5)
+            ).assert().isEqualTo(4)
+            log.accessWalks.stamp(
+                AccessStamp(ref, west, asOf = 4, epoch = 1, from = 1, until = 5)
+            ).assert().isEqualTo(4)
             log.read(ref).toList().forEach {
                 it.access.assert().isEqualTo(west)
                 it.accessVersion.assert().isEqualTo(4)
@@ -170,7 +186,9 @@ class MongoLogAccessTest : MongoLogFixtures() {
                     Updates.unset(MongoEventLog.ACCESS_AS_OF_EPOCH),
                 )
             log.read(ref).toList().forEach { it.accessEpoch.assert().isEqualTo(0) }
-            log.stamp(AccessStamp(ref, east, asOf = 4, epoch = 0, from = 1, until = 5)).assert().isEqualTo(4)
+            log.accessWalks.stamp(
+                AccessStamp(ref, east, asOf = 4, epoch = 0, from = 1, until = 5)
+            ).assert().isEqualTo(4)
             log.read(ref).toList().forEach {
                 it.access.assert().isEqualTo(east)
                 it.accessEpoch.assert().isEqualTo(0)

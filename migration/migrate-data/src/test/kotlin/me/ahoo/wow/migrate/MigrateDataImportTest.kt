@@ -114,7 +114,7 @@ internal class MigrateDataImportTest : MigrateDataFixtures() {
         log.read(ref).toList().map { it.accessVersion }.assert().containsOnly(5)
         printed.lines().count { it.startsWith("${NineXExample.orderModel.type}: its access walk is recorded") }
             .assert().isEqualTo(1)
-        log.walk(NineXExample.orderModel.type)!!.completed.assert().isTrue()
+        log.accessWalks.walk(NineXExample.orderModel.type)!!.completed.assert().isTrue()
         run("import", "--config", config, "--final", "--restart").assert().isEqualTo(MigrateData.USAGE_ERROR)
         run("import", "--config", config, "--final", "--dry-run").assert().isEqualTo(MigrateData.USAGE_ERROR)
     }

@@ -21,6 +21,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendConcurrency
@@ -71,6 +72,11 @@ internal class LogGroupRouter(
     override val catchUpAppendsInFlight: Int
         get() = (listOf(default) + groups.values)
             .minOf { (it as? AppendConcurrency)?.catchUpAppendsInFlight ?: 0 }
+
+    override val accessWalks: AccessWalks?
+        get() = throw UnsupportedOperationException(
+            "Each log group walks its own log: read accessWalks from logOf(type).",
+        )
 
     /** The log of [type]'s group. */
     fun logOf(type: AggregateType): EventLog = groups[type] ?: default

@@ -109,7 +109,7 @@ class MovedLogsTest {
         /** In the place of a log in memory: the log. */
         protected open suspend fun placeOf(type: AggregateType): Any? {
             asked += type
-            return database.logs[type.context]?.takeIf { it.aggregates(type, null, 1).refs.isNotEmpty() }
+            return database.logs[type.context]?.takeIf { it.accessWalks.aggregates(type, null, 1).refs.isNotEmpty() }
         }
 
         override fun openLog(context: String, partitions: Int): Opened<EventLog> =
@@ -311,7 +311,9 @@ class MovedLogsTest {
 
         node.deposit("a-1").version.assert().isEqualTo(2)
         node.deposit("s-1", SHOP).version.assert().isEqualTo(1)
-        archive.database.log(SHOP).aggregates(AggregateType(SHOP, "account"), null, 1).refs.assert().hasSize(1)
+        archive.database.log(
+            SHOP
+        ).accessWalks.aggregates(AggregateType(SHOP, "account"), null, 1).refs.assert().hasSize(1)
     }
 
     @Test

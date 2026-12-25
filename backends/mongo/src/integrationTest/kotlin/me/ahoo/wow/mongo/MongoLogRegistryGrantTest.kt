@@ -181,10 +181,18 @@ class MongoLogRegistryGrantTest {
             val type = AggregateType(CONTEXT, ORDER)
             val refused = "This store's account may not update the registry wow_log_aggregate"
             val first = AccessWalk.first("s", emptyMap())
-            assertThrownBy<IllegalStateException> { runBlocking { log.replace(type, before = null, after = first) } }
+            assertThrownBy<IllegalStateException> {
+                runBlocking {
+                    log.accessWalks.replace(
+                        type,
+                        before = null,
+                        after = first
+                    )
+                }
+            }
                 .hasMessageContaining(refused).hasMessageContaining("[$CONTEXT.$ORDER]")
             assertThrownBy<IllegalStateException> {
-                runBlocking { log.replace(type, before = first, after = first.copy(walked = 1)) }
+                runBlocking { log.accessWalks.replace(type, before = first, after = first.copy(walked = 1)) }
             }.hasMessageContaining(refused).hasMessageContaining("[$CONTEXT.$ORDER]")
         }
 
@@ -246,7 +254,11 @@ class MongoLogRegistryGrantTest {
         fun open(walking: Boolean): MongoEventLog =
             MongoEventLog(client, database, CONTEXT, PARTITIONS, options = MongoEventLogOptions(ddl = Ddl.VALIDATE))
                 .also { log ->
-                    if (walking) log.serve(listOf(ORDER, CART).associate { AggregateType(CONTEXT, it) to "" })
+                    if (walking) {
+                        log.accessWalks.serve(
+                            listOf(ORDER, CART).associate { AggregateType(CONTEXT, it) to "" }
+                        )
+                    }
                     log.createSchema()
                 }
     }

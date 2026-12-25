@@ -107,12 +107,12 @@ class MongoLogCoveredPlanTest {
         val walked = mutableListOf<String>()
         val walkFinds = profiled(database, dbName, collectionName) {
             runBlocking {
-                val first = log.aggregates(type, after = null, limit = 2)
+                val first = log.accessWalks.aggregates(type, after = null, limit = 2)
                 walked += first.refs.map { it.id }
                 first.next.assert().isNotNull()
                 var cursor = first.next
                 while (cursor != null) {
-                    val page = log.aggregates(type, after = cursor, limit = 2)
+                    val page = log.accessWalks.aggregates(type, after = cursor, limit = 2)
                     walked += page.refs.map { it.id }
                     cursor = page.next
                 }
@@ -152,9 +152,9 @@ class MongoLogCoveredPlanTest {
             )
 
         val walk = AccessWalk.first("region:string", mapOf(0 to 1L, 1 to 1L))
-        log.replace(type, before = null, after = walk).assert().isTrue()
+        log.accessWalks.replace(type, before = null, after = walk).assert().isTrue()
         val registryFinds = profiled(database, dbName, MongoEventLog.REGISTRY) {
-            runBlocking { log.walk(type).assert().isEqualTo(walk) }
+            runBlocking { log.accessWalks.walk(type).assert().isEqualTo(walk) }
         }
         registryFinds.single().get("command", Document::class.java)
             .get("projection", Document::class.java)

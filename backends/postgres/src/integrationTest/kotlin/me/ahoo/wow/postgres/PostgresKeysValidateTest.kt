@@ -126,7 +126,7 @@ class PostgresKeysValidateTest {
 
         listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
             val starting = log(context, ddl)
-            starting.serve(mapOf(AggregateType(context, "order") to "schema"))
+            starting.accessWalks.serve(mapOf(AggregateType(context, "order") to "schema"))
             assertThrows<IllegalStateException> { starting.createSchema() }.message.assert()
                 .contains(table.base, "tenant_id, aggregate_id, version", table.versionKey)
         }
@@ -140,7 +140,7 @@ class PostgresKeysValidateTest {
             it.createTable("order")
         }
         val starting = log(context, Ddl.VALIDATE)
-        starting.serve(listOf("order", "cart").associate { AggregateType(context, it) to "schema" })
+        starting.accessWalks.serve(listOf("order", "cart").associate { AggregateType(context, it) to "schema" })
         starting.createSchema()
         val cart = PostgresEventLogTables(context).aggregate("cart")
         dataSource.connection.use { PostgresSchema.exists(it, cart.log, PostgresSchema.Kind.TABLE) }.assert().isFalse()
@@ -172,7 +172,7 @@ class PostgresKeysValidateTest {
 
         val none = PostgresEventLogOptions(ddl = Ddl.NONE)
         val starting = PostgresEventLog(counted.dataSource, context, 2, options = none)
-        starting.serve(mapOf(type to "schema"))
+        starting.accessWalks.serve(mapOf(type to "schema"))
         val started = counted.begin()
         starting.createSchema()
         val logTable = PostgresEventLogTables(context).aggregate("order").base

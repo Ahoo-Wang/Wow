@@ -22,6 +22,7 @@ import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
+import me.ahoo.wow.spi.access.ClaimedLog
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
@@ -55,7 +56,7 @@ class EventLogAccessPagingTest {
     private class FakeWalkLog(
         override val partitions: Int,
         private val mode: Mode,
-    ) : EventLog, AccessWalks {
+    ) : EventLog {
         private val entries = mutableListOf<LogEntry>()
         private val latestOrder = LinkedHashSet<AggregateRef>()
 
@@ -98,11 +99,25 @@ class EventLogAccessPagingTest {
 
         override suspend fun handedOff(partition: Int) = Unit
 
-        override suspend fun stamp(stamp: AccessStamp): Int = 0
+        override val accessWalks: AccessWalks = object : AccessWalks {
+            override suspend fun stamp(stamp: AccessStamp): Int = 0
 
-        override suspend fun holds(type: AggregateType): Boolean = entries.any { it.stream.ref.type == type }
+            override suspend fun holds(type: AggregateType): Boolean = entries.any { it.stream.ref.type == type }
 
-        override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage {
+            override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
+                pageAggregates(type, after, limit)
+
+            override suspend fun walk(type: AggregateType): AccessWalk? = null
+
+            override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean = false
+
+            override fun serve(schemas: Map<AggregateType, String>) = Unit
+
+            override suspend fun <T> afterClaim(type: AggregateType, block: suspend (ClaimedLog) -> T): T =
+                block(ClaimedLog.of(this@FakeWalkLog, this, type, null))
+        }
+
+        private fun pageAggregates(type: AggregateType, after: String?, limit: Int): AggregatePage {
             val refs = entries.map { it.stream.ref }.filter { it.type == type }.distinct()
             if (refs.isEmpty()) return AggregatePage(emptyList(), null)
             return when (mode) {
@@ -170,12 +185,6 @@ class EventLogAccessPagingTest {
             val page = rested.take(limit)
             return AggregatePage(page, page.takeIf { it.size >= limit }?.last()?.let(::cursor))
         }
-
-        override suspend fun walk(type: AggregateType): AccessWalk? = null
-
-        override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean = false
-
-        override fun serve(schemas: Map<AggregateType, String>) = Unit
     }
 
     private fun spec(mode: Mode): EventLogSpec = object : HooklessLogSpec() {

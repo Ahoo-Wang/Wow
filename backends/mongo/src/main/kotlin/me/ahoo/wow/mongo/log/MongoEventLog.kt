@@ -26,7 +26,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -43,6 +42,7 @@ import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
+import me.ahoo.wow.spi.access.ClaimedLog
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -142,8 +142,7 @@ class MongoEventLog(
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
     /** Its settings: how its tails poll, how long its calls may take, how it manages and shards its collections. */
     options: MongoEventLogOptions = MongoEventLogOptions(),
-) : EventLog,
-    AccessWalks {
+) : EventLog {
     /** Validates the partition count first: a log of another count is refused when it is built. */
     private val pacer =
         TailPacer(Partitioner.requirePartitions(partitions), options.pollInterval, options.maxPollInterval)
@@ -226,6 +225,9 @@ class MongoEventLog(
 
     /** The access attributes of the streams, and the walks of the aggregate types. */
     private val logAccess = MongoLogAccess(client, standalone, dispatcher, collections, lookups, walks, partitions)
+
+    /** The walk and stamp capability of this log, stored once so callers observe a single instance. */
+    override val accessWalks: AccessWalks = Walks()
 
     /** Other nodes' blocks the counters list, against those the last probe saw, and this node's they overtake. */
     private val foreignBlocks = MongoForeignBlocks(committedCounters, sequencer, placeholders, context, partitions)
@@ -427,31 +429,31 @@ class MongoEventLog(
     }
 
     override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
-        aggregateReads.read(ref, fromVersion, toVersion)
+        aggregateReads.read(ref, fromVersion, toVersion, point = null)
 
-    @InternalWowApi
-    override suspend fun stamp(stamp: AccessStamp): Int = logAccess.stamp(stamp)
+    private inner class Walks : AccessWalks {
+        override suspend fun stamp(stamp: AccessStamp): Int = logAccess.stamp(stamp)
 
-    @InternalWowApi
-    override suspend fun stampAll(stamps: List<AccessStamp>): Int = logAccess.stampAll(stamps)
+        override suspend fun stampAll(stamps: List<AccessStamp>): Int = logAccess.stampAll(stamps)
 
-    override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
-        logAccess.aggregates(type, after, limit)
+        override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
+            logAccess.aggregates(type, after, limit, point = null)
 
-    override suspend fun holds(type: AggregateType): Boolean = logAccess.holds(type)
+        override suspend fun holds(type: AggregateType): Boolean = logAccess.holds(type)
 
-    override suspend fun walk(type: AggregateType): AccessWalk? = logAccess.walk(type)
+        override suspend fun walk(type: AggregateType): AccessWalk? = logAccess.walk(type)
 
-    override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean =
-        logAccess.replace(type, before, after)
+        override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean =
+            logAccess.replace(type, before, after)
 
-    override suspend fun <T> afterClaim(type: AggregateType, block: suspend (AccessWalk?) -> T): T {
-        val (walk, point) = logAccess.claimPoint(type)
-        return if (point == null) block(walk) else withContext(point) { block(walk) }
-    }
+        override suspend fun <T> afterClaim(type: AggregateType, block: suspend (ClaimedLog) -> T): T {
+            val (walk, point) = logAccess.claimPoint(type)
+            return block(MongoClaimedLog(type, walk, point, aggregateReads, logAccess))
+        }
 
-    override fun serve(schemas: Map<AggregateType, String>) {
-        collections.served = schemas.filterKeys { it.context == context }.mapKeys { (type, _) -> type.name }
+        override fun serve(schemas: Map<AggregateType, String>) {
+            collections.served = schemas.filterKeys { it.context == context }.mapKeys { (type, _) -> type.name }
+        }
     }
 
     override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail =
@@ -461,7 +463,7 @@ class MongoEventLog(
         aggregateReads.readEntries(ref, fromVersion, toVersion)
 
     override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? =
-        aggregateReads.positionOf(ref, version)
+        aggregateReads.positionOf(ref, version, point = null)
 
     override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
         aggregateReads.findByRequestId(ref, requestId)

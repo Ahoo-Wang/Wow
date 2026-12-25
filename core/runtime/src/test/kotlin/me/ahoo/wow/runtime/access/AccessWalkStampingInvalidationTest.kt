@@ -30,9 +30,7 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.snapshot.LogProgress
 import me.ahoo.wow.spi.access.AccessWalk
-import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
-import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.observation.ObservedEvent.AccessStamped.Cause
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -116,7 +114,7 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
         )
 
     private fun rev2Stamping(log: InMemoryEventLog, walking: AccessWalking) =
-        AccessStamping("office", listOf(rev2), Kernel(log), { log }, options, walking)
+        AccessStamping("office", listOf(rev2), Kernel(log), { log.accessWalks }, options, walking)
 
     @Test
     fun `a node that started once another schema's last node had left compares a commit with what the log holds`(): Unit =
@@ -150,7 +148,7 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
 
                 if (refreshed) {
                     nodeB.maintain().assert().isFalse()
-                    nodeB.ownWalk(type).assert().isEqualTo(log.walk(type))
+                    nodeB.ownWalk(type).assert().isEqualTo(log.accessWalks.walk(type))
                 }
                 val ownEpoch = nodeB.epochs.get(type)
                 executeAndFollow(log, stamping, rev2, "d-1", 3, "rev2-sales", epoch = ownEpoch)
@@ -169,9 +167,9 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
                 CheckpointGroup.of(group),
                 listOf(Checkpoint.of(AccessStamping.NAME, 0, checkNotNull(log.head(0)))),
             )
-            val paged = object : EventLog by log, AccessWalks by log {
+            val paged = object : WalkLog(log) {
                 override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
-                    log.aggregates(type, after, 1).also { walkTime += options.interval }
+                    super.aggregates(type, after, 1).also { walkTime += options.interval }
             }
             val (nodeA, nodeB) = listOf("n-1", "n-2").map { node ->
                 AccessWalking(
@@ -232,7 +230,7 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
             options,
             time = walkTime,
         )
-        val stamping = AccessStamping("office", listOf(model), Kernel(log), { log }, options, walking)
+        val stamping = AccessStamping("office", listOf(model), Kernel(log), { log.accessWalks }, options, walking)
         walking.serve()
         walking.enter(noHeartbeats)
 
@@ -271,7 +269,11 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
             // Rev-1 is active; it commits d-1@1 with department=sales and rev-2's follower sees it.
             leases.serving(rev1Schema)
             executeAndFollow(log, stamping, model, "d-1", 1, "sales")
-            log.replace(type, null, AccessWalk.first(rev1Schema, mapOf(0 to 1L), completed = true)).assert().isTrue()
+            log.accessWalks.replace(
+                type,
+                null,
+                AccessWalk.first(rev1Schema, mapOf(0 to 1L), completed = true)
+            ).assert().isTrue()
 
             // Rev-1 stops; Rev-2 walks and re-stamps d-1@1 with department=eng at epoch 2.
             leases.leave("service", "n-0", members)
@@ -297,7 +299,11 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
             // Phase 1: Rev-1 commits d-1@1 while Node B's follower owns wow.access; Node A runs Rev-2's walk.
             leases.serving(rev1Schema)
             executeAndFollow(log, nodeBStamping, model, "d-1", 1, "sales")
-            log.replace(type, null, AccessWalk.first(rev1Schema, mapOf(0 to 1L), completed = true)).assert().isTrue()
+            log.accessWalks.replace(
+                type,
+                null,
+                AccessWalk.first(rev1Schema, mapOf(0 to 1L), completed = true)
+            ).assert().isTrue()
             nodeB.enter(noHeartbeats)
             nodeB.maintain().assert().isFalse()
 
@@ -338,7 +344,11 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
             val stamping = rev2Stamping(log, walking)
 
             executeAndFollow(log, stamping, model, "d-1", 1, "sales")
-            log.replace(type, null, AccessWalk.first(AccessSchema.of(rev2), mapOf(0 to 1L), completed = true))
+            log.accessWalks.replace(
+                type,
+                null,
+                AccessWalk.first(AccessSchema.of(rev2), mapOf(0 to 1L), completed = true)
+            )
             walking.enter(noHeartbeats)
             walking.maintain().assert().isFalse()
             walking.pending(type).assert().isFalse()

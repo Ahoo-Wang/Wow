@@ -52,8 +52,15 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             walking.maintain().assert().isFalse()
             ids.forEach { history(log, it).assert().containsExactly(access("legal"), access("legal")) }
             // One aggregate to learn the pace from, then a page of two, then the empty page after a full one.
-            val walk = AccessWalk(AccessSchema.of(model), 1, heads(log), log.aggregates(type, null, 3).next, 3, true)
-            log.walk(type).assert().isEqualTo(walk)
+            val walk = AccessWalk(
+                AccessSchema.of(model),
+                1,
+                heads(log),
+                log.accessWalks.aggregates(type, null, 3).next,
+                3,
+                true
+            )
+            log.accessWalks.walk(type).assert().isEqualTo(walk)
             walking.walks().assert().isEqualTo(mapOf(type to walk))
             observed.filterIsInstance<ObservedEvent.AccessWalked>().map { it.aggregates }.assert().containsExactly(
                 1,
@@ -72,8 +79,8 @@ class AccessWalkingTest : AccessWalkingFixtures() {
         val log = InMemoryEventLog()
         unstamped(log, listOf("d-1", "d-2", "d-3", "d-4"), "sales")
         // Another node walked the first page, then stopped.
-        val first = log.aggregates(type, null, 2)
-        log.replace(
+        val first = log.accessWalks.aggregates(type, null, 2)
+        log.accessWalks.replace(
             type,
             null,
             AccessWalk(AccessSchema.of(model), 1, heads(log), first.next, walked = 2),
@@ -82,7 +89,7 @@ class AccessWalkingTest : AccessWalkingFixtures() {
         val (walked, left) = listOf("d-1", "d-2", "d-3", "d-4").partition { id -> first.refs.any { it.id == id } }
         walked.forEach { history(log, it).assert().containsExactly(null) }
         left.forEach { history(log, it).assert().containsExactly(access("sales")) }
-        log.walk(type)!!.walked.assert().isEqualTo(4)
+        log.accessWalks.walk(type)!!.walked.assert().isEqualTo(4)
     }
 
     @Test
@@ -92,13 +99,13 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             val leases = InMemoryLeaseStore()
             unstamped(log, listOf("d-1"), "sales")
             val older = "department:integer"
-            log.replace(type, null, AccessWalk.first(older, heads(log), completed = true))
+            log.accessWalks.replace(type, null, AccessWalk.first(older, heads(log), completed = true))
             val members = "office#model"
             val served = setOf(ModelMembership.groupOf(type, 1, older))
             leases.heartbeat("service", "n-0", "n-0", 30.seconds, served, members)
             val walking = walking(log, leases)
             walking.maintain()
-            log.walk(type)!!.schema.assert().isEqualTo(older)
+            log.accessWalks.walk(type)!!.schema.assert().isEqualTo(older)
             history(log, "d-1").assert().containsExactly(null)
             // The walk this node read is the other schema's, completed; its own has not started.
             walking.walks().getValue(type).completed.assert().isTrue()
@@ -107,7 +114,7 @@ class AccessWalkingTest : AccessWalkingFixtures() {
 
             leases.leave("service", "n-0", members)
             walking.maintain()
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.schema.assert().isEqualTo(AccessSchema.of(model))
                 it.completed.assert().isTrue()
                 walking.ownWalk(type).assert().isEqualTo(it)
@@ -122,11 +129,12 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             val log = InMemoryEventLog()
             unstamped(log, listOf("d-1"), "sales")
             // Claimed up to the heads, not walked yet.
-            log.replace(type, null, AccessWalk.first(AccessSchema.of(model), heads(log)))
+            log.accessWalks.replace(type, null, AccessWalk.first(AccessSchema.of(model), heads(log)))
             val walking = walking(log)
             // A node of an earlier version, still running, writes after them.
             unstamped(log, listOf("d-2"), "hr", "legal")
-            val stamping = AccessStamping("office", listOf(model), Kernel(log), { log }, options, walking, observer)
+            val stamping =
+                AccessStamping("office", listOf(model), Kernel(log), { log.accessWalks }, options, walking, observer)
             listOf("d-1", "d-2").forEach { id ->
                 log.readEntries(type.ref("tenant", id)).toList().forEach {
                     stamping.subscription.handle(stamping.subscription.decoder.decode(it.stream, it.position, null))
@@ -157,16 +165,16 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             val log = InMemoryEventLog()
             val walking = walking(log)
             walking.maintain().assert().isFalse()
-            log.holds(type).assert().isFalse()
-            log.walk(type).assert().isNull()
+            log.accessWalks.holds(type).assert().isFalse()
+            log.accessWalks.walk(type).assert().isNull()
             walking.walks().assert().isEmpty()
             // A writer that told the log no schema (an import, an earlier version) writes the type's first stream: the
             // creation records no walk, and the next run due, the third, claims one with heads that reach it.
             unstamped(log, listOf("d-1"), "sales")
             walking.maintain().assert().isFalse()
-            log.walk(type).assert().isNull()
+            log.accessWalks.walk(type).assert().isNull()
             walking.maintain().assert().isFalse()
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.completed.assert().isTrue()
                 it.walked.assert().isEqualTo(1)
             }
@@ -177,7 +185,9 @@ class AccessWalkingTest : AccessWalkingFixtures() {
     fun `a log that keeps no walks has none, and its streams are no walk's`(): Unit = runBlocking {
         val log = InMemoryEventLog()
         unstamped(log, listOf("d-1"), "sales")
-        val plain = object : EventLog by log {}
+        val plain = object : EventLog by log {
+            override val accessWalks: AccessWalks? get() = null
+        }
         val walking = walkingOf(plain)
         walking.maintain().assert().isFalse()
         walking.walks().assert().isEmpty()
@@ -201,7 +211,11 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             // A stream beyond the read head when no walk is claimed is not covered yet.
             walking.covers(type, position.copy(sequence = position.sequence + 1)).assert().isFalse()
             // Claimed by another node before this stream: the follower's to stamp.
-            log.replace(type, null, AccessWalk.first(AccessSchema.of(model), mapOf(position.partition to 0L)))
+            log.accessWalks.replace(
+                type,
+                null,
+                AccessWalk.first(AccessSchema.of(model), mapOf(position.partition to 0L))
+            )
             walking(log).covers(type, position).assert().isFalse()
             // An aggregate without a stream has nothing to stamp.
             walking.stampCurrent(model, type.ref("tenant", "none"), Cause.CATCH_UP).assert().isNull()
@@ -216,14 +230,14 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             val second = memory.readEntries(type.ref("tenant", "d-2")).toList().single().position
             // Another node's open block holds the sequence of d-2 below the head (MongoDB, #8429): d-2 may commit after
             // the walk passed it, so it is the follower's.
-            val log = object : EventLog by memory, AccessWalks by memory {
+            val log = object : WalkLog(memory) {
                 override suspend fun frontier(partition: Int): Long = first.sequence
             }
             val walking = walkingOf(log)
             walking.covers(type, second).assert().isFalse()
             walking.covers(type, first).assert().isTrue()
             walking.maintain()
-            memory.walk(type)!!.heads.assert().isEqualTo(mapOf(0 to first.sequence))
+            memory.accessWalks.walk(type)!!.heads.assert().isEqualTo(mapOf(0 to first.sequence))
             walkingOf(log).covers(type, second).assert().isFalse()
             walking.stop()
         }
@@ -234,12 +248,12 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             val memory = InMemoryEventLog(partitions = 1)
             unstamped(memory, listOf("d-1"), "sales")
             // Its first sequence still in flight on another node (MongoDB, #8429): streams above a frontier at 0.
-            val log = object : EventLog by memory, AccessWalks by memory {
+            val log = object : WalkLog(memory) {
                 override suspend fun frontier(partition: Int): Long = 0L
             }
             val walking = walkingOf(log)
             walking.maintain()
-            memory.walk(type)!!.let {
+            memory.accessWalks.walk(type)!!.let {
                 it.heads.assert().isEqualTo(mapOf(0 to 0L))
                 it.walked.assert().isEqualTo(1)
             }
@@ -251,7 +265,7 @@ class AccessWalkingTest : AccessWalkingFixtures() {
     fun `an empty held store claims its walk completed immediately`(): Unit = runBlocking {
         val log = InMemoryEventLog()
         var recorded: AccessWalk? = null
-        val emptyHeld = object : EventLog by log, AccessWalks by log {
+        val emptyHeld = object : WalkLog(log) {
             override suspend fun holds(type: AggregateType): Boolean = true
 
             override suspend fun walk(type: AggregateType): AccessWalk? = recorded

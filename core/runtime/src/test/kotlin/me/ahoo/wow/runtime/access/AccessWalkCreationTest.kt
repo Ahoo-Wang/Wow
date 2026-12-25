@@ -22,8 +22,6 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.spi.access.AccessWalk
-import me.ahoo.wow.spi.access.AccessWalks
-import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
@@ -68,13 +66,13 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
             val walking = walking(log)
             walking.serve()
             walking.maintain().assert().isFalse()
-            log.walk(type).assert().isNull()
+            log.accessWalks.walk(type).assert().isNull()
             committed(log, listOf("d-1", "d-2", "d-3"), "sales", "legal")
-            log.walk(type).assert().isEqualTo(AccessWalk.created(schema))
+            log.accessWalks.walk(type).assert().isEqualTo(AccessWalk.created(schema))
             // The run after the first is not due; the third finds the store and its walk, and claims nothing.
             walking.maintain()
             walking.maintain().assert().isFalse()
-            log.walk(type).assert().isEqualTo(AccessWalk.created(schema))
+            log.accessWalks.walk(type).assert().isEqualTo(AccessWalk.created(schema))
             walking.walks().getValue(type).let {
                 it.completed.assert().isTrue()
                 it.walked.assert().isZero()
@@ -91,7 +89,7 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
         val second = walkingOf(log, leases)
         second.serve()
         second.maintain().assert().isFalse()
-        log.walk(type).assert().isEqualTo(AccessWalk.created(schema))
+        log.accessWalks.walk(type).assert().isEqualTo(AccessWalk.created(schema))
         second.walks().getValue(type).walked.assert().isZero()
         walked().assert().isEmpty()
     }
@@ -109,11 +107,11 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
             leases.olderNode()
             unstamped(log, listOf("d-2"), "legal")
             walking.maintain()
-            log.walk(type).assert().isEqualTo(AccessWalk.created(schema).joined())
+            log.accessWalks.walk(type).assert().isEqualTo(AccessWalk.created(schema).joined())
             // Gone: the first run that sees none claims the walk again over the heads, and walks both aggregates.
             leases.leave("service", "n-0", members)
             walking.maintain().assert().isFalse()
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.schema.assert().isEqualTo(schema)
                 it.walked.assert().isEqualTo(2)
                 it.completed.assert().isTrue()
@@ -121,7 +119,7 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
             history(log, "d-2").assert().containsExactly(access("legal"))
             // Nothing is left to claim: a later run reads the walk it recorded.
             walking.maintain().assert().isFalse()
-            log.walk(type)!!.walked.assert().isEqualTo(2)
+            log.accessWalks.walk(type)!!.walked.assert().isEqualTo(2)
         }
 
     @Test
@@ -139,10 +137,10 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
             leases.leave("service", "n-0", members)
             // The next run does not read the type; the one after finds the walk recorded at creation.
             walking.maintain().assert().isFalse()
-            log.walk(type).assert().isEqualTo(AccessWalk.created(schema))
+            log.accessWalks.walk(type).assert().isEqualTo(AccessWalk.created(schema))
             walking.pending(type).assert().isTrue()
             walking.maintain().assert().isFalse()
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.schema.assert().isEqualTo(schema)
                 it.walked.assert().isEqualTo(2)
                 it.completed.assert().isTrue()
@@ -163,7 +161,7 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
         walking.maintain()
         committed(log, listOf("d-1", "d-2"), "sales")
         repeat(4) { walking.maintain().assert().isFalse() }
-        log.walk(type).assert().isEqualTo(AccessWalk.created(schema))
+        log.accessWalks.walk(type).assert().isEqualTo(AccessWalk.created(schema))
         walking.pending(type).assert().isFalse()
         walked().assert().isEmpty()
     }
@@ -197,7 +195,7 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
             // The first claims it again and walks both aggregates; the second reads that walk and takes it.
             first.maintain().assert().isFalse()
             second.maintain().assert().isFalse()
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.walked.assert().isEqualTo(2)
                 it.completed.assert().isTrue()
             }
@@ -218,11 +216,11 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
             walking.maintain()
             leases.leave("service", "n-0", members)
             // Before this node's next run, a node of another schema claimed the walk in place of the creation's.
-            val current = checkNotNull(log.walk(type))
+            val current = checkNotNull(log.accessWalks.walk(type))
             val other = current.claimed("other", mapOf(0 to 1L))
-            log.replace(type, current, other).assert().isTrue()
+            log.accessWalks.replace(type, current, other).assert().isTrue()
             walking.maintain()
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.schema.assert().isEqualTo(schema)
                 it.completed.assert().isTrue()
                 it.walked.assert().isEqualTo(1)
@@ -235,18 +233,18 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
             val log = InMemoryEventLog()
             val leases = InMemoryLeaseStore()
             // A node of the older schema creates the store, which records its walk.
-            log.serve(mapOf(type to older))
+            log.accessWalks.serve(mapOf(type to older))
             leases.olderNode()
             unstamped(log, listOf("d-1"), "sales")
-            log.walk(type).assert().isEqualTo(AccessWalk.created(older))
+            log.accessWalks.walk(type).assert().isEqualTo(AccessWalk.created(older))
             val walking = walking(log, leases)
             committed(log, listOf("d-2"), "legal")
             walking.maintain()
-            log.walk(type).assert().isEqualTo(AccessWalk.created(older).joined())
+            log.accessWalks.walk(type).assert().isEqualTo(AccessWalk.created(older).joined())
             // Gone: this node claims its own schema's walk in that one's place, as for any schema without nodes.
             leases.leave("service", "n-0", members)
             walking.maintain().assert().isFalse()
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.schema.assert().isEqualTo(schema)
                 it.walked.assert().isEqualTo(2)
                 it.completed.assert().isTrue()
@@ -258,11 +256,11 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
     fun `a store a log serving no schema created records no walk, and is claimed and walked`(): Unit = runBlocking {
         val log = InMemoryEventLog()
         committed(log, listOf("d-1", "d-2"), "sales")
-        log.walk(type).assert().isNull()
+        log.accessWalks.walk(type).assert().isNull()
         val walking = walking(log)
         walking.serve()
         walking.maintain().assert().isFalse()
-        log.walk(type)!!.let {
+        log.accessWalks.walk(type)!!.let {
             it.walked.assert().isEqualTo(2)
             it.completed.assert().isTrue()
         }
@@ -278,11 +276,11 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
         // An import appends the type's first streams, without attributes, and claims its walk in place of the one the
         // creation recorded; no node serves it.
         unstamped(log, listOf("d-1", "d-2"), "sales")
-        val current = checkNotNull(log.walk(type))
-        log.replace(type, current, current.claimed(AccessWalk.IMPORTING, emptyMap())).assert().isTrue()
+        val current = checkNotNull(log.accessWalks.walk(type))
+        log.accessWalks.replace(type, current, current.claimed(AccessWalk.IMPORTING, emptyMap())).assert().isTrue()
         walking.maintain()
         walking.maintain()
-        log.walk(type)!!.let {
+        log.accessWalks.walk(type)!!.let {
             it.schema.assert().isEqualTo(schema)
             it.walked.assert().isEqualTo(2)
             it.completed.assert().isTrue()
@@ -296,8 +294,8 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
             val log = InMemoryEventLog()
             var run = 0
             val reads = ArrayList<Int>()
-            val counting = object : EventLog by log, AccessWalks by log {
-                override suspend fun holds(type: AggregateType): Boolean = log.holds(type).also { reads += run }
+            val counting = object : WalkLog(log) {
+                override suspend fun holds(type: AggregateType): Boolean = super.holds(type).also { reads += run }
             }
             val walking = walkingOf(counting)
             repeat(54) {

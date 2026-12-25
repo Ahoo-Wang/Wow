@@ -46,12 +46,12 @@ class AccessStampingTest {
     private val ref = model.type.ref("tenant", "d-1")
 
     /** The log, recording the ranges each stamp names. */
-    private class Recording(val log: InMemoryEventLog = InMemoryEventLog()) : AccessStamps by log {
+    private class Recording(val log: InMemoryEventLog = InMemoryEventLog()) : AccessStamps by log.accessWalks {
         val ranges = ArrayList<IntRange>()
 
         override suspend fun stamp(stamp: AccessStamp): Int {
             ranges += stamp.from until stamp.until
-            return log.stamp(stamp)
+            return log.accessWalks.stamp(stamp)
         }
     }
 

@@ -32,6 +32,7 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessValues
+import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
@@ -51,7 +52,11 @@ class AccessCapabilitiesNodeTest {
     /** The in-memory log behind a plain [EventLog]: every port of a log, neither access capability. */
     private val outside = BackendFactory { context ->
         val wow = inner.backends(context)
-        wow.copyWith(log = object : EventLog by (wow.log as InMemoryEventLog) {})
+        wow.copyWith(
+            log = object : EventLog by (wow.log as InMemoryEventLog) {
+                override val accessWalks: AccessWalks? get() = null
+            },
+        )
     }
 
     private fun node(
@@ -76,7 +81,7 @@ class AccessCapabilitiesNodeTest {
     @Test
     fun `a node whose events models a log without the access capabilities serves refuses to start`() {
         assertThrows<IllegalStateException> { node(outside, fromLogs) }.message.assert()
-            .contains("shop.cart", "shop.order", "its log on the store 'default'", "no AccessStamps")
+            .contains("shop.cart", "shop.order", "its log on the store 'default'", "no AccessWalks")
     }
 
     @Test
