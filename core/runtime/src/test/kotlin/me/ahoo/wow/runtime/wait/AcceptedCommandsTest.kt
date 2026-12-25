@@ -44,6 +44,7 @@ import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -294,7 +295,7 @@ class AcceptedCommandsTest {
             val backing = InMemoryFailureLedger()
             val sub = SubscriptionId("vault", AcceptedCommands.SUBSCRIPTION)
             val targetRef = ref("v-lost-ans")
-            backing.park(
+            ParkedAggregates(backing).park(
                 ParkedAggregate(
                     subscription = sub,
                     ref = targetRef,
@@ -307,9 +308,9 @@ class AcceptedCommandsTest {
             )
             val dropFirstRepark = AtomicBoolean(true)
             val lostAnswerLedger = object : FailureLedger by backing {
-                override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean {
-                    val saved = backing.repark(entry, from, parking)
-                    if (dropFirstRepark.compareAndSet(true, false)) {
+                override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                    val saved = backing.replace(before, after)
+                    if (before != null && after != null && dropFirstRepark.compareAndSet(true, false)) {
                         throw StorageUnavailableException("answer lost after write")
                     }
                     return saved
@@ -336,7 +337,7 @@ class AcceptedCommandsTest {
             noLedger.skip(targetRef, 100L).assert().isFalse()
 
             val alwaysDown = object : FailureLedger by InMemoryFailureLedger() {
-                override suspend fun park(entry: ParkedAggregate): Boolean =
+                override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
                     throw StorageUnavailableException("always down")
             }
             val stoppingAccepted = AcceptedCommands(
@@ -397,7 +398,8 @@ class AcceptedCommandsTest {
         ledger.parked(sub, unrecLater.ref)!!.reason.assert().contains(FrameworkCodes.COMMAND_UNDECLARED_EVENT)
 
         val downLedger = object : FailureLedger by InMemoryFailureLedger() {
-            override suspend fun park(entry: ParkedAggregate): Boolean = throw StorageUnavailableException("down")
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
+                throw StorageUnavailableException("down")
         }
         val stopped = AcceptedCommands("vault", { SkipLedger(downLedger, 2) }, options = fastOptions())
         stopped.stop()
@@ -412,9 +414,11 @@ class AcceptedCommandsTest {
         val sub = SubscriptionId("vault", AcceptedCommands.SUBSCRIPTION)
         val dropPark = AtomicBoolean(true)
         val lostParkLedger = object : FailureLedger by backing {
-            override suspend fun park(entry: ParkedAggregate): Boolean {
-                val saved = backing.park(entry)
-                if (dropPark.compareAndSet(true, false)) throw StorageUnavailableException("park answer lost")
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                val saved = backing.replace(before, after)
+                if (before == null && dropPark.compareAndSet(true, false)) {
+                    throw StorageUnavailableException("park answer lost")
+                }
                 return saved
             }
         }
@@ -429,9 +433,9 @@ class AcceptedCommandsTest {
 
         val casBacking = InMemoryFailureLedger()
         val casRef = ref("v-cas-fail")
-        casBacking.park(ParkedAggregate(sub, casRef, 0, 1, "existing", 10L, skipOnly = true))
+        ParkedAggregates(casBacking).park(ParkedAggregate(sub, casRef, 0, 1, "existing", 10L, skipOnly = true))
         val failingCas = object : FailureLedger by casBacking {
-            override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean = false
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean = false
         }
         val casAccepted = AcceptedCommands("vault", { SkipLedger(failingCas, 2) }, options = fastOptions())
         casAccepted.stop()
@@ -479,20 +483,25 @@ class AcceptedCommandsTest {
             val targetRef = ref("v-compete")
             val initialFailedAt = 1_000L
             val baseReason = "x".repeat(AcceptedCommands.MAX_REASON - 12) + "; and 1 more"
-            backing.park(ParkedAggregate(sub, targetRef, 0, 1, baseReason, initialFailedAt, skipOnly = true))
+            ParkedAggregates(backing).park(
+                ParkedAggregate(sub, targetRef, 0, 1, baseReason, initialFailedAt, skipOnly = true),
+            )
 
             val arrived = AtomicInteger()
             val bothReady = CompletableDeferred<Unit>()
             val reparkCalls = AtomicInteger()
             val barrierLedger = object : FailureLedger by backing {
-                override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean {
-                    // CAS fence must always pass the standing failedAt (never null).
-                    parking.assert().isNotNull()
-                    if (reparkCalls.incrementAndGet() <= 2) {
-                        if (arrived.incrementAndGet() == 2) bothReady.complete(Unit)
-                        bothReady.await()
+                override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                    if (before != null && after != null) {
+                        // CAS fence must always pass the standing entry and advance failedAt and revision.
+                        after.failedAt.assert().isGreaterThan(before.failedAt)
+                        after.revision.assert().isEqualTo(before.revision + 1)
+                        if (reparkCalls.incrementAndGet() <= 2) {
+                            if (arrived.incrementAndGet() == 2) bothReady.complete(Unit)
+                            bothReady.await()
+                        }
                     }
-                    return backing.repark(entry, from, parking)
+                    return backing.replace(before, after)
                 }
             }
             val fixedClock = Clock.fixed(Instant.ofEpochMilli(initialFailedAt), ZoneOffset.UTC)

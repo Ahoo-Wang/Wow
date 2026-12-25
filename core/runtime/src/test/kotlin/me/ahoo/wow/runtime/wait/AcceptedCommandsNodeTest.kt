@@ -284,9 +284,9 @@ class AcceptedCommandsNodeTest {
         val ledgerDown = AtomicBoolean(true)
         val backing = InMemoryFailureLedger()
         val flakyLedger = object : FailureLedger by backing {
-            override suspend fun park(entry: ParkedAggregate): Boolean {
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
                 if (ledgerDown.get()) throw StorageUnavailableException("ledger down")
-                return backing.park(entry)
+                return backing.replace(before, after)
             }
         }
         val node = node(flakyLedger)
@@ -327,9 +327,9 @@ class AcceptedCommandsNodeTest {
         val ledgerDown = AtomicBoolean(true)
         val backing = InMemoryFailureLedger()
         val flakyLedger = object : FailureLedger by backing {
-            override suspend fun park(entry: ParkedAggregate): Boolean {
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
                 if (ledgerDown.get()) throw StorageUnavailableException("ledger down")
-                return backing.park(entry)
+                return backing.replace(before, after)
             }
         }
         val node = node(flakyLedger)

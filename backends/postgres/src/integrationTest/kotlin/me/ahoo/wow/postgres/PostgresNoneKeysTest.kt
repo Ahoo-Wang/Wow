@@ -478,7 +478,7 @@ class PostgresNoneKeysTest {
         dropPrimaryKey(ledgerTable.table, ledgerTable.name, isolated)
         val ledgerNone = PostgresFailureLedger(isolated, ddl = Ddl.NONE).also { it.createSchema() }
         assertRefusedNoMatchingKey {
-            ledgerNone.park(ParkedAggregate(SubscriptionId(ctx, "sub"), ref, 0, 1, "boom", 1L))
+            ledgerNone.replace(null, ParkedAggregate(SubscriptionId(ctx, "sub"), ref, 0, 1, "boom", 1L))
         }
         rowCount(ledgerTable.table, isolated).assert().isEqualTo(0L)
 
