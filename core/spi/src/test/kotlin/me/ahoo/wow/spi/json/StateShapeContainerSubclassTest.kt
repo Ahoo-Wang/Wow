@@ -267,7 +267,7 @@ class StateShapeContainerSubclassTest {
             PolyContainer::class.java to "oneOf(PROPERTY kind;" +
                 "payref:$payment," +
                 "ref:$line," +
-                "self:${PolyContainer.SelfPoly::class.java.name}<^1>," +
+                "self:${PolyContainer.SelfPoly::class.java.name}<oneOf(PROPERTY kind;self:^2)>," +
                 "selfref:${PolyContainer.SelfPolyRef::class.java.name})",
         )
     }

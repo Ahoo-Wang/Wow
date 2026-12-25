@@ -82,10 +82,11 @@ object StateJson {
      *   over a non-enum scalar where the JVM boxes it (`List<Code>`); a boxed value class over an enum is `enum(...)`;
      * - any other value class written as the value it holds ([ValueClasses]) is that value, wherever the JVM keeps its
      *   type (including when boxed in a container), and no level of its own: `List<Tender>` of
-     *   `value class Tender(val payment: Payment)` is a list of payments;
+     *   `value class Tender(val payment: Payment)` is a list of payments; a value class that is itself a subtype of a
+     *   type with a type id stands under its own type id where it is boxed;
      * - a type met again inside itself is a back-reference `^n`, `n` levels up, so recursive states terminate. An
      *   object, a container, an array and a polymorphic value are one level each;
-     * - a polymorphic value, one that may be written as another class than its declared one, is
+     * - a value written with a type id, or that may be written as another class than its declared one, is
      *   `oneOf(<where>;<id>:shape,...)` over the concrete classes it may be written as, sorted by type id. `<where>` is
      *   how the type id is written: `PROPERTY <name>`, `EXTERNAL_PROPERTY <name>`, `EXISTING_PROPERTY <name>`,
      *   `WRAPPER_OBJECT` or `WRAPPER_ARRAY`; it is absent, as each `<id>:` is, where none is written. A `*` marks the
@@ -106,7 +107,9 @@ object StateJson {
      *
      * Some of what a state holds is told only in part:
      * - a type whose subtypes nothing lists is its base type;
-     * - a container or reference type with subtypes of its own is described by its declared type, not as a union;
+     * - a container type with subtypes of its own but no type id, a reference type with subtypes or a type id of its
+     *   own, a property's type id on a platform type, and a property's type id on a container inside a container are
+     *   described by their declared type, not as a union;
      * - a value its property writes by a serializer or converter of its own is its declared type, and so is a
      *   polymorphic value that a class writes for itself by a `@JsonValue` or a converter;
      * - the type ids of a resolver of the domain's own are left out, so one that changes is not seen.
