@@ -86,15 +86,15 @@ class KAnonymityTest {
     }
 
     @Test
-    fun `a row is hidden by a count below the minimum, or a metric's count from 1 below it`() {
+    fun `a row is hidden when its group count or any metric count is absent or below the minimum`() {
         val query = AggregationQuery(metrics = listOf(AggregationMetric.Count("n")))
         val plan = KAnonymityPlan(query, countAlias = "n", filteredCountAliases = listOf("f"))
-        plan.hides(row("""{"n":5,"f":0}"""), 3).assert().isFalse()
+        plan.hides(row("""{"n":5,"f":0}"""), 3).assert().isTrue()
         plan.hides(row("""{"n":5,"f":3}"""), 3).assert().isFalse()
         plan.hides(row("""{"n":5,"f":2}"""), 3).assert().isTrue()
         plan.hides(row("""{"n":2,"f":0}"""), 3).assert().isTrue()
         plan.hides(row("""{"f":1}"""), 3).assert().isTrue()
-        plan.hides(row("""{}"""), 3).assert().isFalse()
+        plan.hides(row("""{}"""), 3).assert().isTrue()
         KAnonymityPlan(query).hides(row("""{"n":1}"""), 3).assert().isFalse()
     }
 

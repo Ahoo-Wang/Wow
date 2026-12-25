@@ -167,8 +167,8 @@ class DatasetPolicyAuditTest {
     }
 
     @Test
-    fun `a value the policy keeps back below an object that does not declare it is named too`(): Unit = runTest {
-        val within = listOf("doc.secret", "docs.secret", "address.door")
+    fun `a value the policy keeps back below a free object is named too`(): Unit = runTest {
+        val within = listOf("doc.secret", "docs.secret")
         listOf(ColumnAction.MASK, ColumnAction.REDACT, ColumnAction.DENY).forEach { action ->
             val gateway = gateway(within.associateWith { action })
             suspend fun named(projection: Projection = Projection.ALL) =
@@ -177,16 +177,23 @@ class DatasetPolicyAuditTest {
             named(Projection(include = listOf(QueryField("doc"), QueryField("address.city")))).assert()
                 .describedAs("$action").containsExactly("doc.secret")
             named(Projection(exclude = listOf(QueryField("doc"), QueryField("docs")))).assert()
-                .describedAs("$action").containsExactlyInAnyOrder("phone", "address.door")
+                .describedAs("$action").containsExactly("phone")
         }
     }
 
     @Test
-    fun `a column the policy names and the dataset does not have is in no response and in no audit`(): Unit = runTest {
-        val absent = listOf("salary", "not a path", "salary.base", "region.name", "lines.sku.code")
-        val gateway = gateway(absent.associateWith { ColumnAction.DENY })
-        masked { gateway.list(ListQuery(MatchAllFilter), ann).toList() }.assert().containsExactly("phone")
-    }
+    fun `a restricted column the dataset does not have refuses the read and names no field in the audit`(): Unit =
+        runTest {
+            val absent = listOf("salary", "not a path", "salary.base", "region.name", "lines.sku.code", "address.door")
+            absent.forEach { column ->
+                val gateway = gateway(mapOf(column to ColumnAction.DENY))
+                masked {
+                    runCatching { gateway.list(ListQuery(MatchAllFilter), ann).toList() }
+                        .exceptionOrNull().assert().describedAs(column).isInstanceOf(ReadDeniedException::class.java)
+                }.assert().isEmpty()
+                audits.single().outcome.assert().isEqualTo(QueryAudit.Outcome.ERROR)
+            }
+        }
 
     @Test
     fun `a caller the policy does not restrict is named the schema's masked fields alone`(): Unit = runTest {

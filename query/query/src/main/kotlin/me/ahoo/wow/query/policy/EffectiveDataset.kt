@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.query.policy
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
@@ -40,45 +41,45 @@ import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
 import me.ahoo.wow.query.descriptor.SensitivityDescriptor
 import me.ahoo.wow.query.descriptor.StreamDescriptor
 import me.ahoo.wow.query.mask.MaskedPaths
-import me.ahoo.wow.query.schema.DeclarationValue
-import me.ahoo.wow.query.schema.QueryMask
+import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySemanticType
-import me.ahoo.wow.query.schema.mayHold
 import me.ahoo.wow.query.schema.versionOf
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 
+/** Whether [DatasetPolicyDecision.columnActions] introduces any restriction beyond [ColumnAction.ALLOW]. */
+@OptIn(WowSpi::class)
+internal val DatasetPolicyDecision.restrictsColumns: Boolean
+    get() = columnActions.values.any { it != ColumnAction.ALLOW }
+
 /**
  * Caller-scoped projection of a governed [QueryDataset] under one Layer 3 [DatasetPolicyDecision].
  *
- * Precomputes the caller's canonical aliases, [denied] columns, non-comparable columns, unique-key [protectsPosition]
- * guard, and compiled [rowFilter] once per operation so query validation, row masking and `DESCRIBE` enforce one
- * consistent caller view.
+ * Precomputes the caller's resolved column [verdicts] against the merged [LogicalQuerySchema], [denied] columns,
+ * static mask-shape preservation set, unique-key [protectsPosition] guard, and compiled [rowFilter] once per operation
+ * so query validation, row masking, audit reporting, and `DESCRIBE` enforce one consistent caller view.
  */
 @InternalWowApi
 @OptIn(WowSpi::class)
 class EffectiveDataset private constructor(
     val dataset: QueryDataset,
     val decision: DatasetPolicyDecision,
-    private val aliases: Map<String, String>,
+    private val definition: LogicalQuerySchema?,
     private val verdicts: Map<String, ColumnVerdict>,
+    private val wholeShaped: Set<String>,
+    private val stringShaped: Set<String>,
     private val deniedKeys: Set<String>,
-    private val nonComparable: Set<String>,
     val denied: DeniedColumns,
     val protectsPosition: Boolean,
     val rowFilter: FilterExpression,
 ) {
-    /** The effective [ColumnVerdict] for [column] (canonicalized across aliases and enclosing ancestors). */
-    fun verdictOf(column: String): ColumnVerdict {
-        if (verdicts.isEmpty()) return ColumnVerdict.PLAIN
-        val canonical = canonicalize(column, aliases)
-        return verdicts.entries
-            .filter { (key, _) -> canonical == key || canonical.startsWith("$key.") }
-            .map { it.value }
-            .fold(ColumnVerdict.PLAIN, ColumnVerdict::join)
-    }
+    /** Every dynamically restricted column is non-comparable (`MASK`, `REDACT`, `DENY`). */
+    private val nonComparable: Set<String>
+        get() = verdicts.keys
+
+    private fun canonicalPath(path: String): String = definition?.canonicalPath(path) ?: path
 
     /** Whether k-anonymity hides small groups for this caller. */
     val hidesGroups: Boolean
@@ -119,15 +120,15 @@ class EffectiveDataset private constructor(
 
     /**
      * Rejects client queries referencing `DENY` columns (anywhere, including projection) or comparing/sorting/
-     * aggregating/searching `REDACT` columns (or newly `MASK`ed columns that are not statically declared as
-     * comparable), resolving declared field aliases and nested sub-paths before matching.
+     * aggregating/searching `REDACT` or `MASK` columns, resolving declared field aliases and nested sub-paths before
+     * matching.
      */
     @Suppress("ThrowsCount")
     fun validateQuery(query: Any) {
-        if (verdicts.isEmpty() || nonComparable.isEmpty()) return
+        if (verdicts.isEmpty()) return
         if (query is Queryable<*>) {
             projectionPaths(query.projection)
-                .firstOrNull { matchesProtected(canonicalize(it, aliases), deniedKeys) != null }
+                .firstOrNull { matchesProtected(canonicalPath(it), deniedKeys) != null }
                 ?.let { col ->
                     throw ReadDeniedException(
                         FrameworkCodes.AUTH_FORBIDDEN,
@@ -135,7 +136,7 @@ class EffectiveDataset private constructor(
                     )
                 }
         }
-        val refs = referencedColumns(query, dataset)
+        val refs = referencedColumns(query, dataset, ::canonicalPath)
         refs.named(deniedKeys)?.let { column ->
             throw ReadDeniedException(
                 FrameworkCodes.AUTH_FORBIDDEN,
@@ -165,11 +166,15 @@ class EffectiveDataset private constructor(
             when (verdict.shown) {
                 ColumnVerdict.Shown.ABSENT -> record.at(column) { holder, name -> holder.remove(name) }
                 ColumnVerdict.Shown.NULLED -> record.at(column) { holder, name -> holder.putNull(name) }
-                ColumnVerdict.Shown.MASKED -> if (!dataset.masksStatically(column)) {
+                ColumnVerdict.Shown.MASKED -> if (column !in wholeShaped) {
                     record.at(column) { holder, name ->
                         val current = holder[name]
                         if (!current.isNull) {
-                            if (current.isString) holder.put(name, MASKED_LITERAL) else holder.putNull(name)
+                            if (current.isString) {
+                                if (column !in stringShaped) holder.put(name, MASKED_LITERAL)
+                            } else {
+                                holder.putNull(name)
+                            }
                         }
                     }
                 }
@@ -181,17 +186,11 @@ class EffectiveDataset private constructor(
 
     /**
      * The masked fields of a response to this caller, as its audit names them: [schema]'s own, and each column whose
-     * value [applyRecord] keeps back, masked, redacted or denied. One that no query can name, below an object that does
-     * not declare it, is named too, since the response may hold it ([mayHold]). One the dataset declares nothing at or
-     * above is no column of it.
+     * value [applyRecord] keeps back, masked, redacted or denied. Every entry in [nonComparable] is already resolved
+     * against the model's logical definition.
      */
-    internal fun maskedPaths(schema: QueryModelSchema): MaskedPaths {
-        val kept = nonComparable.filter {
-            val path = it.split('.')
-            schema.root.properties[path.first()]?.mayHold(path.drop(1)) == true
-        }
-        return MaskedPaths.of(schema) + MaskedPaths(kept, emptyList())
-    }
+    internal fun maskedPaths(schema: QueryModelSchema): MaskedPaths =
+        MaskedPaths.of(schema) + MaskedPaths(nonComparable.toList(), emptyList())
 
     /** Applies [decision]'s `columnActions` to every response row in [records]. */
     fun applyRecords(records: List<ObjectNode>): List<ObjectNode> =
@@ -200,10 +199,10 @@ class EffectiveDataset private constructor(
     /**
      * Applies [decision]'s `columnActions` and `minGroupCount` to [descriptor] and recomputes
      * [QueryModelDescriptor.version] mixing the caller's canonical column-policy fingerprint so HTTP `ETag`s
-     * never collide across roles.
+     * never collide across roles. An `ALLOW`-only decision leaves the descriptor and its `ETag` unchanged.
      */
     fun applyDescriptor(descriptor: QueryModelDescriptor): QueryModelDescriptor {
-        if (decision.columnActions.isEmpty() && decision.minGroupCount == null) return descriptor
+        if (verdicts.isEmpty() && decision.minGroupCount == null) return descriptor
         fun String.isHidden() = matchesProtected(this, nonComparable) != null
         fun searchable(search: SearchDescriptor, modes: List<SearchMode>): SearchDescriptor? =
             search.fields.filterNot { it.isHidden() }.takeIf { it.isNotEmpty() }?.let { SearchDescriptor(modes, it) }
@@ -253,7 +252,7 @@ class EffectiveDataset private constructor(
     private fun metricsUnder(metrics: List<SemanticMetricDescriptor>): List<SemanticMetricDescriptor> {
         val byAlias = metrics.map { it.metric }.associateBy { it.alias }
         return metrics.mapNotNull { declared ->
-            val refs = QueryReferences(dataset)
+            val refs = QueryReferences(dataset, ::canonicalPath)
             val parts = declared.metric.parts(byAlias).onEach { collectMetric(it, refs, null) }
             if (refs.named(nonComparable) != null || decision.hidesGroups && parts.any { it.windowed }) {
                 return@mapNotNull null
@@ -273,20 +272,21 @@ class EffectiveDataset private constructor(
      * above its path. [hidden] says whether no query may compare it.
      */
     private fun fieldUnder(field: FieldDescriptor, hidden: Boolean): FieldDescriptor? {
+        if (!hidden) return field
         val verdict = verdicts.entries
             .filter { (key, _) -> matchesProtected(field.path, setOf(key)) != null }
             .map { it.value }
             .fold(ColumnVerdict.PLAIN, ColumnVerdict::join)
         if (!verdict.projectable) return null
-        if (!hidden && verdict.comparable) return field
         val level = if (verdict.shown == ColumnVerdict.Shown.NULLED) {
             SensitivityLevel.CONFIDENTIAL
         } else {
             field.sensitivity?.level ?: SensitivityLevel.DISPLAY
         }
+        val mask = field.sensitivity?.mask?.takeIf { verdict.shown == ColumnVerdict.Shown.MASKED }
         return field.copy(
             enum = null,
-            sensitivity = SensitivityDescriptor(level, comparable = false),
+            sensitivity = SensitivityDescriptor(level, comparable = false, mask = mask),
             filter = FieldFilterDescriptor(emptyList()),
             sort = FieldSortDescriptor(paged = false, cursor = false),
             aggregate = null,
@@ -329,6 +329,7 @@ class EffectiveDataset private constructor(
 
     @InternalWowApi
     companion object {
+        private val logger = KotlinLogging.logger {}
         private const val MASKED_LITERAL = "***"
 
         private val SYSTEM_OPERATORS: Map<FilterOperator, (QueryDataset) -> QueryField<*>?> = mapOf(
@@ -340,60 +341,95 @@ class EffectiveDataset private constructor(
         )
 
         /** An unrestricted caller view of [dataset] (no column denials, no row filter, no k-anonymity floor). */
-        fun unrestricted(dataset: QueryDataset): EffectiveDataset = EffectiveDataset(
-            dataset = dataset,
-            decision = DatasetPolicyDecision.ALLOW,
-            aliases = emptyMap(),
-            verdicts = emptyMap(),
-            deniedKeys = emptySet(),
-            nonComparable = emptySet(),
-            denied = DeniedColumns.NONE,
-            protectsPosition = false,
-            rowFilter = MatchAllFilter,
-        )
+        fun unrestricted(dataset: QueryDataset, definition: LogicalQuerySchema? = null): EffectiveDataset =
+            EffectiveDataset(
+                dataset = dataset,
+                decision = DatasetPolicyDecision.ALLOW,
+                definition = definition,
+                verdicts = emptyMap(),
+                wholeShaped = emptySet(),
+                stringShaped = emptySet(),
+                deniedKeys = emptySet(),
+                denied = DeniedColumns.NONE,
+                protectsPosition = false,
+                rowFilter = MatchAllFilter,
+            )
 
-        /** Builds the single caller-scoped projection of [dataset] under [decision]. */
-        fun of(dataset: QueryDataset, decision: DatasetPolicyDecision): EffectiveDataset {
-            if (decision === DatasetPolicyDecision.ALLOW) return unrestricted(dataset)
-            val aliases = aliasMapOf(dataset)
+        /**
+         * Builds the single caller-scoped projection of [dataset] under [decision], resolving column actions against
+         * the merged [definition]. A decision that restricts no column needs no [definition]; any non-`ALLOW` column
+         * action that cannot be resolved against [definition] refuses the read.
+         */
+        fun of(
+            dataset: QueryDataset,
+            decision: DatasetPolicyDecision,
+            definition: LogicalQuerySchema? = null,
+        ): EffectiveDataset {
+            if (decision === DatasetPolicyDecision.ALLOW) return unrestricted(dataset, definition)
+            val rowFilter = compileRowFilter(decision, dataset)
+            if (!decision.restrictsColumns) {
+                return EffectiveDataset(
+                    dataset = dataset,
+                    decision = decision,
+                    definition = definition,
+                    verdicts = emptyMap(),
+                    wholeShaped = emptySet(),
+                    stringShaped = emptySet(),
+                    deniedKeys = emptySet(),
+                    denied = DeniedColumns.NONE,
+                    protectsPosition = false,
+                    rowFilter = rowFilter,
+                )
+            }
+            val active = definition ?: throw unresolved(
+                dataset,
+                decision.columnActions.entries.first { it.value != ColumnAction.ALLOW }.key,
+            )
             val verdicts = linkedMapOf<String, ColumnVerdict>()
+            val wholeShaped = linkedSetOf<String>()
+            val stringShaped = linkedSetOf<String>()
             decision.columnActions.forEach { (column, action) ->
-                val canonical = canonicalize(column, aliases)
-                val declaration = fieldDeclarationOf(dataset, canonical)
-                val staticRule = (declaration?.maskRule as? DeclarationValue.Set)?.value
-                val staticFloor = ColumnVerdict.fromStatic(
-                    level = staticRule?.level,
-                    displayComparable = staticRule?.level == SensitivityLevel.DISPLAY,
-                    redacted = staticRule?.mask == QueryMask.REDACT,
-                )
-                val dynamic = ColumnVerdict.fromDynamic(
-                    action = action,
-                    textValued = isTextValued(declaration),
-                    staticallyMasked = staticRule != null,
-                )
-                val joined = staticFloor join dynamic
-                verdicts[canonical] = verdicts[canonical]?.join(joined) ?: joined
+                if (action == ColumnAction.ALLOW) return@forEach
+                val path = active.columnOf(column) ?: throw unresolved(dataset, column)
+                val value = active.valueAt(path)
+                val static = active.staticVerdict(path)
+                val textValued = value?.textValued == true || static.shown == ColumnVerdict.Shown.MASKED
+                val joined = static join ColumnVerdict.fromDynamic(action, textValued)
+                verdicts[path] = verdicts[path]?.join(joined) ?: joined
+                if (value?.maskRule != null) wholeShaped += path
+                if (value?.hasStaticMask() == true) stringShaped += path
             }
             val deniedKeys = verdicts.filterValues { !it.projectable }.keys
-            val nonComparable = verdicts.filterValues { !it.comparable }.keys
+            val nonComparable = verdicts.keys
             val denied = if (deniedKeys.isEmpty()) {
                 DeniedColumns.NONE
             } else {
-                DeniedColumns { matchesProtected(canonicalize(it, aliases), deniedKeys) != null }
+                DeniedColumns { matchesProtected(active.canonicalPath(it), deniedKeys) != null }
             }
             val protectsPosition = listOfNotNull(dataset.scope.tenant, dataset.identity)
                 .any { matchesProtected(it.path, nonComparable) != null }
-            val rowFilter = compileRowFilter(decision, dataset)
             return EffectiveDataset(
                 dataset = dataset,
                 decision = decision,
-                aliases = aliases,
+                definition = active,
                 verdicts = verdicts,
+                wholeShaped = wholeShaped,
+                stringShaped = stringShaped,
                 deniedKeys = deniedKeys,
-                nonComparable = nonComparable,
                 denied = denied,
                 protectsPosition = protectsPosition,
                 rowFilter = rowFilter,
+            )
+        }
+
+        private fun unresolved(dataset: QueryDataset, column: String): ReadDeniedException {
+            logger.warn {
+                "Dataset [${dataset.name}] policy restricts unresolved column [$column]; refusing read."
+            }
+            return ReadDeniedException(
+                FrameworkCodes.AUTH_FORBIDDEN,
+                "Dataset [${dataset.name}] refuses the read: its dataset policy restricts a column the dataset " +
+                    "does not have.",
             )
         }
 
@@ -404,9 +440,6 @@ class EffectiveDataset private constructor(
                 QueryField(attribute.name).takeIf { it in declared }
             }
         }
-
-        private fun QueryDataset.masksStatically(column: String): Boolean =
-            fieldDeclarationOf(this, column)?.maskRule is DeclarationValue.Set
 
         private fun policyFingerprint(
             verdicts: Map<String, ColumnVerdict>,

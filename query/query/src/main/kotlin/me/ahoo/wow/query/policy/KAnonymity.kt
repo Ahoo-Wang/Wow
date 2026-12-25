@@ -67,14 +67,11 @@ internal data class KAnonymityPlan(
     val stripAliases: List<String> = emptyList(),
 ) {
     /**
-     * Whether [row] answers for fewer records than [minimum]: its count is below it, or a metric is computed from 1
-     * to [minimum] less 1 of its records (none is no record's value).
+     * Whether [row] answers for fewer records than [minimum]: its group count or any metric's count is absent or below
+     * [minimum] (`0` included, so counts of `0` and `1..minimum-1` answer alike).
      */
-    fun hides(row: ObjectNode, minimum: Long): Boolean {
-        val count = countAlias?.let { row.get(it)?.asLong() }
-        if (count != null && count < minimum) return true
-        return filteredCountAliases.any { alias -> row.get(alias)?.asLong()?.let { it in 1 until minimum } == true }
-    }
+    fun hides(row: ObjectNode, minimum: Long): Boolean =
+        (listOfNotNull(countAlias) + filteredCountAliases).any { (row.get(it)?.asLong() ?: 0L) < minimum }
 }
 
 /**
@@ -121,9 +118,9 @@ private fun AggregationExpression.fields(): List<QueryField<*>> = when (this) {
  * metric is computed from ([computedFrom], over the fields [mayBeEmpty] judges) per distinct set of them. A count the
  * query declares for such a set is reused (keeping the caller's metric intact); the others are appended under
  * non-colliding aliases stripped from emitted buckets, or the query is refused with 400 when they do not fit
- * [AggregationQuery.MAX_METRICS]. A group is kept by `HAVING` only when its count reaches the minimum and each other
- * count is 0 or reaches it; the caller's own `HAVING`, when an `AND`, keeps its depth, while a non-`AND` `HAVING`
- * already at [AggregationQuery.MAX_EXPRESSION_DEPTH] is refused with 400. [KAnonymityPlan.hides] checks each row again.
+ * [AggregationQuery.MAX_METRICS]. A group is kept by `HAVING` only when its count and every metric's count reach the minimum (`0` and `1..minimum-1`
+ * are both hidden); the caller's own `HAVING`, when an `AND`, keeps its depth, while a non-`AND` `HAVING` already at
+ * [AggregationQuery.MAX_EXPRESSION_DEPTH] is refused with 400. [KAnonymityPlan.hides] checks each row again.
  */
 internal fun enforceKAnonymity(
     query: AggregationQuery,
@@ -186,11 +183,8 @@ private fun combineHaving(
     filteredCountAliases: List<String>,
     minimum: Long,
 ): HavingExpression {
-    val noneOrEnough = filteredCountAliases.map {
-        HavingExpression.or(HavingExpression.eq(it, 0L), HavingExpression.gte(it, minimum))
-    }
     val own = (having as? HavingExpression.And)?.operands ?: listOfNotNull(having)
-    val bounds = own + HavingExpression.gte(countAlias, minimum) + noneOrEnough
+    val bounds = own + (listOf(countAlias) + filteredCountAliases).map { HavingExpression.gte(it, minimum) }
     val combined = bounds.singleOrNull() ?: HavingExpression.and(*bounds.toTypedArray())
     if (combined.depth() > AggregationQuery.MAX_EXPRESSION_DEPTH) {
         throw QueryRequestException(

@@ -38,6 +38,7 @@ import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.UnavailableDatasetQueryGateway
+import me.ahoo.wow.query.dataset.declaredDefinition
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
@@ -87,7 +88,7 @@ internal class EffectiveDatasetTest {
             ),
             minGroupCount = 5,
         )
-        val effective = EffectiveDataset.of(dataset, decision)
+        val effective = EffectiveDataset.of(dataset, decision, dataset.declaredDefinition())
 
         effective.hidesGroups.assert().isTrue()
         effective.protectsPosition.assert().isTrue()

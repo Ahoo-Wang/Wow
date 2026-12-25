@@ -956,12 +956,6 @@ public final class me/ahoo/wow/query/policy/DatasetPolicyDecision$Companion {
 public final class me/ahoo/wow/query/policy/DatasetPolicyDecisions {
 	public static final field INSTANCE Lme/ahoo/wow/query/policy/DatasetPolicyDecisions;
 	public static final fun compose (Ljava/lang/Iterable;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
-	public static final fun enforceConfidentialFloor (Lme/ahoo/wow/query/policy/DatasetPolicyDecision;Ljava/util/Set;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
-	public static final fun enforceConfidentialFloor (Lme/ahoo/wow/query/policy/DatasetPolicyDecision;Ljava/util/Set;Lme/ahoo/wow/query/policy/ColumnAction;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
-	public static final fun enforceConfidentialFloor (Lme/ahoo/wow/query/policy/DatasetPolicyDecision;Lme/ahoo/wow/query/dataset/QueryDataset;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
-	public static final fun enforceConfidentialFloor (Lme/ahoo/wow/query/policy/DatasetPolicyDecision;Lme/ahoo/wow/query/dataset/QueryDataset;Lme/ahoo/wow/query/policy/ColumnAction;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
-	public static synthetic fun enforceConfidentialFloor$default (Lme/ahoo/wow/query/policy/DatasetPolicyDecision;Ljava/util/Set;Lme/ahoo/wow/query/policy/ColumnAction;ILjava/lang/Object;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
-	public static synthetic fun enforceConfidentialFloor$default (Lme/ahoo/wow/query/policy/DatasetPolicyDecision;Lme/ahoo/wow/query/dataset/QueryDataset;Lme/ahoo/wow/query/policy/ColumnAction;ILjava/lang/Object;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
 	public static final fun intersect (Lme/ahoo/wow/query/policy/DatasetPolicyDecision;Lme/ahoo/wow/query/policy/DatasetPolicyDecision;)Lme/ahoo/wow/query/policy/DatasetPolicyDecision;
 	public static final fun intersectRowFilter (Lme/ahoo/wow/api/access/AccessPredicate;Lme/ahoo/wow/query/policy/DatasetPolicyDecision;)Lme/ahoo/wow/api/access/AccessPredicate;
 }

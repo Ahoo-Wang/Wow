@@ -17,26 +17,26 @@ import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.query.dataset.QueryDataset
-import me.ahoo.wow.query.schema.DeclarationValue
 
 /**
  * Dynamic column-level access action returned by a Layer 3 [DatasetPolicyResolver].
  *
  * Strictness order is `DENY > REDACT > MASK > ALLOW`: composing two decisions always takes the stricter action
- * ([stricterOf]), and a column whose static lineage is [SensitivityLevel.CONFIDENTIAL] can never be downgraded to
- * [ALLOW].
+ * ([stricterOf]), and static schema sensitivity is always preserved underneath.
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
 @WowSpi
 enum class ColumnAction(val severity: Int) {
-    /** Column stays readable according to its static schema sensitivity. */
+    /** Adds no dynamic restriction; static schema sensitivity and mask shapes remain as declared. */
     ALLOW(0),
 
-    /** Column value is masked before returning to the caller (text columns are masked; non-text columns yield `null`). */
+    /**
+     * Marks the column non-comparable and masks its response value (a column the schema already masks keeps that
+     * mask's shape; other scalar text columns yield `***`; non-text columns yield `null`).
+     */
     MASK(1),
 
     /** Column value is redacted (`null` or omitted from the response). */
@@ -57,20 +57,23 @@ enum class ColumnAction(val severity: Int) {
  *   (defaulting to [FrameworkCodes.AUTH_FORBIDDEN]) and [rowFilter] is [AccessPredicate.Denied].
  * - [rowFilter]: additional row-level predicate always intersected via `AND` with source aggregate policies
  *   (tighten-only, never loosening source restrictions).
- * - [columnActions]: dynamic per-column actions (`ALLOW`/`MASK`/`REDACT`/`DENY`); never weakens static
- *   [SensitivityLevel.CONFIDENTIAL] lineage to plaintext.
+ * - [columnActions]: dynamic per-column actions (`ALLOW`/`MASK`/`REDACT`/`DENY`) resolved against the merged logical
+ *   schema (canonical names and aliases); any non-`ALLOW` action whose column does not resolve refuses the read, and
+ *   static schema sensitivity is never weakened.
  * - [minGroupCount]: optional k-anonymity minimum group bucket threshold (`>= 1`). Above 1 it fails closed on
- *   row-level reads (`SINGLE`, `LIST`, `PAGED`, `CURSOR`, `STREAM`), suppresses `COUNT` values in `1..minGroupCount-1`
- *   to `0`, refuses the window metrics (`TOTAL`, `RUNNING`, `PREVIOUS`, `RANK`), which are computed from every group,
- *   the hidden ones among them, and hides an `AGGREGATION` group where a metric is computed from 1 to the minimum less
- *   1 of its records: those its own filter holds whose fields it reads hold a value. What it leaves: it counts the
- *   rows aggregated, so with `elements` it counts elements and one record of as many elements passes it, and an
- *   element that leaves a field empty is not counted out, nor is a record of an empty array, nor a record that leaves
- *   empty a field its storage cannot test for presence (there, a column that always holds a value) or a field that may
- *   hold an array (one no metric filter may name), whether or not its storage could test it; `MIN`, `MAX`, `ANY`,
- *   `FIRST`, `LAST` and a `PERCENTILE` near 0 or 100 answer one record's value out of a group however large; a
- *   division by zero counts the record it leaves empty; and two metrics, or two queries, whose filters differ by one
- *   record answer that record by their difference. A policy that must stop these denies the columns or the metrics.
+ *   row-level reads (`SINGLE`, `LIST`, `PAGED`, `CURSOR`, `STREAM`), normalizes every `COUNT` below `minGroupCount`
+ *   (`0..minGroupCount-1`) to `0` (`exact = false`), refuses the window metrics (`TOTAL`, `RUNNING`, `PREVIOUS`,
+ *   `RANK`), which are computed from every group, the hidden ones among them, and hides an `AGGREGATION` group (or the
+ *   ungrouped row) where the group or any metric is computed from fewer than `minGroupCount` records (`0` included):
+ *   those its own filter holds whose fields it reads hold a value. A metric that may match no record belongs in a
+ *   query of its own. What it leaves: it counts the rows aggregated, so with `elements` it counts elements and one
+ *   record of as many elements passes it, and an element that leaves a field empty is not counted out, nor is a record
+ *   of an empty array, nor a record that leaves empty a field its storage cannot test for presence (there, a column that
+ *   always holds a value) or a field that may hold an array (one no metric filter may name), whether or not its storage
+ *   could test it; `MIN`, `MAX`, `ANY`, `FIRST`, `LAST` and a `PERCENTILE` near 0 or 100 answer one record's value out
+ *   of a group however large; a division by zero counts the record it leaves empty; two counts can still differ in
+ *   duration (a limited count below the minimum runs twice); and two metrics, or two queries, whose filters differ by
+ *   one record answer that record by their difference. A policy that must stop these denies the columns or the metrics.
  *
  * Fields may be added: construct one with [of], [ALLOW], or [deny].
  */
@@ -146,8 +149,7 @@ class DatasetPolicyDecision @InternalWowApi constructor(
  * asks the service that owns a source whose policy is code.
  *
  * Implementations are strictly tighten-only: every [DatasetPolicyDecision] is intersected via `AND` with source
- * aggregate policies ([DatasetPolicyDecisions.intersectRowFilter]) and cannot downgrade static
- * [SensitivityLevel.CONFIDENTIAL] lineage back to plaintext ([DatasetPolicyDecisions.enforceConfidentialFloor]).
+ * aggregate policies ([DatasetPolicyDecisions.intersectRowFilter]) and never weakens static schema sensitivity.
  */
 @WowSpi
 fun interface DatasetPolicyResolver {
@@ -191,8 +193,7 @@ fun interface DatasetPolicyResolver {
 
 /**
  * Pure monotonic composition helpers for [DatasetPolicyDecision]: guarantees tighten-only intersection (`AND` on
- * `rowFilter`, `DENY > REDACT > MASK > ALLOW` on `columnActions`, `max` on `minGroupCount`, and non-weakening static
- * `CONFIDENTIAL` lineage enforcement).
+ * `rowFilter`, `DENY > REDACT > MASK > ALLOW` on `columnActions`, and `max` on `minGroupCount`).
  */
 @WowSpi
 object DatasetPolicyDecisions {
@@ -240,53 +241,6 @@ object DatasetPolicyDecisions {
     @JvmStatic
     fun intersectRowFilter(sourcePolicy: AccessPredicate, decision: DatasetPolicyDecision): AccessPredicate =
         if (!decision.authorized) AccessPredicate.Denied else andPredicates(sourcePolicy, decision.rowFilter)
-
-    /**
-     * Enforces that no column in [confidentialColumns] is weakened below [floor] (default [ColumnAction.REDACT];
-     * [ColumnAction.ALLOW] is forbidden). Stronger existing actions (such as [ColumnAction.DENY]) are preserved.
-     */
-    @JvmStatic
-    @JvmOverloads
-    fun enforceConfidentialFloor(
-        decision: DatasetPolicyDecision,
-        confidentialColumns: Set<String>,
-        floor: ColumnAction = ColumnAction.REDACT,
-    ): DatasetPolicyDecision {
-        require(floor != ColumnAction.ALLOW) {
-            "A static CONFIDENTIAL column floor cannot be ALLOW (plaintext)."
-        }
-        if (confidentialColumns.isEmpty()) return decision
-        val enforced = LinkedHashMap<String, ColumnAction>(decision.columnActions)
-        confidentialColumns.forEach { column ->
-            val existing = enforced[column]
-            enforced[column] = existing?.stricterOf(floor) ?: floor
-        }
-        return DatasetPolicyDecision(
-            authorized = decision.authorized,
-            denyCode = decision.denyCode,
-            rowFilter = decision.rowFilter,
-            columnActions = enforced,
-            minGroupCount = decision.minGroupCount,
-        )
-    }
-
-    /**
-     * Enforces [floor] across every column of [dataset] whose static declaration carries
-     * [SensitivityLevel.CONFIDENTIAL].
-     */
-    @JvmStatic
-    @JvmOverloads
-    fun enforceConfidentialFloor(
-        decision: DatasetPolicyDecision,
-        dataset: QueryDataset,
-        floor: ColumnAction = ColumnAction.REDACT,
-    ): DatasetPolicyDecision {
-        val confidential = dataset.declaration.fields.entries.mapNotNullTo(LinkedHashSet()) { (field, decl) ->
-            val mask = (decl.maskRule as? DeclarationValue.Set)?.value
-            field.path.takeIf { mask?.level == SensitivityLevel.CONFIDENTIAL }
-        }
-        return enforceConfidentialFloor(decision, confidential, floor)
-    }
 
     private fun andPredicates(left: AccessPredicate, right: AccessPredicate): AccessPredicate = when {
         left === AccessPredicate.Denied || right === AccessPredicate.Denied -> AccessPredicate.Denied
