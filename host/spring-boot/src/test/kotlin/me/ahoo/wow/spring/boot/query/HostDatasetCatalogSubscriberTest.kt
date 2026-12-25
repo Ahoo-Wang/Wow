@@ -46,8 +46,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Contract tests for [HostDatasetCatalogSubscriber]:
- * initial sync, incremental `since`, `ETag`/`If-None-Match` 304, `RETIRED` removal, atomic LKG disk cache and
- * cold-start fallback with `degraded=catalog-unreachable`, plus all 3 [DatasetPrecedence] modes.
+ * initial sync, incremental `since`, polling without `If-None-Match` or SSE, `RETIRED` removal, atomic LKG disk cache
+ * and cold-start fallback with `degraded=catalog-unreachable`, plus all 3 [DatasetPrecedence] modes.
  */
 class HostDatasetCatalogSubscriberTest {
     private fun fileDataset(name: String, title: String = "From File"): QueryDataset =
@@ -58,13 +58,12 @@ class HostDatasetCatalogSubscriberTest {
         }
 
     @Test
-    fun `subscriber should fetch publications, honor ETag 304, and serve LKG on cold-start outage`(
+    fun `subscriber should poll without If-None-Match or SSE, ignore equal descriptors, and serve LKG on outage`(
         @TempDir tempDir: Path,
     ) {
         val responseBody = AtomicReference(feedJson(1000L, datasetsJson = descriptorJson("orders", 1)))
-        val responseEtag = AtomicReference("\"1000-v1\"")
-        val seenRequests = mutableListOf<Pair<String, String?>>()
-        withCatalogServer(responseBody, responseEtag, seenRequests) { port ->
+        val seenRequests = mutableListOf<SeenFeedRequest>()
+        withCatalogServer(responseBody, seenRequests) { port ->
             val options = testOptions(port, tempDir.resolve("catalog-lkg.json"))
             val datasets = QueryDatasets()
             val subscriber = HostDatasetCatalogSubscriber(datasets, options)
@@ -79,22 +78,23 @@ class HostDatasetCatalogSubscriberTest {
             served.lineage.assert().isEqualTo(QueryDatasetLineage.DECLARED)
             served.declaration.fields.getValue(QueryField("phone")).maskRule.toString().assert().contains("DISPLAY")
 
-            // Second poll sends since=1000 and If-None-Match; 304 produces zero changes.
+            // Second poll sends since=1000 without If-None-Match; equal descriptor produces zero changes.
             subscriber.sync().assert().isEqualTo(0)
-            seenRequests.last().first.assert().contains(
+            seenRequests.all { it.path == "/analytics-catalog/publications" }.assert().isTrue()
+            seenRequests.all { it.ifNoneMatch == null }.assert().isTrue()
+            seenRequests.last().query.assert().contains(
                 "since=1000",
                 "app=eshop-web",
                 "contexts=ordering",
                 "tags=retail",
             )
-            seenRequests.last().second.assert().isEqualTo("\"1000-v1\"")
 
             // Cold-start with unreachable catalog loads LKG snapshot and surfaces degraded=catalog-unreachable.
             val coldDatasets = QueryDatasets()
             val coldSubscriber = HostDatasetCatalogSubscriber(
                 coldDatasets,
                 options,
-                client = CatalogFeedClient { _, _ -> throw IOException("catalog down") },
+                client = CatalogFeedClient { throw IOException("catalog down") },
             )
             coldSubscriber.initialSync()
             coldSubscriber.servingLkg.assert().isTrue()
@@ -108,16 +108,13 @@ class HostDatasetCatalogSubscriberTest {
         @TempDir tempDir: Path,
     ) {
         val responseBody = AtomicReference(feedJson(1000L, datasetsJson = descriptorJson("orders", 1)))
-        val responseEtag = AtomicReference("\"1000-v1\"")
-        val seenRequests = mutableListOf<Pair<String, String?>>()
-        withCatalogServer(responseBody, responseEtag, seenRequests) { port ->
+        withCatalogServer(responseBody) { port ->
             val datasets = QueryDatasets()
             val subscriber = HostDatasetCatalogSubscriber(datasets, testOptions(port, tempDir.resolve("lkg.json")))
             subscriber.sync().assert().isEqualTo(1)
 
             // Incremental update to v2.
             responseBody.set(feedJson(2000L, incremental = true, datasetsJson = descriptorJson("orders", 2)))
-            responseEtag.set("\"2000-v2\"")
             subscriber.sync().assert().isEqualTo(1)
             datasets[AggregateType("shop", "orders")]!!.title.assert().isEqualTo("Orders v2")
 
@@ -129,15 +126,12 @@ class HostDatasetCatalogSubscriberTest {
                     datasetsJson = descriptorJson("orders", 2) + "," + descriptorJson("items", 1),
                 ),
             )
-            responseEtag.set("\"2000-late\"")
             subscriber.sync().assert().isEqualTo(1)
-            responseEtag.set("\"2000-again\"")
             subscriber.sync().assert().isEqualTo(0)
 
             // Incremental RETIRED tombstone removes the dataset from QueryDatasets.
             val retiredJson = descriptorJson("orders", 2, status = "RETIRED")
             responseBody.set(feedJson(3000L, incremental = true, datasetsJson = retiredJson))
-            responseEtag.set("\"3000-retired\"")
             subscriber.sync().assert().isEqualTo(1)
             datasets[AggregateType("shop", "orders")].assert().isNull()
         }
@@ -172,7 +166,7 @@ class HostDatasetCatalogSubscriberTest {
                 ),
             ),
         )
-        val fakeClient = CatalogFeedClient { _, _ -> CatalogFeedResult.Updated(feed, "\"1000-abc\"") }
+        val fakeClient = CatalogFeedClient { CatalogFeedReading.Read(feed) }
 
         // FILE_FIRST: file dataset wins, catalog publication is skipped cleanly.
         val fileFirstDatasets = QueryDatasets(listOf(fileDataset("orders", "From File")))
@@ -295,7 +289,7 @@ class HostDatasetCatalogSubscriberTest {
             cursor = 10L,
             datasets = listOf(simpleDescriptor("orders"), simpleDescriptor("items")),
         )
-        val fetched = java.util.concurrent.CopyOnWriteArrayList<Pair<Long?, String?>>()
+        val fetched = java.util.concurrent.CopyOnWriteArrayList<Long?>()
         val lkg = tempDir.resolve("catalog-lkg.json")
         val options = HostDatasetCatalogOptions(
             endpoint = "http://catalog",
@@ -306,14 +300,16 @@ class HostDatasetCatalogSubscriberTest {
         val subscriber = HostDatasetCatalogSubscriber(
             datasets,
             options,
-            client = CatalogFeedClient { since, ifNoneMatch ->
-                fetched += since to ifNoneMatch
-                CatalogDatasetPublications.Feed(
-                    channel = feed.channel,
-                    cursor = feed.cursor,
-                    incremental = since != null,
-                    datasets = if (since == null) feed.datasets else emptyList(),
-                ).let { CatalogFeedResult.Updated(it, "\"e1\"") }
+            client = CatalogFeedClient { since ->
+                fetched += since
+                CatalogFeedReading.Read(
+                    CatalogDatasetPublications.Feed(
+                        channel = feed.channel,
+                        cursor = feed.cursor,
+                        incremental = since != null,
+                        datasets = if (since == null) feed.datasets else emptyList(),
+                    ),
+                )
             },
         )
         subscriber.initialSync()
@@ -326,7 +322,7 @@ class HostDatasetCatalogSubscriberTest {
         HealthAutoConfiguration.datasetCatalogHealth(subscriber).status.assert().isEqualTo(Status.UP)
         // The next poll is incremental: the full feed is not fetched again at every poll.
         subscriber.sync()
-        fetched.assert().containsExactly(null to null, 10L to "\"e1\"")
+        fetched.assert().containsExactly(null, 10L)
     }
 
     @Test
@@ -356,7 +352,7 @@ class HostDatasetCatalogSubscriberTest {
         val subscriber = HostDatasetCatalogSubscriber(
             datasets,
             HostDatasetCatalogOptions(endpoint = "http://catalog"),
-            client = CatalogFeedClient { _, _ -> CatalogFeedResult.Updated(feed, "\"e1\"") },
+            client = CatalogFeedClient { CatalogFeedReading.Read(feed) },
         )
         subscriber.initialSync()
         subscriber.synced.assert().isTrue()
@@ -401,7 +397,7 @@ class HostDatasetCatalogSubscriberTest {
                     precedence = DatasetPrecedence.CATALOG_FIRST,
                     reconcileInterval = Duration.ZERO,
                 ),
-                client = CatalogFeedClient { _, _ -> CatalogFeedResult.Updated(feeds.removeFirst(), null) },
+                client = CatalogFeedClient { CatalogFeedReading.Read(feeds.removeFirst()) },
             )
             subscriber.sync()
             datasets[name]!!.title.assert().isNotEqualTo("From File")
@@ -425,7 +421,7 @@ class HostDatasetCatalogSubscriberTest {
         val okSubscriber = HostDatasetCatalogSubscriber(
             QueryDatasets(),
             HostDatasetCatalogOptions(endpoint = "http://catalog"),
-            client = CatalogFeedClient { _, _ -> CatalogFeedResult.Updated(okFeed, "\"e1\"") },
+            client = CatalogFeedClient { CatalogFeedReading.Read(okFeed) },
         )
         okSubscriber.sync().assert().isEqualTo(1)
         val up = HealthAutoConfiguration.datasetCatalogHealth(okSubscriber)
@@ -437,11 +433,11 @@ class HostDatasetCatalogSubscriberTest {
         val conflictSub = HostDatasetCatalogSubscriber(
             QueryDatasets(listOf(fileDataset("orders"))),
             HostDatasetCatalogOptions(endpoint = "http://catalog", precedence = DatasetPrecedence.REJECT_CONFLICT),
-            client = CatalogFeedClient { _, _ ->
+            client = CatalogFeedClient {
                 if (call.incrementAndGet() == 1) {
-                    CatalogFeedResult.NotModified
+                    CatalogFeedReading.Read(CatalogDatasetPublications.Feed(channel = "stable", cursor = 0L))
                 } else {
-                    CatalogFeedResult.Updated(okFeed, "\"e1\"")
+                    CatalogFeedReading.Read(okFeed)
                 }
             },
         )
@@ -478,7 +474,7 @@ class HostDatasetCatalogSubscriberTest {
         val subscriber = HostDatasetCatalogSubscriber(
             datasets,
             options,
-            client = CatalogFeedClient { _, _ -> CatalogFeedResult.Updated(nextFeed.get(), "\"etag\"") },
+            client = CatalogFeedClient { CatalogFeedReading.Read(nextFeed.get()) },
             clock = clock,
         )
         subscriber.sync().assert().isEqualTo(2)
@@ -500,13 +496,12 @@ class HostDatasetCatalogSubscriberTest {
                 pollInterval = Duration.ofMillis(20),
                 precedence = DatasetPrecedence.REJECT_CONFLICT,
             ),
-            client = CatalogFeedClient { _, _ ->
+            client = CatalogFeedClient {
                 when (attempts.incrementAndGet()) {
-                    1 -> CatalogFeedResult.NotModified
+                    1 -> CatalogFeedReading.Read(CatalogDatasetPublications.Feed(cursor = 0L))
                     2 -> throw java.io.IOException("transient outage")
-                    else -> CatalogFeedResult.Updated(
+                    else -> CatalogFeedReading.Read(
                         CatalogDatasetPublications.Feed(cursor = 3L, datasets = listOf(simpleDescriptor("orders"))),
-                        null,
                     )
                 }
             },
@@ -540,7 +535,7 @@ class HostDatasetCatalogSubscriberTest {
                     headers = mapOf("X-Custom-Token" to "secret-token"),
                 ),
             )
-            assertThrows<java.io.IOException> { httpClient.fetch(since = null, ifNoneMatch = null) }
+            assertThrows<java.io.IOException> { httpClient.fetch(since = null) }
             seenHeader.get().assert().isEqualTo("secret-token")
         } finally {
             server.stop(0)
@@ -580,6 +575,13 @@ class HostDatasetCatalogSubscriberTest {
             .filterIsInstance<WowConfigurationException>().first()
             .key.assert().isEqualTo("wow.query.dataset.catalog.request-timeout")
 
+        val removedSse = assertThrows<Exception> {
+            startHost("wow.query.dataset.catalog.sse.enabled" to "true").close()
+        }
+        generateSequence<Throwable>(removedSse) { it.cause }
+            .filterIsInstance<WowConfigurationException>().first()
+            .key.assert().isEqualTo("wow.query.dataset.catalog.sse.enabled")
+
         val lkgPath = tempDir.resolve("host-lkg.json")
         startHost(
             "wow.query.dataset.catalog.enabled" to "true",
@@ -610,11 +612,11 @@ class HostDatasetCatalogSubscriberTest {
         val subscriber = HostDatasetCatalogSubscriber(
             datasets,
             HostDatasetCatalogOptions(endpoint = "http://catalog", pollInterval = Duration.ofMillis(20)),
-            client = CatalogFeedClient { _, _ ->
+            client = CatalogFeedClient {
                 when {
-                    firstSync.compareAndSet(true, false) -> CatalogFeedResult.Updated(feed, "\"e1\"")
+                    firstSync.compareAndSet(true, false) -> CatalogFeedReading.Read(feed)
                     !allowRecovery.get() -> throw IOException("catalog restarting")
-                    else -> CatalogFeedResult.NotModified
+                    else -> CatalogFeedReading.Read(feed.copy(incremental = true))
                 }
             },
         )

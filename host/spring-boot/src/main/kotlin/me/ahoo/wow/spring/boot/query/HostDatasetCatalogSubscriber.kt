@@ -20,8 +20,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -35,14 +33,13 @@ import me.ahoo.wow.query.dataset.CatalogDatasetPublications
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import org.springframework.context.SmartLifecycle
-import java.net.http.HttpClient
 import java.time.Clock
 
 /**
  * Host subscriber for the analytics catalog's incremental publication feed (`wow.query.dataset.catalog.*`):
  *
- * - Polls `GET /analytics-catalog/publications` with `ETag`/`If-None-Match` (`304 Not Modified`) and incremental
- *   `since` cursors, running a full reconciliation every `reconcileInterval`.
+ * - Polls `GET /analytics-catalog/publications` with incremental `since` cursors, running a full reconciliation every
+ *   `reconcileInterval`.
  * - Persists the active dataset set atomically to `lkgPath` when configured; on cold-start outage loads the LKG
  *   snapshot and surfaces `degraded = "catalog-unreachable"` so queries continue serving without interruption.
  * - Serves a dataset whose publication it cannot read the protection of as unavailable (not at all, when a
@@ -50,50 +47,12 @@ import java.time.Clock
  * - Enforces [DatasetPrecedence] (`FILE_FIRST`, `CATALOG_FIRST`, `REJECT_CONFLICT`) against initial file datasets.
  */
 @InternalWowApi
-class HostDatasetCatalogSubscriber private constructor(
+class HostDatasetCatalogSubscriber internal constructor(
     private val datasets: QueryDatasets,
     private val options: HostDatasetCatalogOptions,
-    private val client: CatalogFeedClient,
-    private val clock: Clock,
-    private val eventStream: CatalogEventStream?,
-    private val ownedHttpClient: HttpClient?,
+    private val client: CatalogFeedClient = HttpCatalogFeedClient(options),
+    private val clock: Clock = Clock.systemUTC(),
 ) : SmartLifecycle, AutoCloseable {
-    private constructor(
-        datasets: QueryDatasets,
-        options: HostDatasetCatalogOptions,
-        ownedHttpClient: HttpClient?,
-        client: CatalogFeedClient?,
-        clock: Clock,
-        eventStream: CatalogEventStream?,
-    ) : this(
-        datasets = datasets,
-        options = options,
-        client = client ?: HttpCatalogFeedClient(options, requireNotNull(ownedHttpClient)),
-        clock = clock,
-        eventStream = eventStream ?: ownedHttpClient?.takeIf { options.sseEnabled }?.let {
-            HttpCatalogEventStream(options, it)
-        },
-        ownedHttpClient = ownedHttpClient,
-    )
-
-    internal constructor(
-        datasets: QueryDatasets,
-        options: HostDatasetCatalogOptions,
-        client: CatalogFeedClient? = null,
-        clock: Clock = Clock.systemUTC(),
-        eventStream: CatalogEventStream? = null,
-    ) : this(
-        datasets = datasets,
-        options = options,
-        ownedHttpClient = if (client == null || (options.sseEnabled && eventStream == null)) {
-            HttpClient.newBuilder().connectTimeout(options.requestTimeout).build()
-        } else {
-            null
-        },
-        client = client,
-        clock = clock,
-        eventStream = eventStream,
-    )
     private val lkg: DatasetCatalogLkgStore? =
         options.lkgPath?.let { DatasetCatalogLkgStore(DatasetCatalogLkgStore.pathFor(it, options)) }
 
@@ -112,13 +71,10 @@ class HostDatasetCatalogSubscriber private constructor(
     // Whether the LKG snapshot misses what was applied last: written again at the next sync.
     private var unsaved = false
     private val syncMutex = Mutex()
-    private val wakeup = Channel<Unit>(Channel.CONFLATED)
     private var cursor: Long = 0L
-    private var lastEtag: String? = null
     private var lastFullSync: Long = 0L
     private var scope: CoroutineScope? = null
     private var job: Job? = null
-    private var sseJob: Job? = null
 
     @Volatile
     var synced: Boolean = false
@@ -194,20 +150,9 @@ class HostDatasetCatalogSubscriber private constructor(
         val now = clock.millis()
         val full = lastFullSync == 0L || now - lastFullSync >= options.reconcileInterval.toMillis()
         val since = if (full) null else cursor
-        val result = client.fetch(since = since, ifNoneMatch = lastEtag)
-        if (result is CatalogFeedResult.NotModified) {
-            lastSuccess = now
-            synced = true
-            servingLkg = false
-            lkgSavedAt = null
-            degraded = null
-            if (unsaved) persistLkg(now)
-            return@withLock 0
-        }
-        val updated = result as CatalogFeedResult.Updated
-        val changes = applyFeed(updated.feed, updated.unread, full = full)
-        cursor = maxOf(cursor, updated.feed.cursor)
-        lastEtag = updated.etag
+        val read = client.fetch(since = since)
+        val changes = applyFeed(read.feed, read.unread, full = full)
+        cursor = maxOf(cursor, read.feed.cursor)
         if (full) lastFullSync = now
         lastSuccess = now
         synced = true
@@ -331,10 +276,9 @@ class HostDatasetCatalogSubscriber private constructor(
         if (name in fileDatasets && options.precedence == DatasetPrecedence.FILE_FIRST) return false
         refuse(name, IllegalArgumentException("its publication does not read: ${publication.reason}"))
         if (name in fileDatasets && options.precedence != DatasetPrecedence.CATALOG_FIRST) return false
-        applied.remove(name)
+        if (applied.remove(name) != null) unsaved = true
         withheld.remove(name)
-        unreadable += name
-        unsaved = true
+        val newlyUnreadable = unreadable.add(name)
         if (datasets[name]?.unavailable == UNREADABLE_PUBLICATION) return false
         val dataset = datasets[name]?.withUnavailable(UNREADABLE_PUBLICATION)
             ?: CatalogDatasetPublications.toUnavailableDataset(
@@ -345,9 +289,9 @@ class HostDatasetCatalogSubscriber private constructor(
             datasets.put(dataset)
             true
         } catch (refused: IllegalArgumentException) {
-            drop(name, refused)
+            drop(name, refused, newlyUnreadable)
         } catch (refused: IllegalStateException) {
-            drop(name, refused)
+            drop(name, refused, newlyUnreadable)
         }
     }
 
@@ -365,9 +309,9 @@ class HostDatasetCatalogSubscriber private constructor(
             datasets.put(dataset)
             true
         } catch (refused: IllegalArgumentException) {
-            drop(name, refused)
+            drop(name, refused, logIfAbsent = true)
         } catch (refused: IllegalStateException) {
-            drop(name, refused)
+            drop(name, refused, logIfAbsent = true)
         }
         // Applied once it is withheld: a sync that failed before tries it again.
         applied[name] = descriptor
@@ -377,9 +321,12 @@ class HostDatasetCatalogSubscriber private constructor(
     }
 
     /** Serves nothing under [name]: the node did not take the unavailable dataset either, for [refusal]. */
-    private fun drop(name: AggregateType, refusal: RuntimeException): Boolean {
-        logger.warn(refusal) { "Dataset [$name] cannot be served unavailable: it is not served." }
-        return datasets.remove(name)
+    private fun drop(name: AggregateType, refusal: RuntimeException, logIfAbsent: Boolean): Boolean {
+        val removed = datasets.remove(name)
+        if (removed || logIfAbsent) {
+            logger.warn(refusal) { "Dataset [$name] cannot be served unavailable: it is not served." }
+        }
+        return removed
     }
 
     /**
@@ -453,60 +400,25 @@ class HostDatasetCatalogSubscriber private constructor(
         scope = started
         job = started.launch {
             while (isActive) {
-                withTimeoutOrNull(options.pollInterval.toMillis()) { wakeup.receive() }
+                delay(options.pollInterval.toMillis())
                 pollOnce()
             }
-        }
-        val stream = eventStream
-        if (stream != null) {
-            sseJob = started.launch { listenSse(stream) }
-        }
-    }
-
-    @Suppress("TooGenericExceptionCaught") // SSE disconnect retries with backoff while poll fallback remains active.
-    private suspend fun listenSse(stream: CatalogEventStream) {
-        val baseDelayMs = options.sseReconnectDelay.toMillis().coerceAtLeast(MIN_BACKOFF_MS)
-        val maxDelayMs = maxOf(baseDelayMs, MAX_SSE_RECONNECT_DELAY_MS)
-        var backoffMs = baseDelayMs
-        while (currentCoroutineContext().isActive) {
-            try {
-                stream.open().collect {
-                    backoffMs = baseDelayMs
-                    wakeup.trySend(Unit)
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                logger.warn(failure) {
-                    "Analytics catalog SSE stream disconnected; reconnecting in ${backoffMs}ms."
-                }
-            }
-            delay(backoffMs)
-            backoffMs = (backoffMs * 2).coerceAtMost(maxDelayMs)
         }
     }
 
     override fun stop() {
         val activeJob = job
-        val activeSse = sseJob
         scope?.cancel()
-        runCatching { (eventStream as? AutoCloseable)?.close() }
         runCatching { (client as? AutoCloseable)?.close() }
-        ownedHttpClient?.let {
-            runCatching { it.shutdownNow() }
-            runCatching { it.close() }
-        }
-        if (activeJob != null || activeSse != null) {
+        if (activeJob != null) {
             runBlocking {
                 withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) {
-                    activeSse?.join()
-                    activeJob?.join()
+                    activeJob.join()
                 }
             }
         }
         scope = null
         job = null
-        sseJob = null
     }
 
     override fun close() {
@@ -526,8 +438,6 @@ class HostDatasetCatalogSubscriber private constructor(
         /** Why a dataset whose publication this node could not read is unavailable (#10158). */
         const val UNREADABLE_PUBLICATION: String = "this node cannot read its publication"
 
-        private const val MIN_BACKOFF_MS: Long = 10L
-        private const val MAX_SSE_RECONNECT_DELAY_MS: Long = 30_000L
         private const val STOP_JOIN_TIMEOUT_MS: Long = 1_000L
 
         private val logger = KotlinLogging.logger {}

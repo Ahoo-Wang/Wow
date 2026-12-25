@@ -2,7 +2,7 @@
   "version": 1,
   "files": {
     "analytics-catalog/client.ts": "15939c3e58596ddd988cba6304648603b7830ef6e0e758e415dad0a2b66ae084",
-    "analytics-catalog/contract.ts": "53d15ae7f0fee5a50cc50a13564b1c5ff328fb3a54764796bbf3f95251e88b7c",
+    "analytics-catalog/contract.ts": "a174bd96d3545dd04117ece8e39d45bc9053dc2ecc5ad90d84a927efbd3cd958",
     "analytics-catalog/dataset/aggregate.ts": "df0c06667922fc1760ca23cdf1137a744660d0e96f70849bae57d618cf5327ee",
     "analytics-catalog/dataset/commandClient.ts": "df8d7894bb505287c8835beaf49d14ea3933f40da45e790ff873ae5ace54d6b0",
     "analytics-catalog/dataset/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",

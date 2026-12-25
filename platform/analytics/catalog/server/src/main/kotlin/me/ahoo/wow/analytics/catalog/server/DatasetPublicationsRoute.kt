@@ -31,9 +31,7 @@ import org.springframework.http.MediaType
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
-import org.springframework.web.reactive.function.server.bodyAndAwait
 import org.springframework.web.reactive.function.server.bodyValueAndAwait
-import org.springframework.web.reactive.function.server.buildAndAwait
 import org.springframework.web.reactive.function.server.coRouter
 
 /**
@@ -46,43 +44,16 @@ import org.springframework.web.reactive.function.server.coRouter
  *   cursor filtering (returning `RETIRED` tombstones when `since` is set, active datasets only on full fetch).
  * - An incremental answer starts [DatasetPublicationWatcher.CLOCK_MARGIN] before `since`, as the node's own watcher
  *   reads: a change's time is its event's, and one of an earlier time may become readable after the cursor moved on. So
- *   the last changes are answered again; the same answer has the same `ETag`, and a subscriber applies a descriptor it
- *   has already as no change.
- * - Responds with `ETag` and `Cache-Control: private, no-cache`, answering `304 Not Modified` when `If-None-Match`
- *   matches (weak comparison per RFC 9110 §13.1.2).
+ *   the last changes are answered again, and a subscriber applies a descriptor it has already as no change.
+ * - Responds with `Cache-Control: private, no-cache`.
  */
 class DatasetPublicationsRoute(
     private val queries: () -> NodeQueryApi,
     private val callers: PublicCallers,
-    private val events: DatasetPublicationEvents = DatasetPublicationEvents(),
 ) {
-    /** Mounts `GET /analytics-catalog/publications` and `GET /analytics-catalog/publications/events` (SSE). */
+    /** Mounts `GET /analytics-catalog/publications`. */
     fun router(): RouterFunction<ServerResponse> = coRouter {
         GET(PATH, ::handle)
-        GET(EVENTS_PATH, ::handleEvents)
-    }
-
-    internal suspend fun handleEvents(request: ServerRequest): ServerResponse {
-        val caller = callers.callerOf(request)
-        authorize(caller)?.let { return it }
-
-        val query = parseEventQuery(request) ?: return problem(
-            HttpStatus.BAD_REQUEST,
-            FrameworkCodes.REQUEST_MALFORMED,
-            "Invalid query parameters: 'channel' must be '*' or match [A-Za-z][A-Za-z0-9_-]*.",
-        )
-
-        val stream = events.subscribe(
-            channel = query.channel,
-            app = query.app,
-            contexts = query.contexts,
-            tags = query.tags,
-        )
-        return ServerResponse.ok()
-            .contentType(MediaType.TEXT_EVENT_STREAM)
-            .header(HttpHeaders.CACHE_CONTROL, SSE_CACHE_CONTROL)
-            .header(ACCEL_BUFFERING_HEADER, "no")
-            .bodyAndAwait(stream)
     }
 
     internal suspend fun handle(request: ServerRequest): ServerResponse {
@@ -97,16 +68,7 @@ class DatasetPublicationsRoute(
 
         val feed = loadFeed(query)
         val bytes = WowJson.mapper.writeValueAsBytes(feed)
-        val etag = "\"${feed.cursor}-${PublishedDatasetDescriptors.digestOf(bytes)}\""
-
-        if (matchesIfNoneMatch(request.headers().header(HttpHeaders.IF_NONE_MATCH), etag)) {
-            return ServerResponse.status(HttpStatus.NOT_MODIFIED)
-                .eTag(etag)
-                .header(HttpHeaders.CACHE_CONTROL, CACHE_CONTROL)
-                .buildAndAwait()
-        }
         return ServerResponse.ok()
-            .eTag(etag)
             .header(HttpHeaders.CACHE_CONTROL, CACHE_CONTROL)
             .contentType(MediaType.APPLICATION_JSON)
             .bodyValueAndAwait(bytes)
@@ -166,17 +128,6 @@ class DatasetPublicationsRoute(
         return null
     }
 
-    private fun parseEventQuery(request: ServerRequest): FeedQuery? {
-        val params = request.queryParams()
-        val app = params.getFirst("app")?.trim()?.takeIf { it.isNotEmpty() }
-        val contexts = parseCsvSet(params["contexts"])
-        val tags = parseCsvSet(params["tags"])
-        val channel = params.getFirst("channel")?.trim()?.takeIf { it.isNotEmpty() }
-            ?: DatasetDistribution.STABLE_CHANNEL
-        if (channel != DatasetPublicationEvents.ALL_CHANNELS && !CHANNEL_NAME.matches(channel)) return null
-        return FeedQuery(app = app, contexts = contexts, tags = tags, channel = channel, since = null)
-    }
-
     private fun parseQuery(request: ServerRequest): FeedQuery? {
         val params = request.queryParams()
         val app = params.getFirst("app")?.trim()?.takeIf { it.isNotEmpty() }
@@ -226,21 +177,7 @@ class DatasetPublicationsRoute(
 
     companion object {
         const val PATH: String = "/analytics-catalog/publications"
-        const val EVENTS_PATH: String = "/analytics-catalog/publications/events"
         const val CACHE_CONTROL: String = "private, no-cache"
-        const val SSE_CACHE_CONTROL: String = "no-cache"
-        private const val ACCEL_BUFFERING_HEADER: String = "X-Accel-Buffering"
         private val CHANNEL_NAME = Regex("[A-Za-z][A-Za-z0-9_-]*")
-
-        /** RFC 9110 §13.1.2 weak entity-tag comparison for `If-None-Match` headers. */
-        internal fun matchesIfNoneMatch(headers: List<String>, etag: String): Boolean =
-            headers.any { header ->
-                val trimmed = header.trim()
-                if (trimmed == "*") return@any true
-                trimmed.split(',').any { candidate ->
-                    val token = candidate.trim().removePrefix("W/")
-                    token == etag
-                }
-            }
     }
 }

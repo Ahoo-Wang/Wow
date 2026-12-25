@@ -606,15 +606,6 @@ Subscription to an analytics catalog's incremental publication feed (`wow.query.
 | `wow.query.dataset.catalog.request-timeout` | `Duration` | `PT10S` | HTTP request timeout for each call to the analytics catalog publication feed. |
 | `wow.query.dataset.catalog.tags` | `List<String>` |  | Domain tags sent as the `tags` selector of the publication feed (OR matched). |
 
-## `wow.query.dataset.catalog.sse`
-
-Optional Server-Sent Events (`GET /analytics-catalog/publications/events`) Pull-on-Notify wakeup settings (`wow.query.dataset.catalog.sse.*`).
-
-| Key | Type | Default | Description |
-| --- | --- | --- | --- |
-| `wow.query.dataset.catalog.sse.enabled` | `Boolean` | `false` | Whether to open the catalog's SSE notification stream for sub-second Pull-on-Notify incremental sync wakeups; periodic polling and reconciliation remain active as fallback. |
-| `wow.query.dataset.catalog.sse.reconnect-delay` | `Duration` | `PT1S` | Initial reconnect delay when the analytics catalog SSE wakeup stream disconnects (exponentially backed off up to 30s). |
-
 ## `wow.query.events`
 
 The `events` model, served from each aggregate's log store, or the store its `wow.aggregates.[<context>.<aggregate>].query.events.store` names.

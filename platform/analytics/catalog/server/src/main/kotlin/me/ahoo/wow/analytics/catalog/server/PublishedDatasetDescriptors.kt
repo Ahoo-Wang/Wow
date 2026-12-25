@@ -403,6 +403,6 @@ internal object PublishedDatasetDescriptors {
     }
 
     /** First 64 bits (16 hex digits) of the SHA-256 digest of [bytes]. */
-    fun digestOf(bytes: ByteArray): String =
+    private fun digestOf(bytes: ByteArray): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)).take(DIGEST_HEX_LENGTH)
 }

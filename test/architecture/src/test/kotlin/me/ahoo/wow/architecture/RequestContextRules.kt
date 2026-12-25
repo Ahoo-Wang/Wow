@@ -66,13 +66,10 @@ object RequestContextRules {
         "$HOST/http/PeerDiscoveries.kt lookUp: async" to "one lookup of DNS, shared by every caller",
         "$HOST/node/TopologySyncer.kt start: launch" to "the node's own work, at its start",
         "$HOST/query/HostDatasetCatalogSubscriber.kt start: launch" to "the node's own loop",
-        "$HOST/query/HostDatasetCatalogSubscriber.kt start: launch (2)" to "the node's own loop",
         "$HOST/transport/SinkAutoConfiguration.kt start: launch" to "the node's own loop",
         "$CATALOG/CatalogInserterWatcher.kt start: launch" to "the node's own loop",
         "$CATALOG/CatalogWatcher.kt start: launch" to "the node's own loop",
         "$CATALOG/DatasetPublicationWatcher.kt start: launch" to "the node's own loop",
-        "$CATALOG/DatasetPublicationsRoute.kt handleEvents: bodyAndAwait" to
-            "its body tells every subscriber of the same publications; the caller is decided before",
         "query/query/src/main/kotlin/me/ahoo/wow/query/admission/AdaptiveQueryLimit.kt start: launch" to
             "the node's own loop",
     )

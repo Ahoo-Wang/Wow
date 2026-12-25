@@ -21,16 +21,6 @@ import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 
-/** Result of fetching `GET /analytics-catalog/publications`. */
-internal sealed interface CatalogFeedResult {
-    data object NotModified : CatalogFeedResult
-    data class Updated(
-        val feed: CatalogDatasetPublications.Feed,
-        val etag: String?,
-        val unread: List<UnreadPublication> = emptyList(),
-    ) : CatalogFeedResult
-}
-
 /** A publication of the catalog's feed this node could not read: the dataset it names, and why (#10158). */
 internal data class UnreadPublication(val name: AggregateType, val reason: String)
 
@@ -44,7 +34,10 @@ internal object CatalogFeedReading {
     private val logger = KotlinLogging.logger {}
 
     /** A feed of the publications that read, and those that did not. */
-    data class Read(val feed: CatalogDatasetPublications.Feed, val unread: List<UnreadPublication>)
+    data class Read(
+        val feed: CatalogDatasetPublications.Feed,
+        val unread: List<UnreadPublication> = emptyList(),
+    )
 
     fun read(body: ByteArray): Read {
         val root = WowJson.mapper.readTree(body)

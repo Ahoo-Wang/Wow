@@ -46,8 +46,7 @@ class CatalogFeedPublicationsTest {
                 datasetsJson = listOf(descriptorJson("orders", 1), unreadable, nullItem, nameless).joinToString(",")
             ),
         )
-        val responseEtag = AtomicReference("\"e1\"")
-        withCatalogServer(responseBody, responseEtag, mutableListOf()) { port ->
+        withCatalogServer(responseBody) { port ->
             val options = testOptions(port, tempDir.resolve("catalog-lkg.json")).copy(reconcileInterval = Duration.ZERO)
             val datasets = QueryDatasets()
             val subscriber = HostDatasetCatalogSubscriber(datasets, options)
@@ -64,7 +63,6 @@ class CatalogFeedPublicationsTest {
 
             // One it reads serves the name again; one gone from a full feed leaves it.
             responseBody.set(feedJson(1001L, datasetsJson = descriptorJson("lines", 2)))
-            responseEtag.set("\"e2\"")
             subscriber.sync()
             datasets[lines]!!.unavailable.assert().isNull()
             datasets[lines]!!.title.assert().isEqualTo("Orders v2")
@@ -80,8 +78,7 @@ class CatalogFeedPublicationsTest {
         val orders = AggregateType("shop", "orders")
         val lines = AggregateType("shop", "lines")
         val responseBody = AtomicReference(feedJson(1000L, datasetsJson = descriptorJson("orders", 1)))
-        val responseEtag = AtomicReference("\"e1\"")
-        withCatalogServer(responseBody, responseEtag, mutableListOf()) { port ->
+        withCatalogServer(responseBody) { port ->
             val options = testOptions(port, tempDir.resolve("catalog-lkg.json")).copy(reconcileInterval = Duration.ZERO)
             val datasets = QueryDatasets()
             val subscriber = HostDatasetCatalogSubscriber(datasets, options)
@@ -93,7 +90,6 @@ class CatalogFeedPublicationsTest {
             responseBody.set(
                 feedJson(1001L, datasetsJson = listOf(nullField, descriptorJson("lines", 1)).joinToString(","))
             )
-            responseEtag.set("\"e2\"")
             subscriber.sync()
             subscriber.degraded.assert().isNull()
             datasets[orders]!!.unavailable.assert().isEqualTo(HostDatasetCatalogSubscriber.UNREADABLE_PUBLICATION)
@@ -102,7 +98,6 @@ class CatalogFeedPublicationsTest {
 
             // A feed whose list of datasets is none fails the sync, and every dataset stays as it was.
             responseBody.set("""{"channel":"stable","cursor":1002,"datasets":{}}""")
-            responseEtag.set("\"e3\"")
             runCatching { subscriber.sync() }.isFailure.assert().isTrue()
             datasets[lines].assert().isNotNull()
 
@@ -111,7 +106,6 @@ class CatalogFeedPublicationsTest {
             responseBody.set(
                 feedJson(1003L, datasetsJson = listOf(descriptorJson("orders", 3), retired).joinToString(","))
             )
-            responseEtag.set("\"e4\"")
             subscriber.sync()
             datasets[lines].assert().isNull()
             datasets[orders]!!.title.assert().isEqualTo("Orders v3")
@@ -146,7 +140,7 @@ class CatalogFeedPublicationsTest {
         fun subscriber(datasets: QueryDatasets, precedence: DatasetPrecedence) = HostDatasetCatalogSubscriber(
             datasets,
             HostDatasetCatalogOptions(endpoint = "http://catalog", precedence = precedence),
-            client = CatalogFeedClient { _, _ -> CatalogFeedResult.Updated(feed, "\"e1\"", unread) },
+            client = CatalogFeedClient { CatalogFeedReading.Read(feed, unread) },
         )
         fun fromFile() = QueryDatasets().apply {
             put(
@@ -189,6 +183,31 @@ class CatalogFeedPublicationsTest {
             subscriber(datasets, DatasetPrecedence.CATALOG_FIRST).apply { sync() }.refused.keys.assert()
                 .containsExactly(orders)
             datasets[orders].assert().isNull()
+        }
+    }
+
+    @Test
+    fun `an unread publication repeated across idle polls writes the LKG file at most once`(@TempDir tempDir: Path):
+        Unit = runBlocking {
+        val unread = """{"name":"shop.lines","context":"shop","dataset":"lines","catalogVersion":"two"}"""
+        val responseBody = AtomicReference(
+            feedJson(1000L, datasetsJson = listOf(descriptorJson("orders", 1), unread).joinToString(",")),
+        )
+        withCatalogServer(responseBody) { port ->
+            val lkgBase = tempDir.resolve("catalog-lkg.json")
+            val options = testOptions(port, lkgBase)
+            val lkgFile = DatasetCatalogLkgStore.pathFor(lkgBase, options)
+            val subscriber = HostDatasetCatalogSubscriber(QueryDatasets(), options)
+            subscriber.sync()
+            val firstModified = java.nio.file.Files.getLastModifiedTime(lkgFile)
+            val sentinel = java.nio.file.attribute.FileTime.fromMillis(1_000_000L)
+            java.nio.file.Files.setLastModifiedTime(lkgFile, sentinel)
+            // Repeat the same unreadable publication on incremental polls: LKG must not be rewritten.
+            responseBody.set(feedJson(1000L, incremental = true, datasetsJson = unread))
+            subscriber.sync().assert().isEqualTo(0)
+            subscriber.sync().assert().isEqualTo(0)
+            java.nio.file.Files.getLastModifiedTime(lkgFile).assert().isEqualTo(sentinel)
+            firstModified.assert().isNotNull()
         }
     }
 }

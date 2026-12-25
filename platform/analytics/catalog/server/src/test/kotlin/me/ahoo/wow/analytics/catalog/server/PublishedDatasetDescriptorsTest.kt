@@ -217,10 +217,6 @@ class PublishedDatasetDescriptorsTest {
         PublishedDatasetDescriptors.fromState(canaryOnly, channel = "stable").assert().isNull()
         PublishedDatasetDescriptors.fromState(canaryOnly, channel = "canary")!!.catalogVersion.assert().isEqualTo(1)
 
-        // Verify If-None-Match wildcard matching and auxiliary DTO construction.
-        DatasetPublicationsRoute.matchesIfNoneMatch(listOf("*"), "\"1-abc\"").assert().isTrue()
-        DatasetPublicationsRoute.matchesIfNoneMatch(listOf("\"0-old\", W/\"1-abc\""), "\"1-abc\"").assert().isTrue()
-        DatasetPublicationsRoute.matchesIfNoneMatch(listOf("\"0-old\""), "\"1-abc\"").assert().isFalse()
         PublishedDatasetAccessSource("o", "shop", "order").alias.assert().isEqualTo("o")
         PublishedDatasetMetric(name = "gmv", metric = "SUM", field = "amount").name.assert().isEqualTo("gmv")
     }
@@ -335,5 +331,101 @@ class PublishedDatasetDescriptorsTest {
         row.accessPolicyMode.assert().isEqualTo("declarative")
         row.accessPolicyDigest.assert().isEqualTo("abc123")
         row.accessPolicyRule.assert().isEqualTo("{\"kind\":\"allow\"}")
+    }
+
+    private fun semanticField(
+        type: String,
+        semantic: me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic,
+        enumValues: List<me.ahoo.wow.analytics.catalog.api.dataset.DatasetEnumValue> = emptyList(),
+    ) = me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetField(
+        types = listOf(type),
+        enumValues = enumValues,
+        semantic = PublishedDatasetSemantic.from(semantic),
+    )
+
+    private fun richDescriptorFields() = mapOf(
+        "tenant_id" to me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetField(
+            types = listOf("string"),
+            nullable = false,
+        ),
+        "d_date" to semanticField("string", me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic.temporalDate()),
+        "d_epoch" to semanticField(
+            "integer",
+            me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic.temporalEpoch("SECONDS"),
+        ),
+        "d_fmt" to semanticField(
+            "string",
+            me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic.temporalFormatted("yyyy-MM-dd"),
+        ),
+        "d_dec" to semanticField("decimal", me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic.decimal(4)),
+        "d_money" to semanticField(
+            "decimal",
+            me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic.money(currency = "CNY", scale = 2),
+        ).copy(group = "finance", exactNumber = true),
+        "d_dur" to semanticField(
+            "integer",
+            me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic.duration("MILLISECONDS"),
+        ),
+        "d_ref" to semanticField(
+            "string",
+            me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic.reference("shop", "order", "tenant_id"),
+            listOf(me.ahoo.wow.analytics.catalog.api.dataset.DatasetEnumValue("A", "Alpha")),
+        ),
+    )
+
+    @Test
+    fun `toQueryDataset decodes all PublishedDatasetSemantic variants and enumValues`() {
+        val descriptor = me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetDescriptor(
+            name = "shop.rich",
+            context = "shop",
+            dataset = "rich",
+            channel = "stable",
+            catalogVersion = 1,
+            etag = "e1",
+            status = DatasetStatus.PUBLISHED,
+            title = "Rich",
+            description = "Rich semantic dataset",
+            tags = setOf("sales"),
+            scope = DatasetScope(tenant = "tenant_id"),
+            storage = PublishedDatasetStorage("clickhouse", "wow_datasets.ds_shop_rich_v1"),
+            metrics = listOf(
+                PublishedDatasetMetric(
+                    name = "gmv",
+                    title = "GMV",
+                    metric = "sum",
+                    field = "d_money",
+                    semantic = PublishedDatasetSemantic.from(
+                        me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic.money(
+                            currency = "CNY",
+                            scale = 2,
+                        ),
+                    ),
+                    group = "revenue",
+                ),
+                PublishedDatasetMetric(
+                    name = "order_cnt",
+                    metric = "count",
+                    filter = me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricFilter(
+                        field = "d_ref",
+                        value = "A",
+                    ),
+                ),
+            ),
+            schema = me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSchema(richDescriptorFields()),
+        )
+        val queryDataset = PublishedDatasetDescriptors.toQueryDataset(descriptor)
+        queryDataset.description.assert().isEqualTo("Rich semantic dataset")
+        queryDataset.tags.assert().containsExactly("sales")
+        queryDataset.fieldGroups.assert().isEqualTo(mapOf(QueryField("d_money") to "finance"))
+        queryDataset.exactNumbers.assert().isEqualTo(mapOf(QueryField("d_money") to true))
+        queryDataset.metrics.map { it.name }.assert().containsExactly("gmv", "order_cnt")
+        queryDataset.declaration.fields.keys.map { it.path }.assert()
+            .containsExactlyInAnyOrder("tenant_id", "d_date", "d_epoch", "d_fmt", "d_dec", "d_money", "d_dur", "d_ref")
+        listOf("d_money", "d_dur", "d_dec").forEach { name ->
+            (
+                queryDataset.declaration.fields.getValue(QueryField(name)).semanticType
+                is me.ahoo.wow.query.schema.DeclarationValue.Set
+                ).assert().isTrue()
+        }
     }
 }

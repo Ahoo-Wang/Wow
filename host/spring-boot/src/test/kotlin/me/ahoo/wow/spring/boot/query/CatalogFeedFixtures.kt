@@ -63,30 +63,24 @@ internal fun descriptorJson(
     }
 }
 
+internal data class SeenFeedRequest(val path: String, val query: String, val ifNoneMatch: String?)
+
 internal fun withCatalogServer(
     responseBody: AtomicReference<String>,
-    responseEtag: AtomicReference<String>,
-    seenRequests: MutableList<Pair<String, String?>>,
+    seenRequests: MutableList<SeenFeedRequest> = mutableListOf(),
     block: suspend (port: Int) -> Unit,
 ) = runBlocking {
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/analytics-catalog/publications") { exchange ->
+            val path = exchange.requestURI.rawPath.orEmpty()
             val query = exchange.requestURI.rawQuery.orEmpty()
             val ifNoneMatch = exchange.requestHeaders.getFirst("If-None-Match")
-            seenRequests += query to ifNoneMatch
-            val etag = responseEtag.get()
-            if (ifNoneMatch == etag) {
-                exchange.responseHeaders.add("ETag", etag)
-                exchange.responseHeaders.add("Cache-Control", "private, no-cache")
-                exchange.sendResponseHeaders(304, -1)
-            } else {
-                val bytes = responseBody.get().toByteArray()
-                exchange.responseHeaders.add("Content-Type", "application/json")
-                exchange.responseHeaders.add("ETag", etag)
-                exchange.responseHeaders.add("Cache-Control", "private, no-cache")
-                exchange.sendResponseHeaders(200, bytes.size.toLong())
-                exchange.responseBody.use { it.write(bytes) }
-            }
+            seenRequests += SeenFeedRequest(path, query, ifNoneMatch)
+            val bytes = responseBody.get().toByteArray()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.responseHeaders.add("Cache-Control", "private, no-cache")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
             exchange.close()
         }
         start()

@@ -40,7 +40,6 @@ import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
-import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.http.HttpClient
@@ -53,12 +52,11 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
  * End-to-end ClickHouse + Spring Boot host integration test covering [HostDatasetCatalogSubscriber],
- * [HttpCatalogEventStream], [DatasetCatalogLkgStore] cold-start recovery, [DatasetBffAutoConfiguration] federated
+ * [DatasetCatalogLkgStore] cold-start recovery, [DatasetBffAutoConfiguration] federated
  * directory & proxy routes, and [RemoteDatasetAccessSourceResolver] fail-closed decisions.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -126,15 +124,13 @@ class DatasetCatalogHostIntegrationTest {
 
     @Test
     @Suppress("LongMethod")
-    fun `host subscribes via HTTP and SSE, persists LKG for cold boot, queries ClickHouse masked, and serves BFF`(
+    fun `host subscribes by HTTP polling, persists LKG for cold boot, queries ClickHouse masked, and serves BFF`(
         @TempDir tempDir: Path,
     ) {
         val lkgPath = tempDir.resolve("catalog-lkg.json")
         val feedBody = AtomicReference(feedPayload(version = 1))
-        val feedEtag = AtomicReference("\"1-feed\"")
-        val sseClients = CopyOnWriteArrayList<OutputStream>()
-        val sseClosed = AtomicBoolean(false)
-        val server = startCatalogAndUpstreamServer(feedBody, feedEtag, sseClients, sseClosed)
+        val seenRequests = CopyOnWriteArrayList<Pair<String, String?>>()
+        val server = startCatalogAndUpstreamServer(feedBody, seenRequests)
         try {
             val baseUrl = "http://127.0.0.1:${server.address.port}"
             startHost(
@@ -153,8 +149,6 @@ class DatasetCatalogHostIntegrationTest {
                 "wow.query.dataset.catalog.request-timeout" to "5s",
                 "wow.query.dataset.catalog.lkg-path" to lkgPath.toString(),
                 "wow.query.dataset.catalog.headers.X-Catalog-Token" to "it-secret",
-                "wow.query.dataset.catalog.sse.enabled" to true,
-                "wow.query.dataset.catalog.sse.reconnect-delay" to "50ms",
                 "wow.bff.datasets.prefix" to "/bff/datasets",
                 "wow.bff.datasets.upstreams.retail" to baseUrl,
                 "wow.bff.datasets.timeout" to "10s",
@@ -194,22 +188,15 @@ class DatasetCatalogHostIntegrationTest {
                     .endsWith("5678")
                     .isNotEqualTo("13812345678")
 
-                // 2. SSE notification triggers immediate incremental pull to v2
-                eventually { sseClients.isNotEmpty() }
+                // 2. Periodic incremental polling converges to v2 without If-None-Match or a second connection
                 feedBody.set(feedPayload(version = 2, incremental = true))
-                feedEtag.set("\"2-feed\"")
-                val sseFrame = "event: publication\ndata: {\"name\":\"shop.orders\",\"channel\":\"stable\"," +
-                    "\"catalogVersion\":2,\"status\":\"PUBLISHED\"}\n\n"
-                sseClients.forEach { out ->
-                    runCatching {
-                        out.write(sseFrame.toByteArray(StandardCharsets.UTF_8))
-                        out.flush()
-                    }
-                }
                 eventually {
                     val dir = host.get("/wow/dataset?tag=retail", t1)
                     dir.status == OK && dir.body?.get("datasets")?.firstOrNull()?.get("title")?.asString() == "Orders v2"
                 }
+                seenRequests.isNotEmpty().assert().isTrue()
+                seenRequests.all { it.first == "/analytics-catalog/publications" }.assert().isTrue()
+                seenRequests.all { it.second == null }.assert().isTrue()
 
                 // 3. Health endpoint reports datasetCatalog UP, and BFF proxies upstream dataset route
                 val healthy = host.get("/actuator/health", t1)
@@ -243,7 +230,6 @@ class DatasetCatalogHostIntegrationTest {
             }
 
             // 4. Cold-boot recovery from LKG when catalog endpoint is unreachable
-            sseClosed.set(true)
             server.stop(0)
             startHost(
                 "wow.log.partitions" to 2,
@@ -283,7 +269,6 @@ class DatasetCatalogHostIntegrationTest {
                     .assert().containsExactly("o2")
             }
         } finally {
-            sseClosed.set(true)
             server.stop(0)
             (server.executor as? ExecutorService)?.shutdownNow()
         }
@@ -364,35 +349,14 @@ class DatasetCatalogHostIntegrationTest {
 
     private fun startCatalogAndUpstreamServer(
         feedBody: AtomicReference<String>,
-        feedEtag: AtomicReference<String>,
-        sseClients: CopyOnWriteArrayList<OutputStream>,
-        sseClosed: AtomicBoolean,
+        seenRequests: CopyOnWriteArrayList<Pair<String, String?>>,
     ): HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         executor = Executors.newCachedThreadPool()
-        createContext("/analytics-catalog/publications/events") { exchange ->
-            exchange.responseHeaders.add(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_EVENT_STREAM_VALUE)
-            exchange.sendResponseHeaders(OK, 0)
-            val out = exchange.responseBody
-            out.write(": connected\n\n".toByteArray(StandardCharsets.UTF_8))
-            out.flush()
-            sseClients += out
-            while (!sseClosed.get()) {
-                Thread.sleep(50)
-            }
-            runCatching { exchange.close() }
-        }
         createContext("/analytics-catalog/publications") { exchange ->
             exchange.use {
-                val ifNoneMatch = it.requestHeaders.getFirst(HttpHeaders.IF_NONE_MATCH)
-                val currentEtag = feedEtag.get()
-                if (ifNoneMatch != null && ifNoneMatch == currentEtag) {
-                    it.responseHeaders.add(HttpHeaders.ETAG, currentEtag)
-                    it.sendResponseHeaders(NOT_MODIFIED, -1)
-                    return@use
-                }
+                seenRequests += it.requestURI.rawPath to it.requestHeaders.getFirst(HttpHeaders.IF_NONE_MATCH)
                 val bytes = feedBody.get().toByteArray(StandardCharsets.UTF_8)
                 it.responseHeaders.add(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
-                it.responseHeaders.add(HttpHeaders.ETAG, currentEtag)
                 it.sendResponseHeaders(OK, bytes.size.toLong())
                 it.responseBody.write(bytes)
             }
@@ -436,6 +400,5 @@ class DatasetCatalogHostIntegrationTest {
 
     private companion object {
         const val OK = 200
-        const val NOT_MODIFIED = 304
     }
 }

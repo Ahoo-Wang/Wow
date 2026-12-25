@@ -84,10 +84,11 @@ class HostDatasetCatalogProtectionTest {
         return HostDatasetCatalogSubscriber(
             datasets,
             HostDatasetCatalogOptions(endpoint = "http://catalog", lkgPath = lkg, precedence = precedence),
-            client = CatalogFeedClient { since, _ ->
+            client = CatalogFeedClient { since ->
                 val next = feeds.removeFirstOrNull() ?: throw IOException("unreachable")
-                val feed = CatalogDatasetPublications.Feed(incremental = since != null, datasets = listOf(next))
-                CatalogFeedResult.Updated(feed, null)
+                CatalogFeedReading.Read(
+                    CatalogDatasetPublications.Feed(incremental = since != null, datasets = listOf(next)),
+                )
             },
         )
     }
@@ -131,7 +132,7 @@ class HostDatasetCatalogProtectionTest {
     ): Unit = runBlocking {
         val datasets = QueryDatasets()
         val unnamed = simpleDescriptor("orders").copy(catalogVersion = 3, identity = "undeclared")
-        val feeds = ArrayDeque(listOf(unreadable(), unnamed, unreadable(), UNMODIFIED, null))
+        val feeds = ArrayDeque(listOf(unreadable(), unnamed, unreadable(), unreadable(), null))
         val parent = tempDir.resolve("lkg")
         java.nio.file.Files.writeString(parent, "a file where the directory goes")
         val lkg = parent.resolve("lkg.json")
@@ -143,11 +144,11 @@ class HostDatasetCatalogProtectionTest {
         val subscriber = HostDatasetCatalogSubscriber(
             datasets,
             options,
-            client = CatalogFeedClient { since, _ ->
+            client = CatalogFeedClient { since ->
                 val next = feeds.removeFirst()
-                if (next === UNMODIFIED) return@CatalogFeedClient CatalogFeedResult.NotModified
-                val feed = CatalogDatasetPublications.Feed(incremental = since != null, datasets = listOfNotNull(next))
-                CatalogFeedResult.Updated(feed, null)
+                CatalogFeedReading.Read(
+                    CatalogDatasetPublications.Feed(incremental = since != null, datasets = listOfNotNull(next)),
+                )
             },
             clock = clock,
         )
@@ -226,10 +227,5 @@ class HostDatasetCatalogProtectionTest {
                 subscriber.refused.assert().isEmpty()
             }
         }
-    }
-
-    private companion object {
-        /** An answer 304, in the place of a publication. */
-        val UNMODIFIED = CatalogDatasetPublications.Descriptor("unmodified", "un", "modified")
     }
 }
