@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools.compat
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.RouteParameterManifest
+import me.ahoo.wow.manifest.RouteTemplate
 import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.tools.Changes
 import me.ahoo.wow.manifest.tools.SchemaDirection
@@ -105,14 +106,14 @@ private fun identity(variables: List<String>): (RouteParameterManifest) -> Strin
 }
 
 /** The names of the variables of [route]'s path, in the order the path holds them. */
-private fun variables(route: RouteManifest): List<String> =
-    VARIABLE.findAll(route.path).map { it.groupValues[1] }.toList()
+private fun variables(route: RouteManifest): List<String> = RouteTemplate(route.path).variables
 
-/** A path variable, `{day}`: a whole segment of a service route's path. */
-private val VARIABLE = Regex("""\{([^/{}]*)}""")
-
-/** [route] with its path variables left unnamed (`GET /shop/summaries/{}`): what a caller's request is matched by. */
-private fun unnamed(route: RouteManifest): String = "${route.method} ${VARIABLE.replace(route.path, "{}")}"
+/**
+ * [route] with its path variables left unnamed while preserving regex constraints and catch-all form
+ * (`GET /shop/summaries/{}`, `GET /shop/entries/{:[a-z]+}`, `GET /shop/entries/{*}`): what a caller's request is
+ * matched by.
+ */
+private fun unnamed(route: RouteManifest): String = "${route.method} ${RouteTemplate(route.path).matchForm}"
 
 /**
  * A parameter as a change names it: where it is read from and its name, `query:limit`. A path variable and a query

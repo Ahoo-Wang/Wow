@@ -79,8 +79,6 @@ object CommandRoutes {
     /** The path segment a context's schedule jobs are routed under, its built-in job aggregate's name ([jobRoute]). */
     internal const val JOBS: String = ScheduleJobs.AGGREGATE
 
-    private const val ID_NAME = "id"
-    private val VARIABLE = Regex("\\{([A-Za-z_][A-Za-z0-9_]*)}")
     private val ACRONYM_END = Regex("([A-Z]+)([A-Z][a-z])")
     private val WORD_END = Regex("([a-z0-9])([A-Z])")
     private val SEPARATORS = Regex("[_\\s]+")
@@ -137,11 +135,7 @@ object CommandRoutes {
      * variable (#7931). Prefers `{id}` when present; otherwise takes the first plain `{name}` variable segment.
      */
     @InternalWowApi
-    fun idVariable(path: String): String? {
-        val segments = path.split('/')
-        if (ID in segments) return ID_NAME
-        return segments.firstNotNullOfOrNull { VARIABLE.matchEntire(it)?.groupValues?.get(1) }
-    }
+    fun idVariable(path: String): String? = RouteTemplate(path).idVariable
 
     /** The route of [routes] to an aggregate by its id (a path with an id variable) when [byId], else one without. */
     @InternalWowApi

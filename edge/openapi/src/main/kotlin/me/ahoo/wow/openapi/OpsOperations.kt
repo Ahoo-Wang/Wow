@@ -138,7 +138,7 @@ internal class OpsOperations(private val errors: ErrorResponses) {
                         properties = mapOf(
                             "subscription" to stringSchema("Filter by subscription key (<context>.<name>)."),
                             "after" to stringSchema("Cursor from a previous page's next token."),
-                            "limit" to obj("type" to "integer", "minimum" to 1),
+                            "limit" to obj("type" to "integer", "minimum" to 1, "maximum" to Http.MAX_PARKED_LIST_LIMIT),
                         ),
                     ),
                 ),

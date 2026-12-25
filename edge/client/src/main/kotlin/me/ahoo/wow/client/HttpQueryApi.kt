@@ -54,8 +54,11 @@ import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.api.wire.WowStreamEvents
+import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.PublicRoutes
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.spi.id.GlobalIdGenerator
@@ -251,7 +254,8 @@ internal class HttpQueryApi(
                 return ListQuery.of(query.filter, query.projection, query.sort, left)
             }
 
-            fun headers(): Map<String, String> = position?.let { mapOf(LAST_EVENT_ID to it) }.orEmpty()
+            fun headers(): Map<String, String> =
+                position?.let { mapOf(WowHeaders.LAST_EVENT_ID to it) }.orEmpty()
 
             /**
              * Emits the rows of one request's [events] to [collector], never past the limit (a request is asked for
@@ -266,17 +270,17 @@ internal class HttpQueryApi(
                 events.serverSentEvents(transport.maxResponseBytes)
                     .transformWhile { event ->
                         when (event.event) {
-                            ROW -> {
+                            WowStreamEvents.ROW -> {
                                 emit(event)
                                 !full()
                             }
-                            END -> {
+                            WowStreamEvents.END -> {
                                 val end = envelopes.tree(event.data)
-                                complete = end[REASON]?.asString() == COMPLETE
+                                complete = end[WowStreamEvents.REASON]?.asString() == WowStreamEvents.COMPLETE
                                 if (!complete) stop = ended(end)
                                 false
                             }
-                            ERROR -> {
+                            WowStreamEvents.ERROR -> {
                                 stop = failed(event.data)
                                 false
                             }
@@ -315,10 +319,10 @@ internal class HttpQueryApi(
 
             /** A resumable end, which a hold that expired asks to take again at once; another is thrown. */
             private fun ended(end: JsonNode): Stop {
-                val reason = end[REASON]?.asString()
+                val reason = end[WowStreamEvents.REASON]?.asString()
                 val ended = IllegalStateException("The stream of $path ended: $reason.")
-                if (end[RESUMABLE]?.asBoolean() != true) throw ended
-                return Stop(ended, Duration.ZERO.takeIf { reason == HOLD_EXPIRED })
+                if (end[WowStreamEvents.RESUMABLE]?.asBoolean() != true) throw ended
+                return Stop(ended, Duration.ZERO.takeIf { reason == WowStreamEvents.HOLD_EXPIRED })
             }
 
             /** A problem a retry may get past, after its `Retry-After`; another is thrown. */
@@ -456,7 +460,7 @@ internal class HttpQueryApi(
          */
         private suspend fun read(ref: AggregateRef, tenantId: String?, minVersion: Int? = null): Snapshot<S>? {
             minVersion?.let { requireUse(it >= 1) { "A committed state has a version from 1." } }
-            val query = minVersion?.let { "?$MIN_VERSION=$it" }.orEmpty()
+            val query = minVersion?.let { "?${PublicRoutes.MIN_VERSION_PARAM}=$it" }.orEmpty()
             val path = statePath(type, ref.id, query)
             val request = PeerRequest(type.context, path, scoped.caller, scoped.root(), scoped.headers())
             val what = "The state of $ref"
@@ -518,14 +522,6 @@ internal class HttpQueryApi(
         private const val KIND_CURSOR = "cursor"
         private const val KIND_COUNT = "count"
         private const val KIND_AGGREGATE = "aggregate"
-        private const val LAST_EVENT_ID = "Last-Event-ID"
-        private const val ROW = "row"
-        private const val END = "end"
-        private const val ERROR = "error"
-        private const val RESUMABLE = "resumable"
-        private const val REASON = "reason"
-        private const val COMPLETE = "complete"
-        private const val HOLD_EXPIRED = "hold-expired"
         private const val TOTAL = "total"
         private const val COUNT = "count"
         private const val LIST = "list"
@@ -533,7 +529,6 @@ internal class HttpQueryApi(
         private const val ROWS = "rows"
         private const val EXACT = "exact"
         private const val NEXT_CURSOR = "nextCursor"
-        private const val MIN_VERSION = "minVersion"
 
         private fun queryPath(type: AggregateType, model: String) =
             "/${HttpTransport.segmentOf(
@@ -543,12 +538,12 @@ internal class HttpQueryApi(
         private fun statePath(type: AggregateType, id: String, query: String) =
             "/${HttpTransport.segmentOf(
                 type.context
-            )}/${HttpTransport.segmentOf(type.name)}/${HttpTransport.segmentOf(id)}/state$query"
+            )}/${HttpTransport.segmentOf(type.name)}/${HttpTransport.segmentOf(id)}/${CommandRoutes.STATE}$query"
 
         internal fun datasetPath(name: DatasetName): String = datasetPath(name.context, name.name)
 
         internal fun datasetPath(context: String, dataset: String): String =
-            "/wow/dataset/${HttpTransport.segmentOf(
+            "${PublicRoutes.DATASETS}/${HttpTransport.segmentOf(
                 context
             )}/${HttpTransport.segmentOf(dataset)}/${QueryRoutes.SEGMENT}"
 

@@ -16,6 +16,7 @@ package me.ahoo.wow.openapi
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.manifest.ErrorManifest
+import me.ahoo.wow.manifest.ErrorTable
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.Manifest
 
@@ -34,21 +35,19 @@ import me.ahoo.wow.manifest.Manifest
  */
 internal class ErrorResponses(
     manifest: Manifest,
-    private val overrides: Map<String, Int>,
+    overrides: Map<String, Int>,
     /** The codes a filter of the host's answers before any route, on every route alike ([OpenApiOptions.filterCodes]). */
     private val filterCodes: List<String> = emptyList(),
 ) {
-    private val framework: Map<String, ErrorManifest> =
-        FrameworkErrors.BY_CODE + manifest.errors.associateBy { it.code }
+    private val table = ErrorTable(manifest, overrides)
 
     init {
-        val unknown = filterCodes.filter { it !in framework }
+        val unknown = filterCodes.filter { table.framework(it) == null }
         require(unknown.isEmpty()) {
             "OpenApiOptions.filterCodes names $unknown, which is neither a framework code nor one the Manifest " +
                 "declares: a filter answers with a code the document can describe."
         }
     }
-    private val byContext: Map<String, List<ErrorManifest>> = manifest.contexts.associate { it.name to it.errors }
 
     private val registered = LinkedHashMap<String, Map<String, Any?>>()
 
@@ -119,20 +118,20 @@ internal class ErrorResponses(
         notFound: Boolean = false,
     ): Map<Int, List<Entry>> {
         val entries = mutableListOf<Pair<Int, Entry>>()
-        (codes + PUBLIC + filterCodes).distinct().map(framework::getValue)
-            .forEach { entries += status(it) to Entry(it.code, it.description) }
+        (codes + PUBLIC + filterCodes).distinct().map(::frameworkError)
+            .forEach { entries += table.status(it) to Entry(it.code, it.description) }
         if (notFound) {
             entries += NOT_FOUND_STATUS to Entry(null, NOT_FOUND)
         }
-        if (ifMatch && FrameworkCodes.AGGREGATE_VERSION_MISMATCH !in overrides) {
+        if (ifMatch && table.configured(FrameworkCodes.AGGREGATE_VERSION_MISMATCH) == null) {
             entries += FrameworkErrors.PRECONDITION_FAILED_STATUS to Entry(
                 FrameworkCodes.AGGREGATE_VERSION_MISMATCH,
                 "The aggregate is not at the version If-Match names.",
             )
         }
         if (domain) {
-            byContext[context].orEmpty().filterNot { it.code.startsWith(FrameworkCodes.PREFIX) }.forEach {
-                entries += status(it) to Entry(it.code, it.description)
+            table.contextErrors(context).filterNot { it.code.startsWith(FrameworkCodes.PREFIX) }.forEach {
+                entries += table.status(it) to Entry(it.code, it.description)
             }
             entries += FrameworkErrors.DOMAIN_REJECTION_STATUS to Entry(null, DOMAIN_REJECTION)
         }
@@ -155,16 +154,14 @@ internal class ErrorResponses(
      * framework's declares: the guard of a Manifest that was never merged, since the merger refuses such a route.
      */
     fun ofRoute(context: String, name: String, errors: List<String>, body: Boolean, typed: Boolean): Map<String, Any?> {
-        // A route is one of its context's, which the Manifest lists.
-        val table = byContext.getValue(context).associateBy { it.code }
-        val answers = (ROUTE + PUBLIC + filterCodes).distinct().map(framework::getValue)
-            .map { status(it) to Entry(it.code, routeWords(it)) } +
+        val answers = (ROUTE + PUBLIC + filterCodes).distinct().map(::frameworkError)
+            .map { table.status(it) to Entry(it.code, routeWords(it)) } +
             http(body, typed, unexpected = true).map { (status, description) -> status to Entry(null, description) }
         val own = errors.map { code ->
-            val error = checkNotNull(table[code] ?: framework[code]) {
+            val error = checkNotNull(table.find(code, context)) {
                 "Service route $context.$name refuses with $code, which neither its context nor the framework declares."
             }
-            status(error) to Entry(error.code, error.description)
+            table.status(error) to Entry(error.code, error.description)
         }
         val routeStatuses = own.map { it.first }.toSet()
         return (answers + own).groupBy({ it.first }, { it.second }).toSortedMap()
@@ -215,7 +212,8 @@ internal class ErrorResponses(
         )
     }
 
-    private fun status(error: ErrorManifest): Int = overrides[error.code] ?: error.status
+    private fun frameworkError(code: String): ErrorManifest =
+        checkNotNull(table.framework(code)) { "Unknown framework error code: $code" }
 
     /**
      * Whether a problem of [code] carries `Retry-After`: as the edge's problem decides it, when the error catalog's

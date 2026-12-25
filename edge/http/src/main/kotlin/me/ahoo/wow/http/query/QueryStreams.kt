@@ -16,6 +16,7 @@ package me.ahoo.wow.http.query
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.wire.WowStreamEvents
 import me.ahoo.wow.query.QueryGateway
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -60,18 +61,18 @@ class QueryStreams @InternalWowApi constructor(
         val DEFAULT_MAX_HOLD: Duration = 30.seconds
 
         /** The event that ends a stream the server ended, or one that read every record. */
-        const val END: String = "end"
+        const val END: String = WowStreamEvents.END
 
         /** The stream read every record: not resumable. */
-        const val COMPLETE: String = "complete"
+        const val COMPLETE: String = WowStreamEvents.COMPLETE
 
         /** The stream ran for the hold time: resume it. */
-        const val HOLD_EXPIRED: String = "hold-expired"
+        const val HOLD_EXPIRED: String = WowStreamEvents.HOLD_EXPIRED
 
         /** The stream's store had no query permit for its next chunk in time: resume it later. */
-        const val PERMIT_RECLAIMED: String = "permit-reclaimed"
+        const val PERMIT_RECLAIMED: String = WowStreamEvents.PERMIT_RECLAIMED
 
         /** The node is stopping: resume the stream, on another node. */
-        const val NODE_STOPPING: String = "node-stopping"
+        const val NODE_STOPPING: String = WowStreamEvents.NODE_STOPPING
     }
 }

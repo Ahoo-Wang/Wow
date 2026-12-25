@@ -18,7 +18,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
-import me.ahoo.wow.manifest.ErrorManifest
+import me.ahoo.wow.manifest.ErrorTable
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.Manifest
 import org.springframework.http.HttpStatus
@@ -37,52 +37,27 @@ import java.util.concurrent.ConcurrentHashMap
  * retry may do, and its `Retry-After`, the problem takes from the error catalog ([Problem.retry]).
  */
 @InternalWowApi
-class ErrorStatuses(manifest: Manifest, private val overrides: Map<String, Int> = emptyMap()) {
-    private val framework: Map<String, ErrorManifest> =
-        FrameworkErrors.BY_CODE + manifest.errors.associateBy { it.code }
-    private val byContext: Map<String, Map<String, ErrorManifest>> =
-        manifest.contexts.associate { context -> context.name to context.errors.associateBy { it.code } }
-
-    /**
-     * The description of each domain code the Manifest's contexts declare, wherever a problem of it is answered: one
-     * description the contexts that declare the code agree on. A code two contexts declare with two descriptions has
-     * none here, so only its own context's table names it.
-     */
-    private val descriptions: Map<String, String> = manifest.contexts.flatMap { it.errors }
-        .groupBy({ it.code }, { it.description })
-        .mapNotNull { (code, described) -> described.filterNotNull().distinct().singleOrNull()?.let { code to it } }
-        .toMap()
+class ErrorStatuses(manifest: Manifest, overrides: Map<String, Int> = emptyMap()) {
+    private val table = ErrorTable(manifest, overrides)
 
     /** The kept names a domain's extension took that this node warned of: one warning per name, so a few at most. */
     private val warned: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** The status the host configures for [code] (`wow.http.errors.[<code>].status`), or null when it configures none. */
-    fun configured(code: String): Int? = overrides[code]
+    fun configured(code: String): Int? = table.configured(code)
 
     /** The status of [code] for a command of [context]; [ifMatch] when the request carried `If-Match`. */
-    fun status(code: String, context: String? = null, ifMatch: Boolean = false): Int {
-        overrides[code]?.let { return it }
-        if (ifMatch && code == FrameworkCodes.AGGREGATE_VERSION_MISMATCH) {
-            return FrameworkErrors.PRECONDITION_FAILED_STATUS
-        }
-        return find(code, context)?.status
-            ?: if (code.startsWith(FrameworkCodes.PREFIX)) {
-                HttpStatus.INTERNAL_SERVER_ERROR.value()
-            } else {
-                FrameworkErrors.DOMAIN_REJECTION_STATUS
-            }
-    }
+    fun status(code: String, context: String? = null, ifMatch: Boolean = false): Int =
+        table.status(code, context, ifMatch)
 
     /**
      * The title of a problem with [code] and [status], the same for every occurrence of the code (RFC 9457): a
      * framework code's short title ([FrameworkErrors.TITLES]); a domain code's description in [context]'s table, else
-     * as the Manifest's contexts declare it ([descriptions]), on a route that resolves in no context or in another
-     * one; else the reason phrase. The request's own account is the problem's `detail`.
+     * as the Manifest's contexts declare it, on a route that resolves in no context or in another one; else the reason
+     * phrase. The request's own account is the problem's `detail`.
      */
     fun title(code: String, context: String?, status: Int): String =
-        FrameworkErrors.TITLES[code]
-            ?: context?.let { byContext[it]?.get(code)?.description }
-            ?: descriptions[code]
+        table.title(code, context)
             ?: HttpStatus.resolve(status)?.reasonPhrase
             ?: code
 
@@ -164,9 +139,6 @@ class ErrorStatuses(manifest: Manifest, private val overrides: Map<String, Int> 
             }
         return answered
     }
-
-    private fun find(code: String, context: String?): ErrorManifest? =
-        context?.let { byContext[it]?.get(code) } ?: framework[code]
 
     internal companion object {
         private val logger = KotlinLogging.logger {}

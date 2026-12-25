@@ -23,6 +23,7 @@ import me.ahoo.wow.api.read.DatasetQueries
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.manifest.PublicRoutes
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
@@ -286,7 +287,7 @@ internal class HttpDatasetDirectory(
     ).exception(detail)
 
     private companion object {
-        const val DATASETS_PATH = "/wow/dataset"
+        const val DATASETS_PATH = PublicRoutes.DATASETS
         const val DATASETS = "datasets"
         const val MISSING = "missing"
     }
