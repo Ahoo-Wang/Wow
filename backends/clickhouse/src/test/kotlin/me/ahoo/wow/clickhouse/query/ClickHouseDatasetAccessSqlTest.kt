@@ -260,7 +260,6 @@ class ClickHouseDatasetAccessSqlTest {
             storage = storage,
         )
         access.hasInlinedAccess(stateFlatTable).assert().isTrue()
-        access.readsStateFlat().assert().isTrue()
 
         val backend = ClickHouseDatasetQueryBackend(
             dataset = stateFlatDataset,

@@ -38,9 +38,11 @@ import kotlin.coroutines.resumeWithException
  *
  * Unavailable are a connection the client could not open, which it reports as a [ConnectionInitiationException]
  * (refused, timed out, no answer, an unknown host), a socket timeout, an HTTP 502 or 503 (which it turns into a
- * [ConnectException]), and the server's codes for overload and lost replicas ([UNAVAILABLE_CODES]); of those, a
- * server at its capacity ([BUSY_CODES]) is a [StorageBusyException]. A statement
- * that ran past its own `max_execution_time` is that statement's timeout, not the store's.
+ * [ConnectException]), the server's codes for overload, lost Keeper, full disk, unreachable shards and lost replicas
+ * ([UNAVAILABLE_CODES]), and [MEMORY_LIMIT_EXCEEDED_CODE] (241) when the server hit its total memory limit (`(total)`);
+ * of those, a server at its capacity ([BUSY_CODES]) is a [StorageBusyException]. A statement that ran past its own
+ * `max_execution_time` is that statement's timeout, and a statement past a query's or user's memory limit stays that
+ * statement's failure, not the store's.
  */
 internal object ClickHouseFailures {
     /** The server codes of a ClickHouse that cannot take the statement now, whatever the statement. */
@@ -49,9 +51,11 @@ internal object ClickHouseFailures {
         203, // NO_FREE_CONNECTION
         209, // SOCKET_TIMEOUT
         210, // NETWORK_ERROR
-        241, // MEMORY_LIMIT_EXCEEDED
+        225, // NO_ZOOKEEPER
         242, // TABLE_IS_READ_ONLY
+        243, // NOT_ENOUGH_SPACE
         252, // TOO_MANY_PARTS
+        279, // ALL_CONNECTION_TRIES_FAILED
         285, // TOO_FEW_LIVE_REPLICAS
         999, // KEEPER_EXCEPTION
     )
@@ -62,19 +66,17 @@ internal object ClickHouseFailures {
     /** The server code for a table that does not exist (`UNKNOWN_TABLE`). */
     const val UNKNOWN_TABLE_CODE: Int = 60
 
+    /** The server code for an exceeded memory limit (`MEMORY_LIMIT_EXCEEDED`). */
+    const val MEMORY_LIMIT_EXCEEDED_CODE: Int = 241
+
     /** The server code for a missing privilege (`ACCESS_DENIED`). */
     const val ACCESS_DENIED_CODE: Int = 497
 
+    private val TOTAL_MEMORY_LIMIT = Regex("""Memory limit \(total\)|\(total\) memory limit""", RegexOption.IGNORE_CASE)
     private const val MAX_CAUSES = 8
 
     /** The server's error code of [failure] or the first of its causes that carries one; null when none does. */
-    fun codeOf(failure: Throwable): Int? = causes(failure).firstNotNullOfOrNull {
-        when (it) {
-            is ServerException -> it.code
-            is ClickHouseStreamException -> it.code
-            else -> null
-        }
-    }
+    fun codeOf(failure: Throwable): Int? = serverFailureOf(failure)?.first
 
     /** Whether [failure], or one of its causes, says ClickHouse cannot be reached or cannot take a statement now. */
     fun isUnavailable(failure: Throwable): Boolean = causes(failure).any {
@@ -83,7 +85,21 @@ internal object ClickHouseFailures {
             it is NoRouteToHostException ||
             it is UnknownHostException ||
             it is SocketTimeoutException
-    } || codeOf(failure) in UNAVAILABLE_CODES
+    } || isUnavailableServerFailure(failure)
+
+    private fun isUnavailableServerFailure(failure: Throwable): Boolean {
+        val (code, message) = serverFailureOf(failure) ?: return false
+        return code in UNAVAILABLE_CODES ||
+            (code == MEMORY_LIMIT_EXCEEDED_CODE && message != null && TOTAL_MEMORY_LIMIT.containsMatchIn(message))
+    }
+
+    private fun serverFailureOf(failure: Throwable): Pair<Int, String?>? = causes(failure).firstNotNullOfOrNull {
+        when (it) {
+            is ServerException -> it.code to it.message
+            is ClickHouseStreamException -> it.code?.let { code -> code to it.message }
+            else -> null
+        }
+    }
 
     /**
      * [failure] as a [StorageBusyException] when ClickHouse is at its capacity ([BUSY_CODES]), a

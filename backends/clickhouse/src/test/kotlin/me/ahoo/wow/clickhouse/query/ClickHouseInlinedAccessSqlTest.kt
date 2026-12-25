@@ -13,6 +13,11 @@
 
 package me.ahoo.wow.clickhouse.query
 
+import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.query.QueryResponse
+import com.clickhouse.client.api.query.QuerySettings
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.toList
@@ -66,7 +71,9 @@ import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
+import java.io.ByteArrayInputStream
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 
 /**
  * Verifies ClickHouse SQL compilation for wide-table views with inlined `__access_*` hidden columns,
@@ -141,71 +148,19 @@ class ClickHouseInlinedAccessSqlTest {
             }
         }
 
-    private fun schemaOf(dataset: QueryDataset, table: ClickHouseTable): QueryModelSchema {
-        val storage = ClickHouseDatasetStorage.of(dataset, "wow")
-        val metadata = ClickHouseTableMetadata(Duration.ofMinutes(1)) { table }
-        val adapter = ClickHouseQuerySchemaAdapter(dataset, storage, metadata)
-        return ClickHouseQueryFixtures.schema(adapter, dataset)
-    }
-
-    private class CapturingBackend(override val aggregateType: AggregateType) : QueryBackend {
-        override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
-        var lastList: AdmittedQuery<ListQuery>? = null
-        var lastAggregate: AdmittedQuery<AggregationQuery>? = null
-
-        override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> {
-            lastList = query
-            return emptyFlow()
-        }
-
-        override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage =
-            error("unused")
-
-        override suspend fun count(query: AdmittedQuery<CountQuery>): Long = 0L
-
-        override fun aggregate(query: AdmittedQuery<AggregationQuery>, window: GroupWindow): Flow<ObjectNode> {
-            lastAggregate = query
-            return emptyFlow()
-        }
-    }
-
     private fun admitList(
         dataset: QueryDataset,
         schema: QueryModelSchema,
         policyFilter: FilterExpression,
         callerFilter: FilterExpression = MatchAllFilter,
-    ): AdmittedQuery<ListQuery> = runBlocking {
-        val backend = CapturingBackend(dataset.name)
-        val gw = DefaultDatasetQueryGateway(
-            dataset = dataset,
-            backend = backend,
-            schemaProvider = object : QueryModelSchemaProvider {
-                override suspend fun schema(): QueryModelSchema = schema
-            },
-            policies = listOf(QueryPolicy { _, _ -> policyFilter }),
-        )
-        gw.list(ListQuery(callerFilter), QueryCaller.of(Caller.of(subject = "alice", tenantId = "t1"))).toList()
-        checkNotNull(backend.lastList)
-    }
+    ): AdmittedQuery<ListQuery> = admitDatasetList(dataset, schema, policyFilter, callerFilter)
 
     private fun admitAggregate(
         dataset: QueryDataset,
         schema: QueryModelSchema,
         policyFilter: FilterExpression,
         query: AggregationQuery,
-    ): AdmittedQuery<AggregationQuery> = runBlocking {
-        val backend = CapturingBackend(dataset.name)
-        val gw = DefaultDatasetQueryGateway(
-            dataset = dataset,
-            backend = backend,
-            schemaProvider = object : QueryModelSchemaProvider {
-                override suspend fun schema(): QueryModelSchema = schema
-            },
-            policies = listOf(QueryPolicy { _, _ -> policyFilter }),
-        )
-        gw.aggregate(query, QueryCaller.of(Caller.of(subject = "alice", tenantId = "t1"))).toList()
-        checkNotNull(backend.lastAggregate)
-    }
+    ): AdmittedQuery<AggregationQuery> = admitDatasetAggregate(dataset, schema, policyFilter, query)
 
     @Test
     fun `single-aggregate _state_flat pushes predicate directly onto access columns without semi-join`() {
@@ -723,4 +678,159 @@ class ClickHouseInlinedAccessSqlTest {
         predicates.compile(ContainsAllFilter(QueryField("department"), listOf("sales"))).assert()
             .contains("`__access_o_department` = {p")
     }
+
+    @Test
+    fun `backend loads _state when inlined view or _state lacks the policy's access column`() {
+        val fullState = ClickHouseTable(
+            database = "wow",
+            name = "shop__order__state",
+            engine = "ReplacingMergeTree",
+            columns = stateFlatTable.columns.values.map { it.column },
+        )
+        val staleColumns = stateFlatTable.columns.values
+            .filterNot { it.name == "access_department" }
+            .map { it.column }
+
+        assertMissingAccessColumnFallback(
+            storageJson = """{"table":"wow.shop__order__state_flat"}""",
+            resolved = ClickHouseTable("wow", "shop__order__state_flat", "View", staleColumns),
+            fullState = fullState,
+            admit = { dataset, table, policy -> admitList(dataset, schemaOf(dataset, table), policy) },
+        )
+        assertMissingAccessColumnFallback(
+            storageJson = """{"table":"wow.shop__order__state","deduplicate":"FINAL"}""",
+            resolved = ClickHouseTable("wow", "shop__order__state", "ReplacingMergeTree", staleColumns),
+            fullState = fullState,
+            admit = { dataset, table, policy -> admitList(dataset, schemaOf(dataset, table), policy) },
+        )
+    }
+}
+
+private fun schemaOf(dataset: QueryDataset, table: ClickHouseTable): QueryModelSchema {
+    val storage = ClickHouseDatasetStorage.of(dataset, "wow")
+    val metadata = ClickHouseTableMetadata(Duration.ofMinutes(1)) { table }
+    val adapter = ClickHouseQuerySchemaAdapter(dataset, storage, metadata)
+    return ClickHouseQueryFixtures.schema(adapter, dataset)
+}
+
+private class CapturingBackend(override val aggregateType: AggregateType) : QueryBackend {
+    override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
+    var lastList: AdmittedQuery<ListQuery>? = null
+    var lastAggregate: AdmittedQuery<AggregationQuery>? = null
+
+    override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> {
+        lastList = query
+        return emptyFlow()
+    }
+
+    override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage =
+        error("unused")
+
+    override suspend fun count(query: AdmittedQuery<CountQuery>): Long = 0L
+
+    override fun aggregate(query: AdmittedQuery<AggregationQuery>, window: GroupWindow): Flow<ObjectNode> {
+        lastAggregate = query
+        return emptyFlow()
+    }
+}
+
+private fun admitDatasetList(
+    dataset: QueryDataset,
+    schema: QueryModelSchema,
+    policyFilter: FilterExpression,
+    callerFilter: FilterExpression = MatchAllFilter,
+): AdmittedQuery<ListQuery> = runBlocking {
+    val backend = CapturingBackend(dataset.name)
+    val gw = DefaultDatasetQueryGateway(
+        dataset = dataset,
+        backend = backend,
+        schemaProvider = object : QueryModelSchemaProvider {
+            override suspend fun schema(): QueryModelSchema = schema
+        },
+        policies = listOf(QueryPolicy { _, _ -> policyFilter }),
+    )
+    gw.list(ListQuery(callerFilter), QueryCaller.of(Caller.of(subject = "alice", tenantId = "t1"))).toList()
+    checkNotNull(backend.lastList)
+}
+
+private fun admitDatasetAggregate(
+    dataset: QueryDataset,
+    schema: QueryModelSchema,
+    policyFilter: FilterExpression,
+    query: AggregationQuery,
+): AdmittedQuery<AggregationQuery> = runBlocking {
+    val backend = CapturingBackend(dataset.name)
+    val gw = DefaultDatasetQueryGateway(
+        dataset = dataset,
+        backend = backend,
+        schemaProvider = object : QueryModelSchemaProvider {
+            override suspend fun schema(): QueryModelSchema = schema
+        },
+        policies = listOf(QueryPolicy { _, _ -> policyFilter }),
+    )
+    gw.aggregate(query, QueryCaller.of(Caller.of(subject = "alice", tenantId = "t1"))).toList()
+    checkNotNull(backend.lastAggregate)
+}
+
+private fun assertMissingAccessColumnFallback(
+    storageJson: String,
+    resolved: ClickHouseTable,
+    fullState: ClickHouseTable,
+    admit: (QueryDataset, ClickHouseTable, FilterExpression) -> AdmittedQuery<ListQuery>,
+) {
+    val dataset = QueryDataset.of(AggregateType("bi", "order_missing_access_col")) {
+        tenant("tenant_id")
+        identity("aggregate_id")
+        access("shop.order", "aggregate_id")
+        storage(WowJson.mapper.readTree(storageJson) as ObjectNode)
+        field("tenant_id") {
+            types(QueryValueType.STRING)
+            nullable(false)
+        }
+        field("aggregate_id") {
+            types(QueryValueType.STRING)
+            nullable(false)
+        }
+        field("amount") {
+            types(QueryValueType.INTEGER)
+            nullable(false)
+        }
+    }
+    val storage = ClickHouseDatasetStorage.of(dataset, "wow")
+    val admitted = admit(
+        dataset,
+        resolved,
+        AndFilter(
+            listOf(
+                TenantIdFilter("t1"),
+                DatasetAccess.restriction(EqualFilter(QueryField("department"), "sales")),
+            ),
+        ),
+    )
+    val executedSql = mutableListOf<String>()
+    val client = mockk<Client>()
+    every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+        executedSql += firstArg<String>()
+        val response = mockk<QueryResponse>(relaxed = true)
+        every { response.inputStream } returns ByteArrayInputStream(ByteArray(0))
+        CompletableFuture.completedFuture(response)
+    }
+    val access = ClickHouseDatasetAccess(
+        dataset = dataset,
+        database = "wow",
+        state = ClickHouseTableMetadata(Duration.ofMinutes(1)) { fullState },
+        storage = storage,
+    )
+    access.hasInlinedAccess(resolved).assert().isTrue()
+    val backend = ClickHouseDatasetQueryBackend(
+        dataset = dataset,
+        storage = storage,
+        executor = ClickHouseExecutor(client),
+        metadata = ClickHouseTableMetadata(Duration.ofMinutes(1)) { resolved },
+        access = access,
+    )
+    runBlocking { backend.stream(admitted).toList() }
+    executedSql.single().assert()
+        .contains("IN (SELECT tenant_id, aggregate_id FROM `wow`.`shop__order__state` FINAL")
+        .contains("`access_department` IN ({p")
 }
