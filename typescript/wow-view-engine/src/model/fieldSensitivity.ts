@@ -36,16 +36,15 @@ function hasNonEmptyMask(
   return sensitivity?.mask !== undefined && sensitivity.mask !== '';
 }
 
-function isHandWrittenPublicLevel(level: string): boolean {
-  return level.trim().toLowerCase() === 'public';
+function isHandWrittenPublicLevel(level: unknown): boolean {
+  return typeof level === 'string' && level.trim().toLowerCase() === 'public';
 }
 
-function sensitivityRank(level: string): number {
-  const normalized = level.trim().toLowerCase();
-  if (normalized === 'public') return 0;
-  if (normalized === SensitivityLevel.DISPLAY) return 1;
-  if (normalized === SensitivityLevel.CONFIDENTIAL) return 2;
-  return 3;
+function sensitivityRank(level: unknown): number {
+  if (typeof level !== 'string') return 3;
+  if (isHandWrittenPublicLevel(level)) return 0;
+  if (sensitivityLevelOf(level) === SensitivityLevel.DISPLAY) return 1;
+  return level.trim().toLowerCase() === SensitivityLevel.CONFIDENTIAL ? 2 : 3;
 }
 
 /**
@@ -116,7 +115,10 @@ export function isWithheldField(
   if (hasNonEmptyMask(sensitivity)) return true;
   if (sensitivity.comparable !== true) return true;
   if (isHandWrittenPublicLevel(sensitivity.level)) return false;
-  return sensitivityLevelOf(sensitivity.level) !== undefined;
+  return (
+    typeof sensitivity.level !== 'string' ||
+    sensitivityLevelOf(sensitivity.level) !== undefined
+  );
 }
 
 /** Copies a `SensitivityDescriptor` into a `FieldSensitivity`. */

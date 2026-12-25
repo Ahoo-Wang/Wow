@@ -33,6 +33,9 @@ describe('sensitivityLevelOf', () => {
     expect(sensitivityLevelOf('pii')).toBe(SensitivityLevel.CONFIDENTIAL);
     expect(sensitivityLevelOf('')).toBe(SensitivityLevel.CONFIDENTIAL);
     expect(sensitivityLevelOf('   ')).toBe(SensitivityLevel.CONFIDENTIAL);
+    expect(sensitivityLevelOf(123 as unknown as string)).toBe(
+      SensitivityLevel.CONFIDENTIAL,
+    );
   });
 
   it('returns undefined for undefined or null', () => {

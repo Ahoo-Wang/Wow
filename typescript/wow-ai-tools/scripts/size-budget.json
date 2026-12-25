@@ -7,7 +7,7 @@
     },
     "./client": {
       "gzip": 75500,
-      "reason": "Raised to 75,500 B (~15% over measured 65,420 B) after adding dynamic pattern/prefix-alias field lookup, ancestor masked-column checks, and cumulative element scope resolution."
+      "reason": "Raised to 75,500 B (~15% over measured) after adding ~1.1 kB gzipped for dynamic pattern/prefix-alias field lookup, ancestor sensitivity and masked-column checks, and cumulative element scope resolution over a ceiling that was already near full."
     },
     "./registry": {
       "gzip": 10200,

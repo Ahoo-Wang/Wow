@@ -147,6 +147,7 @@ export function sensitivityLevelOf(
   level: string | null | undefined,
 ): SensitivityLevel | undefined {
   if (level === undefined || level === null) return undefined;
+  if (typeof level !== 'string') return SensitivityLevel.CONFIDENTIAL;
   return level.trim().toLowerCase() === SensitivityLevel.DISPLAY
     ? SensitivityLevel.DISPLAY
     : SensitivityLevel.CONFIDENTIAL;

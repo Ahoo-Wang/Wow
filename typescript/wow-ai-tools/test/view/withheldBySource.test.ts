@@ -18,6 +18,7 @@
 
 import {
   AggregationGroupType,
+  SensitivityLevel,
   type FieldDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
 import {
@@ -227,7 +228,34 @@ const adHoc = (config: object) => ({
 
 describe('a field only the source marks, in a view nobody has opened', () => {
   it('is withheld in an analysis asked beside the page', async () => {
-    const { call } = closed();
+    // Unknown sensitivity levels are read as confidential and refused from
+    // aggregation by narrowing; display with aggregatable: true still runs
+    // and is withheld from the assistant's insights.
+    const { call: callUnknown } = closed();
+    const refused = await callUnknown('view_explore', adHoc(byBuyer) as never);
+    expect(refused).toMatchObject({ ok: false });
+    expect(JSON.stringify(refused)).not.toContain('Ada');
+
+    const aggregatableDisplay = {
+      sensitivity: {
+        level: SensitivityLevel.DISPLAY,
+        comparable: true,
+        aggregatable: true,
+      },
+    } as const;
+    const said = ordersDescriptor();
+    const { call } = closed({
+      describe: () =>
+        Promise.resolve(
+          read({
+            ...said,
+            fields: [
+              ...said.fields,
+              describedField('buyer', aggregatableDisplay),
+            ],
+          }),
+        ),
+    });
     const answer = await call('view_explore', adHoc(byBuyer) as never);
     expect(answer).toMatchObject({
       ok: true,

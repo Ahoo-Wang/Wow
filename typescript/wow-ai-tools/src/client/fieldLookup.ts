@@ -254,14 +254,27 @@ export function buildFieldLookup(
     }
   }
 
+  const ancestorSensitivity = (
+    canonical: string,
+  ): SensitivityDescriptor | undefined => {
+    let end = canonical.lastIndexOf('.');
+    while (end > 0) {
+      const ancestor = byPath.get(canonical.slice(0, end));
+      if (ancestor?.sensitivity !== undefined) return ancestor.sensitivity;
+      end = canonical.lastIndexOf('.', end - 1);
+    }
+    return undefined;
+  };
+
   const resolveDynamic = (canonical: string): FieldDescriptor | undefined => {
     if (dynamic.length === 0) return undefined;
     const matched = dynamic.filter(entry =>
       matchesDynamicPattern(entry.pattern, canonical, entry.excludedKeys),
     );
-    return matched.length > 0
-      ? toDynamicFieldDescriptor(canonical, matched)
-      : undefined;
+    if (matched.length === 0) return undefined;
+    const desc = toDynamicFieldDescriptor(canonical, matched);
+    const inherited = ancestorSensitivity(canonical);
+    return inherited === undefined ? desc : { ...desc, sensitivity: inherited };
   };
 
   const resolveCandidate = (candidate: string): FieldDescriptor | undefined => {

@@ -11,7 +11,11 @@
  * limitations under the License.
  */
 
-import type { AggregationMetricType } from '@ahoo-wang/wow-client/dsl';
+import {
+  SensitivityLevel,
+  sensitivityLevelOf,
+  type AggregationMetricType,
+} from '@ahoo-wang/wow-client/dsl';
 import {
   DERIVED_FORMAT_STYLES,
   MAX_DERIVED_DECIMALS,
@@ -94,11 +98,16 @@ export function allowsMetricFilterField(
   )
     return false;
   const declared = scope.fields.get(field);
-  return (
-    declared?.sensitivity === undefined ||
-    declared.sensitivity.aggregatable === true ||
-    (!isWithheldField(declared) && declared.sensitivity.aggregatable !== false)
-  );
+  const sensitivity = declared?.sensitivity;
+  if (sensitivity === undefined) return true;
+  if (sensitivity.comparable !== true) return false;
+  if (isWithheldField(declared)) {
+    return (
+      sensitivity.aggregatable === true &&
+      sensitivityLevelOf(sensitivity.level) !== SensitivityLevel.CONFIDENTIAL
+    );
+  }
+  return sensitivity.aggregatable !== false;
 }
 
 export function validateMetrics(

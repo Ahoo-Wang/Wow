@@ -263,6 +263,14 @@ describe('FieldLookup dynamic patterns and enclosing prefix aliases (TB-5)', () 
         types: [QueryValueTypes.OBJECT],
         aliases: ['state.oldContact'],
       }),
+      field('state.secretAttrs', {
+        kind: QueryValueKind.OBJECT,
+        types: [QueryValueTypes.OBJECT],
+        sensitivity: {
+          level: SensitivityLevel.CONFIDENTIAL,
+          comparable: false,
+        },
+      }),
     ],
     dynamic: [
       {
@@ -273,6 +281,14 @@ describe('FieldLookup dynamic patterns and enclosing prefix aliases (TB-5)', () 
         filter: { operators: [] },
         sort: { paged: false, cursor: false },
         excludedKeys: [['color']],
+      },
+      {
+        pattern: 'state.secretAttrs.{key}',
+        types: [QueryValueTypes.STRING],
+        kind: QueryValueKind.SCALAR,
+        nullable: false,
+        filter: { operators: [FilterOperator.EQ] },
+        sort: { paged: false, cursor: false },
       },
       {
         pattern: 'state.matrix.{key}.cell.{key}',
@@ -353,6 +369,29 @@ describe('FieldLookup dynamic patterns and enclosing prefix aliases (TB-5)', () 
       'missingKey',
     );
     expect(warnings).toHaveLength(1);
+  });
+
+  it('inherits nearest declared ancestor sensitivity for dynamic keys', () => {
+    const dynamicSecret = lookup.resolve('state.secretAttrs.token');
+    expect(dynamicSecret?.sensitivity?.level).toBe(
+      SensitivityLevel.CONFIDENTIAL,
+    );
+    expect(
+      validateFilterExpression(
+        {
+          op: FilterOperator.EQ,
+          field: 'state.secretAttrs.token',
+          value: 'abc',
+        },
+        descriptor,
+        lookup,
+      ),
+    ).toEqual([
+      'Field "state.secretAttrs.token" is protected (confidential) and cannot be filtered.',
+    ]);
+    expect(checkAggregatableField('state.secretAttrs.token', lookup)).toContain(
+      'cannot be aggregated',
+    );
   });
 });
 

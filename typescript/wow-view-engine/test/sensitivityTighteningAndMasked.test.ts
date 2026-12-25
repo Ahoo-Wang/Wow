@@ -18,6 +18,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import { allowsMetricFilterField } from '../src/analysis/validateMetrics.js';
 import { narrowDefinition } from '../src/capabilities/index.js';
+import { describedField as matchDescribedField } from '../src/capabilities/match.js';
 import {
   builtinFieldKindRegistry,
   defineView,
@@ -199,6 +200,15 @@ describe('fail-closed sensitivity withholding and masking (TB-2)', () => {
     expect(
       isWithheldField(fieldOf({ level: 'internal', comparable: true })),
     ).toBe(true);
+    expect(
+      isWithheldField({ sensitivity: { comparable: true } as never }),
+    ).toBe(true);
+    expect(
+      isMaskedField(
+        { name: 'contact', sensitivity: { comparable: true } as never },
+        undefined,
+      ),
+    ).toBe(true);
   });
 
   it('treats any non-public sensitivity as masked even without mask', () => {
@@ -255,6 +265,41 @@ describe('fail-closed sensitivity withholding and masking (TB-2)', () => {
       allowsMetricFilterField(
         undefined,
         scopeOf(
+          fieldOf({ level: 'sealed', comparable: true, aggregatable: true }),
+        ),
+        'contact',
+      ),
+    ).toBe(false);
+    expect(
+      allowsMetricFilterField(
+        undefined,
+        scopeOf(
+          fieldOf({
+            level: SensitivityLevel.CONFIDENTIAL,
+            comparable: true,
+            aggregatable: true,
+          }),
+        ),
+        'contact',
+      ),
+    ).toBe(false);
+    expect(
+      allowsMetricFilterField(
+        undefined,
+        scopeOf(
+          fieldOf({
+            level: SensitivityLevel.DISPLAY,
+            comparable: false,
+            aggregatable: true,
+          }),
+        ),
+        'contact',
+      ),
+    ).toBe(false);
+    expect(
+      allowsMetricFilterField(
+        undefined,
+        scopeOf(
           fieldOf({
             level: SensitivityLevel.DISPLAY,
             comparable: true,
@@ -271,6 +316,69 @@ describe('fail-closed sensitivity withholding and masking (TB-2)', () => {
         'contact',
       ),
     ).toBe(true);
+  });
+
+  it('clamps operators, sort, comparable, and sensitive in describedField and narrowDefinition for unknown or non-comparable levels', () => {
+    const base = ordersDescriptor();
+    const sealedDescriptor: QueryModelDescriptor = {
+      ...base,
+      fields: base.fields.map(entry =>
+        entry.path === 'warehouse'
+          ? describedField('warehouse', {
+              sensitivity: {
+                level: 'sealed',
+                comparable: true,
+                aggregatable: true,
+              },
+            })
+          : entry,
+      ),
+    };
+    const matchedSealed = matchDescribedField(sealedDescriptor, 'warehouse');
+    expect(matchedSealed?.operators.size).toBe(0);
+    expect(matchedSealed?.sort).toEqual({ paged: false, cursor: false });
+    expect(matchedSealed?.comparable).toBe(false);
+    expect(matchedSealed?.sensitive).toBe(true);
+
+    const { definition: narrowedSealed } = narrow(
+      ordersDefinition({
+        fields: ordersDefinition().fields.map(field =>
+          field.name === 'warehouse' ? { ...field, sortable: true } : field,
+        ),
+      }),
+      sealedDescriptor,
+    );
+    const narrowedWarehouse = narrowedSealed.fields.find(
+      f => f.name === 'warehouse',
+    );
+    expect(narrowedWarehouse?.operators).toEqual([]);
+    expect(narrowedWarehouse?.sortable).toBe(false);
+    expect(
+      narrowedSealed.analysis?.fields.map(entry => entry.field) ?? [],
+    ).not.toContain('warehouse');
+
+    const nonComparableDisplay: QueryModelDescriptor = {
+      ...base,
+      fields: base.fields.map(entry =>
+        entry.path === 'warehouse'
+          ? describedField('warehouse', {
+              sensitivity: {
+                level: SensitivityLevel.DISPLAY,
+                comparable: false,
+                aggregatable: true,
+              },
+            })
+          : entry,
+      ),
+    };
+    const matchedDisplay = matchDescribedField(
+      nonComparableDisplay,
+      'warehouse',
+    );
+    expect(matchedDisplay?.operators.size).toBe(0);
+    expect(matchedDisplay?.sort).toEqual({ paged: false, cursor: false });
+    expect(matchedDisplay?.comparable).toBe(false);
+    expect(matchedDisplay?.sensitive).toBeUndefined();
   });
 });
 
