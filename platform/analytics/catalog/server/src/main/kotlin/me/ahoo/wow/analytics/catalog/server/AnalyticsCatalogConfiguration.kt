@@ -347,7 +347,8 @@ class AnalyticsCatalogConfiguration {
             inserters != null && (
                 inserters.grantsReadable == false ||
                     inserters.warnedDatabases.isNotEmpty() ||
-                    inserters.hiddenCatalogDatabases.isNotEmpty()
+                    inserters.hiddenCatalogDatabases.isNotEmpty() ||
+                    inserters.failingCatalogDatabases.isNotEmpty()
                 )
 
         internal fun catalogWatchHealth(
@@ -375,6 +376,9 @@ class AnalyticsCatalogConfiguration {
                 }
                 if (inserters.hiddenCatalogDatabases.isNotEmpty()) {
                     builder.withDetail("hiddenCatalogDatabases", inserters.hiddenCatalogDatabases)
+                }
+                if (inserters.failingCatalogDatabases.isNotEmpty()) {
+                    builder.withDetail("failingCatalogDatabases", inserters.failingCatalogDatabases)
                 }
             }
             return builder.build()

@@ -32,7 +32,8 @@ import java.util.concurrent.ConcurrentHashMap
 class ClickHouseCatalogHiddenException(
     val database: String,
     message: String,
-) : IllegalStateException(message)
+    cause: Throwable? = null,
+) : IllegalStateException(message, cause)
 
 /**
  * Tracks per-database `wow_catalog` presence and trustworthiness with TTL caching for confirmed states (`ABSENT`,
@@ -262,8 +263,8 @@ internal class ClickHouseCatalogPresence(
     private fun JsonNode.text(name: String): String = get(name)?.asString().orEmpty()
 
     internal companion object {
-        fun hidden(database: String): ClickHouseCatalogHiddenException =
-            ClickHouseCatalogHiddenException(database, hiddenMessage(database))
+        fun hidden(database: String, cause: Throwable? = null): ClickHouseCatalogHiddenException =
+            ClickHouseCatalogHiddenException(database, hiddenMessage(database), cause)
 
         fun hiddenMessage(database: String): String =
             "Cannot inspect $database.${ClickHouseCatalog.TABLE}: the analytics catalog's ClickHouse account lacks " +

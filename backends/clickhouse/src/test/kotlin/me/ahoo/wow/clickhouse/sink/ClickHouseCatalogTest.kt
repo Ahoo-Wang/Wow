@@ -465,7 +465,7 @@ class ClickHouseCatalogTest {
     @Test
     fun `ADDITIVE_COLUMNS should be empty in 10_0_0 while addColumns stays ready for later format-1 additions`() {
         ClickHouseCatalog.ADDITIVE_COLUMNS.assert().isEmpty()
-        ClickHouseCatalog.lacking(emptyList()).assert().isEmpty()
+        ClickHouseCatalog.lacking(emptyList(), ClickHouseCatalog.ADDITIVE_COLUMNS).assert().isEmpty()
         ClickHouseCatalog.COLUMNS.map { it.name }.assert().contains(
             ClickHouseCatalog.DECLARED_PATHS,
             ClickHouseCatalog.ACCESS_ATTRIBUTES,

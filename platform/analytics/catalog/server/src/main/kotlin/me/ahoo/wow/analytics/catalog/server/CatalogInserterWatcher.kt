@@ -61,6 +61,8 @@ class CatalogInserterWatcher(
         val warnedDatabases: List<String> = emptyList(),
         /** Configured databases whose `wow_catalog` visibility is denied to this account, sorted. */
         val hiddenCatalogDatabases: List<String> = emptyList(),
+        /** Configured databases whose `wow_catalog` existence probe failed with an error, sorted. */
+        val failingCatalogDatabases: List<String> = emptyList(),
     )
 
     private val presence = ClickHouseCatalogPresence(metadataTtl = Duration.ZERO) { sql, params -> rows(sql, params) }
@@ -71,6 +73,7 @@ class CatalogInserterWatcher(
     private val warnedProbeErrors = HashMap<String, String>()
     private var activeWarnedDatabases: List<String> = emptyList()
     private var activeHiddenDatabases: List<String> = emptyList()
+    private var activeFailingDatabases: List<String> = emptyList()
     private var unread: Unread? = null
 
     private data class CatalogDatabaseClassification(
@@ -115,6 +118,7 @@ class CatalogInserterWatcher(
         val hiddenWarnings = activeHiddenDatabases.mapNotNull { database ->
             if (warnedHidden.add(database)) ClickHouseCatalogPresence.hiddenMessage(database) else null
         }
+        activeFailingDatabases = classification.failed.keys.sorted()
         warnedProbeErrors.keys.retainAll(classification.failed.keys)
         val probeWarnings = classification.failed.entries.sortedBy { it.key }.mapNotNull { (database, failure) ->
             val key = failure.javaClass.name
@@ -131,14 +135,10 @@ class CatalogInserterWatcher(
         classification: CatalogDatabaseClassification,
         prefixWarnings: List<String>,
     ): List<String> {
-        val probeError = classification.failed.entries.minByOrNull { it.key }?.value?.javaClass?.name
         if (classification.present.isEmpty()) {
             unread = null
             activeWarnedDatabases = emptyList()
-            publishHealth(
-                grantsReadable = if (probeError != null) false else null,
-                grantsError = probeError,
-            )
+            publishHealth(grantsReadable = null, grantsError = null)
             return prefixWarnings
         }
         val found = others(classification.present)
@@ -148,10 +148,7 @@ class CatalogInserterWatcher(
             if (accounts.isEmpty() || accounts == before) null else warning(database, accounts)
         }
         unread = null
-        publishHealth(
-            grantsReadable = probeError == null,
-            grantsError = probeError,
-        )
+        publishHealth(grantsReadable = true, grantsError = null)
         return prefixWarnings + grantWarnings
     }
 
@@ -179,6 +176,7 @@ class CatalogInserterWatcher(
             grantsError = grantsError,
             warnedDatabases = activeWarnedDatabases,
             hiddenCatalogDatabases = activeHiddenDatabases,
+            failingCatalogDatabases = activeFailingDatabases,
         )
     }
 

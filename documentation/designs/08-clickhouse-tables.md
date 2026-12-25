@@ -85,7 +85,7 @@ ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样
 
 ### 元数据查找以 `ObjectLookup` 区分不存在与无权可见
 
-`system.tables` 省略无权限的表。元数据查找统一经三值 `ObjectLookup`（`Present`/`Absent`/`Hidden`），缺行时用 `EXISTS TABLE` 区分 0/81（缺失）与 497（不可见）：`wow_catalog` 不可见时分析目录拒绝该库并提示授 `SELECT`（不缓存、不拖累他库）；`_state_flat` 底层 `_state` 不可见时按 `DIRECT` 放行并告警一次（授 `SHOW TABLES` 可不读数据校验）。
+`system.tables` 省略无权限的表。元数据查找统一经三值 `ObjectLookup`（`Present`/`Absent`/`Hidden`），缺行时用 `EXISTS TABLE` 区分 0/81（缺失）与 497（不可见）：`wow_catalog` 不可见时分析目录拒绝该库并提示授 `SELECT`（不缓存、不拖累他库）；`_state_flat` 底层 `_state` 不可见时按 `DIRECT` 放行并告警一次（授 `SHOW TABLES` 可不读数据校验；若 `_state` 为 `Distributed` 且 `_state_local` 不可见则仍拒并提示对 `_state_local` 授 `SHOW TABLES`）。
 
 - 没取：把 `system.tables` 无行一律当作表不存在，导致缺授权的 `wow_catalog` 被静默跳过或 `DEFINER` 视图误拒
 - 守住：`ObjectLookupTest` `ClickHouseCatalogVisibilityTest` `ClickHouseCatalogVisibilityIntegrationTest`

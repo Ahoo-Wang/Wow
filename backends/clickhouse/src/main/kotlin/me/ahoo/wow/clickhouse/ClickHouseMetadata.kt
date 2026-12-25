@@ -148,7 +148,7 @@ object ClickHouseMetadata {
     }
 
     /**
-     * Classifies an `EXISTS TABLE` probe [exists] into [ObjectLookup.Present] (`result != 0`), [ObjectLookup.Absent]
+     * Classifies an `EXISTS TABLE` probe [exists] into [ObjectLookup.Present] (`result == 1`), [ObjectLookup.Absent]
      * (`result == 0` or `UNKNOWN_DATABASE` code 81), or [ObjectLookup.Hidden] (`ACCESS_DENIED` code 497). Any other
      * failure or [CancellationException] is rethrown.
      */

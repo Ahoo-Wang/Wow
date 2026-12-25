@@ -57,7 +57,7 @@ internal class ClickHouseCatalogWriter(
     private val instanceId: String,
     private val clock: () -> Long = System::currentTimeMillis,
     private val catalogRefreshEvery: Duration = ClickHouseSink.DEFAULT_CATALOG_REFRESH,
-    private val additiveCatalogColumns: List<ClickHouseColumn> = ClickHouseCatalog.ADDITIVE_COLUMNS,
+    private val additiveCatalogColumns: List<ClickHouseColumn>,
 ) {
     private val catalog by lazy(catalogProvider)
     private val catalogSeq = AtomicLong(0L)

@@ -553,7 +553,13 @@ class ClickHouseSinkRemovedTest {
         statements.hidden += "default.${sink.schema.stateView}"
         advanced.set(true)
 
-        val validator = ClickHouseSinkValidator(sink.schema, statements)
+        val validator = ClickHouseSinkValidator(sink.schema, statements, ClickHouseCatalog.ADDITIVE_COLUMNS)
         validator.checkNotRemoved(ClickHouseSinks.processorOf(2), checkpoints)
+
+        // Under ddl=validate, a grant-hidden table reports missing visibility rather than "does not exist / drop them".
+        val hiddenError = assertThrows<SinkRefusedException> { sink.prepare() }
+        hiddenError.message.assert()
+            .contains(sink.schema.stateView, "not visible", "SHOW TABLES")
+            .doesNotContain("does not exist", "drop them")
     }
 }

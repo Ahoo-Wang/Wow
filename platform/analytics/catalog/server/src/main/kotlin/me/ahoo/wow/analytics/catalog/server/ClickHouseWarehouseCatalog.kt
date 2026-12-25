@@ -71,7 +71,7 @@ class ClickHouseWarehouseCatalog(
 ) : BatchedWarehouseCatalog {
     private val catalogPresence = ClickHouseCatalogPresence(metadataTtl, clock, ::rows)
 
-    /** Backing `_state` / `_state_local` tables whose hidden-visibility warning was already logged by this catalog. */
+    /** Backing `_state` tables whose hidden-visibility warning was already logged by this catalog. */
     private val hiddenBackingLogged: MutableSet<Pair<String, String>> = ConcurrentHashMap.newKeySet()
 
     /** The `Distributed` tables whose definition names no table this reads, each warned of once. */
@@ -219,17 +219,23 @@ class ClickHouseWarehouseCatalog(
                     ObjectLookup.Hidden -> ObjectLookup.Hidden
                 }
             }
-            if (resolved?.lookup == ObjectLookup.Hidden) {
-                if (sinkFormat) warnHiddenBackingState(resolved.database, resolved.table)
-                return TableReadMode.DIRECT to null
+            when (val lookup = resolved?.lookup) {
+                ObjectLookup.Hidden ->
+                    return TableReadMode.UNSUPPORTED to
+                        "reads Distributed table [$backing] whose local table [${resolved.database}.${resolved.table}] " +
+                        "is not visible; grant SHOW TABLES on [${resolved.database}.${resolved.table}]"
+                ObjectLookup.Absent ->
+                    return TableReadMode.UNSUPPORTED to
+                        "reads Distributed table [$backing] whose local table [${resolved.database}.${resolved.table}] " +
+                        "does not exist"
+                is ObjectLookup.Present -> DistributedFinal.evaluate(
+                    backingMeta.engine,
+                    backingMeta.engineFull,
+                    lookup.value.engine,
+                    lookup.value.sortingKey,
+                )
+                null -> DistributedFinal.evaluate(backingMeta.engine, backingMeta.engineFull, null, null)
             }
-            val localMeta = (resolved?.lookup as? ObjectLookup.Present)?.value
-            DistributedFinal.evaluate(
-                backingMeta.engine,
-                backingMeta.engineFull,
-                localMeta?.engine,
-                localMeta?.sortingKey,
-            )
         } else {
             DistributedFinal.evaluate(backingMeta.engine, backingMeta.engineFull)
         }
@@ -253,8 +259,8 @@ class ClickHouseWarehouseCatalog(
     private fun warnHiddenBackingState(database: String, table: String) {
         if (hiddenBackingLogged.add(database to table)) {
             logger.warn {
-                "ClickHouse account lacks metadata visibility on [$database.$table]; skipping backing _state / " +
-                    "_state_local FINAL verification and relying on Sink DDL validation or operator DDL. Run " +
+                "ClickHouse account lacks metadata visibility on [$database.$table]; skipping backing _state " +
+                    "FINAL verification and relying on Sink DDL validation or operator DDL. Run " +
                     "`GRANT SHOW TABLES ON ${ClickHouseSql.qualified(database, table)} TO <account>` to let the " +
                     "catalog verify it."
             }
@@ -473,7 +479,7 @@ class ClickHouseWarehouseCatalog(
     ) {
         catalogPresence.invalidate(database)
         if (ClickHouseFailures.codeOf(failure) == ClickHouseFailures.ACCESS_DENIED_CODE) {
-            throw ClickHouseCatalogPresence.hidden(database)
+            throw ClickHouseCatalogPresence.hidden(database, failure)
         }
         throw failure
     }
@@ -494,7 +500,7 @@ class ClickHouseWarehouseCatalog(
     ) {
         catalogPresence.invalidate(database)
         if (ClickHouseFailures.codeOf(failure) == ClickHouseFailures.ACCESS_DENIED_CODE) {
-            throw ClickHouseCatalogPresence.hidden(database)
+            throw ClickHouseCatalogPresence.hidden(database, failure)
         }
         throw failure
     }

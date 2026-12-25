@@ -27,7 +27,7 @@ import me.ahoo.wow.spi.sink.SinkRefusedException
 internal class ClickHouseSinkValidator(
     private val schema: ClickHouseSinkSchema,
     private val statements: ClickHouseStatements,
-    private val additiveCatalogColumns: List<ClickHouseColumn> = ClickHouseCatalog.ADDITIVE_COLUMNS,
+    private val additiveCatalogColumns: List<ClickHouseColumn>,
 ) {
     /** Whether the flat view was seen as a newer writer's already, so the benign warning logs once. */
     @Volatile
@@ -126,13 +126,36 @@ internal class ClickHouseSinkValidator(
         return schema.expected.all { problemOf(it, newer, initial) == null }
     }
 
-    fun validate(lineage: FlatLineage, snapshot: TableMetadataSnapshot) {
+    suspend fun validate(lineage: FlatLineage, snapshot: TableMetadataSnapshot) {
         val newer = lineage.supersedes(schema.flatFingerprint)
-        val problems = schema.expected.mapNotNull { expected -> problemOf(expected, newer, snapshot) }
+        val hidden = mutableListOf<String>()
+        val problems = mutableListOf<String>()
+        for (expected in schema.expected) {
+            if (snapshot.comment(expected.name) == null &&
+                statements.tableExists(schema.database, expected.name) == ObjectLookup.Hidden
+            ) {
+                hidden += expected.name
+            } else {
+                problemOf(expected, newer, snapshot)?.let { problems += it }
+            }
+        }
+        if (hidden.isNotEmpty()) {
+            throw hiddenRefusal(hidden, problems)
+        }
         if (problems.isNotEmpty()) {
             throw refusal(problems)
         }
         checkSupersededFlatView(lineage, newer, snapshot)
+    }
+
+    private fun hiddenRefusal(hidden: List<String>, problems: List<String>): SinkRefusedException {
+        val hiddenList = hidden.joinToString(", ")
+        val extra = if (problems.isEmpty()) "" else "; other issues: ${problems.joinToString("; ")}"
+        return SinkRefusedException(
+            "The ClickHouse tables of ${schema.type} in ${schema.database} are not visible to this Sink account " +
+                "($hiddenList)$extra. Grant SHOW TABLES (or SELECT) on them so ddl=validate can inspect them, " +
+                "or switch to ddl=none.",
+        )
     }
 
     /** The statement that gives the table [expected] its TTL, or null when it has it or does not exist. */

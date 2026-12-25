@@ -87,8 +87,13 @@ class ClickHouseCatalogRetryTest {
             sink.schema.expected.map { it.name } + ClickHouseCatalog.TABLE,
         )
         val future = listOf(ClickHouseColumn("future_col", "String"))
+        val lineage = FlatLineage(listOf(sink.schema.flatFingerprint))
+        // Control: with no additive columns required, the exact same snapshot is steady state.
+        ClickHouseSinkValidator(sink.schema, statements, emptyList())
+            .isSteadyState(snap, lineage)
+            .assert().isTrue()
         ClickHouseSinkValidator(sink.schema, statements, future)
-            .isSteadyState(snap, FlatLineage.of(sink.schema.flatFingerprint))
+            .isSteadyState(snap, lineage)
             .assert().isFalse()
     }
 
@@ -101,14 +106,10 @@ class ClickHouseCatalogRetryTest {
             statements.create(sink.schema)
 
             // addMissingColumns returns early when wow_catalog lacks format or fingerprint.
+            val entries = { CatalogEntries.of(CatalogFixtures.MANIFEST, aggregate, sink.schema) }
             val future = listOf(ClickHouseColumn("future_col", "String"))
-            val writer = ClickHouseCatalogWriter(
-                sink.schema,
-                statements,
-                { CatalogEntries.of(CatalogFixtures.MANIFEST, aggregate, sink.schema) },
-                "inst-1",
-                additiveCatalogColumns = future,
-            )
+            val writer =
+                ClickHouseCatalogWriter(sink.schema, statements, entries, "inst-1", additiveCatalogColumns = future)
             statements.tables["default.${ClickHouseCatalog.TABLE}"] = listOf(ClickHouseColumn("format", "UInt16"))
             val executedBefore = statements.executed.size
             writer.addMissingColumns()
@@ -119,16 +120,9 @@ class ClickHouseCatalogRetryTest {
             val cancelling = object : ClickHouseStatements by statements {
                 override suspend fun execute(sql: String): Unit = throw CancellationException("cancelled")
             }
-            val cancelWriter = ClickHouseCatalogWriter(
-                sink.schema,
-                cancelling,
-                { CatalogEntries.of(CatalogFixtures.MANIFEST, aggregate, sink.schema) },
-                "inst-1",
-                additiveCatalogColumns = future,
-            )
-            assertThrows<CancellationException> {
-                cancelWriter.addMissingColumns()
-            }
+            val cancelWriter =
+                ClickHouseCatalogWriter(sink.schema, cancelling, entries, "inst-1", additiveCatalogColumns = future)
+            assertThrows<CancellationException> { cancelWriter.addMissingColumns() }
 
             // Diagnostic snapshot inspection failure degrades cleanly to reporting the original error class.
             val failingSnapshot = object : ClickHouseStatements by statements {
@@ -149,6 +143,7 @@ class ClickHouseCatalogRetryTest {
                 failingSnapshot,
                 { CatalogEntries.of(CatalogFixtures.MANIFEST, aggregate, sink.schema) },
                 "inst-1",
+                additiveCatalogColumns = ClickHouseCatalog.ADDITIVE_COLUMNS,
             )
             columnsWriter.describe().assert().isFalse()
             @Suppress("UNCHECKED_CAST")
@@ -172,6 +167,7 @@ class ClickHouseCatalogRetryTest {
                 missingColStatements,
                 { CatalogEntries.of(CatalogFixtures.MANIFEST, aggregate, sink.schema) },
                 "inst-1",
+                additiveCatalogColumns = ClickHouseCatalog.ADDITIVE_COLUMNS,
             )
             engineWriter.describe().assert().isFalse()
             @Suppress("UNCHECKED_CAST")

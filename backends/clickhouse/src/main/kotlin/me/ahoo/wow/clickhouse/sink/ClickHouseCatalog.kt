@@ -232,7 +232,7 @@ object ClickHouseCatalog {
     /** The additive columns of format 1 that [actual] lacks, in canonical order. */
     fun lacking(
         actual: List<ClickHouseColumn>,
-        additive: List<ClickHouseColumn> = ADDITIVE_COLUMNS,
+        additive: List<ClickHouseColumn>,
     ): List<ClickHouseColumn> {
         val present = actual.mapTo(HashSet(actual.size)) { it.name }
         return additive.filter { it.name !in present }
