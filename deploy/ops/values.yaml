@@ -38,7 +38,8 @@ config:
   # X-Forwarded-For with the client's address.
   SERVER_REQUEST_HEADER_FORWARDED_STRATEGY: web-server
 # Contexts whose static topologies ops polls from GET /wow/manifest on each service's internal port every 5 minutes
-# (rendered as SPRING_APPLICATION_JSON so hyphenated context keys keep their hyphens).
+# (rendered as SPRING_APPLICATION_JSON so hyphenated context keys keep their hyphens). Replace or set unused contexts
+# to null in installations that do not deploy the sample eShop services so opsTopology health stays UP.
 settings:
   wow:
     peers:

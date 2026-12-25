@@ -66,6 +66,54 @@ class TopologyContextsTest {
     }
 
     @Test
+    fun `maps non-null context, aggregate, command, and event descriptions into canonical JSON and digest`() {
+        val manifest = Manifest(
+            service = ServiceInfo("billing-service", "2.1.0"),
+            contexts = listOf(
+                ContextManifest(
+                    name = "billing",
+                    description = "Billing domain",
+                    aggregates = listOf(
+                        AggregateManifest(
+                            name = "invoice",
+                            description = "Customer invoice",
+                            state = StateManifest("#/\$defs/InvoiceState"),
+                            commands = listOf(
+                                CommandManifest(
+                                    name = "IssueInvoice",
+                                    schema = "#/\$defs/IssueInvoice",
+                                    creation = Creation.REQUIRED,
+                                    description = "Issues an invoice",
+                                ),
+                            ),
+                            events = listOf(
+                                EventManifest(
+                                    name = "InvoiceIssued",
+                                    revision = 1,
+                                    schema = "#/\$defs/InvoiceIssued",
+                                    description = "Invoice was issued",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val sync = checkNotNull(TopologyContexts.syncCommand(manifest, "billing", 1_700_000_000_000L))
+        sync.context.description.assert().isEqualTo("Billing domain")
+        val agg = sync.context.aggregates.single()
+        agg.description.assert().isEqualTo("Customer invoice")
+        agg.commands.single().description.assert().isEqualTo("Issues an invoice")
+        agg.events.single().description.assert().isEqualTo("Invoice was issued")
+        val canonical = String(TopologyContexts.canonicalBytesOf(sync.context), Charsets.UTF_8)
+        canonical.assert()
+            .contains(""""description":"Billing domain"""")
+            .contains(""""description":"Customer invoice"""")
+            .contains(""""description":"Issues an invoice"""")
+            .contains(""""description":"Invoice was issued"""")
+    }
+
+    @Test
     fun `falls back to context name when manifest service is missing or blank`() {
         val noService = Manifest(contexts = listOf(ContextManifest(name = "inventory")))
         val blankService = Manifest(
@@ -105,6 +153,10 @@ class TopologyContextsTest {
             commands.forEach { cmd ->
                 cmd.service.isNotBlank().assert().isTrue()
                 cmd.digest.length.assert().isEqualTo(64)
+                val source = manifest.contexts.single { it.name == cmd.context.name }
+                cmd.context.description.assert().isEqualTo(source.description)
+                cmd.context.aggregates.map { it.name to it.description }.assert()
+                    .isEqualTo(source.aggregates.map { it.name to it.description })
                 val decoded = WowJson.mapper.readValue(
                     TopologyContexts.canonicalBytesOf(cmd.context),
                     TopologyContext::class.java,

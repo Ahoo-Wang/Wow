@@ -45,6 +45,7 @@ import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerResponse
 import java.time.Clock
+import kotlin.time.Duration
 
 /**
  * The ops service's beans: who calls it, and what each caller may send.
@@ -118,28 +119,14 @@ class OpsConfiguration {
         node: ObjectProvider<ServiceNode>,
         clock: ObjectProvider<Clock>,
         environment: Environment,
-    ): TopologyReader {
-        val service = manifest.ifAvailable?.service?.name?.takeIf { it.isNotBlank() }
-            ?: environment.getProperty("spring.application.name")?.takeIf { it.isNotBlank() }
-            ?: DEFAULT_SERVICE
-        val caller = Caller.ofService(service, Caller.PLATFORM_TENANT)
-        return TopologyReader(
-            ownManifest = { manifest.ifAvailable },
-            peerContexts = { client.ifAvailable?.manifestPeers.orEmpty() },
-            readPeer = { context -> client.getObject().manifestOf(context, caller) },
-            sync = { context, command ->
-                val result = commands.getObject().of(caller).wait(command, context) {
-                    wait(WaitPlan.SNAPSHOT)
-                }
-                check(result.status == CommandResult.Status.SUCCEEDED) {
-                    "SyncTopology for context '$context' ended as ${result.status}" +
-                        result.error?.message?.let { ": $it" }.orEmpty()
-                }
-            },
-            launch = { loop, round -> node.getObject().launchWorker(loop, round) },
-            clock = clock.ifAvailable ?: Clock.systemUTC(),
-        )
-    }
+    ): TopologyReader = newTopologyReader(
+        manifest = manifest,
+        client = client,
+        commands = commands,
+        launch = { loop, round -> node.getObject().launchWorker(loop, round) },
+        clock = clock,
+        environment = environment,
+    )
 
     /** `GET /ops/topology-reads`: in-memory freshness of each context's last good Manifest read on this ops node. */
     @Bean
@@ -166,6 +153,41 @@ class OpsConfiguration {
 
     companion object {
         private const val DEFAULT_SERVICE = "ops-service"
+
+        @Suppress("LongParameterList")
+        internal fun newTopologyReader(
+            manifest: ObjectProvider<Manifest>,
+            client: ObjectProvider<WowClient>,
+            commands: ObjectProvider<CommandClient>,
+            launch: (loop: String, round: suspend () -> Boolean) -> kotlinx.coroutines.Job,
+            clock: ObjectProvider<Clock>,
+            environment: Environment,
+            interval: Duration = TopologyReader.DEFAULT_INTERVAL,
+            retryInterval: Duration = TopologyReader.DEFAULT_RETRY_INTERVAL,
+        ): TopologyReader {
+            val service = manifest.ifAvailable?.service?.name?.takeIf { it.isNotBlank() }
+                ?: environment.getProperty("spring.application.name")?.takeIf { it.isNotBlank() }
+                ?: DEFAULT_SERVICE
+            val caller = Caller.ofService(service, Caller.PLATFORM_TENANT)
+            return TopologyReader(
+                ownManifest = { manifest.ifAvailable },
+                peerContexts = { client.ifAvailable?.manifestPeers.orEmpty() },
+                readPeer = { context -> client.getObject().manifestOf(context, caller) },
+                sync = { context, command ->
+                    val result = commands.getObject().of(caller).wait(command, context) {
+                        wait(WaitPlan.SNAPSHOT)
+                    }
+                    check(result.status == CommandResult.Status.SUCCEEDED) {
+                        "SyncTopology for context '$context' ended as ${result.status}" +
+                            result.error?.message?.let { ": $it" }.orEmpty()
+                    }
+                },
+                launch = launch,
+                interval = interval,
+                retryInterval = retryInterval,
+                clock = clock.ifAvailable ?: Clock.systemUTC(),
+            )
+        }
 
         /**
          * Requires a signed-in caller: in development, a request without a user is no caller here

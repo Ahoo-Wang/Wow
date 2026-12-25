@@ -25,6 +25,9 @@ object TopologyReadFailure {
     /** The peer refused the Manifest request with a non-retryable client error. */
     const val REFUSED: String = "refused"
 
+    /** The peer answered with a malformed or unreadable Manifest payload. */
+    const val INVALID: String = "invalid"
+
     /** The peer answered with a Manifest that does not declare the listed context. */
     const val NOT_SERVED: String = "not-served"
 
@@ -41,8 +44,8 @@ object TopologyReadFailure {
  */
 data class TopologyRead(
     val context: String,
-    val lastReadAt: Long? = null,
-    val failure: String? = null,
+    val lastReadAt: Long?,
+    val failure: String?,
 )
 
 /** Per-context Manifest read freshness on this ops node, ordered by context name. */

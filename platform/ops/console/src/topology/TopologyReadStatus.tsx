@@ -20,6 +20,10 @@ import type { TopologyRecord } from "./topologyGraph.ts";
 import type { TopologyFreshness } from "./topologyService.ts";
 import type { TopologyWords } from "./topologyWords.ts";
 
+function failureLabel(code: string, words: TopologyWords): string {
+  return words.failureLabels[code] ?? code;
+}
+
 export function TopologyStatusBanners({
   hasError,
   errorTitle,
@@ -63,7 +67,7 @@ export function TopologyStatusBanners({
               {words.failingReadsBanner.replace(
                 "{contexts}",
                 freshness.failingReads
-                  .map((r) => `${r.context} (${r.failure})`)
+                  .map((r) => `${r.context} (${failureLabel(r.failure!, words)})`)
                   .join(", "),
               )}
             </AlertDescription>
@@ -94,9 +98,10 @@ function formatFreshness(
   const formatted =
     read.lastReadAt !== null ? new Date(read.lastReadAt).toISOString() : null;
   if (read.failure) {
+    const reason = failureLabel(read.failure, words);
     return formatted
-      ? `${words.freshnessFailed} (${read.failure}) · ${formatted}`
-      : `${words.freshnessFailed} (${read.failure})`;
+      ? `${words.freshnessFailed} (${reason}) · ${formatted}`
+      : `${words.freshnessFailed} (${reason})`;
   }
   return formatted ?? words.freshnessUnknown;
 }

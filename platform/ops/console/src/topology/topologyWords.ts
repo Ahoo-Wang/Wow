@@ -132,6 +132,7 @@ export interface TopologyWords {
   readFailedShort: string;
   readUnknownShort: string;
   notListedShort: string;
+  failureLabels: Readonly<Record<string, string>>;
   creationLabel: string;
   revisionLabel: string;
   httpRoutesHeading: string;
@@ -277,6 +278,13 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     readFailedShort: "Read failed",
     readUnknownShort: "Unread",
     notListedShort: "Unlisted",
+    failureLabels: {
+      unreachable: "unreachable",
+      refused: "refused",
+      invalid: "invalid manifest",
+      "not-served": "context not served",
+      "not-recorded": "not recorded",
+    },
     creationLabel: "creation",
     revisionLabel: "revision",
     httpRoutesHeading: "HTTP Routes",
@@ -420,6 +428,13 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     readFailedShort: "读取失败",
     readUnknownShort: "未读",
     notListedShort: "未列出",
+    failureLabels: {
+      unreachable: "不可达",
+      refused: "被拒绝",
+      invalid: "清单无效",
+      "not-served": "未声明上下文",
+      "not-recorded": "记录失败",
+    },
     creationLabel: "创建策略",
     revisionLabel: "版本",
     httpRoutesHeading: "HTTP 路由",

@@ -14,6 +14,7 @@
 package me.ahoo.wow.ops.server
 
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Creation
@@ -27,7 +28,6 @@ import me.ahoo.wow.api.wire.CallHeader
 import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.api.wire.RequestWire
 import me.ahoo.wow.api.wire.WowHeaders
-import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
@@ -48,13 +48,11 @@ import me.ahoo.wow.ops.api.topology.TopologyStatus
 import me.ahoo.wow.ops.api.topology.TopologySubscription
 import me.ahoo.wow.ops.server.topology.TopologyReadFailure
 import me.ahoo.wow.ops.server.topology.TopologyReader
-import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.ops.testing.FastTopologyPolling
+import me.ahoo.wow.ops.testing.OrderingPeerServer
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.test.server.wowServer
 import org.junit.jupiter.api.Test
-import org.springframework.beans.factory.ObjectProvider
-import org.springframework.context.annotation.Bean
-import org.springframework.context.annotation.Configuration
-import org.springframework.context.annotation.Primary
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
@@ -66,38 +64,8 @@ import kotlin.time.Duration.Companion.milliseconds
  * Static topology pull from peer Manifests over internal HTTP, in-memory freshness on `GET /ops/topology-reads`,
  * `opsTopology` health transitions, snapshot query authorization, and removal by operators.
  */
+@OptIn(InternalWowApi::class)
 class OpsTopologyTest {
-    @Configuration(proxyBeanMethods = false)
-    class FastTopologyPolling {
-        @Bean
-        @Primary
-        @OptIn(InternalWowApi::class)
-        fun fastOpsTopologyReader(
-            manifest: Manifest,
-            client: ObjectProvider<WowClient>,
-            commands: ObjectProvider<CommandClient>,
-            node: ObjectProvider<ServiceNode>,
-        ): TopologyReader {
-            val caller = Caller.ofService("ops-service", Caller.PLATFORM_TENANT)
-            return TopologyReader(
-                ownManifest = { manifest },
-                peerContexts = { client.getObject().manifestPeers },
-                readPeer = { context -> client.getObject().manifestOf(context, caller) },
-                sync = { context, command ->
-                    val result = commands.getObject().of(caller).wait(command, context) {
-                        wait(WaitPlan.SNAPSHOT)
-                    }
-                    check(result.status == CommandResult.Status.SUCCEEDED) {
-                        "SyncTopology for '$context' failed: ${result.status}"
-                    }
-                },
-                launch = { loop, round -> node.getObject().launchWorker(loop, round) },
-                interval = 50.milliseconds,
-                retryInterval = 50.milliseconds,
-            )
-        }
-    }
-
     @Test
     fun `a service syncs its context topology over the internal port, unauthorized callers are refused, and operators remove it`() {
         startOps().use { ops ->
@@ -241,7 +209,38 @@ class OpsTopologyTest {
     }
 
     @Test
-    @OptIn(InternalWowApi::class)
+    fun `production opsTopologyReader bean pulls a real started Wow node's Manifest from its internal port`() {
+        wowServer(
+            OrderingPeerServer::class.java,
+            listOf("dev"),
+            mapOf("wow.log.partitions" to 2),
+        ).use { peer ->
+            // Real Wow internal port requires Wow-Service; a request without it is refused with 403.
+            peer.internal.get("/wow/manifest").status.assert().isEqualTo(FORBIDDEN)
+            startOps(
+                "wow.peers.eshop-ordering.contract" to "manifest",
+                "wow.peers.eshop-ordering.url" to peer.internal.base.toString(),
+                "management.endpoint.health.show-details" to "always",
+            ).use { ops ->
+                eventually("production opsTopologyReader pulled real Wow peer Manifest") {
+                    val stateResp = ops.get("/ops/topology/eshop-ordering/state", Who.VIEWER)
+                    val reads = ops.get(READS_PATH, Who.VIEWER).assertOk().json["contexts"].values()
+                    val ordering = reads.firstOrNull { it["context"].asString() == "eshop-ordering" }
+                    stateResp.status == OK &&
+                        stateResp.json["state"]["service"].asString() == "ops-service" &&
+                        stateResp.json["state"]["version"].asString() == "1.0.0" &&
+                        stateResp.json["state"]["context"]["description"].asString() == "The eShop ordering context" &&
+                        ordering != null &&
+                        ordering["failure"].isNull &&
+                        !ordering["lastReadAt"].isNull
+                }
+                val health = ops.server.http.get("/actuator/health").json
+                health["components"]["opsTopology"]["status"].asString().assert().isEqualTo("UP")
+            }
+        }
+    }
+
+    @Test
     fun `two readers produce one event, a failing peer keeps its last topology, and version rollback restores v1`() {
         startOps().use { ops ->
             val v1Manifest = orderingManifest("1.0.0")
@@ -249,7 +248,6 @@ class OpsTopologyTest {
             val current = AtomicReference<() -> Manifest> { v1Manifest }
             val caller = Caller.ofService("ops-service", Caller.PLATFORM_TENANT)
             val commands = ops.context.getBean(CommandClient::class.java)
-            val node = ops.context.getBean(ServiceNode::class.java)
 
             fun newReader(): TopologyReader = TopologyReader(
                 ownManifest = { Manifest(contexts = emptyList()) },
@@ -259,7 +257,7 @@ class OpsTopologyTest {
                     val result = commands.of(caller).wait(command, context) { wait(WaitPlan.SNAPSHOT) }
                     check(result.status == CommandResult.Status.SUCCEEDED)
                 },
-                launch = { loop, round -> node.launchWorker(loop, round) },
+                launch = { _, _ -> Job() },
                 interval = 0.milliseconds,
                 retryInterval = 0.milliseconds,
             )

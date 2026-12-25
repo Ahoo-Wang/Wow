@@ -13,10 +13,13 @@
 
 package me.ahoo.wow.ops.server.topology
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -32,11 +35,14 @@ import me.ahoo.wow.ops.api.topology.SyncTopology
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.boot.health.contributor.Status
+import tools.jackson.core.exc.StreamReadException
 import java.io.IOException
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -98,7 +104,7 @@ class TopologyReaderTest {
                 TopologyRead("eshop-ordering", 1_700_000_000_000L, null),
                 TopologyRead("ops", 1_700_000_000_000L, null),
             )
-            synced.map { it.first }.assert().containsExactly("eshop-ordering", "ops")
+            synced.map { it.first }.assert().containsExactly("ops", "eshop-ordering")
 
             // Before 5 minutes pass: neither context is due yet.
             time += 4.minutes
@@ -135,14 +141,13 @@ class TopologyReaderTest {
         }
 
     @Test
-    fun `classifies refused, not-served, not-recorded, and timeout failures cleanly without advancing lastReadAt`() =
+    fun `classifies refused, invalid, not-served, not-recorded, and timeout failures cleanly without advancing lastReadAt`() =
         runBlocking {
             val time = TestTimeSource()
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
             var failSync = false
             val reader = TopologyReader(
                 ownManifest = { Manifest(contexts = emptyList()) },
-                peerContexts = { setOf("a-refused", "b-wrong", "c-timeout", "d-sync") },
+                peerContexts = { setOf("a-refused", "b-wrong", "c-timeout", "d-sync", "e-invalid") },
                 readPeer = { ctx ->
                     when (ctx) {
                         "a-refused" -> throw WowProblemException(
@@ -156,13 +161,14 @@ class TopologyReaderTest {
                         "b-wrong" -> peerManifest("someone-else")
                         "c-timeout" -> withTimeout(1.milliseconds) { CompletableDeferred<Manifest>().await() }
                         "d-sync" -> peerManifest("d-sync")
+                        "e-invalid" -> throw StreamReadException(null, "bad json " + "x".repeat(300))
                         else -> error("unexpected $ctx")
                     }
                 },
                 sync = { ctx, _ ->
                     if (failSync && ctx == "d-sync") throw IllegalStateException("store down")
                 },
-                launch = { _, _ -> scope.launch { } },
+                launch = { _, _ -> Job() },
                 interval = 5.minutes,
                 retryInterval = 1.minutes,
                 time = time,
@@ -178,9 +184,102 @@ class TopologyReaderTest {
                 TopologyRead("b-wrong", null, TopologyReadFailure.NOT_SERVED),
                 TopologyRead("c-timeout", null, TopologyReadFailure.UNREACHABLE),
                 TopologyRead("d-sync", null, TopologyReadFailure.NOT_RECORDED),
+                TopologyRead("e-invalid", null, TopologyReadFailure.INVALID),
             )
             reader.stop()
-            scope.cancel()
+        }
+
+    @Test
+    fun `records foreign CancellationException as a failure while rethrowing real loop cancellation`() = runBlocking {
+        val reader = TopologyReader(
+            ownManifest = { Manifest(contexts = emptyList()) },
+            peerContexts = { setOf("a-read-cancel", "b-sync-cancel") },
+            readPeer = { ctx ->
+                if (ctx == "a-read-cancel") {
+                    throw CancellationException("foreign read cancellation")
+                }
+                peerManifest(ctx)
+            },
+            sync = { ctx, _ ->
+                if (ctx == "b-sync-cancel") {
+                    throw CancellationException("foreign sync cancellation")
+                }
+            },
+            launch = { _, _ -> Job() },
+            io = Dispatchers.Unconfined,
+        )
+        reader.start()
+        reader.runRound()
+        reader.reads().contexts.assert().containsExactly(
+            TopologyRead("a-read-cancel", null, TopologyReadFailure.UNREACHABLE),
+            TopologyRead("b-sync-cancel", null, TopologyReadFailure.NOT_RECORDED),
+        )
+        reader.stop()
+
+        val entered = CompletableDeferred<Unit>()
+        val cancellingReader = TopologyReader(
+            ownManifest = { Manifest(contexts = emptyList()) },
+            peerContexts = { setOf("slow") },
+            readPeer = {
+                entered.complete(Unit)
+                CompletableDeferred<Manifest>().await()
+            },
+            sync = { _, _ -> },
+            launch = { _, _ -> Job() },
+            io = Dispatchers.IO,
+        )
+        cancellingReader.start()
+        val job = async { cancellingReader.runRound() }
+        entered.await()
+        job.cancel()
+        assertThrows<CancellationException> { runBlocking { job.await() } }
+        cancellingReader.stop()
+    }
+
+    @Test
+    fun `polls own context first, reads peers concurrently, and reports DEGRADED before slow peers finish`(): Unit =
+        runBlocking {
+            val ownSynced = CompletableDeferred<Unit>()
+            val failRecorded = CompletableDeferred<Unit>()
+            val allSlowEntered = CountDownLatch(3)
+            val releaseSlow = CompletableDeferred<Unit>()
+            val reader = TopologyReader(
+                ownManifest = { ownManifest },
+                peerContexts = { setOf("fast-fail", "slow-1", "slow-2", "slow-3") },
+                readPeer = { ctx ->
+                    if (ctx == "fast-fail") {
+                        throw IOException("peer down")
+                    }
+                    allSlowEntered.countDown()
+                    releaseSlow.await()
+                    peerManifest(ctx)
+                },
+                sync = { ctx, _ ->
+                    if (ctx == "ops") ownSynced.complete(Unit)
+                },
+                launch = { _, _ -> Job() },
+                io = Dispatchers.IO,
+            )
+            reader.start()
+            val round = async { reader.runRound() }
+            try {
+                // Own context finishes immediately without waiting for slow peers.
+                withTimeout(5_000) { ownSynced.await() }
+                // All 3 slow peers enter readPeer concurrently (serial polling would deadlock here).
+                allSlowEntered.await(5, TimeUnit.SECONDS).assert().isTrue()
+                // Health already reports DEGRADED for fast-fail before the slow peers complete the first round.
+                withTimeout(5_000) {
+                    while (reader.health().status != TopologyReader.DEGRADED) {
+                        kotlinx.coroutines.delay(10)
+                    }
+                    failRecorded.complete(Unit)
+                }
+                reader.health().details["failing"].assert().isEqualTo(listOf("fast-fail"))
+            } finally {
+                releaseSlow.complete(Unit)
+                round.await()
+                reader.stop()
+            }
         }
 
     @Test

@@ -70,21 +70,28 @@ export function useTopologyRead(
     return controller.signal;
   }, []);
 
+  const startFreshness = useCallback(
+    (seq: number, signal: AbortSignal) => {
+      void readFreshness(topology, signal).then((freshness) => {
+        if (!mountedRef.current || seq !== loadSeqRef.current) return;
+        setReads(freshness.reads);
+        setReadsUnavailable(freshness.unavailable);
+      });
+    },
+    [topology],
+  );
+
   const load = useCallback(async () => {
     const seq = ++loadSeqRef.current;
     setLoading(true);
     failed(null);
     const signal = startRead();
+    startFreshness(seq, signal);
     try {
-      const [next, freshness] = await Promise.all([
-        topology.list(signal),
-        readFreshness(topology, signal),
-      ]);
+      const next = await topology.list(signal);
       if (!mountedRef.current || seq !== loadSeqRef.current) return;
       setRecords(next.records);
       setCut(next.cut);
-      setReads(freshness.reads);
-      setReadsUnavailable(freshness.unavailable);
     } catch (failure) {
       if (!mountedRef.current || seq !== loadSeqRef.current) return;
       failed(problemText(failure));
@@ -93,19 +100,19 @@ export function useTopologyRead(
         setLoading(false);
       }
     }
-  }, [topology, startRead, failed]);
+  }, [topology, startRead, startFreshness, failed]);
 
   useEffect(() => {
     mountedRef.current = true;
     const seq = ++loadSeqRef.current;
     const signal = startRead();
-    Promise.all([topology.list(signal), readFreshness(topology, signal)])
-      .then(([next, freshness]) => {
+    startFreshness(seq, signal);
+    topology
+      .list(signal)
+      .then((next) => {
         if (!mountedRef.current || seq !== loadSeqRef.current) return;
         setRecords(next.records);
         setCut(next.cut);
-        setReads(freshness.reads);
-        setReadsUnavailable(freshness.unavailable);
         failed(null);
       })
       .catch((failure) => {
@@ -122,7 +129,7 @@ export function useTopologyRead(
       loadSeqRef.current += 1;
       loadAbortRef.current?.abort();
     };
-  }, [topology, startRead, failed]);
+  }, [topology, startRead, startFreshness, failed]);
 
   return { records, reads, readsUnavailable, cut, loading, load, mountedRef };
 }

@@ -16,7 +16,9 @@
 package me.ahoo.wow.ops.server
 
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.reactor.mono
 import kotlinx.coroutines.runBlocking
 import me.ahoo.cosec.api.context.SecurityContext
@@ -31,12 +33,21 @@ import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.client.CommandClient
+import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.cosec.CoSecCommandAuthorizer
 import me.ahoo.wow.kernel.CommandType
+import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.ops.api.parked.RecordParked
 import me.ahoo.wow.ops.api.parked.Retry
+import me.ahoo.wow.ops.server.topology.TopologyReadFailure
+import me.ahoo.wow.ops.server.topology.TopologyReader
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.policy.ReadAction
@@ -48,8 +59,11 @@ import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spring.boot.security.CoSecAuthorizersAutoConfiguration
 import me.ahoo.wow.spring.boot.security.CoSecAutoConfiguration
 import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource
+import org.springframework.core.env.StandardEnvironment
+import java.time.Clock
 import java.util.function.Supplier
 
 @OptIn(
@@ -208,6 +222,43 @@ class OpsConfigurationTest {
                 authorizer.authorize(nobody, entriesRead).assert().isInstanceOf(Authorization.Denied::class.java)
             }
         }
+    }
+
+    @Test
+    fun `newTopologyReader marks a context NOT_RECORDED when SyncTopology does not succeed`(): Unit = runBlocking {
+        val own = Manifest(
+            service = ServiceInfo("ops-service", "1.0.0"),
+            contexts = listOf(ContextManifest(name = "ops")),
+        )
+        val commands = mockk<CommandClient>()
+        val scoped = mockk<CommandClient>()
+        every { commands.of(any()) } returns scoped
+        val failedResult = mockk<CommandResult>()
+        every { failedResult.status } returns CommandResult.Status.FAILED
+        every { failedResult.error } returns ErrorInfo.of("ops.topology.rejected", "simulated refusal")
+        coEvery { scoped.wait(any<CommandRequest<*>>()) } returns failedResult
+        val manifestProvider = mockk<ObjectProvider<Manifest>>()
+        every { manifestProvider.ifAvailable } returns own
+        val clientProvider = mockk<ObjectProvider<WowClient>>()
+        every { clientProvider.ifAvailable } returns null
+        val commandsProvider = mockk<ObjectProvider<CommandClient>>()
+        every { commandsProvider.getObject() } returns commands
+        val clockProvider = mockk<ObjectProvider<Clock>>()
+        every { clockProvider.ifAvailable } returns Clock.systemUTC()
+
+        val reader = OpsConfiguration.newTopologyReader(
+            manifest = manifestProvider,
+            client = clientProvider,
+            commands = commandsProvider,
+            launch = { _, _ -> Job() },
+            clock = clockProvider,
+            environment = StandardEnvironment(),
+        )
+        reader.start()
+        reader.runRound()
+        reader.health().status.assert().isEqualTo(TopologyReader.DEGRADED)
+        reader.reads().contexts.single().failure.assert().isEqualTo(TopologyReadFailure.NOT_RECORDED)
+        reader.stop()
     }
 
     /** A list of the parked entries over HTTP. */

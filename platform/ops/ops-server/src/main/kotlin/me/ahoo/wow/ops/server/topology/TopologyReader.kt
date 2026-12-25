@@ -19,7 +19,14 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
@@ -28,6 +35,7 @@ import me.ahoo.wow.ops.api.topology.SyncTopology
 import org.springframework.boot.health.contributor.Health
 import org.springframework.boot.health.contributor.Status
 import org.springframework.context.SmartLifecycle
+import tools.jackson.core.JacksonException
 import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
@@ -127,30 +135,53 @@ class TopologyReader(
     /** Health of the ops topology reader (`opsTopology`): `UNKNOWN` before first pass, `UP` when all succeed, else `DEGRADED`. */
     fun health(): Health {
         val contexts = trackedContexts
+        val failing = contexts.filter { states[it]?.failure != null }
+        if (failing.isNotEmpty()) {
+            return Health.status(DEGRADED)
+                .withDetail("contexts", contexts.size)
+                .withDetail("failing", failing)
+                .build()
+        }
         if (!attempted) {
             return Health.unknown()
                 .withDetail("reason", "first topology read has not completed yet")
                 .build()
         }
-        val failing = contexts.filter { states[it]?.failure != null }
-        if (failing.isEmpty()) {
-            return Health.up().withDetail("contexts", contexts.size).build()
-        }
-        return Health.status(DEGRADED)
-            .withDetail("contexts", contexts.size)
-            .withDetail("failing", failing)
-            .build()
+        return Health.up().withDetail("contexts", contexts.size).build()
     }
 
     internal suspend fun runRound() {
         withContext(io) {
             val contexts = trackedContexts
+            val localDue = mutableListOf<Pair<String, ContextState>>()
+            val peerDue = mutableListOf<Pair<String, ContextState>>()
             for (context in contexts) {
-                if (!running) return@withContext
                 val current = states[context] ?: ContextState()
                 val due = current.nextDue
                 if (due == null || due.hasPassedNow()) {
-                    pollContext(context, current)
+                    if (context in ownContexts) {
+                        localDue += context to current
+                    } else {
+                        peerDue += context to current
+                    }
+                }
+            }
+            for ((context, state) in localDue) {
+                if (!running) return@withContext
+                pollContext(context, state)
+            }
+            if (peerDue.isNotEmpty() && running) {
+                val permits = Semaphore(MAX_CONCURRENCY)
+                coroutineScope {
+                    peerDue.map { (context, state) ->
+                        async {
+                            permits.withPermit {
+                                if (running) {
+                                    pollContext(context, state)
+                                }
+                            }
+                        }
+                    }.awaitAll()
                 }
             }
             attempted = true
@@ -168,7 +199,9 @@ class TopologyReader(
                 recordFailure(context, previous, TopologyReadFailure.UNREACHABLE, reasonOf(timeout))
                 return
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                currentCoroutineContext().ensureActive()
+                recordFailure(context, previous, TopologyReadFailure.UNREACHABLE, reasonOf(cancelled))
+                return
             } catch (failure: Exception) {
                 recordFailure(context, previous, readFailureCode(failure), reasonOf(failure))
                 return
@@ -193,7 +226,9 @@ class TopologyReader(
             recordFailure(context, previous, TopologyReadFailure.NOT_RECORDED, reasonOf(timeout))
             return
         } catch (cancelled: CancellationException) {
-            throw cancelled
+            currentCoroutineContext().ensureActive()
+            recordFailure(context, previous, TopologyReadFailure.NOT_RECORDED, reasonOf(cancelled))
+            return
         } catch (failure: Exception) {
             recordFailure(context, previous, TopologyReadFailure.NOT_RECORDED, reasonOf(failure))
             return
@@ -238,10 +273,18 @@ class TopologyReader(
             failure.status in HTTP_CLIENT_MIN..HTTP_CLIENT_MAX ->
             TopologyReadFailure.REFUSED
 
+        failure is JacksonException || failure is IllegalArgumentException ->
+            TopologyReadFailure.INVALID
+
         else -> TopologyReadFailure.UNREACHABLE
     }
 
-    private fun reasonOf(failure: Throwable): String = failure.message ?: failure.javaClass.simpleName
+    private fun reasonOf(failure: Throwable): String {
+        val text = failure.message ?: failure.javaClass.simpleName
+        if (text.length <= MAX_REASON) return text
+        val end = if (Character.isHighSurrogate(text[MAX_REASON - 1])) MAX_REASON - 1 else MAX_REASON
+        return text.substring(0, end)
+    }
 
     companion object {
         const val LOOP_NAME: String = "ops topology"
@@ -250,6 +293,8 @@ class TopologyReader(
         val DEGRADED: Status = Status("DEGRADED")
 
         private val MIN_WAIT: Duration = 10.milliseconds
+        private const val MAX_CONCURRENCY = 8
+        private const val MAX_REASON = 256
         private const val DIGEST_SHOWN = 12
         private const val HTTP_CLIENT_MIN = 400
         private const val HTTP_CLIENT_MAX = 499
