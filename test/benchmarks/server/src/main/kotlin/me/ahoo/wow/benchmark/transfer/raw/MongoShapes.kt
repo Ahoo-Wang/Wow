@@ -49,11 +49,13 @@ object MongoShapes {
     ): WriteModel<Document> {
         val tenant = template.getString(TENANT_ID)
         val revision = template.getInteger(STATE_REVISION, 1)
+        val epoch = template.getInteger(CLAIM_EPOCH, 0)
         val fields = Document(template).apply {
             remove("_id")
             remove(STALE_VERSION)
             this[AGGREGATE_ID] = command.id
             this[VERSION] = command.version
+            this[CLAIM_EPOCH] = epoch
             this["last_event_time"] = System.currentTimeMillis()
             if (bigState) this[STATE] = BIG_STATE
         }
@@ -66,10 +68,9 @@ object MongoShapes {
                 UPSERT,
             )
             Update.M1 -> UpdateOneModel(
-                (guardOf(tenant, command, revision) as BsonDocument).append(
-                    STALE_VERSION,
-                    BsonDocument("\$exists", BsonBoolean.FALSE),
-                ),
+                (guardOf(tenant, command, revision) as BsonDocument)
+                    .append(CLAIM_EPOCH, BsonDocument("\$not", BsonDocument("\$gt", BsonInt32(epoch))))
+                    .append(STALE_VERSION, BsonDocument("\$exists", BsonBoolean.FALSE)),
                 Document("\$set", fields.without(TENANT_ID, AGGREGATE_ID)),
                 UPSERT,
             )
@@ -107,6 +108,7 @@ object MongoShapes {
     const val VERSION = "version"
     const val STATE = "state"
     private const val STATE_REVISION = "state_revision"
+    private const val CLAIM_EPOCH = "claim_epoch"
     private const val STALE_VERSION = "stale_version"
     private const val KEY_TENANT = "t"
     private const val KEY_AGGREGATE = "a"

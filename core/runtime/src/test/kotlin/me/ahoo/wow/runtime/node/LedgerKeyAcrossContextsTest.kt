@@ -379,7 +379,7 @@ class LedgerKeyAcrossContextsTest {
     fun `two contexts' built-in wow-snapshot keep their entries apart on one store`(): Unit = runBlocking {
         // The stock context's snapshot store refuses every write: its `wow.snapshot` parks the item.
         val broken = object : SnapshotStore by InMemorySnapshotStore() {
-            override suspend fun save(snapshot: SnapshotRecord): Boolean = throw BoardDown(
+            override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome = throw BoardDown(
                 "The stock's snapshots are down."
             )
 

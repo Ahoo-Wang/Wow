@@ -90,7 +90,7 @@ class CountingEventLog(private val delegate: EventLog, private val counters: Cou
 /** Counts snapshot loads and saves. */
 class CountingSnapshotStore(private val delegate: SnapshotStore, private val counters: Counters) :
     SnapshotStore by delegate {
-    override suspend fun save(snapshot: SnapshotRecord): Boolean {
+    override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
         counters.snapshotSaves.increment()
         return delegate.save(snapshot)
     }

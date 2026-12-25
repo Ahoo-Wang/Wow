@@ -36,11 +36,17 @@ import kotlin.time.Duration.Companion.seconds
  */
 class AccessWalkCreationTest : AccessWalkingFixtures() {
     private val schema = AccessSchema.of(model)
-    private val members = "office#access"
+    private val members = "office#model"
     private val older = "department:integer"
 
-    private suspend fun InMemoryLeaseStore.olderNode() =
-        heartbeat("service", "n-0", "n-0", 30.seconds, setOf("document@${AccessSchema.hashOf(older)}"), members)
+    private suspend fun InMemoryLeaseStore.olderNode() = heartbeat(
+        "service",
+        "n-0",
+        "n-0",
+        30.seconds,
+        setOf(ModelMembership.groupOf(type, 1, older)),
+        members,
+    )
 
     /** Appends the streams of [ids], each moved to [departments] in turn, as a node of this schema commits them. */
     private fun committed(log: InMemoryEventLog, ids: List<String>, vararg departments: String) = runBlocking {
@@ -103,7 +109,7 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
             leases.olderNode()
             unstamped(log, listOf("d-2"), "legal")
             walking.maintain()
-            log.walk(type).assert().isEqualTo(AccessWalk.created(schema))
+            log.walk(type).assert().isEqualTo(AccessWalk.created(schema).joined())
             // Gone: the first run that sees none claims the walk again over the heads, and walks both aggregates.
             leases.leave("service", "n-0", members)
             walking.maintain().assert().isFalse()
@@ -212,13 +218,10 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
             walking.maintain()
             leases.leave("service", "n-0", members)
             // Before this node's next run, a node of another schema claimed the walk in place of the creation's.
-            val other = AccessWalk("other", mapOf(0 to 1L))
-            log.claim(type, other, expected = schema).assert().isTrue()
+            val current = checkNotNull(log.walk(type))
+            val other = current.claimed("other", mapOf(0 to 1L))
+            log.replace(type, current, other).assert().isTrue()
             walking.maintain()
-            log.walk(type).assert().isEqualTo(other)
-            walking.walks().getValue(type).assert().isEqualTo(other)
-            // No node serves it: the next run claims this node's schema in its place, and walks.
-            walking.maintain().assert().isFalse()
             log.walk(type)!!.let {
                 it.schema.assert().isEqualTo(schema)
                 it.completed.assert().isTrue()
@@ -239,7 +242,7 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
             val walking = walking(log, leases)
             committed(log, listOf("d-2"), "legal")
             walking.maintain()
-            log.walk(type).assert().isEqualTo(AccessWalk.created(older))
+            log.walk(type).assert().isEqualTo(AccessWalk.created(older).joined())
             // Gone: this node claims its own schema's walk in that one's place, as for any schema without nodes.
             leases.leave("service", "n-0", members)
             walking.maintain().assert().isFalse()
@@ -275,7 +278,8 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
         // An import appends the type's first streams, without attributes, and claims its walk in place of the one the
         // creation recorded; no node serves it.
         unstamped(log, listOf("d-1", "d-2"), "sales")
-        log.claim(type, AccessWalk(AccessWalk.IMPORTING, emptyMap()), expected = schema).assert().isTrue()
+        val current = checkNotNull(log.walk(type))
+        log.replace(type, current, current.claimed(AccessWalk.IMPORTING, emptyMap())).assert().isTrue()
         walking.maintain()
         walking.maintain()
         log.walk(type)!!.let {
@@ -310,7 +314,7 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
         walking(InMemoryEventLog(), leases).enter(noHeartbeats)
         leases.members("service", members).single().let {
             it.node.assert().isEqualTo("n-1")
-            it.groups.assert().containsExactly("document@${AccessSchema.hashOf(schema)}")
+            it.groups.assert().containsExactly(ModelMembership.groupOf(type, 1, schema))
         }
     }
 }

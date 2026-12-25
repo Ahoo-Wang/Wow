@@ -26,6 +26,7 @@ import me.ahoo.wow.mongo.MongoRules
 import me.ahoo.wow.mongo.UnknownStoredValues
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.ACCESS
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.AGGREGATE_ID
+import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.CLAIM_EPOCH
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.DELETED
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.FIRST_EVENT_TIME
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.FIRST_OPERATOR
@@ -61,15 +62,21 @@ internal object MongoSnapshotReads {
     /** The schedule values of a later version this JVM's snapshot stores read, each warned of once. */
     val unknown = UnknownStoredValues("the snapshots")
 
-    /** What a rebuild scan reads of each snapshot: its key without the redundant `_id`, and what makes it pending. */
+    /** What a rebuild scan reads of each snapshot: its key and the four tag fields without the redundant `_id`. */
     val PENDING_PROJECTION: Bson = Projections.fields(
-        Projections.include(TENANT_ID, AGGREGATE_ID, STATE_REVISION, STALE_VERSION),
+        Projections.include(TENANT_ID, AGGREGATE_ID, VERSION, CLAIM_EPOCH, SCHEMA_FINGERPRINT, STALE_VERSION),
         Projections.excludeId(),
     )
 
-    /** What a save reads of the document it replaces: the stale mark alone. */
-    val STALE_PROJECTION: Bson = Projections.fields(
-        Projections.include(STALE_VERSION),
+    /** What a save reads of the document it replaces: its claim epoch and stale mark. */
+    val BEFORE_SAVE_PROJECTION: Bson = Projections.fields(
+        Projections.include(CLAIM_EPOCH, STALE_VERSION),
+        Projections.excludeId(),
+    )
+
+    /** What a refused save inspects to classify `Refused` vs `RefusedPending` or detect a rollback retry race. */
+    val BEFORE_REFUSE_PROJECTION: Bson = Projections.fields(
+        Projections.include(VERSION, STATE_REVISION, CLAIM_EPOCH, STALE_VERSION),
         Projections.excludeId(),
     )
 
@@ -165,6 +172,8 @@ internal object MongoSnapshotReads {
             firstOperator = MongoOperators.of(document.get(FIRST_OPERATOR, Document::class.java)),
             schedules = schedules,
             stateRevision = document.getInteger(STATE_REVISION),
+            epoch = (document[CLAIM_EPOCH] as Number?)?.toInt() ?: 0,
+            staleVersion = (document[STALE_VERSION] as Number?)?.toInt(),
         )
     }
 }

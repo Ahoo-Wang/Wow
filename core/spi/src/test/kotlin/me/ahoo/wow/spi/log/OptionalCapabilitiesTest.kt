@@ -18,13 +18,13 @@ import kotlinx.coroutines.flow.emptyFlow
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.spi.snapshot.SnapshotRecord
-import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.access.AccessStamps
+import me.ahoo.wow.spi.access.AccessWalks
 import org.junit.jupiter.api.Test
 
 /** A backend that implements only what it must has none of the optional capabilities (finding R5.B-9). */
 class OptionalCapabilitiesTest {
-    private object Required : EventLog, SnapshotStore {
+    private object Required : EventLog {
         override val partitions: Int = 1
 
         override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome = error("unused")
@@ -51,14 +51,12 @@ class OptionalCapabilitiesTest {
         override suspend fun appendedElsewhere(cursors: Map<Int, Long>): Set<Int> = emptySet()
 
         override suspend fun handedOff(partition: Int) = Unit
-
-        override suspend fun save(snapshot: SnapshotRecord): Boolean = false
-
-        override suspend fun load(ref: AggregateRef): SnapshotRecord? = null
     }
 
     @Test
-    fun `a snapshot store cannot rebuild unless it says otherwise`() {
-        Required.rebuilds.assert().isNull()
+    fun `an event log carries no optional access capability unless it implements it`() {
+        val log: EventLog = Required
+        (log is AccessStamps).assert().isFalse()
+        (log is AccessWalks).assert().isFalse()
     }
 }

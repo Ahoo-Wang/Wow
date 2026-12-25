@@ -20,6 +20,7 @@ import me.ahoo.wow.postgres.PostgresEventLog
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.tck.EventQueryBackendSpec
+import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 
@@ -50,7 +51,7 @@ class PostgresIcuLocaleEventQueryBackendTest : EventQueryBackendSpec() {
         from: Int,
         until: Int,
     ): Boolean {
-        log().stamp(ref, access, asOf, from, until)
+        log().stamp(AccessStamp(ref, access, asOf, epoch = 1, from = from, until = until))
         return true
     }
 

@@ -40,10 +40,12 @@ import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationRow
 import me.ahoo.wow.spi.reservation.ReservationScope
+import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotFill.BACKFILL
 import me.ahoo.wow.spi.snapshot.SnapshotFill.SUBSCRIPTION
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
@@ -187,6 +189,11 @@ class RecordValuesTest {
     fun `the snapshot, state and wait records are values`() {
         valueSemantics({ snapshot() }, snapshot(2))
         snapshot().copyWith(version = 2).assert().isEqualTo(snapshot(2))
+        valueSemantics({ SnapshotTag.of(1, 0, "f") }, SnapshotTag.of(1, 1, "f"))
+        valueSemantics(
+            { PendingSnapshot.of(ref, SnapshotTag.of(1, 0, "f")) },
+            PendingSnapshot.of(ref, SnapshotTag.of(2, 0, "f")),
+        )
         valueSemantics(
             { SnapshotTable.of(1, fill = SUBSCRIPTION) },
             SnapshotTable.of(1, rebuilding = true, fill = SUBSCRIPTION),

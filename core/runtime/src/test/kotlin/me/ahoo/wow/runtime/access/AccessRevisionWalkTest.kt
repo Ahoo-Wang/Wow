@@ -15,7 +15,6 @@ package me.ahoo.wow.runtime.access
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.kernel.AggregateModel
@@ -26,7 +25,6 @@ import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
-import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -51,7 +49,6 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
         model: AggregateModel<*>,
         node: String = "n-1",
         leases: InMemoryLeaseStore = InMemoryLeaseStore(),
-        snapshots: AccessSnapshots = AccessSnapshots.NONE,
     ) = AccessWalking(
         "office",
         LeaseGroup.of("service", "office"),
@@ -61,7 +58,6 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
         { log },
         leases,
         options,
-        snapshots = snapshots,
         time = walkTime,
     )
 
@@ -86,15 +82,11 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
         }
 
     @Test
-    fun `a raised revision claims the walk again, and the history and snapshots take what the state derives now`(): Unit =
+    fun `a raised revision claims the walk again, and the history takes what the state derives now`(): Unit =
         runBlocking {
             val log = walkedAsWritten()
             val raised = upperCased(revision = 2)
-            val rewritten = ArrayList<Pair<AggregateRef, Map<String, Any?>>>()
-            val snapshots = AccessSnapshots { ref, history ->
-                rewritten += ref to Kernel(log).accessOf(raised, history.state.state)
-            }
-            node(log, raised, snapshots = snapshots).maintain()
+            node(log, raised).maintain()
             log.walk(type)!!.let {
                 it.schema.assert().isEqualTo("department:string;revision=2")
                 it.walked.assert().isEqualTo(2)
@@ -103,10 +95,6 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
             listOf("d-1", "d-2").forEach { id ->
                 history(log, id).assert().containsExactly(access("LEGAL"), access("LEGAL"))
             }
-            rewritten.assert().containsExactlyInAnyOrder(
-                type.ref("tenant", "d-1") to mapOf("department" to "LEGAL"),
-                type.ref("tenant", "d-2") to mapOf("department" to "LEGAL"),
-            )
         }
 
     @Test
@@ -141,15 +129,16 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
                 val leases = InMemoryLeaseStore()
                 val log = walkedAsWritten(leases)
                 val schema = AccessSchema.of(upperCased(revision = 2))
-                val before = AccessWalk(schema, mapOf(0 to 4L), completed = completed)
-                log.claim(type, before, expected = AccessSchema.of(model)).assert().isTrue()
+                val current = checkNotNull(log.walk(type))
+                val before = current.claimed(schema, mapOf(0 to 4L), completed = completed)
+                log.replace(type, current, before).assert().isTrue()
                 val earlier = node(log, upperCased(revision = 2), "n-2", leases)
                 earlier.enter(noHeartbeats)
 
                 val raised = node(log, upperCased(revision = 3), "n-3", leases)
                 raised.enter(noHeartbeats)
                 raised.maintain()
-                log.walk(type).assert().isEqualTo(before)
+                log.walk(type)!!.schema.assert().isEqualTo(schema)
                 raised.pending(type).assert().isTrue()
 
                 earlier.stop()
@@ -215,8 +204,7 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
             val stateSink = object : AccessStamps {
                 override val stampsHistory: Boolean get() = false
 
-                override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int) =
-                    error("Batched via stampAll.")
+                override suspend fun stamp(stamp: AccessStamp) = error("Batched via stampAll.")
 
                 override suspend fun stampAll(stamps: List<AccessStamp>): Int {
                     if (failSink) {

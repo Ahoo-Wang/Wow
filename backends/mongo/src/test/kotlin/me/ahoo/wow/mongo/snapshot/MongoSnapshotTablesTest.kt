@@ -105,15 +105,21 @@ class MongoSnapshotTablesTest {
         }
     }
 
-    /** A record as this version's claim writes it, at [generation], and [removed] as a mark writes it. */
+    /** A record as this version's replace writes it, at [generation], and [removed] as a mark writes it. */
     private fun record(generation: Int = 1, removed: Boolean = false) = Document("_id", STRUCTURE)
-        .append("revision", 1).append("rebuilding", false).append("backfilled", true)
-        .append("fill", WireNames.of(SnapshotFill.SUBSCRIPTION)).append("generation", generation)
+        .append("revision", 1)
+        .append("access_schema", "region:string")
+        .append("epoch", 1)
+        .append("rebuilding", false)
+        .append("backfilled", true)
+        .append("fill", WireNames.of(SnapshotFill.SUBSCRIPTION))
+        .append("generation", generation)
+        .append("marks", 0L)
         .append("removed", removed)
 
     /**
-     * What [reader] reads of a registry whose one record is [record]: every read of a call finds it, a claim finds it
-     * there already, and a write lands on it.
+     * What [reader] reads of a registry whose one record is [record]: every read of a call finds it, and a write lands
+     * on it.
      */
     private fun read(reader: String, record: Document): Any? {
         val database = database(listOf(record))
@@ -124,10 +130,6 @@ class MongoSnapshotTablesTest {
         val registry = MongoSnapshotTables(database, Ddl.VALIDATE, STORE)
         return when (reader) {
             CHECKED -> registry.checked(STRUCTURE)
-            CLAIM -> registry.claim(STRUCTURE, 1, SnapshotFill.SUBSCRIPTION, lower = false)
-            RENEW -> registry.renew(STRUCTURE, 2) {}
-            MARK_BACKFILLED -> registry.markBackfilled(STRUCTURE, 1, 1)
-            MARK -> registry.mark(STRUCTURE, 1, rebuilding = null, backfilled = null)
             REMOVED_UNDER ->
                 MongoSnapshotTables.removedUnder(database(listOf(record), listOf(listOf(OWNER_INDEX))), STRUCTURE)
             else -> error("No reader $reader.")
@@ -223,23 +225,24 @@ class MongoSnapshotTablesTest {
         private const val DUPLICATE_KEY = 11000
 
         private const val CHECKED = "checked"
-        private const val CLAIM = "claim"
-        private const val RENEW = "renew"
-        private const val MARK_BACKFILLED = "markBackfilled"
-        private const val MARK = "mark"
         private const val REMOVED_UNDER = "removedUnder"
-        private val READERS = listOf(CHECKED, CLAIM, RENEW, MARK_BACKFILLED, MARK, REMOVED_UNDER)
+        private val READERS = listOf(CHECKED, REMOVED_UNDER)
 
         /** Each defect of a record: the field it names, and the change of a record this version wrote. */
         private val DEFECTS: Map<String, Pair<String, (Document) -> Unit>> = mapOf(
             "no generation" to ("generation" to without("generation", "removed")),
             "no revision" to ("revision" to without("revision")),
+            "no access_schema" to ("access_schema" to without("access_schema")),
+            "no epoch" to ("epoch" to without("epoch")),
             "no rebuilding" to ("rebuilding" to without("rebuilding")),
             "no backfilled" to ("backfilled" to without("backfilled")),
             "no fill" to ("fill" to without("fill")),
+            "no marks" to ("marks" to without("marks")),
             "generation null" to ("generation" to holding("generation", null)),
             "generation a string" to ("generation" to holding("generation", "1")),
             "revision a long" to ("revision" to holding("revision", 1L)),
+            "epoch a long" to ("epoch" to holding("epoch", 1L)),
+            "marks an int" to ("marks" to holding("marks", 1)),
             "rebuilding a string" to ("rebuilding" to holding("rebuilding", "false")),
             "removed a string" to ("removed" to holding("removed", "false")),
         )

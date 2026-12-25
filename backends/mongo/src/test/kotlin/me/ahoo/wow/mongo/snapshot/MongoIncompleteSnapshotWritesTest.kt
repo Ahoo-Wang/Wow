@@ -46,8 +46,12 @@ class MongoIncompleteSnapshotWritesTest {
 
     @Test
     fun `a batch should write an incomplete snapshot over a marked document, and a complete one over none`() {
-        MongoSnapshotWrites.unmarkedGuardOf(incomplete).assert().isEqualTo(MongoSnapshotWrites.guardOf(incomplete))
-        MongoSnapshotWrites.unmarkedGuardOf(complete).assert().containsKey(STALE_VERSION)
+        val incompleteGuard = MongoSnapshotWrites.unmarkedGuardOf(incomplete)
+        incompleteGuard.assert().doesNotContainKey(STALE_VERSION)
+        incompleteGuard.assert().containsKey(MongoSnapshotStore.CLAIM_EPOCH)
+        val completeGuard = MongoSnapshotWrites.unmarkedGuardOf(complete)
+        completeGuard.assert().containsKey(STALE_VERSION)
+        completeGuard.assert().containsKey(MongoSnapshotStore.CLAIM_EPOCH)
     }
 
     @Test
@@ -55,8 +59,8 @@ class MongoIncompleteSnapshotWritesTest {
         MongoSnapshotWrites.clearGuardOf(complete, null).assert().isNull()
         MongoSnapshotWrites.clearGuardOf(complete, 6).assert().isNull()
         MongoSnapshotWrites.clearGuardOf(incomplete, 5).assert().isNull()
-        val guard = MongoSnapshotWrites.clearGuardOf(complete, 5) as BsonDocument
+        val guard = MongoSnapshotWrites.clearGuardOf(complete, 3) as BsonDocument
         guard.getString(SCHEMA_FINGERPRINT).value.assert().isEqualTo(complete.schemaFingerprint)
-        guard[STALE_VERSION].assert().isEqualTo(BsonDocument("\$lte", BsonInt32(5)))
+        guard[STALE_VERSION].assert().isEqualTo(BsonInt32(3))
     }
 }

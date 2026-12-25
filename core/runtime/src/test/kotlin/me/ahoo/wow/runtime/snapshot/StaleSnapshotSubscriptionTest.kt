@@ -102,7 +102,7 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
                 operator = lostCreator,
                 firstOperator = lostCreator,
             ),
-        ).assert().isTrue()
+        ).written.assert().isTrue()
 
         LoggedEvents.of<SnapshotSubscription>().use { logged ->
             committedElsewhere(3)
@@ -145,7 +145,7 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
                 operator = lostCreator,
                 firstOperator = lostCreator,
             ),
-        ).assert().isTrue()
+        ).written.assert().isTrue()
         committedElsewhere(3)
         committedElsewhere(4)
         val fourth = log.read(ref("a"), 4, 4).toList().single()
@@ -218,7 +218,7 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
                     operator = lostCreator,
                     firstOperator = lostCreator,
                 ),
-            ).assert().isTrue()
+            ).written.assert().isTrue()
 
             val restarted = SnapshotSubscription("shop", listOf(counter), store, kernel, log, codec)
             val resumed = runtime(

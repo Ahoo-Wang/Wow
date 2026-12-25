@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events_local` ON CLUSTE
     `state` String CODEC(ZSTD(1)),
     `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
-    `access_as_of` UInt32 CODEC(Delta, ZSTD(1))
+    `access_as_of` UInt32 CODEC(Delta, ZSTD(1)),
+    `access_as_of_epoch` UInt32 CODEC(Delta, ZSTD(1))
 )
 ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/{database}/{table}', '{replica}')
 PARTITION BY toYYYYMM(commit_time)
@@ -57,8 +58,8 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_local` ON CLUSTER '{clu
     `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
     `access_as_of` UInt32 CODEC(Delta, ZSTD(1)),
-    `access_is_stamp` Bool,
-    `replacing_order` UInt64 MATERIALIZED bitOr(bitShiftLeft(toUInt64(version), 32), bitOr(bitShiftLeft(toUInt64(access_as_of), 1), toUInt64(access_is_stamp))) COMMENT 'wow:9162d95f6db48498',
+    `access_as_of_epoch` UInt32 CODEC(Delta, ZSTD(1)),
+    `replacing_order` UInt128 MATERIALIZED bitOr(bitShiftLeft(toUInt128(version), 64), bitOr(bitShiftLeft(toUInt128(access_as_of), 32), toUInt128(access_as_of_epoch))) COMMENT 'wow:566a5e8e0c7317c8',
     `access_owner` Nullable(String) MATERIALIZED JSONExtract(access, 'owner', 'Nullable(String)') COMMENT 'wow:cb2ca92a12a84185',
     `access_space` Nullable(String) MATERIALIZED JSONExtract(access, 'space', 'Nullable(String)') COMMENT 'wow:d04ee76ae254029d',
     `status` String MATERIALIZED JSONExtractString(state, 'status') COMMENT 'wow:7770d215250c3cc1',
@@ -120,7 +121,7 @@ COMMENT 'wow-sink-format:1';
 
 -- The views run on every node, from its own shard's local tables.
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__state_mv` ON CLUSTER '{cluster}' TO `default`.`shop__order__state_local` AS
-(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers, access_as_of
+(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers, access_as_of, access_as_of_epoch
 FROM `default`.`shop__order__state_events_local`)
 COMMENT 'wow-sink-format:1';
 

@@ -206,7 +206,7 @@ The stores create their collections and indexes on first use, named as on Postgr
 | `wow_log_aggregate` | Which aggregate collections each context's log has |
 | `wow_claim__<context>__<aggregate>` | The claims of the creations of one aggregate type that name no aggregate id, when the type's generator cannot aim at a partition: one document per (tenant, request id), the id every attempt of the request takes |
 | `wow_snapshot__<context>__<aggregate>` | One document per aggregate: its latest snapshot, whose `_id` is `{t: tenant, a: aggregate id}` |
-| `wow_snapshot_table` | The state revision each snapshot collection holds, whether it caught up with the log, who fills it from the log's beginning, and the generation it was last filled at |
+| `wow_snapshot_table` | The state revision, access schema, claim epoch, mark count, catch-up state, initial fill mode, and generation of each snapshot collection |
 | `wow_timer__<context>__<aggregate>` | The scheduled commands of one aggregate type, one document per timer, each in its owner's partition |
 | `wow_timer_aggregate` | Which timer collections each context has; the due read unions them in one aggregation |
 | `wow_checkpoint`, `wow_lease`, `wow_lease_member` | Where each subscription stands, per incarnation of a topic it reads, and which node owns which partition |

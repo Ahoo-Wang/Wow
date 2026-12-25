@@ -70,6 +70,7 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 | `scope` | 这次提交之后聚合的所有者和空间。 |
 | `access` | 聚合的访问属性（`owner` 与 `space` 也在其中）：先是这次提交之后的值，之后随属性变化保持为当前值；未盖章的流为 null。 |
 | `accessVersion` | `access` 所属的版本：随提交写入时是这次提交自己的版本，之后某次提交改变了属性时是那次提交的版本。属性的每一份副本（日志、流的索引、Sink 的表）都保留版本更晚的那一份；与 `access` 一同为 null。 |
+| `accessEpoch` | 写入 `access` 时所属访问属性遍历认领的纪元（尚未认领时为 `0`）。同一 `accessVersion` 的两次盖章以纪元更高者为准。 |
 | `causation` | 命令所属的链，如果它是 Saga 发出的。 |
 | `headers` | 准入记录的请求事实，例如 `app_id`。 |
 | `operator` | 提交以谁的名义记录；匿名调用方为 null。 |
@@ -161,6 +162,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
     "deleted": false,
     "access": null,
     "accessVersion": null,
+    "accessEpoch": 0,
     "causation": null,
     "headers": {
       "app_id": "teller-app"
@@ -476,12 +478,14 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | `state` | 序列化的状态。 |
 | `schemaFingerprint` | 状态的 JSON 形状的指纹，16 个十六进制字符，与状态视图的相同。计算状态的节点如果略过了事件里它的类不认识的字段，后面接着它们的名字：`7c1f0a9be2d45386 without OrderPlaced:com.shop.OrderPlaced.discount`，即事件、缺这个字段的类和字段，按名字排序，以逗号加空格分隔；超过 128 个时写 `without *`。这三部分里的 `%`、`:`、`,`、`*`、空格、制表符和换行，都写成 `%` 加两位大写十六进制数（逗号是 `%2C`）；字段里的 `.` 也这样写，所以最后一个 `.` 之前是类。只有自己也略过其中每一个字段的节点，才从这样的状态开始（[旧节点怎样对待新字段](../guide/event-evolution#what-an-older-node-does-with-a-new-field)）。 |
 | `stateRevision` | 写入快照时聚合的状态修订号。修订号较低的快照绝不替换修订号较高的快照。 |
+| `epoch` | 写入快照时所属快照表认领的纪元（尚未认领时为 `0`）。重建会扫过所有 `epoch` 不等于当前表认领纪元的行。 |
+| `staleVersion` | 存储层在保存未能覆盖该行或写入了不完整快照时设置的只读过时标记；干净时为 null。重建在重写至不低于该版本时将其清除。 |
 | `scope`、`access`、`deleted` | 截至最后一次提交，聚合的所有者和空间、声明的访问属性和删除标记。 |
 | `firstEventTime`、`lastEventTime` | 它第一次和最后一次提交的时间。 |
 | `operator`、`firstOperator` | 它最后一次和第一次提交的操作人。 |
 | `schedules` | 它保持的定时，每条规则按它的键。 |
 
-`snapshot` 查询模型把它们作为系统字段读取，并展开为：`tenantId`、`aggregateId`、`version`、`ownerId`、`spaceId`、`deleted`、`access`、`firstEventTime`、`lastEventTime`、`operator`、`firstOperator`、`schedules` 和 `state`；`schemaFingerprint` 和 `stateRevision` 不在其中。
+`snapshot` 查询模型把它们作为系统字段读取，并展开为：`tenantId`、`aggregateId`、`version`、`ownerId`、`spaceId`、`deleted`、`access`、`firstEventTime`、`lastEventTime`、`operator`、`firstOperator`、`schedules` 和 `state`；`schemaFingerprint`、`stateRevision`、`epoch` 和 `staleVersion` 不在其中。
 
 ## 分区 {#partitioning}
 

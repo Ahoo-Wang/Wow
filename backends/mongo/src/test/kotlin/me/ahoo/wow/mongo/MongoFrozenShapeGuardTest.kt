@@ -78,6 +78,7 @@ import me.ahoo.wow.spi.reservation.ReservationRow
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
@@ -170,10 +171,12 @@ class MongoFrozenShapeGuardTest {
                 MongoLogAccess.documentOf(
                     AccessWalk(
                         schema = "v2-schema",
+                        epoch = 2,
                         heads = mapOf(2 to 19L, 0 to 41L),
                         cursor = "0/t1/ord-5",
                         walked = 1200L,
                         completed = false,
+                        crossings = 1,
                     ),
                 ),
             ),
@@ -275,6 +278,7 @@ class MongoFrozenShapeGuardTest {
                 "empty" to null,
             ),
             accessVersion = 2,
+            accessEpoch = 3,
             keyChanges = KeyChanges.of(
                 reserved = listOf(
                     ReservationKey("order-no", ORDER_NO.digestOf("ORD-1")),
@@ -371,6 +375,7 @@ class MongoFrozenShapeGuardTest {
                 "daily" to ScheduleRule.Cron("0 0 9 * * *", timeZone = "UTC"),
             ),
             stateRevision = 2,
+            epoch = 3,
         )
         var registryInserted: Document? = null
         val tablesCollection = mockk<MongoCollection<Document>>(relaxed = true) {
@@ -392,12 +397,16 @@ class MongoFrozenShapeGuardTest {
             every { getCollection(MongoFormat.COLLECTION) } returns formatCollection
             every { listCollectionNames() } returns listCollectionNamesOf(emptyList())
         }
-        MongoSnapshotTables(db, Ddl.NONE, "mongo").claim(
-            structure = MongoSnapshotStore.collectionName(CONTEXT, AGGREGATE),
+        val table = SnapshotTable(
             revision = 2,
+            accessSchema = "region:string",
+            epoch = 1,
+            rebuilding = true,
+            backfilled = false,
             fill = SnapshotFill.BACKFILL,
-            lower = false,
         )
+        MongoSnapshotTables(db, Ddl.NONE, "mongo")
+            .replace(MongoSnapshotStore.collectionName(CONTEXT, AGGREGATE), before = null, after = table)
         return linkedMapOf(
             "id" to extendedJson(MongoSnapshotStore.keyOf(snapshot.ref)),
             "guard" to extendedJson(MongoSnapshotWrites.guardOf(snapshot)),

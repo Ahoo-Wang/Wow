@@ -26,6 +26,7 @@ import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.store.QueryIndexNames
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.store.StoreConfig
 import org.junit.jupiter.api.Test
 import java.util.UUID
@@ -45,8 +46,20 @@ class MongoSnapshotQueryIndexHandleTest {
             val sent = recording.sent
             val type = AggregateType("it_" + UUID.randomUUID().toString().replace("-", "").take(12), "order")
             // The table is claimed, by a node of the store: its record and its collection exist.
-            MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
-                .claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
+            val snapshots = MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
+            snapshots.prepare(type)
+            snapshots.replace(
+                type,
+                before = null,
+                after = SnapshotTable(
+                    1,
+                    "",
+                    1,
+                    rebuilding = false,
+                    backfilled = false,
+                    fill = SnapshotFill.SUBSCRIPTION
+                ),
+            ).assert().isTrue()
             val store = MongoStore(
                 StoreConfig.of("main", MongoStoreProvider.TYPE),
                 client,

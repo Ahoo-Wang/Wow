@@ -63,7 +63,12 @@ internal class PostgresLogRows(private val context: String) {
             statement.setBoolean(index++, operator.actedElsewhere)
         }
         statement.setNullableString(index++, stream.access?.let(PostgresLogAccessColumn::text))
-        stream.accessVersion?.let { statement.setInt(index, it) } ?: statement.setNull(index, Types.INTEGER)
+        stream.accessVersion?.let { statement.setInt(index++, it) } ?: statement.setNull(index++, Types.INTEGER)
+        if (stream.accessVersion != null || stream.accessEpoch > 0) {
+            statement.setInt(index, stream.accessEpoch)
+        } else {
+            statement.setNull(index, Types.INTEGER)
+        }
     }
 
     /**
@@ -100,6 +105,7 @@ internal class PostgresLogRows(private val context: String) {
         private val operatorActedElsewhere = arrayOfNulls<Boolean>(size)
         private val accesses = arrayOfNulls<String>(size)
         private val accessVersions = arrayOfNulls<Int>(size)
+        private val accessEpochs = arrayOfNulls<Int>(size)
 
         fun fill(i: Int, append: Append) {
             val stream = append.stream
@@ -128,6 +134,7 @@ internal class PostgresLogRows(private val context: String) {
             }
             accesses[i] = stream.access?.let(PostgresLogAccessColumn::text)
             accessVersions[i] = stream.accessVersion
+            accessEpochs[i] = stream.accessEpoch.takeIf { it > 0 || stream.accessVersion != null }
         }
 
         fun bind(statement: PreparedStatement, connection: Connection, first: Int) {
@@ -152,7 +159,8 @@ internal class PostgresLogRows(private val context: String) {
             statement.setArray(index++, connection.createArrayOf("text", operatorTenantIds))
             statement.setArray(index++, connection.createArrayOf("bool", operatorActedElsewhere))
             statement.setArray(index++, connection.createArrayOf("text", accesses))
-            statement.setArray(index, connection.createArrayOf("int4", accessVersions))
+            statement.setArray(index++, connection.createArrayOf("int4", accessVersions))
+            statement.setArray(index, connection.createArrayOf("int4", accessEpochs))
         }
     }
 
@@ -179,6 +187,7 @@ internal class PostgresLogRows(private val context: String) {
         access = PostgresLogAccessColumn.of(row.getString("access")),
         accessVersion = row.getInt("access_version").takeUnless { row.wasNull() },
         keyChanges = row.getString("key_changes")?.let(KeyChanges::ofText),
+        accessEpoch = row.getInt("access_as_of_epoch"),
     )
 
     internal companion object {

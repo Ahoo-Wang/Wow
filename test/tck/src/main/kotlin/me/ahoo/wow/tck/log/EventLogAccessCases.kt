@@ -53,45 +53,84 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
                 "region" to region
             )
             val (east, west, north) = listOf(access("east"), access("west"), access("north"))
-            // The first stream was appended without them (imported, or by a node of an earlier version).
             val history = listOf(
                 stream("a", 1),
-                stream("a", 2, access = east),
-                stream("a", 3, access = east),
-                stream("a", 4, access = west),
+                stream("a", 2, access = east).copyWith(accessEpoch = 1),
+                stream("a", 3, access = east).copyWith(accessEpoch = 1),
+                stream("a", 4, access = west).copyWith(accessEpoch = 1),
             )
             history.forEach { (log.append(it) is AppendOutcome.Committed).assert().isTrue() }
             val ref = type.ref("tenant", "a")
             fun stamped() = runBlocking { log.read(ref).toList().map { it.access } }
             fun versions() = runBlocking { log.read(ref).toList().map { it.accessVersion } }
+            fun epochs() = runBlocking { log.read(ref).toList().map { it.accessEpoch } }
 
-            // Each stream reads as of its own version, the unstamped one as of none.
             versions().assert().containsExactly(null, 2, 3, 4)
+            epochs().assert().containsExactly(0, 1, 1, 1)
             // The commit at 4 changed them: the streams before it take them, the unstamped one too.
-            stamps.stamp(ref, west, asOf = 4, from = 1, until = 4).assert().isEqualTo(3)
+            stamps.stamp(AccessStamp(ref, west, asOf = 4, epoch = 1, from = 1, until = 4)).assert().isEqualTo(3)
             stamped().assert().containsExactly(west, west, west, west)
             versions().assert().containsExactly(4, 4, 4, 4)
+            epochs().assert().containsExactly(1, 1, 1, 1)
             // A replay of the earlier change writes nothing over a later stamp.
-            stamps.stamp(ref, east, asOf = 2, from = 1, until = 2).assert().isEqualTo(0)
-            // A stamp as of the same version writes again: a model of other attributes derives them anew.
-            stamps.stamp(ref, north, asOf = 4, from = 1, until = 3).assert().isEqualTo(2)
+            stamps.stamp(AccessStamp(ref, east, asOf = 2, epoch = 2, from = 1, until = 2)).assert().isEqualTo(0)
+            // A stamp as of the same version and same or higher epoch writes again.
+            stamps.stamp(AccessStamp(ref, north, asOf = 4, epoch = 1, from = 1, until = 3)).assert().isEqualTo(2)
             stamped().assert().containsExactly(north, north, west, west)
             // A range past the history, and an aggregate without one, hold nothing to write.
-            stamps.stamp(ref, east, asOf = 9, from = 5, until = 9).assert().isEqualTo(0)
-            stamps.stamp(type.ref("tenant", "b"), east, asOf = 2, from = 1, until = 2).assert().isEqualTo(0)
+            stamps.stamp(AccessStamp(ref, east, asOf = 9, epoch = 1, from = 5, until = 9)).assert().isEqualTo(0)
+            stamps.stamp(AccessStamp(type.ref("tenant", "b"), east, asOf = 2, epoch = 1, from = 1, until = 2))
+                .assert().isEqualTo(0)
             // The entries and the request keys read what the stamp wrote.
             log.readEntries(ref, 1, 1).toList().single().stream.let {
                 it.access.assert().isEqualTo(north)
                 it.accessVersion.assert().isEqualTo(4)
+                it.accessEpoch.assert().isEqualTo(1)
             }
             checkNotNull(
                 log.findByRequestId(type, "tenant", history[0].requestId).committed()
-            ).access.assert().isEqualTo(north)
+            ).let {
+                it.access.assert().isEqualTo(north)
+                it.accessEpoch.assert().isEqualTo(1)
+            }
             // A tail read, the subscriptions', reads the stamp too.
             withTimeout(tailTimeout) {
                 log.tail(Partitioner.partitionOf(ref, log.partitions)).take(history.size).toList()
-            }.map { it.stream.accessVersion }.assert().containsExactly(4, 4, 4, 4)
+            }.map { it.stream.accessVersion to it.stream.accessEpoch }
+                .assert().containsExactly(4 to 1, 4 to 1, 4 to 1, 4 to 1)
         }
+
+    @Test
+    fun `of two stamps of one version, the later claim's stays`(): Unit = runBlocking {
+        val log = createLog()
+        Assumptions.assumeTrue(log is AccessStamps, "This log keeps no stamps.")
+        val stamps = log as AccessStamps
+        fun access(region: String) = linkedMapOf<String, Any?>(
+            "owner" to "owner",
+            "space" to null,
+            "region" to region,
+        )
+        val (east, west) = listOf(access("east"), access("west"))
+        val ref = type.ref("tenant", "a")
+        (1..3).forEach { log.append(stream("a", it)) }
+
+        // Stamp at (asOf=3, epoch=2) wins over a later-arriving (asOf=3, epoch=1).
+        stamps.stamp(AccessStamp(ref, west, asOf = 3, epoch = 2, from = 1, until = 4)).assert().isEqualTo(3)
+        stamps.stamp(AccessStamp(ref, east, asOf = 3, epoch = 1, from = 1, until = 4)).assert().isEqualTo(0)
+        log.read(ref).toList().forEach {
+            it.access.assert().isEqualTo(west)
+            it.accessVersion.assert().isEqualTo(3)
+            it.accessEpoch.assert().isEqualTo(2)
+        }
+
+        // Equal-content stamp at a higher epoch still advances the stored epoch.
+        stamps.stamp(AccessStamp(ref, west, asOf = 3, epoch = 3, from = 1, until = 4)).assert().isEqualTo(3)
+        log.read(ref).toList().forEach {
+            it.access.assert().isEqualTo(west)
+            it.accessVersion.assert().isEqualTo(3)
+            it.accessEpoch.assert().isEqualTo(3)
+        }
+    }
 
     @Test
     fun `a page's stamps are written together, each under its own guard, the later of two that overlap kept`(): Unit =
@@ -106,13 +145,13 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
             listOf("a", "b", "c").forEach { id -> (1..3).forEach { log.append(stream(id, it)) } }
             val (a, b, c) = listOf("a", "b", "c").map { type.ref("tenant", it) }
             // b's first stream is stamped as of a later version already.
-            stamps.stamp(b, west, asOf = 9, from = 1, until = 2).assert().isEqualTo(1)
+            stamps.stamp(AccessStamp(b, west, asOf = 9, epoch = 1, from = 1, until = 2)).assert().isEqualTo(1)
             stamps.stampAll(
                 listOf(
-                    AccessStamp(a, east, asOf = 3, from = 1, until = 3),
-                    AccessStamp(a, east, asOf = 3, from = 3, until = 4),
-                    AccessStamp(b, east, asOf = 3, from = 1, until = 4),
-                    AccessStamp(type.ref("tenant", "none"), east, asOf = 1, from = 1, until = 2),
+                    AccessStamp(a, east, asOf = 3, epoch = 1, from = 1, until = 3),
+                    AccessStamp(a, east, asOf = 3, epoch = 1, from = 3, until = 4),
+                    AccessStamp(b, east, asOf = 3, epoch = 1, from = 1, until = 4),
+                    AccessStamp(type.ref("tenant", "none"), east, asOf = 1, epoch = 1, from = 1, until = 2),
                 ),
             ).assert().isEqualTo(5)
             suspend fun versions(ref: AggregateRef) = log.read(ref).toList().map { it.accessVersion }
@@ -120,15 +159,21 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
             versions(b).assert().containsExactly(9, 3, 3)
             log.read(b).toList().map { it.access }.assert().containsExactly(west, east, east)
             versions(c).assert().containsExactly(null, null, null)
-            // Two that overlap leave the later version's, in whatever order they are given.
+            // Two that overlap leave the later (asOf, epoch), in whatever order they are given.
             stamps.stampAll(
                 listOf(
-                    AccessStamp(c, west, asOf = 7, from = 1, until = 4),
-                    AccessStamp(c, east, asOf = 5, from = 1, until = 4),
+                    AccessStamp(c, west, asOf = 7, epoch = 2, from = 1, until = 4),
+                    AccessStamp(c, east, asOf = 7, epoch = 1, from = 1, until = 4),
                 ),
             )
             versions(c).assert().containsExactly(7, 7, 7)
+            log.read(c).toList().map { it.accessEpoch }.distinct().assert().containsExactly(2)
             log.read(c).toList().map { it.access }.distinct().assert().containsExactly(west)
+            // Lexicographic (asOf, epoch): a higher asOf beats a higher epoch at a lower asOf.
+            stamps.stamp(AccessStamp(c, east, asOf = 8, epoch = 1, from = 1, until = 4)).assert().isEqualTo(3)
+            versions(c).assert().containsExactly(8, 8, 8)
+            log.read(c).toList().map { it.accessEpoch }.distinct().assert().containsExactly(1)
+            log.read(c).toList().map { it.access }.distinct().assert().containsExactly(east)
             stamps.stampAll(emptyList()).assert().isEqualTo(0)
         }
 
@@ -230,11 +275,11 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
             val log = createLog()
             Assumptions.assumeTrue(log is AccessWalks, "This log keeps no walks.")
             val walks = log as AccessWalks
-            val walk = AccessWalk("", mapOf(0 to 1L))
+            val walk = AccessWalk.first("", mapOf(0 to 1L))
             walks.holds(type).assert().isFalse()
             walks.walk(type).assert().isNull()
-            walks.claim(type, walk, expected = null).assert().isFalse()
-            walks.advance(type, walk, null, walked = 0, completed = true).assert().isFalse()
+            walks.replace(type, before = null, after = walk).assert().isFalse()
+            walks.replace(type, before = walk, after = walk.copy(completed = true)).assert().isFalse()
             walks.aggregates(type, null, limit = 3).assert().isEqualTo(AggregatePage(emptyList(), null))
             // None of them created the type's store.
             walks.holds(type).assert().isFalse()
@@ -246,8 +291,9 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
                 // Another node of the service finds the store its first append created.
                 (createLog() as AccessWalks).holds(type).assert().isTrue()
             }
-            walks.claim(type, walk, expected = null).assert().isTrue()
+            walks.replace(type, before = null, after = walk).assert().isTrue()
             walks.walk(type).assert().isEqualTo(walk)
+            walks.afterClaim(type) { it.assert().isEqualTo(walk) }
             walks.aggregates(type, null, limit = 3).refs.assert().containsExactly(type.ref("tenant", "a-1"))
         }
 
@@ -275,62 +321,68 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
         }
 
     @Test
-    fun `a walk is claimed by its schema, once among concurrent claims, and advances while recorded`(): Unit =
+    fun `a walk is replaced atomically across all fields, once among concurrent first claims`(): Unit =
         runBlocking {
             val log = createLog()
             Assumptions.assumeTrue(log is AccessWalks, "This log keeps no walks.")
             val walks = log as AccessWalks
             log.append(stream("a-1", 1))
             walks.walk(type).assert().isNull()
-            val first = AccessWalk("region:string", mapOf(0 to 4L, 1 to 0L))
-            walks.claim(type, first, expected = "other").assert().isFalse()
+            val first = AccessWalk.first("region:string", mapOf(0 to 4L, 1 to 0L))
+            walks.replace(type, before = first, after = first.copy(completed = true)).assert().isFalse()
             // Of two nodes where the backend opens one store per context: the store decides the claim.
             val claimants = writers(log).map { it as AccessWalks }
-            val claims = (1..4).map { async { claimants[it % claimants.size].claim(type, first, expected = null) } }
+            val claims = (1..4).map { async { claimants[it % claimants.size].replace(type, null, first) } }
                 .awaitAll()
             claims.count { it }.assert().isEqualTo(1)
             walks.walk(type).assert().isEqualTo(first)
             walks.walk(other).assert().isNull()
 
             val stepped = first.copy(cursor = "2:a-b", walked = 2)
-            walks.advance(type, first, "2:a-b", walked = 2, completed = false).assert().isTrue()
+            walks.replace(type, first, stepped).assert().isTrue()
             walks.walk(type).assert().isEqualTo(stepped)
-            walks.advance(type, first.copy(schema = "other"), null, walked = 9, completed = true).assert().isFalse()
-            walks.advance(other, stepped, null, walked = 9, completed = true).assert().isFalse()
+            walks.replace(type, first, stepped.copy(walked = 3)).assert().isFalse()
+            walks.replace(type, stepped.copy(schema = "other"), stepped.copy(completed = true)).assert().isFalse()
+            walks.replace(other, stepped, stepped.copy(completed = true)).assert().isFalse()
 
-            // A new schema takes the place of the recorded one, from its start.
-            val second = AccessWalk("region:string,teams:string[]", mapOf(0 to 9L))
-            walks.claim(type, second, expected = null).assert().isFalse()
-            walks.claim(type, second, expected = "region:string").assert().isTrue()
+            // Bumping crossings refuses a stale completion CAS.
+            val crossed = stepped.joined()
+            walks.replace(type, stepped, crossed).assert().isTrue()
+            walks.replace(type, stepped, stepped.copy(completed = true)).assert().isFalse()
+
+            // A new schema takes the place of the recorded one, advancing epoch and resetting crossings.
+            val second = crossed.claimed("region:string,teams:string[]", mapOf(0 to 9L))
+            second.epoch.assert().isEqualTo(2)
+            second.crossings.assert().isEqualTo(0)
+            walks.replace(type, null, second).assert().isFalse()
+            walks.replace(type, crossed, second).assert().isTrue()
             walks.walk(type).assert().isEqualTo(second)
-            walks.advance(type, second, null, walked = 5, completed = true).assert().isTrue()
-            walks.walk(type).assert().isEqualTo(second.copy(walked = 5, completed = true))
+            val done = second.copy(walked = 5, completed = true)
+            walks.replace(type, second, done).assert().isTrue()
+            walks.walk(type).assert().isEqualTo(done)
         }
 
     @Test
-    fun `an advance refuses a stale expected walk and never rewinds progress or completion`(): Unit = runBlocking {
+    fun `replace refuses any stale field of the expected walk`(): Unit = runBlocking {
         val log = createLog()
         Assumptions.assumeTrue(log is AccessWalks, "This log keeps no walks.")
         val walks = log as AccessWalks
         log.append(stream("a-1", 1))
-        val initial = AccessWalk("region:string", mapOf(0 to 4L, 1 to 0L))
-        walks.claim(type, initial, expected = null).assert().isTrue()
+        val initial = AccessWalk.first("region:string", mapOf(0 to 4L, 1 to 0L))
+        walks.replace(type, null, initial).assert().isTrue()
 
-        // Advance one page; a stale writer holding the initial walk cannot overwrite it.
         val page1 = initial.copy(cursor = "3:a-1tenant", walked = 1)
-        walks.advance(type, initial, page1.cursor, walked = 1, completed = false).assert().isTrue()
-        walks.advance(type, initial, "3:a-0tenant", walked = 1, completed = false).assert().isFalse()
-        walks.advance(type, page1.copy(walked = 0), "3:a-2tenant", walked = 2, completed = false).assert().isFalse()
-        walks.advance(type, page1.copy(heads = mapOf(0 to 5L, 1 to 0L)), "3:a-2tenant", walked = 2, completed = false)
-            .assert().isFalse()
+        walks.replace(type, initial, page1).assert().isTrue()
+        walks.replace(type, initial, page1.copy(cursor = "3:a-0tenant")).assert().isFalse()
+        walks.replace(type, page1.copy(walked = 0), page1.copy(walked = 2)).assert().isFalse()
+        walks.replace(type, page1.copy(heads = mapOf(0 to 5L, 1 to 0L)), page1.copy(walked = 2)).assert().isFalse()
+        walks.replace(type, page1.copy(epoch = 2), page1.copy(walked = 2)).assert().isFalse()
+        walks.replace(type, page1.copy(crossings = 1), page1.copy(walked = 2)).assert().isFalse()
         walks.walk(type).assert().isEqualTo(page1)
 
-        // Complete the walk; neither a stale expected walk nor the completed walk itself can rewind completion.
         val done = page1.copy(walked = 4, completed = true)
-        walks.advance(type, page1, page1.cursor, walked = 4, completed = true).assert().isTrue()
-        walks.advance(type, initial, "3:a-1tenant", walked = 1, completed = false).assert().isFalse()
-        walks.advance(type, page1, page1.cursor, walked = 2, completed = false).assert().isFalse()
-        walks.advance(type, done, page1.cursor, walked = 4, completed = false).assert().isFalse()
+        walks.replace(type, page1, done).assert().isTrue()
+        walks.replace(type, page1, page1.copy(walked = 2)).assert().isFalse()
         walks.walk(type).assert().isEqualTo(done)
     }
 }

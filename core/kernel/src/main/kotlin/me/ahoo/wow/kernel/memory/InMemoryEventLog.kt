@@ -23,6 +23,7 @@ import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
@@ -64,7 +65,7 @@ class InMemoryEventLog(
     private val lock = Mutex()
     private val streams = HashMap<AggregateRef, MutableList<EventStreamRecord>>()
 
-    /** The walk of each type, as [claim] and [advance] recorded it, or its first append ([serve]). */
+    /** The walk of each type, as [replace] recorded it, or its first append ([serve]). */
     private val walks = HashMap<AggregateType, AccessWalk>()
 
     /** The types the log holds a stream of: their stores exist. */
@@ -126,14 +127,21 @@ class InMemoryEventLog(
     }
 
     /** Replaces each stream it stamps wherever the log keeps it: by aggregate, by request and in its partition. */
-    override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int): Int =
+    override suspend fun stamp(stamp: AccessStamp): Int =
         lock.withLock {
+            val ref = stamp.ref
             val aggregate = streams[ref] ?: return@withLock 0
             var written = 0
-            for (version in from.coerceAtLeast(1) until minOf(until, aggregate.size + 1)) {
+            for (version in stamp.from.coerceAtLeast(1) until minOf(stamp.until, aggregate.size + 1)) {
                 val stream = aggregate[version - 1]
-                if ((stream.accessVersion ?: 0) > asOf) continue
-                val restamped = stream.copyWith(access = access, accessVersion = asOf)
+                if (!acceptsStamp(stream, stamp)) {
+                    continue
+                }
+                val restamped = stream.copyWith(
+                    access = stamp.access,
+                    accessVersion = stamp.asOf,
+                    accessEpoch = stamp.epoch,
+                )
                 aggregate[version - 1] = restamped
                 // The stream holds its request's key: no void or other stream can.
                 requests[RequestKey(ref.type, ref.tenantId, stream.requestId)] = restamped
@@ -145,6 +153,11 @@ class InMemoryEventLog(
             }
             written
         }
+
+    private fun acceptsStamp(stream: EventStreamRecord, stamp: AccessStamp): Boolean {
+        val storedVersion = stream.accessVersion ?: return true
+        return storedVersion < stamp.asOf || storedVersion == stamp.asOf && stream.accessEpoch <= stamp.epoch
+    }
 
     override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage = lock.withLock {
         val key = after?.let(AggregatePage::keyOf)
@@ -167,24 +180,11 @@ class InMemoryEventLog(
 
     override suspend fun walk(type: AggregateType): AccessWalk? = lock.withLock { walks[type] }
 
-    override suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean = lock.withLock {
-        if (type !in held || walks[type]?.schema != expected) {
+    override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean = lock.withLock {
+        if (type !in held || walks[type] != before) {
             return@withLock false
         }
-        walks[type] = walk
-        true
-    }
-
-    override suspend fun advance(
-        type: AggregateType,
-        expected: AccessWalk,
-        cursor: String?,
-        walked: Long,
-        completed: Boolean,
-    ): Boolean = lock.withLock {
-        if (expected.completed) return@withLock false
-        val walk = walks[type]?.takeIf { it == expected } ?: return@withLock false
-        walks[type] = walk.copy(cursor = cursor, walked = walked, completed = completed)
+        walks[type] = after
         true
     }
 

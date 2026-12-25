@@ -148,7 +148,7 @@ class QuietSnapshotRefreshTest {
                 access = emptyMap(),
                 leftOut = last.leftOut,
             ),
-        ).assert().isTrue()
+        ).written.assert().isTrue()
     }
 
     private suspend fun fingerprintOf(ref: AggregateRef): String = snapshots.load(ref)!!.schemaFingerprint
@@ -200,7 +200,7 @@ class QuietSnapshotRefreshTest {
                 state = """{"total":${HISTORY + 2},"urgent":false}""",
                 schemaFingerprint = "$plain without Added:com.old.pkg.MovedAdded.legacy",
             )
-            snapshots.save(moved).assert().isTrue()
+            snapshots.save(moved).written.assert().isTrue()
             val node = startNode("moved", model)
 
             streamsReadBy(node, ref).assert().isGreaterThanOrEqualTo(HISTORY)

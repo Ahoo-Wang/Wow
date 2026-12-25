@@ -130,7 +130,8 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events`
     `state` String CODEC(ZSTD(1)),
     `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
-    `access_as_of` UInt32 CODEC(Delta, ZSTD(1))
+    `access_as_of` UInt32 CODEC(Delta, ZSTD(1)),
+    `access_as_of_epoch` UInt32 CODEC(Delta, ZSTD(1))
 )
 ENGINE = ReplacingMergeTree
 PARTITION BY toYYYYMM(commit_time)
@@ -161,8 +162,8 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state`
     `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
     `access_as_of` UInt32 CODEC(Delta, ZSTD(1)),
-    `access_is_stamp` Bool,
-    `replacing_order` UInt64 MATERIALIZED bitOr(bitShiftLeft(toUInt64(version), 32), bitOr(bitShiftLeft(toUInt64(access_as_of), 1), toUInt64(access_is_stamp))) COMMENT 'wow:9162d95f6db48498',
+    `access_as_of_epoch` UInt32 CODEC(Delta, ZSTD(1)),
+    `replacing_order` UInt128 MATERIALIZED bitOr(bitShiftLeft(toUInt128(version), 64), bitOr(bitShiftLeft(toUInt128(access_as_of), 32), toUInt128(access_as_of_epoch))) COMMENT 'wow:566a5e8e0c7317c8',
     `access_owner` Nullable(String) MATERIALIZED JSONExtract(access, 'owner', 'Nullable(String)') COMMENT 'wow:cb2ca92a12a84185',
     `access_space` Nullable(String) MATERIALIZED JSONExtract(access, 'space', 'Nullable(String)') COMMENT 'wow:d04ee76ae254029d',
     `status` String MATERIALIZED JSONExtractString(state, 'status') COMMENT 'wow:7770d215250c3cc1',
@@ -206,7 +207,7 @@ SETTINGS non_replicated_deduplication_window = 1000
 COMMENT 'wow-sink-format:1';
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__state_mv` TO `default`.`shop__order__state` AS
-(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers, access_as_of
+(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers, access_as_of, access_as_of_epoch
 FROM `default`.`shop__order__state_events`)
 COMMENT 'wow-sink-format:1';
 
@@ -235,7 +236,7 @@ COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 
 聚合的每张表都带 `SETTINGS non_replicated_deduplication_window = N`，N 即 `wow.clickhouse.sink.deduplication-window`。`...history.ttl` 会给 `_state_events` 和 `_events` 加上 `TTL toDateTime(commit_time) + toIntervalSecond(<秒数>)`。不保留历史时只有 `_state` 和 `_state_flat`。
 
-**`_state_events` 与 `_state`**，每次提交一行；`_state` 有除 `headers` 与 `events` 之外的每一列，另有 `access_is_stamp`：
+**`_state_events` 与 `_state`**，每次提交一行；`_state` 有除 `headers` 与 `events` 之外的每一列：
 
 | 列 | 保存 |
 | --- | --- |
@@ -253,13 +254,13 @@ COMMENT 'wow-sink-format:1 wow-sink-flat:8d639ecb9904295c';
 | `state`、`schema_fingerprint` | 提交之后的状态（JSON 文本）和这段 JSON 的形状的指纹，指纹还会写明计算状态时略过的字段（[线上协议](../reference/protocols#snapshot)）；发布事件但不带状态的聚合（`publishState = false`）也有，因为数仓是服务自己的。大的状态每次提交都在 `_state_events` 占一份空间：`history.ttl` 让它只留一段时间，`history.enabled: false` 只留当前状态。它也占堆，每个等待插入的提交一份（[Sink 多久插入一次](#how-often-the-sink-inserts)） |
 | `state_numbers` | 状态每个顶层数字的原文，`_state_flat` 从中读取精确的数 |
 | `access_as_of` | 访问属性所属的聚合版本；没有访问属性的行为 0 |
-| `access_is_stamp` | 该行的访问属性是否由之后的盖章（访问遍历）写入，覆盖了提交自己的属性；仅 `_state` 有 |
+| `access_as_of_epoch` | 访问属性所属的遍历纪元；没有遍历声明写入时为 0 |
 
 **`_events`**，每个事件一行：`event_index`（事件在它所属提交中的位置，从 1 开始）、`event_name`、`event_revision` 和 `body`（事件的数据），以及这次提交的 `id`、`tenant_id`、`aggregate_id`、`version`、`command_id`、`request_id`、`command_type`、`commit_time`、`owner_id`、`space_id`、`correlation_id` 和 `causation_id`。
 
 **`_state` 的计算列。** 在存储列之后，`_state` 还有 ClickHouse 在插入一行时由它们计算的列（`MATERIALIZED`）：任何插入都不设置它们，`SELECT *` 也不包含它们，所以要按名字读。每一列的注释记着它的类型与表达式的指纹（`wow:<指纹>`）。它们是：
 
-- **`replacing_order`**，由 `version`、`access_as_of` 和 `access_is_stamp` 计算：ClickHouse 合并时保留一个聚合的哪一行。先取最新的提交；同一提交的多行中，取访问属性所属版本最新的；再相同时，取盖章写入的，而不是提交自己的；同一版本的两次盖章，取后插入的。所以无论插入以什么顺序到达，较早版本的属性都不会替换更新的属性。
+- **`replacing_order`**，由 `version`、`access_as_of` 和 `access_as_of_epoch` 计算的 `UInt128`：ClickHouse 合并时保留一个聚合的哪一行。先取最新的提交；同一提交的多行中，取访问属性所属版本最新的；再相同时，取遍历纪元更高的（遍历纪元从 1 开始，高于无声明提交的 0）；三者都相同时，取后插入的。所以无论插入以什么顺序到达，较早版本或较早遍历纪元的属性都不会替换更新的属性。
 - **每个访问属性一列**，`access_<name>`，从 `access` 读取：先是内置的 `owner` 与 `space`，`Nullable(String)`，再是聚合声明的每一个，按属性的类型是 `Nullable(String)`、`Nullable(Int64)` 或 `Nullable(Bool)`，多值属性是 `Array(String)`、`Array(Int64)` 或 `Array(Bool)`。没有该属性的行是 `NULL` 或空数组。声明的属性不会叫 `owner` 或 `space`，所以不会有两列同名。绑定到该聚合的数据集按这些列读取其访问策略的限制（[数据集](../guide/datasets)）。
 - **状态 schema 的每个顶层标量属性一列展平列**，顺序与 schema 相同，从 `state` 读取（精确的数从 `state_numbers` 读取），列名与类型见下文。
 
@@ -390,7 +391,8 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_events_local` ON CLUSTE
     `state` String CODEC(ZSTD(1)),
     `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
-    `access_as_of` UInt32 CODEC(Delta, ZSTD(1))
+    `access_as_of` UInt32 CODEC(Delta, ZSTD(1)),
+    `access_as_of_epoch` UInt32 CODEC(Delta, ZSTD(1))
 )
 ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/{database}/{table}', '{replica}')
 PARTITION BY toYYYYMM(commit_time)
@@ -422,8 +424,8 @@ CREATE TABLE IF NOT EXISTS `default`.`shop__order__state_local` ON CLUSTER '{clu
     `schema_fingerprint` String CODEC(ZSTD(1)),
     `state_numbers` Map(String, String) CODEC(ZSTD(1)),
     `access_as_of` UInt32 CODEC(Delta, ZSTD(1)),
-    `access_is_stamp` Bool,
-    `replacing_order` UInt64 MATERIALIZED bitOr(bitShiftLeft(toUInt64(version), 32), bitOr(bitShiftLeft(toUInt64(access_as_of), 1), toUInt64(access_is_stamp))) COMMENT 'wow:9162d95f6db48498',
+    `access_as_of_epoch` UInt32 CODEC(Delta, ZSTD(1)),
+    `replacing_order` UInt128 MATERIALIZED bitOr(bitShiftLeft(toUInt128(version), 64), bitOr(bitShiftLeft(toUInt128(access_as_of), 32), toUInt128(access_as_of_epoch))) COMMENT 'wow:566a5e8e0c7317c8',
     `access_owner` Nullable(String) MATERIALIZED JSONExtract(access, 'owner', 'Nullable(String)') COMMENT 'wow:cb2ca92a12a84185',
     `access_space` Nullable(String) MATERIALIZED JSONExtract(access, 'space', 'Nullable(String)') COMMENT 'wow:d04ee76ae254029d',
     `status` String MATERIALIZED JSONExtractString(state, 'status') COMMENT 'wow:7770d215250c3cc1',
@@ -485,7 +487,7 @@ COMMENT 'wow-sink-format:1';
 
 -- The views run on every node, from its own shard's local tables.
 CREATE MATERIALIZED VIEW IF NOT EXISTS `default`.`shop__order__state_mv` ON CLUSTER '{cluster}' TO `default`.`shop__order__state_local` AS
-(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers, access_as_of
+(SELECT id, tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, owner_id, space_id, deleted, access, correlation_id, causation_id, operator_id, operator_tenant_id, operator_acted_elsewhere, state, schema_fingerprint, state_numbers, access_as_of, access_as_of_epoch
 FROM `default`.`shop__order__state_events_local`)
 COMMENT 'wow-sink-format:1';
 

@@ -55,7 +55,7 @@ import java.time.format.DateTimeFormatter
  * | `state`, `schema_fingerprint` | the state as JSON text and its schema's fingerprint; empty without the state |
  * | `state_numbers` | the exact text of each top-level number of the state, which `_state_flat` reads exact numbers from |
  * | `access_as_of` | the version the access attributes are of ([StateEventRecord.accessVersion]); 0 when the record has none |
- * | `access_is_stamp` | false: a commit's row, not an access stamp's ([ClickHouseAccessStamps]); in `_state` only |
+ * | `access_as_of_epoch` | the claim epoch the access attributes are of ([StateEventRecord.accessEpoch]); 0 when unclaimed |
  *
  * The transport is not a fact and is not kept.
  */
@@ -248,9 +248,7 @@ internal object ClickHouseRows {
         generator.writeStringProperty("schema_fingerprint", state?.schemaFingerprint.orEmpty())
         writeStateNumbers(generator, state)
         generator.writeNumberProperty("access_as_of", record.accessVersion ?: 0)
-        if (!history) {
-            generator.writeBooleanProperty("access_is_stamp", false)
-        }
+        generator.writeNumberProperty("access_as_of_epoch", record.accessEpoch)
         generator.writeEndObject()
     }
 

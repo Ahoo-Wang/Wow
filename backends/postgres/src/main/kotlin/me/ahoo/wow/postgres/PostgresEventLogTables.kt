@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicReferenceArray
  *   ([AggregateLogTable]);
  * - [REGISTRY], shared by every context: which aggregate tables each context's log has, so that a tail finds them all,
  *   and the access walk of each one's type (`access_walk`, a nullable `jsonb` column:
- *   `{schema, heads: {partition: head}, cursor, walked, completed}`, null before the first claim).
+ *   `{schema, epoch, heads: {partition: head}, cursor, walked, completed, crossings}`, null before the first claim).
  */
 internal class PostgresEventLogTables(val context: String) {
     val partitionsBase = PostgresIdentifiers.of(PARTITIONS_PREFIX, context)
@@ -68,21 +68,6 @@ internal class PostgresEventLogTables(val context: String) {
 
     /** The access walk of an aggregate type: context, aggregate. */
     val walk = "SELECT access_walk FROM $REGISTRY WHERE context = ? AND aggregate = ?"
-
-    /**
-     * Records a new access walk while the recorded one is of a schema, or none is recorded when it is null: walk,
-     * context, aggregate, schema. Concurrent claims serialize on the row, and each one after the first finds its schema
-     * changed.
-     */
-    val claimWalk = "UPDATE $REGISTRY SET access_walk = ?::jsonb WHERE context = ? AND aggregate = ? " +
-        "AND (access_walk ->> 'schema') IS NOT DISTINCT FROM ?"
-
-    /**
-     * Records how far the access walk is while the stored walk still matches the expected uncompleted state: progress,
-     * context, aggregate, expected walk.
-     */
-    val advanceWalk = "UPDATE $REGISTRY SET access_walk = access_walk || ?::jsonb " +
-        "WHERE context = ? AND aggregate = ? AND access_walk = ?::jsonb"
 
     /**
      * Records an aggregate table: context, aggregate, table, and the walk its creation records (null when the log
@@ -444,17 +429,17 @@ internal class PostgresEventLogTables(val context: String) {
         private const val GROUP_VALUE_TAIL =
             ", ?::text, ?::text, ?::integer, ?::text, ?::text, ?::text, ?::bigint, ?::jsonb, ?::text, " +
                 "?::text, ?::text, ?::text, ?::text, ?::text, ?::bytea, ?::text, ?::text, ?::boolean, ?::jsonb, " +
-                "?::integer)"
+                "?::integer, ?::integer)"
 
         private const val ACROSS_VALUE_TAIL =
             ", ?::integer, ?::text, ?::text, ?::integer, ?::text, ?::text, ?::text, ?::bigint, " +
                 "?::jsonb, ?::text, ?::text, ?::text, ?::text, ?::text, ?::text, ?::bytea, ?::text, ?::text, ?::boolean, " +
-                "?::jsonb, ?::integer)"
+                "?::jsonb, ?::integer, ?::integer)"
 
         private const val STREAM_UNNEST_PARAMS =
             "?::text[], ?::text[], ?::integer[], ?::text[], ?::text[], ?::text[], ?::bigint[], ?::jsonb[], " +
                 "?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], ?::text[], " +
-                "?::text[], ?::boolean[], ?::jsonb[], ?::integer[]"
+                "?::text[], ?::boolean[], ?::jsonb[], ?::integer[], ?::integer[]"
 
         private val UNNEST_INPUT =
             "WITH input (ord, branch, part, ${AggregateLogTable.COLUMNS}) AS (" +
@@ -550,6 +535,7 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
             operator_acted_elsewhere boolean,
             access jsonb,
             access_version integer,
+            access_as_of_epoch integer,
             CONSTRAINT "$primaryKey" PRIMARY KEY (partition, sequence),
             CONSTRAINT "$versionKey" UNIQUE (${VERSION_KEY.joinToString()}),
             CONSTRAINT "$requestKey" UNIQUE (${REQUEST_KEY.joinToString()}),
@@ -583,8 +569,9 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
         )
         INSERT INTO $log (partition, sequence, tenant_id, aggregate_id, version, command_id, request_id,
             command_type, commit_time, events, owner_id, space_id, correlation_id, causation_id, headers, key_changes,
-            transport, operator_id, operator_tenant_id, operator_acted_elsewhere, access, access_version)
-        SELECT ?, bump.sequence, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::bytea, ?, ?, ?, ?::jsonb, ?
+            transport, operator_id, operator_tenant_id, operator_acted_elsewhere, access, access_version,
+            access_as_of_epoch)
+        SELECT ?, bump.sequence, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::bytea, ?, ?, ?, ?::jsonb, ?, ?
         FROM bump
         RETURNING sequence
     """.trimIndent()
@@ -601,8 +588,7 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
      * leaves the stream's other facts out (`part` 1, NULL in their columns).
      */
     val tail = "SELECT 0 AS part, $FACTS FROM $log WHERE aggregate_id = ? AND tenant_id = ? AND version >= ? " +
-        "UNION ALL (SELECT 1 AS part, tenant_id, aggregate_id, version, NULL, request_id, command_type, NULL, " +
-        "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM $log WHERE aggregate_id = ? " +
+        "UNION ALL (SELECT 1 AS part, $EARLIER_FACTS FROM $log WHERE aggregate_id = ? " +
         "AND tenant_id = ? AND version < ? ORDER BY version DESC LIMIT ?) ORDER BY part, version"
 
     /**
@@ -628,8 +614,7 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
         return "WITH s AS (SELECT * FROM $snapshot WHERE tenant_id = ? AND aggregate_id = ?) " +
             "SELECT 0 AS part, $FACTS, $typedNulls FROM $log WHERE aggregate_id = ? AND tenant_id = ? " +
             "AND version >= coalesce((SELECT version FROM s), 1) " +
-            "UNION ALL (SELECT 1 AS part, tenant_id, aggregate_id, version, NULL, request_id, command_type, NULL, " +
-            "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, $nulls FROM $log " +
+            "UNION ALL (SELECT 1 AS part, $EARLIER_FACTS, $nulls FROM $log " +
             "WHERE aggregate_id = ? " +
             "AND tenant_id = ? AND version < (SELECT version FROM s) ORDER BY version DESC LIMIT ?) " +
             "UNION ALL SELECT 2 AS part, $factNulls, $read FROM s ORDER BY part, version"
@@ -642,21 +627,25 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
     val position = "SELECT partition, sequence FROM $log WHERE aggregate_id = ? AND tenant_id = ? AND version = ?"
 
     /**
-     * Stamps the access attributes over a range of an aggregate's versions, by the version key, on the streams not
-     * stamped as of a later version ([me.ahoo.wow.spi.access.AccessStamps]).
+     * Stamps the access attributes over a range of an aggregate's versions, by the version key, on the streams whose
+     * stored `(access_version, access_as_of_epoch)` is null or `<= (asOf, epoch)` ([me.ahoo.wow.spi.access.AccessStamps]).
      */
-    val stamp = "UPDATE $log SET access = ?::jsonb, access_version = ? WHERE aggregate_id = ? AND tenant_id = ? " +
-        "AND version >= ? AND version < ? AND (access_version IS NULL OR access_version <= ?)"
+    val stamp = "UPDATE $log SET access = ?::jsonb, access_version = ?, access_as_of_epoch = ? " +
+        "WHERE aggregate_id = ? AND tenant_id = ? AND version >= ? AND version < ? " +
+        "AND (access_version IS NULL OR access_version < ? " +
+        "OR (access_version = ? AND COALESCE(access_as_of_epoch, 0) <= ?))"
 
     /**
      * [stamp] of many ranges of distinct streams in one statement, each a row of the arrays (`unnest`): attributes,
-     * the version they are of, aggregate id, tenant, from and until.
+     * the version and claim epoch they are of, aggregate id, tenant, from and until.
      */
-    val stampRows = "UPDATE $log AS l SET access = s.access::jsonb, access_version = s.as_of FROM " +
-        "unnest(?::text[], ?::int[], ?::text[], ?::text[], ?::int[], ?::int[]) " +
-        "AS s(access, as_of, aggregate_id, tenant_id, from_version, until_version) " +
+    val stampRows = "UPDATE $log AS l SET access = s.access::jsonb, access_version = s.as_of, " +
+        "access_as_of_epoch = s.epoch FROM " +
+        "unnest(?::text[], ?::int[], ?::int[], ?::text[], ?::text[], ?::int[], ?::int[]) " +
+        "AS s(access, as_of, epoch, aggregate_id, tenant_id, from_version, until_version) " +
         "WHERE l.aggregate_id = s.aggregate_id AND l.tenant_id = s.tenant_id AND l.version >= s.from_version " +
-        "AND l.version < s.until_version AND (l.access_version IS NULL OR l.access_version <= s.as_of)"
+        "AND l.version < s.until_version AND (l.access_version IS NULL OR l.access_version < s.as_of " +
+        "OR (l.access_version = s.as_of AND COALESCE(l.access_as_of_epoch, 0) <= s.epoch))"
 
     /**
      * The first page of the table's aggregates, by the version key: each one's first stream, in the key's order
@@ -706,7 +695,7 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
         /** The columns a stream is written to besides its position, in the order of its parameters. */
         const val COLUMNS = "tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, " +
             "events, owner_id, space_id, correlation_id, causation_id, headers, key_changes, transport, operator_id, " +
-            "operator_tenant_id, operator_acted_elsewhere, access, access_version"
+            "operator_tenant_id, operator_acted_elsewhere, access, access_version, access_as_of_epoch"
 
         /** [COLUMNS] qualified with `fits.` for group-append inserts, precomputed once. */
         val FITS_COLUMNS: String = COLUMNS.split(", ").joinToString(", ") { "fits.$it" }
@@ -717,11 +706,15 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
         }
 
         /** The parameters of one stream in [PostgresEventLogTables.appendGroup]: one per column of [COLUMNS]. */
-        const val STREAM_PARAMETERS = 20
+        const val STREAM_PARAMETERS = 21
 
         /** The facts of a stream: every column but the position and the transport. */
         const val FACTS = "tenant_id, aggregate_id, version, command_id, request_id, command_type, commit_time, " +
             "events, owner_id, space_id, correlation_id, causation_id, headers, key_changes, operator_id, " +
-            "operator_tenant_id, operator_acted_elsewhere, access, access_version"
+            "operator_tenant_id, operator_acted_elsewhere, access, access_version, access_as_of_epoch"
+
+        /** Earlier-request projection aligned column-for-column with [FACTS]. */
+        private const val EARLIER_FACTS = "tenant_id, aggregate_id, version, NULL, request_id, command_type, NULL, " +
+            "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL"
     }
 }

@@ -59,6 +59,9 @@ internal object ElasticsearchEventIndex {
     /** The version of the stream whose access attributes a stream document holds; see the class. */
     const val ACCESS_VERSION = "access_version"
 
+    /** The claim epoch of the access attributes a stream document holds (0 when unclaimed). */
+    const val ACCESS_AS_OF_EPOCH = "access_as_of_epoch"
+
     /** The dynamic templates of the index. */
     private const val DYNAMIC_TEMPLATES = """
         [
@@ -95,6 +98,7 @@ internal object ElasticsearchEventIndex {
               "access_present": { "type": "object", "dynamic": true },
               "access_null": { "type": "keyword" },
               "$ACCESS_VERSION": { "type": "integer" },
+              "$ACCESS_AS_OF_EPOCH": { "type": "integer" },
               "events": {
                 "type": "nested",
                 "properties": {

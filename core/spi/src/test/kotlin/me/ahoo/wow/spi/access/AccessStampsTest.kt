@@ -25,8 +25,8 @@ class AccessStampsTest {
     private val a = type.ref("t", "a")
     private val b = type.ref("t", "b")
 
-    private fun stamp(ref: AggregateRef, asOf: Int, from: Int, until: Int) =
-        AccessStamp(ref, mapOf("owner" to "alice"), asOf, from, until)
+    private fun stamp(ref: AggregateRef, asOf: Int, from: Int, until: Int, epoch: Int = 1) =
+        AccessStamp(ref, mapOf("owner" to "alice"), asOf, epoch, from, until)
 
     @Test
     fun `stamps are disjoint when no two of one aggregate cover one stream`() {
@@ -39,21 +39,13 @@ class AccessStampsTest {
     fun `by default each stamp is written as one, in order, and their streams are summed`(): Unit = runBlocking {
         val written = ArrayList<AccessStamp>()
         val stamps = object : AccessStamps {
-            override suspend fun stamp(
-                ref: AggregateRef,
-                access: Map<String, Any?>,
-                asOf: Int,
-                from: Int,
-                until: Int
-            ): Int {
-                written += AccessStamp(ref, access, asOf, from, until)
-                return until - from
+            override suspend fun stamp(stamp: AccessStamp): Int {
+                written += stamp
+                return stamp.until - stamp.from
             }
         }
         val all = listOf(stamp(a, 4, 1, 3), stamp(b, 2, 1, 2))
         stamps.stampAll(all).assert().isEqualTo(3)
-        stamps.forget(type)
-        stamps.observeWalk { true }
         written.assert().isEqualTo(all)
     }
 }

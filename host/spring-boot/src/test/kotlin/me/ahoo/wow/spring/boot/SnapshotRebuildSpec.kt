@@ -37,6 +37,7 @@ import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.SnapshotManifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.SystemCommands
+import me.ahoo.wow.runtime.access.ModelMembership
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.cluster.ClusterOptions
@@ -109,8 +110,18 @@ abstract class SnapshotRebuildSpec {
         val second = start("node-2", revision = 2)
         // Backfilled already: node-1 met the table on a fresh store with an empty log, which its subscription wrote
         // from the beginning.
-        table(A).assert()
-            .isEqualTo(SnapshotTable(2, rebuilding = true, backfilled = true, fill = SnapshotFill.SUBSCRIPTION))
+        table(A).let {
+            it.assert().isEqualTo(
+                SnapshotTable(
+                    2,
+                    epoch = 2,
+                    rebuilding = true,
+                    backfilled = true,
+                    fill = SnapshotFill.SUBSCRIPTION,
+                    marks = it.marks,
+                ),
+            )
+        }
         second.snapshotStatus.rebuilding(type).assert().isTrue()
         // The write side does not read a snapshot of another revision back: it replays the log.
         add(second, IDS.first(), 1)
@@ -119,7 +130,18 @@ abstract class SnapshotRebuildSpec {
             maintain(second)
             !table(A).catchingUp
         }
-        table(A).assert().isEqualTo(SnapshotTable(2, fill = SnapshotFill.SUBSCRIPTION))
+        table(A).let {
+            it.assert().isEqualTo(
+                SnapshotTable(
+                    2,
+                    epoch = 2,
+                    rebuilding = false,
+                    backfilled = true,
+                    fill = SnapshotFill.SUBSCRIPTION,
+                    marks = it.marks,
+                ),
+            )
+        }
         snapshot(A, IDS.first())!!.assertCounter(revision = 2, version = 3, total = 5, adds = 3)
         IDS.drop(1).forEach { snapshot(A, it)!!.assertCounter(revision = 2, version = 2, total = 4, adds = 2) }
         second.snapshotStatus.rebuilding(type).assert().isFalse()
@@ -142,7 +164,10 @@ abstract class SnapshotRebuildSpec {
             // The old node still takes commands; whichever node writes their snapshots, none goes back to revision 1.
             IDS.forEach { add(old, it, 1) }
             maintain(old)
-            table(A).assert().isEqualTo(table(A).copyWith(revision = 2, rebuilding = true))
+            table(A).let {
+                it.revision.assert().isEqualTo(2)
+                it.rebuilding.assert().isTrue()
+            }
             eventually {
                 // The old node keeps the table rebuilding on each of its runs: its refused saves leave stale marks.
                 maintain(old)
@@ -155,12 +180,20 @@ abstract class SnapshotRebuildSpec {
                 maintain(new)
                 !new.snapshotStatus.rebuilding(type)
             }
-            table(A).assert().isEqualTo(SnapshotTable(2, fill = SnapshotFill.SUBSCRIPTION))
+            table(A).let {
+                it.revision.assert().isEqualTo(2)
+                it.rebuilding.assert().isFalse()
+                it.backfilled.assert().isTrue()
+                it.fill.assert().isEqualTo(SnapshotFill.SUBSCRIPTION)
+            }
 
             // The rollback: the new revision is gone, a node of the old one starts and rebuilds back.
             new.stop()
             val back = start("old-2", revision = 1)
-            table(A).assert().isEqualTo(table(A).copyWith(revision = 1, rebuilding = true))
+            table(A).let {
+                it.revision.assert().isEqualTo(1)
+                it.rebuilding.assert().isTrue()
+            }
             eventually {
                 maintain(back)
                 !table(A).rebuilding
@@ -279,8 +312,9 @@ abstract class SnapshotRebuildSpec {
         val node = start("node-1", revision = 1)
         IDS.forEach { add(node, it, 2) }
         eventually { IDS.all { snapshot(A, it)?.version == 1 } }
-        val broken = snapshot(A, IDS.first())!!.copyWith(state = """{"total":999,"adds":0}""")
-        snapshots(A).rebuilds!!.rewrite(broken).assert().isTrue()
+        val current = snapshot(A, IDS.first())!!
+        val broken = current.copyWith(state = """{"total":999,"adds":0}""")
+        snapshots(A).rebuilds.rewrite(broken, current.tag).assert().isTrue()
 
         rebuild(node, COUNTER, IDS.first(), "missing").status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         eventually { snapshot(A, IDS.first())?.state?.replace(" ", "")?.contains("\"total\":2") == true }
@@ -300,12 +334,23 @@ abstract class SnapshotRebuildSpec {
             new.stop()
             // An old node starts while the new revision's claim stands: a member of it may be back any moment.
             val membership = stores.getValue(A).leases
-            membership.heartbeat(SERVICE, "new-2", "new-2", 1.hours, membership = "$context#snapshot/$COUNTER@2")
+            membership.heartbeat(
+                SERVICE,
+                "new-2",
+                "new-2",
+                1.hours,
+                groups = setOf(ModelMembership.groupOf(type, stateRevision = 2, accessSchema = "")),
+                membership = "$context#model",
+            )
             val old = start("old-1", revision = 1)
-            table(A).revision.assert().isEqualTo(2)
+            val claimed = table(A)
+            claimed.revision.assert().isEqualTo(2)
             rebuild(old, COUNTER, IDS.first()).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             // The request marks the snapshot stale, then the table rebuilding, in that order.
-            eventually { snapshots(A).rebuilds!!.pending(type, 2, limit = 10).contains(type.ref(TENANT, IDS.first())) }
+            eventually {
+                snapshots(A).rebuilds.pending(type, claimed.epoch, limit = 10)
+                    .any { it.ref == type.ref(TENANT, IDS.first()) }
+            }
             eventually { table(A).rebuilding }
             snapshot(A, IDS.first())!!.stateRevision.assert().isEqualTo(2)
         }
@@ -321,7 +366,7 @@ abstract class SnapshotRebuildSpec {
     private suspend fun snapshot(store: String, id: String): SnapshotRecord? =
         snapshots(store).load(type.ref(TENANT, id))
 
-    private suspend fun table(store: String): SnapshotTable = checkNotNull(snapshots(store).rebuilds!!.table(type))
+    private suspend fun table(store: String): SnapshotTable = checkNotNull(snapshots(store).rebuilds.table(type))
 
     private suspend fun maintain(node: ServiceNode) {
         maintenanceOf(node).maintain()
@@ -501,7 +546,7 @@ class SlowStoreSnapshotRebuildTest : SnapshotRebuildSpec() {
 
     /** Saves to [delegate] after [SLOW_WRITE]. */
     private class SlowSaves(private val delegate: SnapshotStore) : SnapshotStore by delegate {
-        override suspend fun save(snapshot: SnapshotRecord): Boolean {
+        override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
             delay(SLOW_WRITE)
             return delegate.save(snapshot)
         }

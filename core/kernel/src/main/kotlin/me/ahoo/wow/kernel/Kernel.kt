@@ -141,18 +141,14 @@ class Kernel(
     blocking: CoroutineContext = BlockingDispatcher.dispatcher,
     /** The kernel's tuning: attempts, purity check, reservations, early waits, recent requests, replays. */
     private val options: KernelOptions = KernelOptions(),
-    /**
-     * The one-round-trip read of each aggregate type's snapshot with its tail, for the types whose log and primary
-     * snapshots are on one store that reads them together; none, the reads are done apart.
-     */
+    /** One-round-trip snapshot+tail reader per aggregate type; null reads them separately. */
     snapshotTailReaders: (AggregateType) -> SnapshotTailReader? = { null },
-    /**
-     * The access policy of each aggregate type, which decides who changes it before and after deciding; none, every
-     * aggregate is changed by the default rule ([me.ahoo.wow.api.access.ScopeAccess]).
-     */
+    /** Access policy per aggregate type; defaults to [me.ahoo.wow.api.access.ScopeAccess]. */
     policies: WritePolicies = WritePolicies.NONE,
     /** Told each aggregate whose snapshot a read gave up and a rewrite may mend; it neither waits nor throws. */
     discarded: (AggregateRef) -> Unit = {},
+    /** Current access claim epoch per aggregate type this node owns; 0 when none is held. */
+    accessEpochs: (AggregateType) -> Int = { 0 },
 ) {
     /** The log with its command and `/state` reads bounded by [KernelOptions.logReadTimeout] (#8923). */
     private val boundedLog: EventLog = BoundedEventLog(log, options.logReadTimeout)
@@ -168,7 +164,7 @@ class Kernel(
     private val appends = Appends(boundedLog, observer)
 
     /** A decision on a loaded state, turned into what it commits. */
-    private val preparation = Preparation(codec, observer, options, Decisions(blocking))
+    private val preparation = Preparation(codec, observer, options, Decisions(blocking), accessEpochs)
 
     /** How a scheduled command waits for its slot. */
     private val slots = SlotWaits(clock, options.maxEarlyWait)

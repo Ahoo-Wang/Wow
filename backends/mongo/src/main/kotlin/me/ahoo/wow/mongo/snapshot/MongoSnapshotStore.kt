@@ -21,14 +21,11 @@ import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.BulkWriteOptions
 import com.mongodb.client.model.Filters
-import com.mongodb.client.model.FindOneAndUpdateOptions
 import com.mongodb.client.model.IndexOptions
 import com.mongodb.client.model.Indexes
-import com.mongodb.client.model.ReturnDocument
 import com.mongodb.client.model.Sorts
 import com.mongodb.client.model.UpdateOneModel
 import com.mongodb.client.model.UpdateOptions
-import com.mongodb.client.model.Updates
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
@@ -45,7 +42,6 @@ import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.mongo.MongoShards
 import me.ahoo.wow.mongo.MongoStoreProvider
 import me.ahoo.wow.mongo.MongoTimeouts
-import me.ahoo.wow.mongo.conditionalUpsert
 import me.ahoo.wow.mongo.forEachClosing
 import me.ahoo.wow.mongo.mapClosing
 import me.ahoo.wow.mongo.mongo
@@ -55,13 +51,14 @@ import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.schema.EnsuredOnce
+import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.PendingSnapshots
-import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import me.ahoo.wow.spi.store.HeldStoreCallMarks
 import me.ahoo.wow.spi.store.StoreCallMarks
 import org.bson.BsonDocument
@@ -199,27 +196,10 @@ class MongoSnapshotStore(
         return failure
     }
 
-    override suspend fun save(snapshot: SnapshotRecord): Boolean = dispatcher.mongo {
+    override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome = dispatcher.mongo {
         require(snapshot.ref.type.context == context) { "${snapshot.ref} is not in context $context." }
-        val snapshots = collectionOf(snapshot.ref.type.name) ?: return@mongo false
-        MongoFailures.refusing("the snapshot of ${snapshot.ref}") { saveNow(snapshots, snapshot) }
-    }
-
-    /** The version-guarded save of [snapshot]; a refused one marks a higher state revision stale. */
-    private fun saveNow(snapshots: MongoCollection<Document>, snapshot: SnapshotRecord): Boolean {
-        val written = upsert(snapshots, MongoSnapshotWrites.guardOf(snapshot), snapshot)
-        if (!written) {
-            // Refused: when the stored snapshot is of a higher state revision, the log has moved past it.
-            snapshots.updateOne(
-                Filters.and(
-                    MongoSnapshotReads.keyFilter(snapshot.ref),
-                    Filters.lt(VERSION, snapshot.version),
-                    Filters.gt(STATE_REVISION, snapshot.stateRevision),
-                ),
-                Updates.max(STALE_VERSION, snapshot.version),
-            )
-        }
-        return written
+        val snapshots = collectionOf(snapshot.ref.type.name) ?: return@mongo SnapshotSaveOutcome.Refused
+        MongoFailures.refusing("the snapshot of ${snapshot.ref}") { MongoSnapshotWrites.saveNow(snapshots, snapshot) }
     }
 
     /**
@@ -331,59 +311,39 @@ class MongoSnapshotStore(
                 }
             }
         }
-        written.forEach { index -> if (outcomes[index] == null && index !in again) outcomes[index] = SnapshotSaveOutcome.Written }
+        written.forEach { index ->
+            if (outcomes[index] == null && index !in again) {
+                outcomes[index] = if (batch[index].incomplete) {
+                    SnapshotSaveOutcome.WrittenPending
+                } else {
+                    SnapshotSaveOutcome.Written
+                }
+            }
+        }
         again.forEach { index -> outcomes[index] = alone(snapshots, batch[index]) }
     }
 
     /** [snapshot] saved alone, as [save] saves it: one the store can never take fails alone, refused. */
     private fun alone(snapshots: MongoCollection<Document>, snapshot: SnapshotRecord): SnapshotSaveOutcome = try {
-        SnapshotSaveOutcome.of(
-            MongoFailures.refusing("the snapshot of ${snapshot.ref}") { saveNow(snapshots, snapshot) }
-        )
+        MongoFailures.refusing("the snapshot of ${snapshot.ref}") { MongoSnapshotWrites.saveNow(snapshots, snapshot) }
     } catch (refused: StorageRefusedException) {
         SnapshotSaveOutcome.Failed(refused)
     }
 
-    override suspend fun rewrite(snapshot: SnapshotRecord): Boolean = dispatcher.mongo {
+    override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean {
         require(snapshot.ref.type.context == context) { "${snapshot.ref} is not in context $context." }
-        val snapshots = collectionOf(snapshot.ref.type.name) ?: return@mongo false
-        MongoFailures.refusing("the snapshot of ${snapshot.ref}") {
-            upsert(
-                snapshots,
-                Filters.and(MongoSnapshotReads.keyFilter(snapshot.ref), Filters.lte(VERSION, snapshot.version)),
-                snapshot,
-            )
+        if (snapshot.version < before.version || before.epoch > snapshot.epoch) {
+            return false
         }
-    }
-
-    /**
-     * Writes [snapshot] over the document [guarded] matches, or inserts it when there is none; then clears a stale
-     * mark of a version up to its own, unless it is incomplete. Whether it was written.
-     *
-     * The write returns the prior stale mark, so the clearing write runs only when there was one to clear (one round
-     * trip otherwise), and only over [snapshot] itself ([MongoSnapshotWrites.clearGuardOf]).
-     */
-    private fun upsert(snapshots: MongoCollection<Document>, guarded: Bson, snapshot: SnapshotRecord): Boolean {
-        val update = MongoSnapshotWrites.updateOf(snapshot)
-        // Before the write: the stored document's stale mark, null when it has none or there was no document.
-        var marked: Number? = null
-        val written = conditionalUpsert { upsert ->
-            val before = snapshots.findOneAndUpdate(
-                guarded,
-                update,
-                FindOneAndUpdateOptions().upsert(upsert).projection(MongoSnapshotReads.STALE_PROJECTION)
-                    .returnDocument(ReturnDocument.BEFORE),
-            )
-            marked = before?.get(STALE_VERSION) as Number?
-            // With upsert, no document before means it inserted one; without, that it matched none.
-            before != null || upsert
-        }
-        if (written) {
-            MongoSnapshotWrites.clearGuardOf(snapshot, marked)?.let {
-                snapshots.updateOne(it, Updates.unset(STALE_VERSION))
+        return dispatcher.mongo {
+            val snapshots = collectionOf(snapshot.ref.type.name) ?: return@mongo false
+            MongoFailures.refusing("the snapshot of ${snapshot.ref}") {
+                snapshots.updateOne(
+                    MongoSnapshotWrites.rewriteGuardOf(snapshot, before),
+                    MongoSnapshotWrites.rewriteUpdateOf(snapshot, before),
+                ).matchedCount == 1L
             }
         }
-        return written
     }
 
     override suspend fun markStale(ref: AggregateRef): Boolean = dispatcher.mongo {
@@ -399,21 +359,39 @@ class MongoSnapshotStore(
     /** Each step a dispatcher call and one `find` along `_id`, in one batch: a node that stops waits for one step only. */
     override suspend fun pending(
         type: AggregateType,
-        revision: Int,
+        epoch: Int,
         after: AggregateRef?,
         limit: Int,
-    ): List<AggregateRef> = PendingSnapshots.scan(after, limit) { last, keys ->
+    ): List<PendingSnapshot> = PendingSnapshots.scan(after, limit) { last, keys ->
         dispatcher.mongo {
             require(type.context == context) { "$type is not in context $context." }
             val snapshots = collectionOf(type.name) ?: return@mongo null
             snapshots.find(last?.let { Filters.gt(ID, keyOf(it)) } ?: Filters.empty())
                 .projection(MongoSnapshotReads.PENDING_PROJECTION)
                 .sort(Sorts.ascending(ID))
-                .limit(keys).batchSize(keys).mapClosing {
-                    val ref = type.ref(it.getString(TENANT_ID), it.getString(AGGREGATE_ID))
-                    PendingSnapshots.Key(ref, it[STATE_REVISION] != revision || it[STALE_VERSION] != null)
+                .limit(keys).batchSize(keys).mapClosing { doc ->
+                    val ref = type.ref(doc.getString(TENANT_ID), doc.getString(AGGREGATE_ID))
+                    val storedEpoch = (doc[CLAIM_EPOCH] as Number?)?.toInt() ?: 0
+                    val staleVersion = (doc[STALE_VERSION] as Number?)?.toInt()
+                    val tag = if (storedEpoch != epoch || staleVersion != null) {
+                        SnapshotTag(
+                            version = doc.getInteger(VERSION),
+                            epoch = storedEpoch,
+                            schemaFingerprint = doc.getString(SCHEMA_FINGERPRINT),
+                            staleVersion = staleVersion,
+                        )
+                    } else {
+                        null
+                    }
+                    PendingSnapshots.Key(ref, tag)
                 }
         }
+    }
+
+    override suspend fun prepare(type: AggregateType) = dispatcher.mongo {
+        require(type.context == context) { "$type is not in context $context." }
+        ensure(type.name)
+        Unit
     }
 
     override suspend fun table(type: AggregateType): SnapshotTable? = dispatcher.mongo {
@@ -425,44 +403,15 @@ class MongoSnapshotStore(
         }
     }
 
-    override suspend fun claim(
-        type: AggregateType,
-        revision: Int,
-        fill: SnapshotFill,
-        lower: Boolean,
-    ): SnapshotTable = dispatcher.mongo {
-        require(type.context == context) { "$type is not in context $context." }
-        require(revision >= 1) { "A state revision starts at 1." }
-        // The collection before the record: one missing under a record was removed, not yet created.
-        collectionOf(type.name)
-        tables.claim(collectionName(context, type.name), revision, fill, lower)
-    }
-
-    /**
-     * Makes [type]'s collection and its indexes when missing, then resets its record while its generation is below
-     * [generation] (`SnapshotRebuildStore.renew`); the record after, or null when it has none.
-     */
-    override suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? = dispatcher.mongo {
-        require(type.context == context) { "$type is not in context $context." }
-        tables.renew(collectionName(context, type.name), generation) { ensure(type.name) }
-            ?.also { if (!it.removed) removed -= type.name }
-    }
-
-    override suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? =
+    override suspend fun replace(type: AggregateType, before: SnapshotTable?, after: SnapshotTable): Boolean =
         dispatcher.mongo {
             require(type.context == context) { "$type is not in context $context." }
-            tables.markBackfilled(collectionName(context, type.name), revision, generation)
+            tables.replace(collectionName(context, type.name), before, after).also { replaced ->
+                if (replaced) {
+                    if (after.removed) removed += type.name else removed -= type.name
+                }
+            }
         }
-
-    override suspend fun mark(
-        type: AggregateType,
-        revision: Int,
-        rebuilding: Boolean?,
-        backfilled: Boolean?,
-    ): SnapshotTable? = dispatcher.mongo {
-        require(type.context == context) { "$type is not in context $context." }
-        tables.mark(collectionName(context, type.name), revision, rebuilding, backfilled)
-    }
 
     // Interruptible: the kernel gives up on a load past its timeout, and the read ends with it.
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = dispatcher.mongoRead {
@@ -580,6 +529,7 @@ class MongoSnapshotStore(
         const val FIRST_OPERATOR = "first_operator"
         const val SCHEDULES = "schedules"
         const val STATE_REVISION = "state_revision"
+        const val CLAIM_EPOCH = "claim_epoch"
         const val STALE_VERSION = "stale_version"
 
         /** The bulk write of a batch: unordered, so one refused upsert does not stop the others. */

@@ -14,7 +14,6 @@
 package me.ahoo.wow.postgres
 
 import kotlinx.coroutines.CoroutineDispatcher
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
@@ -40,20 +39,23 @@ internal class PostgresLogAccess(
     private val tables: PostgresEventLogTables,
 ) {
     /** One statement by the version key, autocommitted: a stamp of a range writes it whole or not at all. */
-    suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int): Int {
-        if (from >= until) return 0
+    suspend fun stamp(stamp: AccessStamp): Int {
+        if (stamp.from >= stamp.until) return 0
         return dispatcher.jdbc {
             dataSource.autoCommitted { connection ->
-                catalog.withTable(connection, ref.type) { table ->
-                    logGranted(ref.type, table.base) {
+                catalog.withTable(connection, stamp.ref.type) { table ->
+                    logGranted(stamp.ref.type, table.base) {
                         connection.prepareStatement(table.stamp).use { update ->
-                            update.setString(1, PostgresLogAccessColumn.text(access))
-                            update.setInt(2, asOf)
-                            update.setString(3, ref.id)
-                            update.setString(4, ref.tenantId)
-                            update.setInt(5, from)
-                            update.setInt(6, until)
-                            update.setInt(7, asOf)
+                            update.setString(1, PostgresLogAccessColumn.text(stamp.access))
+                            update.setInt(2, stamp.asOf)
+                            update.setInt(3, stamp.epoch)
+                            update.setString(4, stamp.ref.id)
+                            update.setString(5, stamp.ref.tenantId)
+                            update.setInt(6, stamp.from)
+                            update.setInt(7, stamp.until)
+                            update.setInt(8, stamp.asOf)
+                            update.setInt(9, stamp.asOf)
+                            update.setInt(10, stamp.epoch)
                             update.executeUpdate()
                         }
                     }
@@ -98,10 +100,11 @@ internal class PostgresLogAccess(
                                     connection.createArrayOf(kind, values.toTypedArray())
                                 update.setArray(1, array("text", group.map { PostgresLogAccessColumn.text(it.access) }))
                                 update.setArray(2, array("int4", group.map { it.asOf }))
-                                update.setArray(3, array("text", group.map { it.ref.id }))
-                                update.setArray(4, array("text", group.map { it.ref.tenantId }))
-                                update.setArray(5, array("int4", group.map { it.from }))
-                                update.setArray(6, array("int4", group.map { it.until }))
+                                update.setArray(3, array("int4", group.map { it.epoch }))
+                                update.setArray(4, array("text", group.map { it.ref.id }))
+                                update.setArray(5, array("text", group.map { it.ref.tenantId }))
+                                update.setArray(6, array("int4", group.map { it.from }))
+                                update.setArray(7, array("int4", group.map { it.until }))
                                 update.executeUpdate()
                             }
                         }
@@ -176,41 +179,27 @@ internal class PostgresLogAccess(
         }
 
     /**
-     * One conditional update of the registry row: concurrent claims serialize on it. A type whose table does not exist
-     * has no row, and the update matches none.
+     * One whole-record compare-and-set on the registry row: concurrent claims and advances serialize on it. A type
+     * whose table does not exist has no row, and the update matches none.
      */
-    suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean = dispatcher.jdbc {
+    suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean = dispatcher.jdbc {
         dataSource.autoCommitted { connection ->
             granted(listOf(type)) {
-                connection.prepareStatement(tables.claimWalk).use { update ->
-                    update.setString(1, PostgresAccessWalks.textOf(walk))
+                val sql = if (before == null) PostgresAccessWalks.REPLACE_WHEN_ABSENT else PostgresAccessWalks.REPLACE_RECORDED
+                connection.prepareStatement(sql).use { update ->
+                    update.setString(1, PostgresAccessWalks.textOf(after))
                     update.setString(2, context)
                     update.setString(3, type.name)
-                    update.setNullableString(4, expected)
-                    update.executeUpdate() == 1
-                }
-            }
-        }
-    }
-
-    suspend fun advance(
-        type: AggregateType,
-        expected: AccessWalk,
-        cursor: String?,
-        walked: Long,
-        completed: Boolean,
-    ): Boolean {
-        if (expected.completed) return false
-        return dispatcher.jdbc {
-            dataSource.autoCommitted { connection ->
-                granted(listOf(type)) {
-                    connection.prepareStatement(tables.advanceWalk).use { update ->
-                        update.setString(1, PostgresAccessWalks.progressOf(cursor, walked, completed))
-                        update.setString(2, context)
-                        update.setString(3, type.name)
-                        update.setString(4, PostgresAccessWalks.textOf(expected))
-                        update.executeUpdate() == 1
+                    if (before != null) {
+                        update.setString(4, before.schema)
+                        update.setInt(5, before.epoch)
+                        update.setString(6, PostgresAccessWalks.headsTextOf(before.heads))
+                        update.setNullableString(7, before.cursor)
+                        update.setLong(8, before.walked)
+                        update.setBoolean(9, before.completed)
+                        update.setInt(10, before.crossings)
                     }
+                    update.executeUpdate() == 1
                 }
             }
         }
@@ -243,6 +232,7 @@ internal class PostgresLogAccess(
         private const val CHECK_LOG_UPDATE =
             "SELECT has_column_privilege(r, 'access', 'UPDATE') " +
                 "AND has_column_privilege(r, 'access_version', 'UPDATE') " +
+                "AND has_column_privilege(r, 'access_as_of_epoch', 'UPDATE') " +
                 "FROM (SELECT to_regclass(?) AS r) t WHERE r IS NOT NULL"
 
         /** The refusal of an update of the walks of [types] the store's account is not granted. */

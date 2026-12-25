@@ -363,8 +363,9 @@ class Subscription private constructor(
         )
 
         /**
-         * A built-in subscription of the log (the `reservation` and `timers` ones): it takes the streams that change
-         * only schedules too, from the beginning of the log.
+         * A built-in subscription of the log (the `reservation`, `timers`, and `wow.access` ones): it takes the streams
+         * that change only schedules too, from the beginning of the log. When [runHandler] is given, live entries of one
+         * aggregate wait together in runs of at most [maxRun].
          */
         internal fun builtIn(
             name: String,
@@ -372,6 +373,8 @@ class Subscription private constructor(
             kind: FunctionKind,
             handler: suspend (SubscribedEntry) -> Unit,
             afterRetry: (suspend (AggregateRef) -> Unit)? = null,
+            maxRun: Int = 1,
+            runHandler: RunHandler? = null,
         ): Subscription = Subscription(
             name,
             filter,
@@ -381,6 +384,8 @@ class Subscription private constructor(
             kind,
             handler = null,
             unitHandler = handler,
+            maxRun = maxRun,
+            runHandler = runHandler,
             takesEventless = true,
             afterRetry = afterRetry,
         )

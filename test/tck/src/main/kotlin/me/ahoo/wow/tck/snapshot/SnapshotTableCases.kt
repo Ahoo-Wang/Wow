@@ -23,109 +23,117 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.snapshot.SnapshotFill.BACKFILL
 import me.ahoo.wow.spi.snapshot.SnapshotFill.SUBSCRIPTION
+import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 
 /**
- * The records of a store's snapshot tables ([me.ahoo.wow.spi.snapshot.SnapshotRebuildStore]): claims, a table removed
- * under its record and a renewal. A family of the [SnapshotStoreSpec] chain ([SnapshotStoreFixtures]).
+ * The records of a store's snapshot tables ([me.ahoo.wow.spi.snapshot.SnapshotRebuildStore]): `prepare`, whole-record
+ * compare-and-set `replace`, a table removed under its record, and renewals. A family of the [SnapshotStoreSpec] chain
+ * ([SnapshotStoreFixtures]).
  */
 @WowSpi
 abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures() {
-    @Test
-    fun `a table's first claim records it at the revision, not yet backfilled, with who fills it`(): Unit =
-        runBlocking {
-            val store = createStore()
-            val other = AggregateType(context, "other")
-            store.rebuild.table(type).assert().isNull()
-            store.rebuild.claim(type, 1, SUBSCRIPTION).assert()
-                .isEqualTo(SnapshotTable(1, rebuilding = false, backfilled = false, fill = SUBSCRIPTION))
-            store.rebuild.table(type).assert()
-                .isEqualTo(SnapshotTable(1, rebuilding = false, backfilled = false, fill = SUBSCRIPTION))
-            store.rebuild.claim(other, 2, BACKFILL).assert()
-                .isEqualTo(SnapshotTable(2, rebuilding = true, backfilled = false, fill = BACKFILL))
-            store.rebuild.table(other).assert()
-                .isEqualTo(SnapshotTable(2, rebuilding = true, backfilled = false, fill = BACKFILL))
-            store.rebuild.claim(type, 1, BACKFILL).assert()
-                .isEqualTo(SnapshotTable(1, rebuilding = false, backfilled = false, fill = SUBSCRIPTION))
-        }
+    private fun firstTable(
+        revision: Int = 1,
+        accessSchema: String = "",
+        rebuilding: Boolean = true,
+        backfilled: Boolean = false,
+        fill: me.ahoo.wow.spi.snapshot.SnapshotFill = SUBSCRIPTION,
+    ) = SnapshotTable(
+        revision = revision,
+        accessSchema = accessSchema,
+        epoch = 1,
+        rebuilding = rebuilding,
+        backfilled = backfilled,
+        fill = fill,
+    )
 
     @Test
-    fun `a claim raises the revision, and lowers it only for a rollback, keeping who fills the table`(): Unit =
-        runBlocking {
-            val store = createStore()
-            store.rebuild.claim(type, 1, BACKFILL)
-            store.rebuild.mark(type, 1, backfilled = true).assert()
-                .isEqualTo(SnapshotTable(1, rebuilding = false, fill = BACKFILL))
-            store.rebuild.claim(type, 2, SUBSCRIPTION).assert()
-                .isEqualTo(SnapshotTable(2, rebuilding = true, fill = BACKFILL))
-            store.rebuild.mark(type, 1, rebuilding = false).assert().isNull()
-            store.rebuild.mark(type, 2, rebuilding = false).assert().isEqualTo(SnapshotTable(2, fill = BACKFILL))
-            store.rebuild.mark(type, 2).assert().isEqualTo(SnapshotTable(2, fill = BACKFILL))
-            store.rebuild.mark(type, 1).assert().isNull()
-            store.rebuild.claim(type, 1, SUBSCRIPTION).assert().isEqualTo(SnapshotTable(2, fill = BACKFILL))
-            store.rebuild.claim(type, 2, SUBSCRIPTION, lower = true).assert()
-                .isEqualTo(SnapshotTable(2, fill = BACKFILL))
-            store.rebuild.claim(type, 1, SUBSCRIPTION, lower = true).assert()
-                .isEqualTo(SnapshotTable(1, rebuilding = true, fill = BACKFILL))
-            store.rebuild.table(type).assert().isEqualTo(SnapshotTable(1, rebuilding = true, fill = BACKFILL))
-            store.rebuild.mark(AggregateType(context, "unclaimed"), 1, rebuilding = false).assert().isNull()
-        }
-
-    @Test
-    fun `concurrent claims leave one revision`(): Unit = runBlocking {
+    fun `a table's first replace records it, and whole-record replace checks every field`(): Unit = runBlocking {
         val store = createStore()
-        val claimed = coroutineScope {
-            (1..CONCURRENT_VERSIONS).map { index ->
-                async(Dispatchers.Default) { store.rebuild.claim(type, index % 3 + 1, SUBSCRIPTION) }
-            }.awaitAll()
-        }
-        claimed.forEach { it.revision.assert().isBetween(1, 3) }
-        store.rebuild.table(type)!!.revision.assert().isEqualTo(3)
-        store.rebuild.claim(type, 3, SUBSCRIPTION).revision.assert().isEqualTo(3)
+        val other = AggregateType(context, "other")
+        store.rebuild.table(type).assert().isNull()
+        store.rebuild.prepare(type)
+        val first = firstTable(revision = 1, accessSchema = "region:string", fill = SUBSCRIPTION)
+        store.rebuild.replace(type, before = null, after = first).assert().isTrue()
+        store.rebuild.table(type).assert().isEqualTo(first)
+        // A second insert from null is refused.
+        store.rebuild.replace(type, before = null, after = firstTable(fill = BACKFILL)).assert().isFalse()
+        store.rebuild.table(type).assert().isEqualTo(first)
+
+        // Marking bumps marks and keeps rebuilding; a seal with stale marks is refused.
+        val marked = first.marked()
+        store.rebuild.replace(type, first, marked).assert().isTrue()
+        store.rebuild.replace(type, first, first.finished()).assert().isFalse()
+        val finished = marked.finished()
+        store.rebuild.replace(type, marked, finished).assert().isTrue()
+        store.rebuild.table(type).assert().isEqualTo(finished)
+
+        // Filling and claiming advance fields atomically.
+        val filled = finished.filled()
+        store.rebuild.replace(type, finished, filled).assert().isTrue()
+        val claimed = filled.claimed(revision = 2, accessSchema = "region:string,tier:integer")
+        store.rebuild.replace(type, filled, claimed).assert().isTrue()
+        store.rebuild.table(type).assert().isEqualTo(claimed)
+
+        // Replacing a missing record with non-null before is refused.
+        store.rebuild.replace(other, first, first.finished()).assert().isFalse()
+        store.rebuild.table(other).assert().isNull()
     }
 
     @Test
-    fun `concurrent first claims of two fills leave one, which every later claim reads`(): Unit = runBlocking {
+    fun `concurrent first replaces leave one record, which every reader sees`(): Unit = runBlocking {
         val store = createStore()
-        val claimed = coroutineScope {
+        store.rebuild.prepare(type)
+        val outcomes = coroutineScope {
             (1..CONCURRENT_VERSIONS).map { index ->
                 val fill = if (index % 2 == 0) SUBSCRIPTION else BACKFILL
-                async(Dispatchers.Default) { store.rebuild.claim(type, 1, fill) }
+                async(Dispatchers.Default) {
+                    store.rebuild.replace(type, before = null, after = firstTable(fill = fill))
+                }
             }.awaitAll()
         }
-        // Certain: only the claim that creates the record writes its fill, which the store makes atomic, and each claim
-        // returns the record after it, so every one of them reads the fill that first claim wrote.
-        val recorded = store.rebuild.table(type)!!.fill
-        claimed.map { it.fill }.distinct().assert().containsExactly(recorded)
+        outcomes.count { it }.assert().isEqualTo(1)
+        val recorded = checkNotNull(store.rebuild.table(type))
+        recorded.epoch.assert().isEqualTo(1)
     }
 
     @Test
     fun `a table's record should keep a field a later version added through every write of it`(): Unit = runBlocking {
         val store = createStore()
-        store.rebuild.claim(type, 1, SUBSCRIPTION)
+        store.rebuild.prepare(type)
+        val initial = firstTable(fill = SUBSCRIPTION)
+        store.rebuild.replace(type, null, initial).assert().isTrue()
         // No version of Wow writes it; a node of a later version does, and every write of this version keeps it.
         recordField(type, LATER_FIELD).assert().isNull()
         assumeTrue(writeRecordField(type, LATER_FIELD, "kept"), "The spec cannot write a field into a table's record.")
-        store.assumeRenews()
         suspend fun keptAfter(write: String) =
             recordField(type, LATER_FIELD).assert().describedAs("after $write").isEqualTo("kept")
-        store.rebuild.claim(type, 2, SUBSCRIPTION).assert()
-            .isEqualTo(SnapshotTable(2, rebuilding = true, backfilled = false, fill = SUBSCRIPTION))
+
+        val claimed = initial.claimed(2, "region:string")
+        store.rebuild.replace(type, initial, claimed).assert().isTrue()
+        store.rebuild.table(type).assert().isEqualTo(claimed)
         keptAfter("a claim")
-        store.rebuild.mark(type, 2, rebuilding = false, backfilled = true).assert()
-            .isEqualTo(SnapshotTable(2, fill = SUBSCRIPTION))
+
+        val marked = claimed.marked()
+        store.rebuild.replace(type, claimed, marked).assert().isTrue()
         keptAfter("a mark")
-        store.rebuild.renew(type, 2).assert()
-            .isEqualTo(SnapshotTable(2, backfilled = false, fill = BACKFILL, generation = 2))
+
+        val finished = marked.finished().filled()
+        store.rebuild.replace(type, marked, finished).assert().isTrue()
+        keptAfter("a finish and fill")
+
+        store.rebuild.prepare(type)
+        val renewed = finished.renewed(2)
+        store.rebuild.replace(type, finished, renewed).assert().isTrue()
+        store.rebuild.table(type).assert().isEqualTo(renewed)
         keptAfter("a renewal")
-        store.rebuild.markBackfilled(type, 2, 2).assert().isEqualTo(SnapshotTable(2, fill = BACKFILL, generation = 2))
-        keptAfter("a backfill's mark")
+
         // The removal's mark last: it needs a table the spec can remove, as an operator would.
         assumeTrue(removeTable(type), "The store cannot remove a table.")
-        createStore().rebuild.table(type).assert()
-            .isEqualTo(SnapshotTable(2, fill = BACKFILL, removed = true, generation = 2))
+        createStore().rebuild.table(type).assert().isEqualTo(renewed.copyWith(removed = true))
         keptAfter("a removal's mark")
     }
 
@@ -134,65 +142,59 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
         runBlocking {
             val store = createStore()
             val claimedOnly = AggregateType(context, "claimed")
-            store.rebuild.claim(type, 1, SUBSCRIPTION)
-            store.rebuild.claim(claimedOnly, 1, SUBSCRIPTION)
-            store.rebuild.mark(type, 1, backfilled = true)
-            store.save(snapshot("a", 1)).assert().isTrue()
+            store.rebuild.prepare(type)
+            store.rebuild.prepare(claimedOnly)
+            val initial = firstTable(fill = SUBSCRIPTION).finished().filled()
+            store.rebuild.replace(type, null, initial).assert().isTrue()
+            store.rebuild.replace(claimedOnly, null, firstTable(fill = SUBSCRIPTION)).assert().isTrue()
+            store.save(snapshot("a", 1).copyWith(epoch = 1)).written.assert().isTrue()
             assumeTrue(removeTable(type), "The store cannot remove a table.")
             // As a node that starts again finds it.
             val restarted = createStore()
-            restarted.rebuild.table(type).assert().isEqualTo(SnapshotTable(1, fill = SUBSCRIPTION, removed = true))
-            // The first claim made the table before recording it: one claimed and never written is not removed.
+            val removed = initial.copyWith(removed = true)
+            restarted.rebuild.table(type).assert().isEqualTo(removed)
+            // Prepare created the structure before the first claim: one claimed and never written is not removed.
             restarted.rebuild.table(claimedOnly)!!.removed.assert().isFalse()
             val ref = type.ref("tenant", "a")
-            restarted.save(snapshot("a", 2)).assert().isFalse()
+            restarted.save(snapshot("a", 2).copyWith(epoch = 1)).written.assert().isFalse()
             restarted.saveAll(listOf(snapshot("a", 3), snapshot("b", 1))).map { it.written }.assert()
                 .containsExactly(false, false)
-            restarted.rebuild.rewrite(snapshot("a", 3)).assert().isFalse()
+            restarted.rebuild.rewrite(snapshot("a", 3).copyWith(epoch = 1), snapshot("a", 1).copyWith(epoch = 1).tag)
+                .assert().isFalse()
             restarted.rebuild.markStale(ref).assert().isFalse()
             restarted.load(ref).assert().isNull()
             restarted.rebuild.pending(type, 2, limit = 10).assert().isEmpty()
-            restarted.rebuild.claim(type, 2, SUBSCRIPTION).removed.assert().isTrue()
-            restarted.rebuild.mark(type, 2, rebuilding = false, backfilled = true)!!.removed.assert().isTrue()
-            // Recorded, it stays removed for every store after, which does not create it again.
+            // Recorded, it stays removed for every store after, which does not create it again implicitly.
             val later = createStore()
             later.rebuild.table(type)!!.removed.assert().isTrue()
-            later.save(snapshot("a", 4)).assert().isFalse()
+            later.save(snapshot("a", 4)).written.assert().isFalse()
             later.load(ref).assert().isNull()
             later.rebuild.table(claimedOnly)!!.removed.assert().isFalse()
         }
 
     @Test
-    fun `a renewal should reset a table's record while its generation is lower, a removed table served again`(): Unit =
-        runBlocking {
-            val store = createStore()
-            store.rebuild.claim(type, 1, SUBSCRIPTION)
-            store.assumeRenews()
-            store.rebuild.mark(type, 1, rebuilding = true, backfilled = true)
-            store.save(snapshot("a", 1)).assert().isTrue()
-            // Another node renews it, of a store whose tables it can remove, as it does what an operator removed.
-            val other = if (removeTable(type)) {
-                // The running store finds it removed, by its round's read of the record or by a write that misses.
-                store.rebuild.table(type)
-                store.save(snapshot("a", 2)).assert().isFalse()
-                store.rebuild.table(type)!!.removed.assert().isTrue()
-                createStore()
-            } else {
-                store
-            }
-            // The structure made, the record reset; its revision and rebuilding stay.
-            val renewed = SnapshotTable(1, rebuilding = true, backfilled = false, fill = BACKFILL, generation = 2)
-            other.rebuild.renew(type, 2).assert().isEqualTo(renewed)
-            // The running store reads the record at its next round, and serves the table again.
-            store.rebuild.table(type).assert().isEqualTo(renewed)
-            store.save(snapshot("a", 3)).assert().isTrue()
-            store.load(type.ref("tenant", "a")).assertSameAs(snapshot("a", 3))
-            // The same generation again is one renewal, a lower one leaves the record.
-            other.rebuild.renew(type, 2).assert().isEqualTo(renewed)
-            store.rebuild.renew(type, 1).assert().isEqualTo(renewed)
-            // A table with no record is claimed first.
-            store.rebuild.renew(AggregateType(context, "unclaimed"), 2).assert().isNull()
+    fun `a renewal via prepare and replace should restore a removed table`(): Unit = runBlocking {
+        val store = createStore()
+        store.rebuild.prepare(type)
+        val initial = firstTable(fill = SUBSCRIPTION).filled()
+        store.rebuild.replace(type, null, initial).assert().isTrue()
+        store.save(snapshot("a", 1).copyWith(epoch = 1)).written.assert().isTrue()
+        val other = if (removeTable(type)) {
+            store.rebuild.table(type)
+            store.save(snapshot("a", 2).copyWith(epoch = 1)).written.assert().isFalse()
+            store.rebuild.table(type)!!.removed.assert().isTrue()
+            createStore()
+        } else {
+            store
         }
+        val beforeRenew = checkNotNull(other.rebuild.table(type))
+        val renewed = beforeRenew.renewed(2)
+        other.rebuild.prepare(type)
+        other.rebuild.replace(type, beforeRenew, renewed).assert().isTrue()
+        store.rebuild.table(type).assert().isEqualTo(renewed)
+        store.save(snapshot("a", 3).copyWith(epoch = 2)).written.assert().isTrue()
+        store.load(type.ref("tenant", "a")).assertSameAs(snapshot("a", 3).copyWith(epoch = 2))
+    }
 
     @Test
     fun `a removal found before a renewal should mark only the record it checked, the renewed table served`(): Unit =
@@ -200,27 +202,26 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
             val gate = RecordWriteGate()
             val checking = gatedStore(gate)
             val store = createStore()
-            store.rebuild.claim(type, 1, SUBSCRIPTION)
-            store.assumeRenews()
-            store.rebuild.mark(type, 1, backfilled = true)
-            store.save(snapshot("a", 1)).assert().isTrue()
+            store.rebuild.prepare(type)
+            val initial = firstTable(fill = SUBSCRIPTION).finished().filled()
+            store.rebuild.replace(type, null, initial).assert().isTrue()
+            store.save(snapshot("a", 1).copyWith(epoch = 1)).written.assert().isTrue()
             assumeTrue(removeTable(type), "The store cannot remove a table.")
-            // A node of generation 1 starts and finds the structure missing; its mark waits while a node of generation
-            // 2 renews the table, as the operator's rolling restart has them.
-            val renewed = SnapshotTable(1, backfilled = false, fill = BACKFILL, generation = 2)
+            val renewed = initial.renewed(2)
             gate.arm()
             val check = async(Dispatchers.Default) { checking.rebuild.table(type) }
             try {
                 gate.held(check).assert().isTrue()
-                createStore().rebuild.renew(type, 2).assert().isEqualTo(renewed)
+                val renewer = createStore()
+                renewer.rebuild.prepare(type)
+                renewer.rebuild.replace(type, initial, renewed).assert().isTrue()
             } finally {
                 gate.release()
             }
-            // Its mark lands on no record: it answers the renewed one, not removed, and both nodes serve it.
             check.await().assert().isEqualTo(renewed)
             store.rebuild.table(type).assert().isEqualTo(renewed)
             checking.rebuild.table(type).assert().isEqualTo(renewed)
-            checking.save(snapshot("a", 2)).assert().isTrue()
+            checking.save(snapshot("a", 2).copyWith(epoch = 2)).written.assert().isTrue()
         }
 
     @Test
@@ -229,10 +230,11 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
         val gate = RecordWriteGate()
         val late = gatedStore(gate)
         val store = createStore()
-        store.rebuild.claim(type, 1, SUBSCRIPTION)
-        store.save(snapshot("a", 1)).assert().isTrue()
+        store.rebuild.prepare(type)
+        val initial = firstTable(fill = SUBSCRIPTION)
+        store.rebuild.replace(type, null, initial).assert().isTrue()
+        store.save(snapshot("a", 1).copyWith(epoch = 1)).written.assert().isTrue()
         assumeTrue(removeTable(type), "The store cannot remove a table.")
-        // Both nodes find the structure missing; the late one's mark waits while the other's lands.
         gate.arm()
         val check = async(Dispatchers.Default) { late.rebuild.table(type) }
         try {
@@ -241,56 +243,83 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
         } finally {
             gate.release()
         }
-        // The late mark lands on a record already removed: it answers removed all the same.
         check.await()!!.removed.assert().isTrue()
-        late.save(snapshot("a", 2)).assert().isFalse()
-        // A node that starts after them, its first call a write, finds it removed by its record and writes nothing.
-        createStore().save(snapshot("a", 3)).assert().isFalse()
-        store.rebuild.table(type).assert()
-            .isEqualTo(SnapshotTable(1, backfilled = false, fill = SUBSCRIPTION, removed = true))
+        late.save(snapshot("a", 2).copyWith(epoch = 1)).written.assert().isFalse()
+        createStore().save(snapshot("a", 3).copyWith(epoch = 1)).written.assert().isFalse()
+        store.rebuild.table(type).assert().isEqualTo(initial.copyWith(removed = true))
     }
 
     @Test
-    fun `two renewals at once should reset the record once, the later write changing nothing`(): Unit = runBlocking {
+    fun `two renewals at once should reset the record once, the later replace refused`(): Unit = runBlocking {
         val gate = RecordWriteGate()
         val late = gatedStore(gate)
         val store = createStore()
-        store.rebuild.claim(type, 1, SUBSCRIPTION)
-        store.assumeRenews()
-        // The late node has used the table, as a running node has, so its renewal's first record write is its reset.
+        store.rebuild.prepare(type)
+        val initial = firstTable(fill = SUBSCRIPTION)
+        store.rebuild.replace(type, null, initial).assert().isTrue()
         late.rebuild.table(type)!!.generation.assert().isEqualTo(1)
-        // Both nodes read generation 1; the late one's reset waits while the other renews and its backfill is marked.
+        val renewed = initial.renewed(2)
+        val filled = renewed.filled()
         gate.arm()
-        val renewal = async(Dispatchers.Default) { late.rebuild.renew(type, 2) }
-        val marked = SnapshotTable(1, fill = BACKFILL, generation = 2)
+        val renewal = async(Dispatchers.Default) { late.rebuild.replace(type, initial, renewed) }
         try {
             gate.held(renewal).assert().isTrue()
-            store.rebuild.renew(type, 2).assert()
-                .isEqualTo(SnapshotTable(1, backfilled = false, fill = BACKFILL, generation = 2))
-            store.rebuild.markBackfilled(type, 1, 2).assert().isEqualTo(marked)
+            store.rebuild.prepare(type)
+            store.rebuild.replace(type, initial, renewed).assert().isTrue()
+            store.rebuild.replace(type, renewed, filled).assert().isTrue()
         } finally {
             gate.release()
         }
-        // The late reset finds the record at its generation already: the mark stays.
-        renewal.await().assert().isEqualTo(marked)
-        store.rebuild.table(type).assert().isEqualTo(marked)
+        renewal.await().assert().isFalse()
+        store.rebuild.table(type).assert().isEqualTo(filled)
     }
 
     @Test
-    fun `a backfill's mark should hold only at the generation it was checked at`(): Unit = runBlocking {
+    fun `a stale mark keeps a snapshot pending until a rewrite reaches its version`(): Unit = runBlocking {
         val store = createStore()
-        store.rebuild.claim(type, 1, SUBSCRIPTION)
-        store.assumeRenews()
-        store.rebuild.markBackfilled(type, 1, 1)!!.backfilled.assert().isTrue()
-        store.rebuild.renew(type, 2)
-        store.rebuild.renew(type, 3)
-        // Checked at 2 while another node renewed it to 3: nothing is marked, nor at another revision.
-        store.rebuild.markBackfilled(type, 1, 2).assert().isNull()
-        store.rebuild.markBackfilled(type, 2, 3).assert().isNull()
-        store.rebuild.table(type)!!.backfilled.assert().isFalse()
-        val marked = SnapshotTable(1, fill = BACKFILL, generation = 3)
-        store.rebuild.markBackfilled(type, 1, 3).assert().isEqualTo(marked)
-        store.rebuild.markBackfilled(type, 1, 3).assert().isEqualTo(marked)
-        store.rebuild.markBackfilled(AggregateType(context, "unclaimed"), 1, 1).assert().isNull()
+        val stored = snapshot("a", 2).copyWith(epoch = 1)
+        store.save(stored).assert().isEqualTo(SnapshotSaveOutcome.Written)
+        store.rebuild.pending(type, 1, limit = 10).assert().isEmpty()
+        store.rebuild.markStale(stored.ref).assert().isTrue()
+        store.load(stored.ref).assertSameAs(stored.copyWith(staleVersion = 2))
+        val pendingA = store.rebuild.pending(type, 1, limit = 10).single()
+        pendingA.ref.assert().isEqualTo(stored.ref)
+        pendingA.tag.staleVersion.assert().isEqualTo(2)
+        store.rebuild.rewrite(stored, pendingA.tag).assert().isTrue()
+        store.rebuild.pending(type, 1, limit = 10).assert().isEmpty()
+        store.rebuild.markStale(type.ref("tenant", "missing")).assert().isFalse()
+
+        // Refused save of v5 over rev 2: only a rewrite of v5 or later clears it.
+        val newer = snapshot("b", 3).copyWith(stateRevision = 2, epoch = 2)
+        store.save(newer).assert().isEqualTo(SnapshotSaveOutcome.Written)
+        store.save(snapshot("b", 5).copyWith(epoch = 1)).assert().isEqualTo(SnapshotSaveOutcome.RefusedPending)
+        val tag1 = checkNotNull(store.load(newer.ref)).tag
+        store.rebuild.rewrite(snapshot("b", 4).copyWith(epoch = 2), tag1).assert().isTrue()
+        val pendingB = store.rebuild.pending(type, 2, limit = 10).first { it.ref == newer.ref }
+        pendingB.tag.staleVersion.assert().isEqualTo(5)
+        store.rebuild.rewrite(snapshot("b", 5).copyWith(epoch = 2), pendingB.tag).assert().isTrue()
+        store.rebuild.pending(type, 2, limit = 10).map { it.ref }.assert().doesNotContain(newer.ref)
+    }
+
+    @Test
+    fun `an incomplete snapshot is pending from its save on until a complete one follows`(): Unit = runBlocking {
+        val store = createStore()
+        val lacking = snapshot("a", 3).lacking().copyWith(epoch = 1)
+        store.save(lacking).assert().isEqualTo(SnapshotSaveOutcome.WrittenPending)
+        store.load(lacking.ref).assertSameAs(lacking.copyWith(staleVersion = 3))
+        val complete = snapshot("b", 3).copyWith(epoch = 1)
+        store.save(complete).assert().isEqualTo(SnapshotSaveOutcome.Written)
+        store.rebuild.pending(type, 1, limit = 10).map { it.ref }.assert().containsExactly(lacking.ref)
+        store.save(
+            snapshot("a", 4).lacking().copyWith(epoch = 1)
+        ).assert().isEqualTo(SnapshotSaveOutcome.WrittenPending)
+        store.rebuild.pending(type, 1, limit = 10).map { it.ref }.assert().containsExactly(lacking.ref)
+        store.save(snapshot("a", 5).copyWith(epoch = 1)).assert().isEqualTo(SnapshotSaveOutcome.Written)
+        store.rebuild.pending(type, 1, limit = 10).assert().isEmpty()
+        // Refused at same or lower version does not mark a clean complete row stale.
+        store.save(snapshot("b", 3).lacking().copyWith(epoch = 1)).assert().isEqualTo(SnapshotSaveOutcome.Refused)
+        store.save(snapshot("b", 2).lacking().copyWith(epoch = 1)).assert().isEqualTo(SnapshotSaveOutcome.Refused)
+        store.load(complete.ref).assertSameAs(complete)
+        store.rebuild.pending(type, 1, limit = 10).assert().isEmpty()
     }
 }

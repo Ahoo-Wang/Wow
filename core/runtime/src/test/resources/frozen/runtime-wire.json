@@ -328,6 +328,7 @@
           "empty" : null
         },
         "accessVersion" : 4,
+        "accessEpoch" : 0,
         "causation" : {
           "correlationId" : "c-1",
           "causationId" : "bank.transfer/t1/tr-9@1"

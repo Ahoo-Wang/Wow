@@ -134,7 +134,7 @@ class ClickHouseSinkMaterializedViewTest {
     fun `a plain VIEW keeping the format comment should be refused by validate and auto`(): Unit = runTest {
         sinks(Ddl.AUTO).sinkOf("shop", "order").prepare()
         execute("DROP VIEW `$database`.`shop__order__state_mv`")
-        val columns = ClickHouseSinkSchema.STATE_COLUMNS.dropLast(1).joinToString(", ") { it.name }
+        val columns = ClickHouseSinkSchema.STATE_COLUMNS.joinToString(", ") { it.name }
         execute(
             "CREATE VIEW `$database`.`shop__order__state_mv` AS " +
                 "(SELECT $columns FROM `$database`.`shop__order__state_events`) " +

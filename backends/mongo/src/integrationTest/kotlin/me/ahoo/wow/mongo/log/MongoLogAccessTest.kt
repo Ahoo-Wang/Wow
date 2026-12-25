@@ -16,6 +16,7 @@ package me.ahoo.wow.mongo.log
 import com.mongodb.MongoBulkWriteException
 import com.mongodb.MongoException
 import com.mongodb.client.model.Filters
+import com.mongodb.client.model.Updates
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -45,11 +46,11 @@ class MongoLogAccessTest : MongoLogFixtures() {
             val snapshot = AggregateType(context, "snapshot")
             log.append(stream("o-1", 1, aggregate = order))
             // What a walk's run reads and writes of a type, all of it, before the type's first stream.
-            val walk = AccessWalk("", mapOf(0 to (log.head(0) ?: 0L), 1 to (log.head(1) ?: 0L)))
+            val walk = AccessWalk.first("", mapOf(0 to (log.head(0) ?: 0L), 1 to (log.head(1) ?: 0L)))
             log.holds(snapshot).assert().isFalse()
             log.walk(snapshot).assert().isNull()
-            log.claim(snapshot, walk, expected = null).assert().isFalse()
-            log.advance(snapshot, walk, null, walked = 0, completed = true).assert().isFalse()
+            log.replace(snapshot, before = null, after = walk).assert().isFalse()
+            log.replace(snapshot, before = walk, after = walk.copy(completed = true)).assert().isFalse()
             log.aggregates(snapshot, null, limit = 10).refs.assert().isEmpty()
             val database = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
             val registered = {
@@ -69,9 +70,13 @@ class MongoLogAccessTest : MongoLogFixtures() {
             // Another node finds it through the registry, and claims its walk beside it.
             val other = MongoLogFixture.log(2, context)
             other.holds(snapshot).assert().isTrue()
-            other.claim(snapshot, walk, expected = null).assert().isTrue()
+            other.replace(snapshot, before = null, after = walk).assert().isTrue()
             log.walk(snapshot).assert().isEqualTo(walk)
-            log.aggregates(snapshot, null, limit = 10).refs.assert().containsExactly(snapshot.ref("tenant", "s-1"))
+            log.afterClaim(snapshot) { claimed ->
+                claimed.assert().isEqualTo(walk)
+                log.aggregates(snapshot, null, limit = 10).refs.assert().containsExactly(snapshot.ref("tenant", "s-1"))
+                log.read(snapshot.ref("tenant", "s-1")).toList().map { it.version }.assert().containsExactly(1)
+            }
         }
 
     @Test
@@ -87,9 +92,11 @@ class MongoLogAccessTest : MongoLogFixtures() {
             // The driver refuses the update before sending it, with an exception that is no MongoException.
             "beyond the document size limit" to access("x".repeat(OVERSIZED_BYTES)),
         ).forEach { (row, access) ->
-            assertThrows<StorageRefusedException>(row) { runBlocking { log.stamp(ref, access, 2, 1, 2) } }
             assertThrows<StorageRefusedException>(row) {
-                runBlocking { log.stampAll(listOf(AccessStamp(ref, access, 2, 1, 2))) }
+                runBlocking { log.stamp(AccessStamp(ref, access, asOf = 2, epoch = 1, from = 1, until = 2)) }
+            }
+            assertThrows<StorageRefusedException>(row) {
+                runBlocking { log.stampAll(listOf(AccessStamp(ref, access, asOf = 2, epoch = 1, from = 1, until = 2))) }
             }
         }
         log.read(ref).toList().single().access.assert().isNull()
@@ -110,13 +117,20 @@ class MongoLogAccessTest : MongoLogFixtures() {
             log.append(stream("small", 1, aggregate = order)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
             val grown = access("x".repeat(AccessValues.MAX_VALUE_BYTES))
 
-            val alone = assertThrows<StorageRefusedException> { runBlocking { log.stamp(full.ref, grown, 2, 1, 2) } }
+            val alone = assertThrows<StorageRefusedException> {
+                runBlocking { log.stamp(AccessStamp(full.ref, grown, asOf = 2, epoch = 1, from = 1, until = 2)) }
+            }
             alone.driverFailure().code.assert().isEqualTo(UPDATE_TOO_LARGE)
 
             val small = order.ref("tenant", "small")
             val paged = assertThrows<StorageRefusedException> {
                 runBlocking {
-                    log.stampAll(listOf(AccessStamp(full.ref, grown, 2, 1, 2), AccessStamp(small, grown, 2, 1, 2)))
+                    log.stampAll(
+                        listOf(
+                            AccessStamp(full.ref, grown, asOf = 2, epoch = 1, from = 1, until = 2),
+                            AccessStamp(small, grown, asOf = 2, epoch = 1, from = 1, until = 2),
+                        ),
+                    )
                 }
             }
             val refused = (paged.driverFailure() as MongoBulkWriteException).writeErrors
@@ -124,6 +138,43 @@ class MongoLogAccessTest : MongoLogFixtures() {
             log.read(full.ref).toList().single().access.assert().isNull()
             // Unordered: the page's other stamp is written.
             log.read(small).toList().single().access.assert().isEqualTo(grown)
+        }
+
+    @Test
+    fun `lexicographic stamp advances higher version at lower epoch and treats absent access_as_of_epoch as zero`(): Unit =
+        runBlocking {
+            val context = MongoLogFixture.newContext("lex")
+            val log = MongoLogFixture.log(1, context)
+            val order = AggregateType(context, "order")
+            val ref = order.ref("tenant", "a")
+            for (version in 1..4) {
+                log.append(stream("a", version, aggregate = order))
+            }
+            val east = access("east")
+            val west = access("west")
+
+            // (asOf = 3, epoch = 2) followed by (asOf = 4, epoch = 1): higher version wins despite lower epoch.
+            log.stamp(AccessStamp(ref, east, asOf = 3, epoch = 2, from = 1, until = 5)).assert().isEqualTo(4)
+            log.stamp(AccessStamp(ref, west, asOf = 4, epoch = 1, from = 1, until = 5)).assert().isEqualTo(4)
+            log.read(ref).toList().forEach {
+                it.access.assert().isEqualTo(west)
+                it.accessVersion.assert().isEqualTo(4)
+                it.accessEpoch.assert().isEqualTo(1)
+            }
+
+            // Legacy document with access_version = 4 and absent access_as_of_epoch is treated as epoch 0.
+            MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
+                .getCollection(collection(context, "order"))
+                .updateMany(
+                    Filters.eq(MongoEventLog.AGGREGATE_ID, "a"),
+                    Updates.unset(MongoEventLog.ACCESS_AS_OF_EPOCH),
+                )
+            log.read(ref).toList().forEach { it.accessEpoch.assert().isEqualTo(0) }
+            log.stamp(AccessStamp(ref, east, asOf = 4, epoch = 0, from = 1, until = 5)).assert().isEqualTo(4)
+            log.read(ref).toList().forEach {
+                it.access.assert().isEqualTo(east)
+                it.accessEpoch.assert().isEqualTo(0)
+            }
         }
 
     /** The driver's exception this refusal carries, below the copy coroutines make of it to recover its stack trace. */

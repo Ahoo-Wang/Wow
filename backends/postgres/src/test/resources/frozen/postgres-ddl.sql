@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS "wow_log__shop__order" (
     operator_acted_elsewhere boolean,
     access jsonb,
     access_version integer,
+    access_as_of_epoch integer,
     CONSTRAINT "wow_log__shop__order__pkey" PRIMARY KEY (partition, sequence),
     CONSTRAINT "wow_log__shop__order__version_key" UNIQUE (tenant_id, aggregate_id, version),
     CONSTRAINT "wow_log__shop__order__request_key" UNIQUE (tenant_id, request_id),
@@ -52,6 +53,7 @@ CREATE TABLE IF NOT EXISTS "wow_log__shop__order" (
 CREATE TABLE IF NOT EXISTS "wow_snapshot__shop__order" (
     first_event_time bigint NOT NULL,
     state_revision integer NOT NULL DEFAULT 1,
+    claim_epoch integer NOT NULL DEFAULT 0,
     deleted boolean NOT NULL,
     tenant_id text COLLATE "C" NOT NULL,
     aggregate_id text COLLATE "C" NOT NULL,
@@ -76,11 +78,14 @@ CREATE INDEX IF NOT EXISTS "wow_snapshot__shop__order__space_ix" ON "wow_snapsho
 CREATE TABLE IF NOT EXISTS wow_snapshot_table (
     structure text COLLATE "C" CONSTRAINT "wow_snapshot_table__pkey" PRIMARY KEY,
     revision integer NOT NULL,
+    access_schema text NOT NULL DEFAULT '',
+    epoch integer NOT NULL DEFAULT 1,
     rebuilding boolean NOT NULL,
     backfilled boolean NOT NULL,
     fill text NOT NULL,
     removed boolean NOT NULL DEFAULT false,
-    generation integer NOT NULL DEFAULT 1
+    generation integer NOT NULL DEFAULT 1,
+    marks bigint NOT NULL DEFAULT 0
 );
 
 -- == timer_registry ==

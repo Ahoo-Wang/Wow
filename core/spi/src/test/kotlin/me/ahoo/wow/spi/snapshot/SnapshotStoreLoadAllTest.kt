@@ -26,7 +26,9 @@ class SnapshotStoreLoadAllTest {
     private class Minimal(private val held: Set<AggregateRef>) : SnapshotStore {
         val asked = ArrayList<AggregateRef>()
 
-        override suspend fun save(snapshot: SnapshotRecord): Boolean = true
+        override val rebuilds: SnapshotRebuildStore get() = error("unused")
+
+        override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome = SnapshotSaveOutcome.Written
 
         override suspend fun load(ref: AggregateRef): SnapshotRecord? = ref.takeIf { it in held }
             ?.let { SnapshotRecord(it, 1, "f", "{}", firstEventTime = 0, lastEventTime = 0) }

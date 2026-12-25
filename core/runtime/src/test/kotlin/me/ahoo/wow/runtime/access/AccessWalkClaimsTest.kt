@@ -17,6 +17,12 @@ import ch.qos.logback.classic.Level
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.subscription.testLeaseGroup
@@ -25,71 +31,75 @@ import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Which walks a node reads or records are claims made since the one before it (#8429): a re-claim may record the same
- * frontiers as the walk it replaces while the log moved on above them, so its heads cannot tell; its progress can.
+ * Epoch learning and foreign-schema warning behavior of [AccessWalkClaims].
  */
 class AccessWalkClaimsTest {
-    private val type = AggregateType("office", "document")
+    data class Touch(val value: Int)
+    data class Touched(val value: Int)
 
-    @Test
-    fun `a walk another schema claimed, or one that starts over, is a claim made since, an advancing one not`() {
-        val claimed = ArrayList<AggregateType>()
-        val membership = AccessMembership(
-            testLeaseGroup("g"),
-            "n-1",
-            emptyMap(),
-            InMemoryLeaseStore(),
-            30.seconds,
-            { "here" }
-        )
-        val claims = AccessWalkClaims(emptyMap(), { null }, membership, onClaimed = { claimed += it })
-        val first = AccessWalk("a", mapOf(0 to 3L))
-        claims.recorded(type, first)
-        claimed.size.assert().isEqualTo(1)
-        // Advancing, then completing: the same claim.
-        claims.recorded(type, first.copy(cursor = "d-2", walked = 2))
-        claims.recorded(type, first.copy(cursor = "d-2", walked = 2, completed = true))
-        claims.recorded(type, first.copy(cursor = "d-2", walked = 2, completed = true))
-        claimed.size.assert().isEqualTo(1)
-        // Claimed again at the same frontiers after a crossing: it starts over.
-        claims.recorded(type, first)
-        claimed.size.assert().isEqualTo(2)
-        // Another schema's.
-        claims.recorded(type, AccessWalk("b", mapOf(0 to 3L)))
-        claimed.size.assert().isEqualTo(3)
-        // Seen half-way, then claimed again before this node saw it complete.
-        claims.recorded(type, AccessWalk("b", mapOf(0 to 3L), cursor = "d-1", walked = 1))
-        claims.recorded(type, AccessWalk("b", mapOf(0 to 3L)))
-        claimed.size.assert().isEqualTo(4)
-        // Past a page that stamped nothing, then claimed again: the count alone cannot tell, the cursor does.
-        claims.recorded(type, AccessWalk("b", mapOf(0 to 3L), cursor = "d-1", walked = 0))
-        claims.recorded(type, AccessWalk("b", mapOf(0 to 3L)))
-        claimed.size.assert().isEqualTo(5)
-        // Completed on its first page, which held nothing: its cursor stays at the start, and it is the same claim.
-        claims.recorded(type, AccessWalk("b", mapOf(0 to 3L), completed = true))
-        claimed.size.assert().isEqualTo(5)
+    class Doc(val id: String)
+
+    private val model = aggregate<Doc>("office", "document") {
+        initial { Doc(it.id) }
+        decide<Touch>(Creation.ALLOWED) { _, command -> Decision.events(Touched(command.value)) }
+        evolve<Touched> {}
     }
+    private val type: AggregateType = model.type
 
     @Test
-    fun `a node of another schema is warned of once a walk of this one is known, not before`(): Unit = runBlocking {
-        val leases = InMemoryLeaseStore()
+    fun `recorded walks advance claim epochs monotonically and track own vs foreign claims`() {
         val group = testLeaseGroup("g")
-        val schemas = mapOf(type to "a")
-        val membership = AccessMembership(group, "n-1", schemas, leases, 30.seconds, { "here" })
-        val claims = AccessWalkClaims(schemas, { null }, membership)
-        val other = setOf("${type.name}@${AccessSchema.hashOf("b")}")
-        leases.heartbeat(group.service, "n-2", "n-2", 30.seconds, other, "${group.name}#access")
-        LoggedEvents.of<AccessWalking>().use { logged ->
-            val warnings = { logged.events.count { it.level == Level.WARN } }
-            // The runs cannot read the type's walk: it has no log.
-            repeat(2) { claims.refresh() }
-            claims.pending(type).assert().isTrue()
-            warnings().assert().isEqualTo(0)
+        val membership = ModelMembership(group, "n-1", listOf(model), InMemoryLeaseStore(), 30.seconds, { "here" })
+        val epochs = ClaimEpochs<AggregateType> { true }
+        val claims = AccessWalkClaims(mapOf(type to AccessSchema.of(model)), { null }, membership, epochs)
 
-            claims.recorded(type, AccessWalk("a", mapOf(0 to 3L), completed = true))
-            repeat(2) { claims.refresh() }
-            claims.pending(type).assert().isTrue()
-            warnings().assert().isEqualTo(1)
-        }
+        val first = AccessWalk.first(AccessSchema.of(model), mapOf(0 to 3L))
+        claims.recorded(type, first)
+        epochs.get(type).assert().isEqualTo(1)
+        claims.pending(type).assert().isTrue()
+
+        val completed = first.copy(cursor = "d-2", walked = 2, completed = true)
+        claims.recorded(type, completed)
+        epochs.get(type).assert().isEqualTo(1)
+        claims.pending(type).assert().isFalse()
+
+        val foreign = completed.claimed("b", mapOf(0 to 3L))
+        claims.recorded(type, foreign)
+        epochs.get(type).assert().isEqualTo(0)
+        claims.pending(type).assert().isTrue()
+
+        val reclaimed = foreign.claimed(AccessSchema.of(model), mapOf(0 to 4L), completed = true)
+        claims.recorded(type, reclaimed)
+        epochs.get(type).assert().isEqualTo(3)
+        claims.pending(type).assert().isFalse()
     }
+
+    @Test
+    fun `a node of another schema is warned of once per epoch when a walk of this schema is recorded`(): Unit =
+        runBlocking {
+            val leases = InMemoryLeaseStore()
+            val log = InMemoryEventLog()
+            val group = testLeaseGroup("g")
+            val schema = AccessSchema.of(model)
+            val membership = ModelMembership(group, "n-1", listOf(model), leases, 30.seconds, { "here" })
+            val epochs = ClaimEpochs<AggregateType> { true }
+            val claims = AccessWalkClaims(mapOf(type to schema), { log }, membership, epochs)
+            val other = setOf(ModelMembership.groupOf(type, 1, "other:string"))
+            leases.heartbeat(group.service, "n-2", "n-2", 30.seconds, other, membership.membership)
+            LoggedEvents.of<AccessWalking>().use { logged ->
+                val warnings = { logged.events.count { it.level == Level.WARN } }
+                // No store held yet: no warning.
+                repeat(2) { claims.refresh() }
+                claims.pending(type).assert().isTrue()
+                warnings().assert().isEqualTo(0)
+
+                // Store holds a completed walk of this schema: warned once for this epoch, and crossings bumped once.
+                Kernel(log).execute(model, Command("c-1", "r-1", type.ref("t", "d-1"), Touch(1)))
+                log.replace(type, null, AccessWalk.first(schema, mapOf(0 to 3L), completed = true)).assert().isTrue()
+                repeat(2) { claims.refresh() }
+                claims.pending(type).assert().isTrue()
+                warnings().assert().isEqualTo(1)
+                log.walk(type)!!.crossings.assert().isEqualTo(1)
+            }
+        }
 }

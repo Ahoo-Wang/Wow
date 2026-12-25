@@ -153,6 +153,7 @@ internal object MongoEventDocuments : MongoQueryDocuments {
         MongoEventLog.HEADERS,
         MongoEventLog.KEY_CHANGES,
         MongoEventLog.ACCESS_VERSION,
+        MongoEventLog.ACCESS_AS_OF_EPOCH,
         MongoEventLog.ACCESS_KEY,
         MongoEventLog.TRANSPORT,
     )

@@ -32,7 +32,6 @@ import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
-import me.ahoo.wow.spi.snapshot.SnapshotStore
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -150,22 +149,8 @@ class SnapshotRefreshes(
 
 /**
  * Writes the snapshot of [ref], an aggregate of [model], again from its log, when its type's own store still holds one
- * that a rewrite may help ([misfitOf]): a commit, another node or the snapshot subscription may have written it
- * meanwhile. Whether it was written, rather than left as it is.
- *
- * - Only while the store's table, as this node last saw it, is claimed at the node's state revision: a rollout's or a
- *   rollback's rebuild writes the snapshots of another one, and a removed table or a store without a rebuild control
- *   plane takes no rewrite.
- * - Not while the writes of the type's log store are pressed ([ReplayGate.pressed]): the next load offers it again. The
- *   replay alone runs under [gate], so no permit of the log store's is held while the snapshot is written.
- * - The queries' copy is written first, and the type's own store last: a load looks at that one alone, so a refresh
- *   that fails, or that a stop cuts short, leaves it as it was, and the next load offers the aggregate again. A copy in
- *   a store without a rebuild control plane is left as it is: the node said so as it prepared.
- * - An incomplete replay ([SnapshotRecord.incomplete]) is written over no snapshot of its version that lacks less, own
- *   or copy ([keepsFrom]), above all no complete one: a node of a newer release computed it with fields this node leaves
- *   out, and this node goes on replaying the log past it. Over another incomplete one it is written, still pending as
- *   it is stored: that one may name fields by classes that have moved since, and this node goes on only from its own
- *   names of them.
+ * that a rewrite may help ([misfitOf]). Gated on live model membership and re-reads the table claim from each store
+ * before rewriting via tag compare-and-set.
  */
 internal suspend fun SnapshotMaintenance.refresh(
     model: AggregateModel<*>,
@@ -173,32 +158,52 @@ internal suspend fun SnapshotMaintenance.refresh(
     codec: EventCodec,
     gate: ReplayGate,
 ): Boolean {
-    if (gate.pressed(ref.type)) return false
+    if (!membershipHeld || gate.pressed(ref.type)) return false
     val placement = targets.placementOf(ref.type)
-    val table = tables()[placement.store to ref.type] ?: return false
-    if (table.removed || table.revision != model.stateRevision) return false
-    val stored = targets.primaryOf(ref.type).load(ref) ?: return false
-    if (codec.misfitOf(model, stored)?.rewritten != true) return false
+    if (!needsPrimaryRefresh(model, ref, codec)) return false
     val record = gate.replay(ref) { records.recordOf(model, ref) } ?: return false
-    val written = placement.targets.filter {
-        val store = targets.stores.getValue(it)
-        store.rebuilds != null && !store.keepsFrom(record)
+    var primaryWritten = false
+    for (name in placement.targets.asReversed()) {
+        if (!membershipHeld) return false
+        val written = refreshTarget(name, ref, record)
+        if (name == placement.store) {
+            primaryWritten = written
+        }
     }
-    if (placement.store !in written) return false
-    rewrite(model, record, written.asReversed())
-    return true
+    return primaryWritten
 }
 
-/**
- * Whether the snapshot this store holds of [replayed]'s aggregate stays, since it lacks less than [replayed]
- * ([lacksLessThan]), at a version and a state revision no lower; so does one this node cannot read. A complete replay is
- * kept from none. The snapshot is read after the replay, which may have taken long enough for a newer node to write it.
- * One written between this read and the rewrite is lost to it, but stale in its place and its table marked, so the
- * newer node writes it again.
- */
-private suspend fun SnapshotStore.keepsFrom(replayed: SnapshotRecord): Boolean {
-    if (!replayed.incomplete) return false
-    val stored = load(replayed.ref) ?: return true
-    return stored.lacksLessThan(replayed) && stored.version >= replayed.version &&
-        stored.stateRevision >= replayed.stateRevision
+private suspend fun SnapshotMaintenance.needsPrimaryRefresh(
+    model: AggregateModel<*>,
+    ref: AggregateRef,
+    codec: EventCodec,
+): Boolean {
+    val primaryStore = targets.primaryOf(ref.type)
+    val primaryTable = primaryStore.rebuilds.table(ref.type) ?: return false
+    if (primaryTable.removed || !matchesModel(ref.type, primaryTable)) return false
+    val stored = primaryStore.load(ref) ?: return false
+    return codec.misfitOf(model, stored)?.rewritten == true
 }
+
+private suspend fun SnapshotMaintenance.refreshTarget(
+    name: String,
+    ref: AggregateRef,
+    record: SnapshotRecord,
+): Boolean {
+    val store = targets.stores.getValue(name)
+    val table = store.rebuilds.table(ref.type) ?: return false
+    if (table.removed || !matchesModel(ref.type, table)) return false
+    val current = store.load(ref) ?: return false
+    if (record.incomplete && keepsFrom(current, record)) return false
+    if (current.tag.epoch > table.epoch) return false
+    val written = store.rebuilds.rewrite(record.copyWith(epoch = table.epoch), current.tag)
+    if (written && record.incomplete) {
+        SnapshotTableMarks.markTable(store.rebuilds, ref.type, table)
+    }
+    return written
+}
+
+/** Whether [stored] stays instead of [replayed] (incomplete): lacks less at a version and state revision no lower. */
+private fun keepsFrom(stored: SnapshotRecord, replayed: SnapshotRecord): Boolean =
+    stored.lacksLessThan(replayed) && stored.version >= replayed.version &&
+        stored.stateRevision >= replayed.stateRevision

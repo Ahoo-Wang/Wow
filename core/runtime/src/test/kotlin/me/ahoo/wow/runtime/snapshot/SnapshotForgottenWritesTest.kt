@@ -64,7 +64,7 @@ class SnapshotForgottenWritesTest : SnapshotSubscriptionFixtures() {
             }
         }
 
-        override suspend fun save(snapshot: SnapshotRecord): Boolean {
+        override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
             called("save ${snapshot.version}")
             return delegate.save(snapshot)
         }

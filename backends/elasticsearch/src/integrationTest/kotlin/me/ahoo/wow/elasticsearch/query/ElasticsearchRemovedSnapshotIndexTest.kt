@@ -32,6 +32,7 @@ import me.ahoo.wow.query.tck.RemovedSnapshotTableSpec
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.store.Store
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
@@ -79,7 +80,9 @@ class ElasticsearchRemovedSnapshotIndexTest : RemovedSnapshotTableSpec() {
 
     override suspend fun store(snapshots: List<SnapshotRecord>) {
         // The claim makes the index; the state's fields are mapped as its schema is first loaded, before the writes.
-        checkNotNull(open(Ddl.AUTO).snapshots(type.context).rebuilds).claim(type, 1, SnapshotFill.SUBSCRIPTION)
+        val rebuilds = open(Ddl.AUTO).snapshots(type.context).rebuilds
+        rebuilds.prepare(type)
+        rebuilds.replace(type, null, SnapshotTable(1, fill = SnapshotFill.SUBSCRIPTION))
         queriesOf(open(Ddl.AUTO))
         super.store(snapshots)
     }
@@ -99,11 +102,12 @@ class ElasticsearchRemovedSnapshotIndexTest : RemovedSnapshotTableSpec() {
     fun `an index put back under a record that says removed should be read as removed until it is renewed`() {
         runBlocking {
             store(orders())
-            val rebuilds = checkNotNull(open(Ddl.AUTO).snapshots(type.context).rebuilds)
+            val rebuilds = open(Ddl.AUTO).snapshots(type.context).rebuilds
             removedUnder().assert().isFalse()
             remove(type)
             // A node that manages its indices finds it, and records it; then an operator puts an empty one back.
-            checkNotNull(rebuilds.table(type)).removed.assert().isTrue()
+            val removed = checkNotNull(rebuilds.table(type))
+            removed.removed.assert().isTrue()
             ElasticsearchIndices(ElasticsearchFixture.client).ensure(
                 index(type),
                 ElasticsearchSnapshotIndex.KIND,
@@ -112,7 +116,9 @@ class ElasticsearchRemovedSnapshotIndexTest : RemovedSnapshotTableSpec() {
                 Ddl.AUTO,
             )
             removedUnder().assert().isTrue()
-            checkNotNull(rebuilds.renew(type, 2)).removed.assert().isFalse()
+            rebuilds.prepare(type)
+            rebuilds.replace(type, removed, removed.renewed(2)).assert().isTrue()
+            checkNotNull(rebuilds.table(type)).removed.assert().isFalse()
             removedUnder().assert().isFalse()
         }
     }

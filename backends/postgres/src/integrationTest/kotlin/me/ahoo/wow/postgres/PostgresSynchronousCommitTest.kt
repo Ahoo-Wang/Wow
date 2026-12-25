@@ -352,7 +352,7 @@ class PostgresSynchronousCommitTest {
                 val snapshots = snapshotOnly.snapshots(context)
                 snapshotOnly.createSchemas()
                 runBlocking {
-                    snapshots.save(snapshot(type, "s-1")).assert().isTrue()
+                    snapshots.save(snapshot(type, "s-1")).written.assert().isTrue()
                     snapshots.load(type.ref("t1", "s-1"))?.version.assert().isEqualTo(1)
                 }
             }

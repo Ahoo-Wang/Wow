@@ -58,7 +58,7 @@ class RejectionAcrossNodesTest : ServiceNodeFixtures() {
     private var held: CompletableDeferred<Unit>? = null
     private val holding = CompletableDeferred<Unit>()
     private val snapshots = object : SnapshotStore by stored {
-        override suspend fun save(snapshot: SnapshotRecord): Boolean {
+        override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
             hold()
             return stored.save(snapshot)
         }

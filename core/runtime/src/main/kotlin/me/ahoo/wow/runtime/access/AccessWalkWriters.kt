@@ -47,20 +47,14 @@ internal class AccessWalkWriters(
     /** The subscription names of the stamping target Sinks registered per type. */
     private val targets = ConcurrentHashMap<AggregateType, CopyOnWriteArrayList<String>>()
 
-    /** The `walk.heads` every writer of a type has already passed, so subsequent pages do not re-read checkpoints. */
-    private val passed = ConcurrentHashMap<AggregateType, Map<Int, Long>>()
+    /** The `(epoch, heads)` every writer of a type has already passed, so subsequent pages do not re-read checkpoints. */
+    private val passed = ConcurrentHashMap<AggregateType, Pair<Int, Map<Int, Long>>>()
 
-    /** The heads each type's writers must pass for the walk it was read for ([required]), with that walk's heads. */
-    private val barriers = ConcurrentHashMap<AggregateType, Pair<Map<Int, Long>, Map<Int, Long>>>()
+    /** The heads each type's writers must pass for the walk it was read for ([required]), keyed by `(epoch, heads)`. */
+    private val barriers = ConcurrentHashMap<AggregateType, Pair<Pair<Int, Map<Int, Long>>, Map<Int, Long>>>()
 
     /** The lagging writer subscription names last logged for a type; cleared once every writer passes. */
     private val waiting = ConcurrentHashMap<AggregateType, List<String>>()
-
-    /** Forgets what the writers of [type] passed: its walk was claimed again ([AccessWalkClaims.recorded]). */
-    fun forget(type: AggregateType) {
-        passed.remove(type)
-        barriers.remove(type)
-    }
 
     /** Registers [subscription], a stamping target Sink's subscription for [type], as a writer a walk waits for. */
     fun register(type: AggregateType, subscription: String) {
@@ -79,7 +73,8 @@ internal class AccessWalkWriters(
      */
     suspend fun ready(type: AggregateType, walk: AccessWalk): Boolean {
         val progress = progressOf(type) ?: return true
-        if (passed[type] == walk.heads) {
+        val key = walk.epoch to walk.heads
+        if (passed[type] == key) {
             return true
         }
         val required = required(type, walk, progress)
@@ -92,7 +87,7 @@ internal class AccessWalkWriters(
         }
         val lagging = laggingOf(progress, writers, required)
         if (lagging.isEmpty()) {
-            passed[type] = walk.heads
+            passed[type] = key
             if (waiting.remove(type) != null) {
                 logger.info { "The access walk of $type resumes: every writer subscription passed its heads." }
             }
@@ -114,11 +109,12 @@ internal class AccessWalkWriters(
      * held behind a head that moves on.
      */
     private suspend fun required(type: AggregateType, walk: AccessWalk, progress: LogProgress): Map<Int, Long> {
-        barriers[type]?.takeIf { it.first == walk.heads }?.let { return it.second }
+        val key = walk.epoch to walk.heads
+        barriers[type]?.takeIf { it.first == key }?.let { return it.second }
         val heads = progress.log.heads(walk.heads.keys)
         val required = walk.heads.mapValues { (partition, head) -> maxOf(head, heads[partition] ?: 0L) }
             .filterValues { it > 0L }
-        barriers[type] = walk.heads to required
+        barriers[type] = key to required
         return required
     }
 

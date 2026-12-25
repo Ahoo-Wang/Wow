@@ -87,7 +87,7 @@ class VersionSkewTest {
 
             // No live member record (service or narrower) and no lease left by the refused node.
             shared.leases.members(NODE_SERVICE).map { it.node }.assert().containsExactly("node-old")
-            shared.leases.members(NODE_SERVICE, "$BANK#access").map { it.node }.assert().containsExactly("node-old")
+            shared.leases.members(NODE_SERVICE, "$BANK#model").map { it.node }.assert().containsExactly("node-old")
             shared.leases.owners(LeaseGroup.of(NODE_SERVICE, BANK)).map { it.owner }.distinct().assert()
                 .containsExactly("node-old")
         }
@@ -141,7 +141,7 @@ class VersionSkewTest {
             live.isReady.assert().isTrue()
 
             shared.leases.members(NODE_SERVICE).map { it.node }.assert().containsExactly("node-old")
-            shared.leases.members(NODE_SERVICE, "$BANK#access").map { it.node }.assert().containsExactly("node-old")
+            shared.leases.members(NODE_SERVICE, "$BANK#model").map { it.node }.assert().containsExactly("node-old")
             shared.leases.owners(LeaseGroup.of(NODE_SERVICE, BANK)).map { it.owner }.distinct().assert()
                 .containsExactly("node-old")
         }

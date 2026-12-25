@@ -31,8 +31,11 @@ internal object MongoTopology {
     fun hello(client: MongoClient): Document =
         MongoTimeouts.ddl(client.getDatabase(ADMIN)).runCommand(Document("hello", 1))
 
+    /** Whether the answer [hello] gave is a mongos of a sharded cluster. */
+    fun isMongos(hello: Document): Boolean = hello.getString(MSG) == MONGOS
+
     /** Whether the answer [hello] gave is a standalone mongod's: no replica set name, and not a mongos. */
-    fun standalone(hello: Document): Boolean = hello.getString(SET_NAME) == null && hello.getString(MSG) != MONGOS
+    fun standalone(hello: Document): Boolean = hello.getString(SET_NAME) == null && !isMongos(hello)
 
     /**
      * Fails unless the server that answered [hello] is a member of a replica set or a mongos of a sharded cluster;

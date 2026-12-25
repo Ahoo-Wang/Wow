@@ -151,8 +151,8 @@ class MongoLogCoveredPlanTest {
                     .append(MongoEventLog.ID, 0),
             )
 
-        val walk = AccessWalk("region:string", mapOf(0 to 1L, 1 to 1L))
-        log.claim(type, walk, expected = null).assert().isTrue()
+        val walk = AccessWalk.first("region:string", mapOf(0 to 1L, 1 to 1L))
+        log.replace(type, before = null, after = walk).assert().isTrue()
         val registryFinds = profiled(database, dbName, MongoEventLog.REGISTRY) {
             runBlocking { log.walk(type).assert().isEqualTo(walk) }
         }

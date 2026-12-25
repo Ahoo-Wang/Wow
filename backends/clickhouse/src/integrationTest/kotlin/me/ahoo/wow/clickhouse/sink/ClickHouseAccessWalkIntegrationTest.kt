@@ -96,7 +96,14 @@ class ClickHouseAccessWalkIntegrationTest {
             // Simulate an accessRevision walk re-stamping order-1 from sales -> legal (no new domain event!).
             val stamped = sink.stampAll(
                 listOf(
-                    AccessStamp(ORDER.ref("tenant-1", "order-1"), legalAccess, asOf = 1, from = 1, until = 2),
+                    AccessStamp(
+                        ORDER.ref("tenant-1", "order-1"),
+                        legalAccess,
+                        asOf = 1,
+                        epoch = 1,
+                        from = 1,
+                        until = 2
+                    ),
                 ),
             )
             stamped.assert().isEqualTo(1)
@@ -145,18 +152,18 @@ class ClickHouseAccessWalkIntegrationTest {
         )
 
         // Rapid oscillation within ClickHouse's deduplication window: sales -> legal -> sales -> legal.
-        sink.stamp(ref1, legal, asOf = 1, from = 1, until = 2).assert().isEqualTo(1)
+        sink.stamp(AccessStamp(ref1, legal, asOf = 1, epoch = 1, from = 1, until = 2)).assert().isEqualTo(1)
         departmentOf("order-1").assert().isEqualTo("legal")
 
-        // Retry with same access is idempotent and inserts zero new parts.
+        // Retry with same (asOf, epoch) and access is idempotent and inserts zero new parts.
         val partsBeforeRetry = activeParts("shop__order__state")
-        sink.stamp(ref1, legal, asOf = 1, from = 1, until = 2).assert().isEqualTo(0)
+        sink.stamp(AccessStamp(ref1, legal, asOf = 1, epoch = 1, from = 1, until = 2)).assert().isEqualTo(0)
         activeParts("shop__order__state").assert().isEqualTo(partsBeforeRetry)
 
-        sink.stamp(ref1, sales, asOf = 1, from = 1, until = 2).assert().isEqualTo(1)
+        sink.stamp(AccessStamp(ref1, sales, asOf = 1, epoch = 2, from = 1, until = 2)).assert().isEqualTo(1)
         departmentOf("order-1").assert().isEqualTo("sales")
 
-        sink.stamp(ref1, legal, asOf = 1, from = 1, until = 2).assert().isEqualTo(1)
+        sink.stamp(AccessStamp(ref1, legal, asOf = 1, epoch = 3, from = 1, until = 2)).assert().isEqualTo(1)
         departmentOf("order-1").assert().isEqualTo("legal")
 
         execute("OPTIMIZE TABLE $database.shop__order__state FINAL")
@@ -166,8 +173,8 @@ class ClickHouseAccessWalkIntegrationTest {
         sink.write(listOf(recordOf(id = "order-2", version = 2, access = finance)))
         sink.stampAll(
             listOf(
-                AccessStamp(ref1, sales, asOf = 1, from = 1, until = 2),
-                AccessStamp(ref2, sales, asOf = 1, from = 1, until = 2),
+                AccessStamp(ref1, sales, asOf = 1, epoch = 4, from = 1, until = 2),
+                AccessStamp(ref2, sales, asOf = 1, epoch = 4, from = 1, until = 2),
             ),
         ).assert().isEqualTo(1)
         departmentOf("order-1").assert().isEqualTo("sales")
@@ -175,9 +182,10 @@ class ClickHouseAccessWalkIntegrationTest {
     }
 
     /**
-     * #9825: what `_state` keeps of one commit's rows is the attributes of the newest version, whatever order the
-     * inserts arrive in: a stamp as of an earlier version, prepared before a later one and inserted after it, and the
-     * commit's own row, read before the stamp and inserted after it by the node that held it.
+     * #9825: what `_state` keeps of one commit's rows is the attributes of the highest `(access_as_of,
+     * access_as_of_epoch)` pair, whatever order inserts arrive in: a stamp of an earlier version or an earlier claim
+     * epoch, prepared before a later one and inserted after it, and the commit's own row (`epoch = 0`), read before
+     * the stamp and inserted after it.
      */
     @ParameterizedTest
     @ValueSource(booleans = [true, false])
@@ -196,10 +204,14 @@ class ClickHouseAccessWalkIntegrationTest {
         val table = "`$database`.`shop__order__state`"
         val statements = ClientStatements(client)
         val read = statements.stateRows(database, "shop__order__state", listOf(ref))
-        val slow = ClickHouseAccessStamps.prepareUpdates(ORDER, read, listOf(AccessStamp(ref, us, 7, 1, 8))).single()
+        val slowEarlierVersion =
+            ClickHouseAccessStamps.prepareUpdates(ORDER, read, listOf(AccessStamp(ref, us, 7, 5, 1, 8))).single()
+        val slowEarlierEpoch =
+            ClickHouseAccessStamps.prepareUpdates(ORDER, read, listOf(AccessStamp(ref, us, 9, 1, 1, 10))).single()
 
-        sink.stamp(ref, eu, asOf = 9, from = 1, until = 10).assert().isEqualTo(1)
-        statements.insert(table, "slow-stamp") { it.write(slow.bytes) }
+        sink.stamp(AccessStamp(ref, eu, asOf = 9, epoch = 2, from = 1, until = 10)).assert().isEqualTo(1)
+        statements.insert(table, "slow-stamp-earlier-version") { it.write(slowEarlierVersion.bytes) }
+        statements.insert(table, "slow-stamp-earlier-epoch") { it.write(slowEarlierEpoch.bytes) }
         departmentOf("order-1").assert().isEqualTo("eu")
 
         // The commit's own row lands again in another batch, so its insert's token is another one.
@@ -208,23 +220,61 @@ class ClickHouseAccessWalkIntegrationTest {
         execute("OPTIMIZE TABLE $database.shop__order__state FINAL")
         departmentOf("order-1").assert().isEqualTo("eu")
 
-        // Stamped as of the commit's own version, as a walk stamps its newest commit, it still wins over the commit's.
+        // Stamped as of the commit's own version (epoch = 1), it still wins over the commit's own row (epoch = 0).
+        val ref3 = ORDER.ref("tenant-1", "order-3")
         val newest = recordOf(id = "order-3", version = 2, access = sales)
         sink.write(listOf(newest))
-        sink.stamp(ORDER.ref("tenant-1", "order-3"), eu, asOf = 2, from = 1, until = 3).assert().isEqualTo(1)
+        sink.stamp(AccessStamp(ref3, eu, asOf = 2, epoch = 1, from = 1, until = 3)).assert().isEqualTo(1)
         sink.write(listOf(newest, recordOf(id = "order-4", version = 1, access = sales)))
         departmentOf("order-3").assert().isEqualTo("eu")
         // A newer commit's row always does.
         sink.write(listOf(recordOf(id = "order-3", version = 3, access = us)))
         departmentOf("order-3").assert().isEqualTo("us")
-        // And over a stamp as of a later version than its own, the highest one a commit can have included.
-        sink.stamp(ORDER.ref("tenant-1", "order-3"), eu, asOf = Int.MAX_VALUE, from = 1, until = Int.MAX_VALUE)
-            .assert().isEqualTo(1)
+        // Large asOf delta (> 32767) and Int.MAX_VALUE stay exact in UInt128 without saturation.
+        sink.stamp(AccessStamp(ref3, us, asOf = 40_000, epoch = 2, from = 1, until = 40_001)).assert().isEqualTo(1)
+        sink.stamp(AccessStamp(ref3, eu, asOf = 40_001, epoch = 0, from = 1, until = 40_002)).assert().isEqualTo(1)
         departmentOf("order-3").assert().isEqualTo("eu")
+        sink.stamp(AccessStamp(ref3, us, asOf = Int.MAX_VALUE, epoch = 1, from = 1, until = Int.MAX_VALUE))
+            .assert().isEqualTo(1)
+        departmentOf("order-3").assert().isEqualTo("us")
         sink.write(listOf(recordOf(id = "order-3", version = 4, access = sales)))
         departmentOf("order-3").assert().isEqualTo("sales")
-        sink.write(listOf(recordOf(id = "order-3", version = Int.MAX_VALUE, access = us)))
-        departmentOf("order-3").assert().isEqualTo("us")
+        sink.write(listOf(recordOf(id = "order-3", version = Int.MAX_VALUE, access = eu)))
+        departmentOf("order-3").assert().isEqualTo("eu")
+    }
+
+    @Test
+    fun `declared access attribute named epoch coexists cleanly with access_as_of_epoch`(): Unit = runTest {
+        val sink = sinks(
+            manifest(AccessAttributeManifest("epoch", AccessAttributeManifest.Type.STRING)),
+        ).sinkOf("shop", "order")
+        val ref = ORDER.ref("tenant-1", "order-epoch")
+        sink.write(
+            listOf(
+                recordOf(
+                    id = "order-epoch",
+                    version = 1,
+                    access = mapOf("owner" to "owner-1", "space" to null, "epoch" to "v1"),
+                ),
+            ),
+        )
+        sink.stamp(
+            AccessStamp(
+                ref,
+                mapOf("owner" to "owner-1", "space" to null, "epoch" to "v2"),
+                asOf = 1,
+                epoch = 2,
+                from = 1,
+                until = 2
+            ),
+        ).assert().isEqualTo(1)
+
+        val current = row(
+            "SELECT access_as_of_epoch, access_epoch FROM $database.shop__order__state FINAL " +
+                "WHERE aggregate_id = 'order-epoch'",
+        )
+        current.getLong("access_as_of_epoch").assert().isEqualTo(2L)
+        current.getString("access_epoch").assert().isEqualTo("v2")
     }
 
     @Test
@@ -261,7 +311,9 @@ class ClickHouseAccessWalkIntegrationTest {
             "department" to "legal",
             "region" to "apac",
         )
-        upgraded.stamp(ORDER.ref("tenant-1", "order-1"), updatedAccess, asOf = 1, from = 1, until = 2)
+        upgraded.stamp(
+            AccessStamp(ORDER.ref("tenant-1", "order-1"), updatedAccess, asOf = 1, epoch = 1, from = 1, until = 2)
+        )
             .assert().isEqualTo(1)
 
         val current = row(

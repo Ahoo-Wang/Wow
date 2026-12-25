@@ -24,9 +24,10 @@ import me.ahoo.wow.kernel.StateCache
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.LruStateCache
-import me.ahoo.wow.runtime.access.AccessSnapshots
 import me.ahoo.wow.runtime.access.AccessStamping
 import me.ahoo.wow.runtime.access.AccessWalking
+import me.ahoo.wow.runtime.access.ClaimEpochs
+import me.ahoo.wow.runtime.access.ModelMembership
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.cluster.ForwardEndpoint
@@ -183,20 +184,33 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         )
         val names = ContextCommandTypes(models, contracts)
         val reserved = reservationsOf(backends, groups)
+        val group = LeaseGroup.of(service, context)
+        val ttl = minOf(options.snapshots.memberTtl, options.access.memberTtl)
+        val membership = ModelMembership(group, node, models, backends.leases, ttl, { address })
+        val accessEpochs = ClaimEpochs<AggregateType> { membership.held }
+        val snapshotEpochs = ClaimEpochs<Pair<String, AggregateType>> { membership.held }
         val refreshes = SnapshotRefreshes(context)
-        val kernel = kernelOf(log, backends, reserved, codec, names, states, refreshes)
-        val snaps = wiring.nodeSnapshots.assembly(context, models, backends, kernel, routed, codec, refreshes)
+        val kernel = kernelOf(log, backends, reserved, codec, names, states, refreshes, accessEpochs::get)
+        val snaps = wiring.nodeSnapshots.assembly(
+            context, models, backends, kernel, routed, codec, refreshes, snapshotEpochs, membership::held,
+        )
         val readers = stateReaders(context, models, snaps.readers, application)
         val views = SharedStates(codec, readers, options.sharedStates, gate = wiring.replayGate, observer = observer)
         val snapshots = snaps.subscriptions(views, options.snapshots, options.sharedStates.capacity)
         val keys = reserved?.let { ReservationSubscription(context, KeyReservations(it, log, clock::millis), observer) }
         val firing = LateFirer()
-        val group = LeaseGroup.of(service, context)
         val progress = progressOf(group, groups)
         val ledgers = parts.flatMap { p -> p.types.map { it to SkipLedger(p.ledger, p.log.partitions) } }.toMap()
-        val maintenance = maintenanceOf(snaps, group, backends, progress, skipsOf(context, REWRITE, ledgers))
+        val rewrite = skipsOf(context, REWRITE, ledgers)
+        val maintenance = maintenanceOf(snaps, group, backends, progress, rewrite, membership)
         val walk = skipsOf(context, WALK, ledgers)
-        val stamping = stampingOf(context, models, kernel, parts, progress, backends, maintenance, walk)
+        val stamping = stampingOf(context, models, kernel, parts, progress, backends, walk, membership, accessEpochs)
+        membership.onReenter {
+            accessEpochs.clear()
+            snapshotEpochs.clear()
+            maintenance?.bumpForeign(throwOnFailure = true)
+            stamping.walking?.bumpForeign(throwOnFailure = true)
+        }
         val builtIns = snapshots.map { it.subscription } + stamping.subscription +
             listOfNotNull(maintenance?.rebuildSubscription, keys?.subscription)
         val logGroups = groups.mapIndexed { index, part ->
@@ -205,28 +219,10 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         val intake = intakeOf(context, group, backends)
         val partitionJobs = jobsOf(context, models, backends.log.partitions, jobs)
         return Parts(
-            context,
-            models,
-            group,
-            log,
-            kernel,
-            executorOf(kernel, views),
-            snapshots,
-            maintenance,
-            keys,
-            logGroups.first().subscriptions,
-            ownershipOf(group, backends, logGroups, intake, states, partitionJobs),
-            backends,
-            codec,
-            views,
-            intake,
-            logGroups.first().timers,
-            firing,
-            logGroups,
-            names,
-            stamping.walking,
-            partitionJobs,
-            AcceptedCommands(context, ledgers::get, classification, clock),
+            context, models, group, log, kernel, executorOf(kernel, views), snapshots, maintenance, keys,
+            logGroups.first().subscriptions, ownershipOf(group, backends, logGroups, intake, states, partitionJobs),
+            backends, codec, views, intake, logGroups.first().timers, firing, logGroups, names, stamping.walking,
+            partitionJobs, AcceptedCommands(context, ledgers::get, classification, clock), membership, accessEpochs,
         )
     }
 
@@ -259,14 +255,15 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         backends: ContextBackends,
         progress: List<LogProgress>,
         skips: MaintenanceSkips,
+        membership: ModelMembership,
     ): SnapshotMaintenance? =
-        snaps.maintenance(group, node, backends.leases, progress, options.snapshots, { address }, skips)
+        snaps.maintenance(group, node, backends.leases, progress, options.snapshots, { address }, skips, membership)
 
     /**
      * The built-in subscription `wow.access` of [context] and the context's access walks, in [progress]'s lease group:
      * each type's history is stamped and walked on its log group's own log ([parts], before the hand-over wraps it),
-     * when that log keeps stamps and walks; the walks wait for [progress]'s writer checkpoints, rewrite snapshots
-     * through [maintenance], read under the replay gate, give way to write pressure, and park failures with [skips].
+     * when that log keeps stamps and walks; the walks wait for [progress]'s writer checkpoints, read under the replay
+     * gate, give way to write pressure, and park failures with [skips].
      */
     private fun stampingOf(
         context: String,
@@ -275,18 +272,28 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         parts: List<GroupParts>,
         progress: List<LogProgress>,
         backends: ContextBackends,
-        maintenance: SnapshotMaintenance?,
         skips: MaintenanceSkips,
+        membership: ModelMembership,
+        accessEpochs: ClaimEpochs<AggregateType>,
     ): AccessStamping {
         val logs = parts.flatMap { part -> part.types.map { it to part.log } }.toMap()
         val progressByType = parts.zip(progress).flatMap { (part, p) -> part.types.map { it to p } }.toMap()
         val walking = AccessWalking(
             context, progress.first().group, node, models, kernel, logs::get, backends.leases, options.access,
-            maintenance?.let(::MaintainedSnapshots) ?: AccessSnapshots.NONE, { address }, observer, wiring.replayGate,
-            skips = skips, progressOf = progressByType::get,
+            { address }, observer, wiring.replayGate, skips = skips, progressOf = progressByType::get,
+            membership = membership, epochs = accessEpochs, ownsMembership = false,
         )
         walking.serve() // Before any lifecycle starts, so a store created from now on records its walk.
-        return AccessStamping(context, models, kernel, { logs[it] as? AccessStamps }, options.access, walking, observer)
+        return AccessStamping(
+            context,
+            models,
+            kernel,
+            { logs[it] as? AccessStamps },
+            options.access,
+            walking,
+            observer,
+            epochs = accessEpochs,
+        )
     }
 
     /**
@@ -432,6 +439,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         names: CommandTypes,
         states: StateCache,
         refreshes: SnapshotRefreshes,
+        accessEpochs: (AggregateType) -> Int,
     ) =
         Kernel(
             log,
@@ -452,6 +460,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             snapshotTailReaders = backends.snapshotTails::of,
             policies = admission.policies,
             discarded = refreshes::offer,
+            accessEpochs = accessEpochs,
         )
 
     /** The scheduled commands of one log group of [context]: its `timers` subscription and [TimerRunner]. */
@@ -503,6 +512,8 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         val accessWalking: AccessWalking?,
         val jobs: PartitionJobs?,
         val accepted: AcceptedCommands,
+        val modelMembership: ModelMembership,
+        val accessEpochs: ClaimEpochs<AggregateType>,
     ) {
         fun complete(router: CommandRouter): ContextNode {
             val runtimes = logGroups.drop(1).flatMap { group -> group.types.map { it to group.subscriptions } }.toMap()
@@ -526,38 +537,14 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             )
             val endpoint = ForwardEndpoint(coordinator, models, listOf(ownership), clock, observer = observer)
             return ContextNode(
-                context,
-                models,
-                group,
-                log,
-                kernel,
-                executor,
+                context, models, group, log, kernel, executor,
                 snapshots.firstOrNull { it.name == SystemSubscriptions.SNAPSHOT } ?: snapshots.firstOrNull(),
-                reservations,
-                subscriptions,
-                ownership,
-                coordinator,
-                endpoint,
-                backends,
-                codec,
-                views,
-                intake,
-                sender,
-                timers,
-                admission.ids,
-                logGroups,
-                commandTypes,
-                snapshots,
-                maintenance,
-                caller,
-                registry.contexts,
-                queries,
-                peerEvents,
-                admission.validators,
-                accessWalking,
-                admission.tenants,
+                reservations, subscriptions, ownership, coordinator, endpoint, backends, codec, views, intake, sender,
+                timers, admission.ids, logGroups, commandTypes, snapshots, maintenance, caller, registry.contexts,
+                queries, peerEvents, admission.validators, accessWalking, admission.tenants,
                 admission.authorizer ?: CommandAuthorizer.ALLOW_ALL,
                 admission.platformRoles, admission.policies, options.logReadTimeout, accepted,
+                modelMembership, accessEpochs,
             ).also {
                 firing.firer = ContextTimerFirer(models, coordinator, it.admission, sender, observer)
                 jobs?.forward = { model, command -> coordinator.forward(model, command, null) }

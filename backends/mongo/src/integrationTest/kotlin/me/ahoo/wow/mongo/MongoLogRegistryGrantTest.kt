@@ -175,15 +175,16 @@ class MongoLogRegistryGrantTest {
         }
 
     @Test
-    fun `a claim or an advance of a walk the account may not update is refused by name`(): Unit =
+    fun `replacing a walk the account may not update is refused by name`(): Unit =
         withAccount(listOf("insert", "find")) { _, account ->
             val log = account.open(walking = false)
             val type = AggregateType(CONTEXT, ORDER)
             val refused = "This store's account may not update the registry wow_log_aggregate"
-            assertThrownBy<IllegalStateException> { runBlocking { log.claim(type, AccessWalk("s", emptyMap()), null) } }
+            val first = AccessWalk.first("s", emptyMap())
+            assertThrownBy<IllegalStateException> { runBlocking { log.replace(type, before = null, after = first) } }
                 .hasMessageContaining(refused).hasMessageContaining("[$CONTEXT.$ORDER]")
             assertThrownBy<IllegalStateException> {
-                runBlocking { log.advance(type, AccessWalk("s", emptyMap()), null, 1, false) }
+                runBlocking { log.replace(type, before = first, after = first.copy(walked = 1)) }
             }.hasMessageContaining(refused).hasMessageContaining("[$CONTEXT.$ORDER]")
         }
 

@@ -79,6 +79,9 @@ class PostgresSnapshotSchedulesTest {
             every { getString(prefix + "first_operator") } answers { null }
             every { getString(prefix + "schedules") } answers { rows[index].schedules }
             every { getInt(prefix + "state_revision") } answers { 1 }
+            every { getInt(prefix + "claim_epoch") } answers { 0 }
+            every { getInt(prefix + "stale_version") } answers { 0 }
+            every { wasNull() } answers { true }
         }
     }
 

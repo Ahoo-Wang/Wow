@@ -27,6 +27,7 @@ import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import org.junit.jupiter.api.Test
 
 /**
@@ -164,7 +165,7 @@ class ValueClassStateTest {
             lines = second.lines
         }
         val snapshots = InMemorySnapshotStore()
-        snapshots.save(snapshotOf(state, 1)).assert().isTrue()
+        snapshots.save(snapshotOf(state, 1)).assert().isEqualTo(SnapshotSaveOutcome.Written)
         seen("c-2", snapshots = snapshots).assert().isEqualTo(whole)
     }
 
@@ -178,7 +179,7 @@ class ValueClassStateTest {
         val lossy = snapshotOf(Order().apply { pay(Tender(Card("4111", "C10"))) }, 1)
             .copyWith(state = """{"tender":{"type":"card"},"earlier":[],"lines":[]}""")
         val snapshots = InMemorySnapshotStore()
-        snapshots.save(lossy).assert().isTrue()
+        snapshots.save(lossy).assert().isEqualTo(SnapshotSaveOutcome.Written)
         seen("c-2", snapshots = snapshots).assert()
             .isEqualTo("Tender(payment=Card(number=4111, coupon=C10)) after [] of []")
     }

@@ -87,9 +87,11 @@ class MongoAccessFilterTest : AccessFilterSpec() {
             ),
         )
 
-        // The walk's rewrite: the state holds no value of `org`, so it is null.
+        // The rebuild's rewrite: the state holds no value of `org`, so it is null.
         val rewritten = AccessRecord("old", owner = "alice", values = mapOf("department" to "sales", "org" to null))
-        snapshots().rewrite(snapshotOf(type, rewritten)).assert().isTrue()
+        val snapshots = snapshots()
+        val beforeTag = checkNotNull(snapshots.load(type.ref("tenant", "old"))).tag
+        snapshots.rewrite(snapshotOf(type, rewritten), beforeTag).assert().isTrue()
         marker("old").assert().containsExactly("org")
         gainedReads().assert().isEqualTo(
             mapOf(

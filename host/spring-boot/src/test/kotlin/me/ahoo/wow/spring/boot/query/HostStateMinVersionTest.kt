@@ -82,10 +82,11 @@ class HeldSnapshots {
     private val stores = ConcurrentHashMap<String, SnapshotStore>()
 
     fun over(context: String, store: SnapshotStore): SnapshotStore = object : SnapshotStore by store {
-        override suspend fun save(snapshot: SnapshotRecord): Boolean = !held && store.save(snapshot)
+        override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome =
+            if (held) SnapshotSaveOutcome.Refused else store.save(snapshot)
 
         override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> =
-            if (held) snapshots.map { SnapshotSaveOutcome.of(false) } else store.saveAll(snapshots)
+            if (held) snapshots.map { SnapshotSaveOutcome.Refused } else store.saveAll(snapshots)
     }.also { stores[context] = store }
 
     suspend fun load(ref: AggregateRef): SnapshotRecord? = stores[ref.type.context]?.load(ref)

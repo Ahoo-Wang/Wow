@@ -87,7 +87,7 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
             time = testScheduler.timeSource,
         )
 
-    private suspend fun LeaseStore.nodes() = members("service", "office#access").map { it.node }
+    private suspend fun LeaseStore.nodes() = members("service", "office#model").map { it.node }
 
     @Test
     fun `the only node of the recorded schema keeps its walk through one store call longer than the membership's TTL`() =
@@ -103,15 +103,15 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
             val later = node(log, raised, "n-2", leases)
             later.enter(backgroundScope)
             later.maintain()
-            log.walk(type).assert().isEqualTo(recorded)
+            log.walk(type).assert().isEqualTo(recorded.joined())
 
             // n-1 sits inside one store call (a command's append, say) for 35 s; n-2 runs a round every interval.
             repeat(7) {
                 delay(defaults.interval)
                 later.maintain()
             }
-            // n-1 was a member throughout: its schema's walk stays.
-            log.walk(type).assert().isEqualTo(recorded)
+            // n-1 was a member throughout: its schema's walk stays (marked crossed once by n-2's startup).
+            log.walk(type).assert().isEqualTo(recorded.joined())
 
             // n-1's call returns: its command commits d-1's next stream with its own schema's attributes.
             val ref = type.ref("tenant", "d-1")

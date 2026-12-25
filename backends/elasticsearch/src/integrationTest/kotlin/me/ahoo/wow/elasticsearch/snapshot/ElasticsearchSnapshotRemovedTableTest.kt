@@ -23,6 +23,7 @@ import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import org.junit.jupiter.api.Test
 
 /**
@@ -63,18 +64,33 @@ class ElasticsearchSnapshotRemovedTableTest {
             Ddl.AUTO,
         )
 
+    private suspend fun ElasticsearchSnapshotStore.firstClaim(target: AggregateType = type): SnapshotTable {
+        prepare(target)
+        val table = SnapshotTable(1, fill = SnapshotFill.SUBSCRIPTION)
+        replace(target, null, table).assert().isTrue()
+        return table
+    }
+
+    private suspend fun ElasticsearchSnapshotStore.renewTo(generation: Int, target: AggregateType = type): SnapshotTable {
+        val before = checkNotNull(table(target))
+        val after = before.renewed(generation)
+        prepare(target)
+        replace(target, before, after).assert().isTrue()
+        return after
+    }
+
     @Test
     fun `under ddl none a write that misses the index should fail as before, and the index made late be served`():
         Unit = runBlocking {
         // The registry is made by a store that manages it; the operator makes the type's index, late.
-        store().claim(AggregateType(context, "other"), 1, SnapshotFill.SUBSCRIPTION)
+        store().firstClaim(AggregateType(context, "other"))
         val none = store(Ddl.NONE)
-        none.claim(type, 1, SnapshotFill.SUBSCRIPTION)
+        none.firstClaim(type)
         runCatching { none.save(snapshot("a", 1)) }.exceptionOrNull().assert().isNotNull()
         runCatching { none.pending(type, 2, limit = 10) }.exceptionOrNull().assert().isNotNull()
         checkNotNull(none.table(type)).removed.assert().isFalse()
         makeIndex()
-        none.save(snapshot("a", 1)).assert().isTrue()
+        none.save(snapshot("a", 1)).written.assert().isTrue()
         checkNotNull(none.load(type.ref("tenant", "a"))).version.assert().isEqualTo(1)
         checkNotNull(store().table(type)).removed.assert().isFalse()
     }
@@ -92,37 +108,37 @@ class ElasticsearchSnapshotRemovedTableTest {
             ElasticsearchSnapshotIndex.DEFINITION,
             Ddl.AUTO,
         ) {
-            claimer.claim(type, 1, SnapshotFill.SUBSCRIPTION)
+            claimer.firstClaim(type)
             ElasticsearchSnapshotTables.removedUnder(client, names, context, type.name)
         }
         served.assert().isEqualTo(ElasticsearchIndices.Ensured.PRESENT)
         checkNotNull(claimer.table(type)).removed.assert().isFalse()
-        store().save(snapshot("a", 1)).assert().isTrue()
+        store().save(snapshot("a", 1)).written.assert().isTrue()
     }
 
     @Test
     fun `a page of the pending snapshots that misses the index of a running store should find it removed`(): Unit =
         runBlocking {
             val store = store()
-            store.claim(type, 1, SnapshotFill.SUBSCRIPTION)
-            store.save(snapshot("a", 1)).assert().isTrue()
+            store.firstClaim(type)
+            store.save(snapshot("a", 1)).written.assert().isTrue()
             client.indices().delete { it.index(ElasticsearchIndices.concreteOf(alias)) }.await()
             store.pending(type, 2, limit = 10).assert().isEmpty()
             checkNotNull(store.table(type)).removed.assert().isTrue()
-            store.save(snapshot("a", 2)).assert().isFalse()
+            store.save(snapshot("a", 2)).written.assert().isFalse()
         }
 
     @Test
     fun `the table registry deleted under a running store should be made again by its next use, removing nothing`():
         Unit = runBlocking {
         val store = store()
-        store.claim(type, 1, SnapshotFill.SUBSCRIPTION)
+        store.firstClaim(type)
         client.indices().delete { it.index(ElasticsearchIndices.concreteOf(names.snapshotTables)) }.await()
         val later = AggregateType(context, "later")
         // The write that misses the registry fails, naming its alias; the next use makes it again, empty.
-        runCatching { store.claim(later, 1, SnapshotFill.SUBSCRIPTION) }.exceptionOrNull().assert().isNotNull()
-        store.claim(later, 1, SnapshotFill.SUBSCRIPTION).removed.assert().isFalse()
-        store.save(snapshot("a", 1)).assert().isTrue()
+        runCatching { store.firstClaim(later) }.exceptionOrNull().assert().isNotNull()
+        store.firstClaim(later).removed.assert().isFalse()
+        store.save(snapshot("a", 1)).written.assert().isTrue()
     }
 
     /** Deletes [type]'s concrete index under its alias, as an operator would. */
@@ -137,15 +153,15 @@ class ElasticsearchSnapshotRemovedTableTest {
     fun `a node that missed the index, before a renewal, should serve it again at its next round`(): Unit =
         runBlocking {
             val node = store()
-            node.claim(type, 1, SnapshotFill.SUBSCRIPTION)
-            node.save(snapshot("a", 1)).assert().isTrue()
+            node.firstClaim(type)
+            node.save(snapshot("a", 1)).written.assert().isTrue()
             drop()
-            node.save(snapshot("a", 2)).assert().isFalse()
-            checkNotNull(store().renew(type, 2)).removed.assert().isFalse()
+            node.save(snapshot("a", 2)).written.assert().isFalse()
+            store().renewTo(2).removed.assert().isFalse()
             // Until its round it holds the table removed: the window a renewal's backfill covers.
-            node.save(snapshot("a", 3)).assert().isFalse()
+            node.save(snapshot("a", 3)).written.assert().isFalse()
             checkNotNull(node.table(type)).removed.assert().isFalse()
-            node.save(snapshot("a", 4)).assert().isTrue()
+            node.save(snapshot("a", 4)).written.assert().isTrue()
             checkNotNull(node.load(type.ref("tenant", "a"))).version.assert().isEqualTo(4)
         }
 
@@ -153,13 +169,13 @@ class ElasticsearchSnapshotRemovedTableTest {
     fun `a node that never missed the index should write to the one a renewal made, after another node's removal`():
         Unit = runBlocking {
         val node = store()
-        node.claim(type, 1, SnapshotFill.SUBSCRIPTION)
-        node.save(snapshot("a", 1)).assert().isTrue()
+        node.firstClaim(type)
+        node.save(snapshot("a", 1)).written.assert().isTrue()
         drop()
         checkNotNull(store().table(type)).removed.assert().isTrue()
-        checkNotNull(store().renew(type, 2)).removed.assert().isFalse()
+        store().renewTo(2).removed.assert().isFalse()
         // The alias it made sure of is the renewed index's.
-        node.save(snapshot("a", 2)).assert().isTrue()
+        node.save(snapshot("a", 2)).written.assert().isTrue()
         checkNotNull(node.table(type)).removed.assert().isFalse()
     }
 
@@ -167,13 +183,13 @@ class ElasticsearchSnapshotRemovedTableTest {
     fun `a node that only reads an index deleted under it should find the removal at its first write`(): Unit =
         runBlocking {
             val node = store()
-            node.claim(type, 1, SnapshotFill.SUBSCRIPTION)
-            node.save(snapshot("a", 1)).assert().isTrue()
+            node.firstClaim(type)
+            node.save(snapshot("a", 1)).written.assert().isTrue()
             drop()
             // A load reads nothing, and the log is read; the round asks the alias only on a miss, as the store does.
             node.load(type.ref("tenant", "a")).assert().isNull()
             checkNotNull(node.table(type)).removed.assert().isFalse()
-            node.save(snapshot("a", 2)).assert().isFalse()
+            node.save(snapshot("a", 2)).written.assert().isFalse()
             checkNotNull(node.table(type)).removed.assert().isTrue()
             checkNotNull(store().table(type)).removed.assert().isTrue()
         }
@@ -181,18 +197,18 @@ class ElasticsearchSnapshotRemovedTableTest {
     @Test
     fun `a node should follow a table removed again after a renewal it served`(): Unit = runBlocking {
         val node = store()
-        node.claim(type, 1, SnapshotFill.SUBSCRIPTION)
-        node.save(snapshot("a", 1)).assert().isTrue()
+        node.firstClaim(type)
+        node.save(snapshot("a", 1)).written.assert().isTrue()
         drop()
-        store().renew(type, 2)
+        store().renewTo(2)
         checkNotNull(node.table(type)).removed.assert().isFalse()
-        node.save(snapshot("a", 2)).assert().isTrue()
+        node.save(snapshot("a", 2)).written.assert().isTrue()
         drop()
         checkNotNull(store().table(type)).removed.assert().isTrue()
         checkNotNull(node.table(type)).removed.assert().isTrue()
-        node.save(snapshot("a", 3)).assert().isFalse()
-        store().renew(type, 3)
+        node.save(snapshot("a", 3)).written.assert().isFalse()
+        store().renewTo(3)
         checkNotNull(node.table(type)).removed.assert().isFalse()
-        node.save(snapshot("a", 4)).assert().isTrue()
+        node.save(snapshot("a", 4)).written.assert().isTrue()
     }
 }

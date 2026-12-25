@@ -42,6 +42,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import me.ahoo.wow.spi.store.HeldLogs
 import me.ahoo.wow.spi.store.Opened
 import me.ahoo.wow.spi.store.Store
@@ -142,8 +143,8 @@ internal class MemoryStoreProvider(private val memoryQueries: Boolean = false) :
 /** A snapshot store that also writes each snapshot it writes into [queries], the snapshot queries' storage. */
 internal class QueriedSnapshotStore(private val store: SnapshotStore, private val queries: InMemoryQueryStorage) :
     SnapshotStore by store {
-    override suspend fun save(snapshot: SnapshotRecord): Boolean =
-        store.save(snapshot).also { written -> if (written) queries.save(snapshot) }
+    override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome =
+        store.save(snapshot).also { outcome -> if (outcome.written) queries.save(snapshot) }
 
     override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> =
         store.saveAll(snapshots).also { outcomes ->
@@ -151,11 +152,9 @@ internal class QueriedSnapshotStore(private val store: SnapshotStore, private va
         }
 
     /** The store's rebuild control plane, whose rewrites reach [queries] too. */
-    override val rebuilds: SnapshotRebuildStore? = store.rebuilds?.let { rebuilds ->
-        object : SnapshotRebuildStore by rebuilds {
-            override suspend fun rewrite(snapshot: SnapshotRecord): Boolean =
-                rebuilds.rewrite(snapshot).also { written -> if (written) queries.rewrite(snapshot) }
-        }
+    override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by store.rebuilds {
+        override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean =
+            store.rebuilds.rewrite(snapshot, before).also { written -> if (written) queries.rewrite(snapshot) }
     }
 }
 

@@ -15,7 +15,6 @@ package me.ahoo.wow.postgres
 
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -24,51 +23,77 @@ import me.ahoo.wow.spi.access.AccessWalk
 import org.junit.jupiter.api.Test
 import java.sql.Connection
 import java.sql.PreparedStatement
+import java.sql.Types
 import javax.sql.DataSource
 
-/** The registry's `access_walk` column: a walk as one JSON object, read back as written, and fenced advances. */
+/** The registry's `access_walk` column: a walk as one JSON object, read back as written, and whole-record CAS. */
 class PostgresAccessWalksTest {
     @Test
     fun `a walk reads back as written, its cursor null too`() {
-        val walk = AccessWalk("region:string", mapOf(1 to 4L, 0 to 9L), cursor = "1:at", walked = 12, completed = true)
+        val walk = AccessWalk(
+            schema = "region:string",
+            epoch = 3,
+            heads = mapOf(1 to 4L, 0 to 9L),
+            cursor = "1:at",
+            walked = 12,
+            completed = true,
+            crossings = 2,
+        )
         PostgresAccessWalks.walkOf(PostgresAccessWalks.textOf(walk)).assert().isEqualTo(walk)
-        val begun = AccessWalk("region:string", mapOf(0 to 0L))
+        val begun = AccessWalk.first("region:string", mapOf(0 to 0L))
         PostgresAccessWalks.walkOf(PostgresAccessWalks.textOf(begun)).assert().isEqualTo(begun)
     }
 
     @Test
-    fun `advance refuses a completed expected walk without touching the store and fences uncompleted ones on the full walk`(): Unit =
-        runBlocking {
-            val type = AggregateType("shop", "order")
-            val tables = PostgresEventLogTables("shop")
-            val bound = linkedMapOf<Int, String?>()
-            var updated = 1
-            val statement = mockk<PreparedStatement>(relaxed = true) {
-                every { setString(any(), any()) } answers { bound[firstArg()] = secondArg() }
-                every { executeUpdate() } answers { updated }
-            }
-            val connection = mockk<Connection>(relaxed = true) {
-                answersSession()
-                every { autoCommit } returns true
-                every { prepareStatement(tables.advanceWalk) } returns statement
-            }
-            val dataSource = mockk<DataSource> {
-                every { this@mockk.connection } returns connection
-            }
-            val access = PostgresLogAccess(dataSource, Dispatchers.Unconfined, "shop", mockk(relaxed = true), tables)
-
-            val done = AccessWalk("region:string", mapOf(0 to 1L), cursor = "3:a-1t", walked = 1, completed = true)
-            access.advance(type, done, cursor = "3:a-1t", walked = 1, completed = false).assert().isFalse()
-            verify(exactly = 0) { dataSource.connection }
-
-            val expected = AccessWalk("region:string", mapOf(0 to 1L), cursor = null, walked = 0, completed = false)
-            access.advance(type, expected, cursor = "3:a-1t", walked = 1, completed = false).assert().isTrue()
-            bound[1].assert().isEqualTo(PostgresAccessWalks.progressOf("3:a-1t", 1, false))
-            bound[2].assert().isEqualTo("shop")
-            bound[3].assert().isEqualTo("order")
-            bound[4].assert().isEqualTo(PostgresAccessWalks.textOf(expected))
-
-            updated = 0
-            access.advance(type, expected, cursor = "3:a-1t", walked = 1, completed = false).assert().isFalse()
+    fun `replace fences every write on each known walk field or null when none is recorded`(): Unit = runBlocking {
+        val type = AggregateType("shop", "order")
+        val tables = PostgresEventLogTables("shop")
+        val bound = linkedMapOf<Int, Any?>()
+        var lastSql = ""
+        var updated = 1
+        val statement = mockk<PreparedStatement>(relaxed = true) {
+            every { setString(any(), any()) } answers { bound[firstArg()] = secondArg() }
+            every { setInt(any(), any()) } answers { bound[firstArg()] = secondArg() }
+            every { setLong(any(), any()) } answers { bound[firstArg()] = secondArg() }
+            every { setBoolean(any(), any()) } answers { bound[firstArg()] = secondArg() }
+            every { setNull(any(), Types.VARCHAR) } answers { bound[firstArg()] = null }
+            every { executeUpdate() } answers { updated }
         }
+        val connection = mockk<Connection>(relaxed = true) {
+            answersSession()
+            every { autoCommit } returns true
+            every { prepareStatement(any<String>()) } answers {
+                lastSql = firstArg()
+                bound.clear()
+                statement
+            }
+        }
+        val dataSource = mockk<DataSource> {
+            every { this@mockk.connection } returns connection
+        }
+        val access = PostgresLogAccess(dataSource, Dispatchers.Unconfined, "shop", mockk(relaxed = true), tables)
+
+        val first = AccessWalk.first("region:string", mapOf(0 to 1L))
+        access.replace(type, before = null, after = first).assert().isTrue()
+        lastSql.assert().isEqualTo(PostgresAccessWalks.REPLACE_WHEN_ABSENT)
+        bound[1].assert().isEqualTo(PostgresAccessWalks.textOf(first))
+        bound[2].assert().isEqualTo("shop")
+        bound[3].assert().isEqualTo("order")
+        bound.containsKey(4).assert().isFalse()
+
+        val next = first.copy(cursor = "3:a-1t", walked = 1)
+        access.replace(type, before = first, after = next).assert().isTrue()
+        lastSql.assert().isEqualTo(PostgresAccessWalks.REPLACE_RECORDED)
+        bound[1].assert().isEqualTo(PostgresAccessWalks.textOf(next))
+        bound[4].assert().isEqualTo(first.schema)
+        bound[5].assert().isEqualTo(first.epoch)
+        bound[6].assert().isEqualTo(PostgresAccessWalks.headsTextOf(first.heads))
+        bound[7].assert().isNull()
+        bound[8].assert().isEqualTo(first.walked)
+        bound[9].assert().isEqualTo(first.completed)
+        bound[10].assert().isEqualTo(first.crossings)
+
+        updated = 0
+        access.replace(type, before = first, after = next).assert().isFalse()
+    }
 }

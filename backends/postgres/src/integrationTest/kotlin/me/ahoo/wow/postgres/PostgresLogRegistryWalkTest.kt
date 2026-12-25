@@ -94,8 +94,8 @@ class PostgresLogRegistryWalkTest : PostgresLogFixtures() {
             .assert().isInstanceOf(AppendOutcome.Committed::class.java)
 
         restarted.walk(order).assert().isNull()
-        val claimed = AccessWalk(SCHEMA, mapOf(0 to (restarted.head(0) ?: 0L)))
-        restarted.claim(order, claimed, expected = null).assert().isTrue()
+        val claimed = AccessWalk.first(SCHEMA, mapOf(0 to (restarted.head(0) ?: 0L)))
+        restarted.replace(order, before = null, after = claimed).assert().isTrue()
         restarted.walk(order).assert().isEqualTo(claimed)
     }
 

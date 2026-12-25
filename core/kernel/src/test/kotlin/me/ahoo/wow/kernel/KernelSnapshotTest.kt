@@ -38,6 +38,7 @@ import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.StoreFellBack.Reason.FAILED
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -187,7 +188,7 @@ class KernelSnapshotTest {
     fun `a snapshot of another state revision is ignored`(): Unit = runTest {
         history()
         val other = snapshots.load(ref)!!.copyWith(version = 4, stateRevision = 2)
-        snapshots.save(other).assert().isTrue()
+        snapshots.save(other).written.assert().isTrue()
         log.streamsRead = 0
         send(kernel, AddItem("apple", 10)).cart().items.assert().isEqualTo(mapOf("apple" to 14, "pear" to 6))
         // Read with the snapshot (D268), the tail from version 4 comes before the snapshot is found not to fit.
@@ -281,7 +282,7 @@ class KernelSnapshotTest {
 
     /** A store whose load always throws [failure]. */
     private class FailingStore(private val failure: Exception) : SnapshotStore by InMemorySnapshotStore() {
-        override suspend fun save(snapshot: SnapshotRecord): Boolean = false
+        override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome = SnapshotSaveOutcome.Refused
 
         override suspend fun load(ref: AggregateRef): SnapshotRecord = throw failure
     }

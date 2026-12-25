@@ -39,9 +39,11 @@ import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.clockOf
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -90,17 +92,17 @@ class SnapshotPendingLeaseTest {
         var cancelled = false
 
         override val rebuilds = object : SnapshotRebuildStore by memory {
-            override suspend fun rewrite(snapshot: SnapshotRecord): Boolean =
-                memory.rewrite(snapshot).also { rewrites += snapshot.ref.id }
+            override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean =
+                memory.rewrite(snapshot, before).also { rewrites += snapshot.ref.id }
 
             override suspend fun pending(
                 type: AggregateType,
-                revision: Int,
+                epoch: Int,
                 after: AggregateRef?,
                 limit: Int,
-            ): List<AggregateRef> {
+            ): List<PendingSnapshot> {
                 scans += after?.id
-                val found = memory.pending(type, revision, after, limit)
+                val found = memory.pending(type, epoch, after, limit)
                 try {
                     duringScan()
                 } catch (cancellation: CancellationException) {
@@ -197,30 +199,6 @@ class SnapshotPendingLeaseTest {
         }
 
     @Test
-    fun `the check after the final mark should hold its lease through a scan longer than it lasts`() =
-        runTest(timeout = 1.minutes) {
-            val leases = leases()
-            val store = SlowStore()
-            val maintenance = rebuilding(store, leases)
-            var checks = 0
-            var taken = listOf<Int>()
-            store.duringScan = {
-                if (!store.isRebuilding()) {
-                    checks++
-                    taken = leases.triedFor(LONG)
-                }
-            }
-
-            maintenance.maintain()
-
-            checks.assert().isEqualTo(1)
-            taken.assert().isEmpty()
-            store.isRebuilding().assert().isFalse()
-            // The run ended with the table rebuilt, its lease given back.
-            leases.owners(LEASE).assert().isEmpty()
-        }
-
-    @Test
     fun `a lease lost while a scan runs should end the scan and the run, which rewrites nothing without it`() =
         runTest(timeout = 1.minutes) {
             val leases = leases()
@@ -250,27 +228,6 @@ class SnapshotPendingLeaseTest {
         }
 
     @Test
-    fun `a lease lost while the check after the final mark scans should leave the table rebuilding`() =
-        runTest(timeout = 1.minutes) {
-            val leases = leases()
-            val store = SlowStore()
-            val maintenance = rebuilding(store, leases)
-            store.duringScan = {
-                if (!store.isRebuilding()) {
-                    leases.takenByAnother()
-                    delay(1.hours)
-                }
-            }
-
-            maintenance.maintain()
-
-            store.cancelled.assert().isTrue()
-            store.isRebuilding().assert().isTrue()
-            maintenance.rebuilding(type).assert().isTrue()
-            leases.owners(LEASE).map { it.owner }.assert().containsExactly("other")
-        }
-
-    @Test
     fun `a renewal that fails while a scan runs should fail that run alone, the next one rebuilding the table`() =
         runTest(timeout = 1.minutes) {
             val leases = leases()
@@ -296,26 +253,6 @@ class SnapshotPendingLeaseTest {
             advanceTimeBy(OPTIONS.maintenanceInterval * 4)
             store.rewrites.assert().containsExactly("a", "b")
             store.isRebuilding().assert().isFalse()
-        }
-
-    @Test
-    fun `a renewal that fails while the check after the final mark scans should leave the table rebuilding`() =
-        runTest(timeout = 1.minutes) {
-            val leases = leases()
-            val store = SlowStore()
-            val maintenance = rebuilding(store, leases)
-            store.duringScan = {
-                if (!store.isRebuilding()) {
-                    leases.down = true
-                    delay(1.hours)
-                }
-            }
-
-            val failure = runCatching { maintenance.maintain() }.exceptionOrNull()
-
-            failure.assertUnavailable("The lease store is down.")
-            store.cancelled.assert().isTrue()
-            store.isRebuilding().assert().isTrue()
         }
 
     @Test
@@ -363,8 +300,8 @@ class SnapshotPendingLeaseTest {
 
         rebuilding(store, leases).maintain()
 
-        // One page of two snapshots, then the scans that find none left.
-        store.scans.assert().containsExactly(null, "b", null, null)
+        // One page of two snapshots, then the clean rescan from start that finds none left.
+        store.scans.assert().containsExactly(null, "b", null)
         leases.renewals.assert().isEqualTo(1)
     }
 

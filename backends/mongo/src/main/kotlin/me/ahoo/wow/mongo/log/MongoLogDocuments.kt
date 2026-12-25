@@ -20,6 +20,7 @@ import me.ahoo.wow.mongo.ExactBson
 import me.ahoo.wow.mongo.MongoAccess
 import me.ahoo.wow.mongo.MongoOperators
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ACCESS
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ACCESS_AS_OF_EPOCH
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ACCESS_KEY
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ACCESS_VERSION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.AGGREGATE_ID
@@ -89,13 +90,16 @@ internal class MongoLogDocuments(private val context: String) {
         .apply { stamp(stream) }
         .apply { transport?.let { append(TRANSPORT, Binary(it)) } }
 
-    /** Adds [stream]'s access attributes and the version they are of, its own: both absent when not stamped. */
+    /** Adds [stream]'s access attributes, version, and claim epoch: absent when unstamped at epoch 0. */
     private fun Document.stamp(stream: EventStreamRecord) {
         stream.access?.let { access ->
             append(ACCESS, MongoAccess.log(access))
             MongoAccess.keys(stream.ref.tenantId, access).takeUnless { it.isEmpty() }?.let { append(ACCESS_KEY, it) }
         }
         stream.accessVersion?.let { append(ACCESS_VERSION, it) }
+        if (stream.accessVersion != null || stream.accessEpoch > 0) {
+            append(ACCESS_AS_OF_EPOCH, stream.accessEpoch)
+        }
     }
 
     /** The transport bytes as stored: the driver reads generic binary data as a byte array, other subtypes as [Binary]. */
@@ -142,5 +146,6 @@ internal class MongoLogDocuments(private val context: String) {
         access = MongoAccess.ofLog(document.get(ACCESS, Document::class.java)),
         accessVersion = document.getInteger(ACCESS_VERSION),
         keyChanges = document.getString(KEY_CHANGES)?.let(KeyChanges::ofText),
+        accessEpoch = (document[ACCESS_AS_OF_EPOCH] as Number?)?.toInt() ?: 0,
     )
 }

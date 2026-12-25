@@ -64,13 +64,15 @@ class LessIncompleteSnapshotTest : IncompleteSnapshotFixtures() {
 
     /** What [model]'s node leaves of [ref]: its snapshot, stale, in a table marked rebuilding. */
     private suspend fun leftBy(model: AggregateModel<Order>, ref: AggregateRef) {
-        store.save(snapshotBy(model, ref)).assert().isTrue()
+        store.save(snapshotBy(model, ref)).written.assert().isTrue()
         leftStale(ref)
     }
 
     /** The snapshot of [ref] is the one [model]'s node writes, still pending, and the lease is free. */
     private suspend fun assertLeftAs(model: AggregateModel<Order>, ref: AggregateRef) {
-        store.load(ref).assert().isEqualTo(snapshotBy(model, ref))
+        val epoch = checkNotNull(store.memory.table(TYPE)).epoch
+        val expected = snapshotBy(model, ref).let { it.copyWith(epoch = epoch, staleVersion = it.version) }
+        store.load(ref).assert().isEqualTo(expected)
         pending().assert().contains(ref)
         rebuilding().assert().isTrue()
         leases.owners(REBUILD_LEASE).assert().isEmpty()
@@ -128,7 +130,7 @@ class LessIncompleteSnapshotTest : IncompleteSnapshotFixtures() {
             val ref = priced("a")
             val named = snapshotBy(modelOfN, ref)
             val fingerprint = named.schemaFingerprint.substringBefore(" without ")
-            store.save(named.copyWith(schemaFingerprint = "$fingerprint without *")).assert().isTrue()
+            store.save(named.copyWith(schemaFingerprint = "$fingerprint without *")).written.assert().isTrue()
             leftStale(ref)
 
             n.round()

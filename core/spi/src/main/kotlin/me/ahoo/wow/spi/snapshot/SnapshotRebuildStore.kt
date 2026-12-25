@@ -20,135 +20,92 @@ import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 
 /**
- * The snapshot rebuild control plane of a [SnapshotStore], its own port: a store
- * offers it through [SnapshotStore.rebuilds]. The snapshot subscriptions never use it; the node's snapshot maintenance
- * does.
+ * The snapshot rebuild control plane of a [SnapshotStore], its own port: every store offers it through
+ * [SnapshotStore.rebuilds].
  *
- * Rebuilds work per aggregate type, its table: the store records the state revision the table is claimed at ([claim],
- * [table]), and the snapshots of another revision or marked stale ([markStale]) are [pending] until a rebuild
- * [rewrite]s them from the log, in place, whatever their revision. The TCK's `SnapshotStoreSpec` checks it for a store
- * that has it.
+ * Rebuilds work per aggregate type, its table: the store keeps one control record ([SnapshotTable]) per type, updated
+ * atomically by whole-record compare-and-set ([replace]), and lists rows whose claim epoch differs from the table's
+ * or that carry a stale mark ([pending]), each with its [SnapshotTag], until a rebuild [rewrite]s them in place under
+ * tag compare-and-set. The TCK's `SnapshotStoreSpec` checks it for every snapshot store.
  *
- * **A table removed under its record**: the store creates a table's structure (its index, table or collection) before
- * the first [claim] records it, and never again after that. So a structure missing while its record is kept was removed
- * (an operator deleted the index, dropped the table or the collection): it holds nothing the log committed before. The
- * store records it [SnapshotTable.removed] when it finds it so, at its first use of the table, or later on a path it
- * already takes (a statement that misses the structure, its maintenance round), never by the structure's identity, and
- * writes it on the record it checked alone, while that record is at the same [SnapshotTable.generation] and not
- * removed: a [renew] between the check and the write made the structure and reset the record, which stays served. It
- * serves a removed table no more: a save, a batch's snapshots and a [rewrite] of it write nothing and answer not
- * written, [markStale] answers false, [pending] lists none and a load answers null, so a load reads the log. The record
- * keeps `removed` through every [claim] and [mark]. A store whose structures it does not manage (`ddl: none`) records
- * nothing it finds missing, and its writes and loads take it as any missing structure; its queries are refused as every
- * store's are, by the record read alone. A structure emptied in place is not missing.
+ * **A table removed under its record**: the store creates a table's structure (its index, table or collection) when
+ * [prepare] is called (before a first claim and before a renewal), and never again implicitly after that. So a
+ * structure missing while its record is kept was removed: it holds nothing the log committed before. The store records
+ * it [SnapshotTable.removed] when it finds it so, at its first use of the table or later on a path it already takes,
+ * writing it on the record it checked alone while that record is at the same [SnapshotTable.generation] and not
+ * removed. It serves a removed table no more: a save, a batch's snapshots and a [rewrite] of it write nothing and
+ * answer not written, [markStale] answers false, [pending] lists none and a load answers null, so a load reads the log.
+ * A renewal calls [prepare] to recreate the structure and then [replace]s the record with [SnapshotTable.renewed].
  */
 @WowSpi
 interface SnapshotRebuildStore {
-    /**
-     * Stores [snapshot], rebuilt from the log, in place of the stored one: when the store holds none
-     * for its ref, or holds the same or a lower version, whatever its state revision; returns whether it was written.
-     * A stored version above [snapshot]'s, written meanwhile, stays. Writing clears a stale mark of a version up to
-     * [snapshot]'s, but for an incomplete one ([SnapshotRecord.incomplete]): its write leaves the snapshot marked stale
-     * at its version, or at a higher one it already carried, so it stays [pending] until a node that knows the missing
-     * fields rewrites it. A write that clears a mark in a step of its own clears none that another write set meanwhile
-     * with its snapshot.
-     */
-    suspend fun rewrite(snapshot: SnapshotRecord): Boolean
+    /** Makes [type]'s structure when it is missing: before a first claim and before a renewal. */
+    suspend fun prepare(type: AggregateType)
 
-    /**
-     * Marks the snapshot of [ref] stale, so a rebuild rewrites it from the log ([pending]) whatever its state
-     * revision; false when there is none.
-     */
-    suspend fun markStale(ref: AggregateRef): Boolean
-
-    /**
-     * The refs of [type]'s snapshots a rebuild at state [revision] has to rewrite: those of another state revision,
-     * and those marked stale; at most [limit] of them, in key order (tenant, then aggregate id, by code point), after
-     * [after] when it is given.
-     *
-     * A scan from the first (no [after]) lists every snapshot whose save, batch, rewrite or stale mark returned before
-     * the call, and a page after [after] at least those of them that sort after it: the rebuild's scan after its final
-     * mark rests on it, so a write that came before the mark is never hidden under a table marked rebuilt. A store whose
-     * searches see a write only later refreshes first, whatever its own configuration: the writes may be another
-     * node's, configured otherwise (Elasticsearch, whatever `refresh` its writers use).
-     *
-     * No statement of it grows with the table: a store that has to read past the snapshots that are not pending does so
-     * in statements of a bounded number of snapshots each, one after another, so none meets the store's operation
-     * timeout however large the table is. The call as a whole may take as long as the table is large, longer than a
-     * lease: a caller that holds one renews it meanwhile. Cancelled, it ends with the statement under way.
-     */
-    suspend fun pending(type: AggregateType, revision: Int, after: AggregateRef? = null, limit: Int): List<AggregateRef>
-
-    /** The record of [type]'s table: the state revision it is claimed at and how far it is; null before any [claim]. */
+    /** The record of [type]'s table; null before any first claim ([replace] from null). */
     suspend fun table(type: AggregateType): SnapshotTable?
 
     /**
-     * Claims [type]'s table at state [revision] and returns its record after the claim. The first
-     * claim records the table, not yet backfilled, filled by [fill], and rebuilding unless [revision] is 1 (a snapshot
-     * written before revisions is of revision 1). A later claim raises a lower revision; it lowers a higher one only
-     * when [lower] says so (a rollback, once no node of the higher revision is left); either change starts a rebuild.
-     * A later claim never changes the [SnapshotTable.fill] the first one recorded, whatever its own [fill]. Claims are
-     * atomic: concurrent claims leave one revision and one fill.
+     * Atomically replaces [type]'s table record when every field of the stored record equals [before] (or inserts
+     * [after] when [before] is null and no record exists); returns whether it did. Stored fields it does not know are
+     * kept.
      */
-    suspend fun claim(type: AggregateType, revision: Int, fill: SnapshotFill, lower: Boolean = false): SnapshotTable
+    suspend fun replace(type: AggregateType, before: SnapshotTable?, after: SnapshotTable): Boolean
 
     /**
-     * Sets [rebuilding] and [backfilled], each when given, on [type]'s table while it is claimed at [revision]; returns
-     * the record after, or null when the table is claimed at another revision or not at all.
+     * The [PendingSnapshot] entries of [type] whose claim epoch is not [epoch] or that carry a stale mark; at most
+     * [limit] of them, in key order (tenant, then aggregate id, by code point), after [after] when given.
+     *
+     * A scan from the first (no [after]) lists every snapshot whose save, batch, rewrite or stale mark returned before
+     * the call. A store whose searches see a write only later refreshes first, whatever its own configuration. No
+     * statement grows with the table.
      */
-    suspend fun mark(
+    suspend fun pending(
         type: AggregateType,
-        revision: Int,
-        rebuilding: Boolean? = null,
-        backfilled: Boolean? = null,
-    ): SnapshotTable?
+        epoch: Int,
+        after: AggregateRef? = null,
+        limit: Int,
+    ): List<PendingSnapshot>
 
     /**
-     * Marks [type]'s table [SnapshotTable.backfilled] while it is claimed at [revision] and at [generation], the one
-     * whose backfill the caller checked; returns the record after, or null when it is claimed at another revision or
-     * generation, or not at all. A renewal between the check and the mark so leaves the renewed table unmarked.
+     * Writes [snapshot] over the stored row [before] names (all four fields of [SnapshotTag] matching), at no lower
+     * version and with `before.epoch <= snapshot.epoch`; never inserts. Returns whether it was written.
      *
-     * The default marks at [revision] alone ([mark]) for generation 1, which holds for a store that does not [renew]:
-     * its tables stay at generation 1. Above it the default marks nothing and answers null, so a store that renews and
-     * does not override this leaves a renewed table visibly not caught up, never marked at a generation nobody checked.
-     * A store that renews overrides it, with [generation] in its write's condition.
+     * Writing clears a stale mark up to [snapshot]'s version, except for an [SnapshotRecord.incomplete] snapshot, which
+     * stays marked stale at `max(before.staleVersion, snapshot.version)`.
      */
-    suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? =
-        if (generation == 1) mark(type, revision, backfilled = true) else null
+    suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean
 
     /**
-     * Fills [type]'s table again from the log's beginning at [generation], the operator's step for a table removed under
-     * its record (or emptied in place): a claim whose configured generation is above its record's renews it. While the
-     * record's [SnapshotTable.generation] is lower, the store makes the table's structure (its index, table or
-     * collection) when it is missing, the one moment beside a first [claim] that the store creates it, and then resets
-     * the record, in that order: not [SnapshotTable.backfilled], filled by [SnapshotFill.BACKFILL], not
-     * [SnapshotTable.removed], at [generation]; its revision and [SnapshotTable.rebuilding] stay as they are, so the
-     * reset needs no revision. A record at [generation] or above is left as it is (a lowered generation is the
-     * record's to keep, and renewals of one generation by several nodes are one). It returns the record after, or null
-     * when the table has no record (a first claim comes first) or the store cannot renew.
-     *
-     * It empties nothing: a raised key never deletes data. The backfill writes through the version-guarded save, so
-     * every aggregate of the log ends at its latest version over an older kept row, a kept row the log does not
-     * exceed stays as it is, and a row of an aggregate the log does not hold stays for good: a table that may hold
-     * what the log does not is removed before its generation is raised.
-     *
-     * A fresh table under a generation above 1 (a store changed while its key stays raised) is so a claim, then a
-     * renewal: one more pass of a backfill over the type's log, which writes what the store's subscription writes, so
-     * it is harmless.
-     *
-     * The default cannot (null). A store that records a table [SnapshotTable.removed] and does not override this keeps
-     * that table removed for good: a store that tells removal renews. The TCK's `SnapshotStoreSpec` checks every store
-     * whose renewal of a claimed table answers its record, asking the store itself.
+     * Marks the snapshot of [ref] stale, so a rebuild rewrites it ([pending]) whatever its claim epoch; false when
+     * there is none.
      */
-    suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? = null
+    suspend fun markStale(ref: AggregateRef): Boolean
 }
 
 /**
- * The record of one aggregate type's snapshot table: the state [revision] it is claimed at, whether
- * snapshots of another revision or marked stale may remain to be rewritten ([rebuilding]), and whether the table has
- * caught up with the log since it was first claimed ([backfilled]): a snapshot target added to a running service is
- * filled from the beginning of the log, by the subscription its first claim recorded ([fill]). A query of a table
- * that is [catchingUp] answers with `rebuilding`.
+ * One pending snapshot returned by [SnapshotRebuildStore.pending]: its [ref] and the [tag] the store held when scanned.
+ *
+ * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+ */
+@WowSpi
+@Poko
+class PendingSnapshot @InternalWowApi constructor(
+    val ref: AggregateRef,
+    val tag: SnapshotTag,
+) {
+    companion object {
+        /** A PendingSnapshot of the given fields; parameters added later come last, with a default. */
+        @JvmStatic
+        fun of(ref: AggregateRef, tag: SnapshotTag): PendingSnapshot = PendingSnapshot(ref, tag)
+    }
+}
+
+/**
+ * The record of one aggregate type's snapshot table: the state [revision] and [accessSchema] it is claimed at, its
+ * monotonic claim [epoch], whether rows of another epoch or marked stale may remain ([rebuilding]), whether the table
+ * has caught up with the log since it was first claimed or renewed ([backfilled]), who fills it ([fill]), whether its
+ * structure was removed under this record ([removed]), its [generation], and its monotonic mark counter ([marks]).
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -156,9 +113,11 @@ interface SnapshotRebuildStore {
 @Poko
 class SnapshotTable @InternalWowApi constructor(
     val revision: Int,
+    val accessSchema: String = "",
+    val epoch: Int = 1,
     val rebuilding: Boolean = false,
     val backfilled: Boolean = true,
-    /** Who fills the table from the log's beginning, recorded by its first claim and never changed. */
+    /** Who fills the table from the log's beginning, recorded by its first claim and reset on renewal. */
     val fill: SnapshotFill,
     /**
      * Whether the table's structure was removed under this record ([SnapshotRebuildStore]'s **A table removed under its
@@ -166,29 +125,76 @@ class SnapshotTable @InternalWowApi constructor(
      */
     val removed: Boolean = false,
     /**
-     * The generation the table was last filled at from the log's beginning ([SnapshotRebuildStore.renew]): 1 from its
-     * first claim, raised by each renewal, never lowered. Its backfill subscription carries it above 1.
+     * The generation the table was last filled at from the log's beginning: 1 from its first claim, raised by each
+     * renewal, never lowered. Its backfill subscription carries it above 1.
      */
     val generation: Int = 1,
+    /** Raised by every mark, never lowered: a seal is refused when one came since its scan began. */
+    val marks: Long = 0,
 ) {
     init {
         require(revision >= 1) { "A state revision starts at 1." }
+        require(epoch >= 1) { "A snapshot table's claim epoch starts at 1." }
         require(generation >= 1) { "A snapshot table's generation starts at 1." }
+        require(marks >= 0) { "A snapshot table's mark count is never negative." }
     }
 
     /** Whether the table is rebuilding or not backfilled yet: a query of it answers with `rebuilding`. */
     val catchingUp: Boolean get() = rebuilding || !backfilled
 
+    /** Claims the table at [revision] and [accessSchema], raising [epoch] by 1 and marking it rebuilding. */
+    fun claimed(revision: Int, accessSchema: String): SnapshotTable = copyWith(
+        revision = revision,
+        accessSchema = accessSchema,
+        epoch = Math.addExact(epoch, 1),
+        rebuilding = true,
+    )
+
+    /** Marks the table rebuilding and raises [marks] by 1 so any seal under way is refused. */
+    fun marked(): SnapshotTable = copyWith(rebuilding = true, marks = marks + 1)
+
+    /** Seals the table as no longer rebuilding. */
+    fun finished(): SnapshotTable = copyWith(rebuilding = false)
+
+    /** Marks the table as backfilled with the log. */
+    fun filled(): SnapshotTable = copyWith(backfilled = true)
+
+    /** Renews the table at [generation], raising [epoch] by 1 and resetting it to backfill from the log's beginning. */
+    fun renewed(generation: Int): SnapshotTable {
+        require(generation > this.generation) { "A renewal raises the generation." }
+        return copyWith(
+            generation = generation,
+            epoch = Math.addExact(epoch, 1),
+            rebuilding = true,
+            backfilled = false,
+            fill = SnapshotFill.BACKFILL,
+            removed = false,
+        )
+    }
+
     /** This SnapshotTable with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
     fun copyWith(
         revision: Int = this.revision,
+        accessSchema: String = this.accessSchema,
+        epoch: Int = this.epoch,
         rebuilding: Boolean = this.rebuilding,
         backfilled: Boolean = this.backfilled,
         fill: SnapshotFill = this.fill,
         removed: Boolean = this.removed,
         generation: Int = this.generation,
-    ): SnapshotTable = SnapshotTable(revision, rebuilding, backfilled, fill, removed, generation)
+        marks: Long = this.marks,
+    ): SnapshotTable = SnapshotTable(
+        revision,
+        accessSchema,
+        epoch,
+        rebuilding,
+        backfilled,
+        fill,
+        removed,
+        generation,
+        marks,
+    )
 
     companion object {
         /**
@@ -199,11 +205,24 @@ class SnapshotTable @InternalWowApi constructor(
         @JvmOverloads
         fun of(
             revision: Int,
+            accessSchema: String = "",
+            epoch: Int = 1,
             rebuilding: Boolean = false,
             backfilled: Boolean = true,
             fill: SnapshotFill,
             removed: Boolean = false,
             generation: Int = 1,
-        ): SnapshotTable = SnapshotTable(revision, rebuilding, backfilled, fill, removed, generation)
+            marks: Long = 0,
+        ): SnapshotTable = SnapshotTable(
+            revision,
+            accessSchema,
+            epoch,
+            rebuilding,
+            backfilled,
+            fill,
+            removed,
+            generation,
+            marks,
+        )
     }
 }

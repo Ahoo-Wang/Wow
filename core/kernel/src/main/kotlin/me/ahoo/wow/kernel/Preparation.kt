@@ -15,6 +15,7 @@ package me.ahoo.wow.kernel
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.withContext
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
@@ -43,6 +44,7 @@ internal class Preparation(
     private val observer: Observer,
     private val options: KernelOptions,
     private val decisions: Decisions,
+    private val accessEpochs: (AggregateType) -> Int = { 0 },
 ) {
     /**
      * [state] as decide receives it, for the purity check; null when it is fresh ([version] 0) and cannot be written
@@ -220,6 +222,7 @@ internal class Preparation(
             accessVersion = version + 1,
             // A refused decision's reservations are given up and its releases undone: its stream names no key.
             keyChanges = if (rejection == null) scope.keyChanges() else null,
+            accessEpoch = accessEpochs(model.type),
         )
         val after = loaded.with(evolved, stream.version, metadata)
         after.access = declared

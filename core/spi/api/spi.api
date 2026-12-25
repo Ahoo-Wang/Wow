@@ -547,6 +547,7 @@ public final class me/ahoo/wow/spi/log/EventStreamRecord : me/ahoo/wow/spi/log/R
 	public static final field WRITTEN_AT Ljava/lang/String;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAccess ()Ljava/util/Map;
+	public final fun getAccessEpoch ()I
 	public final fun getAccessVersion ()Ljava/lang/Integer;
 	public final fun getCausation ()Lme/ahoo/wow/api/decide/Causation;
 	public final fun getCommandId ()Ljava/lang/String;
@@ -570,6 +571,7 @@ public final class me/ahoo/wow/spi/log/EventStreamRecord : me/ahoo/wow/spi/log/R
 	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;Ljava/lang/Integer;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;Ljava/lang/Integer;Lme/ahoo/wow/spi/log/KeyChanges;)Lme/ahoo/wow/spi/log/EventStreamRecord;
+	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;Ljava/lang/Integer;Lme/ahoo/wow/spi/log/KeyChanges;I)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -581,7 +583,8 @@ public final class me/ahoo/wow/spi/log/EventStreamRecord$Companion {
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;Ljava/lang/Integer;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;Ljava/lang/Integer;Lme/ahoo/wow/spi/log/KeyChanges;)Lme/ahoo/wow/spi/log/EventStreamRecord;
-	public static synthetic fun of$default (Lme/ahoo/wow/spi/log/EventStreamRecord$Companion;Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;Ljava/lang/Integer;Lme/ahoo/wow/spi/log/KeyChanges;ILjava/lang/Object;)Lme/ahoo/wow/spi/log/EventStreamRecord;
+	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;Ljava/lang/Integer;Lme/ahoo/wow/spi/log/KeyChanges;I)Lme/ahoo/wow/spi/log/EventStreamRecord;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/log/EventStreamRecord$Companion;Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;Ljava/lang/Integer;Lme/ahoo/wow/spi/log/KeyChanges;IILjava/lang/Object;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 }
 
 public final class me/ahoo/wow/spi/log/KeyChanges {
@@ -1003,7 +1006,6 @@ public final class me/ahoo/wow/spi/observation/ObservedEvent$StoreFellBack : me/
 
 public final class me/ahoo/wow/spi/observation/ObservedEvent$StoreFellBack$Capability : java/lang/Enum {
 	public static final field SNAPSHOT_LOAD Lme/ahoo/wow/spi/observation/ObservedEvent$StoreFellBack$Capability;
-	public static final field SNAPSHOT_REBUILD Lme/ahoo/wow/spi/observation/ObservedEvent$StoreFellBack$Capability;
 	public static final field SNAPSHOT_TAIL_READ Lme/ahoo/wow/spi/observation/ObservedEvent$StoreFellBack$Capability;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public final fun getValue ()Ljava/lang/String;
@@ -1251,6 +1253,20 @@ public abstract interface class me/ahoo/wow/spi/sink/StreamSinks : java/lang/Aut
 	public abstract fun sinkOf (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/sink/Sink;
 }
 
+public final class me/ahoo/wow/spi/snapshot/PendingSnapshot {
+	public static final field Companion Lme/ahoo/wow/spi/snapshot/PendingSnapshot$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRef ()Lme/ahoo/wow/api/aggregate/AggregateRef;
+	public final fun getTag ()Lme/ahoo/wow/spi/snapshot/SnapshotTag;
+	public fun hashCode ()I
+	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/spi/snapshot/SnapshotTag;)Lme/ahoo/wow/spi/snapshot/PendingSnapshot;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/snapshot/PendingSnapshot$Companion {
+	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/spi/snapshot/SnapshotTag;)Lme/ahoo/wow/spi/snapshot/PendingSnapshot;
+}
+
 public final class me/ahoo/wow/spi/snapshot/ReadConsistency : java/lang/Enum {
 	public static final field BOUNDED_STALE Lme/ahoo/wow/spi/snapshot/ReadConsistency;
 	public static final field LINEARIZABLE Lme/ahoo/wow/spi/snapshot/ReadConsistency;
@@ -1281,16 +1297,12 @@ public final class me/ahoo/wow/spi/snapshot/SnapshotFill : java/lang/Enum {
 }
 
 public abstract interface class me/ahoo/wow/spi/snapshot/SnapshotRebuildStore {
-	public abstract fun claim (Lme/ahoo/wow/api/aggregate/AggregateType;ILme/ahoo/wow/spi/snapshot/SnapshotFill;ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun claim$default (Lme/ahoo/wow/spi/snapshot/SnapshotRebuildStore;Lme/ahoo/wow/api/aggregate/AggregateType;ILme/ahoo/wow/spi/snapshot/SnapshotFill;ZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public abstract fun mark (Lme/ahoo/wow/api/aggregate/AggregateType;ILjava/lang/Boolean;Ljava/lang/Boolean;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun mark$default (Lme/ahoo/wow/spi/snapshot/SnapshotRebuildStore;Lme/ahoo/wow/api/aggregate/AggregateType;ILjava/lang/Boolean;Ljava/lang/Boolean;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public fun markBackfilled (Lme/ahoo/wow/api/aggregate/AggregateType;IILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun markStale (Lme/ahoo/wow/api/aggregate/AggregateRef;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun pending (Lme/ahoo/wow/api/aggregate/AggregateType;ILme/ahoo/wow/api/aggregate/AggregateRef;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun pending$default (Lme/ahoo/wow/spi/snapshot/SnapshotRebuildStore;Lme/ahoo/wow/api/aggregate/AggregateType;ILme/ahoo/wow/api/aggregate/AggregateRef;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public fun renew (Lme/ahoo/wow/api/aggregate/AggregateType;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun rewrite (Lme/ahoo/wow/spi/snapshot/SnapshotRecord;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun prepare (Lme/ahoo/wow/api/aggregate/AggregateType;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun replace (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/spi/snapshot/SnapshotTable;Lme/ahoo/wow/spi/snapshot/SnapshotTable;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun rewrite (Lme/ahoo/wow/spi/snapshot/SnapshotRecord;Lme/ahoo/wow/spi/snapshot/SnapshotTag;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun table (Lme/ahoo/wow/api/aggregate/AggregateType;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
@@ -1304,6 +1316,7 @@ public final class me/ahoo/wow/spi/snapshot/SnapshotRecord {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAccess ()Ljava/util/Map;
 	public final fun getDeleted ()Z
+	public final fun getEpoch ()I
 	public final fun getFirstEventTime ()J
 	public final fun getFirstOperator ()Lme/ahoo/wow/api/caller/Operator;
 	public final fun getIncomplete ()Z
@@ -1313,8 +1326,10 @@ public final class me/ahoo/wow/spi/snapshot/SnapshotRecord {
 	public final fun getSchedules ()Ljava/util/Map;
 	public final fun getSchemaFingerprint ()Ljava/lang/String;
 	public final fun getScope ()Lme/ahoo/wow/api/aggregate/Scope;
+	public final fun getStaleVersion ()Ljava/lang/Integer;
 	public final fun getState ()Ljava/lang/String;
 	public final fun getStateRevision ()I
+	public final fun getTag ()Lme/ahoo/wow/spi/snapshot/SnapshotTag;
 	public final fun getVersion ()I
 	public fun hashCode ()I
 	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;JJ)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
@@ -1325,6 +1340,8 @@ public final class me/ahoo/wow/spi/snapshot/SnapshotRecord {
 	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;ZJJLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
 	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;ZJJLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
 	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;ZJJLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;I)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
+	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;ZJJLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;II)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
+	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;ZJJLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;IILjava/lang/Integer;)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -1337,7 +1354,9 @@ public final class me/ahoo/wow/spi/snapshot/SnapshotRecord$Companion {
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;ZJJLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;ZJJLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;ZJJLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;I)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
-	public static synthetic fun of$default (Lme/ahoo/wow/spi/snapshot/SnapshotRecord$Companion;Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;ZJJLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;IILjava/lang/Object;)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
+	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;ZJJLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;II)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
+	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;ZJJLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;IILjava/lang/Integer;)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/snapshot/SnapshotRecord$Companion;Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;ZJJLjava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;IILjava/lang/Integer;ILjava/lang/Object;)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
 }
 
 public abstract interface class me/ahoo/wow/spi/snapshot/SnapshotSaveOutcome {
@@ -1366,8 +1385,24 @@ public final class me/ahoo/wow/spi/snapshot/SnapshotSaveOutcome$Refused : me/aho
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class me/ahoo/wow/spi/snapshot/SnapshotSaveOutcome$RefusedPending : me/ahoo/wow/spi/snapshot/SnapshotSaveOutcome {
+	public static final field INSTANCE Lme/ahoo/wow/spi/snapshot/SnapshotSaveOutcome$RefusedPending;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getWritten ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class me/ahoo/wow/spi/snapshot/SnapshotSaveOutcome$Written : me/ahoo/wow/spi/snapshot/SnapshotSaveOutcome {
 	public static final field INSTANCE Lme/ahoo/wow/spi/snapshot/SnapshotSaveOutcome$Written;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getWritten ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/snapshot/SnapshotSaveOutcome$WrittenPending : me/ahoo/wow/spi/snapshot/SnapshotSaveOutcome {
+	public static final field INSTANCE Lme/ahoo/wow/spi/snapshot/SnapshotSaveOutcome$WrittenPending;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getWritten ()Z
 	public fun hashCode ()I
@@ -1378,7 +1413,7 @@ public abstract interface class me/ahoo/wow/spi/snapshot/SnapshotStore {
 	public static final field Companion Lme/ahoo/wow/spi/snapshot/SnapshotStore$Companion;
 	public static final field DEFAULT_WRITES_IN_FLIGHT I
 	public fun getCatchUpWritesInFlight ()I
-	public fun getRebuilds ()Lme/ahoo/wow/spi/snapshot/SnapshotRebuildStore;
+	public abstract fun getRebuilds ()Lme/ahoo/wow/spi/snapshot/SnapshotRebuildStore;
 	public fun getWritesInFlight ()I
 	public abstract fun load (Lme/ahoo/wow/api/aggregate/AggregateRef;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun load (Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/spi/snapshot/ReadConsistency;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -1394,30 +1429,63 @@ public final class me/ahoo/wow/spi/snapshot/SnapshotStore$Companion {
 
 public final class me/ahoo/wow/spi/snapshot/SnapshotTable {
 	public static final field Companion Lme/ahoo/wow/spi/snapshot/SnapshotTable$Companion;
+	public final fun claimed (ILjava/lang/String;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun filled ()Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public final fun finished ()Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public final fun getAccessSchema ()Ljava/lang/String;
 	public final fun getBackfilled ()Z
 	public final fun getCatchingUp ()Z
+	public final fun getEpoch ()I
 	public final fun getFill ()Lme/ahoo/wow/spi/snapshot/SnapshotFill;
 	public final fun getGeneration ()I
+	public final fun getMarks ()J
 	public final fun getRebuilding ()Z
 	public final fun getRemoved ()Z
 	public final fun getRevision ()I
 	public fun hashCode ()I
+	public final fun marked ()Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public static final fun of (ILjava/lang/String;ILme/ahoo/wow/spi/snapshot/SnapshotFill;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public static final fun of (ILjava/lang/String;IZLme/ahoo/wow/spi/snapshot/SnapshotFill;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public static final fun of (ILjava/lang/String;IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public static final fun of (ILjava/lang/String;IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;Z)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public static final fun of (ILjava/lang/String;IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;ZI)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public static final fun of (ILjava/lang/String;IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;ZIJ)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public static final fun of (ILjava/lang/String;Lme/ahoo/wow/spi/snapshot/SnapshotFill;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
 	public static final fun of (ILme/ahoo/wow/spi/snapshot/SnapshotFill;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
-	public static final fun of (IZLme/ahoo/wow/spi/snapshot/SnapshotFill;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
-	public static final fun of (IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
-	public static final fun of (IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;Z)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
-	public static final fun of (IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;ZI)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public final fun renewed (I)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/spi/snapshot/SnapshotTable$Companion {
+	public final fun of (ILjava/lang/String;ILme/ahoo/wow/spi/snapshot/SnapshotFill;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public final fun of (ILjava/lang/String;IZLme/ahoo/wow/spi/snapshot/SnapshotFill;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public final fun of (ILjava/lang/String;IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public final fun of (ILjava/lang/String;IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;Z)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public final fun of (ILjava/lang/String;IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;ZI)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public final fun of (ILjava/lang/String;IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;ZIJ)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public final fun of (ILjava/lang/String;Lme/ahoo/wow/spi/snapshot/SnapshotFill;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
 	public final fun of (ILme/ahoo/wow/spi/snapshot/SnapshotFill;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
-	public final fun of (IZLme/ahoo/wow/spi/snapshot/SnapshotFill;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
-	public final fun of (IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
-	public final fun of (IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;Z)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
-	public final fun of (IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;ZI)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
-	public static synthetic fun of$default (Lme/ahoo/wow/spi/snapshot/SnapshotTable$Companion;IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;ZIILjava/lang/Object;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/snapshot/SnapshotTable$Companion;ILjava/lang/String;IZZLme/ahoo/wow/spi/snapshot/SnapshotFill;ZIJILjava/lang/Object;)Lme/ahoo/wow/spi/snapshot/SnapshotTable;
+}
+
+public final class me/ahoo/wow/spi/snapshot/SnapshotTag {
+	public static final field Companion Lme/ahoo/wow/spi/snapshot/SnapshotTag$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEpoch ()I
+	public final fun getSchemaFingerprint ()Ljava/lang/String;
+	public final fun getStaleVersion ()Ljava/lang/Integer;
+	public final fun getVersion ()I
+	public fun hashCode ()I
+	public static final fun of (IILjava/lang/String;)Lme/ahoo/wow/spi/snapshot/SnapshotTag;
+	public static final fun of (IILjava/lang/String;Ljava/lang/Integer;)Lme/ahoo/wow/spi/snapshot/SnapshotTag;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/snapshot/SnapshotTag$Companion {
+	public final fun of (IILjava/lang/String;)Lme/ahoo/wow/spi/snapshot/SnapshotTag;
+	public final fun of (IILjava/lang/String;Ljava/lang/Integer;)Lme/ahoo/wow/spi/snapshot/SnapshotTag;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/snapshot/SnapshotTag$Companion;IILjava/lang/String;Ljava/lang/Integer;ILjava/lang/Object;)Lme/ahoo/wow/spi/snapshot/SnapshotTag;
 }
 
 public final class me/ahoo/wow/spi/state/PublishedState {
@@ -1454,6 +1522,7 @@ public final class me/ahoo/wow/spi/state/StateEventRecord {
 	public static final field Companion Lme/ahoo/wow/spi/state/StateEventRecord$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAccess ()Ljava/util/Map;
+	public final fun getAccessEpoch ()I
 	public final fun getAccessVersion ()Ljava/lang/Integer;
 	public final fun getCausation ()Lme/ahoo/wow/api/decide/Causation;
 	public final fun getCommandId ()Ljava/lang/String;
@@ -1484,6 +1553,7 @@ public final class me/ahoo/wow/spi/state/StateEventRecord {
 	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/spi/state/PublishedState;Lme/ahoo/wow/api/aggregate/Scope;ZLjava/util/Map;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/log/Transport;)Lme/ahoo/wow/spi/state/StateEventRecord;
 	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/spi/state/PublishedState;Lme/ahoo/wow/api/aggregate/Scope;ZLjava/util/Map;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/log/Transport;Z)Lme/ahoo/wow/spi/state/StateEventRecord;
 	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/spi/state/PublishedState;Lme/ahoo/wow/api/aggregate/Scope;ZLjava/util/Map;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/log/Transport;ZLjava/lang/Integer;)Lme/ahoo/wow/spi/state/StateEventRecord;
+	public static final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/spi/state/PublishedState;Lme/ahoo/wow/api/aggregate/Scope;ZLjava/util/Map;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/log/Transport;ZLjava/lang/Integer;I)Lme/ahoo/wow/spi/state/StateEventRecord;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -1500,7 +1570,8 @@ public final class me/ahoo/wow/spi/state/StateEventRecord$Companion {
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/spi/state/PublishedState;Lme/ahoo/wow/api/aggregate/Scope;ZLjava/util/Map;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/log/Transport;)Lme/ahoo/wow/spi/state/StateEventRecord;
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/spi/state/PublishedState;Lme/ahoo/wow/api/aggregate/Scope;ZLjava/util/Map;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/log/Transport;Z)Lme/ahoo/wow/spi/state/StateEventRecord;
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/spi/state/PublishedState;Lme/ahoo/wow/api/aggregate/Scope;ZLjava/util/Map;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/log/Transport;ZLjava/lang/Integer;)Lme/ahoo/wow/spi/state/StateEventRecord;
-	public static synthetic fun of$default (Lme/ahoo/wow/spi/state/StateEventRecord$Companion;Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/spi/state/PublishedState;Lme/ahoo/wow/api/aggregate/Scope;ZLjava/util/Map;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/log/Transport;ZLjava/lang/Integer;ILjava/lang/Object;)Lme/ahoo/wow/spi/state/StateEventRecord;
+	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/spi/state/PublishedState;Lme/ahoo/wow/api/aggregate/Scope;ZLjava/util/Map;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/log/Transport;ZLjava/lang/Integer;I)Lme/ahoo/wow/spi/state/StateEventRecord;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/state/StateEventRecord$Companion;Lme/ahoo/wow/api/aggregate/AggregateRef;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Lme/ahoo/wow/spi/state/PublishedState;Lme/ahoo/wow/api/aggregate/Scope;ZLjava/util/Map;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/spi/log/Transport;ZLjava/lang/Integer;IILjava/lang/Object;)Lme/ahoo/wow/spi/state/StateEventRecord;
 }
 
 public final class me/ahoo/wow/spi/store/Opened {

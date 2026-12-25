@@ -142,6 +142,9 @@
         "state_revision" : {
           "type" : "integer"
         },
+        "claim_epoch" : {
+          "type" : "integer"
+        },
         "stale_version" : {
           "type" : "integer"
         }
@@ -225,6 +228,9 @@
         "access_version" : {
           "type" : "integer"
         },
+        "access_as_of_epoch" : {
+          "type" : "integer"
+        },
         "events" : {
           "type" : "nested",
           "properties" : {
@@ -255,6 +261,12 @@
         "revision" : {
           "type" : "integer"
         },
+        "access_schema" : {
+          "type" : "keyword"
+        },
+        "epoch" : {
+          "type" : "integer"
+        },
         "rebuilding" : {
           "type" : "boolean"
         },
@@ -269,6 +281,9 @@
         },
         "generation" : {
           "type" : "integer"
+        },
+        "marks" : {
+          "type" : "long"
         }
       }
     }
@@ -400,6 +415,9 @@
           "state" : {
             "type" : "object",
             "dynamic" : false
+          },
+          "claim_epoch" : {
+            "type" : "integer"
           },
           "space_id" : {
             "type" : "keyword"

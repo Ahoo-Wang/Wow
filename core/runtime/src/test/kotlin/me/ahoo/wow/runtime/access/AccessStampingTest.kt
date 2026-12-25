@@ -17,12 +17,12 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.log.EventRecord
@@ -49,9 +49,9 @@ class AccessStampingTest {
     private class Recording(val log: InMemoryEventLog = InMemoryEventLog()) : AccessStamps by log {
         val ranges = ArrayList<IntRange>()
 
-        override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int): Int {
-            ranges += from until until
-            return log.stamp(ref, access, asOf, from, until)
+        override suspend fun stamp(stamp: AccessStamp): Int {
+            ranges += stamp.from until stamp.until
+            return log.stamp(stamp)
         }
     }
 

@@ -20,6 +20,7 @@ import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.tck.EventQueryBackendSpec
+import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 
@@ -46,7 +47,8 @@ class PostgresEventQueryBackendTest : EventQueryBackendSpec() {
         from: Int,
         until: Int,
     ): Boolean {
-        PostgresFixture.log(PARTITIONS, type.context, listOf(type.name)).stamp(ref, access, asOf, from, until)
+        PostgresFixture.log(PARTITIONS, type.context, listOf(type.name))
+            .stamp(AccessStamp(ref, access, asOf, epoch = 1, from = from, until = until))
         return true
     }
 

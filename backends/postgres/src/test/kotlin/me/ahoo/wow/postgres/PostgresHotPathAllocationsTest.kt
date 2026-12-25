@@ -481,6 +481,7 @@ class PostgresHotPathAllocationsTest {
                         every { next() } answers { ++idx < rows.size }
                         every { getString(1) } answers { rows[idx].first }
                         every { getString(2) } answers { rows[idx].second }
+                        every { wasNull() } returns true
                     }
                 }
                 mockk<PreparedStatement>(relaxed = true) {
@@ -493,14 +494,11 @@ class PostgresHotPathAllocationsTest {
                             mockk(relaxed = true) { every { next() } returns false }
                         }
                     }
-                    every { executeUpdate() } answers {
-                        if ("SET stale_version" in sql) holder!!.markedRefused++
-                        1
-                    }
                     every { executeQuery() } answers {
                         if ("RETURNING tenant_id, aggregate_id" in sql) {
                             returningRows()
                         } else {
+                            if ("FOR UPDATE OF locked" in sql) holder!!.markedRefused++
                             mockk(relaxed = true) { every { next() } returns false }
                         }
                     }
@@ -553,7 +551,8 @@ class PostgresHotPathAllocationsTest {
             SnapshotSaveOutcome.of(false),
             SnapshotSaveOutcome.of(true),
         )
-        f.boundArrays.size.assert().isEqualTo(PostgresSnapshotTables.ROW_PARAMETERS)
+        // Both saveRowsArrays and settleUnwrittenRows bind ROW_PARAMETERS arrays.
+        f.boundArrays.size.assert().isEqualTo(PostgresSnapshotTables.ROW_PARAMETERS * 2)
         f.boundArrays[1].second.toList().assert().containsExactly("a-1", "a-2", "a-3")
         (f.boundArrays[11].second[0] as String).assert().contains("acted_elsewhere")
         (f.boundArrays[13].second[0] as String).assert().contains("once")

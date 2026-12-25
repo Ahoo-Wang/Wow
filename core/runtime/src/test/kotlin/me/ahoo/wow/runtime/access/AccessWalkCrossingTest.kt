@@ -39,11 +39,17 @@ import kotlin.time.TestTimeSource
  */
 class AccessWalkCrossingTest : AccessWalkingFixtures() {
     private val schema = AccessSchema.of(model)
-    private val members = "office#access"
+    private val members = "office#model"
     private val older = "department:integer"
 
-    private suspend fun InMemoryLeaseStore.olderNode() =
-        heartbeat("service", "n-0", "n-0", 30.seconds, setOf("document@${AccessSchema.hashOf(older)}"), members)
+    private suspend fun InMemoryLeaseStore.olderNode() = heartbeat(
+        "service",
+        "n-0",
+        "n-0",
+        30.seconds,
+        setOf(ModelMembership.groupOf(type, 1, older)),
+        members,
+    )
 
     private fun stampedCount() = observed.filterIsInstance<ObservedEvent.AccessStamped>().size
 
@@ -157,15 +163,9 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
                 override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
                     log.aggregates(type, after, limit).also { time += 2.seconds }
 
-                override suspend fun advance(
-                    type: AggregateType,
-                    expected: AccessWalk,
-                    cursor: String?,
-                    walked: Long,
-                    completed: Boolean,
-                ): Boolean {
-                    if (completed) ended++
-                    return log.advance(type, expected, cursor, walked, completed)
+                override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
+                    if (before != null && after.completed && !before.completed) ended++
+                    return log.replace(type, before, after)
                 }
             }
             val walking = walkingOf(
@@ -224,8 +224,8 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
                 second.maintain().assert().isFalse()
                 walkTime += options.memberTtl
             }
-            first.unsettled(type).assert().isFalse()
-            second.unsettled(type).assert().isFalse()
+            first.pending(type).assert().isFalse()
+            second.pending(type).assert().isFalse()
             stampedCount().assert().isEqualTo(2)
 
             leases.olderNode()
@@ -253,11 +253,11 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
         unstamped(log, listOf("d-1"), "sales")
         var failClaim = false
         val flaky = object : EventLog by log, AccessWalks by log {
-            override suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean {
-                if (failClaim) {
+            override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
+                if (failClaim && before != null && after.epoch > before.epoch) {
                     throw StorageUnavailableException("temporarily unavailable")
                 }
-                return log.claim(type, walk, expected)
+                return log.replace(type, before, after)
             }
         }
         val walking = walkingOf(flaky, leases)
@@ -297,7 +297,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             LoggedEvents.of<AccessWalking>().use { logged ->
                 val warnings = { logged.events.filter { it.level == Level.WARN }.map { it.formattedMessage } }
                 // The log records the other schema's walk, whose node is up: a rolling deployment under way.
-                log.claim(type, AccessWalk(older, mapOf(0 to 0L), completed = true), expected = null).assert().isTrue()
+                log.replace(type, null, AccessWalk.first(older, mapOf(0 to 0L), completed = true)).assert().isTrue()
                 leases.olderNode()
                 walking.maintain().assert().isFalse()
                 warnings().assert().isEmpty()
@@ -429,10 +429,19 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             walking.maintain().assert().isFalse()
             walking.pending(type).assert().isTrue()
 
-            // Before reclaim runs, another schema claims the walk in the log.
+            // Before reclaim runs, a live node of another schema claims the walk in the log.
             leases.leave("service", "n-0", members)
             val newer = "department:text;tier:text"
-            log.claim(type, AccessWalk(newer, mapOf(0 to 2L)), expected = schema).assert().isTrue()
+            leases.heartbeat(
+                "service",
+                "n-newer",
+                "n-newer",
+                30.seconds,
+                setOf(ModelMembership.groupOf(type, 1, newer)),
+                members,
+            )
+            val current = checkNotNull(log.walk(type))
+            log.replace(type, current, current.claimed(newer, mapOf(0 to 2L))).assert().isTrue()
 
             walking.maintain().assert().isFalse()
             walking.walks()[type]!!.schema.assert().isEqualTo(newer)

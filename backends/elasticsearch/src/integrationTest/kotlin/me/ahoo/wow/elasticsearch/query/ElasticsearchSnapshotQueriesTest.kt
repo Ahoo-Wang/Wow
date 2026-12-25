@@ -60,6 +60,7 @@ import me.ahoo.wow.query.tck.QueryBackendSpec
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.tck.ExactJson
 import org.junit.jupiter.api.Test
 import java.io.StringReader
@@ -101,7 +102,8 @@ class ElasticsearchSnapshotQueriesTest {
             val queries =
                 ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names, store = "es")
             // The claim makes the index, then records its table.
-            store.claim(type, 1, SnapshotFill.SUBSCRIPTION)
+            store.prepare(type)
+            store.replace(type, null, SnapshotTable(1, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
             val backend = queries.binding(type).backend
             val schema = schema(queries)
             val counted = QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), schema)
@@ -184,8 +186,7 @@ class ElasticsearchSnapshotQueriesTest {
         // A snapshot written before its state was mapped: indexed again once the mapping comes.
         store.save(
             snapshot("early", """{"name":"Early","amount":1.10,"quantity":1,"big":123456789012345678901234567890}""")
-        )
-            .assert().isTrue()
+        ).written.assert().isTrue()
         // A schema compiled without mapping anything (`none`), as the host compiles one before it manages the indexes.
         val report = queries.manageIndexes(type, QueryIndexPlan.of(schema(queries(Ddl.NONE)), emptyList()))
         report.created.assert().contains("state.name", "state.lines", "state.lines.sku")

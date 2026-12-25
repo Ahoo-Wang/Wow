@@ -303,9 +303,6 @@ sealed class ObservedEvent {
             /** A store's one-round-trip read of a snapshot with its log's tail ([me.ahoo.wow.spi.log.SnapshotTailReader]). */
             SNAPSHOT_TAIL_READ("snapshot-tail-read"),
 
-            /** A snapshot store's rebuild control plane ([me.ahoo.wow.spi.snapshot.SnapshotRebuildStore]). */
-            SNAPSHOT_REBUILD("snapshot-rebuild"),
-
             /** A load of an aggregate's snapshot, a cache of its log: when it fails, the log is replayed instead. */
             SNAPSHOT_LOAD("snapshot-load"),
         }

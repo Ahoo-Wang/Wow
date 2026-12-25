@@ -89,12 +89,12 @@ PostgreSQL 的请求键在整个类型里唯一，靠的是一个类型只在一
 - 守住：`SnapshotSubscriptionTest` `SnapshotWritesTest`
 - 来历：D4、D69、D195
 
-### 状态修订号升了才重建，在原表上就地改写
+### 状态修订号或访问模式变了才重建，在原表上就地改写
 
-改了演化函数的含义、改名改类型、新字段要从历史算，由开发者升 `@AggregateRoot(stateRevision)`；一个节点逐页从日志重算。表名不变，直接读表的查询服务与 CDC 不断。滚动升级时旧节点盖不掉新修订号的快照，只给它标上过时；新的都停了，才退回旧的。状态结构的指纹不触发重建，只判快照能否当起点：对不上，命令、订阅与历史状态改读日志，最新状态与快照查询照旧答它。加了字段没升号，没人提交也没人加载的聚合按它查不到（不为空的与计算的，构建时报）。
+改演化语义、字段类型或访问模式时升 `stateRevision` 或 `accessRevision`，触发原表就地重建。每个快照存储都实现 `rebuilds`：表控制行以 `(stateRevision, accessSchema, epoch, marks)` 整行 CAS 推进；快照行带 `claim_epoch` 与 `stale_version`，保存后留有 `stale_version` 答 `WrittenPending`，拒绝留重建答 `RefusedPending`。后台按租约扫 `pending`（纯访问变化走状态重算 `Derived | Replay | Skip`），四字段 `SnapshotTag` CAS 改写，起止均无异质成员且 `(epoch, marks)` 未变后收尾。表名不变，查询与 CDC 不断；指纹只判能否当起点，不触发重建。
 
-- 没取：指纹变了就重建，加个可空字段也要重写整表，改了演化函数它却不变；另建新表、追平后切换，表名会变
-- 守住：`SnapshotRebuildSpec` `SnapshotStoreSpec` `SnapshotMaintenanceTest` `SnapshotsStayCompatibilityTest`
+- 没取：指纹一变就重建；另建新表切换；访问遍历耦合改写快照，或无纪元护栏盲收尾
+- 守住：`SnapshotStoreSpec` `SnapshotMaintenanceTest` `SnapshotEpochFenceTest`
 - 来历：D172，改 D54
 
 ### 少读了事件字段的快照自己写明，只有同样不读的节点接着用
@@ -115,9 +115,9 @@ PostgreSQL 的请求键在整个类型里唯一，靠的是一个类型只在一
 
 ### 快照对不上而重放时，在后台重写这一份
 
-指纹或略过字段对不上，加载与历史读取（含重放超限）就交出聚合，免得久不提交的每次都重放。有界队列逐个写，满则丢、下次再交；只写本修订号的表。先写查询副本，再写自身快照：加载只读后者，中途失败下次会重来。日志吃紧时让路，失败歇一秒再继续。写本节点算出的状态及自身标记，让类已搬走的标记能被本版认得；同版本里略得更少的不盖；记作 `*` 的谁都不认，不写。
+指纹或略过字段对不上，加载与历史读取（含重放超限）就交出聚合进有界队列，满则丢、下次再交；仅在持有 `<context>#model` 成员资格（`membership.held`）时运行，改写前重读表确认归属并以 `SnapshotTag` CAS 写回（运维按聚合重建同理）。先写查询副本再写自身快照，中途失败下次重来；日志吃紧让路，同版本略得更少的不盖，记作 `*` 的不写。
 
-- 没取：每聚合只重写一次（滚动升级时旧节点最后写的会留下）；只写读全字段的状态（类搬走的仍每次重放）
+- 没取：每聚合只重写一次（滚动升级旧节点会留下）；只写读全字段的状态（类搬走仍每次重放）
 - 守住：`DiscardedSnapshotTest` `SnapshotRefreshesTest` `QuietSnapshotRefreshTest`
 - 来历：#10332
 

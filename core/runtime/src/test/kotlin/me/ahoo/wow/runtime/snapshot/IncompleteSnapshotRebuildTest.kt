@@ -17,7 +17,6 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.StorageUnavailableException
-import me.ahoo.wow.spi.snapshot.SnapshotFill
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration
@@ -53,7 +52,8 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
 
             n.round()
             assertLeftFor("N+1", ref)
-            store.load(ref).assert().isEqualTo(incompleteOf(ref))
+            store.load(ref).assert()
+                .isEqualTo(incompleteOf(ref).let { it.copyWith(epoch = 1, staleVersion = it.version) })
 
             n1.round()
             totalOf(ref).assert().isEqualTo(7)
@@ -70,7 +70,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
         // Stale for a reason of their own, of events node N knows whole.
         val fixable = (1..99).map { placed("a$it", 0, by = older) }
         fixable.forEach { ref ->
-            store.save(snapshotBy(older, ref).copyWith(state = """{"total":-1}""")).assert().isTrue()
+            store.save(snapshotBy(older, ref).copyWith(state = """{"total":-1}""", epoch = 1)).written.assert().isTrue()
             leftStale(ref)
         }
         val lacking = placed("a50-lacking")
@@ -94,13 +94,13 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
         runBlocking {
             val n = Node("n", older).also { it.maintenance.prepare() }
             val ref = placed("a")
-            val complete = snapshotBy(newer, ref)
-            store.save(complete).assert().isTrue()
+            val complete = snapshotBy(newer, ref).copyWith(epoch = 1)
+            store.save(complete).written.assert().isTrue()
             leftStale(ref)
 
             n.round()
 
-            store.load(ref).assert().isEqualTo(complete)
+            store.load(ref).assert().isEqualTo(complete.copyWith(staleVersion = complete.version))
             assertLeftFor("N+1", ref)
         }
 
@@ -113,13 +113,15 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
             commit(newer, behind, DISCOUNT)
             // What a rollback finds: written at revision 2, of a table claimed at revision 1 again.
             val rolledBack = placed("rolled-back")
-            store.save(snapshotBy(newer, rolledBack).copyWith(stateRevision = 2)).assert().isTrue()
+            store.save(snapshotBy(newer, rolledBack).copyWith(stateRevision = 2, epoch = 0)).written.assert().isTrue()
 
             n.round()
 
-            store.load(behind).assert().isEqualTo(incompleteOf(behind))
+            store.load(behind).assert()
+                .isEqualTo(incompleteOf(behind).let { it.copyWith(epoch = 1, staleVersion = it.version) })
             store.load(behind)!!.version.assert().isEqualTo(2)
-            store.load(rolledBack).assert().isEqualTo(incompleteOf(rolledBack))
+            store.load(rolledBack).assert()
+                .isEqualTo(incompleteOf(rolledBack).let { it.copyWith(epoch = 1, staleVersion = it.version) })
             assertLeftFor("N+1", behind, rolledBack)
 
             Node("n1", newer).round()
@@ -180,7 +182,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
         assertLeftFor("a newer node", lacking)
 
         val fixable = placed("fixable", 0, by = older)
-        store.save(snapshotBy(older, fixable)).assert().isTrue()
+        store.save(snapshotBy(older, fixable).copyWith(epoch = 1)).written.assert().isTrue()
         leftStale(fixable)
         n.rounds(1.hours)
 
@@ -202,7 +204,9 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
             val before = n.replaysOf(ref).size
 
             // A node of revision 2 came and went: this one rolls its claim back in its next round.
-            store.memory.claim(TYPE, revision = 2, fill = SnapshotFill.SUBSCRIPTION).revision.assert().isEqualTo(2)
+            val current = checkNotNull(store.memory.table(TYPE))
+            store.memory.replace(TYPE, current, current.claimed(2, current.accessSchema)).assert().isTrue()
+            store.memory.table(TYPE)!!.revision.assert().isEqualTo(2)
             n.rounds(ROUND)
 
             store.memory.table(TYPE)!!.revision.assert().isEqualTo(1)
@@ -217,7 +221,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
         lacking.forEach { leftIncomplete(it) }
         val fixable = listOf("c", "d").map { placed(it, 0, by = older) }
         fixable.forEach {
-            store.save(snapshotBy(older, it)).assert().isTrue()
+            store.save(snapshotBy(older, it).copyWith(epoch = 1)).written.assert().isTrue()
             leftStale(it)
         }
 
@@ -231,14 +235,18 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
         Unit = runBlocking {
         val n = Node("n", older)
         val n1 = Node("n1", newer)
-        listOf(n, n1).forEach { it.maintenance.prepare() }
+        listOf(n, n1).forEach {
+            it.maintenance.membership.heartbeat()
+            it.maintenance.prepare()
+        }
         val ref = placed("a")
         // Written before the model declared the attribute: what the rebuild is asked for.
-        store.save(snapshotBy(newer, ref).copyWith(access = emptyMap())).assert().isTrue()
+        store.save(snapshotBy(newer, ref).copyWith(access = emptyMap(), epoch = 1)).written.assert().isTrue()
 
         n.maintenance.rebuild(ref)
 
-        store.load(ref).assert().isEqualTo(incompleteOf(ref))
+        store.load(ref).assert()
+            .isEqualTo(incompleteOf(ref).let { it.copyWith(epoch = 1, staleVersion = it.version) })
         store.load(ref)!!.access.assert().isEqualTo(mapOf(NUMBER.name to "a"))
         pending().assert().containsExactly(ref)
         rebuilding().assert().isTrue()
@@ -275,7 +283,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
             val lacking = placed("a")
             leftIncomplete(lacking)
             val busy = placed("b", 0, by = older)
-            store.save(snapshotBy(older, busy)).assert().isTrue()
+            store.save(snapshotBy(older, busy).copyWith(epoch = 1)).written.assert().isTrue()
             leftStale(busy)
 
             n.unreadable = busy
@@ -295,14 +303,14 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
     fun `node N should leave a stored snapshot it cannot read`(): Unit = runBlocking {
         val n = Node("n", older).also { it.maintenance.prepare() }
         val ref = placed("a")
-        val complete = snapshotBy(newer, ref)
-        store.save(complete).assert().isTrue()
+        val complete = snapshotBy(newer, ref).copyWith(epoch = 1)
+        store.save(complete).written.assert().isTrue()
         leftStale(ref)
         store.unreadable = ref
 
         n.round()
 
-        store.memory.load(ref).assert().isEqualTo(complete)
+        store.memory.load(ref).assert().isEqualTo(complete.copyWith(staleVersion = complete.version))
         assertLeftFor("N+1", ref)
     }
 
@@ -312,7 +320,10 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
             val n = Node("n", older)
             val broken = Node("n1", newer(unreadable = 4))
             val fixed = Node("n1-fixed", newer)
-            listOf(n, broken, fixed).forEach { it.maintenance.prepare() }
+            listOf(n, broken, fixed).forEach {
+                it.maintenance.membership.heartbeat()
+                it.maintenance.prepare()
+            }
             val ref = placed("a", 4)
             leftIncomplete(ref)
             broken.round()

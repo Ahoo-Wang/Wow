@@ -25,6 +25,7 @@ import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.migrate.example.CartItemAdded
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.runtime.access.AccessSchema
+import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalk.Companion.IMPORTING
@@ -130,15 +131,15 @@ class SnapshotWriterTest {
             val ref = NineXExample.orderModel.type.ref(id.tenantId, id.id)
             // A node stamped the first stream as of a later version.
             val later = AccessValues.ofStream(emptyMap(), Scope("someone"))
-            log.stamp(ref, later, asOf = 9, from = 1, until = 2).assert().isEqualTo(1)
+            log.stamp(AccessStamp(ref, later, asOf = 9, epoch = 0, from = 1, until = 2)).assert().isEqualTo(1)
             writer().writeAll(order)
             val snapshot = store.load(ref)!!
             val current = AccessValues.ofStream(emptyMap(), snapshot.scope)
-            log.read(ref).toList().map { it.access to it.accessVersion }.assert().containsExactly(
-                later to 9,
-                current to 4,
-                current to 4,
-                current to 4,
+            log.read(ref).toList().map { Triple(it.access, it.accessVersion, it.accessEpoch) }.assert().containsExactly(
+                Triple(later, 9, 0),
+                Triple(current, 4, 2),
+                Triple(current, 4, 2),
+                Triple(current, 4, 2),
             )
             // A catch-up stamps the instances the log changed since, as of their new last version.
             val last = streams.last { it.aggregate == order }
@@ -161,13 +162,19 @@ class SnapshotWriterTest {
         val orderType = NineXExample.orderModel.type
         val cartType = NineXExample.cartModel.type
         // The import claimed each type's walk once its first streams were in.
-        log.walk(orderType).assert().isEqualTo(AccessWalk(IMPORTING, emptyMap()))
+        log.walk(orderType).assert().isEqualTo(AccessWalk.first(IMPORTING, emptyMap()))
         val writer = writer()
         val done = listOf(writer.writeAll(order), writer.writeAll(cart))
         // A cart that failed, or is missing, records nothing of its type: the import's walk stays, for the nodes.
         writer.recordWalks(listOf(done[0], done[1].copy(failed = 1)))
         log.walk(orderType).assert().isEqualTo(
-            AccessWalk(AccessSchema.of(NineXExample.orderModel), emptyMap(), walked = 1, completed = true),
+            AccessWalk(
+                AccessSchema.of(NineXExample.orderModel),
+                epoch = 2,
+                heads = emptyMap(),
+                walked = 1,
+                completed = true,
+            ),
         )
         log.walk(cartType)!!.schema.assert().isEqualTo(IMPORTING)
         writer.recordWalks(listOf(done[0]))
@@ -176,7 +183,8 @@ class SnapshotWriterTest {
             "$orderType: its access walk is recorded as completed for the schema []: 1 instances stamped.",
         )
         // A walk recorded is left as it is, and one of another schema is reported.
-        log.claim(cartType, AccessWalk("region:string", emptyMap()), expected = IMPORTING).assert().isTrue()
+        val cartWalk = checkNotNull(log.walk(cartType))
+        log.replace(cartType, cartWalk, cartWalk.claimed("region:string", emptyMap())).assert().isTrue()
         writer.recordWalks(done)
         log.walk(cartType)!!.schema.assert().isEqualTo("region:string")
         printed.assert().hasSize(2)
@@ -184,6 +192,18 @@ class SnapshotWriterTest {
             "$cartType: the log records its access walk for the schema [region:string], not this model's []: it " +
                 "is left as it is, and the V10 nodes of this model walk the type again.",
         )
+    }
+
+    @Test
+    fun `writing snapshots while another access schema owns the walk stamps at epoch 0`() = runTest {
+        imported()
+        val cartType = NineXExample.cartModel.type
+        val importing = checkNotNull(log.walk(cartType))
+        log.replace(cartType, importing, importing.claimed("region:string", emptyMap())).assert().isTrue()
+        writer().writeAll(cart).written.assert().isEqualTo(1)
+        val cartId = streams.first { it.aggregate == cart }.aggregateId
+        val cartRef = cartType.ref(cartId.tenantId, cartId.id)
+        log.read(cartRef).toList().forEach { it.accessEpoch.assert().isEqualTo(0) }
     }
 
     @Test
@@ -203,7 +223,7 @@ class SnapshotWriterTest {
             empty.walk(NineXExample.orderModel.type).assert().isNull()
             // A claim the log does not record, and no walk recorded either: nothing to report.
             val refusing = object : EventLog by log, AccessWalks by log {
-                override suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?) = false
+                override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk) = false
             }
             SnapshotWriter(
                 events,

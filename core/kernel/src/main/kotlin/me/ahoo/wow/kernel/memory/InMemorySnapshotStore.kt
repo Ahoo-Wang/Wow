@@ -16,16 +16,18 @@ package me.ahoo.wow.kernel.memory
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * A [SnapshotStore] in memory, for tests and samples. The version guard is one atomic compute per ref, and a table's
- * claim one atomic compute per aggregate type.
+ * control record update one atomic compute per aggregate type.
  */
 @InternalWowApi
 class InMemorySnapshotStore : SnapshotStore, SnapshotRebuildStore {
@@ -35,41 +37,92 @@ class InMemorySnapshotStore : SnapshotStore, SnapshotRebuildStore {
     private val snapshots = ConcurrentHashMap<AggregateRef, Stored>()
     private val tables = ConcurrentHashMap<AggregateType, SnapshotTable>()
 
-    /** A stored snapshot, and the version up to which a rebuild has to rewrite it when it is marked stale. */
+    /** A stored snapshot (with its own `staleVersion` cleared), and the version up to which it is marked stale. */
     private data class Stored(val snapshot: SnapshotRecord, val staleVersion: Int? = null) {
+        val tag: SnapshotTag
+            get() = SnapshotTag(snapshot.version, snapshot.epoch, snapshot.schemaFingerprint, staleVersion)
+
+        fun record(): SnapshotRecord = snapshot.copyWith(staleVersion = staleVersion)
+
         /**
          * [written] in place of this one: a stale mark above its version stays, else an incomplete one is marked at its
          * own version, and a complete one is not marked.
          */
-        fun replacedBy(written: SnapshotRecord) = Stored(
-            written,
-            staleVersion?.takeIf { it > written.version } ?: staleOf(written),
-        )
+        fun replacedBy(written: SnapshotRecord): Stored {
+            val clean = written.copyWith(staleVersion = null)
+            return Stored(clean, staleVersion?.takeIf { it > clean.version } ?: staleOf(clean))
+        }
     }
 
-    override suspend fun save(snapshot: SnapshotRecord): Boolean {
-        var written = false
-        snapshots.compute(snapshot.ref) { _, stored ->
-            when {
-                stored == null -> Stored(snapshot, staleOf(snapshot)).also { written = true }
-                snapshot.version <= stored.snapshot.version -> stored
-                snapshot.stateRevision >= stored.snapshot.stateRevision ->
-                    stored.replacedBy(snapshot).also { written = true }
+    override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
+        val clean = snapshot.copyWith(staleVersion = null)
+        var outcome: SnapshotSaveOutcome = SnapshotSaveOutcome.Refused
+        snapshots.compute(clean.ref) { _, stored ->
+            val (next, result) = if (stored == null) {
+                val inserted = Stored(clean, staleOf(clean))
+                inserted to writtenOutcome(inserted)
+            } else {
+                applySave(stored, clean)
+            }
+            outcome = result
+            next
+        }
+        return outcome
+    }
 
-                else -> stored.copy(staleVersion = maxOf(stored.staleVersion ?: 0, snapshot.version))
+    private fun applySave(stored: Stored, clean: SnapshotRecord): Pair<Stored, SnapshotSaveOutcome> = when {
+        clean.version > stored.snapshot.version && clean.stateRevision >= stored.snapshot.stateRevision -> {
+            val next = if (clean.epoch < stored.snapshot.epoch) {
+                Stored(clean, maxOf(stored.staleVersion ?: 0, clean.version))
+            } else {
+                stored.replacedBy(clean)
+            }
+            next to writtenOutcome(next)
+        }
+
+        clean.version > stored.snapshot.version ||
+            stored.staleVersion != null ||
+            (clean.epoch > 0 && stored.snapshot.epoch < clean.epoch) -> {
+            val marked = stored.copy(
+                staleVersion = maxOf(stored.staleVersion ?: 0, stored.snapshot.version, clean.version),
+            )
+            marked to SnapshotSaveOutcome.RefusedPending
+        }
+
+        else -> stored to SnapshotSaveOutcome.Refused
+    }
+
+    private fun writtenOutcome(stored: Stored): SnapshotSaveOutcome =
+        if (stored.staleVersion != null) SnapshotSaveOutcome.WrittenPending else SnapshotSaveOutcome.Written
+
+    override suspend fun load(ref: AggregateRef): SnapshotRecord? = snapshots[ref]?.record()
+
+    override suspend fun prepare(type: AggregateType) = Unit
+
+    override suspend fun table(type: AggregateType): SnapshotTable? = tables[type]
+
+    override suspend fun replace(type: AggregateType, before: SnapshotTable?, after: SnapshotTable): Boolean {
+        var replaced = false
+        tables.compute(type) { _, current ->
+            if (current == before) {
+                replaced = true
+                after
+            } else {
+                current
             }
         }
-        return written
+        return replaced
     }
 
-    override suspend fun load(ref: AggregateRef): SnapshotRecord? = snapshots[ref]?.snapshot
-
-    override suspend fun rewrite(snapshot: SnapshotRecord): Boolean {
+    override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean {
+        if (snapshot.version < before.version || before.epoch > snapshot.epoch) {
+            return false
+        }
         var written = false
-        snapshots.compute(snapshot.ref) { _, stored ->
-            if (stored == null || snapshot.version >= stored.snapshot.version) {
+        snapshots.computeIfPresent(snapshot.ref) { _, stored ->
+            if (stored.tag == before) {
                 written = true
-                stored?.replacedBy(snapshot) ?: Stored(snapshot, staleOf(snapshot))
+                stored.replacedBy(snapshot)
             } else {
                 stored
             }
@@ -88,72 +141,20 @@ class InMemorySnapshotStore : SnapshotStore, SnapshotRebuildStore {
 
     override suspend fun pending(
         type: AggregateType,
-        revision: Int,
+        epoch: Int,
         after: AggregateRef?,
         limit: Int,
-    ): List<AggregateRef> {
+    ): List<PendingSnapshot> {
         require(limit >= 1) { "A page holds at least one ref." }
         return snapshots.values.asSequence()
             .filter { it.snapshot.ref.type == type }
-            .filter { it.snapshot.stateRevision != revision || it.staleVersion != null }
-            .map { it.snapshot.ref }
-            .filter { after == null || KEY_ORDER.compare(it, after) > 0 }
-            .sortedWith(KEY_ORDER)
+            .filter { it.snapshot.epoch != epoch || it.staleVersion != null }
+            .filter { after == null || KEY_ORDER.compare(it.snapshot.ref, after) > 0 }
+            .sortedWith { left, right -> KEY_ORDER.compare(left.snapshot.ref, right.snapshot.ref) }
             .take(limit)
+            .map { PendingSnapshot(it.snapshot.ref, it.tag) }
             .toList()
     }
-
-    override suspend fun table(type: AggregateType): SnapshotTable? = tables[type]
-
-    override suspend fun claim(type: AggregateType, revision: Int, fill: SnapshotFill, lower: Boolean): SnapshotTable =
-        tables.compute(type) { _, table ->
-            when {
-                table == null -> SnapshotTable(revision, rebuilding = revision != 1, backfilled = false, fill = fill)
-                revision > table.revision || revision < table.revision && lower ->
-                    table.copyWith(revision = revision, rebuilding = true)
-
-                else -> table
-            }
-        }!!
-
-    override suspend fun mark(
-        type: AggregateType,
-        revision: Int,
-        rebuilding: Boolean?,
-        backfilled: Boolean?,
-    ): SnapshotTable? = tables.computeIfPresent(type) { _, table ->
-        if (table.revision != revision) {
-            table
-        } else {
-            table.copyWith(rebuilding = rebuilding ?: table.rebuilding, backfilled = backfilled ?: table.backfilled)
-        }
-    }?.takeIf { it.revision == revision }
-
-    override suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? =
-        tables.computeIfPresent(type) { _, table ->
-            if (table.revision == revision && table.generation == generation) {
-                table.copyWith(
-                    backfilled = true
-                )
-            } else {
-                table
-            }
-        }?.takeIf { it.revision == revision && it.generation == generation }
-
-    /** Resets [type]'s record at [generation] while it is lower; nothing to make, its snapshots being in memory. */
-    override suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? =
-        tables.computeIfPresent(type) { _, table ->
-            if (table.generation >= generation) {
-                table
-            } else {
-                table.copyWith(
-                    backfilled = false,
-                    fill = SnapshotFill.BACKFILL,
-                    removed = false,
-                    generation = generation
-                )
-            }
-        }
 
     private companion object {
         /** By tenant, then aggregate id, each by code point, as a database's binary collation orders them. */

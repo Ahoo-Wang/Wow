@@ -79,11 +79,7 @@ class PostgresLogGrantTest {
             val started = account.open(walking = true, ddl = Ddl.VALIDATE)
             runBlocking {
                 started.stamp(
-                    AggregateType(CONTEXT, ORDER).ref("t", "o-1"),
-                    mapOf("owner" to "u1"),
-                    2,
-                    1,
-                    2
+                    AccessStamp(AggregateType(CONTEXT, ORDER).ref("t", "o-1"), mapOf("owner" to "u1"), 2, 1, 1, 2)
                 )
             }
                 .assert().isEqualTo(1)
@@ -94,17 +90,17 @@ class PostgresLogGrantTest {
     fun `an account granted table-level or column-level UPDATE starts cleanly and creates no unappended table`() {
         withAccount(
             registryGrant = "SELECT, INSERT, UPDATE (access_walk)",
-            logGrant = "SELECT, INSERT, UPDATE (access, access_version)",
+            logGrant = "SELECT, INSERT, UPDATE (access, access_version, access_as_of_epoch)",
         ) { schema, account ->
             val cartTable = PostgresEventLogTables(CONTEXT).aggregate(CART).log
             val log = account.open(walking = true, ddl = Ddl.VALIDATE)
             tableExists(schema, cartTable).assert().isFalse()
             val order = AggregateType(CONTEXT, ORDER)
             runBlocking {
-                val walk = AccessWalk("s1", mapOf(0 to 1L))
-                log.claim(order, walk, expected = null).assert().isTrue()
-                log.advance(order, walk, cursor = null, walked = 1, completed = true).assert().isTrue()
-                log.stamp(order.ref("t", "o-1"), mapOf("owner" to "u1"), 2, 1, 2).assert().isEqualTo(1)
+                val walk = AccessWalk.first("s1", mapOf(0 to 1L))
+                log.replace(order, before = null, after = walk).assert().isTrue()
+                log.replace(order, before = walk, after = walk.copy(walked = 1, completed = true)).assert().isTrue()
+                log.stamp(AccessStamp(order.ref("t", "o-1"), mapOf("owner" to "u1"), 2, 1, 1, 2)).assert().isEqualTo(1)
             }
         }
     }
@@ -127,7 +123,7 @@ class PostgresLogGrantTest {
     }
 
     @Test
-    fun `revoking UPDATE under a running node fails claim, advance, stamp and stampAll by name`() {
+    fun `revoking UPDATE under a running node fails replace, stamp and stampAll by name`() {
         withAccount(registryGrant = "SELECT, INSERT", logGrant = "SELECT, INSERT") { _, account ->
             val log = account.open(walking = false, ddl = Ddl.VALIDATE)
             val order = AggregateType(CONTEXT, ORDER)
@@ -136,23 +132,20 @@ class PostgresLogGrantTest {
             val logRefused = "This store's account may not update the log table $orderTable"
 
             assertThrownBy<IllegalStateException> {
-                runBlocking { log.claim(order, AccessWalk("s1", emptyMap()), null) }
+                runBlocking { log.replace(order, null, AccessWalk.first("s1", emptyMap())) }
             }.hasMessageContaining(registryRefused).hasMessageContaining("[$CONTEXT.$ORDER]")
                 .hasRootCauseInstanceOf(SQLException::class.java)
 
             assertThrownBy<IllegalStateException> {
-                runBlocking { log.advance(order, AccessWalk("s1", emptyMap()), null, 1, false) }
-            }.hasMessageContaining(registryRefused).hasMessageContaining("[$CONTEXT.$ORDER]")
-                .hasRootCauseInstanceOf(SQLException::class.java)
-
-            assertThrownBy<IllegalStateException> {
-                runBlocking { log.stamp(order.ref("t", "o-1"), mapOf("owner" to "u1"), 2, 1, 2) }
+                runBlocking {
+                    log.stamp(AccessStamp(order.ref("t", "o-1"), mapOf("owner" to "u1"), 2, 1, 1, 2))
+                }
             }.hasMessageContaining(logRefused).hasMessageContaining("$CONTEXT.$ORDER")
                 .hasRootCauseInstanceOf(SQLException::class.java)
 
             assertThrownBy<IllegalStateException> {
                 runBlocking {
-                    log.stampAll(listOf(AccessStamp(order.ref("t", "o-1"), mapOf("owner" to "u1"), 2, 1, 2)))
+                    log.stampAll(listOf(AccessStamp(order.ref("t", "o-1"), mapOf("owner" to "u1"), 2, 1, 1, 2)))
                 }
             }.hasMessageContaining(logRefused).hasMessageContaining("$CONTEXT.$ORDER")
                 .hasRootCauseInstanceOf(SQLException::class.java)

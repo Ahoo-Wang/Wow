@@ -33,11 +33,13 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
@@ -93,45 +95,40 @@ class SnapshotRemovedTableTest {
 
         override val rebuilds: SnapshotRebuildStore get() = this
 
-        private fun SnapshotTable.read() =
-            if (gone) SnapshotTable.of(revision, rebuilding, backfilled, fill, removed = true) else this
+        private fun SnapshotTable.read() = if (gone) copyWith(removed = true) else this
 
         override suspend fun table(type: AggregateType): SnapshotTable? {
             reads.incrementAndGet()
             return memory.table(type)?.read()
         }
 
-        override suspend fun claim(type: AggregateType, revision: Int, fill: SnapshotFill, lower: Boolean): SnapshotTable =
-            memory.claim(type, revision, fill, lower).read()
-
-        override suspend fun mark(
+        override suspend fun replace(
             type: AggregateType,
-            revision: Int,
-            rebuilding: Boolean?,
-            backfilled: Boolean?,
-        ): SnapshotTable? {
-            if (rebuilding == true) rebuildingMarks.incrementAndGet()
-            if (rebuilding == false) rebuiltMarks.incrementAndGet()
-            beforeMark(rebuilding)
-            return memory.mark(type, revision, rebuilding, backfilled)?.read()
+            before: SnapshotTable?,
+            after: SnapshotTable,
+        ): Boolean {
+            val finished = before != null && before.rebuilding && !after.rebuilding
+            val marked = before != null && after.rebuilding && after.marks > before.marks
+            if (marked) rebuildingMarks.incrementAndGet()
+            if (finished) rebuiltMarks.incrementAndGet()
+            beforeMark(if (finished) false else if (marked) true else null)
+            if (gone) return false
+            return memory.replace(type, before, after)
         }
-
-        override suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? =
-            memory.markBackfilled(type, revision, generation)?.read()
 
         override suspend fun pending(
             type: AggregateType,
-            revision: Int,
+            epoch: Int,
             after: AggregateRef?,
             limit: Int,
-        ): List<AggregateRef> {
+        ): List<PendingSnapshot> {
             beforePending(after)
-            return if (gone) emptyList() else memory.pending(type, revision, after, limit)
+            return if (gone) emptyList() else memory.pending(type, epoch, after, limit)
         }
 
-        override suspend fun rewrite(snapshot: SnapshotRecord): Boolean {
+        override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean {
             if (gone) return false
-            return memory.rewrite(snapshot).also {
+            return memory.rewrite(snapshot, before).also {
                 rewrites.incrementAndGet()
                 afterRewrite()
             }
@@ -199,14 +196,14 @@ class SnapshotRemovedTableTest {
         maintenance(2, store, leases).prepare()
         store.gone = true
         val older = maintenance(1, store, leases)
+        older.membership.heartbeat()
         older.prepare()
         val reads = store.reads.get()
         older.rebuild(ref)
         older.stop()
         store.rebuildingMarks.get().assert().isZero()
         store.load(ref).assert().isNull()
-        // The request reads the record from the store before it writes, not the round's; having written nothing, it
-        // reads it no second time.
+        // The request reads the record from the store before it writes; having written nothing, it reads no second time.
         store.reads.get().assert().isEqualTo(reads + 1)
     }
 

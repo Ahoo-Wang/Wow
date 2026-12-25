@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.VersionPages
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import org.junit.jupiter.api.Test
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
@@ -116,11 +117,14 @@ class PostgresAggregateReadsTest : PostgresLogFixtures() {
         val ref = type.ref("tenant", "a")
         val tails = reader.snapshotTailsWith(snapshots)
         tails.readWithSnapshot(ref, 1)
-        snapshots.save(snapshot(ref, 2))
+        snapshots.save(snapshot(ref, 2).copyWith(epoch = 3))
+        snapshots.markStale(ref).assert().isTrue()
         val mark = counted.begin()
         val read = tails.readWithSnapshot(ref, 1)
         counted.since(mark).size.assert().isEqualTo(1)
         read.snapshot?.version.assert().isEqualTo(2)
+        read.snapshot?.epoch.assert().isEqualTo(3)
+        read.snapshot?.staleVersion.assert().isEqualTo(2)
         read.tail.streams.map { it.version }.assert().containsExactly(2, 3)
         read.tail.earlier.map { it.version }.assert().containsExactly(1)
     }
@@ -136,8 +140,9 @@ class PostgresAggregateReadsTest : PostgresLogFixtures() {
         }
         val ref = type.ref("tenant", "a")
         val snapshots = PostgresSnapshotStore(PostgresFixture.dataSource, context)
-        snapshots.claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
-        snapshots.save(snapshot(ref, 2)).assert().isTrue()
+        snapshots.prepare(type)
+        snapshots.replace(type, null, SnapshotTable.of(1, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
+        snapshots.save(snapshot(ref, 2)).written.assert().isTrue()
         PostgresFixture.dataSource.connection.use { connection ->
             val table = PostgresSnapshotTables(context, type.name).snapshot
             connection.createStatement().use { it.execute("DROP TABLE $table") }
@@ -162,8 +167,9 @@ class PostgresAggregateReadsTest : PostgresLogFixtures() {
         }
         val ref = type.ref("tenant", "a")
         val store = PostgresSnapshotStore(counted.dataSource, context)
-        store.claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
-        store.save(snapshot(ref, 2)).assert().isTrue()
+        store.prepare(type)
+        store.replace(type, null, SnapshotTable.of(1, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
+        store.save(snapshot(ref, 2)).written.assert().isTrue()
         val table = PostgresSnapshotTables(context, type.name).snapshot
         PostgresFixture.dataSource.connection.use { connection ->
             connection.createStatement().use { it.execute("DROP TABLE $table") }

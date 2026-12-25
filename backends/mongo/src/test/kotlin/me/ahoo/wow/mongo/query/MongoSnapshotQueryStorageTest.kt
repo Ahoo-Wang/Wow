@@ -148,8 +148,15 @@ class MongoSnapshotQueryStorageTest {
     @Test
     fun `under none a collection without a record should be answered, and one missing under it refused`() {
         answers().map(Result<Long>::getOrThrow).assert().containsOnly(0L)
-        record = Document("_id", structure).append("revision", 1).append("rebuilding", false)
-            .append("backfilled", true).append("fill", "subscription").append("generation", 1)
+        record = Document("_id", structure)
+            .append("revision", 1)
+            .append("access_schema", "")
+            .append("epoch", 1)
+            .append("rebuilding", false)
+            .append("backfilled", true)
+            .append("fill", "subscription")
+            .append("generation", 1)
+            .append("marks", 0L)
         failures().assert().allMatch { it is QueryDatasetUnavailableException }
     }
 

@@ -22,6 +22,7 @@ import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotStore
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import org.junit.jupiter.api.Test
 import java.io.StringReader
 
@@ -52,9 +53,13 @@ class ElasticsearchNoneLaterLayoutTest {
     fun `an index made in a later layout after a read that missed it is refused, by a load and by its table`(): Unit =
         runBlocking {
             // The tables' registry is made by a store that manages it.
-            store(Ddl.AUTO).claim(AggregateType(context, "other"), 1, SnapshotFill.SUBSCRIPTION)
+            val auto = store(Ddl.AUTO)
+            val other = AggregateType(context, "other")
+            auto.prepare(other)
+            auto.replace(other, null, SnapshotTable(1, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
             val none = store(Ddl.NONE)
-            none.claim(type, 1, SnapshotFill.SUBSCRIPTION)
+            none.prepare(type)
+            none.replace(type, null, SnapshotTable(1, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
             none.load(ref).assert().isNull()
             checkNotNull(none.table(type)).removed.assert().isFalse()
             makeIndex(ElasticsearchSnapshotIndex.FORMAT + 1)

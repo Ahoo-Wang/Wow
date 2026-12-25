@@ -18,6 +18,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.runtime.subscription.LeaderBatches
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -78,6 +79,10 @@ internal class SnapshotWrites(
      * zero, and a limit once raised stays raised.
      */
     retireBelow: Int = maxBatch / RETIRE_FRACTION,
+    /** When given, stamps each saved snapshot with this node's current claim epoch for this store and aggregate type. */
+    private val epochOf: ((AggregateType) -> Int)? = null,
+    /** Whether this node's model membership is still live; false refuses saves and checkpoint advancement. */
+    private val membershipHeld: () -> Boolean = { true },
 ) : LeaderBatches<Boolean, SnapshotWrites.Write>(maxBatch, committers, catchUp, retireBelow) {
     init {
         require(maxBatch >= 1) { "A snapshot write batch holds at least one snapshot." }
@@ -143,53 +148,69 @@ internal class SnapshotWrites(
 
     /** Writes [batch] with one [SnapshotStore.saveAll], the highest version of each aggregate only, and ends its saves. */
     override suspend fun writeBatch(batch: List<Write>) {
-        val latest: LinkedHashMap<AggregateRef, Write>?
-        val writes: List<Write>
-        if (batch.size == 1) {
-            latest = null
-            writes = batch
-        } else {
-            val byRef = LinkedHashMap.newLinkedHashMap<AggregateRef, Write>(batch.size)
-            var coalesced = false
-            for (i in batch.indices) {
-                val write = batch[i]
-                val ref = write.snapshot.ref
-                val held = byRef.putIfAbsent(ref, write)
-                if (held != null) {
-                    coalesced = true
-                    byRef[ref] = held.mergedWith(write)
-                }
-            }
-            if (coalesced) {
-                latest = byRef
-                writes = ArrayList(byRef.values)
-            } else {
-                latest = null
-                writes = batch
-            }
+        val (writes, latest) = coalesceBatch(batch)
+        if (!membershipHeld()) {
+            failBatch(batch, "Model membership is not held; snapshot save will be retried once a heartbeat succeeds.")
+            return
         }
+        val stamped = epochOf?.let { epochs ->
+            writes.map { write -> write.withEpoch(epochs(write.snapshot.ref.type)) }
+        } ?: writes
         val counts = if (counting) counted else null
-        val call = counts?.start(batch.size, writes.size)
+        val call = counts?.start(batch.size, stamped.size)
         try {
-            val savedOutcomes = savedEach(writes, call?.marks)
+            val savedOutcomes = savedEach(stamped, call?.marks)
             call?.marks?.returned()
-            val outcomes = tableMarks.after(writes, savedOutcomes)
-            for (index in writes.indices) {
-                writes[index].end(outcomes[index])
+            val outcomes = tableMarks.after(stamped, savedOutcomes)
+            if (!membershipHeld()) {
+                failBatch(batch, "Model membership lapsed during snapshot save; refusing checkpoint advancement.")
+                return
             }
-            if (latest != null) {
-                for (i in batch.indices) {
-                    val write = batch[i]
-                    val covering = latest.getValue(write.snapshot.ref)
-                    if (covering !== write) {
-                        val outcome = outcomes[writes.indexOf(covering)]
-                        write.end(if (outcome is SnapshotSaveOutcome.Failed) outcome else SnapshotSaveOutcome.Refused)
-                    }
-                }
-            }
+            settleBatch(batch, writes, latest, outcomes)
             call?.done()
         } finally {
             counts?.ended()
+        }
+    }
+
+    private fun failBatch(batch: List<Write>, message: String) {
+        val failure = StorageUnavailableException(message)
+        batch.forEach { it.fail(failure) }
+    }
+
+    private fun coalesceBatch(batch: List<Write>): Pair<List<Write>, LinkedHashMap<AggregateRef, Write>?> {
+        if (batch.size == 1) return batch to null
+        val byRef = LinkedHashMap.newLinkedHashMap<AggregateRef, Write>(batch.size)
+        var coalesced = false
+        for (i in batch.indices) {
+            val write = batch[i]
+            val ref = write.snapshot.ref
+            val held = byRef.putIfAbsent(ref, write)
+            if (held != null) {
+                coalesced = true
+                byRef[ref] = held.mergedWith(write)
+            }
+        }
+        return if (coalesced) ArrayList(byRef.values) to byRef else batch to null
+    }
+
+    private fun settleBatch(
+        batch: List<Write>,
+        writes: List<Write>,
+        latest: LinkedHashMap<AggregateRef, Write>?,
+        outcomes: List<SnapshotSaveOutcome>,
+    ) {
+        for (index in writes.indices) {
+            writes[index].end(outcomes[index])
+        }
+        if (latest == null) return
+        for (i in batch.indices) {
+            val write = batch[i]
+            val covering = latest.getValue(write.snapshot.ref)
+            if (covering !== write) {
+                val outcome = outcomes[writes.indexOf(covering)]
+                write.end(if (outcome is SnapshotSaveOutcome.Failed) outcome else SnapshotSaveOutcome.Refused)
+            }
         }
     }
 
@@ -230,7 +251,7 @@ internal class SnapshotWrites(
     @Suppress("TooGenericExceptionCaught") // Any failure of one save is that snapshot's.
     private suspend fun alone(writes: List<Write>): List<SnapshotSaveOutcome> = writes.map { write ->
         try {
-            SnapshotSaveOutcome.of(store.save(write.snapshot))
+            store.save(write.snapshot)
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             SnapshotSaveOutcome.Failed(failure)
@@ -243,6 +264,10 @@ internal class SnapshotWrites(
         /** Whether it is saved by itself; read and set by the leader whose batch it is in alone. */
         var alone: Boolean = alone
             private set
+
+        /** A copy of this write carrying [epoch] on its snapshot for the store call (sharing no result future). */
+        internal fun withEpoch(epoch: Int): Write =
+            if (snapshot.epoch == epoch) this else Write(snapshot.copyWith(epoch = epoch), partition, alone)
 
         /**
          * Of this and [other], two saves of one aggregate, the one written for both: the higher version, and [alone]

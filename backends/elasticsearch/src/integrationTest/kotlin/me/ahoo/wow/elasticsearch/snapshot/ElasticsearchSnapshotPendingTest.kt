@@ -33,7 +33,9 @@ import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CompletableFuture
@@ -51,32 +53,37 @@ class ElasticsearchSnapshotPendingTest {
             .snapshots(context)
     }
 
-    private fun snapshot(type: AggregateType, id: String, version: Int, revision: Int) = SnapshotRecord(
-        ref = type.ref("tenant", id),
-        version = version,
-        schemaFingerprint = "f",
-        state = """{"id":"$id"}""",
-        scope = Scope.NONE,
-        firstEventTime = 1,
-        lastEventTime = 1,
-        stateRevision = revision,
-    )
+    private fun snapshot(type: AggregateType, id: String, version: Int, revision: Int, epoch: Int = revision) =
+        SnapshotRecord(
+            ref = type.ref("tenant", id),
+            version = version,
+            schemaFingerprint = "f",
+            state = """{"id":"$id"}""",
+            scope = Scope.NONE,
+            firstEventTime = 1,
+            lastEventTime = 1,
+            stateRevision = revision,
+            epoch = epoch,
+        )
 
     @Test
-    fun `a rewrite that returned is pending for another revision at the next scan from the first`(): Unit =
+    fun `a rewrite that returned is pending for another epoch at the next scan from the first`(): Unit =
         runBlocking {
             val context = ElasticsearchFixture.newContext()
             val type = AggregateType(context, "aggregate")
             val store = store(context)
-            val rebuilds = checkNotNull(store.rebuilds)
-            rebuilds.claim(type, 3, SnapshotFill.SUBSCRIPTION)
+            val rebuilds = store.rebuilds
+            rebuilds.prepare(type)
+            val claimed = SnapshotTable(3, epoch = 3, fill = SnapshotFill.SUBSCRIPTION)
+            rebuilds.replace(type, null, claimed).assert().isTrue()
             val ids = (0 until 5).map { "a$it" }
-            ids.forEach { store.save(snapshot(type, it, 2, 3)) }
+            ids.forEach { store.save(snapshot(type, it, 2, revision = 3, epoch = 3)) }
             rebuilds.pending(type, 3, limit = 10).assert().isEmpty()
-            // A node of revision 2 rewrites each at its revision; the claimant at 3 scans at once.
+            // A node of epoch 2 writes a newer version over epoch 3; the claimant at epoch 3 scans at once.
             ids.forEach { id ->
-                rebuilds.rewrite(snapshot(type, id, 2, 2)).assert().isTrue()
-                rebuilds.pending(type, 3, limit = 10).map { it.id }.assert().contains(id)
+                store.save(snapshot(type, id, 3, revision = 3, epoch = 2))
+                    .assert().isEqualTo(SnapshotSaveOutcome.WrittenPending)
+                rebuilds.pending(type, 3, limit = 10).map { it.ref.id }.assert().contains(id)
             }
         }
 
@@ -85,15 +92,17 @@ class ElasticsearchSnapshotPendingTest {
         val context = ElasticsearchFixture.newContext()
         val type = AggregateType(context, "aggregate")
         val store = store(context)
-        val rebuilds = checkNotNull(store.rebuilds)
-        rebuilds.claim(type, 3, SnapshotFill.SUBSCRIPTION)
+        val rebuilds = store.rebuilds
+        rebuilds.prepare(type)
+        rebuilds.replace(type, null, SnapshotTable(3, epoch = 3, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
         val ids = (0 until 5).map { "b$it" }
-        ids.forEach { store.save(snapshot(type, it, 2, 3)) }
+        ids.forEach { store.save(snapshot(type, it, 2, revision = 3, epoch = 3)) }
         rebuilds.pending(type, 3, limit = 10).assert().isEmpty()
         // An older node's save of a newer version at revision 2 is refused over revision 3, and marks it stale.
         ids.forEach { id ->
-            store.save(snapshot(type, id, 5, 2)).assert().isFalse()
-            rebuilds.pending(type, 3, limit = 10).map { it.id }.assert().contains(id)
+            store.save(snapshot(type, id, 5, revision = 2, epoch = 2))
+                .assert().isEqualTo(SnapshotSaveOutcome.RefusedPending)
+            rebuilds.pending(type, 3, limit = 10).map { it.ref.id }.assert().contains(id)
         }
     }
 
@@ -104,11 +113,14 @@ class ElasticsearchSnapshotPendingTest {
         // A rolling upgrade that raised the revision and set wait-for with it: the old node writes at none.
         val writer = store(context)
         val claimant = store(context, refresh = "wait-for")
-        checkNotNull(claimant.rebuilds).claim(type, 3, SnapshotFill.SUBSCRIPTION)
-        claimant.save(snapshot(type, "w0", 2, 3)).assert().isTrue()
-        checkNotNull(claimant.rebuilds).pending(type, 3, limit = 10).assert().isEmpty()
-        checkNotNull(writer.rebuilds).rewrite(snapshot(type, "w0", 2, 2)).assert().isTrue()
-        checkNotNull(claimant.rebuilds).pending(type, 3, limit = 10).map { it.id }.assert().containsExactly("w0")
+        claimant.rebuilds.prepare(type)
+        claimant.rebuilds.replace(type, null, SnapshotTable(3, epoch = 3, fill = SnapshotFill.SUBSCRIPTION))
+            .assert().isTrue()
+        claimant.save(snapshot(type, "w0", 2, revision = 3, epoch = 3)).written.assert().isTrue()
+        claimant.rebuilds.pending(type, 3, limit = 10).assert().isEmpty()
+        writer.save(snapshot(type, "w0", 3, revision = 3, epoch = 2))
+            .assert().isEqualTo(SnapshotSaveOutcome.WrittenPending)
+        claimant.rebuilds.pending(type, 3, limit = 10).map { it.ref.id }.assert().containsExactly("w0")
     }
 
     @Test
@@ -117,7 +129,7 @@ class ElasticsearchSnapshotPendingTest {
         val type = AggregateType(context, "aggregate")
         val client = ElasticsearchAsyncClient(Unrefreshable(ElasticsearchFixture.client._transport()))
         val store = ElasticsearchSnapshotStore(client, ElasticsearchFixture.names, context)
-        store.save(snapshot(type, "c0", 2, 3)).assert().isTrue()
+        store.save(snapshot(type, "c0", 2, revision = 3, epoch = 3)).written.assert().isTrue()
         val refused = assertThrows<StorageRefusedException> { runBlocking { store.pending(type, 3, limit = 10) } }
         refused.message.assert().contains("wow_snapshot__${context}__aggregate").contains("maintenance")
         // A page after a ref refreshes nothing: what the scan's first page made searchable is read.
@@ -129,9 +141,10 @@ class ElasticsearchSnapshotPendingTest {
         val context = ElasticsearchFixture.newContext()
         val type = AggregateType(context, "aggregate")
         val store = store(context)
-        val rebuilds = checkNotNull(store.rebuilds)
-        rebuilds.claim(type, 3, SnapshotFill.SUBSCRIPTION)
-        store.save(snapshot(type, "e0", 2, 3)).assert().isTrue()
+        val rebuilds = store.rebuilds
+        rebuilds.prepare(type)
+        rebuilds.replace(type, null, SnapshotTable(3, epoch = 3, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
+        store.save(snapshot(type, "e0", 2, revision = 3, epoch = 3)).written.assert().isTrue()
         val index = ElasticsearchFixture.names.snapshots(context, "aggregate")
         ElasticsearchFixture.client.indices().delete { it.index(ElasticsearchIndices.concreteOf(index)) }.await()
         // The refresh misses the index, as the search would: the table is found removed, and nothing is pending.

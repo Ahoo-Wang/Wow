@@ -25,6 +25,7 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -139,7 +140,7 @@ class SnapshotFailuresTest {
             var appended: EventStreamRecord? = null
             val inner = InMemorySnapshotStore()
             val store = object : SnapshotStore by inner {
-                override suspend fun save(snapshot: SnapshotRecord): Boolean {
+                override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
                     val saved = inner.save(snapshot)
                     if (snapshot.ref.id == "later-1" && appended == null) {
                         val second = log.read(AggregateRef(snapshot.ref.type, snapshot.ref.tenantId, origin), 2, 2)

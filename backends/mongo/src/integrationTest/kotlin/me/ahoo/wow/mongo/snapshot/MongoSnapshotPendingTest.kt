@@ -21,6 +21,7 @@ import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.spi.snapshot.PendingSnapshots
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import org.bson.Document
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -50,9 +51,21 @@ class MongoSnapshotPendingTest {
         database.drop()
     }
 
-    /** Saves a snapshot of each key, at revision 1 those [pending] says and at revision 2 the others, in any order. */
+    /** Saves a snapshot of each key, at epoch 1 those [pending] says and at epoch 2 the others, in any order. */
     private suspend fun stored(pending: (Int) -> Boolean) {
-        store.claim(type, 2, SnapshotFill.SUBSCRIPTION, lower = false)
+        store.prepare(type)
+        store.replace(
+            type,
+            before = null,
+            after = SnapshotTable(
+                revision = 2,
+                accessSchema = "",
+                epoch = 2,
+                rebuilding = true,
+                backfilled = false,
+                fill = SnapshotFill.SUBSCRIPTION,
+            ),
+        ).assert().isTrue()
         val snapshots = keys.mapIndexed { index, ref ->
             SnapshotRecord(
                 ref = ref,
@@ -62,6 +75,7 @@ class MongoSnapshotPendingTest {
                 firstEventTime = 0,
                 lastEventTime = 0,
                 stateRevision = if (pending(index)) 1 else 2,
+                epoch = if (pending(index)) 1 else 2,
             )
         }
         store.saveAll(snapshots.shuffled(Random(SNAPSHOTS))).assert().allMatch { it.written }
@@ -107,7 +121,7 @@ class MongoSnapshotPendingTest {
         stored { it == SNAPSHOTS - 1 }
         var found = emptyList<AggregateRef>()
 
-        val steps = profiled { found = runBlocking { store.pending(type, 2, limit = PAGE) } }
+        val steps = profiled { found = runBlocking { store.pending(type, 2, limit = PAGE).map { it.ref } } }
 
         found.assert().containsExactly(keys.last())
         assertStepsBounded(steps)
@@ -125,8 +139,10 @@ class MongoSnapshotPendingTest {
             var pages = emptyList<List<AggregateRef>>()
 
             val steps = profiled {
-                pages = generateSequence(runBlocking { store.pending(type, 2, limit = PAGE) }) { page ->
-                    page.lastOrNull()?.let { last -> runBlocking { store.pending(type, 2, last, PAGE) } }
+                pages = generateSequence(runBlocking { store.pending(type, 2, limit = PAGE).map { it.ref } }) { page ->
+                    page.lastOrNull()?.let { last ->
+                        runBlocking { store.pending(type, 2, last, PAGE).map { it.ref } }
+                    }
                 }.toList()
             }
 

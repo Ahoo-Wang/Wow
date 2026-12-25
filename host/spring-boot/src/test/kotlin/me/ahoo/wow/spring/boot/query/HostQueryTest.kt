@@ -44,6 +44,8 @@ import me.ahoo.wow.runtime.store.StoreTypes
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spring.boot.Account
 import me.ahoo.wow.spring.boot.AccountOpened
@@ -250,12 +252,13 @@ class HostQueryTest {
             )
             fun owner() = queries.records(ACCOUNT).single()["state"]["owner"].asString()
 
-            store.save(record(2, "mona")).assert().isTrue()
-            store.save(record(1, "older")).assert().isFalse()
+            store.save(record(2, "mona")).assert().isEqualTo(SnapshotSaveOutcome.Written)
+            store.save(record(1, "older")).assert().isEqualTo(SnapshotSaveOutcome.Refused)
             owner().assert().isEqualTo("mona")
-            store.rebuilds!!.rewrite(record(2, "rebuilt")).assert().isTrue()
+            val tag = SnapshotTag(version = 2, epoch = 0, schemaFingerprint = "f", staleVersion = null)
+            store.rebuilds!!.rewrite(record(2, "rebuilt"), tag).assert().isTrue()
             owner().assert().isEqualTo("rebuilt")
-            store.rebuilds!!.rewrite(record(1, "older")).assert().isFalse()
+            store.rebuilds!!.rewrite(record(1, "older"), tag).assert().isFalse()
             owner().assert().isEqualTo("rebuilt")
             memoryStore("plain").snapshots(BANK).assert().isInstanceOf(InMemorySnapshotStore::class.java)
         }

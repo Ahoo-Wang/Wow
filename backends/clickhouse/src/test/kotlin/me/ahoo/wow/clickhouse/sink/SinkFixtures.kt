@@ -78,6 +78,8 @@ object SinkFixtures {
         commitTime: Long = 1_760_000_000_123L + version,
         headers: Map<String, String> = mapOf("app" to "web"),
         access: Map<String, Any?>? = mapOf("owner" to "owner-1", "space" to null, "colors" to listOf("blue", "red")),
+        accessVersion: Int? = if (access == null) null else version,
+        accessEpoch: Int = 0,
     ): StateEventRecord = StateEventRecord(
         ref = type.ref(tenantId, id),
         version = version,
@@ -100,6 +102,8 @@ object SinkFixtures {
         causation = Causation("correlation-1", "upstream@1"),
         headers = headers,
         operator = operator,
+        accessVersion = accessVersion,
+        accessEpoch = accessEpoch,
     )
 }
 
@@ -179,17 +183,21 @@ internal class RecordingStatements : ClickHouseStatements {
             val node = WowJson.mapper.readTree(line) as ObjectNode
             val key = node.get("tenant_id").stringValue() to node.get("aggregate_id").stringValue()
             val existing = rows[key]
-            if (existing == null || orderOf(node) >= orderOf(existing)) {
+            if (existing == null || compareOrder(node, existing) >= 0) {
                 rows[key] = node
             }
         }
     }
 
-    /** What `_state` replaces a row by ([ReplacingOrder]). */
-    private fun orderOf(row: ObjectNode): Long {
-        val asOf = row.get("access_as_of")?.longValue() ?: 0
-        val stamp = if (row.get("access_is_stamp")?.booleanValue() == true) 1L else 0L
-        return (row.get("version").longValue() shl 32) or (asOf shl 1) or stamp
+    /** What `_state` replaces a row by ([ReplacingOrder]): `(version, access_as_of, access_as_of_epoch)`. */
+    private fun compareOrder(left: ObjectNode, right: ObjectNode): Int {
+        val byVersion = left.get("version").longValue().compareTo(right.get("version").longValue())
+        if (byVersion != 0) return byVersion
+        val byAsOf = (left.get("access_as_of")?.longValue() ?: 0L)
+            .compareTo(right.get("access_as_of")?.longValue() ?: 0L)
+        if (byAsOf != 0) return byAsOf
+        return (left.get("access_as_of_epoch")?.longValue() ?: 0L)
+            .compareTo(right.get("access_as_of_epoch")?.longValue() ?: 0L)
     }
 
     /** The uuids [uuid] answers instead of [uuidOf]'s, by `<database>.<name>`. */

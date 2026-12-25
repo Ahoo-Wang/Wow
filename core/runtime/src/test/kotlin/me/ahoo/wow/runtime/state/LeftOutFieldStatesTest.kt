@@ -98,7 +98,7 @@ class LeftOutFieldStatesTest {
         val codec = EventCodec()
         val written = RebuiltSnapshots(Kernel(log, codec), codec, log).recordOf(older, ref)!!
         written.schemaFingerprint.assert().endsWith(" without OrderPlaced:${Placed::class.java.name}.discount")
-        snapshots.save(written).assert().isTrue()
+        snapshots.save(written).written.assert().isTrue()
     }
 
     private fun Snapshot<JsonNode>?.total(): Int = this!!.state["total"].asInt()

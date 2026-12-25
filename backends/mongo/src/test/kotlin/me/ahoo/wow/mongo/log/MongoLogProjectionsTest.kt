@@ -109,7 +109,7 @@ class MongoLogProjectionsTest {
         }
 
         val walkProjection = slot<Bson>()
-        val walk = AccessWalk("region:string", mapOf(0 to 5L))
+        val walk = AccessWalk.first("region:string", mapOf(0 to 5L))
         val walkIterable = mockk<FindIterable<Document>>()
         every { walkIterable.projection(capture(walkProjection)) } returns walkIterable
         every { walkIterable.first() } returns Document(MongoEventLog.ACCESS_WALK, MongoLogAccess.documentOf(walk))
@@ -117,7 +117,15 @@ class MongoLogProjectionsTest {
             every { find(any<Bson>()) } returns walkIterable
         }
 
-        val access = MongoLogAccess(Dispatchers.Unconfined, collections, mockk(relaxed = true), walks, partitions = 1)
+        val access = MongoLogAccess(
+            mockk(),
+            standalone = true,
+            Dispatchers.Unconfined,
+            collections,
+            mockk(relaxed = true),
+            walks,
+            partitions = 1,
+        )
         access.aggregates(type, after = null, limit = 5).refs.assert().containsExactly(ref)
         aggProjections.single().toBsonDocument(Document::class.java, CODEC_REGISTRY).assert().isEqualTo(
             BsonDocument(MongoEventLog.AGGREGATE_ID, BsonInt32(1))

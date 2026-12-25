@@ -193,7 +193,7 @@ private class SnapshotSample(type: AggregateType) : StoreSample(StorePort.SNAPSH
     override fun open(store: Store): Any = store.snapshots(type.context)
 
     override suspend fun write(store: Store) {
-        store.snapshots(type.context).save(snapshot).assert().isTrue()
+        store.snapshots(type.context).save(snapshot).written.assert().isTrue()
     }
 
     override suspend fun assertKept(store: Store) = assertKept(store.snapshots(type.context).load(snapshot.ref))

@@ -30,6 +30,8 @@ import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
+import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
 import java.lang.reflect.Proxy
@@ -118,7 +120,10 @@ class PostgresFirstUseConnectionTest {
         val removed = AggregateType(ctx, "removed")
         PostgresFixture.log(1, ctx, aggregates = listOf("order", "removed"))
         // Make removed's snapshot table with a registry record and drop the table while keeping its record.
-        PostgresFixture.snapshotStore(ctx).claim(removed, 1, SnapshotFill.SUBSCRIPTION, lower = false)
+        PostgresFixture.snapshotStore(ctx).let { store ->
+            store.prepare(removed)
+            store.replace(removed, null, SnapshotTable.of(1, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
+        }
         PostgresFixture.dataSource.connection.use { connection ->
             connection.createStatement().use {
                 it.execute("DROP TABLE ${PostgresSnapshotTables(ctx, "removed").snapshot}")
@@ -154,9 +159,14 @@ class PostgresFirstUseConnectionTest {
                     borrows.get().assert().isEqualTo(1)
                 }
 
-                checkSingleBorrow { store.save(snapshot(AggregateType(ctx, "s_save"), "a1", 1)).assert().isTrue() }
                 checkSingleBorrow {
-                    store.rewrite(snapshot(AggregateType(ctx, "s_rewrite"), "a1", 1)).assert().isTrue()
+                    store.save(snapshot(AggregateType(ctx, "s_save"), "a1", 1)).written.assert().isTrue()
+                }
+                checkSingleBorrow {
+                    store.rewrite(
+                        snapshot(AggregateType(ctx, "s_rewrite"), "a1", 1),
+                        SnapshotTag.of(1, 0, "fp-1"),
+                    ).assert().isFalse()
                 }
                 checkSingleBorrow {
                     store.saveAll(listOf(snapshot(AggregateType(ctx, "s_batch"), "a1", 1)))
@@ -165,13 +175,14 @@ class PostgresFirstUseConnectionTest {
                 checkSingleBorrow { store.markStale(AggregateType(ctx, "s_stale").ref("tenant", "a1")) }
                 checkSingleBorrow { store.pending(AggregateType(ctx, "s_pending"), 1, null, 10).assert().isEmpty() }
                 checkSingleBorrow { store.table(AggregateType(ctx, "s_table")).assert().isNull() }
+                checkSingleBorrow { store.prepare(AggregateType(ctx, "s_prepare")) }
                 checkSingleBorrow {
-                    store.claim(AggregateType(ctx, "s_claim"), 1, SnapshotFill.SUBSCRIPTION, lower = false)
-                        .assert().isNotNull()
+                    store.replace(
+                        AggregateType(ctx, "s_replace"),
+                        null,
+                        SnapshotTable.of(1, fill = SnapshotFill.SUBSCRIPTION),
+                    ).assert().isTrue()
                 }
-                checkSingleBorrow { store.renew(AggregateType(ctx, "s_renew"), 1).assert().isNull() }
-                checkSingleBorrow { store.markBackfilled(AggregateType(ctx, "s_bf"), 1, 1) }
-                checkSingleBorrow { store.mark(AggregateType(ctx, "s_mark"), 1, rebuilding = false, backfilled = true) }
                 checkSingleBorrow { store.load(AggregateType(ctx, "s_load").ref("tenant", "a1")).assert().isNull() }
 
                 borrows.set(0)
@@ -186,8 +197,9 @@ class PostgresFirstUseConnectionTest {
         val type = AggregateType(ctx, "dropped")
         withPool(1) { dataSource, borrows ->
             val store = PostgresSnapshotStore(dataSource, ctx, ddl = Ddl.AUTO)
-            store.claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
-            store.save(snapshot(type, "a1", 1)).assert().isTrue()
+            store.prepare(type)
+            store.replace(type, null, SnapshotTable.of(1, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
+            store.save(snapshot(type, "a1", 1)).written.assert().isTrue()
 
             PostgresFixture.dataSource.connection.use { connection ->
                 connection.createStatement().use {
@@ -202,7 +214,7 @@ class PostgresFirstUseConnectionTest {
             // Once detected removed, subsequent reads and writes borrow no connection at all.
             borrows.set(0)
             store.load(type.ref("tenant", "a1")).assert().isNull()
-            store.save(snapshot(type, "a2", 1)).assert().isFalse()
+            store.save(snapshot(type, "a2", 1)).written.assert().isFalse()
             borrows.get().assert().isZero()
         }
     }

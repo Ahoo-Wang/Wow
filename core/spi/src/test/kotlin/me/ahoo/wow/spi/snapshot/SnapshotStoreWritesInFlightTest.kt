@@ -19,7 +19,9 @@ import org.junit.jupiter.api.Test
 
 class SnapshotStoreWritesInFlightTest {
     private open class Minimal : SnapshotStore {
-        override suspend fun save(snapshot: SnapshotRecord): Boolean = true
+        override val rebuilds: SnapshotRebuildStore get() = error("unused")
+
+        override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome = SnapshotSaveOutcome.Written
 
         override suspend fun load(ref: AggregateRef): SnapshotRecord? = null
     }

@@ -207,7 +207,15 @@ class MongoLogRefusalTextTest {
         val walks = mockk<MongoCollection<Document>> {
             every { updateOne(any<Bson>(), any<Bson>()) } returns UpdateResult.acknowledged(0, 0, null)
         }
-        val access = MongoLogAccess(Dispatchers.Unconfined, collections, mockk(), walks, 1)
+        val access = MongoLogAccess(
+            mockk(),
+            standalone = true,
+            Dispatchers.Unconfined,
+            collections,
+            mockk(),
+            walks,
+            1,
+        )
         access.verifyWalkGrant("shop", listOf("Partition"))
     }
 

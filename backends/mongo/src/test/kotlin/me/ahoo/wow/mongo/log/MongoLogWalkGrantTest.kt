@@ -41,7 +41,15 @@ class MongoLogWalkGrantTest {
         every { unensuredLogOf("order") } returns orders
         every { logNameOf("order") } returns "wow_log__shop__order"
     }
-    private val access = MongoLogAccess(Dispatchers.Unconfined, collections, mockk(), walks, 1)
+    private val access = MongoLogAccess(
+        mockk(),
+        standalone = true,
+        Dispatchers.Unconfined,
+        collections,
+        mockk(),
+        walks,
+        1
+    )
 
     private fun failure(code: Int, message: String) = MongoCommandException(
         BsonDocument("ok", BsonInt32(0)).append("code", BsonInt32(code)).append("errmsg", BsonString(message)),

@@ -312,12 +312,12 @@ class MongoHintedUpsertStoresTest {
         every { tables.find(any<Bson>()) } returns tablesFind
         every { tablesFind.first() } returns null
         val format = recordedFormats("wow_snapshot__ctx__order", "wow_snapshot_table")
-        val upsertTooLarge = MongoException(
-            MongoFailures.UPSERT_TOO_LARGE,
-            "Document to upsert is larger than 16777216",
+        val updateTooLarge = MongoException(
+            MongoFailures.UPDATE_TOO_LARGE,
+            "Resulting document after update is larger than 16777216",
         )
-        every { snapshots.findOneAndUpdate(any<Bson>(), any<Bson>(), any<FindOneAndUpdateOptions>()) } returns
-            Document() andThenThrows upsertTooLarge
+        every { snapshots.updateOne(any<Bson>(), any<Bson>()) } returns
+            UpdateResult.acknowledged(1L, 1L, null) andThenThrows updateTooLarge
 
         val store = MongoSnapshotStore(
             mockClient(
@@ -341,9 +341,9 @@ class MongoHintedUpsertStoresTest {
             firstEventTime = 1L,
             lastEventTime = 1L,
         )
-        store.rewrite(record).assert().isTrue()
-        assertThrows<StorageRefusedException> { runBlocking { store.rewrite(record) } }
-            .cause.assert().isSameAs(upsertTooLarge)
+        store.rewrite(record, record.tag).assert().isTrue()
+        assertThrows<StorageRefusedException> { runBlocking { store.rewrite(record, record.tag) } }
+            .cause.assert().isSameAs(updateTooLarge)
     }
 
     private fun timerOf(owner: me.ahoo.wow.api.aggregate.AggregateRef) = Timer(

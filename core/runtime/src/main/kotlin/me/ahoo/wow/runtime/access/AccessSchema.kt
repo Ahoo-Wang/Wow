@@ -17,11 +17,12 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
+import me.ahoo.wow.spi.log.EventStreamRecord
 import java.security.MessageDigest
 
-/** The attributes of an aggregate's history as of [version]: what a stamp wrote, or a stream carries. */
+/** The attributes of an aggregate's history as of [version] and claim [epoch]: what a stamp wrote, or a stream carries. */
 @InternalWowApi
-class Stamped(val version: Int, val access: Map<String, Any?>)
+class Stamped(val version: Int, val access: Map<String, Any?>, val epoch: Int = 0)
 
 /**
  * The access schema of an aggregate type: what its streams' attributes are derived as, the declared ones by name, each
@@ -93,5 +94,35 @@ suspend fun AccessStamps.stampAllIn(stamps: List<AccessStamp>, batch: Int): Int 
 /** Writes [stamp], at most [batch] of its streams in each write; returns the streams stamped. */
 internal suspend fun AccessStamps.stampIn(stamp: AccessStamp, batch: Int): Int =
     (stamp.from until stamp.until step batch).sumOf { from ->
-        stamp(stamp.ref, stamp.access, stamp.asOf, from, minOf(from + batch, stamp.until))
+        stamp(stamp.copy(from = from, until = minOf(from + batch, stamp.until)))
     }
+
+/** Tracks whether every stream observed while replaying a history already holds a target stamp at or above `(asOf, epoch)`. */
+internal class HistoryStampState {
+    private var firstAccess: Map<String, Any?>? = null
+    private var seenAny = false
+    private var uniformAccess = true
+    private var minVersion = Int.MAX_VALUE
+    private var minEpoch = Int.MAX_VALUE
+
+    fun observe(stream: EventStreamRecord) {
+        if (!seenAny) {
+            firstAccess = stream.access
+            seenAny = true
+        } else if (stream.access != firstAccess) {
+            uniformAccess = false
+        }
+        val version = stream.accessVersion ?: 0
+        val epoch = stream.accessEpoch
+        if (version < minVersion || (version == minVersion && epoch < minEpoch)) {
+            minVersion = version
+            minEpoch = epoch
+        }
+    }
+
+    fun alreadyCurrent(stamp: AccessStamp): Boolean =
+        seenAny &&
+            uniformAccess &&
+            firstAccess == stamp.access &&
+            (minVersion > stamp.asOf || (minVersion == stamp.asOf && minEpoch >= stamp.epoch))
+}

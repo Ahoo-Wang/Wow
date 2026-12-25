@@ -25,14 +25,14 @@ import java.security.MessageDigest
  * Re-stamps existing `_state` rows of a [ClickHouseSink] without touching `_state_events` or `_events` history.
  *
  * Each updated row keeps its committed `version` and every other stored column in [ClickHouseSinkSchema.STATE_COLUMNS]
- * verbatim, replacing only `access`, the version it is of (`access_as_of`) and that a stamp wrote it
- * (`access_is_stamp`). What `_state` keeps of the rows of one commit is decided by these two, not by the order the
- * inserts arrive in ([ReplacingOrder]): a stamp as of an earlier version that lands later, and a commit's row read
- * before the stamp and inserted after it, both lose, on `FINAL` and after merges; a newer commit's row always wins.
+ * verbatim, replacing only `access`, the version it is of (`access_as_of`), and its claim epoch (`access_as_of_epoch`).
+ * What `_state` keeps of the rows of one commit is decided by `(access_as_of, access_as_of_epoch)`, not by the order
+ * inserts arrive in ([ReplacingOrder]): a stamp of an earlier `(asOf, epoch)` pair that lands later loses on `FINAL`
+ * and after merges, while a newer commit's row always wins.
  */
 internal object ClickHouseAccessStamps {
     private const val AS_OF = "access_as_of"
-    private const val IS_STAMP = "access_is_stamp"
+    private const val AS_OF_EPOCH = "access_as_of_epoch"
 
     internal class StampedRow(val id: String, val access: String, val bytes: ByteArray)
 
@@ -45,9 +45,9 @@ internal object ClickHouseAccessStamps {
     /**
      * Selects the rows from [rows] that need their `access` updated according to [stamps], returning each updated row's
      * serialized `JSONEachRow` line (including trailing `\n`). Rows absent from [rows], newer than `asOf`, outside
-     * `[from, until)`, whose attributes are of a later version than `asOf`, or already stamped as of it with
-     * equivalent attributes are skipped. A commit's own row that holds the stamp's attributes is still written as
-     * stamped, so that the same commit's row, read earlier and inserted later, does not replace it.
+     * `[from, until)`, whose `(access_as_of, access_as_of_epoch)` pair is strictly greater than `(stamp.asOf,
+     * stamp.epoch)`, or whose pair equals it with equivalent attributes are skipped. A stamp with a strictly higher
+     * `(asOf, epoch)` is always written even when the attributes match so the stored epoch rises.
      */
     fun prepareUpdates(
         type: AggregateType,
@@ -71,17 +71,21 @@ internal object ClickHouseAccessStamps {
         val version = row.get("version")?.intValue() ?: return null
         val ref = type.ref(tenantId, aggregateId)
         val stampedAsOf = row.get(AS_OF)?.intValue() ?: 0
-        val winner = byRef[ref]?.let { winningStamp(it, version) }?.takeIf { it.asOf >= stampedAsOf } ?: return null
+        val stampedEpoch = row.get(AS_OF_EPOCH)?.intValue() ?: 0
+        val winner = byRef[ref]?.let { winningStamp(it, version) } ?: return null
+        val order = comparePair(winner.asOf, winner.epoch, stampedAsOf, stampedEpoch)
+        if (order < 0) {
+            return null
+        }
         val currentAccess = row.get("access")?.stringValue().orEmpty()
         val newAccess = AccessValues.text(winner.access)
-        val stamped = stampedAsOf == winner.asOf && row.get(IS_STAMP)?.booleanValue() == true
-        if (stamped && sameAccess(currentAccess, newAccess, winner.access)) {
+        if (order == 0 && sameAccess(currentAccess, newAccess, winner.access)) {
             return null
         }
         val updated = row.deepCopy().apply {
             put("access", newAccess)
             put(AS_OF, winner.asOf)
-            put(IS_STAMP, true)
+            put(AS_OF_EPOCH, winner.epoch)
         }
         val json = WowJson.mapper.writeValueAsBytes(updated)
         val line = ByteArray(json.size + 1)
@@ -150,12 +154,17 @@ internal object ClickHouseAccessStamps {
         var best: AccessStamp? = null
         for (stamp in candidates) {
             if (version in stamp.from until stamp.until && version <= stamp.asOf) {
-                if (best == null || stamp.asOf >= best.asOf) {
+                if (best == null || comparePair(stamp.asOf, stamp.epoch, best.asOf, best.epoch) >= 0) {
                     best = stamp
                 }
             }
         }
         return best
+    }
+
+    private fun comparePair(asOf: Int, epoch: Int, otherAsOf: Int, otherEpoch: Int): Int {
+        val byAsOf = asOf.compareTo(otherAsOf)
+        return if (byAsOf != 0) byAsOf else epoch.compareTo(otherEpoch)
     }
 
     private fun sameAccess(currentText: String, newText: String, target: Map<String, Any?>): Boolean {

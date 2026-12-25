@@ -25,6 +25,8 @@ import me.ahoo.wow.kernel.KernelOptions
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.access.AccessWalking
+import me.ahoo.wow.runtime.access.ClaimEpochs
+import me.ahoo.wow.runtime.access.ModelMembership
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.CommandValidator
 import me.ahoo.wow.runtime.admission.CommittedRequests
@@ -144,6 +146,10 @@ class ContextNode internal constructor(
     logReadTimeout: Duration = KernelOptions.DEFAULT_LOG_READ_TIMEOUT,
     /** Retries and parks detached commands answered at `accepted` without a command topic (#10414). */
     val accepted: AcceptedCommands = AcceptedCommands(context, { null }),
+    /** Unified model membership of this context across snapshot maintenance and access walks. */
+    val modelMembership: ModelMembership? = null,
+    /** Monotonic cache of this context's access claim epochs per aggregate type. */
+    val accessEpochs: ClaimEpochs<AggregateType> = ClaimEpochs(),
 ) {
     /**
      * The ids of the context's creation commands that name no aggregate: a saga's derived command, one

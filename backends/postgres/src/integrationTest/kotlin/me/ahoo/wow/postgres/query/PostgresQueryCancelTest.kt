@@ -158,7 +158,7 @@ class PostgresQueryCancelTest {
         }
         repeat(ROWS) { index ->
             snapshots.save(QueryFixtures.snapshot(type, "o-$index", """{"status":"NEW","amount":$index}"""))
-                .assert().isTrue()
+                .written.assert().isTrue()
         }
         val log = PostgresEventLog(pool, CONTEXT, PARTITIONS).also {
             it.createSchema()

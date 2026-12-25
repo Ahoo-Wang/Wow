@@ -33,6 +33,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.runtime.access.AccessSchema
 import me.ahoo.wow.runtime.clockOf
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.SkipLedger
@@ -123,20 +124,15 @@ abstract class IncompleteSnapshotFixtures {
             override suspend fun table(type: AggregateType): SnapshotTable? =
                 memory.table(type)?.let { if (removed) it.copyWith(removed = true) else it }
 
-            override suspend fun mark(
-                type: AggregateType,
-                revision: Int,
-                rebuilding: Boolean?,
-                backfilled: Boolean?,
-            ): SnapshotTable? {
-                if (rebuilding == true) {
+            override suspend fun replace(type: AggregateType, before: SnapshotTable?, after: SnapshotTable): Boolean {
+                if (after.rebuilding && (before == null || after.marks > before.marks)) {
                     if (failing > 0) {
                         failing--
                         throw StorageUnavailableException("The mark failed.")
                     }
-                    marks += revision
+                    marks += after.revision
                 }
-                return memory.mark(type, revision, rebuilding, backfilled)
+                return memory.replace(type, before, after)
             }
         }
     }
@@ -241,24 +237,36 @@ abstract class IncompleteSnapshotFixtures {
 
     /** What node N's write of [ref] leaves: its incomplete snapshot, stale, in a table marked rebuilding. */
     protected suspend fun leftIncomplete(ref: AggregateRef) {
-        store.save(incompleteOf(ref)).assert().isTrue()
+        val epoch = store.memory.table(TYPE)?.epoch ?: 1
+        store.save(incompleteOf(ref).copyWith(epoch = epoch)).written.assert().isTrue()
         leftStale(ref)
     }
 
     /** The stored snapshot of [ref] left stale, in a table marked rebuilding. */
     protected suspend fun leftStale(ref: AggregateRef) {
         store.memory.markStale(ref).assert().isTrue()
-        store.memory.mark(TYPE, revision = 1, rebuilding = true).assert().isNotNull()
+        SnapshotTableMarks.markTable(store.memory, TYPE).assert().isNotNull()
     }
 
     /** The table claimed at state revision 1, as the first node of the service did, nothing to rebuild in it. */
     protected suspend fun claimed() {
-        store.memory.claim(TYPE, revision = 1, fill = SnapshotFill.SUBSCRIPTION).rebuilding.assert().isFalse()
+        store.memory.prepare(TYPE)
+        val table = SnapshotTable.of(
+            revision = 1,
+            accessSchema = AccessSchema.of(older),
+            rebuilding = false,
+            backfilled = false,
+            fill = SnapshotFill.SUBSCRIPTION,
+        )
+        store.memory.replace(TYPE, store.memory.table(TYPE), table).assert().isTrue()
     }
 
     protected suspend fun rebuilding(): Boolean = store.memory.table(TYPE)!!.rebuilding
 
-    protected suspend fun pending(): List<AggregateRef> = store.memory.pending(TYPE, revision = 1, limit = 200)
+    protected suspend fun pending(): List<AggregateRef> {
+        val epoch = store.memory.table(TYPE)?.epoch ?: 1
+        return store.memory.pending(TYPE, epoch = epoch, limit = 200).map { it.ref }
+    }
 
     protected suspend fun totalOf(ref: AggregateRef): Int {
         val state = store.load(ref)!!.state

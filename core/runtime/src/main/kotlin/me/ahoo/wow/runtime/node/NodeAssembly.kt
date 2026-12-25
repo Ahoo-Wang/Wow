@@ -217,7 +217,7 @@ internal class NodeAssembly(
     /** The record of the store [store] placed on the node, the one its snapshot load gate reads. */
     internal fun storeActivity(store: String): StoreActivity = activities.of(store)
 
-    private val nodeSnapshots = NodeSnapshots(manifest, observer, replayGate)
+    private val nodeSnapshots = NodeSnapshots(manifest, replayGate)
 
     /**
      * The node's memberships in its service across the lease stores its contexts and topics use: one record and one

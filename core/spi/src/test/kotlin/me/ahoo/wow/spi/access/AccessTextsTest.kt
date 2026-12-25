@@ -81,9 +81,9 @@ class AccessTextsTest {
 
     @Test
     fun `a stamp names its access attributes, never their values`() {
-        val stamp = AccessStamp(ref, access, asOf = 3, from = 1, until = 3)
+        val stamp = AccessStamp(ref, access, asOf = 3, epoch = 1, from = 1, until = 3)
         stamp.toString().assert().isEqualTo(
-            "AccessStamp(ref=$ref, access=[owner, space, region], asOf=3, from=1, until=3)",
+            "AccessStamp(ref=$ref, access=[owner, space, region], asOf=3, epoch=1, from=1, until=3)",
         )
         stamp.assert().isNotEqualTo(stamp.copy(access = access + ("region" to "south-1")))
     }

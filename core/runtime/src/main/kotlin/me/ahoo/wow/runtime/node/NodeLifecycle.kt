@@ -176,21 +176,16 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                 applicationSubscriptions.getValue(context).forEach { subscription ->
                     context.logGroups.forEach { it.subscriptions.add(subscription) }
                 }
+            }
+            if (!standby) {
+                RestoredLogs.requireNoneBehind(applicationSubscriptions)
+                enterWalks()
+            }
+            contexts.values.forEach { context ->
                 context.snapshotMaintenance?.prepare()?.forEach { backfill ->
                     context.logGroups.forEach { it.subscriptions.add(backfill.subscription) }
                 }
                 intakes[context]?.takeIf { context in running }?.let { context.intake!!.add(it.subscription) }
-            }
-            if (!standby) {
-                RestoredLogs.requireNoneBehind(applicationSubscriptions)
-            }
-            // Ready to join: the standby decided, the schemas created, the topics prepared and checked, the
-            // subscriptions registered. A member of its access walks first, so a node of another schema reads it
-            // among them before it appends (#9779); then the gateway admits, unless on standby (#7310): a command of a
-            // partition the node does not own yet goes where any node's goes, so its own handlers are not refused while
-            // it joins.
-            if (!standby) {
-                enterWalks()
             }
             gateway.gate.started = true
             if (!standby) {
@@ -358,14 +353,11 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         ledgerPublisher?.start()
     }
 
-    /**
-     * Makes the node a member of each context's access walks before its gateway admits commands and before it joins
-     * the lease groups: a node of another schema reads it among them before it appends. And of each context's snapshot state revisions.
-     * Both are kept in [background] from now until it stops, the join included (a node on standby is not, until then).
-     */
+    /** Joins model membership and bumps foreign claims before admitting commands or joining lease groups. */
     private suspend fun enterWalks() = contexts.values.forEach {
-        it.accessWalking?.enter(background)
-        it.snapshotMaintenance?.enter(background)
+        it.modelMembership?.enter(background)
+        it.snapshotMaintenance?.bumpForeign()
+        it.accessWalking?.bumpForeign()
     }
 
     /**
@@ -460,6 +452,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                             context.snapshotMaintenance?.stop()
                         }
                         quietly("leave the access walks of ${context.context}") { context.accessWalking?.stop() }
+                        quietly("leave the model membership of ${context.context}") { context.modelMembership?.leave() }
                     }
                 }
             }
@@ -629,6 +622,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                     { context.ownership.stop() },
                     { context.snapshotMaintenance?.stop() },
                     { context.accessWalking?.stop() },
+                    { context.modelMembership?.leave() },
                 )
             }
         }

@@ -88,7 +88,7 @@ class PostgresSchemaLockTest {
                             firstEventTime = 1L,
                             lastEventTime = 1L,
                         ),
-                    ).assert().isTrue()
+                    ).written.assert().isTrue()
                     saving.load(ref)?.version.assert().isEqualTo(1)
                 }
                 startedSave.elapsedNow().assert().isLessThan(PostgresSchema.LockWait.DEFAULT.timeout)

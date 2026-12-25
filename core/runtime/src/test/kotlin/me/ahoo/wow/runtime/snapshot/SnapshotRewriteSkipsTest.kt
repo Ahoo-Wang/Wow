@@ -45,6 +45,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -101,9 +102,9 @@ class SnapshotRewriteSkipsTest {
         var failure: Exception? = null
 
         override val rebuilds = object : SnapshotRebuildStore by memory {
-            override suspend fun rewrite(snapshot: SnapshotRecord): Boolean {
+            override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean {
                 failure?.takeIf { snapshot.ref.id == "b" }?.let { throw it }
-                return memory.rewrite(snapshot)
+                return memory.rewrite(snapshot, before)
             }
         }
     }
@@ -125,7 +126,6 @@ class SnapshotRewriteSkipsTest {
         leases,
         listOf(LogProgress(GROUP, log, InMemoryCheckpointStore(), ledger)),
         SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
-        observer = observer,
         skips = with ?: skipsOf(Work.SNAPSHOT_REWRITE).takeIf { skips },
     )
 
@@ -151,7 +151,7 @@ class SnapshotRewriteSkipsTest {
             val maintenance = maintenance(model(2, poisoned = true), store)
             maintenance.prepare()
             // Caught up with the log: what keeps the type rebuilding is the table's rebuild alone.
-            store.mark(type, 2, backfilled = true)
+            store.table(type)!!.let { store.replace(type, it, it.filled()).assert().isTrue() }
             maintenance.rebuilding(type).assert().isTrue()
 
             maintenance.maintain()
@@ -160,7 +160,8 @@ class SnapshotRewriteSkipsTest {
             store.load(c)!!.stateRevision.assert().isEqualTo(2)
             // Left as stored, still pending: what a query reads of it, as of any snapshot not rewritten yet.
             store.load(b)!!.stateRevision.assert().isEqualTo(1)
-            store.pending(type, 2, limit = 10).assert().containsExactly(b)
+            val epoch = checkNotNull(store.table(type)).epoch
+            store.pending(type, epoch, limit = 10).map { it.ref }.assert().containsExactly(b)
             store.table(type)!!.rebuilding.assert().isFalse()
             maintenance.rebuilding(type).assert().isFalse()
             ledger.parked(parked, b)!!.reason.assert().startsWith("Its history did not replay: ")
@@ -176,6 +177,7 @@ class SnapshotRewriteSkipsTest {
             val store = InMemorySnapshotStore()
             val (a, b, c) = stored(store)
             val maintenance = maintenance(model(2, poisoned = true), store)
+            maintenance.membership.heartbeat()
             maintenance.prepare()
             maintenance.rebuildSubscription.handle(SubscribedEntry(rebuildRequest("b", "c"), null, emptyList()))
             store.load(c)!!.stateRevision.assert().isEqualTo(2)
@@ -192,7 +194,7 @@ class SnapshotRewriteSkipsTest {
         val (a, b, c) = stored(store)
         val maintenance = maintenance(model(2, poisoned = true, error = true), store)
         maintenance.prepare()
-        store.mark(type, 2, backfilled = true)
+        store.table(type)!!.let { store.replace(type, it, it.filled()).assert().isTrue() }
 
         maintenance.maintain()
 
@@ -230,17 +232,21 @@ class SnapshotRewriteSkipsTest {
         runBlocking {
             val store = InMemorySnapshotStore()
             val (_, b) = stored(store)
-            maintenance(model(2, poisoned = true), store).apply { prepare() }.maintain()
+            maintenance(model(2, poisoned = true), store).apply {
+                membership.heartbeat()
+                prepare()
+            }.maintain()
 
-            maintenance(model(2, poisoned = true), store).retry(b).assert().isFalse()
+            maintenance(model(2, poisoned = true), store).apply { membership.heartbeat() }.retry(b).assert().isFalse()
             (ledger.parked(parked, b) != null).assert().isTrue()
 
             // A deployment whose model replays the history again, at the table's revision.
-            maintenance(model(2), store).retry(b).assert().isTrue()
+            maintenance(model(2), store).apply { membership.heartbeat() }.retry(b).assert().isTrue()
             (ledger.parked(parked, b) != null).assert().isFalse()
             store.load(b)!!.stateRevision.assert().isEqualTo(2)
             store.load(b)!!.state.assert().contains("\"total\":$POISON")
-            store.pending(type, 2, limit = 10).assert().isEmpty()
+            val epoch = checkNotNull(store.table(type)).epoch
+            store.pending(type, epoch, limit = 10).assert().isEmpty()
         }
 
     @Test
@@ -248,9 +254,12 @@ class SnapshotRewriteSkipsTest {
         Unit = runBlocking {
         val store = InMemorySnapshotStore()
         val (_, b) = stored(store)
-        maintenance(model(2, poisoned = true), store).apply { prepare() }.maintain()
+        maintenance(model(2, poisoned = true), store).apply {
+            membership.heartbeat()
+            prepare()
+        }.maintain()
 
-        maintenance(model(1), store).retry(b).assert().isFalse()
+        maintenance(model(1), store).apply { membership.heartbeat() }.retry(b).assert().isFalse()
         (ledger.parked(parked, b) != null).assert().isTrue()
         store.table(type)!!.rebuilding.assert().isTrue()
 
@@ -273,7 +282,8 @@ class SnapshotRewriteSkipsTest {
 
             (ledger.parked(parked, b) != null).assert().isFalse()
             store.load(b)!!.stateRevision.assert().isEqualTo(1)
-            store.pending(type, 2, limit = 10).assert().containsExactly(b)
+            val epoch = checkNotNull(store.table(type)).epoch
+            store.pending(type, epoch, limit = 10).map { it.ref }.assert().containsExactly(b)
             skipped().assert().hasSize(1)
         }
 
@@ -323,6 +333,7 @@ class SnapshotRewriteSkipsTest {
         val store = InMemorySnapshotStore()
         val (a, b, c) = stored(store)
         val maintenance = maintenance(model(2, poisoned = true), store, skips = false)
+        maintenance.membership.heartbeat()
         maintenance.prepare()
         maintenance.rebuildSubscription.handle(SubscribedEntry(rebuildRequest("a"), null, emptyList()))
         store.load(a)!!.stateRevision.assert().isEqualTo(2)

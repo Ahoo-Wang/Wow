@@ -45,6 +45,7 @@ object PostgresTexts {
         "command_type text", "commit_time bigint", "events jsonb", "owner_id text", "space_id text",
         "correlation_id text", "causation_id text", "headers jsonb", "transport bytea", "operator_id text",
         "operator_tenant_id text", "operator_acted_elsewhere boolean", "access jsonb", "access_version integer",
+        "access_as_of_epoch integer",
     )
 
     /** The columns Wow's save writes, in its order, each with the type it binds (its text casts the jsonb ones). */
@@ -52,13 +53,16 @@ object PostgresTexts {
         "tenant_id text", "aggregate_id text", "version integer", "schema_fingerprint text", "state jsonb",
         "owner_id text", "space_id text", "deleted boolean", "first_event_time bigint", "last_event_time bigint",
         "access jsonb", "operator jsonb", "first_operator jsonb", "schedules jsonb", "state_revision integer",
+        "claim_epoch integer",
     )
 
     private fun columns(vararg named: String): List<Column> =
         named.map { it.split(' ').let { (name, type) -> Column(name, type) } }
 
-    /** Wow's save guard: a higher version, of the same or a higher state revision. */
-    const val SAVE_GUARD = "excluded.version > stored.version AND excluded.state_revision >= stored.state_revision"
+    /** Wow's save guard: a higher version, of the same or a higher state revision and claim epoch. */
+    const val SAVE_GUARD =
+        "excluded.version > stored.version AND excluded.state_revision >= stored.state_revision " +
+            "AND excluded.claim_epoch >= stored.claim_epoch"
 
 /**
      * Wow's bound of a transaction at its default 30-second operation timeout (PostgresTimeouts), as the first

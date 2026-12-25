@@ -23,6 +23,7 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.snapshot.PendingSnapshots
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import org.slf4j.LoggerFactory
 import java.sql.Connection
 import java.sql.ResultSet
@@ -73,6 +74,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         CREATE TABLE IF NOT EXISTS $snapshot (
             first_event_time bigint NOT NULL,
             state_revision integer NOT NULL DEFAULT 1,
+            claim_epoch integer NOT NULL DEFAULT 0,
             deleted boolean NOT NULL,
             tenant_id text COLLATE "C" NOT NULL,
             aggregate_id text COLLATE "C" NOT NULL,
@@ -97,12 +99,10 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
     private fun upsert(
         guard: String,
         rows: Int = 1,
-        returning: String = "version",
+        returning: String = "stale_version",
         source: String = "VALUES ${List(rows) { ROW }.joinToString(", ")}",
     ) = """
-        INSERT INTO $snapshot AS stored (tenant_id, aggregate_id, version, schema_fingerprint, state,
-            owner_id, space_id, deleted, first_event_time, last_event_time, access, operator, first_operator, schedules,
-            state_revision, stale_version)
+        INSERT INTO $snapshot AS stored ($SAVED)
         $source
         ON CONFLICT (tenant_id, aggregate_id) DO UPDATE SET
             version = excluded.version,
@@ -118,6 +118,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
             first_operator = excluded.first_operator,
             schedules = excluded.schedules,
             state_revision = excluded.state_revision,
+            claim_epoch = excluded.claim_epoch,
             stale_version = CASE WHEN stored.stale_version > excluded.version THEN stored.stale_version
                 ELSE excluded.stale_version END
         WHERE $guard
@@ -125,29 +126,23 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
     """.trimIndent()
 
     /**
-     * The whole version-guarded save as one autocommitted statement: insert, or on the key's conflict replace the
-     * row only when the new version is higher and its state revision is not lower. PostgreSQL locks
-     * the conflicting row and evaluates the guard against its latest committed version, so concurrent saves leave the
-     * highest version whatever their order.
+     * The fast-path version-guarded save as one autocommitted statement: insert, or on the key's conflict replace the
+     * row when the new version is higher, its state revision is not lower, and its claim epoch is not lower. PostgreSQL
+     * locks the conflicting row and evaluates the guard against its latest committed state.
      *
-     * The row's last parameter is the stale mark it is written with, its own version when the snapshot is incomplete
-     * and null otherwise ([me.ahoo.wow.spi.snapshot.SnapshotRecord.incomplete]); a mark above that version stays.
-     *
-     * Returns the version when the row was inserted or replaced, no row when the guard refused it.
+     * Every row returned by this statement was written: [me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome.Written] when
+     * `stale_version` is null, [me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome.WrittenPending] when non-null. A row not
+     * returned is settled by [settleUnwritten] / [settleUnwrittenRows].
      */
     val save = upsert(SAVE_GUARD)
 
     /**
      * [save] of [rows] snapshots of distinct refs as one autocommitted statement, each row guarded as [save] guards
-     * one; given in key order, the rows are locked in that order. Returns the key of each row inserted or replaced; a
-     * refused one returns none.
-     *
-     * The conflict path's row lock, which PostgreSQL logs for each row it updates, is what keeps concurrent saves of
-     * common rows from crossing: every row, inserted or updated, is taken in one pass in key order. It is not to be
-     * optimized away. A save that updates the existing rows and inserts the others in two passes deadlocks under
-     * concurrent writers of the same new aggregates, which this one never does.
+     * one; given in key order, the rows are locked in that order. Returns `(tenant_id, aggregate_id, stale_version)`
+     * for each row inserted or replaced; a row not returned is settled by [settleUnwrittenRows].
      */
-    fun saveRows(rows: Int): String = saves.computeIfAbsent(rows) { upsert(SAVE_GUARD, it, "tenant_id, aggregate_id") }
+    fun saveRows(rows: Int): String =
+        saves.computeIfAbsent(rows) { upsert(SAVE_GUARD, it, "tenant_id, aggregate_id, stale_version") }
 
     /**
      * [saveRows] with one text whatever the batch's size, for batches above [PostgresBatches.ARRAYS_ABOVE] rows:
@@ -156,47 +151,88 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
      */
     val saveRowsArrays: String = upsert(
         SAVE_GUARD,
-        returning = "tenant_id, aggregate_id",
-        source = "SELECT $SAVED FROM unnest(?::text[], ?::text[], ?::integer[], ?::text[], ?::jsonb[], ?::text[], " +
-            "?::text[], ?::boolean[], ?::bigint[], ?::bigint[], ?::jsonb[], ?::jsonb[], ?::jsonb[], ?::jsonb[], " +
-            "?::integer[], ?::integer[]) WITH ORDINALITY AS t ($SAVED, ord) ORDER BY ord",
+        returning = "tenant_id, aggregate_id, stale_version",
+        source = "SELECT $SAVED FROM unnest($ARRAY_PARAMS) WITH ORDINALITY AS t ($SAVED, ord) ORDER BY ord",
     )
 
-    /** [saveRows] and [markRefusedRows] by row count, built once each: a batch is at most the writer's batch. */
+    /** [saveRows] by row count, built once each: a batch is at most the writer's batch. */
     private val saves = ConcurrentHashMap<Int, String>()
-    private val marks = ConcurrentHashMap<Int, String>()
 
-    /**
-     * [markRefused] of [rows] refused snapshots of distinct refs as one statement: the key, the refused version and
-     * its state revision of each. It locks the rows it marks in key order first, as [saveRows] does.
-     */
-    fun markRefusedRows(rows: Int): String = marks.computeIfAbsent(rows, ::markRefused)
-
-    private fun markRefused(rows: Int): String = """
-        UPDATE $snapshot AS stored SET stale_version = GREATEST(COALESCE(stored.stale_version, 0), refused.version)
+    private fun settle(source: String, returning: String): String = """
+        UPDATE $snapshot AS stored SET
+            version = CASE WHEN $SETTLE_SAVE THEN m.version ELSE stored.version END,
+            schema_fingerprint = CASE WHEN $SETTLE_SAVE THEN m.schema_fingerprint ELSE stored.schema_fingerprint END,
+            state = CASE WHEN $SETTLE_SAVE THEN m.state ELSE stored.state END,
+            owner_id = CASE WHEN $SETTLE_SAVE THEN m.owner_id ELSE stored.owner_id END,
+            space_id = CASE WHEN $SETTLE_SAVE THEN m.space_id ELSE stored.space_id END,
+            deleted = CASE WHEN $SETTLE_SAVE THEN m.deleted ELSE stored.deleted END,
+            first_event_time = CASE WHEN $SETTLE_SAVE THEN m.first_event_time ELSE stored.first_event_time END,
+            last_event_time = CASE WHEN $SETTLE_SAVE THEN m.last_event_time ELSE stored.last_event_time END,
+            access = CASE WHEN $SETTLE_SAVE THEN m.access ELSE stored.access END,
+            operator = CASE WHEN $SETTLE_SAVE THEN m.operator ELSE stored.operator END,
+            first_operator = CASE WHEN $SETTLE_SAVE THEN m.first_operator ELSE stored.first_operator END,
+            schedules = CASE WHEN $SETTLE_SAVE THEN m.schedules ELSE stored.schedules END,
+            state_revision = CASE WHEN $SETTLE_SAVE THEN m.state_revision ELSE stored.state_revision END,
+            claim_epoch = CASE WHEN $SETTLE_SAVE THEN m.claim_epoch ELSE stored.claim_epoch END,
+            stale_version = CASE WHEN $SETTLE_SAVE THEN
+                CASE
+                    WHEN m.claim_epoch < m.old_claim_epoch
+                        THEN GREATEST(COALESCE(m.old_stale_version, 0), m.version)
+                    WHEN m.old_stale_version > m.version THEN m.old_stale_version
+                    ELSE m.stale_version
+                END
+                ELSE GREATEST(COALESCE(m.old_stale_version, 0), m.old_version, m.version)
+            END
         FROM (
-            SELECT locked.tenant_id, locked.aggregate_id, input.version FROM $snapshot AS locked
-            JOIN (VALUES ${List(rows) { "(?::text, ?::text, ?::integer, ?::integer)" }.joinToString(", ")})
-                AS input (tenant_id, aggregate_id, version, state_revision)
-            ON locked.tenant_id = input.tenant_id AND locked.aggregate_id = input.aggregate_id
-            WHERE locked.version < input.version AND locked.state_revision > input.state_revision
+            SELECT locked.version AS old_version, locked.state_revision AS old_state_revision,
+                locked.claim_epoch AS old_claim_epoch, locked.stale_version AS old_stale_version,
+                input.*
+            FROM $snapshot AS locked
+            JOIN $source AS input ($SAVED)
+                ON locked.tenant_id = input.tenant_id AND locked.aggregate_id = input.aggregate_id
+            WHERE input.version > locked.version
+                OR locked.stale_version IS NOT NULL
+                OR (input.claim_epoch > 0 AND locked.claim_epoch < input.claim_epoch)
             ORDER BY locked.tenant_id, locked.aggregate_id
             FOR UPDATE OF locked
-        ) AS refused
-        WHERE stored.tenant_id = refused.tenant_id AND stored.aggregate_id = refused.aggregate_id
+        ) AS m
+        WHERE stored.tenant_id = m.tenant_id AND stored.aggregate_id = m.aggregate_id
+        RETURNING $returning,
+            CASE
+                WHEN $SETTLE_SAVE AND m.claim_epoch >= m.old_claim_epoch
+                    AND (m.old_stale_version IS NULL OR m.old_stale_version <= m.version)
+                    AND m.stale_version IS NULL THEN $OUTCOME_WRITTEN
+                WHEN $SETTLE_SAVE THEN $OUTCOME_WRITTEN_PENDING
+                ELSE $OUTCOME_REFUSED_PENDING
+            END
     """.trimIndent()
 
     /**
-     * After a refused save: marks the row stale up to the refused version when it is of a higher state revision and a
-     * lower version.
+     * Settles one snapshot not returned by [save]: locks the stored row with `FOR UPDATE`, applies lower-epoch writes
+     * (`WrittenPending`) or asymmetric stale marks (`RefusedPending`), and returns the exact outcome code; no row means
+     * `Refused`.
      */
-    val markRefused = """
-        UPDATE $snapshot SET stale_version = GREATEST(COALESCE(stale_version, 0), ?)
-        WHERE tenant_id = ? AND aggregate_id = ? AND version < ? AND state_revision > ?
-    """.trimIndent()
+    val settleUnwritten: String = settle("(VALUES $TYPED_ROW)", "m.version")
 
-    /** The in-place write of a rebuild: over the same or a lower version, whatever the revision. */
-    val rewrite = upsert("excluded.version >= stored.version")
+    /**
+     * Settles a batch of distinct snapshots not returned by [saveRows] / [saveRowsArrays], locking them in key order
+     * with `FOR UPDATE` and returning `(tenant_id, aggregate_id, outcome)` for every row updated; rows not returned are
+     * `Refused`.
+     */
+    val settleUnwrittenRows: String = settle("unnest($ARRAY_PARAMS)", "m.tenant_id, m.aggregate_id")
+
+    /**
+     * The update-only tag-CAS write of a rebuild: writes over the row matching all four fields of [SnapshotTag] at no
+     * lower version and never inserts.
+     */
+    val rewrite = """
+        UPDATE $snapshot AS stored SET version = ?, schema_fingerprint = ?, state = ?::jsonb, owner_id = ?,
+            space_id = ?, deleted = ?, first_event_time = ?, last_event_time = ?, access = ?::jsonb,
+            operator = ?::jsonb, first_operator = ?::jsonb, schedules = ?::jsonb, state_revision = ?, claim_epoch = ?,
+            stale_version = CASE WHEN stored.stale_version > ? THEN stored.stale_version ELSE ? END
+        WHERE tenant_id = ? AND aggregate_id = ? AND version = ? AND claim_epoch = ? AND schema_fingerprint = ?
+            AND stale_version IS NOT DISTINCT FROM ? AND ? >= version
+    """.trimIndent()
 
     /** Marks a row stale up to its own version. */
     val markStale = """
@@ -205,9 +241,10 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
     """.trimIndent()
 
     private val keys =
-        "SELECT tenant_id, aggregate_id, (state_revision <> ? OR stale_version IS NOT NULL) FROM $snapshot"
+        "SELECT tenant_id, aggregate_id, version, claim_epoch, schema_fingerprint, stale_version, " +
+            "(claim_epoch <> ? OR stale_version IS NOT NULL) FROM $snapshot"
 
-    /** The table's first keys, in key order, each with whether a rebuild at a revision has to rewrite its row. */
+    /** The table's first keys, in key order, each with its tag when pending for a rebuild at an epoch. */
     private val keysFirst = "$keys ORDER BY tenant_id, aggregate_id LIMIT ?"
 
     /** The next keys of [keysFirst], after one. */
@@ -215,7 +252,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         "$keys WHERE (tenant_id, aggregate_id) > (?, ?) ORDER BY tenant_id, aggregate_id LIMIT ?"
 
     /**
-     * One step of the scan for [type]'s pending snapshots at [revision] ([PendingSnapshots.scan]) on [connection]: the
+     * One step of the scan for [type]'s pending snapshots at [epoch] ([PendingSnapshots.scan]) on [connection]: the
      * next [limit] keys after [after], in a transaction of its own.
      *
      * It reads them along the primary key, so no more rows than it asks for. The planner would rather read and sort the
@@ -225,13 +262,13 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
     fun pendingStep(
         connection: Connection,
         type: AggregateType,
-        revision: Int,
+        epoch: Int,
         after: AggregateRef?,
         limit: Int,
     ): List<PendingSnapshots.Key> = inTransaction(connection, readOnly = true) { bound ->
         bound.createStatement().use { it.execute(KEY_ORDER_ONLY) }
         bound.prepareStatement(if (after == null) keysFirst else keysAfter).use { query ->
-            query.setInt(1, revision)
+            query.setInt(1, epoch)
             if (after == null) {
                 query.setInt(2, limit)
             } else {
@@ -242,7 +279,18 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
             query.executeQuery().use { rows ->
                 buildList {
                     while (rows.next()) {
-                        add(PendingSnapshots.Key(type.ref(rows.getString(1), rows.getString(2)), rows.getBoolean(3)))
+                        val ref = type.ref(rows.getString(1), rows.getString(2))
+                        val tag = if (rows.getBoolean(7)) {
+                            SnapshotTag(
+                                version = rows.getInt(3),
+                                epoch = rows.getInt(4),
+                                schemaFingerprint = rows.getString(5),
+                                staleVersion = rows.getInt(6).takeUnless { rows.wasNull() },
+                            )
+                        } else {
+                            null
+                        }
+                        add(PendingSnapshots.Key(ref, tag))
                     }
                 }
             }
@@ -318,62 +366,40 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
     """.trimIndent()
 
     /**
-     * A claim: records the table with who fills it, or raises its revision, or lowers it when the claim says so (the
-     * fifth parameter); a change starts a rebuild, and keeps the fill recorded first. Returns the record when it was
-     * written, no row otherwise.
+     * Inserts the first table record when none exists yet ([before] is null); returns whether it inserted.
      */
-    val claim = """
-        INSERT INTO $TABLES AS recorded (structure, revision, rebuilding, backfilled, fill) VALUES (?, ?, ?, false, ?)
-        ON CONFLICT (structure) DO UPDATE SET revision = excluded.revision, rebuilding = true
-        WHERE excluded.revision > recorded.revision OR (?::boolean AND excluded.revision < recorded.revision)
-        RETURNING $RECORD
+    private val insertTable = """
+        INSERT INTO $TABLES (structure, $RECORD) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (structure) DO NOTHING
     """.trimIndent()
-
-    /** Sets the flags given (null keeps one) while the table is claimed at a revision. */
-    val mark = """
-        UPDATE $TABLES SET rebuilding = COALESCE(?::boolean, rebuilding), backfilled = COALESCE(?::boolean, backfilled)
-        WHERE structure = ? AND revision = ?
-        RETURNING $RECORD
-    """.trimIndent()
-
-    /** Marks the table backfilled while it is claimed at a revision and a generation. */
-    private val backfilledMark = """
-        UPDATE $TABLES SET backfilled = true WHERE structure = ? AND revision = ? AND generation = ?
-        RETURNING $RECORD
-    """.trimIndent()
-
-    /** Marks the table backfilled on [connection] while it is at [revision] and [generation]; its record, or null. */
-    fun markBackfilled(connection: Connection, revision: Int, generation: Int): SnapshotTable? =
-        connection.prepareStatement(backfilledMark).use { mark ->
-            mark.setString(1, base)
-            mark.setInt(2, revision)
-            mark.setInt(3, generation)
-            mark.executeQuery().use { rows -> if (rows.next()) tableOf(rows) else null }
-        }
 
     /**
-     * Resets the table's record on [connection] while its generation is below [generation] ([renew]); the record
-     * written, or null when none was.
+     * Whole-record compare-and-set over every known column of [TABLES]; unknown columns added by a later version stay
+     * untouched.
      */
-    fun renewed(connection: Connection, generation: Int): SnapshotTable? =
-        connection.prepareStatement(renew).use { statement ->
-            statement.setString(1, WireNames.of(SnapshotFill.BACKFILL))
-            statement.setInt(2, generation)
-            statement.setString(3, base)
-            statement.setInt(4, generation)
-            statement.executeQuery().use { rows -> if (rows.next()) tableOf(rows) else null }
-        }
-
-    /**
-     * A renewal: while the table's generation is below the given one (the fourth parameter), resets its record to be
-     * filled again by a backfill at it, not removed; its revision and rebuilding stay. Returns the record when it was
-     * written, no row otherwise.
-     */
-    private val renew = """
-        UPDATE $TABLES SET backfilled = false, fill = ?, removed = false, generation = ?
-        WHERE structure = ? AND generation < ?
-        RETURNING $RECORD
+    private val replaceTable = """
+        UPDATE $TABLES SET revision = ?, access_schema = ?, epoch = ?, rebuilding = ?, backfilled = ?, fill = ?,
+            removed = ?, generation = ?, marks = ?
+        WHERE structure = ? AND revision = ? AND access_schema = ? AND epoch = ? AND rebuilding = ?
+            AND backfilled = ? AND fill = ? AND removed = ? AND generation = ? AND marks = ?
     """.trimIndent()
+
+    /** Atomically replaces this table's record on [connection] when it matches [before]; returns whether it did. */
+    fun replace(connection: Connection, before: SnapshotTable?, after: SnapshotTable): Boolean =
+        if (before == null) {
+            connection.prepareStatement(insertTable).use { insert ->
+                insert.setString(1, base)
+                PostgresSnapshotBindings.bindTable(insert, 2, after)
+                insert.executeUpdate() == 1
+            }
+        } else {
+            connection.prepareStatement(replaceTable).use { update ->
+                PostgresSnapshotBindings.bindTable(update, 1, after)
+                update.setString(10, base)
+                PostgresSnapshotBindings.bindTable(update, 11, before)
+                update.executeUpdate() == 1
+            }
+        }
 
     /**
      * Makes sure of this table before its first use on [connection], as [ddl] says; one missing under its record was
@@ -434,6 +460,8 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         /** A row of [TABLES]: a table's record. */
         fun tableOf(row: ResultSet) = SnapshotTable(
             revision = row.getInt("revision"),
+            accessSchema = row.getString("access_schema"),
+            epoch = row.getInt("epoch"),
             rebuilding = row.getBoolean("rebuilding"),
             backfilled = row.getBoolean("backfilled"),
             fill = checkNotNull(WireNames.entryOf<SnapshotFill>(row.getString("fill"))) {
@@ -443,7 +471,13 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
             },
             removed = row.getBoolean("removed"),
             generation = row.getInt("generation"),
+            marks = row.getLong("marks"),
         )
+
+        /** Outcome codes returned by [settleUnwritten] and [settleUnwrittenRows]. */
+        const val OUTCOME_WRITTEN = 0
+        const val OUTCOME_WRITTEN_PENDING = 1
+        const val OUTCOME_REFUSED_PENDING = 2
 
         /** Has the transaction read in an index's order whatever the planner's costs ([pendingStep]). */
         private const val KEY_ORDER_ONLY = "SET LOCAL enable_sort = off"
@@ -471,47 +505,66 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
             "first_operator" to "text",
             "schedules" to "text",
             "state_revision" to "integer",
+            "claim_epoch" to "integer",
+            "stale_version" to "integer",
         )
 
         const val PREFIX = "wow_snapshot"
 
         /** The parameters of one snapshot's row. */
-        const val ROW_PARAMETERS = 16
+        const val ROW_PARAMETERS = 17
 
         /** How many snapshots one statement saves at most: under the protocol's 65,535 parameters. */
         const val MAX_ROWS = 1_000
 
-        private const val ROW = "(?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?)"
+        private const val ROW = "(?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?)"
+
+        private const val TYPED_ROW = "(?::text, ?::text, ?::integer, ?::text, ?::jsonb, ?::text, ?::text, " +
+            "?::boolean, ?::bigint, ?::bigint, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::integer, ?::integer, " +
+            "?::integer)"
+
+        private const val ARRAY_PARAMS = "?::text[], ?::text[], ?::integer[], ?::text[], ?::jsonb[], ?::text[], " +
+            "?::text[], ?::boolean[], ?::bigint[], ?::bigint[], ?::jsonb[], ?::jsonb[], ?::jsonb[], ?::jsonb[], " +
+            "?::integer[], ?::integer[], ?::integer[]"
 
         /** The columns a save writes, in the order of its parameters. */
         private const val SAVED = "tenant_id, aggregate_id, version, schema_fingerprint, state, owner_id, space_id, " +
             "deleted, first_event_time, last_event_time, access, operator, first_operator, schedules, state_revision, " +
-            "stale_version"
+            "claim_epoch, stale_version"
 
-        /** A save's guard: a higher version, of the same or a higher state revision. */
+        /** Fast-path save guard: higher version, same or higher state revision, and same or higher claim epoch. */
         private const val SAVE_GUARD =
-            "excluded.version > stored.version AND excluded.state_revision >= stored.state_revision"
+            "excluded.version > stored.version AND excluded.state_revision >= stored.state_revision " +
+                "AND excluded.claim_epoch >= stored.claim_epoch"
 
-        /** The records of the snapshot tables' claimed state revisions. */
+        /** Settle-path save predicate: higher version and same or higher state revision. */
+        private const val SETTLE_SAVE =
+            "m.version > m.old_version AND m.state_revision >= m.old_state_revision"
+
+        /** The records of the snapshot tables' claimed revisions and epochs. */
         const val TABLES = "wow_snapshot_table"
 
-        /** The registry of the snapshot tables: each table's claimed revision, its fill, and its generation. */
+        /** The registry of the snapshot tables: each table's claim, access schema, epoch, fill, generation, and marks. */
         val REGISTRY: List<String> = listOf(
             """
             CREATE TABLE IF NOT EXISTS $TABLES (
                 structure text COLLATE "C" CONSTRAINT "${TABLES}__pkey" PRIMARY KEY,
                 revision integer NOT NULL,
+                access_schema text NOT NULL DEFAULT '',
+                epoch integer NOT NULL DEFAULT 1,
                 rebuilding boolean NOT NULL,
                 backfilled boolean NOT NULL,
                 fill text NOT NULL,
                 removed boolean NOT NULL DEFAULT false,
-                generation integer NOT NULL DEFAULT 1
+                generation integer NOT NULL DEFAULT 1,
+                marks bigint NOT NULL DEFAULT 0
             )
             """.trimIndent(),
         )
 
         /** The columns of a table's record, as [tableOf] reads them. */
-        private const val RECORD = "revision, rebuilding, backfilled, fill, removed, generation"
+        private const val RECORD =
+            "revision, access_schema, epoch, rebuilding, backfilled, fill, removed, generation, marks"
     }
 }
 

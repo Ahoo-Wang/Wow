@@ -129,8 +129,8 @@ abstract class EventLogReadCases internal constructor() : EventLogEntryCases() {
             appended.forEach { log.append(it) }
             log.append(stream("b", 1))
             val saved = snapshot("a", 4)
-            snapshots.save(saved).assert().isTrue()
-            snapshots.save(snapshot("a", 2).copyWith(ref = type.ref("other", "a"))).assert().isTrue()
+            snapshots.save(saved).written.assert().isTrue()
+            snapshots.save(snapshot("a", 2).copyWith(ref = type.ref("other", "a"))).written.assert().isTrue()
             val read = log.snapshotTail(type.ref("tenant", "a"), snapshots, 2)
             val loaded = checkNotNull(read.snapshot)
             ExactJson.of(loaded.state).assert().isEqualTo(ExactJson.of(saved.state))

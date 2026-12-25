@@ -253,6 +253,7 @@ internal class TopicEntries(
             operator = record.operator,
             access = record.access,
             accessVersion = record.accessVersion,
+            accessEpoch = record.accessEpoch,
         )
     }
 }

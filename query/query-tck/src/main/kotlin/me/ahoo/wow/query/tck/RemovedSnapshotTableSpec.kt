@@ -44,6 +44,7 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.facet
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -96,9 +97,12 @@ abstract class RemovedSnapshotTableSpec : SnapshotQueryFixtures() {
 
     /** Records [type]'s table, as a node's start does, then saves [snapshots] to it. */
     override suspend fun store(snapshots: List<SnapshotRecord>) {
-        rebuilds(Ddl.AUTO).claim(type, 1, SnapshotFill.SUBSCRIPTION)
+        rebuilds(Ddl.AUTO).apply {
+            prepare(type)
+            replace(type, null, SnapshotTable.of(revision = 1, fill = SnapshotFill.SUBSCRIPTION))
+        }
         val store = open(Ddl.AUTO).snapshots(type.context)
-        snapshots.forEach { store.save(it).assert().isTrue() }
+        snapshots.forEach { store.save(it).written.assert().isTrue() }
     }
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> = binding(open(Ddl.AUTO))
@@ -109,7 +113,7 @@ abstract class RemovedSnapshotTableSpec : SnapshotQueryFixtures() {
         return checkNotNull(snapshots.binding(type))
     }
 
-    private fun rebuilds(ddl: Ddl): SnapshotRebuildStore = checkNotNull(open(ddl).snapshots(type.context).rebuilds)
+    private fun rebuilds(ddl: Ddl): SnapshotRebuildStore = open(ddl).snapshots(type.context).rebuilds
 
     /** The queries of [type]'s snapshots in [store], and the schema their facts give now. */
     protected suspend fun queriesOf(store: Store): Fixture = binding(store).let { Fixture(it.backend, schemaOf(it)) }
@@ -249,8 +253,11 @@ abstract class RemovedSnapshotTableSpec : SnapshotQueryFixtures() {
             remove(type)
             nodes.forEach { (ddl, queries) -> refused(queries, "under $ddl") }
             val operator = rebuilds(Ddl.AUTO)
-            checkNotNull(operator.table(type)).removed.assert().isTrue()
-            checkNotNull(operator.renew(type, 2)).removed.assert().isFalse()
+            val removed = checkNotNull(operator.table(type))
+            removed.removed.assert().isTrue()
+            operator.prepare(type)
+            operator.replace(type, removed, removed.renewed(2)).assert().isTrue()
+            checkNotNull(operator.table(type)).removed.assert().isFalse()
             nodes.forEach { (ddl, queries) -> empty(queries, "renewed, under $ddl") }
             store(orders())
             nodes.forEach { (ddl, queries) -> filled(queries, "filled again, under $ddl") }
@@ -261,7 +268,11 @@ abstract class RemovedSnapshotTableSpec : SnapshotQueryFixtures() {
     fun `a query of a table never made should be answered as empty, recording none`() {
         blocking {
             // The registry is there: another type's table is in it.
-            rebuilds(Ddl.AUTO).claim(AggregateType(type.context, "other"), 1, SnapshotFill.SUBSCRIPTION)
+            val other = AggregateType(type.context, "other")
+            rebuilds(Ddl.AUTO).apply {
+                prepare(other)
+                replace(other, null, SnapshotTable.of(revision = 1, fill = SnapshotFill.SUBSCRIPTION))
+            }
             Ddl.entries.forEach { ddl ->
                 empty(queriesOf(open(ddl)), "under $ddl")
                 record(type).assert().describedAs("under $ddl").isNull()

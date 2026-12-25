@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.mongo.log
 
+import com.mongodb.client.MongoClient
 import com.mongodb.client.model.Aggregates
 import com.mongodb.client.model.Field
 import com.mongodb.client.model.Filters
@@ -54,6 +55,8 @@ import org.bson.conversions.Bson
  * aggregate's last sequence ([lastSequences]), so its next append lands after it without reading it.
  */
 internal class MongoAggregateReads(
+    private val client: MongoClient,
+    private val standalone: Boolean,
     private val dispatcher: CoroutineDispatcher,
     private val collections: MongoLogCollections,
     private val documents: MongoLogDocuments,
@@ -65,19 +68,32 @@ internal class MongoAggregateReads(
     /** Every partition of the log: a lookup of the request key without the aggregate seeks it in each. */
     private val everyPartition: Bson = Filters.`in`(PARTITION, (0 until partitions).toList())
 
-    /** A page of [VersionPages.SIZE] streams a `find`, each emitted before the next is read. */
+    /**
+     * A page of [VersionPages.SIZE] streams a `find`, each emitted before the next is read. Consumes [MongoReadPoint]
+     * from the coroutine context when present so reads inside [MongoEventLog.afterClaim] are causally ordered after
+     * the linearizable claim read.
+     */
     fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
         VersionPages.byVersion(fromVersion, toVersion, EventStreamRecord::version) { from ->
             dispatcher.mongo {
                 val collection = collections.of(ref.type)
-                collection.committed.find(
-                    Filters.and(lookups.refFilter(ref), Filters.gte(VERSION, from), Filters.lte(VERSION, toVersion)),
+                val filter = Filters.and(
+                    lookups.refFilter(ref),
+                    Filters.gte(VERSION, from),
+                    Filters.lte(VERSION, toVersion),
                 )
-                    .projection(FACTS)
-                    .sort(Sorts.ascending(VERSION))
-                    .limit(VersionPages.SIZE)
-                    .batchSize(VersionPages.SIZE)
-                    .mapClosing { documents.streamOf(collection.aggregate, it) }
+                coroutineContext.readingAfter(client, standalone) { session ->
+                    val found = if (session == null) {
+                        collection.committed.find(filter)
+                    } else {
+                        collection.committed.find(session, filter)
+                    }
+                    found.projection(FACTS)
+                        .sort(Sorts.ascending(VERSION))
+                        .limit(VersionPages.SIZE)
+                        .batchSize(VersionPages.SIZE)
+                        .mapClosing { documents.streamOf(collection.aggregate, it) }
+                }
             }
         }
 

@@ -76,7 +76,10 @@ class PostgresAccessFilterTest : AccessFilterSpec() {
 
         // The walk's rewrite: the state holds no value of `org`, so it is null.
         val rewritten = AccessRecord("old", owner = "alice", values = mapOf("department" to "sales", "org" to null))
-        PostgresFixture.snapshotStore(type.context).rewrite(snapshotOf(type, rewritten)).assert().isTrue()
+        val snapshots = PostgresFixture.snapshotStore(type.context)
+        val candidate = snapshotOf(type, rewritten)
+        val before = checkNotNull(snapshots.load(candidate.ref)).tag
+        snapshots.rewrite(candidate, before).assert().isTrue()
         gainedReads().assert().isEqualTo(
             mapOf(
                 "is null" to setOf("old", "since"),

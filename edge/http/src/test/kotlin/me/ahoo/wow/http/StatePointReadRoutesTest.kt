@@ -68,7 +68,12 @@ class StatePointReadRoutesTest {
             this.note = note.orEmpty()
         }
         val snapshot = codec.snapshotOf(cartModel, ref, state, version, Scope("alice"), 1000L, 1000L * version)
-        if (note == null) snapshots.save(snapshot) else snapshots.rewrite(snapshot)
+        if (note == null) {
+            snapshots.save(snapshot)
+        } else {
+            val current = checkNotNull(snapshots.load(ref))
+            snapshots.rewrite(snapshot, current.tag)
+        }
     }
 
     /** [block]'s answer and the streams of the log it read. */

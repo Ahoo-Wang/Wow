@@ -88,7 +88,7 @@ internal class ElasticsearchSnapshotIndexes(
     }
 
     /**
-     * [aggregate]'s table is recorded not removed: renewed ([ElasticsearchSnapshotStore.renew]), here or by another
+     * [aggregate]'s table is recorded not removed: renewed ([ElasticsearchSnapshotStore.replace]), here or by another
      * node, its index is served again, made sure of at its next use.
      */
     fun served(aggregate: String) {

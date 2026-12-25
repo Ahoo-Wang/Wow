@@ -29,6 +29,7 @@ import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.tck.EventQueryBackendSpec
+import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.json.query.EventStreamFields
 import me.ahoo.wow.spi.log.Append
@@ -63,6 +64,7 @@ class ElasticsearchEventQueryBackendTest : EventQueryBackendSpec() {
             val document = ElasticsearchEventDocuments.document(recordOf(stream, entry.transport))
             document.remove(EventStreamFields.ACCESS)
             document.remove(ElasticsearchEventIndex.ACCESS_VERSION)
+            document.remove(ElasticsearchEventIndex.ACCESS_AS_OF_EPOCH)
             ElasticsearchFixture.client.index<ObjectNode> {
                 it.index(index).id(ElasticsearchNames.streamId(stream.ref, stream.version)).document(document)
                     .refresh(Refresh.True)
@@ -80,7 +82,7 @@ class ElasticsearchEventQueryBackendTest : EventQueryBackendSpec() {
         until: Int,
     ): Boolean {
         ElasticsearchEventSinks.of(ElasticsearchFixture.store()).sinkOf(type.context, type.name)
-            .stamp(ref, access, asOf, from, until)
+            .stamp(AccessStamp(ref, access, asOf, epoch = 0, from = from, until = until))
         return true
     }
 
@@ -99,6 +101,7 @@ class ElasticsearchEventQueryBackendTest : EventQueryBackendSpec() {
             scope = stream.scope,
             operator = stream.operator,
             access = stream.access,
+            accessEpoch = stream.accessEpoch,
             transport = transport?.let(TransportCodec::decode),
         )
     }

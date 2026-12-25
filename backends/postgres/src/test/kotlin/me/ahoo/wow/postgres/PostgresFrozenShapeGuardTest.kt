@@ -135,15 +135,14 @@ class PostgresFrozenShapeGuardTest {
             PostgresAccessWalks.textOf(
                 AccessWalk(
                     schema = "v2-schema",
+                    epoch = 2,
                     heads = mapOf(2 to 19L, 0 to 41L),
                     cursor = "t1/ord-5",
                     walked = 1200L,
                     completed = false,
+                    crossings = 1,
                 ),
             ),
-        ),
-        "progress" to WowJson.mapper.readTree(
-            PostgresAccessWalks.progressOf(cursor = "t1/ord-9", walked = 2400L, completed = true),
         ),
     )
 
@@ -237,6 +236,7 @@ class PostgresFrozenShapeGuardTest {
                 "empty" to null,
             ),
             accessVersion = 2,
+            accessEpoch = 1,
             keyChanges = KeyChanges.of(
                 reserved = listOf(
                     ReservationKey("order-no", ORDER_NO.digestOf("ORD-1")),

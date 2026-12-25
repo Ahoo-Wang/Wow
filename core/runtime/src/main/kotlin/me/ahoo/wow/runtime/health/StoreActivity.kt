@@ -23,6 +23,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
@@ -397,8 +398,11 @@ private class TrackedWalksLog<L>(
     pressure: StoreWritePressure?,
 ) : TrackedEventLog(walks, activity, pressure),
     AccessWalks where L : EventLog, L : AccessWalks {
-    override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int): Int =
-        activity.call(::unavailable) { walks.stamp(ref, access, asOf, from, until) }
+    override suspend fun stamp(stamp: AccessStamp): Int =
+        activity.call(::unavailable) { walks.stamp(stamp) }
+
+    override suspend fun stampAll(stamps: List<AccessStamp>): Int =
+        activity.call(::unavailable) { walks.stampAll(stamps) }
 
     override suspend fun holds(type: AggregateType): Boolean = activity.call(::unavailable) { walks.holds(type) }
 
@@ -407,19 +411,30 @@ private class TrackedWalksLog<L>(
 
     override suspend fun walk(type: AggregateType): AccessWalk? = activity.call(::unavailable) { walks.walk(type) }
 
-    override suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean =
-        activity.call(::unavailable) { walks.claim(type, walk, expected) }
-
-    override suspend fun advance(
-        type: AggregateType,
-        expected: AccessWalk,
-        cursor: String?,
-        walked: Long,
-        completed: Boolean,
-    ): Boolean = activity.call(::unavailable) { walks.advance(type, expected, cursor, walked, completed) }
+    override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean =
+        activity.call(::unavailable) { walks.replace(type, before, after) }
 
     // Told once at assembly, before any call: nothing to track.
     override fun serve(schemas: Map<AggregateType, String>) = walks.serve(schemas)
+
+    @Suppress("TooGenericExceptionCaught") // Recorded before block starts, then rethrown unchanged.
+    override suspend fun <T> afterClaim(type: AggregateType, block: suspend (AccessWalk?) -> T): T {
+        var insideBlock = false
+        return try {
+            walks.afterClaim(type) { walk ->
+                activity.succeeded()
+                insideBlock = true
+                block(walk)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            if (!insideBlock && unavailable(failure)) {
+                activity.failed(failure)
+            }
+            throw failure
+        }
+    }
 }
 
 private class TrackedLeaseStore(val leases: LeaseStore, val activity: StoreActivity) : LeaseStore {

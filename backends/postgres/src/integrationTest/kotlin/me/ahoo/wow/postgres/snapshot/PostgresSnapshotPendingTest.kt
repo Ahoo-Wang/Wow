@@ -22,6 +22,7 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.snapshot.PendingSnapshots
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
 import java.lang.reflect.InvocationTargetException
@@ -52,11 +53,13 @@ class PostgresSnapshotPendingTest {
         }
 
     /**
-     * Saves a snapshot of each key, at revision 1 those [pending] says and at revision 2 the others, in an order that
+     * Saves a snapshot of each key, at epoch 1 those [pending] says and at epoch 2 the others, in an order that
      * has nothing to do with the key's: then reading along the key costs the most, and the planner rather sorts.
      */
     private suspend fun stored(pending: (Int) -> Boolean) {
-        store.claim(type, 2, SnapshotFill.SUBSCRIPTION, lower = false)
+        store.prepare(type)
+        store.replace(type, null, SnapshotTable.of(2, epoch = 2, rebuilding = true, fill = SnapshotFill.SUBSCRIPTION))
+            .assert().isTrue()
         val snapshots = keys.mapIndexed { index, ref ->
             SnapshotRecord(
                 ref = ref,
@@ -66,6 +69,7 @@ class PostgresSnapshotPendingTest {
                 firstEventTime = 0,
                 lastEventTime = 0,
                 stateRevision = if (pending(index)) 1 else 2,
+                epoch = if (pending(index)) 1 else 2,
             )
         }
         store.saveAll(snapshots.shuffled(Random(SNAPSHOTS))).assert().allMatch { it.written }
@@ -93,7 +97,7 @@ class PostgresSnapshotPendingTest {
                 execute(statistics)
                 explained.steps.clear()
 
-                store.pending(type, 2, limit = PAGE).assert().containsExactly(keys.last())
+                store.pending(type, 2, limit = PAGE).map { it.ref }.assert().containsExactly(keys.last())
 
                 assertStepsBounded(explained.steps)
                 explained.steps.map { it.limit }.assert().isEqualTo(STEPS)
@@ -107,18 +111,18 @@ class PostgresSnapshotPendingTest {
         stored(sparse)
 
         val pages = generateSequence(runBlocking { store.pending(type, 2, limit = PAGE) }) { page ->
-            page.lastOrNull()?.let { last -> runBlocking { store.pending(type, 2, last, PAGE) } }
+            page.lastOrNull()?.let { last -> runBlocking { store.pending(type, 2, last.ref, PAGE) } }
         }.toList()
 
         pages.dropLast(2).assert().allMatch { it.size == PAGE }
-        pages.flatten().assert().isEqualTo(keys.filterIndexed { index, _ -> sparse(index) })
+        pages.flatten().map { it.ref }.assert().isEqualTo(keys.filterIndexed { index, _ -> sparse(index) })
         assertStepsBounded(explained.steps)
     }
 
     @Test
     fun `a table dropped between two steps lists none, not what the steps before found`(): Unit = runBlocking {
         stored { it == 0 }
-        store.pending(type, 2, limit = PAGE).assert().containsExactly(keys.first())
+        store.pending(type, 2, limit = PAGE).map { it.ref }.assert().containsExactly(keys.first())
         explained.beforeQuery = { if (explained.steps.size == 1) execute("DROP TABLE ${tables.snapshot}") }
         explained.steps.clear()
 

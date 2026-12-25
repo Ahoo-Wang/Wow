@@ -15,7 +15,6 @@ package me.ahoo.wow.runtime.access
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
@@ -27,6 +26,7 @@ import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
@@ -67,23 +67,17 @@ class AccessWalkStoresTest : AccessWalkingFixtures() {
             return log.walk(type)
         }
 
-        override suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean {
+        override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
             refuse(Refuses.CLAIMS)
-            return log.claim(type, walk, expected)
+            return log.replace(type, before, after)
         }
 
         override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
             log.aggregates(type, after, limit).also { if (paged) walkTime += 2.seconds }
 
-        override suspend fun stamp(
-            ref: AggregateRef,
-            access: Map<String, Any?>,
-            asOf: Int,
-            from: Int,
-            until: Int,
-        ): Int {
+        override suspend fun stamp(stamp: AccessStamp): Int {
             refuse(Refuses.STAMPS)
-            return log.stamp(ref, access, asOf, from, until)
+            return log.stamp(stamp)
         }
     }
 
@@ -125,7 +119,7 @@ class AccessWalkStoresTest : AccessWalkingFixtures() {
         for (models in listOf(listOf(model, letter), listOf(letter, model))) {
             for (down in models) {
                 val stores = models.associate { it.type to Store() }
-                models.forEach { leases.leave("service", "n-0", "office#access") }
+                models.forEach { leases.leave("service", "n-0", "office#model") }
                 test(models, stores, down, "${models.joinToString { it.type.name }}, ${down.type.name} down")
             }
         }
@@ -137,11 +131,11 @@ class AccessWalkStoresTest : AccessWalkingFixtures() {
         models: List<AggregateModel<Document>>,
         during: suspend () -> Unit,
     ) {
-        val served = models.map { "${it.type.name}@${AccessSchema.hashOf("department:integer")}" }.toSet()
-        leases.heartbeat("service", "n-0", "n-0", 30.seconds, served, "office#access")
+        val served = models.map { ModelMembership.groupOf(it.type, 1, "department:integer") }.toSet()
+        leases.heartbeat("service", "n-0", "n-0", 30.seconds, served, "office#model")
         during()
         runCatching { staying.maintain() }
-        leases.leave("service", "n-0", "office#access")
+        leases.leave("service", "n-0", "office#model")
     }
 
     @Test
@@ -185,8 +179,8 @@ class AccessWalkStoresTest : AccessWalkingFixtures() {
                 val up = models.single { it !== down }
                 models.forEach { model -> ids.forEach { stores.getValue(model.type).commit(model, it, "sales") } }
                 if (!underWay) {
-                    val completed = AccessWalk(AccessSchema.of(down), mapOf(0 to 4L), completed = true)
-                    stores.getValue(down.type).log.claim(down.type, completed, expected = null).assert().isTrue()
+                    val completed = AccessWalk.first(AccessSchema.of(down), mapOf(0 to 4L), completed = true)
+                    stores.getValue(down.type).log.replace(down.type, null, completed).assert().isTrue()
                 }
                 // A run is over after a page of one type.
                 stores.values.forEach { it.paged = true }

@@ -237,7 +237,7 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
             ).also { nodes["node-1"] = it }
             node.start()
             val leases = inMemory.opened.getValue(SHOP).leases
-            val walkers = "$SHOP#access"
+            val walkers = "$SHOP#model"
             eventually { leases.members(SHOP_SERVICE, walkers).any { it.node == "node-1" } }
 
             val thrown = runCatching { node.stop() }.exceptionOrNull()
@@ -260,7 +260,7 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
             val node = shopNode(backends) { reached += it }
             node.start()
             val leases = inMemory.opened.getValue(SHOP).leases
-            val walkers = "$SHOP#access"
+            val walkers = "$SHOP#model"
             eventually { leases.members(SHOP_SERVICE, walkers).any { it.node == "node-1" } }
 
             val thrown = runCatching { node.stop() }.exceptionOrNull()
@@ -283,7 +283,7 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
             val node = shopNode(backends)
             node.start()
             val leases = inMemory.opened.getValue(SHOP).leases
-            val walkers = "$SHOP#access"
+            val walkers = "$SHOP#model"
             eventually { leases.members(SHOP_SERVICE, walkers).any { it.node == "node-1" } }
 
             node.fatals.record(Component.SUBSCRIPTION, "$SHOP_SERVICE/$SHOP/test", OutOfMemoryError("not really"))
@@ -305,12 +305,12 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
             inMemory.backends(context).let { opened ->
                 opened.copyWith(
                     leases = object : LeaseStore by opened.leases {
-                        override suspend fun leave(service: String, node: String, membership: String) {
-                            if ("#snapshot/" in membership && !left.isCompleted) {
+                        override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean {
+                            if ("#snapshot-rebuild/" in group.name && !left.isCompleted) {
                                 leaving.complete(Unit)
                                 left.await()
                             }
-                            opened.leases.leave(service, node, membership)
+                            return opened.leases.release(group, partition, owner)
                         }
                     },
                 )
@@ -343,7 +343,7 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
             val node = shopNode(backends)
             node.start()
             val leases = inMemory.opened.getValue(SHOP).leases
-            val walkers = "$SHOP#access"
+            val walkers = "$SHOP#model"
             eventually { leases.members(SHOP_SERVICE, walkers).any { it.node == "node-1" } }
 
             node.fatals.record(Component.SUBSCRIPTION, "$SHOP_SERVICE/$SHOP/test", OutOfMemoryError("not really"))
@@ -365,13 +365,13 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
         }
     }
 
-    /** [leases] on which a context's snapshot maintenance's leave ends with a cancellation of its own. */
+    /** [leases] on which a context's snapshot maintenance's release ends with a cancellation of its own. */
     private fun snapshotsCancelToLeave(leases: LeaseStore): LeaseStore = object : LeaseStore by leases {
-        override suspend fun leave(service: String, node: String, membership: String) {
-            if ("#snapshot/" in membership) {
-                throw CancellationException("$service $membership timed out leaving")
+        override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean {
+            if ("#snapshot-rebuild/" in group.name) {
+                throw CancellationException("${group.display} timed out releasing")
             }
-            leases.leave(service, node, membership)
+            return leases.release(group, partition, owner)
         }
     }
 
@@ -399,12 +399,12 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
         leases: LeaseStore,
         failed: CompletableDeferred<Unit> = CompletableDeferred(),
     ): LeaseStore = object : LeaseStore by leases {
-        override suspend fun leave(service: String, node: String, membership: String) {
-            if ("#snapshot/" in membership) {
+        override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean {
+            if ("#snapshot-rebuild/" in group.name) {
                 failed.complete(Unit)
-                throw StopFailed("$service $membership could not be left")
+                throw StopFailed("${group.display} could not be released")
             }
-            leases.leave(service, node, membership)
+            return leases.release(group, partition, owner)
         }
     }
 

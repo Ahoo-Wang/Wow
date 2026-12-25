@@ -89,7 +89,7 @@ class ClickHouseSinkRemovedTest {
         advanced.set(true)
 
         assertThrows<SinkDestinationRemovedException> {
-            sink.stampAll(listOf(AccessStamp(ORDER.ref("tenant-1", "o-1"), mapOf("owner" to "u1"), 1, 1, 2)))
+            sink.stampAll(listOf(AccessStamp(ORDER.ref("tenant-1", "o-1"), mapOf("owner" to "u1"), 1, 1, 1, 2)))
         }.message.assert().contains("shop__order__state")
         statements.executed.assert().isEmpty()
     }

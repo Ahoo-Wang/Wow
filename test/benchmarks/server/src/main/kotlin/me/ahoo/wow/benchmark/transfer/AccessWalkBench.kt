@@ -450,7 +450,8 @@ sealed interface WalkStore : AutoCloseable {
 
         override fun unstamp(except: List<String>, walkRecord: Boolean) {
             connection.prepareStatement(
-                "UPDATE $LOG SET access = NULL, access_version = NULL WHERE aggregate_id <> ALL(?)",
+                "UPDATE $LOG SET access = NULL, access_version = NULL, access_as_of_epoch = NULL " +
+                    "WHERE aggregate_id <> ALL(?)",
             ).use {
                 it.setArray(1, connection.createArrayOf("text", except.toTypedArray()))
                 it.executeUpdate()
@@ -514,7 +515,11 @@ sealed interface WalkStore : AutoCloseable {
             database.getCollection(LOG)
                 .updateMany(
                     Filters.nin("aggregate_id", except),
-                    Updates.combine(Updates.unset("access"), Updates.unset("access_version"))
+                    Updates.combine(
+                        Updates.unset("access"),
+                        Updates.unset("access_version"),
+                        Updates.unset("access_as_of_epoch"),
+                    ),
                 )
             if (!walkRecord) database.getCollection(REGISTRY).updateMany(registry, Updates.unset("access_walk"))
         }

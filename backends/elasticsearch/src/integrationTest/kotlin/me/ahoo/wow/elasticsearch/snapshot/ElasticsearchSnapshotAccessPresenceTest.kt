@@ -83,7 +83,8 @@ class ElasticsearchSnapshotAccessPresenceTest {
             store.save(snapshot(1, mapOf("department" to null)))
             declared().assert().isEqualTo(setOf("department"))
             // #7370: the access walk rewrites the snapshot with the attribute its model declared since, null.
-            store.rewrite(snapshot(1, mapOf("department" to null, "region" to null))).assert().isTrue()
+            val tag = checkNotNull(store.load(ref)).tag
+            store.rewrite(snapshot(1, mapOf("department" to null, "region" to null)), tag).assert().isTrue()
             declared().assert().isEqualTo(setOf("department", "region"))
             presence().assert().isEqualTo(emptySet<String>())
         }

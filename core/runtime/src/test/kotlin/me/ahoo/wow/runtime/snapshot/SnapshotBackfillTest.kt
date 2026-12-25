@@ -38,6 +38,7 @@ import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
@@ -192,9 +193,15 @@ class SnapshotBackfillTest {
                 memory.loadAll(refs).also { loads.addAndGet(refs.size) }
         }
         val refs = listOf(commit("a"), commit("b"))
-        // Snapshots at the entries' versions: a write that runs loads one and finds nothing to save.
-        refs.forEach { memory.save(codec.snapshotOf(model, it, Counter(), 1, Scope.NONE, 0, 0)) }
-        memory.claim(type, 1, SnapshotFill.BACKFILL)
+        // Snapshots at the entries' versions and table's epoch: a write that runs loads one and finds nothing to save.
+        refs.forEach { memory.save(codec.snapshotOf(model, it, Counter(), 1, Scope.NONE, 0, 0, epoch = 1)) }
+        memory.prepare(type)
+        memory.replace(
+            type,
+            null,
+            SnapshotTable.of(1, rebuilding = false, backfilled = false, fill = SnapshotFill.BACKFILL)
+        )
+            .assert().isTrue()
         checkpointed(primary)
         val node = maintenance("node-2", counting)
         val running = node.prepare().single()
@@ -205,7 +212,8 @@ class SnapshotBackfillTest {
         handle(refs[0])
         loads.get().assert().isEqualTo(1)
         // Another node marks the table, as its own check of the partitions found them caught up.
-        memory.mark(type, 1, backfilled = true)
+        val table = checkNotNull(memory.table(type))
+        memory.replace(type, table, table.filled()).assert().isTrue()
         node.maintain()
         handle(refs[1])
         loads.get().assert().isEqualTo(1)

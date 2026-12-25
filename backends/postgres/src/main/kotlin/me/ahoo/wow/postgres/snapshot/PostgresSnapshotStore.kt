@@ -22,7 +22,6 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.schedule.ScheduleRule
-import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.postgres.PostgresBatches
 import me.ahoo.wow.postgres.PostgresEnsuredTables
 import me.ahoo.wow.postgres.PostgresFailures
@@ -41,13 +40,14 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.PendingSnapshots
-import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import me.ahoo.wow.spi.store.StoreCallMarks
 import org.slf4j.LoggerFactory
 import tools.jackson.core.JacksonException
@@ -55,10 +55,8 @@ import tools.jackson.databind.exc.InvalidFormatException
 import tools.jackson.databind.exc.InvalidTypeIdException
 import tools.jackson.databind.json.JsonMapper
 import java.sql.Connection
-import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.SQLException
-import java.sql.Types
 import java.util.concurrent.atomic.AtomicLong
 import javax.sql.DataSource
 
@@ -168,30 +166,50 @@ class PostgresSnapshotStore(
     internal fun missed(aggregateName: String, connection: Connection? = null): Boolean =
         if (connection == null) removed.missed(aggregateName) else removed.missed(connection, aggregateName)
 
-    override suspend fun save(snapshot: SnapshotRecord): Boolean = dispatcher.jdbc {
+    override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome = dispatcher.jdbc {
         require(snapshot.ref.type.context == context) { "${snapshot.ref} is not in context $context." }
-        removed.unless(snapshot.ref.type.name, false) { connection, tables -> saveIn(connection, tables, snapshot) }
+        removed.unless(snapshot.ref.type.name, SnapshotSaveOutcome.Refused) { connection, tables ->
+            saveIn(connection, tables, snapshot)
+        }
     }
 
-    /** The version-guarded save of [snapshot] on [connection]; a refused one marks a higher state revision stale. */
-    private fun saveIn(connection: Connection, tables: PostgresSnapshotTables, snapshot: SnapshotRecord): Boolean =
-        upsert(connection, tables.save, snapshot).also { written ->
-            if (!written) {
-                connection.prepareStatement(tables.markRefused).use { mark ->
-                    mark.setInt(1, snapshot.version)
-                    mark.setString(2, snapshot.ref.tenantId)
-                    mark.setString(3, snapshot.ref.id)
-                    mark.setInt(4, snapshot.version)
-                    mark.setInt(5, snapshot.stateRevision)
-                    mark.executeUpdate()
+    /**
+     * The version-guarded save of [snapshot] on [connection]: fast-path upsert first; when not returned, settles
+     * lower-epoch writes (`WrittenPending`) and asymmetric stale marks (`RefusedPending`) under `FOR UPDATE`.
+     */
+    private fun saveIn(
+        connection: Connection,
+        tables: PostgresSnapshotTables,
+        snapshot: SnapshotRecord,
+    ): SnapshotSaveOutcome {
+        val fast = connection.prepareStatement(tables.save).use { save ->
+            PostgresSnapshotBindings.bind(save, 0, snapshot)
+            save.executeQuery().use { rows ->
+                if (rows.next()) {
+                    rows.getInt(1)
+                    if (rows.wasNull()) SnapshotSaveOutcome.Written else SnapshotSaveOutcome.WrittenPending
+                } else {
+                    null
                 }
             }
         }
+        if (fast != null) return fast
+        return connection.prepareStatement(tables.settleUnwritten).use { settle ->
+            PostgresSnapshotBindings.bind(settle, 0, snapshot)
+            settle.executeQuery().use { rows ->
+                if (rows.next()) outcomeOf(rows.getInt(2)) else SnapshotSaveOutcome.Refused
+            }
+        }
+    }
 
-    override suspend fun rewrite(snapshot: SnapshotRecord): Boolean = dispatcher.jdbc {
+    override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean = dispatcher.jdbc {
         require(snapshot.ref.type.context == context) { "${snapshot.ref} is not in context $context." }
+        if (snapshot.version < before.version || before.epoch > snapshot.epoch) return@jdbc false
         removed.unless(snapshot.ref.type.name, false) { connection, tables ->
-            upsert(connection, tables.rewrite, snapshot)
+            connection.prepareStatement(tables.rewrite).use { update ->
+                PostgresSnapshotBindings.bindRewrite(update, snapshot, before)
+                update.executeUpdate() == 1
+            }
         }
     }
 
@@ -360,30 +378,40 @@ class PostgresSnapshotStore(
      * Saves [snapshots], of distinct refs of one aggregate type, in key order; their outcomes in order. Both
      * statements lock their rows in key order, as every concurrent batch does, so batches never deadlock.
      */
-    private class WrittenRows(val matched: Int, val set: Set<Pair<String, String>>?)
+    private class WrittenRows(
+        val matched: Int,
+        val map: Map<Pair<String, String>, SnapshotSaveOutcome>?,
+        val anyPending: Boolean,
+    )
 
     private fun readWritten(rows: ResultSet, snapshots: List<SnapshotRecord>): WrittenRows {
         var matched = 0
-        var set: HashSet<Pair<String, String>>? = null
+        var map: HashMap<Pair<String, String>, SnapshotSaveOutcome>? = null
+        var anyPending = false
         while (rows.next()) {
             val tenant = rows.getString(1)
             val id = rows.getString(2)
-            if (set == null && matched < snapshots.size) {
+            rows.getInt(3)
+            val outcome = if (rows.wasNull()) SnapshotSaveOutcome.Written else SnapshotSaveOutcome.WrittenPending
+            if (outcome === SnapshotSaveOutcome.WrittenPending) anyPending = true
+            if (map == null && !anyPending && matched < snapshots.size) {
                 val expected = snapshots[matched].ref
                 if (expected.tenantId == tenant && expected.id == id) {
                     matched++
                     continue
                 }
-                set = HashSet<Pair<String, String>>(snapshots.size).apply {
+            }
+            if (map == null) {
+                map = HashMap<Pair<String, String>, SnapshotSaveOutcome>(snapshots.size).apply {
                     for (i in 0 until matched) {
                         val ref = snapshots[i].ref
-                        add(ref.tenantId to ref.id)
+                        put(ref.tenantId to ref.id, SnapshotSaveOutcome.Written)
                     }
                 }
             }
-            set!!.add(tenant to id)
+            map[tenant to id] = outcome
         }
-        return WrittenRows(matched, set)
+        return WrittenRows(matched, map, anyPending)
     }
 
     private fun saveRows(
@@ -398,11 +426,11 @@ class PostgresSnapshotStore(
         val written = try {
             connection.prepareStatement(statement).use { save ->
                 if (arrays) {
-                    bindArrays(save, connection, snapshots)
+                    PostgresSnapshotBindings.bindArrays(save, connection, snapshots)
                 } else {
                     val width = PostgresSnapshotTables.ROW_PARAMETERS
                     for (row in snapshots.indices) {
-                        bind(save, row * width, snapshots[row])
+                        PostgresSnapshotBindings.bind(save, row * width, snapshots[row])
                     }
                 }
                 marks?.sent()
@@ -432,34 +460,39 @@ class PostgresSnapshotStore(
         snapshots: List<SnapshotRecord>,
         written: WrittenRows,
     ): List<SnapshotSaveOutcome> {
-        if (written.set == null && written.matched == snapshots.size) {
-            return List(snapshots.size) { SnapshotSaveOutcome.of(true) }
+        if (written.map == null && written.matched == snapshots.size) {
+            return List(snapshots.size) { SnapshotSaveOutcome.Written }
         }
-        val refused = if (written.set == null) {
+        val unwritten = if (written.map == null) {
             snapshots.subList(written.matched, snapshots.size)
+        } else if (written.map.size == snapshots.size) {
+            emptyList()
         } else {
-            snapshots.filter { (it.ref.tenantId to it.ref.id) !in written.set }
+            snapshots.filter { (it.ref.tenantId to it.ref.id) !in written.map }
         }
-        if (refused.isNotEmpty()) {
-            connection.prepareStatement(tables.markRefusedRows(refused.size)).use { mark ->
-                for (row in refused.indices) {
-                    val snapshot = refused[row]
-                    val at = row * MARK_PARAMETERS
-                    mark.setString(at + 1, snapshot.ref.tenantId)
-                    mark.setString(at + 2, snapshot.ref.id)
-                    mark.setInt(at + 3, snapshot.version)
-                    mark.setInt(at + 4, snapshot.stateRevision)
+        val settled = if (unwritten.isNotEmpty()) {
+            connection.prepareStatement(tables.settleUnwrittenRows).use { settle ->
+                PostgresSnapshotBindings.bindArrays(settle, connection, unwritten)
+                settle.executeQuery().use { rows ->
+                    HashMap<Pair<String, String>, SnapshotSaveOutcome>(unwritten.size).apply {
+                        while (rows.next()) {
+                            put(rows.getString(1) to rows.getString(2), outcomeOf(rows.getInt(3)))
+                        }
+                    }
                 }
-                mark.executeUpdate()
             }
-        }
-        return if (written.set == null) {
-            List(snapshots.size) { SnapshotSaveOutcome.of(it < written.matched) }
         } else {
-            List(snapshots.size) {
-                val ref = snapshots[it].ref
-                SnapshotSaveOutcome.of((ref.tenantId to ref.id) in written.set)
+            emptyMap()
+        }
+        return List(snapshots.size) { index ->
+            val ref = snapshots[index].ref
+            val key = ref.tenantId to ref.id
+            val fast = if (written.map == null) {
+                if (index < written.matched) SnapshotSaveOutcome.Written else null
+            } else {
+                written.map[key]
             }
+            fast ?: settled[key] ?: SnapshotSaveOutcome.Refused
         }
     }
 
@@ -469,97 +502,15 @@ class PostgresSnapshotStore(
         tables: PostgresSnapshotTables,
         snapshot: SnapshotRecord,
     ): SnapshotSaveOutcome = try {
-        SnapshotSaveOutcome.of(saveIn(connection, tables, snapshot))
+        saveIn(connection, tables, snapshot)
     } catch (failure: SQLException) {
         SnapshotSaveOutcome.Failed(PostgresFailures.refusedOrThrow(failure))
     }
 
-    /** Runs the upsert [statement] of [snapshot]; whether it wrote the row. */
-    private fun upsert(connection: Connection, statement: String, snapshot: SnapshotRecord): Boolean =
-        connection.prepareStatement(statement).use { save ->
-            bind(save, 0, snapshot)
-            save.executeQuery().use { rows -> rows.next() }
-        }
-
-    /** Sets the parameters of [snapshot]'s row, the [PostgresSnapshotTables.ROW_PARAMETERS] after [offset]. */
-    private fun bind(save: PreparedStatement, offset: Int, snapshot: SnapshotRecord) {
-        save.setString(offset + 1, snapshot.ref.tenantId)
-        save.setString(offset + 2, snapshot.ref.id)
-        save.setInt(offset + 3, snapshot.version)
-        save.setString(offset + 4, snapshot.schemaFingerprint)
-        save.setString(offset + 5, snapshot.state)
-        save.setNullableString(offset + 6, snapshot.scope.ownerId)
-        save.setNullableString(offset + 7, snapshot.scope.spaceId)
-        save.setBoolean(offset + 8, snapshot.deleted)
-        save.setLong(offset + 9, snapshot.firstEventTime)
-        save.setLong(offset + 10, snapshot.lastEventTime)
-        save.setString(offset + 11, AccessValues.text(snapshot.access))
-        save.setNullableString(offset + 12, snapshot.operator?.let(PostgresOperators::encode))
-        save.setNullableString(offset + 13, snapshot.firstOperator?.let(PostgresOperators::encode))
-        save.setNullableString(offset + 14, snapshot.schedules.takeIf { it.isNotEmpty() }?.let(::encodeSchedules))
-        save.setInt(offset + 15, snapshot.stateRevision)
-        if (snapshot.incomplete) {
-            save.setInt(offset + 16, snapshot.version)
-        } else {
-            save.setNull(offset + 16, Types.INTEGER)
-        }
-    }
-
-    /** [snapshots] as one array per column, in their order ([PostgresSnapshotTables.saveRowsArrays]). */
-    private fun bindArrays(save: PreparedStatement, connection: Connection, snapshots: List<SnapshotRecord>) {
-        val size = snapshots.size
-        val tenantIds = arrayOfNulls<String>(size)
-        val aggregateIds = arrayOfNulls<String>(size)
-        val versions = arrayOfNulls<Int>(size)
-        val fingerprints = arrayOfNulls<String>(size)
-        val states = arrayOfNulls<String>(size)
-        val ownerIds = arrayOfNulls<String>(size)
-        val spaceIds = arrayOfNulls<String>(size)
-        val deleted = arrayOfNulls<Boolean>(size)
-        val firstEventTimes = arrayOfNulls<Long>(size)
-        val lastEventTimes = arrayOfNulls<Long>(size)
-        val accesses = arrayOfNulls<String>(size)
-        val operators = arrayOfNulls<String>(size)
-        val firstOperators = arrayOfNulls<String>(size)
-        val schedules = arrayOfNulls<String>(size)
-        val stateRevisions = arrayOfNulls<Int>(size)
-        val staleVersions = arrayOfNulls<Int>(size)
-        for (i in 0 until size) {
-            val snapshot = snapshots[i]
-            val ref = snapshot.ref
-            tenantIds[i] = ref.tenantId
-            aggregateIds[i] = ref.id
-            versions[i] = snapshot.version
-            fingerprints[i] = snapshot.schemaFingerprint
-            states[i] = snapshot.state
-            ownerIds[i] = snapshot.scope.ownerId
-            spaceIds[i] = snapshot.scope.spaceId
-            deleted[i] = snapshot.deleted
-            firstEventTimes[i] = snapshot.firstEventTime
-            lastEventTimes[i] = snapshot.lastEventTime
-            accesses[i] = AccessValues.text(snapshot.access)
-            operators[i] = snapshot.operator?.let(PostgresOperators::encode)
-            firstOperators[i] = snapshot.firstOperator?.let(PostgresOperators::encode)
-            schedules[i] = snapshot.schedules.takeIf { it.isNotEmpty() }?.let(::encodeSchedules)
-            stateRevisions[i] = snapshot.stateRevision
-            staleVersions[i] = snapshot.version.takeIf { snapshot.incomplete }
-        }
-        save.setArray(1, connection.createArrayOf("text", tenantIds))
-        save.setArray(2, connection.createArrayOf("text", aggregateIds))
-        save.setArray(3, connection.createArrayOf("int4", versions))
-        save.setArray(4, connection.createArrayOf("text", fingerprints))
-        save.setArray(5, connection.createArrayOf("text", states))
-        save.setArray(6, connection.createArrayOf("text", ownerIds))
-        save.setArray(7, connection.createArrayOf("text", spaceIds))
-        save.setArray(8, connection.createArrayOf("bool", deleted))
-        save.setArray(9, connection.createArrayOf("int8", firstEventTimes))
-        save.setArray(10, connection.createArrayOf("int8", lastEventTimes))
-        save.setArray(11, connection.createArrayOf("text", accesses))
-        save.setArray(12, connection.createArrayOf("text", operators))
-        save.setArray(13, connection.createArrayOf("text", firstOperators))
-        save.setArray(14, connection.createArrayOf("text", schedules))
-        save.setArray(15, connection.createArrayOf("int4", stateRevisions))
-        save.setArray(16, connection.createArrayOf("int4", staleVersions))
+    private fun outcomeOf(code: Int): SnapshotSaveOutcome = when (code) {
+        PostgresSnapshotTables.OUTCOME_WRITTEN -> SnapshotSaveOutcome.Written
+        PostgresSnapshotTables.OUTCOME_WRITTEN_PENDING -> SnapshotSaveOutcome.WrittenPending
+        else -> SnapshotSaveOutcome.RefusedPending
     }
 
     override suspend fun markStale(ref: AggregateRef): Boolean = dispatcher.jdbc {
@@ -576,87 +527,60 @@ class PostgresSnapshotStore(
     /** Each step a dispatcher call and a connection of its own, so a node that stops waits for one step only. */
     override suspend fun pending(
         type: AggregateType,
-        revision: Int,
+        epoch: Int,
         after: AggregateRef?,
         limit: Int,
-    ): List<AggregateRef> = PendingSnapshots.scan(after, limit) { last, keys ->
+    ): List<PendingSnapshot> = PendingSnapshots.scan(after, limit) { last, keys ->
         dispatcher.jdbc {
             require(type.context == context) { "$type is not in context $context." }
             removed.unless(type.name, null) { connection, tables ->
-                tables.pendingStep(connection, type, revision, last, keys)
+                tables.pendingStep(connection, type, epoch, last, keys)
+            }
+        }
+    }
+
+    override suspend fun prepare(type: AggregateType) {
+        dispatcher.jdbc {
+            require(type.context == context) { "$type is not in context $context." }
+            dataSource.autoCommitted { connection ->
+                val t = PostgresSnapshotTables(context, type.name)
+                if (t.schema(connection, ddl)) {
+                    created.getIfPresent(type.name) { t }
+                }
             }
         }
     }
 
     override suspend fun table(type: AggregateType): SnapshotTable? = dispatcher.jdbc {
         require(type.context == context) { "$type is not in context $context." }
-        dataSource.autoCommitted { connection -> tables(connection, type.name).recorded(connection) }?.also { table ->
+        dataSource.autoCommitted { connection ->
+            val t = PostgresSnapshotTables(context, type.name)
+            t.registry(connection, ddl)
+            if (ddl.checks) {
+                if (t.removedUnder(connection, store)) removed.found(type.name)
+            } else if (!PostgresFormat.finds(connection, PostgresSnapshotTables.TABLES)) {
+                return@autoCommitted null
+            }
+            t.recorded(connection)
+        }?.also { table ->
             // A record says removed whatever is there now: a table put back is not served, one renewed is again.
             if (table.removed) removed.found(type.name) else removed.served(type.name)
         }
     }
 
-    override suspend fun claim(
-        type: AggregateType,
-        revision: Int,
-        fill: SnapshotFill,
-        lower: Boolean,
-    ): SnapshotTable = dispatcher.jdbc {
-        require(type.context == context) { "$type is not in context $context." }
-        require(revision >= 1) { "A state revision starts at 1." }
-        dataSource.autoCommitted { connection ->
-            val tables = tables(connection, type.name)
-            connection.prepareStatement(tables.claim).use { claim ->
-                claim.setString(1, tables.base)
-                claim.setInt(2, revision)
-                claim.setBoolean(3, revision != 1)
-                claim.setString(4, WireNames.of(fill))
-                claim.setBoolean(5, lower)
-                claim.executeQuery().use { rows -> if (rows.next()) PostgresSnapshotTables.tableOf(rows) else null }
-            } ?: checkNotNull(tables.recorded(connection))
-        }
-    }
-
-    /**
-     * Makes [type]'s table when it is missing, as at a first use, then resets its record while its generation is
-     * below [generation] (`SnapshotRebuildStore.renew`), on one connection; the record after, or null when it has none.
-     */
-    override suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? = dispatcher.jdbc {
-        require(type.context == context) { "$type is not in context $context." }
-        dataSource.autoCommitted { connection ->
-            val tables = tables(connection, type.name)
-            val recorded = tables.recorded(connection) ?: return@autoCommitted null
-            if (recorded.generation >= generation) return@autoCommitted recorded
-            // The table before the record: a reset record never stands over a missing table.
-            tables.schema(connection, ddl)
-            tables.renewed(connection, generation) ?: tables.recorded(connection)
-        }?.also { table -> if (!table.removed) removed.served(type.name) }
-    }
-
-    override suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? =
+    override suspend fun replace(type: AggregateType, before: SnapshotTable?, after: SnapshotTable): Boolean =
         dispatcher.jdbc {
             require(type.context == context) { "$type is not in context $context." }
-            dataSource.autoCommitted { tables(it, type.name).markBackfilled(it, revision, generation) }
-        }
-
-    override suspend fun mark(
-        type: AggregateType,
-        revision: Int,
-        rebuilding: Boolean?,
-        backfilled: Boolean?,
-    ): SnapshotTable? = dispatcher.jdbc {
-        require(type.context == context) { "$type is not in context $context." }
-        dataSource.autoCommitted { connection ->
-            val tables = tables(connection, type.name)
-            connection.prepareStatement(tables.mark).use { mark ->
-                mark.setNullableBoolean(1, rebuilding)
-                mark.setNullableBoolean(2, backfilled)
-                mark.setString(3, tables.base)
-                mark.setInt(4, revision)
-                mark.executeQuery().use { rows -> if (rows.next()) PostgresSnapshotTables.tableOf(rows) else null }
+            dataSource.autoCommitted { connection ->
+                val t = PostgresSnapshotTables(context, type.name)
+                t.registry(connection, ddl)
+                t.replace(connection, before, after)
+            }.also { replaced ->
+                if (replaced) {
+                    if (after.removed) removed.found(type.name) else removed.served(type.name)
+                }
             }
         }
-    }
 
     // Interruptible: the kernel gives up on a load past its timeout, and the read ends with it.
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = dispatcher.jdbcRead {
@@ -730,21 +654,12 @@ class PostgresSnapshotStore(
             firstOperator = row.getString(prefix + "first_operator")?.let(PostgresOperators::decode),
             schedules = schedules,
             stateRevision = row.getInt(prefix + "state_revision"),
+            epoch = row.getInt(prefix + "claim_epoch"),
+            staleVersion = row.getInt(prefix + "stale_version").takeUnless { row.wasNull() },
         )
     }
 
-    private fun PreparedStatement.setNullableString(index: Int, value: String?) {
-        if (value == null) setNull(index, Types.VARCHAR) else setString(index, value)
-    }
-
-    private fun PreparedStatement.setNullableBoolean(index: Int, value: Boolean?) {
-        if (value == null) setNull(index, Types.BOOLEAN) else setBoolean(index, value)
-    }
-
     internal companion object {
-        /** The parameters of one refused snapshot's row of [PostgresSnapshotTables.markRefusedRows]. */
-        const val MARK_PARAMETERS = 4
-
         /** [catchUpWritesInFlight] with a pool of 32 connections or more. */
         const val CATCH_UP_WRITES_IN_FLIGHT = 8
 

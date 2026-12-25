@@ -80,9 +80,9 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
             return flow { throw failure }
         }
 
-        override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int): Int {
-            stamp?.takeIf { ref.id == "b" }?.let { throw it }
-            return log.stamp(ref, access, asOf, from, until)
+        override suspend fun stamp(stamp: AccessStamp): Int {
+            this.stamp?.takeIf { stamp.ref.id == "b" }?.let { throw it }
+            return log.stamp(stamp)
         }
     }
 
@@ -252,13 +252,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
         unstamped(log, listOf("a", "b", "c"), "finance")
         val stampedRefs = ArrayList<String>()
         val target = object : AccessStamps {
-            override suspend fun stamp(
-                ref: AggregateRef,
-                access: Map<String, Any?>,
-                asOf: Int,
-                from: Int,
-                until: Int,
-            ): Int = 0
+            override suspend fun stamp(stamp: AccessStamp): Int = 0
 
             override suspend fun stampAll(stamps: List<AccessStamp>): Int {
                 if (stamps.any { it.ref.id == "b" }) {
@@ -286,13 +280,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
             val written = ArrayList<List<String>>()
             var failing = true
             val target = object : AccessStamps {
-                override suspend fun stamp(
-                    ref: AggregateRef,
-                    access: Map<String, Any?>,
-                    asOf: Int,
-                    from: Int,
-                    until: Int,
-                ): Int = 0
+                override suspend fun stamp(stamp: AccessStamp): Int = 0
 
                 override suspend fun stampAll(stamps: List<AccessStamp>): Int {
                     if (stamps.size > 1 && failing) throw failure
@@ -317,13 +305,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
         val log = InMemoryEventLog()
         unstamped(log, listOf("b"), "finance")
         val target = object : AccessStamps {
-            override suspend fun stamp(
-                ref: AggregateRef,
-                access: Map<String, Any?>,
-                asOf: Int,
-                from: Int,
-                until: Int,
-            ): Int = 0
+            override suspend fun stamp(stamp: AccessStamp): Int = 0
 
             override suspend fun stampAll(stamps: List<AccessStamp>): Int {
                 throw StorageRefusedException("bad mapping for single aggregate page")
@@ -347,13 +329,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
             walking.target(
                 type,
                 object : AccessStamps {
-                    override suspend fun stamp(
-                        ref: AggregateRef,
-                        access: Map<String, Any?>,
-                        asOf: Int,
-                        from: Int,
-                        until: Int,
-                    ): Int = stamps().also { taken += ref }
+                    override suspend fun stamp(stamp: AccessStamp): Int = stamps().also { taken += stamp.ref }
                 },
             )
         }

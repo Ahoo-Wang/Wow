@@ -43,7 +43,7 @@ class SnapshotRefusalTest : ServiceNodeFixtures() {
     private val attempts = AtomicInteger()
 
     private val store = object : SnapshotStore by stored {
-        override suspend fun save(snapshot: SnapshotRecord): Boolean {
+        override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
             if (snapshot.ref.id == REFUSED) {
                 attempts.incrementAndGet()
                 throw StorageRefusedException("The store refused ${snapshot.ref}.")
@@ -57,7 +57,7 @@ class SnapshotRefusalTest : ServiceNodeFixtures() {
                     attempts.incrementAndGet()
                     SnapshotSaveOutcome.Failed(StorageRefusedException("The store refused ${snapshot.ref}."))
                 } else {
-                    SnapshotSaveOutcome.of(stored.save(snapshot))
+                    stored.save(snapshot)
                 }
             }
     }

@@ -23,8 +23,9 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * schema (written before the log kept attributes, imported, or before the model declared what it declares now).
  *
  * The log pages the type's aggregates ([aggregates]) and keeps each type's walk beside the type in its registry
- * ([walk]): the access schema it is of, the log's heads when it was claimed, how far it is. Claims are compare-and-set
- * by schema ([claim]), so concurrent claims leave one walk.
+ * ([walk]): the access schema it is of, its monotonic claim epoch, the log's heads when it was claimed, how far it is,
+ * and how many crossings of another schema have been recorded against it. Updates are whole-record compare-and-set
+ * ([replace]), so concurrent claims and advances serialize cleanly.
  *
  * None of these creates the store of a type's history (its collection, its table): a type the log holds none of
  * ([holds]) has nothing to walk, and its first append creates its store as it would without walks. The step that
@@ -44,29 +45,15 @@ interface AccessWalks : AccessStamps {
      */
     suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage
 
-    /** The walk of [type] as the log records it; null before any [claim]. */
+    /** Linearizable read of [type]'s recorded walk; null before any first claim ([replace] from null). */
     suspend fun walk(type: AggregateType): AccessWalk?
 
     /**
-     * Records [walk], a new walk of [type], in place of the recorded one when that is of the schema [expected], or
-     * when none is recorded and [expected] is null; returns whether it did. It records none of a type the log
-     * [holds] no store of: the walk is kept beside the type's store.
+     * Atomically replaces [type]'s recorded walk with [after] when every field of the recorded walk equals [before]
+     * (or inserts [after] when [before] is null and none is recorded); returns whether it did. Records nothing and
+     * returns false for a type the log [holds] no store of.
      */
-    suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean
-
-    /**
-     * Records how far the walk of [type] is: the page it is past ([cursor]), the aggregates [walked], and whether it
-     * is [completed], in place of [expected] while the recorded walk still equals [expected] and is not completed;
-     * returns false, recording nothing, when [expected] is already completed or when the recorded walk moved on
-     * (another node advanced or completed it after this node's lease lapsed, or another walk was claimed).
-     */
-    suspend fun advance(
-        type: AggregateType,
-        expected: AccessWalk,
-        cursor: String?,
-        walked: Long,
-        completed: Boolean,
-    ): Boolean
+    suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean
 
     /**
      * Tells the log the access schema its node serves for each type of [schemas], before it creates any of their
@@ -75,12 +62,11 @@ interface AccessWalks : AccessStamps {
      * holds was committed with its attributes, so there is nothing to walk. A store that exists keeps its walk, and a
      * log no node told (an importer's, a tool's) records none: its types' walks are claimed as before. Without this
      * call a log records none.
-     *
-     * A store created during a rolling deployment that changes the type's access schema is, as a rule, walked once the
-     * other version's nodes are gone: a node that saw one serve the type claims the walk recorded so again. An access
-     * revision raised to a number no version has run with always walks it.
      */
     fun serve(schemas: Map<AggregateType, String>)
+
+    /** Runs [block] with no read of this log older than the linearizable claim read it is given. */
+    suspend fun <T> afterClaim(type: AggregateType, block: suspend (AccessWalk?) -> T): T = block(walk(type))
 }
 
 /** A page of a type's aggregates ([AccessWalks.aggregates]), and the cursor of the next one; null after the last. */
@@ -108,18 +94,36 @@ data class AggregatePage(val refs: List<AggregateRef>, val next: String?) {
 
 /**
  * The walk of one aggregate type, as its log records it ([AccessWalks.walk]): [schema], the type's access schema it
- * stamps with; [heads], each partition's frontier when it was claimed ([me.ahoo.wow.spi.log.EventLog.frontier]), which
- * bound the streams it stamps (later ones are the follower's); [cursor], the page of aggregates it is past (null: none
- * yet); [walked], the aggregates it stamped; whether it is [completed].
+ * stamps with; [epoch], its monotonic claim epoch starting at 1; [heads], each partition's frontier when it was
+ * claimed ([me.ahoo.wow.spi.log.EventLog.frontier]), which bound the streams it stamps (later ones are the follower's);
+ * [cursor], the page of aggregates it is past (null: none yet); [walked], the aggregates it stamped; whether it is
+ * [completed]; and [crossings], joins of another schema since this claim (above 0, it is claimed again once foreign
+ * members have left).
  */
 @InternalWowApi
 data class AccessWalk(
     val schema: String,
+    val epoch: Int,
     val heads: Map<Int, Long>,
     val cursor: String? = null,
     val walked: Long = 0,
     val completed: Boolean = false,
+    /** Joins of another schema since this claim: above 0, it is claimed again once they have left. */
+    val crossings: Int = 0,
 ) {
+    init {
+        require(epoch >= 1) { "An access walk's claim epoch starts at 1." }
+        require(walked >= 0) { "Walked count is never negative." }
+        require(crossings >= 0) { "Crossings count is never negative." }
+    }
+
+    /** Claims a new walk for [schema] over [heads], raising [epoch] by 1 and resetting progress and [crossings]. */
+    fun claimed(schema: String, heads: Map<Int, Long>, completed: Boolean = false): AccessWalk =
+        AccessWalk(schema, Math.addExact(epoch, 1), heads, completed = completed)
+
+    /** Records a join of another schema against this claim, raising [crossings] by 1. */
+    fun joined(): AccessWalk = copy(crossings = crossings + 1)
+
     @InternalWowApi
     companion object {
         /**
@@ -129,10 +133,14 @@ data class AccessWalk(
          */
         const val IMPORTING: String = "wow.import"
 
+        /** The first walk claimed for [schema] over [heads], at epoch 1. */
+        fun first(schema: String, heads: Map<Int, Long>, completed: Boolean = false): AccessWalk =
+            AccessWalk(schema, epoch = 1, heads = heads, completed = completed)
+
         /**
          * The walk the creation of a type's store records for [schema], the one its log [AccessWalks.serve]:
-         * completed, with nothing walked and no heads.
+         * epoch 1, completed, with nothing walked and no heads.
          */
-        fun created(schema: String): AccessWalk = AccessWalk(schema, emptyMap(), completed = true)
+        fun created(schema: String): AccessWalk = AccessWalk(schema, epoch = 1, heads = emptyMap(), completed = true)
     }
 }

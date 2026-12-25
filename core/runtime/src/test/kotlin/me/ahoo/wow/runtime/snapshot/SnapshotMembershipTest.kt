@@ -34,11 +34,13 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.runtime.access.ModelMembership
 import me.ahoo.wow.runtime.clockOf
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
@@ -80,8 +82,8 @@ class SnapshotMembershipTest {
         var duringRewrite: suspend (SnapshotRecord) -> Unit = {}
 
         override val rebuilds = object : SnapshotRebuildStore by memory {
-            override suspend fun rewrite(snapshot: SnapshotRecord): Boolean =
-                memory.rewrite(snapshot).also { duringRewrite(snapshot) }
+            override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean =
+                memory.rewrite(snapshot, before).also { duringRewrite(snapshot) }
         }
     }
 
@@ -106,8 +108,10 @@ class SnapshotMembershipTest {
         }
     }
 
-    private suspend fun LeaseStore.membersOf(revision: Int) =
-        members(GROUP.service, "${GROUP.name}#snapshot/${type.name}@$revision")
+    private suspend fun LeaseStore.membersOf(revision: Int): List<Member> {
+        val target = ModelMembership.groupOf(type, revision, "")
+        return members(GROUP.service, "${GROUP.name}#model").filter { target in it.groups }
+    }
 
     private fun TestScope.maintenance(revision: Int, store: SnapshotStore, node: String, leases: LeaseStore) =
         SnapshotMaintenance(
@@ -164,15 +168,15 @@ class SnapshotMembershipTest {
             // node-1 found node-2 still a member: no rollback to revision 1 while node-2 rebuilds.
             duringTheCall!!.revision.assert().isEqualTo(2)
             // Its rebuild lease, of the same TTL, expired in that call: the run stopped after its page, the table
-            // still claimed at 2, and node-2's next round ends the rebuild there.
+            // still claimed at 2; once node-1 drains, node-2's next round seals the rebuild there.
             store.memory.table(type)!!.revision.assert().isEqualTo(2)
+            older.stop()
             raised.maintain()
             store.memory.table(type)!!.let {
                 it.revision.assert().isEqualTo(2)
                 it.rebuilding.assert().isFalse()
             }
             refs.forEach { store.load(it)!!.stateRevision.assert().isEqualTo(2) }
-            older.stop()
             raised.stop()
         }
 

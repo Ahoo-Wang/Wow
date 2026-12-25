@@ -418,7 +418,7 @@ class OtelObserverTest {
         tags(WowMetrics.TAIL_READS.name, WowMetrics.REASON).assert()
             .containsExactly("backstop", "gap", "idle", "overflow", "scheduled", "start")
         tags(WowMetrics.STORE_FALLBACKS.name, WowMetrics.CAPABILITY).assert()
-            .containsExactly("snapshot-load", "snapshot-rebuild", "snapshot-tail-read")
+            .containsExactly("snapshot-load", "snapshot-tail-read")
         tags(WowMetrics.STORE_FALLBACKS.name, WowMetrics.REASON).assert()
             .containsExactly("failed", "skipped", "timed-out", "unsupported")
         telemetry.meters.find(WowMetrics.SNAPSHOT_LOAD_DURATION.name).timers()

@@ -114,16 +114,17 @@ class MongoAccessNullMarkerTest {
             .getCollection(MongoSnapshotStore.collectionName(context, type.name))
 
         store.save(snapshot(type, "d-1", 1, mapOf("region" to null, "department" to null, "level" to 2L)))
-            .assert().isTrue()
+            .written.assert().isTrue()
         marker(collection, "d-1").assert().containsExactly("department", "region")
         store.save(snapshot(type, "d-1", 2, mapOf("region" to "eu", "department" to null, "level" to 2L)))
-            .assert().isTrue()
+            .written.assert().isTrue()
         marker(collection, "d-1").assert().containsExactly("department")
         store.save(snapshot(type, "d-1", 3, mapOf("region" to "eu", "department" to "sales", "level" to 2L)))
-            .assert().isTrue()
+            .written.assert().isTrue()
         marker(collection, "d-1").assert().isNull()
-        // The access walk's rewrite writes it too, and saveAll does as well.
-        store.rewrite(snapshot(type, "d-1", 3, mapOf("region" to "eu", "department" to "sales", "level" to null)))
+        // The rebuild's rewrite writes it too, and saveAll does as well.
+        val tag = checkNotNull(store.load(type.ref("tenant", "d-1"))).tag
+        store.rewrite(snapshot(type, "d-1", 3, mapOf("region" to "eu", "department" to "sales", "level" to null)), tag)
             .assert().isTrue()
         marker(collection, "d-1").assert().containsExactly("level")
         store.saveAll(listOf(snapshot(type, "d-2", 1, mapOf("region" to null)))).single().written.assert().isTrue()
@@ -139,8 +140,10 @@ class MongoAccessNullMarkerTest {
                 .also { it.createCollection(type.name) }
             val collection = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
                 .getCollection(MongoSnapshotStore.collectionName(context, type.name))
-            store.save(snapshot(type, "d-1", 1, mapOf("region" to null, "department" to "sales"))).assert().isTrue()
-            store.save(snapshot(type, "d-2", 1, mapOf("department" to "hr"))).assert().isTrue()
+            store.save(
+                snapshot(type, "d-1", 1, mapOf("region" to null, "department" to "sales"))
+            ).written.assert().isTrue()
+            store.save(snapshot(type, "d-2", 1, mapOf("department" to "hr"))).written.assert().isTrue()
 
             val storage = MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, context)
             val schema = schemaOf(type, storage)
@@ -195,8 +198,8 @@ class MongoAccessNullMarkerTest {
         val context = MongoLogFixture.newContext("metricnull")
         val type = AggregateType(context, "document")
         val store = MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, context)
-        store.save(snapshot(type, "d-1", 1, mapOf("region" to null, "department" to "sales"))).assert().isTrue()
-        store.save(snapshot(type, "d-2", 1, mapOf("department" to "hr"))).assert().isTrue()
+        store.save(snapshot(type, "d-1", 1, mapOf("region" to null, "department" to "sales"))).written.assert().isTrue()
+        store.save(snapshot(type, "d-2", 1, mapOf("department" to "hr"))).written.assert().isTrue()
         val storage = MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, context)
         val schema = schemaOf(type, storage)
         val region = QueryField("access.region")

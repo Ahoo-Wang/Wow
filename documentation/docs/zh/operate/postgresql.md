@@ -41,7 +41,7 @@ spring:
 | `wow_log_partition__<context>` | 上下文日志的每个分区一行计数器 |
 | `wow_log_aggregate` | 每个上下文的日志有哪些聚合表 |
 | `wow_snapshot__<context>__<aggregate>` | 每个聚合一行：它最新的快照，状态和访问属性为 `jsonb`，直接在原处查询 |
-| `wow_snapshot_table` | 每张快照表保存的状态修订号、是否已追上日志、由谁从日志开头填充它，以及它上一次被填充时的代数 |
+| `wow_snapshot_table` | 每张快照表保存的状态修订号、访问模式、认领纪元与标记计数、是否已追上日志、由谁从日志开头填充它，以及它上一次被填充时的代数 |
 | `wow_timer__<context>__<aggregate>` | 一种聚合类型的定时命令，每个定时器一行，位于其属主的分区 |
 | `wow_timer_aggregate` | 每个上下文有哪些定时器表；到期读取在一条语句中合并它们 |
 | `wow_checkpoint`、`wow_lease`、`wow_lease_member` | 每个订阅进行到哪里（所读主题的每一代分开记），以及哪个节点拥有哪个分区 |
@@ -84,14 +84,14 @@ SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
 
 **登记表是数据。** 尾读只在 `wow_log_aggregate` 里找一个上下文的日志表，定时循环只在 `wow_timer_aggregate` 里找它的定时表。无论 `wow.ddl` 取什么值，存储在启动时都会读取登记表，并在发现一张已有的表在那里没有记录时于第一次使用时写入这条记录，所以账户需要这两张表的 `SELECT` 和 `INSERT` 权限。手工应用的 schema（比如只复制了 schema 的数据库副本）有登记表本身，却没有其中的记录。`validate` 与 `none` 写不进记录时拒绝这张表，并说出是哪张登记表：给账户授予那里的 `INSERT` 权限，存储下一次使用时自己写入这条记录。不要手工插入。尾读停在计数器已经越过的序号上（没有一张已登记的表持有这个条目）达 30 秒时发出警告，说出分区与序号；等待满一分钟后，节点的 `subscriptions` 健康检查也会将该订阅报告为 `DEGRADED`，并在 `waiting` 下列出该分区（[健康](./observability#health)）。
 
-**访问遍历与盖章需要 `UPDATE` 权限。** 日志存储在 `wow_log_aggregate` 里认领并推进每个聚合类型的访问遍历，所以节点的账户需要对 `wow_log_aggregate`（或它的 `access_walk` 列）拥有 `UPDATE` 权限。每次为事件流盖章（访问遍历的和订阅 `wow.access` 的）都会更新其类型的日志表（`wow_log__<context>__<aggregate>`），所以账户对日志表（或它们的 `access` 和 `access_version` 列）同样需要 `UPDATE` 权限；而追加本身除了日志表上的 `INSERT` 和 `SELECT` 之外，还需要上下文分区计数器表（`wow_log_partition__<context>`）上的 `SELECT` 和 `UPDATE` 权限。无论 `wow.ddl` 取什么值，节点每次启动时（以待命方式启动也一样）都会通过 `has_column_privilege` 检查 `wow_log_aggregate` 以及它所遍历类型中每张已存在的日志表——什么都不写、不加表锁也不创建表，尚未建出的日志表留给第一次使用时处理。缺少其中任何一项都会拒绝启动，并写明表名、`UPDATE` 权限和本上下文的类型：没有它们，遍历永远无法完成，较早的事件流会保留写入时的访问属性（[重建与重放](./replay#access-attributes)）。工具的日志（例如 `migrate-data` 的）不做这项检查。运行中的节点被收回这项权限时，认领、推进与盖章都会因 `42501` 失败，写明表名、所需权限和类型，节点下次启动时会拒绝启动。
+**访问遍历与盖章需要 `UPDATE` 权限。** 日志存储在 `wow_log_aggregate` 里认领并推进每个聚合类型的访问遍历，所以节点的账户需要对 `wow_log_aggregate`（或它的 `access_walk` 列）拥有 `UPDATE` 权限。每次为事件流盖章（访问遍历的和订阅 `wow.access` 的）都会更新其类型的日志表（`wow_log__<context>__<aggregate>`），所以账户对日志表（或它们的 `access`、`access_version` 和 `access_as_of_epoch` 列）同样需要 `UPDATE` 权限；而追加本身除了日志表上的 `INSERT` 和 `SELECT` 之外，还需要上下文分区计数器表（`wow_log_partition__<context>`）上的 `SELECT` 和 `UPDATE` 权限。无论 `wow.ddl` 取什么值，节点每次启动时（以待命方式启动也一样）都会通过 `has_column_privilege` 检查 `wow_log_aggregate` 以及它所遍历类型中每张已存在的日志表——什么都不写、不加表锁也不创建表，尚未建出的日志表留给第一次使用时处理。缺少其中任何一项都会拒绝启动，并写明表名、`UPDATE` 权限和本上下文的类型：没有它们，遍历永远无法完成，较早的事件流会保留写入时的访问属性（[重建与重放](./replay#access-attributes)）。工具的日志（例如 `migrate-data` 的）不做这项检查。运行中的节点被收回这项权限时，认领、推进与盖章都会因 `42501` 失败，写明表名、所需权限和类型，节点下次启动时会拒绝启动。
 
 **`validate` 下的最小权限。** 在 `wow.ddl: validate` 下运行事件日志的账户需要：
 
 - schema 上的 `USAGE`、数据库上的 `TEMPORARY`（供 `validate` 建临时表校验 schema），以及 `wow_format` 上的 `SELECT`；
 - 两张登记表（`wow_log_aggregate` 和 `wow_timer_aggregate`）上的 `SELECT` 和 `INSERT`，以及 `wow_log_aggregate`（或其 `access_walk` 列）上的 `UPDATE`（供访问遍历）；
 - `wow_log_partition__<context>` 上的 `SELECT` 和 `UPDATE`（启动时校验分区计数器完整覆盖 `0..partitions-1` 并探测本上下文日志表中缺失分区或更高分区的遗留条目——当 `0..partitions-1` 计数器齐全时，缺少 `SELECT` 权限的日志表会记录警告并跳过，保留追加时的按类型权限拒绝，而计数器缺失或为空时会拒绝不可读的表并指出需授予 `SELECT`；尾读读取计数器，且每次追加都会递增分区序号计数器）；
-- 每张日志表（`wow_log__<context>__<aggregate>`）上的 `INSERT` 和 `SELECT`，以及 `UPDATE`（或列级 `UPDATE (access, access_version)`）供访问属性盖章。
+- 每张日志表（`wow_log__<context>__<aggregate>`）上的 `INSERT` 和 `SELECT`，以及 `UPDATE`（或列级 `UPDATE (access, access_version, access_as_of_epoch)`）供访问属性盖章。
 
 服务用到的其他存储（`wow_snapshot__…`、`wow_snapshot_table`、`wow_timer__…`、`wow_checkpoint`、`wow_lease`、`wow_lease_member`、`wow_failure_ledger`、`wow_reservation__…`）需要各自表上的 `SELECT`、`INSERT`、`UPDATE` 和 `DELETE` 权限。`wow_database_life` 需要 `SELECT` 和 `INSERT`。
 

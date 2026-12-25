@@ -100,6 +100,7 @@ internal object ElasticsearchSnapshotIndex {
               "state": { "type": "object", "dynamic": false },
               "schema_fingerprint": { "type": "keyword", "index": false, "doc_values": false },
               "state_revision": { "type": "integer" },
+              "claim_epoch": { "type": "integer" },
               "stale_version": { "type": "integer" }
             }
           }

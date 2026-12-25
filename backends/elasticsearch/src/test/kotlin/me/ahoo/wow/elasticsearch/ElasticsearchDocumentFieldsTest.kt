@@ -32,7 +32,7 @@ import org.junit.jupiter.api.Test
 
 /** The fields a document of this format names, read and written without a pre-release's default (D414). */
 class ElasticsearchDocumentFieldsTest {
-    private fun record(accessVersion: Int?) = StateEventRecord.of(
+    private fun record(accessVersion: Int?, accessEpoch: Int = 0) = StateEventRecord.of(
         AggregateType("shop", "order").ref("tenant", "o-1"),
         3,
         commandId = "c-1",
@@ -42,23 +42,29 @@ class ElasticsearchDocumentFieldsTest {
         events = listOf(StateEventPayload.of("shop.order.Placed", 1, WowJson.mapper.readTree("{}"))),
         access = mapOf("region" to "eu"),
         accessVersion = accessVersion,
+        accessEpoch = accessEpoch,
     )
 
     @Test
-    fun `an events document should write the version its access attributes are of, never one in its place`() {
-        ElasticsearchEventDocuments.document(record(accessVersion = 2)).path(ElasticsearchEventIndex.ACCESS_VERSION)
-            .intValue().assert().isEqualTo(2)
+    fun `an events document should write the version and epoch its access attributes are of, never one in its place`() {
+        val doc = ElasticsearchEventDocuments.document(record(accessVersion = 2, accessEpoch = 3))
+        doc.path(ElasticsearchEventIndex.ACCESS_VERSION).intValue().assert().isEqualTo(2)
+        doc.path(ElasticsearchEventIndex.ACCESS_AS_OF_EPOCH).intValue().assert().isEqualTo(3)
         assertThrownBy<IllegalStateException> { ElasticsearchEventDocuments.document(record(accessVersion = null)) }
             .message().contains("shop.order/tenant/o-1@3 holds access attributes without the version they are of")
     }
 
     @Test
-    fun `a snapshot document should name its state revision, never read as 1 when it does not`() {
+    fun `a snapshot document should name its state revision and claim epoch, never read defaults when missing`() {
         val document = WowJson.mapper.createObjectNode().put(ElasticsearchSnapshotDocuments.AGGREGATE_ID, "o-1")
         assertThrownBy<IllegalStateException> { ElasticsearchSnapshotDocuments.stateRevisionOf(document) }
             .message().contains("A snapshot document names its state_revision; this one does not")
+        assertThrownBy<IllegalStateException> { ElasticsearchSnapshotDocuments.claimEpochOf(document) }
+            .message().contains("A snapshot document names its claim_epoch; this one does not")
         document.put(ElasticsearchSnapshotDocuments.STATE_REVISION, 2)
+        document.put(ElasticsearchSnapshotDocuments.CLAIM_EPOCH, 5)
         ElasticsearchSnapshotDocuments.stateRevisionOf(document).assert().isEqualTo(2)
+        ElasticsearchSnapshotDocuments.claimEpochOf(document).assert().isEqualTo(5)
     }
 
     @Test
@@ -77,6 +83,7 @@ class ElasticsearchDocumentFieldsTest {
             firstOperator = Operator.of("u-1", "t-1", actedElsewhere = false),
             schedules = mapOf("remind" to ScheduleRule.At.of(30L)),
             stateRevision = 2,
+            epoch = 5,
         )
         val doc = ElasticsearchSnapshotDocuments.document(snapshot, staleVersion = 4)
         doc.path("tenant_id").asString().assert().isEqualTo("tenant")
@@ -85,13 +92,15 @@ class ElasticsearchDocumentFieldsTest {
         doc.path("last_event_time").longValue().assert().isEqualTo(20L)
         doc.path("schema_fingerprint").asString().assert().isEqualTo("fp")
         doc.path("state_revision").intValue().assert().isEqualTo(2)
+        doc.path("claim_epoch").intValue().assert().isEqualTo(5)
         doc.path("stale_version").intValue().assert().isEqualTo(4)
         doc.path("operator").path("tenant_id").asString().assert().isEqualTo("t-2")
         doc.path("operator").path("acted_elsewhere").booleanValue().assert().isTrue()
         doc.path("first_operator").path("tenant_id").asString().assert().isEqualTo("t-1")
         doc.path("access_null").single().asString().assert().isEqualTo("region")
         ElasticsearchSnapshotDocuments.staleVersionOf(doc).assert().isEqualTo(4)
-        ElasticsearchSnapshotDocuments.snapshot(type, doc).assert().isEqualTo(snapshot)
+        ElasticsearchSnapshotDocuments.snapshot(type, doc).assert().isEqualTo(snapshot.copyWith(staleVersion = 4))
+        ElasticsearchSnapshotDocuments.tagOf(doc).assert().isEqualTo(snapshot.copyWith(staleVersion = 4).tag)
 
         val record = ElasticsearchSnapshotDocuments.record(doc)
         // Nothing the store keeps for itself: a search does not filter it out, so the record alone leaves it behind.
@@ -134,6 +143,7 @@ class ElasticsearchDocumentFieldsTest {
                 operator = op,
                 access = mapOf("region" to "eu"),
                 accessVersion = 2,
+                accessEpoch = 4,
             ),
         )
         eventDoc.path("command_id").asString().assert().isEqualTo("c-1")
@@ -142,12 +152,14 @@ class ElasticsearchDocumentFieldsTest {
         eventDoc.path("commit_time").longValue().assert().isEqualTo(1_000L)
         eventDoc.path("operator").path("tenant_id").asString().assert().isEqualTo("t-2")
         eventDoc.path("access_version").intValue().assert().isEqualTo(2)
+        eventDoc.path("access_as_of_epoch").intValue().assert().isEqualTo(4)
         val eventRecord = ElasticsearchEventDocuments.record(eventDoc)
         eventRecord.path("commandId").asString().assert().isEqualTo("c-1")
         eventRecord.path("commitTime").longValue().assert().isEqualTo(1_000L)
         eventRecord.path("operator").path("tenantId").asString().assert().isEqualTo("t-2")
         eventRecord.path("operator").path("actedElsewhere").booleanValue().assert().isTrue()
         eventRecord.has("access_version").assert().isFalse()
+        eventRecord.has("access_as_of_epoch").assert().isFalse()
 
         ElasticsearchOperators.document(null).isNull.assert().isTrue()
         ElasticsearchOperators.of(WowJson.mapper.nullNode()).assert().isNull()

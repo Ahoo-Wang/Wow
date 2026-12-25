@@ -26,6 +26,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -246,7 +247,7 @@ internal class InstanceFailuresTest : MigrateDataFixtures() {
     /** The V10 snapshot store refuses the cart [NineXExample.CART_ID]'s snapshot, as one beyond its size limit. */
     private fun refusedSnapshot() {
         snapshotStore = object : SnapshotStore by store {
-            override suspend fun save(snapshot: SnapshotRecord): Boolean {
+            override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
                 if (snapshot.ref.id == NineXExample.CART_ID) {
                     throw StorageRefusedException("The snapshot of ${snapshot.ref} is beyond the size limit.")
                 }
@@ -288,7 +289,7 @@ internal class InstanceFailuresTest : MigrateDataFixtures() {
     /** The V10 snapshot store's saves of the cart [NineXExample.CART_ID] fail once [failing], as a closed client. */
     private fun failingSave() {
         snapshotStore = object : SnapshotStore by store {
-            override suspend fun save(snapshot: SnapshotRecord): Boolean {
+            override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
                 check(!failing || snapshot.ref.id != NineXExample.CART_ID) { "The client is closed." }
                 return store.save(snapshot)
             }

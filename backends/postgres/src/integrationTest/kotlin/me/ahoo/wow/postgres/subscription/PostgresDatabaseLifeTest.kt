@@ -125,7 +125,7 @@ class PostgresDatabaseLifeTest {
         CrashedPostgres().use { postgres ->
             postgres.pooled { pool ->
                 val snapshots = PostgresSnapshotStore(pool, "shop").also { it.covered = true }
-                snapshots.save(snapshot("table")).assert().isTrue()
+                snapshots.save(snapshot("table")).written.assert().isTrue()
                 // A batch whose WAL is not flushed yet, as the WAL writer may do at any time: should it, the next.
                 val (id, end) = (1..ATTEMPTS).firstNotNullOf { attempt ->
                     snapshots.saveAll(listOf(snapshot("o-$attempt"))).single()
@@ -134,7 +134,7 @@ class PostgresDatabaseLifeTest {
                     ("o-$attempt" to end).takeIf { flushedBefore(pool, end) }
                 }
                 // What a parked entry's retry does: it writes nothing, but the row it finds is durable once it returns.
-                snapshots.save(snapshot(id)).assert().isFalse()
+                snapshots.save(snapshot(id)).written.assert().isFalse()
                 flushedBefore(pool, end).assert().isFalse()
             }
         }

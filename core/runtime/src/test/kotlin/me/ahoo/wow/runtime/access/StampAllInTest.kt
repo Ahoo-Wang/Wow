@@ -16,7 +16,6 @@ package me.ahoo.wow.runtime.access
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
@@ -27,14 +26,13 @@ class StampAllInTest {
     private val type = AggregateType("office", "document")
 
     private fun stamp(id: String, from: Int, until: Int) =
-        AccessStamp(type.ref("t", id), mapOf("owner" to "alice"), until - 1, from, until)
+        AccessStamp(type.ref("t", id), mapOf("owner" to "alice"), until - 1, 1, from, until)
 
     @Test
     fun `stamps are written in writes of at most a batch of streams, each chunk whole`(): Unit = runBlocking {
         val writes = ArrayList<List<Pair<String, Int>>>()
         val stamps = object : AccessStamps {
-            override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int) =
-                error("Written together.")
+            override suspend fun stamp(stamp: AccessStamp) = error("Written together.")
 
             override suspend fun stampAll(stamps: List<AccessStamp>): Int {
                 writes += stamps.map { it.ref.id to it.until - it.from }
@@ -56,8 +54,7 @@ class StampAllInTest {
         val stamps = object : AccessStamps {
             override val stampsHistory: Boolean get() = false
 
-            override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int) =
-                error("Written together.")
+            override suspend fun stamp(stamp: AccessStamp) = error("Written together.")
 
             override suspend fun stampAll(stamps: List<AccessStamp>): Int {
                 writes += stamps.map { "${it.ref.id}:${it.from}..${it.until}" }

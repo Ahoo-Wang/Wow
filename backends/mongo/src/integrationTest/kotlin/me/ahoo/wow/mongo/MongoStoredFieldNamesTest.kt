@@ -203,7 +203,7 @@ class MongoStoredFieldNamesTest {
                 firstOperator = firstOperator,
                 schedules = mapOf("remind" to ScheduleRule.At.of(3_000L)),
             ),
-        ).assert().isTrue()
+        ).written.assert().isTrue()
         snapshots.markStale(ref).assert().isTrue()
 
         val timers = MongoTimerStore(MongoLogFixture.client, MongoLogFixture.DATABASE, context, PARTITIONS)

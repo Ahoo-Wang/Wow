@@ -38,18 +38,19 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.runtime.access.ModelMembership
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.observation.ObservedEvent
-import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicInteger
@@ -86,7 +87,6 @@ class SnapshotMaintenanceTest {
         options: SnapshotOptions =
             SnapshotOptions(maintenanceInterval = 1.hours, leaseTtl = 2.hours, memberTtl = 2.hours),
         progressLog: EventLog = log,
-        observer: Observer = Observer.NONE,
         targets: SnapshotTargets = SnapshotTargets.single(store),
         rebuildLog: EventLog = log,
     ) = SnapshotMaintenance(
@@ -101,7 +101,6 @@ class SnapshotMaintenanceTest {
         leases,
         listOf(LogProgress(GROUP, progressLog, checkpoints, InMemoryFailureLedger())),
         options,
-        observer = observer,
     )
 
     private suspend fun commit(id: String, amount: Int = 1): AggregateRef {
@@ -114,6 +113,7 @@ class SnapshotMaintenanceTest {
     fun `a rebuild request rewrites in place before any claim, and ignores another type`(): Unit = runBlocking {
         val store = InMemorySnapshotStore()
         val maintenance = maintenance(1, store)
+        maintenance.membership.heartbeat()
         maintenance.rebuilding(type).assert().isTrue()
         val ref = commit("a", 3)
         maintenance.rebuild(ref)
@@ -138,6 +138,7 @@ class SnapshotMaintenanceTest {
                 targets = SnapshotTargets("a", stores, fallback = SnapshotPlacement("a", copy = "b")),
                 rebuildLog = counted,
             )
+            maintenance.membership.heartbeat()
             val ref = commit("a", 3)
 
             maintenance.rebuild(ref)
@@ -154,54 +155,34 @@ class SnapshotMaintenanceTest {
         val tagsApplied = EventRecord("wow.lifecycle.TagsApplied", 1, """{"tags":{"region":["eu"]}}""")
         log.append(first.copyWith(version = 2, commandId = "old-2", requestId = "old-2", events = listOf(tagsApplied)))
             .assert().isInstanceOf(AppendOutcome.Committed::class.java)
-        maintenance(1, store).rebuild(ref)
+        val m = maintenance(1, store)
+        m.membership.heartbeat()
+        m.rebuild(ref)
         val snapshot = store.load(ref)!!
         snapshot.version.assert().isEqualTo(2)
         snapshot.state.assert().contains("\"total\":3")
     }
 
     @Test
-    fun `a store without a rebuild control plane is left out of the maintenance, its fallbacks counted`(): Unit =
-        runBlocking {
-            // Finding R5.B-9: the rebuild control plane is an optional capability of a snapshot store.
-            val fallbacks = ArrayList<String>()
-            val observer = object : Observer {
-                override fun observed(event: ObservedEvent) {
-                    when (event) {
-                        is ObservedEvent.StoreFellBack -> {
-                            fallbacks += "${event.context} ${event.capability.value} ${event.reason.value}"
-                        }
-                        else -> Unit
-                    }
-                }
-            }
-            val memory = InMemorySnapshotStore()
-            val plain = object : SnapshotStore by memory {
-                override val rebuilds: SnapshotRebuildStore? = null
-            }
-            val maintenance = maintenance(2, plain, observer = observer)
-            maintenance.prepare().assert().isEmpty()
-            fallbacks.assert().containsExactly("$CONTEXT snapshot-rebuild unsupported")
-            maintenance.rebuilding(type).assert().isFalse()
-            maintenance.maintain()
-            memory.table(type).assert().isNull()
-            val ref = commit("a")
-            maintenance.rebuild(ref)
-            memory.load(ref).assert().isNull()
-            fallbacks.assert().hasSize(2)
-            maintenance.stop()
-        }
-
-    @Test
     fun `a rebuild request on a node of another revision writes a missing snapshot at its own`(): Unit = runBlocking {
         val store = InMemorySnapshotStore()
-        store.claim(type, 2, SnapshotFill.SUBSCRIPTION)
+        store.prepare(type)
+        store.replace(
+            type,
+            null,
+            SnapshotTable.of(2, rebuilding = false, backfilled = false, fill = SnapshotFill.SUBSCRIPTION)
+        )
+            .assert().isTrue()
         val maintenance = maintenance(1, store)
+        maintenance.membership.heartbeat()
         val ref = commit("a")
         maintenance.rebuild(ref)
         store.load(ref)!!.stateRevision.assert().isEqualTo(1)
-        store.table(type).assert()
-            .isEqualTo(SnapshotTable(2, rebuilding = true, backfilled = false, fill = SnapshotFill.SUBSCRIPTION))
+        store.table(type)!!.let {
+            it.revision.assert().isEqualTo(2)
+            it.rebuilding.assert().isTrue()
+            it.backfilled.assert().isFalse()
+        }
         maintenance.tables().keys.assert().containsExactly(SnapshotTargets.DEFAULT_STORE to type)
         // An aggregate the log holds nothing of has no snapshot to write.
         val nothing = type.ref("tenant", "nothing")
@@ -227,7 +208,8 @@ class SnapshotMaintenanceTest {
         heads.get().assert().isEqualTo(1)
         maintenance.maintain()
         heads.get().assert().isEqualTo(2)
-        store.mark(type, 1, backfilled = true)
+        val current = checkNotNull(store.table(type))
+        store.replace(type, current, current.filled()).assert().isTrue()
         maintenance.maintain()
         heads.get().assert().isEqualTo(3)
         // Every target caught up: no more reads.
@@ -244,6 +226,7 @@ class SnapshotMaintenanceTest {
         store.save(codec.snapshotOf(model(1), ref, Counter(), 1, Scope.NONE, 0, 0))
         val maintenance = maintenance(2, store)
         maintenance.prepare()
+        val epoch = checkNotNull(store.table(type)).epoch
         leases.acquire(
             LeaseGroup.of(GROUP.service, "${GROUP.name}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter"),
             0,
@@ -251,14 +234,14 @@ class SnapshotMaintenanceTest {
             1.hours
         )
         maintenance.maintain()
-        store.pending(type, 2, limit = 10).assert().containsExactly(ref)
+        store.pending(type, epoch, limit = 10).map { it.ref }.assert().containsExactly(ref)
         leases.release(
             LeaseGroup.of(GROUP.service, "${GROUP.name}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter"),
             0,
             "other"
         )
         maintenance.maintain()
-        store.pending(type, 2, limit = 10).assert().isEmpty()
+        store.pending(type, epoch, limit = 10).assert().isEmpty()
         maintenance.maintain()
         store.table(type)!!.rebuilding.assert().isFalse()
     }
@@ -268,37 +251,29 @@ class SnapshotMaintenanceTest {
         val memory: InMemorySnapshotStore = InMemorySnapshotStore()
     ) : SnapshotStore by memory {
         val scans = mutableListOf<String?>()
-
-        /** Runs before each scan, with where it starts: what happens to the table meanwhile. */
         var beforeScan: suspend (after: AggregateRef?) -> Unit = {}
-
-        /** The ids of the snapshots rewritten, in order. */
         val rewrites = mutableListOf<String>()
-
-        /** Runs after each rewrite: what happens to the lease or the table meanwhile. */
         var afterRewrite: suspend () -> Unit = {}
-
-        /** Whether the table's record is gone, as an operator who deleted the row leaves it: a read of it finds none. */
         var recordGone = false
 
         override val rebuilds = object : SnapshotRebuildStore by memory {
             override suspend fun table(type: AggregateType): SnapshotTable? =
                 if (recordGone) null else memory.table(type)
 
-            override suspend fun rewrite(snapshot: SnapshotRecord): Boolean =
-                memory.rewrite(snapshot).also {
+            override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean =
+                memory.rewrite(snapshot, before).also {
                     rewrites += snapshot.ref.id
                     afterRewrite()
                 }
 
             override suspend fun pending(
                 type: AggregateType,
-                revision: Int,
+                epoch: Int,
                 after: AggregateRef?,
                 limit: Int,
-            ): List<AggregateRef> {
+            ): List<PendingSnapshot> {
                 beforeScan(after)
-                return memory.pending(type, revision, after, limit).also { scans += after?.id }
+                return memory.pending(type, epoch, after, limit).also { scans += after?.id }
             }
         }
     }
@@ -333,7 +308,8 @@ class SnapshotMaintenanceTest {
             maintenance.maintain()
             store.scans.assert().containsExactly(null)
             // From the first, the scan finds what is still pending: the last one, rewritten now.
-            store.memory.pending(type, 2, limit = 10).assert().isEmpty()
+            val epoch = checkNotNull(store.memory.table(type)).epoch
+            store.memory.pending(type, epoch, limit = 10).assert().isEmpty()
             store.memory.load(refs[2])!!.stateRevision.assert().isEqualTo(2)
         }
 
@@ -357,10 +333,10 @@ class SnapshotMaintenanceTest {
         // Once a and b are rewritten, a refused save of a node of the old revision marks a stale again.
         store.beforeScan = { after -> if (after == b) store.memory.markStale(a) }
         maintenance.maintain()
-        // The pass reaches the end, starts over, finds a, rewrites it, and only an empty scan from the first ends it;
-        // once the table is marked rebuilt, one more scan from the first finds nothing written before the mark.
-        store.scans.assert().containsExactly(null, "a", "b", "c", null, "a", null, null)
-        store.memory.pending(type, 2, limit = 10).assert().isEmpty()
+        // The pass reaches the end, starts over, finds a, rewrites it, and only an empty scan from the first ends it.
+        store.scans.assert().containsExactly(null, "a", "b", "c", null, "a", null)
+        val epoch = checkNotNull(store.memory.table(type)).epoch
+        store.memory.pending(type, epoch, limit = 10).assert().isEmpty()
         store.memory.table(type)!!.rebuilding.assert().isFalse()
         listOf(a, b, c).forEach { store.memory.load(it)!!.stateRevision.assert().isEqualTo(2) }
     }
@@ -382,13 +358,14 @@ class SnapshotMaintenanceTest {
             val maintenance = maintenance(2, store, options = options)
             maintenance.prepare()
             maintenance.maintain()
-            store.memory.pending(type, 2, limit = 10).assert().isEmpty()
+            val epoch = checkNotNull(store.memory.table(type)).epoch
+            store.memory.pending(type, epoch, limit = 10).assert().isEmpty()
             // A save refused meanwhile marks a snapshot behind the cursor stale: the scan starts over and rewrites it.
             store.memory.markStale(a)
             maintenance.maintain()
             store.scans.assert().containsExactly(null, "a", "b", null)
             store.memory.table(type)!!.rebuilding.assert().isTrue()
-            store.memory.pending(type, 2, limit = 10).assert().isEmpty()
+            store.memory.pending(type, epoch, limit = 10).assert().isEmpty()
             maintenance.maintain()
             store.memory.table(type)!!.rebuilding.assert().isFalse()
             store.memory.load(b)!!.stateRevision.assert().isEqualTo(2)
@@ -410,15 +387,21 @@ class SnapshotMaintenanceTest {
             )
             val maintenance = maintenance(2, store, options = options)
             maintenance.prepare()
-            // A node of revision 3, alive, claims the table just before the scan from the first that would end it.
-            leases.heartbeat(
-                GROUP.service,
-                "three",
-                "three:8080",
-                1.hours,
-                membership = "${GROUP.name}#snapshot/counter@3",
-            )
-            store.beforeScan = { after -> if (after == null && store.scans.isNotEmpty()) store.memory.claim(type, 3, SnapshotFill.SUBSCRIPTION) }
+            // A node of revision 3 arrives and claims the table just before the scan from the first that would end it.
+            store.beforeScan = { after ->
+                if (after == null && store.scans.isNotEmpty()) {
+                    leases.heartbeat(
+                        GROUP.service,
+                        "three",
+                        "three:8080",
+                        1.hours,
+                        groups = setOf(ModelMembership.groupOf(type, 3, "")),
+                        membership = "${GROUP.name}#model",
+                    )
+                    val current = checkNotNull(store.memory.table(type))
+                    store.memory.replace(type, current, current.claimed(3, ""))
+                }
+            }
             maintenance.maintain()
             store.scans.assert().containsExactly(null, "a", "b", null)
             val key = SnapshotTargets.DEFAULT_STORE to type
@@ -472,7 +455,8 @@ class SnapshotMaintenanceTest {
             }
             maintenance.maintain()
             store.rewrites.assert().containsExactly("a")
-            store.memory.pending(type, 2, limit = 10).map { it.id }.assert().containsExactly("b", "c")
+            val epoch = checkNotNull(store.memory.table(type)).epoch
+            store.memory.pending(type, epoch, limit = 10).map { it.ref.id }.assert().containsExactly("b", "c")
             // The other node's lease stays.
             leases.acquire(lease, 0, "node", 1.hours).assert().isNull()
         }
@@ -486,8 +470,10 @@ class SnapshotMaintenanceTest {
             // During its first page a node of revision 3 claims the table and writes d's snapshot at it.
             store.afterRewrite = {
                 if (store.rewrites.size == 1) {
-                    store.memory.claim(type, 3, SnapshotFill.SUBSCRIPTION)
-                    store.save(codec.snapshotOf(model(3), d, Counter(), 1, Scope.NONE, 0, 0))
+                    val current = checkNotNull(store.memory.table(type))
+                    val next = current.claimed(3, "")
+                    store.memory.replace(type, current, next)
+                    store.save(codec.snapshotOf(model(3), d, Counter(), 1, Scope.NONE, 0, 0).copyWith(epoch = next.epoch))
                 }
             }
             maintenance.maintain()
@@ -521,7 +507,7 @@ class SnapshotMaintenanceTest {
         maintenance.prepare()
         maintenance.maintain()
         store.load(ghost.ref).assert().isEqualTo(ghost)
-        store.rebuilds!!.table(type)!!.rebuilding.assert().isTrue()
+        store.rebuilds.table(type)!!.rebuilding.assert().isTrue()
     }
 
     @Test
@@ -562,6 +548,7 @@ class SnapshotMaintenanceTest {
         // so one maintain() round leaves the rebuild lease held across rounds.
         val refs = listOf("a", "b", "c").map { commit(it, 1) }
         val v1 = maintenance(1, store, node = "n-1")
+        v1.membership.heartbeat()
         v1.prepare()
         refs.forEach { v1.rebuild(it) }
         v1.stop()
