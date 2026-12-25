@@ -20,11 +20,7 @@ import { type AnswerBound, unknownOutcome } from './answerBound.js';
 import type { TextNumbers } from './exactJson.js';
 import type { Answer } from './http.js';
 import { type CommandResult, Stage } from './wire.js';
-import {
-  COMMAND_RESULT_FORMAT,
-  isReadableResult,
-  rememberRequestId,
-} from './problem.js';
+import { COMMAND_RESULT_FORMAT, rememberRequestId } from './problem.js';
 
 /** The event that ends an event stream (command or resumable list; decision D253). */
 export const END_EVENT = 'end';
@@ -41,8 +37,9 @@ const COMPLETE = 'complete';
  * server may send, is skipped; a result of a stage it does not know is still
  * a result (decision D484). One that ends without `end`, however cleanly, one
  * whose `end` gives a reason other than `complete`, one whose connection is
- * lost, one that sends data that is no JSON, and one that outlasts its wait and
- * a grace (`CommandClient.stream`) error with a `wow.command.unknown`
+ * lost, one that sends a result that is no JSON or not shaped like one
+ * ({@link isResultShaped}), and one that outlasts its wait and a grace
+ * (`CommandClient.stream`) error with a `wow.command.unknown`
  * {@link WowProblemError}, the command's outcome unknown and a retry with its
  * request id safe. A 2xx answer whose content type is not
  * `text/event-stream`, one JSON document an intermediary or a peer sent
@@ -108,18 +105,19 @@ export function eventsOf(
 }
 
 /**
- * The data of each event of `answer`'s server-sent event stream, the
- * results of the command sent with `requestId`, until its `end` event, which
- * says the stream is whole, all within `bound`. Past the head, whatever keeps
- * the stream from its `end` leaves the command's outcome unknown: a stream
- * that ends without it, an `end` of a reason other than `complete` (a newer
- * server's), a connection lost, an event whose data is no JSON, the bound
- * passing. Each fails the read with a `wow.command.unknown` problem that
- * carries `requestId` (`requestIdOf`), so a retry with the same id is
- * answered as the duplicate of a commit that did happen. An abort of the
- * caller's own signal fails it with the abort's reason, which carries
- * `requestId` too. A 2xx answer that is no event stream ({@link isEventStream})
- * is read whole instead, as one event's data ({@link wholeResult}).
+ * The data of each event of `answer`'s server-sent event stream, the results
+ * of the command sent with `requestId`, until its `end` event, which says the
+ * stream is whole, all within `bound`. Past the head, whatever keeps the
+ * stream from its `end` leaves the command's outcome unknown: a stream that
+ * ends without it, an `end` of a reason other than `complete` (a newer
+ * server's), a connection lost, a result that is no JSON or not shaped like
+ * one ({@link isResultShaped}), the bound passing. Each fails the read with a
+ * `wow.command.unknown` problem that carries `requestId` (`requestIdOf`), so a
+ * retry with the same id is answered as the duplicate of a commit that did
+ * happen. An abort of the caller's own signal fails it with the abort's
+ * reason, which carries `requestId` too. A 2xx answer that is no event stream
+ * ({@link isEventStream}) is read whole instead, as one event's data
+ * ({@link wholeResult}).
  */
 export function commandResults<R>(
   answer: Answer,
@@ -194,11 +192,12 @@ export function commandResults<R>(
         controller.close();
         return;
       }
-      if (isObject(data) && !isReadableResult(data)) {
+      const shapeIssue = describeInvalidResultShape(data);
+      if (shapeIssue !== undefined) {
         bound.clear();
         await reader.cancel().catch(() => undefined);
         throw unknownOutcome(
-          "The command's event stream sent a result of a format this client does not read: whether it committed is unknown.",
+          `The command's event stream sent what is no result: whether it committed is unknown. ${shapeIssue}`,
           requestId,
         );
       }

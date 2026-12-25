@@ -144,6 +144,92 @@ describe('a command stream', () => {
     expect(requestIdOf(failure)).toBe('s1');
   });
 
+  describe('whose event of a known stage holds no result (#11198)', () => {
+    const committed = commandResultOf(REF);
+    const without = (key: keyof typeof committed) =>
+      JSON.stringify({ ...committed, [key]: undefined });
+
+    // [what the event holds, its data, what the failure names]
+    it.each<[string, string, string]>([
+      ['null', 'null', 'Expected a JSON object, got null.'],
+      ['a number', '1', 'Expected a JSON object, got number.'],
+      ['a boolean', 'true', 'Expected a JSON object, got boolean.'],
+      ['a string', '"sk-secret"', 'Expected a JSON object, got string.'],
+      ['an empty array', '[]', 'Expected a JSON object, got array.'],
+      [
+        'a result in an array',
+        JSON.stringify([committed]),
+        'Expected a JSON object, got array.',
+      ],
+      ['an empty object', '{}', 'Missing required fields: commandId,'],
+      [
+        'a gateway envelope',
+        '{"status":"success","data":"sk-secret"}',
+        'Missing required fields: commandId,',
+      ],
+      [
+        'a result without its command id',
+        without('commandId'),
+        'Missing required field: commandId.',
+      ],
+      [
+        'a result whose hop is no object',
+        JSON.stringify({ ...committed, hop: 'sk-secret' }),
+        'Wrong-type field: hop (expected object, got string).',
+      ],
+      [
+        'a result of another format',
+        JSON.stringify({ ...committed, format: 2 }),
+        'Unsupported result format (expected 1).',
+      ],
+    ])(
+      'fails as an unknown outcome on %s, after the results before it, and lets the response go',
+      async (_, data, named) => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+          const cancelled = vi.fn();
+          stubFetch(
+            () =>
+              new Response(
+                new ReadableStream<Uint8Array>({
+                  start: body =>
+                    body.enqueue(
+                      new TextEncoder().encode(
+                        `event:accepted\ndata:${JSON.stringify(committed)}\n\nevent:committed\ndata:${data}\n\n${END}`,
+                      ),
+                    ),
+                  cancel: cancelled,
+                }),
+                { headers: { 'Content-Type': 'text/event-stream' } },
+              ),
+          );
+          const read: unknown[] = [];
+          const failure = await (async () => {
+            for await (const result of await new CommandClient(client(), {
+              manifest: TEST_MANIFEST,
+            }).stream({ command: 'c.a.X', aggregateId: '1', requestId: 's1' }))
+              read.push(result);
+          })().catch((error: unknown) => error);
+          expect(read).toEqual([committed]);
+          expect(failure).toBeInstanceOf(WowProblemError);
+          expect(failure).toMatchObject({
+            code: 'wow.command.unknown',
+            status: 503,
+            retry: 'same-request',
+          });
+          expect(requestIdOf(failure)).toBe('s1');
+          const { message, problem } = failure as WowProblemError;
+          expect(problem.detail).toContain(named);
+          expect(message).not.toContain('sk-secret');
+          expect(vi.getTimerCount()).toBe(0);
+          await vi.waitFor(() => expect(cancelled).toHaveBeenCalled());
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+  });
+
   it('cancels the response of a command stream its reader cancels', async () => {
     let cancelled: unknown;
     stubFetch(

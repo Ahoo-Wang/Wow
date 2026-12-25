@@ -80,6 +80,29 @@ describe("a command's event stream from a newer server", () => {
     expect(read).toMatchObject([{ hop: { stage: 'committed' } }]);
   });
 
+  it.each(['null', '1', '"x"', '[]', '{}'])(
+    'skips an event this client does not know holding %s, and reads the stream whole',
+    async data => {
+      const { read, failure } = await streamed(
+        COMMITTED + event('heartbeat', data) + END,
+      );
+      expect(failure).toBeUndefined();
+      expect(read).toHaveLength(1);
+    },
+  );
+
+  it('fails as an unknown outcome on a result of a stage it does not know that is not shaped like one', async () => {
+    const { read, failure } = await streamed(
+      COMMITTED + event('indexed', { hop: { stage: 'indexed' } }) + END,
+    );
+    expect(read).toHaveLength(1);
+    expect(failure).toMatchObject({
+      code: 'wow.command.unknown',
+      retry: 'same-request',
+    });
+    expect(requestIdOf(failure)).toBe('r-1');
+  });
+
   it('reads a result of a stage this client does not know as a result, its stage as the server wrote it', async () => {
     const indexed = commandResultOf(REF, {
       hop: { stage: 'indexed', context: 'c' } as never,
@@ -100,6 +123,8 @@ describe("a command's event stream from a newer server", () => {
       event('end', { reason: 'superseded' }),
       event('end', {}),
       event('end', 'null'),
+      event('end', '1'),
+      event('end', '[]'),
     ]) {
       const { read, failure } = await streamed(COMMITTED + end, 's-9');
       // The results before it were read; whether it committed is unknown.
