@@ -128,10 +128,15 @@ internal class MongoLogHeads(
 
     /**
      * Returns this log's known aggregate collections after checking the committed registry for any collection another
-     * node registered since the last read, re-reading the registry once when an unknown collection appears.
+     * node registered since the last read, re-reading the registry once when an unknown collection appears. A cold log
+     * populates its registry once directly from [committedRegistry] instead of reading the registry twice.
      */
     private fun knownCollections(): List<AggregateCollection> {
-        val known = collections.known()
+        val known = collections.knownOrNull()
+        if (known == null) {
+            collections.register(committedRegistry)
+            return collections.known()
+        }
         val names = known.mapTo(HashSet()) { it.name }
         var unknown = false
         for (document in committedRegistry.find(Filters.eq(CONTEXT, context)).projection(ID_ONLY)) {
@@ -144,7 +149,7 @@ internal class MongoLogHeads(
         if (!unknown) {
             return known
         }
-        val found = collections.register().mapTo(HashSet()) { it.name } - names
+        val found = collections.register(committedRegistry).mapTo(HashSet()) { it.name } - names
         if (found.isEmpty()) {
             return known
         }

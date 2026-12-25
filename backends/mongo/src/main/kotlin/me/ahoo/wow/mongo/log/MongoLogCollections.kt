@@ -350,11 +350,20 @@ internal class MongoLogCollections(
     fun mayInsert(name: String): Boolean = insertRefusal(name) == null
 
     /**
+     * The aggregate collections this log knows, or null when it has not read the registry yet: lets [MongoLogHeads]
+     * populate the registry once from its majority-committed handle instead of reading the registry twice on a cold
+     * log.
+     */
+    fun knownOrNull(): List<AggregateCollection>? = registered?.let(::knownFrom)
+
+    /**
      * The aggregate collections this log knows: the registry as last read, and the ones it made sure of since. One that
      * did not exist as its format was checked is checked again, so none is read once it is made in another format.
      */
-    fun known(): List<AggregateCollection> =
-        ((registered ?: register()) + ensured.values).distinctBy { it.name }
+    fun known(): List<AggregateCollection> = knownFrom(registered ?: register())
+
+    private fun knownFrom(listed: List<AggregateCollection>): List<AggregateCollection> =
+        (listed + ensured.values).distinctBy { it.name }
             .also { known -> formats.checkAll(known.map { it.name }) }
 
     /** The aggregate collection named [name], reading the registry again when this log does not know it. */
@@ -458,12 +467,13 @@ internal class MongoLogCollections(
     }
 
     /**
-     * Reads the registry again: the aggregate collections of the context, in registry order. Each is checked once,
-     * under every `ddl`, before the log reads it, since a tail reads the collections of types this node does not serve
-     * too: one stored in a format this version does not read is refused ([MongoVerifiedFormats.checkAll]).
+     * Reads [source] (the registry, or its majority-committed handle when called from [MongoLogHeads]) again: the
+     * aggregate collections of the context, in registry order. Each is checked once, under every `ddl`, before the log
+     * reads it, since a tail reads the collections of types this node does not serve too: one stored in a format this
+     * version does not read is refused ([MongoVerifiedFormats.checkAll]).
      */
-    fun register(): List<AggregateCollection> {
-        val listed = registry.find(Filters.eq(CONTEXT, context)).sort(Sorts.ascending(AGGREGATE))
+    fun register(source: MongoCollection<Document> = registry): List<AggregateCollection> {
+        val listed = source.find(Filters.eq(CONTEXT, context)).sort(Sorts.ascending(AGGREGATE))
             .mapClosing {
                 AggregateCollection(it.getString(AGGREGATE), it.getString(ID), database, appendMillis, context)
             }

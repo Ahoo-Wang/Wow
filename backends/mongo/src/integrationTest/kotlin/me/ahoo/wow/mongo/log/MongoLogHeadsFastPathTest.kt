@@ -342,6 +342,19 @@ class MongoLogHeadsFastPathTest : MongoLogFixtures() {
             warmCommands.none { it.name == "aggregate" }.assert().isTrue()
             warmCommands.none { it.name == "getMore" }.assert().isTrue()
             warmCommands.size.assert().isLessThanOrEqualTo(activeNames.size + idleNames.size + 2)
+
+            // A brand-new cold MongoEventLog opened over an existing log (counters already present, no createCollection
+            // on the reader) reads the registry once on its first heads() call rather than twice.
+            val coldReader = MongoEventLog(CountedMongo.client, MongoLogFixture.DATABASE, context, PARTITIONS_32)
+            coldReader.createSchema()
+            val (restartedHeads, restartedCommands) = CountedMongo.commandsOf { coldReader.heads(partitions) }
+            restartedHeads.assert().isEqualTo(expected)
+            restartedCommands.none { it.name == "distinct" }.assert().isTrue()
+            restartedCommands.none { it.name == "aggregate" }.assert().isTrue()
+            restartedCommands.none { it.name == "getMore" }.assert().isTrue()
+            restartedCommands.count { it.collection == MongoEventLog.REGISTRY }.assert().isEqualTo(1)
+            restartedCommands.filterNot { it.collection == "wow_format" }.size.assert()
+                .isLessThanOrEqualTo(activeNames.size + idleNames.size + 2)
         }
 
     private companion object {

@@ -369,8 +369,9 @@ class MongoTailReadsBatchUnionTest {
             AggregateCollection(type.name, name, database, 5_000L, context)
         }
         val collections: MongoLogCollections = mockk {
+            every { knownOrNull() } returns known
             every { known() } returns known
-            every { register() } returns known
+            every { register(any()) } returns known
         }
         val sequencer = MongoSequencer(mockk(relaxed = true), "reader", MongoEventLog.BLOCK, 2)
         val reads = MongoTailReads(
