@@ -14,9 +14,11 @@
 package me.ahoo.wow.runtime.wait
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -84,19 +86,29 @@ class AcceptedCommands internal constructor(
         stopping.complete(Unit)
     }
 
-    /** Executes a detached [command], retrying transient failures and parking unrecovered ones as `skipOnly`. */
+    /** Executes a detached [command], retrying non-unrecoverable failures and parking unrecovered ones as `skipOnly`. */
     suspend fun run(model: AggregateModel<*>, command: Command<*>, execute: suspend () -> Settlement) {
-        when (val first = attempt(execute)) {
-            is AttemptOutcome.Succeeded -> return
-            is AttemptOutcome.Rejected -> {
-                logger.debug { "Detached command ${command.id} on ${command.ref} was rejected: ${first.error}" }
-                return
-            }
+        try {
+            when (val first = attempt(execute)) {
+                is AttemptOutcome.Succeeded -> return
+                is AttemptOutcome.Rejected -> {
+                    logger.debug { "Detached command ${command.id} on ${command.ref} was rejected: ${first.error}" }
+                    return
+                }
 
-            is AttemptOutcome.Failed -> {
-                val finalFailure = retryIfAllowed(command, first, execute) ?: return
-                recordLost(model, command, finalFailure)
+                is AttemptOutcome.Failed -> {
+                    val finalFailure = retryIfAllowed(command, first, execute) ?: return
+                    recordLost(model, command, finalFailure)
+                }
             }
+        } catch (cancelled: CancellationException) {
+            if (!currentCoroutineContext().isActive) {
+                logger.error(cancelled) {
+                    "Detached command ${command.id} (request ${command.requestId}) on ${command.ref} was cancelled " +
+                        "before settling."
+                }
+            }
+            throw cancelled
         }
     }
 
@@ -297,6 +309,8 @@ class AcceptedCommands internal constructor(
             if (target.ledger.repark(reparked, from = stored.partition, parking = stored.failedAt)) {
                 return
             }
+            state.lastReason = null
+            state.lastFailedAt = null
         }
         error("Failed to record lost detached command $safeCommandId on $ref after $MAX_LEDGER_CAS_ATTEMPTS attempts.")
     }

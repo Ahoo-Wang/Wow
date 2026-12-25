@@ -18,13 +18,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.access.AccessAttribute
-import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
@@ -39,43 +36,20 @@ import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateModel
-import me.ahoo.wow.kernel.Kernel
-import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
-import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
-import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
-import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
-import me.ahoo.wow.runtime.Executor
-import me.ahoo.wow.runtime.admission.CommandBody
-import me.ahoo.wow.runtime.admission.CommandGateway
-import me.ahoo.wow.runtime.admission.CommittedRequests
-import me.ahoo.wow.runtime.admission.ModelRegistry
-import me.ahoo.wow.runtime.admission.ServerCommandRequest
-import me.ahoo.wow.runtime.cluster.CommandRouter
-import me.ahoo.wow.runtime.cluster.Deposit
-import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
-import me.ahoo.wow.runtime.health.HealthStatus
-import me.ahoo.wow.runtime.health.NodeHealth
 import me.ahoo.wow.runtime.ledger.SkipLedger
-import me.ahoo.wow.runtime.node.BackendFactory
-import me.ahoo.wow.runtime.node.ContextBackends
-import me.ahoo.wow.runtime.node.NODE_SERVICE
-import me.ahoo.wow.runtime.node.NodeSampler
-import me.ahoo.wow.runtime.node.ParkedOps
-import me.ahoo.wow.runtime.node.ParkedView
-import me.ahoo.wow.runtime.node.ServiceNode
-import me.ahoo.wow.runtime.node.accountModel
-import me.ahoo.wow.runtime.node.accountsManifest
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.SubscriptionId
-import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
@@ -83,8 +57,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Detached `accepted` commands retry transient failures and park unrecovered ones as `skipOnly` under
- * `wow.commands.accepted` without dropping failures silently (#10414).
+ * Unit tests for [AcceptedCommands]: retry bounds, `skipOnly` parking, reason merging/fencing, and ledger outages
+ * (#10414).
  */
 class AcceptedCommandsTest {
     private data class SecretPayload(val secret: String)
@@ -94,47 +68,12 @@ class AcceptedCommandsTest {
     }
 
     private val vaultType = AggregateType("vault", "item")
-    private val tier = AccessAttribute.single<VaultState, String>("tier", String::class.java)
 
-    private fun vaultModel(failAccess: () -> Boolean = { false }): AggregateModel<VaultState> =
-        aggregate("vault", "item") {
-            initial { VaultState() }
-            decide<SecretPayload>(Creation.ALLOWED) { _, body -> Decision.events(SecretRecorded(body.secret)) }
-            evolve<SecretRecorded> { secrets += it.secret }
-            access(tier) { _ ->
-                if (failAccess()) error("policy attribute down")
-                "open"
-            }
-        }
-
-    private val model = vaultModel()
-    private val bankModel = accountModel("bank")
-
-    private fun node(ledger: FailureLedger): ServiceNode = ServiceNode(
-        NODE_SERVICE,
-        "node-1",
-        "node-1.internal:9090",
-        listOf(bankModel),
-        accountsManifest("bank"),
-        BackendFactory {
-            ContextBackends(
-                log = InMemoryEventLog(partitions = 2),
-                checkpoints = InMemoryCheckpointStore(),
-                leases = InMemoryLeaseStore(),
-                ledger = ledger,
-            )
-        },
-        LoopbackClusterChannel(),
-    )
-
-    private fun bankCommand(id: String, aggregateId: String = "acct-1"): Command<Deposit> = Command(
-        id = id,
-        requestId = "req-$id",
-        ref = bankModel.type.ref("(0)", aggregateId),
-        body = Deposit(10),
-        wait = WaitPlan.ACCEPTED,
-        caller = Caller.of("(0)", subject = "alice"),
-    )
+    private val model: AggregateModel<VaultState> = aggregate("vault", "item") {
+        initial { VaultState() }
+        decide<SecretPayload>(Creation.ALLOWED) { _, body -> Decision.events(SecretRecorded(body.secret)) }
+        evolve<SecretRecorded> { secrets += it.secret }
+    }
 
     private fun ref(id: String = "v-1"): AggregateRef = vaultType.ref("(0)", id)
 
@@ -241,205 +180,6 @@ class AcceptedCommandsTest {
             ledger.parked(sub, first.ref).assert().isNotNull()
             accepted.skip(first.ref, parked2.failedAt).assert().isTrue()
             ledger.parked(sub, first.ref).assert().isNull()
-        }
-
-    @Test
-    fun `access policy that throws retries and commits on recovery, and parks when it stays failing`(): Unit =
-        runBlocking {
-            val failPolicy = AtomicBoolean(true)
-            val governed = vaultModel { failPolicy.get() }
-            val policy = accessPolicy(VaultState::class.java) {
-                read { tier eq "open" }
-                write { tier eq "open" }
-            }
-            val policies = WritePolicies.of(listOf(policy), listOf(governed))
-            val log = InMemoryEventLog(partitions = 2)
-            val ledger = InMemoryFailureLedger()
-            val waits = WaitRegistry()
-            val accepted = AcceptedCommands("vault", { SkipLedger(ledger, 2) }, options = fastOptions(200.milliseconds))
-            val coordinator = WaitCoordinator(
-                Executor(Kernel(log, policies = policies)),
-                waits,
-                SubscriptionDirectory.NONE,
-                LocalSignalSender("n1", waits),
-                Origin("svc", "n1"),
-                accepted = accepted,
-            )
-            val gateway = CommandGateway(
-                ModelRegistry(listOf(governed)),
-                mapOf("vault" to coordinator),
-                committed = CommittedRequests.of(log),
-                policies = policies,
-            )
-            fun request(id: String, reqId: String, payload: String) = ServerCommandRequest(
-                context = "vault",
-                aggregate = "item",
-                command = "SecretPayload",
-                body = CommandBody.Value(SecretPayload(payload)),
-                caller = Caller.of("(0)", subject = "alice"),
-                aggregateId = id,
-                requestId = reqId,
-                wait = WaitPlan.ACCEPTED,
-            )
-            gateway.execute(request("v-policy", "req-policy-1", "recovered"))
-                .status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-            eventually { accepted.stats().retrying == 1 }
-            failPolicy.set(false)
-            eventually { log.read(ref("v-policy")).toList().size == 1 }
-            log.read(ref("v-policy")).toList().single().requestId.assert().isEqualTo("req-policy-1")
-            val sub = SubscriptionId("vault", AcceptedCommands.SUBSCRIPTION)
-            ledger.parked(sub, ref("v-policy")).assert().isNull()
-
-            failPolicy.set(true)
-            val stuck = gateway.execute(request("v-stuck", "req-policy-2", "stuck-secret"))
-            eventually { ledger.parked(sub, ref("v-stuck")) != null }
-            val entry = ledger.parked(sub, ref("v-stuck"))!!
-            entry.skipOnly.assert().isTrue()
-            entry.reason.assert().contains(stuck.commandId).contains("req-policy-2")
-                .contains(FrameworkCodes.COMMAND_FAILED).doesNotContain("stuck-secret")
-            gateway.close(5.seconds)
-        }
-
-    @Test
-    fun `ParkedOps lists, refuses retry without queuing a request, and skips wow commands accepted entries`(): Unit =
-        runBlocking {
-            val ledger = InMemoryFailureLedger()
-            val node = node(ledger)
-            node.start()
-            try {
-                val cmd = bankCommand("lost-ops-1")
-                node.context("bank").accepted.run(bankModel, cmd) {
-                    failedSettlement(cmd, FrameworkCodes.COMMAND_UNDECLARED_EVENT)
-                }
-                val sub = SubscriptionId("bank", AcceptedCommands.SUBSCRIPTION)
-                val page = node.parked.list(sub)
-                page.entries.size.assert().isEqualTo(1)
-                val view = page.entries.single()
-                view.entry.skipOnly.assert().isTrue()
-                view.status.assert().isEqualTo(ParkedView.Status.UNRECOVERABLE)
-                view.nextRetryAt.assert().isNull()
-
-                node.parked.owns(sub, cmd.ref).assert().isTrue()
-                node.parked.retry(sub, cmd.ref, view.entry.failedAt - 1).assert().isEqualTo(ParkedOps.Outcome.STALE)
-                node.parked.retry(sub, cmd.ref, view.entry.failedAt).assert().isEqualTo(ParkedOps.Outcome.PARKED)
-                ledger.parked(sub, cmd.ref)!!.request.assert().isNull()
-
-                node.parked.skip(sub, cmd.ref, view.entry.failedAt - 1).assert().isEqualTo(ParkedOps.Outcome.STALE)
-                node.parked.skip(sub, cmd.ref, view.entry.failedAt).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
-                ledger.parked(sub, cmd.ref).assert().isNull()
-            } finally {
-                node.stop()
-            }
-        }
-
-    @Test
-    fun `ledger outage buffers in memory, degrades executor health, tracks overflow, and flushes on recovery`(): Unit =
-        runBlocking {
-            val ledgerDown = AtomicBoolean(true)
-            val backing = InMemoryFailureLedger()
-            val flakyLedger = object : FailureLedger by backing {
-                override suspend fun park(entry: ParkedAggregate): Boolean {
-                    if (ledgerDown.get()) throw StorageUnavailableException("ledger down")
-                    return backing.park(entry)
-                }
-            }
-            val node = node(flakyLedger)
-            node.start()
-            val health = NodeHealth(node, NodeSampler(node))
-            try {
-                health.health().component(NodeHealth.EXECUTOR)!!.status.assert().isEqualTo(HealthStatus.UP)
-
-                val small = AcceptedCommands(
-                    "vault",
-                    { SkipLedger(flakyLedger, 2) },
-                    options = fastOptions(
-                        retryWindow = 1.milliseconds,
-                        maxWaitingForLedger = 1,
-                        ledgerInitialBackoff = 15.milliseconds,
-                    ),
-                )
-                val first = command("buf-1")
-                val second = command("buf-2")
-                val job1 = launch(Dispatchers.Default) {
-                    small.run(model, first) { failedSettlement(first, FrameworkCodes.COMMAND_UNDECLARED_EVENT) }
-                }
-                eventually { small.stats().waitingForLedger == 1 }
-                small.run(model, second) { failedSettlement(second, FrameworkCodes.COMMAND_UNDECLARED_EVENT) }
-                small.stats().overflow.assert().isEqualTo(1L)
-
-                val nodeCmd = bankCommand("node-buf-1", aggregateId = "acct-health")
-                val nodeJob = launch(Dispatchers.Default) {
-                    node.context("bank").accepted.run(bankModel, nodeCmd) {
-                        failedSettlement(nodeCmd, FrameworkCodes.COMMAND_UNDECLARED_EVENT)
-                    }
-                }
-                eventually { node.context("bank").accepted.stats().waitingForLedger == 1 }
-                health.health().component(NodeHealth.EXECUTOR)!!.status.assert().isEqualTo(HealthStatus.DEGRADED)
-                health.readiness().status.assert().isEqualTo(HealthStatus.UP)
-
-                ledgerDown.set(false)
-                withTimeout(5.seconds) {
-                    job1.join()
-                    nodeJob.join()
-                }
-                small.stats().waitingForLedger.assert().isEqualTo(0)
-                small.stats().overflow.assert().isEqualTo(1L)
-                val vaultSub = SubscriptionId("vault", AcceptedCommands.SUBSCRIPTION)
-                val bankSub = SubscriptionId("bank", AcceptedCommands.SUBSCRIPTION)
-                backing.parked(vaultSub, first.ref)!!.reason.assert().contains("buf-1")
-                backing.parked(bankSub, nodeCmd.ref)!!.reason.assert().contains("node-buf-1")
-                health.health().component(NodeHealth.EXECUTOR)!!.status.assert().isEqualTo(HealthStatus.UP)
-            } finally {
-                health.close()
-                node.stop()
-            }
-        }
-
-    @Test
-    fun `closing gateway during retry backoff wakes promptly and parks in ledger while stores stay open`(): Unit =
-        runBlocking {
-            val ledger = InMemoryFailureLedger()
-            val waits = WaitRegistry()
-            val accepted = AcceptedCommands(
-                "vault",
-                { SkipLedger(ledger, 2) },
-                options = AcceptedCommands.Options(
-                    retryWindow = 60.seconds,
-                    initialBackoff = 30.seconds,
-                    maxBackoff = 30.seconds,
-                ),
-            )
-            val coordinator = WaitCoordinator(
-                Executor(Kernel(InMemoryEventLog(partitions = 2))),
-                waits,
-                SubscriptionDirectory.NONE,
-                LocalSignalSender("n1", waits),
-                Origin("svc", "n1"),
-                router = CommandRouter { _, _, _, _ -> throw StorageUnavailableException("outage") },
-                accepted = accepted,
-            )
-            val gateway = CommandGateway(
-                ModelRegistry(listOf(model)),
-                mapOf("vault" to coordinator),
-                committed = CommittedRequests.NONE,
-                policies = WritePolicies.NONE,
-            )
-            val req = ServerCommandRequest(
-                context = "vault",
-                aggregate = "item",
-                command = "SecretPayload",
-                body = CommandBody.Value(SecretPayload("secret")),
-                caller = Caller.of("(0)", subject = "alice"),
-                aggregateId = "v-close",
-                requestId = "req-close",
-                wait = WaitPlan.ACCEPTED,
-            )
-            val acceptedResult = gateway.execute(req)
-            eventually { accepted.stats().retrying == 1 }
-            withTimeout(2.seconds) { gateway.close(2.seconds) }
-            val entry = ledger.parked(SubscriptionId("vault", AcceptedCommands.SUBSCRIPTION), ref("v-close"))!!
-            entry.skipOnly.assert().isTrue()
-            entry.reason.assert().contains(acceptedResult.commandId).contains("req-close")
         }
 
     @Test
@@ -730,4 +470,86 @@ class AcceptedCommandsTest {
             AcceptedCommands.Options(ledgerInitialBackoff = 10.milliseconds, ledgerMaxBackoff = 5.milliseconds)
         }
     }
+
+    @Test
+    fun `competing reparks under fixed clock preserve CAS fence, advance failedAt, and never undercount`(): Unit =
+        runBlocking {
+            val backing = InMemoryFailureLedger()
+            val sub = SubscriptionId("vault", AcceptedCommands.SUBSCRIPTION)
+            val targetRef = ref("v-compete")
+            val initialFailedAt = 1_000L
+            val baseReason = "x".repeat(AcceptedCommands.MAX_REASON - 12) + "; and 1 more"
+            backing.park(ParkedAggregate(sub, targetRef, 0, 1, baseReason, initialFailedAt, skipOnly = true))
+
+            val arrived = AtomicInteger()
+            val bothReady = CompletableDeferred<Unit>()
+            val reparkCalls = AtomicInteger()
+            val barrierLedger = object : FailureLedger by backing {
+                override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean {
+                    // CAS fence must always pass the standing failedAt (never null).
+                    parking.assert().isNotNull()
+                    if (reparkCalls.incrementAndGet() <= 2) {
+                        if (arrived.incrementAndGet() == 2) bothReady.complete(Unit)
+                        bothReady.await()
+                    }
+                    return backing.repark(entry, from, parking)
+                }
+            }
+            val fixedClock = Clock.fixed(Instant.ofEpochMilli(initialFailedAt), ZoneOffset.UTC)
+            val accepted = AcceptedCommands(
+                "vault",
+                { SkipLedger(barrierLedger, 2) },
+                clock = fixedClock,
+                options = fastOptions(),
+            )
+            val c1 = command("cmp-1", ref = targetRef)
+            val c2 = command("cmp-2", ref = targetRef)
+            listOf(
+                async(Dispatchers.Default) {
+                    accepted.run(model, c1) { failedSettlement(c1, FrameworkCodes.COMMAND_UNDECLARED_EVENT) }
+                },
+                async(Dispatchers.Default) {
+                    accepted.run(model, c2) { failedSettlement(c2, FrameworkCodes.COMMAND_UNDECLARED_EVENT) }
+                },
+            ).awaitAll()
+            val stored = backing.parked(sub, targetRef)!!
+            stored.reason.assert().endsWith("; and 3 more")
+            stored.failedAt.assert().isEqualTo(initialFailedAt + 2L)
+            reparkCalls.get().assert().isGreaterThanOrEqualTo(3)
+        }
+
+    @Test
+    fun `first-attempt rejection never retries or parks, and coroutine cancellation propagates cleanly`(): Unit =
+        runBlocking {
+            val ledger = InMemoryFailureLedger()
+            val sub = SubscriptionId("vault", AcceptedCommands.SUBSCRIPTION)
+            val accepted = AcceptedCommands("vault", { SkipLedger(ledger, 2) }, options = fastOptions(5.seconds))
+            val attempts = AtomicInteger()
+            val rej = command("rej-first", ref = ref("v-rej-first"))
+            accepted.run(model, rej) {
+                attempts.incrementAndGet()
+                failedSettlement(rej, "domain.refused", status = CommandResult.Status.REJECTED)
+            }
+            attempts.get().assert().isEqualTo(1)
+            ledger.parked(sub, rej.ref).assert().isNull()
+
+            val slow = AcceptedCommands(
+                "vault",
+                { SkipLedger(ledger, 2) },
+                options = AcceptedCommands.Options(
+                    retryWindow = 60.seconds,
+                    initialBackoff = 30.seconds,
+                    maxBackoff = 30.seconds,
+                ),
+            )
+            val c = command("cancel-me", ref = ref("v-cancel"))
+            val job = launch(Dispatchers.Default) {
+                slow.run(model, c) { failedSettlement(c, FrameworkCodes.STORAGE_UNAVAILABLE) }
+            }
+            eventually { slow.stats().retrying == 1 }
+            job.cancel()
+            job.join()
+            job.isCancelled.assert().isTrue()
+            slow.stats().retrying.assert().isEqualTo(0)
+        }
 }

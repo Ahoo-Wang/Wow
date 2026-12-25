@@ -42,7 +42,8 @@ data class EntryRetrySpec(
 
 /**
  * [subscription] of [service] parks [aggregate], as its ledger holds it now: where ([fromVersion], [fromPosition]),
- * whether it can only be skipped, its source no longer holding what it is parked from ([skipOnly]), why and when it
+ * whether it can only be skipped, because its source no longer holds what it is parked from or because it records a
+ * detached `accepted` command without a stored body (`wow.commands.accepted`) ([skipOnly]), why and when it
  * last failed ([reason], [failedAt]), its [retries] and the last one's start ([lastRetryAt]), the
  * [retrySpec] it is retried by and its [nextRetryAt], what an operator marked it ([recoverable]) or asked of it
  * ([request]), its [status] (`scheduled`, `exhausted` or `unrecoverable`) and when the service published it

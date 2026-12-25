@@ -41,6 +41,7 @@ import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -135,11 +136,25 @@ class CommandGatewayExecutionTest : CommandGatewayFixtures() {
     @Test
     fun `a rejected detached command is not retried, while a failing one retries until the store recovers`(): Unit =
         runBlocking {
-            val gateway = gateway()
+            val rejectedAttempts = AtomicInteger()
+            val counting = WaitCoordinator(
+                executor,
+                registry,
+                SubscriptionDirectory.NONE,
+                LocalSignalSender(origin.node, registry),
+                origin,
+                WaitOptions(),
+                router = { _, _, _, local ->
+                    rejectedAttempts.incrementAndGet()
+                    local()
+                },
+            )
+            val gateway = gateway(coordinator = counting)
             // Rejected by the kernel: the cart does not exist — business outcome, never retried.
             val missing = gateway.execute(request(command = "Checkout", body = "{}", wait = WaitPlan.ACCEPTED))
             missing.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             gateway.close(5.seconds)
+            rejectedAttempts.get().assert().isEqualTo(1)
             decided.assert().isEmpty()
 
             // A transient failure retries with the same request id and commits once the store returns in time.
