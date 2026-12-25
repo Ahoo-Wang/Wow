@@ -445,10 +445,9 @@ class DatasetBinderTest {
             as DatasetBinder.Result.Invalid
         missingMetadataResult.absent.assert().isFalse()
         missingMetadataResult.problems.single().assert()
-            .contains("wow_catalog")
-            .contains("access_attributes")
-            .contains("ClickHouse Sink")
-            .doesNotContain("only the service that owns shop.member can evaluate the policy")
+            .contains("only the service that owns shop.member can evaluate the policy")
+            .contains("scope.access")
+            .doesNotContain("Upgrade the owning service")
 
         // Case 2: access_attributes is populated, but one or more physical access/access_* columns are missing.
         val missingAttrColumn = governedMembers(
@@ -487,8 +486,9 @@ class DatasetBinderTest {
             as DatasetBinder.Result.Invalid
         attrOnlyResult.absent.assert().isFalse()
         attrOnlyResult.problems.single().assert()
-            .contains("wow_catalog")
-            .contains("access_attributes")
+            .contains("only the service that owns shop.member can evaluate the policy")
+            .contains("scope.access")
+            .doesNotContain("Upgrade the owning service")
     }
 
     @Test

@@ -88,7 +88,7 @@ internal object DatasetKeys {
         maskedAliases: MutableSet<String>,
     ): Boolean {
         val masked = join.kind == DatasetJoinKind.LEFT && mode == JoinAccessMode.MASK_COLUMNS &&
-            source != null && DatasetBinder.governs(source.state)
+            source != null && DatasetSourceChecks.governs(source.state)
         if (masked) maskedAliases += join.alias
         return masked
     }
