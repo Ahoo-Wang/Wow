@@ -98,7 +98,7 @@ internal class SettledCommands(private val readerOf: (Class<*>) -> ObjectReader)
         /** What a value is declared as when it is one of these, whichever class of it holds its items. */
         val CONTAINERS = listOf(Map::class.java, List::class.java, Set::class.java)
 
-        /** Finds a decimal wherever a forward writes one: write-only properties included, private fields untouched. */
+        /** Finds a decimal wherever a forward writes one: write-only properties included, unmarked private fields untouched. */
         val heldScales = NegativeScales(
             WowJson.builder()
                 .addModule(WriteOnlyToo)

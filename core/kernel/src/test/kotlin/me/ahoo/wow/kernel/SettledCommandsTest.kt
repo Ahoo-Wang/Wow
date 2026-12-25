@@ -63,7 +63,7 @@ class SettledCommandsTest {
     }
 
     /** Holds a private back-reference with no annotation, which JSON does not write and its constructor sets again. */
-    class PrivateParent(val child: PrivateChild) {
+    class PrivateParent(val child: PrivateChild, val total: BigDecimal) {
         init {
             child.attach(this)
         }
@@ -173,8 +173,9 @@ class SettledCommandsTest {
         val basket = settled(Basket(listOf(Item(BigDecimal.ONE), Item(E3))))
         basket.items.last().price.assert().isEqualTo(THOUSAND)
         basket.items.last().basket.assert().isSameAs(basket)
-        val parent = settled(PrivateParent(PrivateChild(E3)))
-        parent.child.price.assert().isEqualTo(THOUSAND)
+        val parent = settled(PrivateParent(PrivateChild(BigDecimal.ONE), E3))
+        parent.total.assert().isEqualTo(THOUSAND)
+        parent.child.price.assert().isEqualTo(BigDecimal.ONE)
         parent.child.owner().assert().isSameAs(parent)
     }
 
