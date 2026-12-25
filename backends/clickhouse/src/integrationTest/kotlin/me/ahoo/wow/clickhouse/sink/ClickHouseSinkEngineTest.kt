@@ -53,7 +53,7 @@ class ClickHouseSinkEngineTest {
         sinks(ttl = 30.days).sinkOf("shop", "order").write(listOf(recordOf()))
         sinks(Ddl.VALIDATE, 30.days).sinkOf("shop", "order").prepare()
         val schema = sinks().schemaOf(ORDER)
-        ClientStatements(client).engine(database, schema.state).assert()
+        ClientStatements(client).snapshot(database, listOf(schema.state)).engine(schema.state).assert()
             .isEqualTo(ClickHouseEngine("ReplacingMergeTree", "replacing_order", "tenant_id, aggregate_id", "", null))
     }
 
@@ -89,7 +89,8 @@ class ClickHouseSinkEngineTest {
         sinks().sinkOf("shop", "order").write(listOf(recordOf()))
         sinks(Ddl.VALIDATE).sinkOf("shop", "order").prepare()
         val statements = ClientStatements(client)
-        statements.columns(database, schema.stateEvents).map { it.name }.assert().contains("access_as_of")
+        statements.snapshot(database, listOf(schema.stateEvents))
+            .columns(schema.stateEvents).map { it.name }.assert().contains("access_as_of")
         statements.stateRows(database, schema.state, listOf(recordOf().ref)).single()
             .get("access_as_of").intValue().assert().isEqualTo(1)
 
@@ -114,14 +115,16 @@ class ClickHouseSinkEngineTest {
             )
             sinks(ttl = 30.days).sinkOf("shop", "order").prepare()
             sinks(Ddl.VALIDATE, 30.days).sinkOf("shop", "order").prepare()
-            ClientStatements(client).engine(database, schema.events)?.ttl.assert()
+            ClientStatements(client).snapshot(database, listOf(schema.events)).engine(schema.events)?.ttl.assert()
                 .isEqualTo("toDateTime(commit_time) + toIntervalSecond(${30.days.inWholeSeconds})")
 
             // Unset again, auto removes it.
             refusal(Ddl.VALIDATE).assert().contains("ALTER TABLE `$database`.`${schema.stateEvents}` REMOVE TTL")
             sinks().sinkOf("shop", "order").prepare()
             sinks(Ddl.VALIDATE).sinkOf("shop", "order").prepare()
-            ClientStatements(client).engine(database, schema.events)?.ttl.assert().isNull()
+            ClientStatements(
+                client
+            ).snapshot(database, listOf(schema.events)).engine(schema.events)?.ttl.assert().isNull()
         }
 
     @Test
@@ -136,7 +139,7 @@ class ClickHouseSinkEngineTest {
                 "CREATE TABLE $database.history AS $database.history_local " +
                     "ENGINE = Distributed('default', $database, history_local, sipHash64(tenant_id))",
             )
-            val engine = ClientStatements(client).engine(database, "history")
+            val engine = ClientStatements(client).snapshot(database, listOf("history")).engine("history")
             engine.assert().isEqualTo(
                 ClickHouseEngine(
                     "ReplacingMergeTree",
@@ -159,7 +162,6 @@ class ClickHouseSinkEngineTest {
                     "ENGINE = Distributed('default', $database, gone)",
             )
             val missingLocalEngine = ClickHouseEngine("Distributed", null, "", "", null, null, null, null)
-            ClientStatements(client).engine(database, "elsewhere").assert().isEqualTo(missingLocalEngine)
 
             val snap = ClientStatements(client).snapshot(database, listOf("history", "elsewhere"))
             snap.engine("history").assert().isEqualTo(engine)
@@ -174,8 +176,10 @@ class ClickHouseSinkEngineTest {
                         "ENGINE = Distributed('default', $otherDb, remote_local, sipHash64(id))",
                 )
                 val crossSnap = ClientStatements(client).snapshot(database, listOf("cross_db"))
-                crossSnap.engine("cross_db").assert().isEqualTo(ClientStatements(client).engine(database, "cross_db"))
-                crossSnap.engine("cross_db")!!.shardingKey.assert().isEqualTo("sipHash64(id)")
+                val crossEngine = checkNotNull(crossSnap.engine("cross_db"))
+                crossEngine.engine.assert().isEqualTo("ReplacingMergeTree")
+                crossEngine.table.assert().isEqualTo("`$otherDb`.`remote_local`")
+                crossEngine.shardingKey.assert().isEqualTo("sipHash64(id)")
             } finally {
                 execute("DROP DATABASE IF EXISTS $otherDb")
             }

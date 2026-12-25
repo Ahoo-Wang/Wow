@@ -57,52 +57,7 @@ internal class TableMetadataSnapshot(
     companion object {
         fun empty(database: String, queried: Set<String>): TableMetadataSnapshot =
             TableMetadataSnapshot(database, emptyMap(), queried)
-
-        /**
-         * Loads metadata for [names] in [database]: uses [BatchedClickHouseStatements.snapshot] when [statements]
-         * supports batched probing, otherwise falls back to per-object calls on [statements] (preserving overrides on
-         * delegating test fakes).
-         */
-        suspend fun load(
-            statements: ClickHouseStatements,
-            database: String,
-            names: Collection<String>,
-        ): TableMetadataSnapshot {
-            if (statements is BatchedClickHouseStatements) {
-                return statements.snapshot(database, names)
-            }
-            val queried = names.toSet()
-            val objects = LinkedHashMap<String, TableObjectMetadata>(queried.size)
-            for (name in queried) {
-                val comment = statements.comment(database, name)
-                val columns = statements.columns(database, name)
-                val engine = statements.engine(database, name)
-                val view = statements.view(database, name)
-                val uuid = statements.uuid(database, name)
-                val entry = TableObjectMetadata(
-                    name = name,
-                    uuid = uuid,
-                    comment = comment,
-                    columns = columns,
-                    engine = engine,
-                    view = view,
-                )
-                if (entry.isPresent()) {
-                    objects[name] = entry
-                }
-            }
-            return TableMetadataSnapshot(database, objects, queried)
-        }
     }
-}
-
-/**
- * Optional batched metadata probing capability for [ClickHouseStatements]: loads `system.tables` (resolving any
- * `Distributed` local tables) and `system.columns` for all requested names in two server round-trips (three when
- * `Distributed` local tables live in another database or were not in the requested set).
- */
-internal interface BatchedClickHouseStatements : ClickHouseStatements {
-    suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot
 }
 
 /**

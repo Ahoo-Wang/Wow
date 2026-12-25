@@ -396,11 +396,11 @@ class ClickHouseCatalogTest {
         val release = CompletableDeferred<Unit>()
         var catalogInserts = 0
         val blocking = object : ClickHouseStatements by statements {
-            override suspend fun insert(table: String, body: ByteArray, token: String) {
+            override suspend fun insert(table: String, token: String, write: (java.io.OutputStream) -> Unit) {
                 catalogInserts++
                 entered.complete(Unit)
                 release.await()
-                statements.insert(table, body, token)
+                statements.insert(table, token, write)
             }
         }
         statements.tables["default.crm__member__state"] = ClickHouseSinkSchema.STATE_COLUMNS
@@ -521,11 +521,11 @@ class ClickHouseCatalogTest {
 
             var catalogAttempts = 0
             val counting = object : ClickHouseStatements by statements {
-                override suspend fun insert(table: String, body: ByteArray, token: String) {
+                override suspend fun insert(table: String, token: String, write: (java.io.OutputStream) -> Unit) {
                     if (table.endsWith("`${ClickHouseCatalog.TABLE}`")) {
                         catalogAttempts++
                     }
-                    statements.insert(table, body, token)
+                    statements.insert(table, token, write)
                 }
             }
             val sink = ClickHouseSinks(counting, CatalogFixtures.MANIFEST, ClickHouseSinkOptions(ddl = Ddl.VALIDATE))
@@ -593,11 +593,11 @@ class ClickHouseCatalogTest {
 
     @Test
     fun `unreadable table UUIDs leave those tables reported in preparationIssues until readable`(): Unit = runTest {
-        var uuidReads = 0
+        var snapshotReads = 0
         val tracked = object : ClickHouseStatements by statements {
-            override suspend fun uuid(database: String, name: String): String? {
-                uuidReads++
-                return statements.uuid(database, name)
+            override suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot {
+                snapshotReads++
+                return statements.snapshot(database, names)
             }
         }
         val sink = ClickHouseSinks(tracked, CatalogFixtures.MANIFEST, ClickHouseSinkOptions(ddl = Ddl.NONE))
@@ -606,7 +606,7 @@ class ClickHouseCatalogTest {
 
         val firstWarnings = captureWarnings { sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER))) }
         firstWarnings.size.assert().isEqualTo(1)
-        val readsAfterFirstWrite = uuidReads
+        val readsAfterFirstWrite = snapshotReads
         readsAfterFirstWrite.assert().isGreaterThan(0)
         sink.prepared.assert().isFalse()
         @Suppress("UNCHECKED_CAST")
@@ -621,7 +621,7 @@ class ClickHouseCatalogTest {
 
         // A second write under ddl=none must not re-query UUIDs on the write path; only retryPreparation() retries.
         sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER, version = 2)))
-        uuidReads.assert().isEqualTo(readsAfterFirstWrite)
+        snapshotReads.assert().isEqualTo(readsAfterFirstWrite)
 
         // Retrying with the same unreadable UUIDs emits no duplicate warning.
         val repeatWarnings = captureWarnings {
@@ -629,7 +629,7 @@ class ClickHouseCatalogTest {
             sink.retryPreparation()
         }
         repeatWarnings.assert().isEmpty()
-        uuidReads.assert().isGreaterThan(readsAfterFirstWrite)
+        snapshotReads.assert().isGreaterThan(readsAfterFirstWrite)
 
         statements.create(sink.schema)
         sink.retryPreparation()
@@ -643,14 +643,14 @@ class ClickHouseCatalogTest {
             var attempt = 0
             var failCode: Int? = 497
             val tracked = object : ClickHouseStatements by statements {
-                override suspend fun insert(table: String, body: ByteArray, token: String) {
+                override suspend fun insert(table: String, token: String, write: (java.io.OutputStream) -> Unit) {
                     if (table.endsWith("`${ClickHouseCatalog.TABLE}`")) {
                         failCode?.let { code ->
                             val q = "q-${++attempt}"
                             throw ServerException(code, "Access denied (queryId=$q)", 403, q)
                         }
                     }
-                    statements.insert(table, body, token)
+                    statements.insert(table, token, write)
                 }
 
                 override suspend fun execute(sql: String) {
@@ -684,16 +684,17 @@ class ClickHouseCatalogTest {
 
             // Repeated failing ALTERs dedupe across changing queryIds, and recovery clears both warning keys.
             val aggregate = CatalogFixtures.MANIFEST.contexts.single().aggregates.first()
+            val future = listOf(ClickHouseColumn("future_col", "String"))
             val writer = ClickHouseCatalogWriter(
                 sink.schema,
                 tracked,
                 { CatalogEntries.of(CatalogFixtures.MANIFEST, aggregate, sink.schema) },
                 "inst-1",
+                additiveColumns = future,
             )
-            val future = listOf(ClickHouseColumn("future_col", "String"))
             captureWarnings {
-                writer.addMissingColumns(future)
-                writer.addMissingColumns(future)
+                writer.addMissingColumns()
+                writer.addMissingColumns()
             }.size.assert().isEqualTo(1)
             failCode = 497
             captureWarnings {
@@ -701,12 +702,12 @@ class ClickHouseCatalogTest {
                 writer.describe()
             }.size.assert().isEqualTo(1)
             failCode = null
-            writer.addMissingColumns(future)
+            writer.addMissingColumns()
             writer.describe().assert().isTrue()
             statements.uuids["default.crm__member__state_flat"] = "00000000-0000-0000-0000-000000000010"
             failCode = 497
             captureWarnings {
-                writer.addMissingColumns(future)
+                writer.addMissingColumns()
                 writer.describe()
             }.size.assert().isEqualTo(2)
         }

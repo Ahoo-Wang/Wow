@@ -37,12 +37,7 @@ object ClickHouseMetadata {
         "SELECT name, type FROM system.columns WHERE database = {database:String} AND table = {table:String} " +
             "ORDER BY position"
 
-    /** Reads `(name, type, default_kind, comment)` of every column of `{database}.{table}` in definition order. */
-    const val DETAILED_COLUMNS_SQL: String =
-        "SELECT name, type, default_kind, comment FROM system.columns " +
-            "WHERE database = {database:String} AND table = {table:String} ORDER BY position"
-
-    /** Batched version of [DETAILED_COLUMNS_SQL] for `{database}` and `{names}`. */
+    /** Batched `(table, name, type, default_kind, comment)` query for `{database}` and `{names}` in definition order. */
     const val BATCH_COLUMNS_SQL: String =
         "SELECT table, name, type, default_kind, comment FROM system.columns " +
             "WHERE database = {database:String} AND table IN {names:Array(String)} ORDER BY table, position"
@@ -55,28 +50,10 @@ object ClickHouseMetadata {
     const val LOCAL_ENGINE_SQL: String =
         "SELECT engine, sorting_key FROM system.tables WHERE database = {database:String} AND name = {table:String}"
 
-    /** Reads `(engine, engine_full, sorting_key, partition_key)` of `{database}.{table}`. */
-    const val TABLE_STORAGE_SQL: String =
-        "SELECT engine, engine_full, sorting_key, partition_key FROM system.tables " +
-            "WHERE database = {database:String} AND name = {table:String}"
-
-    /** Batched version of [TABLE_STORAGE_SQL] for `{database}` and `{names}`. */
+    /** Batched `(name, engine, engine_full, sorting_key, partition_key)` query for `{database}` and `{names}`. */
     const val BATCH_TABLE_STORAGE_SQL: String =
         "SELECT name, engine, engine_full, sorting_key, partition_key FROM system.tables " +
             "WHERE database = {database:String} AND name IN {names:Array(String)}"
-
-    /** Reads `uuid` of `{database}.{table}`. */
-    const val TABLE_UUID_SQL: String =
-        "SELECT toString(uuid) AS uuid FROM system.tables WHERE database = {database:String} AND name = {table:String}"
-
-    /** Reads `comment` of `{database}.{table}`. */
-    const val TABLE_COMMENT_SQL: String =
-        "SELECT comment FROM system.tables WHERE database = {database:String} AND name = {table:String}"
-
-    /** Reads materialized-view definition fields of `{database}.{table}`. */
-    const val TABLE_VIEW_SQL: String =
-        "SELECT engine, as_select, create_table_query FROM system.tables " +
-            "WHERE database = {database:String} AND name = {table:String}"
 
     /** Batched full table/view snapshot query for `{database}` and `{names}`. */
     const val BATCH_SNAPSHOT_TABLES_SQL: String =
@@ -142,15 +119,15 @@ object ClickHouseMetadata {
         LocalTableMeta(row.get("engine").stringValue(), row.get("sorting_key")?.stringValue().orEmpty())
 
     /**
-     * Resolves the local table `(engine, sorting_key)` when [engine] is `Distributed` and [engineFull] names a concrete
-     * local target; returns null for non-`Distributed` tables, unresolvable targets, or absent local tables.
+     * Resolves the local target of a `Distributed` table when [engine] is `Distributed` and [engineFull] names a
+     * concrete local target; returns null for non-`Distributed` tables, unresolvable targets, or absent local tables.
      */
-    suspend fun resolveLocalTarget(
+    suspend fun <T : Any> resolveLocalTarget(
         database: String,
         engine: String,
         engineFull: String,
-        lookup: suspend (localDb: String, localTable: String) -> LocalTableMeta?,
-    ): LocalTableMeta? {
+        lookup: suspend (localDb: String, localTable: String) -> T?,
+    ): T? {
         if (engine != DistributedFinal.DISTRIBUTED) return null
         val (localDb, localTable) = DistributedFinal.localTarget(database, engineFull) ?: return null
         return lookup(localDb, localTable)

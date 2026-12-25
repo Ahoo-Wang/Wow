@@ -105,9 +105,6 @@ class ClickHouseMetadataProfileIntegrationTest {
 
                     // Hardened ClientStatements and ClickHouseExecutor return all three columns and cross-db locals.
                     val statements = ClientStatements(limited)
-                    statements.columns(DATABASE, "three_cols").map { it.name }.assert()
-                        .describedAs("ClientStatements.columns under $setting=$value")
-                        .containsExactly("a", "b", "c")
                     val snapshot = statements.snapshot(DATABASE, listOf("three_cols", "remote_dist"))
                     snapshot.columns("three_cols").map { it.name }.assert()
                         .describedAs("ClientStatements.snapshot columns under $setting=$value")
@@ -142,11 +139,6 @@ class ClickHouseMetadataProfileIntegrationTest {
                 ).assert().describedAs("control bare queryAll under break overflow").isNotEmpty()
 
                 val statements = ClientStatements(truncating)
-                val columnsErr = assertThrows<Exception> {
-                    runBlocking { statements.columns(DATABASE, "three_cols") }
-                }
-                ClickHouseFailures.codeOf(columnsErr).assert().isEqualTo(TOO_MANY_ROWS_CODE)
-
                 val snapshotErr = assertThrows<Exception> {
                     runBlocking { statements.snapshot(DATABASE, listOf("three_cols", "remote_dist")) }
                 }
@@ -163,12 +155,9 @@ class ClickHouseMetadataProfileIntegrationTest {
     fun `empty-database Distributed table outside default fails closed instead of inspecting same-named local table`(): Unit =
         runBlocking {
             val statements = ClientStatements(admin)
-            val engine = checkNotNull(statements.engine(DATABASE, EMPTY_DB_DIST))
-            engine.engine.assert().isEqualTo("Distributed")
-            engine.table.assert().isNull()
-
             val snapEngine = checkNotNull(statements.snapshot(DATABASE, listOf(EMPTY_DB_DIST)).engine(EMPTY_DB_DIST))
-            snapEngine.assert().isEqualTo(engine)
+            snapEngine.engine.assert().isEqualTo("Distributed")
+            snapEngine.table.assert().isNull()
 
             // Must be Unsupported rather than Direct (which inspecting DATABASE.EMPTY_DB_LOCAL MergeTree would yield).
             val table = ClickHouseExecutor(admin).table(DATABASE, EMPTY_DB_DIST)
@@ -205,14 +194,14 @@ class ClickHouseMetadataProfileIntegrationTest {
                     val ref = AggregateType("shop", "order").ref("t1", "o1")
                     connect("u_lock0", "pw0").use { c0 ->
                         val statements = ClientStatements(c0)
-                        statements.columns("lock_db", "shop__order__state").assert().isNotEmpty()
+                        statements.snapshot("lock_db", listOf("shop__order__state"))
+                            .columns("shop__order__state").assert().isNotEmpty()
                         statements.stateRows("lock_db", "shop__order__state", listOf(ref)).assert().isEmpty()
                         ClickHouseExecutor(c0).table("lock_db", "shop__order__state").columns.assert().isNotEmpty()
                     }
                     connect("u_lock1", "pw1").use { c1 ->
                         val statements = ClientStatements(c1)
                         // Binary Sink metadata reads do not send http_write_exception_in_output_format.
-                        statements.columns("lock_db", "shop__order__state").assert().isNotEmpty()
                         statements.snapshot("lock_db", listOf("shop__order__state"))
                             .columns("shop__order__state").assert().isNotEmpty()
                         val stateErr = assertThrows<Exception> {

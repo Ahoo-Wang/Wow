@@ -29,11 +29,11 @@ class ClickHouseCatalogRetryTest {
         runTest {
             var failCatalogInsert = false
             val tracked = object : ClickHouseStatements by statements {
-                override suspend fun insert(table: String, body: ByteArray, token: String) {
+                override suspend fun insert(table: String, token: String, write: (java.io.OutputStream) -> Unit) {
                     if (failCatalogInsert && table.endsWith("`${ClickHouseCatalog.TABLE}`")) {
                         throw IllegalStateException("transient catalog failure")
                     }
-                    statements.insert(table, body, token)
+                    statements.insert(table, token, write)
                 }
             }
 
@@ -84,18 +84,20 @@ class ClickHouseCatalogRetryTest {
             statements.create(sink.schema)
 
             // addMissingColumns returns early when wow_catalog lacks format or fingerprint.
+            val future = listOf(ClickHouseColumn("future_col", "String"))
             val writer = ClickHouseCatalogWriter(
                 sink.schema,
                 statements,
                 { CatalogEntries.of(CatalogFixtures.MANIFEST, aggregate, sink.schema) },
                 "inst-1",
+                additiveColumns = future,
             )
             statements.tables["default.${ClickHouseCatalog.TABLE}"] = listOf(ClickHouseColumn("format", "UInt16"))
             val executedBefore = statements.executed.size
-            writer.addMissingColumns(listOf(ClickHouseColumn("future_col", "String")))
+            writer.addMissingColumns()
             statements.executed.size.assert().isEqualTo(executedBefore)
 
-            // addMissingColumns rethrows CancellationException from execute().
+            // addMissingColumns rethrows CancellationException from execute() when wow_catalog lacks an additive column.
             statements.tables["default.${ClickHouseCatalog.TABLE}"] = ClickHouseCatalog.COLUMNS
             val cancelling = object : ClickHouseStatements by statements {
                 override suspend fun execute(sql: String): Unit = throw CancellationException("cancelled")
@@ -105,26 +107,29 @@ class ClickHouseCatalogRetryTest {
                 cancelling,
                 { CatalogEntries.of(CatalogFixtures.MANIFEST, aggregate, sink.schema) },
                 "inst-1",
+                additiveColumns = future,
             )
             assertThrows<CancellationException> {
-                cancelWriter.addMissingColumns(listOf(ClickHouseColumn("future_col", "String")))
+                cancelWriter.addMissingColumns()
             }
 
-            // Diagnostic column inspection failure degrades cleanly to reporting the original error class.
-            val failingColumns = object : ClickHouseStatements by statements {
-                override suspend fun insert(table: String, body: ByteArray, token: String) {
+            // Diagnostic snapshot inspection failure degrades cleanly to reporting the original error class.
+            val failingSnapshot = object : ClickHouseStatements by statements {
+                override suspend fun insert(table: String, token: String, write: (java.io.OutputStream) -> Unit) {
                     if (table.endsWith("`${ClickHouseCatalog.TABLE}`")) {
                         throw IllegalStateException("write failed")
                     }
-                    statements.insert(table, body, token)
+                    statements.insert(table, token, write)
                 }
 
-                override suspend fun columns(database: String, name: String): List<ClickHouseColumn> =
-                    throw IllegalStateException("columns failed")
+                override suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot {
+                    if (ClickHouseCatalog.TABLE in names) throw IllegalStateException("snapshot failed")
+                    return statements.snapshot(database, names)
+                }
             }
             val columnsWriter = ClickHouseCatalogWriter(
                 sink.schema,
-                failingColumns,
+                failingSnapshot,
                 { CatalogEntries.of(CatalogFixtures.MANIFEST, aggregate, sink.schema) },
                 "inst-1",
             )
@@ -133,24 +138,21 @@ class ClickHouseCatalogRetryTest {
             val errorDetail = columnsWriter.issues()[ClickHouseCatalogWriter.CATALOG] as Map<String, Any?>
             errorDetail["error"].assert().isEqualTo(IllegalStateException::class.java.name)
 
-            // Diagnostic engine inspection failure still reports missing columns cleanly.
-            val failingEngine = object : ClickHouseStatements by statements {
-                override suspend fun insert(table: String, body: ByteArray, token: String) {
+            // Missing columns without an engine still report missing columns cleanly.
+            statements.tables["default.${ClickHouseCatalog.TABLE}"] =
+                ClickHouseCatalog.COLUMNS.filterNot { it.name == "fingerprint" }
+            statements.engines.remove(ClickHouseCatalog.TABLE)
+            val missingColStatements = object : ClickHouseStatements by statements {
+                override suspend fun insert(table: String, token: String, write: (java.io.OutputStream) -> Unit) {
                     if (table.endsWith("`${ClickHouseCatalog.TABLE}`")) {
                         throw IllegalStateException("missing column")
                     }
-                    statements.insert(table, body, token)
+                    statements.insert(table, token, write)
                 }
-
-                override suspend fun columns(database: String, name: String): List<ClickHouseColumn> =
-                    ClickHouseCatalog.COLUMNS.filterNot { it.name == "fingerprint" }
-
-                override suspend fun engine(database: String, name: String): ClickHouseEngine? =
-                    throw IllegalStateException("engine failed")
             }
             val engineWriter = ClickHouseCatalogWriter(
                 sink.schema,
-                failingEngine,
+                missingColStatements,
                 { CatalogEntries.of(CatalogFixtures.MANIFEST, aggregate, sink.schema) },
                 "inst-1",
             )

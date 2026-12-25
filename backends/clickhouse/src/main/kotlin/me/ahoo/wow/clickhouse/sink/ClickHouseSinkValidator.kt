@@ -86,9 +86,11 @@ internal class ClickHouseSinkValidator(
     /** Refuses any expected table or view whose comment declares a format other than [ClickHouseSinkSchema.FORMAT]. */
     suspend fun checkFormats() {
         val expected = ClickHouseSinkSchema.FORMAT.toString()
-        val other = schema.expected.mapNotNull { obj ->
-            val found = ClickHouseSinkSchema.formatOf(statements.comment(schema.database, obj.name))
-            if (found != null && found != expected) "${obj.name} (format $found)" else null
+        val names = schema.expected.map { it.name }
+        val snapshot = statements.snapshot(schema.database, names)
+        val other = names.mapNotNull { name ->
+            val found = ClickHouseSinkSchema.formatOf(snapshot.comment(name))
+            if (found != null && found != expected) "$name (format $found)" else null
         }
         if (other.isNotEmpty()) {
             throw SinkRefusedException(

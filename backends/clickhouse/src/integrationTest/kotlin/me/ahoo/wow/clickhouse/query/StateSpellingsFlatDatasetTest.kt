@@ -91,7 +91,8 @@ class StateSpellingsFlatDatasetTest {
             .sinkOf(StateSpellings.WALLET.context, StateSpellings.WALLET.name)
         return runBlocking {
             sink.write(listOf(SinkFixtures.recordOf(id = "w-1", state = state, type = StateSpellings.WALLET)))
-            statements.columns(DATABASE, "shop__wallet__state_flat").associate { it.name to it.type }
+            statements.snapshot(DATABASE, listOf("shop__wallet__state_flat"))
+                .columns("shop__wallet__state_flat").associate { it.name to it.type }
         }
     }
 

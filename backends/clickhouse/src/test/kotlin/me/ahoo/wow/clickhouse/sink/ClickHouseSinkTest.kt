@@ -447,13 +447,13 @@ class ClickHouseSinkTest {
     @Test
     fun `none should refuse tables and views of another format for write and stampAll without writing wow_catalog`(): Unit =
         runTest {
-            var commentReads = 0
-            var failComment = false
+            var formatSnapshots = 0
+            var failSnapshot = false
             val tracked = object : ClickHouseStatements by statements {
-                override suspend fun comment(database: String, name: String): String? {
-                    commentReads++
-                    if (failComment) throw IOException("comment read failed")
-                    return statements.comment(database, name)
+                override suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot {
+                    if (failSnapshot) throw IOException("snapshot read failed")
+                    if (names.size == 6) formatSnapshots++
+                    return statements.snapshot(database, names)
                 }
             }
             val sink = ClickHouseSinks(tracked, SinkFixtures.MANIFEST, ClickHouseSinkOptions(ddl = Ddl.NONE))
@@ -477,11 +477,11 @@ class ClickHouseSinkTest {
             statements.catalog.assert().isEmpty()
 
             // A failed comment read also fails the write and is not cached.
-            failComment = true
+            failSnapshot = true
             assertThrows<IOException> { sink.write(listOf(recordOf())) }
             statements.inserts.assert().isEmpty()
             statements.catalog.assert().isEmpty()
-            failComment = false
+            failSnapshot = false
 
             // Fixing the comments (leaving _events without any format comment) lets write and stampAll proceed once.
             statements.comments["default.shop__order__state"] = ClickHouseSinkSchema.FORMAT_COMMENT
@@ -489,51 +489,52 @@ class ClickHouseSinkTest {
                 "${ClickHouseSinkSchema.FORMAT_COMMENT} wow-sink-flat:abc"
             statements.comments["default.shop__order__events"] = "operator note"
             sink.write(listOf(recordOf()))
-            val readsAfterFirstSuccess = commentReads
+            val readsAfterFirstSuccess = formatSnapshots
             statements.catalog.assert().isNotEmpty()
             statements.inserts.any { it.first.endsWith(".`shop__order__state_events`") }.assert().isTrue()
 
             // Subsequent write and stampAll do not re-read comments.
             sink.write(listOf(recordOf(version = 2)))
             sink.stampAll(listOf(stamp))
-            commentReads.assert().isEqualTo(readsAfterFirstSuccess)
+            formatSnapshots.assert().isEqualTo(readsAfterFirstSuccess)
         }
 
     @Test
-    fun `resolveEngine carries shardingKey and falls back to unresolved Distributed for missing or macro targets`() {
-        val local = ClientStatements.TableRow(
-            engine = "ReplacingMergeTree",
-            engineFull = "ReplacingMergeTree(version)",
-            sortingKey = "tenant_id, aggregate_id",
-            partitionKey = "toYYYYMM(commit_time)",
-        )
-        val dist = ClientStatements.TableRow(
-            engine = "Distributed",
-            engineFull = "Distributed('default', 'db', 'state_local', sipHash64(tenant_id, aggregate_id))",
-            sortingKey = "",
-            partitionKey = "",
-        )
-        ClientStatements.resolveEngine("db", local) { _, _ -> null }.assert().isEqualTo(local.engine())
-        ClientStatements.resolveEngine("db", dist) { db, name ->
-            if (db == "db" && name == "state_local") local else null
-        }.assert().isEqualTo(
-            local.engine().copy(
-                table = "`db`.`state_local`",
-                cluster = "'default'",
-                shardingKey = "sipHash64(tenant_id, aggregate_id)",
-            ),
-        )
-        ClientStatements.resolveEngine("db", dist) { _, _ -> null }.assert().isEqualTo(
-            ClickHouseEngine("Distributed", null, "", "", null, null, null, "sipHash64(tenant_id, aggregate_id)"),
-        )
-        val macroTarget = ClientStatements.TableRow(
-            engine = "Distributed",
-            engineFull = "Distributed('default', '{database}', 'state_local', sipHash64(tenant_id))",
-            sortingKey = "",
-            partitionKey = "",
-        )
-        ClientStatements.resolveEngine("db", macroTarget) { _, _ -> local }.assert().isEqualTo(
-            ClickHouseEngine("Distributed", null, "", "", null, null, null, "sipHash64(tenant_id)"),
-        )
-    }
+    fun `resolveEngine carries shardingKey and falls back to unresolved Distributed for missing or macro targets`(): Unit =
+        runTest {
+            val local = ClientStatements.TableRow(
+                engine = "ReplacingMergeTree",
+                engineFull = "ReplacingMergeTree(version)",
+                sortingKey = "tenant_id, aggregate_id",
+                partitionKey = "toYYYYMM(commit_time)",
+            )
+            val dist = ClientStatements.TableRow(
+                engine = "Distributed",
+                engineFull = "Distributed('default', 'db', 'state_local', sipHash64(tenant_id, aggregate_id))",
+                sortingKey = "",
+                partitionKey = "",
+            )
+            ClientStatements.resolveEngine("db", local) { _, _ -> null }.assert().isEqualTo(local.engine())
+            ClientStatements.resolveEngine("db", dist) { db, name ->
+                if (db == "db" && name == "state_local") local else null
+            }.assert().isEqualTo(
+                local.engine().copy(
+                    table = "`db`.`state_local`",
+                    cluster = "'default'",
+                    shardingKey = "sipHash64(tenant_id, aggregate_id)",
+                ),
+            )
+            ClientStatements.resolveEngine("db", dist) { _, _ -> null }.assert().isEqualTo(
+                ClickHouseEngine("Distributed", null, "", "", null, null, null, "sipHash64(tenant_id, aggregate_id)"),
+            )
+            val macroTarget = ClientStatements.TableRow(
+                engine = "Distributed",
+                engineFull = "Distributed('default', '{database}', 'state_local', sipHash64(tenant_id))",
+                sortingKey = "",
+                partitionKey = "",
+            )
+            ClientStatements.resolveEngine("db", macroTarget) { _, _ -> local }.assert().isEqualTo(
+                ClickHouseEngine("Distributed", null, "", "", null, null, null, "sipHash64(tenant_id)"),
+            )
+        }
 }

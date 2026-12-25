@@ -317,7 +317,7 @@ class ClickHouseSink internal constructor(
 
     private suspend fun prepareTables(): TableMetadataSnapshot = try {
         val names = inspectedNames()
-        val initial = TableMetadataSnapshot.load(statements, schema.database, names)
+        val initial = statements.snapshot(schema.database, names)
         validator.checkNotRemoved(processor, sinkCheckpoints, snapshot = initial)
         if (ddl.creates) {
             prepareAuto(initial, names)
@@ -361,7 +361,7 @@ class ClickHouseSink internal constructor(
             return initial
         }
         val lineage = create(initial)
-        val after = TableMetadataSnapshot.load(statements, schema.database, names)
+        val after = statements.snapshot(schema.database, names)
         validator.validate(lineage, after)
         return after
     }
@@ -395,7 +395,8 @@ class ClickHouseSink internal constructor(
         addComputed(initial)
         changeTtl(initial)
         // Re-read the flat view's comment right before replacing it so a concurrent newer writer's view is not overwritten.
-        val lineage = FlatLineage.of(statements.comment(schema.database, schema.stateFlat))
+        val flatComment = statements.snapshot(schema.database, listOf(schema.stateFlat)).comment(schema.stateFlat)
+        val lineage = FlatLineage.of(flatComment)
         val fingerprint = schema.flatFingerprint
         if (lineage.current == fingerprint || lineage.supersedes(fingerprint)) {
             return lineage

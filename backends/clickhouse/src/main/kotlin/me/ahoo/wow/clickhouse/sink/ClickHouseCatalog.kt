@@ -230,9 +230,12 @@ object ClickHouseCatalog {
             ",\n    $WRITER_CHECK\n)\nENGINE = ReplacingMergeTree(written_at)\nORDER BY (`database`, `table`, fingerprint, $WRITER)"
 
     /** The additive columns of format 1 that [actual] lacks, in canonical order. */
-    fun lacking(actual: List<ClickHouseColumn>): List<ClickHouseColumn> {
+    fun lacking(
+        actual: List<ClickHouseColumn>,
+        additive: List<ClickHouseColumn> = ADDITIVE_COLUMNS,
+    ): List<ClickHouseColumn> {
         val present = actual.mapTo(HashSet(actual.size)) { it.name }
-        return ADDITIVE_COLUMNS.filter { it.name !in present }
+        return additive.filter { it.name !in present }
     }
 
     /** The columns of [COLUMNS] that [actual] lacks, in canonical order. */
