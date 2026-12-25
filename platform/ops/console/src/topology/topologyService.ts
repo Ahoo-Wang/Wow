@@ -36,7 +36,7 @@ export interface TopologyContextRead {
   context: string;
   /** Epoch milliseconds of the last good read on the answering ops node, or `null` before first read since restart. */
   lastReadAt: number | null;
-  /** Stable failure code (`unreachable`, `refused`, `not-served`, `not-recorded`) when the latest read failed. */
+  /** Stable failure code (`unreachable`, `refused`, `invalid`, `not-served`, `not-recorded`) when the latest read failed. */
   failure: string | null;
 }
 

@@ -147,7 +147,9 @@ class TopologyReaderTest {
             var failSync = false
             val reader = TopologyReader(
                 ownManifest = { Manifest(contexts = emptyList()) },
-                peerContexts = { setOf("a-refused", "b-wrong", "c-timeout", "d-sync", "e-invalid") },
+                peerContexts = {
+                    setOf("a-refused", "b-wrong", "c-timeout", "d-sync", "e-invalid", "f-too-large", "g-null")
+                },
                 readPeer = { ctx ->
                     when (ctx) {
                         "a-refused" -> throw WowProblemException(
@@ -162,6 +164,15 @@ class TopologyReaderTest {
                         "c-timeout" -> withTimeout(1.milliseconds) { CompletableDeferred<Manifest>().await() }
                         "d-sync" -> peerManifest("d-sync")
                         "e-invalid" -> throw StreamReadException(null, "bad json " + "x".repeat(300))
+                        "f-too-large" -> throw WowProblemException(
+                            code = "wow.query.failed",
+                            status = 502,
+                            retry = RetryAdvice.NONE,
+                            retryAfter = null,
+                            message = "Response exceeded limit",
+                        )
+
+                        "g-null" -> throw NullPointerException("Manifest JSON root was null")
                         else -> error("unexpected $ctx")
                     }
                 },
@@ -185,6 +196,8 @@ class TopologyReaderTest {
                 TopologyRead("c-timeout", null, TopologyReadFailure.UNREACHABLE),
                 TopologyRead("d-sync", null, TopologyReadFailure.NOT_RECORDED),
                 TopologyRead("e-invalid", null, TopologyReadFailure.INVALID),
+                TopologyRead("f-too-large", null, TopologyReadFailure.INVALID),
+                TopologyRead("g-null", null, TopologyReadFailure.INVALID),
             )
             reader.stop()
         }
@@ -237,10 +250,48 @@ class TopologyReaderTest {
     }
 
     @Test
+    fun `skips polling and reports UNKNOWN while node is in standby, then polls once activated`() = runBlocking {
+        var inStandby = true
+        val reads = CopyOnWriteArrayList<String>()
+        val synced = CopyOnWriteArrayList<String>()
+        val reader = TopologyReader(
+            ownManifest = { ownManifest },
+            peerContexts = { setOf("eshop-ordering") },
+            readPeer = { ctx ->
+                reads += ctx
+                peerManifest(ctx)
+            },
+            sync = { ctx, _ -> synced += ctx },
+            launch = { _, _ -> Job() },
+            standby = { inStandby },
+            io = Dispatchers.Unconfined,
+        )
+        reader.start()
+        reader.runRound()
+        reads.assert().isEmpty()
+        synced.assert().isEmpty()
+        reader.health().let {
+            it.status.assert().isEqualTo(Status.UNKNOWN)
+            it.details["reason"].assert().isEqualTo("node is in standby")
+        }
+        reader.reads().contexts.forEach {
+            it.lastReadAt.assert().isNull()
+            it.failure.assert().isNull()
+        }
+
+        // Once activated, the next round reads and records all contexts and transitions health to UP.
+        inStandby = false
+        reader.runRound()
+        reads.assert().containsExactly("eshop-ordering")
+        synced.assert().containsExactly("ops", "eshop-ordering")
+        reader.health().status.assert().isEqualTo(Status.UP)
+        reader.stop()
+    }
+
+    @Test
     fun `polls own context first, reads peers concurrently, and reports DEGRADED before slow peers finish`(): Unit =
         runBlocking {
             val ownSynced = CompletableDeferred<Unit>()
-            val failRecorded = CompletableDeferred<Unit>()
             val allSlowEntered = CountDownLatch(3)
             val releaseSlow = CompletableDeferred<Unit>()
             val reader = TopologyReader(
@@ -272,7 +323,6 @@ class TopologyReaderTest {
                     while (reader.health().status != TopologyReader.DEGRADED) {
                         kotlinx.coroutines.delay(10)
                     }
-                    failRecorded.complete(Unit)
                 }
                 reader.health().details["failing"].assert().isEqualTo(listOf("fast-fail"))
             } finally {

@@ -124,6 +124,7 @@ class OpsConfiguration {
         client = client,
         commands = commands,
         launch = { loop, round -> node.getObject().launchWorker(loop, round) },
+        standby = { node.ifAvailable?.standby == true },
         clock = clock,
         environment = environment,
     )
@@ -160,6 +161,7 @@ class OpsConfiguration {
             client: ObjectProvider<WowClient>,
             commands: ObjectProvider<CommandClient>,
             launch: (loop: String, round: suspend () -> Boolean) -> kotlinx.coroutines.Job,
+            standby: () -> Boolean = { false },
             clock: ObjectProvider<Clock>,
             environment: Environment,
             interval: Duration = TopologyReader.DEFAULT_INTERVAL,
@@ -183,6 +185,7 @@ class OpsConfiguration {
                     }
                 },
                 launch = launch,
+                standby = standby,
                 interval = interval,
                 retryInterval = retryInterval,
                 clock = clock.ifAvailable ?: Clock.systemUTC(),

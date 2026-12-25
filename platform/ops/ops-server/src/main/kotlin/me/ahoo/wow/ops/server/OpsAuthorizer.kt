@@ -30,9 +30,9 @@ import me.ahoo.wow.spi.auth.Authorization
  * (`ops.parked.RecordParked`, `RecordResolved` and `RecordActionRefused`), which only the owning services' ledgers
  * publish through `wow.ops.commands` or the ops saga derives.
  *
- * `ops.topology.SyncTopology` is accepted only from a service's own identity ([Caller.service]) — normally ops's own
- * Manifest reader in process, and kept open on the internal port during rolling upgrades from older services (never
- * exposed on the public port, being `@InternalCommand`, and refused for any non-service caller).
+ * `ops.topology.SyncTopology` is accepted only from a service's own identity ([Caller.service]) for ops's own
+ * in-process Manifest reader (never exposed on the public port, being `@InternalCommand`, and refused for any
+ * non-service caller).
  *
  * Every operator action (`ops.parked.Retry`, `Skip`, `MarkRecoverable`, `ApplyRetrySpec`, `ops.topology.RemoveTopology`)
  * and the framework's own system commands (`wow.*`) are decided by who the operators are: CoSec's policies where CoSec
@@ -72,8 +72,7 @@ class OpsAuthorizer : CommandAuthorizer {
  * Who the operators are: it steps aside when CoSec decides (its policies of the actions); otherwise the
  * operator role decides: a caller with the role [OpsRoles.OPERATOR] may act on entries, remove topology contexts and
  * send the framework's system commands, a service's own identity ([Caller.service]) may record topology snapshots
- * ([SyncTopology], used by ops's Manifest reader and kept during rolling upgrades from older services), and no other
- * caller may.
+ * ([SyncTopology], used by ops's in-process Manifest reader), and no other caller may.
  */
 class OperatorRole : CommandAuthorizer {
     /** It decides Wow's operational commands too: an operator sends them, as any other action. */

@@ -60,6 +60,7 @@ class TopologyReader(
     private val readPeer: suspend (context: String) -> Manifest,
     private val sync: suspend (context: String, command: SyncTopology) -> Unit,
     private val launch: (loop: String, round: suspend () -> Boolean) -> Job,
+    private val standby: () -> Boolean = { false },
     private val interval: Duration = DEFAULT_INTERVAL,
     private val retryInterval: Duration = DEFAULT_RETRY_INTERVAL,
     private val clock: Clock = Clock.systemUTC(),
@@ -132,8 +133,13 @@ class TopologyReader(
         },
     )
 
-    /** Health of the ops topology reader (`opsTopology`): `UNKNOWN` before first pass, `UP` when all succeed, else `DEGRADED`. */
+    /** Health of the ops topology reader (`opsTopology`): `UNKNOWN` before first pass or in standby, `UP` when all succeed, else `DEGRADED`. */
     fun health(): Health {
+        if (standby()) {
+            return Health.unknown()
+                .withDetail("reason", "node is in standby")
+                .build()
+        }
         val contexts = trackedContexts
         val failing = contexts.filter { states[it]?.failure != null }
         if (failing.isNotEmpty()) {
@@ -151,6 +157,7 @@ class TopologyReader(
     }
 
     internal suspend fun runRound() {
+        if (standby()) return
         withContext(io) {
             val contexts = trackedContexts
             val localDue = mutableListOf<Pair<String, ContextState>>()
@@ -273,7 +280,14 @@ class TopologyReader(
             failure.status in HTTP_CLIENT_MIN..HTTP_CLIENT_MAX ->
             TopologyReadFailure.REFUSED
 
-        failure is JacksonException || failure is IllegalArgumentException ->
+        failure is WowProblemException &&
+            failure.retry == RetryAdvice.NONE &&
+            failure.status == HTTP_BAD_GATEWAY ->
+            TopologyReadFailure.INVALID
+
+        failure is JacksonException ||
+            failure is IllegalArgumentException ||
+            failure is NullPointerException ->
             TopologyReadFailure.INVALID
 
         else -> TopologyReadFailure.UNREACHABLE
@@ -298,6 +312,7 @@ class TopologyReader(
         private const val DIGEST_SHOWN = 12
         private const val HTTP_CLIENT_MIN = 400
         private const val HTTP_CLIENT_MAX = 499
+        private const val HTTP_BAD_GATEWAY = 502
         private val logger = KotlinLogging.logger {}
     }
 }

@@ -58,6 +58,7 @@ class FastTopologyPolling {
         client = client,
         commands = commands,
         launch = { loop, round -> node.getObject().launchWorker(loop, round) },
+        standby = { node.ifAvailable?.standby == true },
         clock = clock,
         environment = environment,
         interval = 50.milliseconds,

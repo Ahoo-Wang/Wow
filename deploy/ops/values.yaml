@@ -38,8 +38,9 @@ config:
   # X-Forwarded-For with the client's address.
   SERVER_REQUEST_HEADER_FORWARDED_STRATEGY: web-server
 # Contexts whose static topologies ops polls from GET /wow/manifest on each service's internal port every 5 minutes
-# (rendered as SPRING_APPLICATION_JSON so hyphenated context keys keep their hyphens). Replace or set unused contexts
-# to null in installations that do not deploy the sample eShop services so opsTopology health stays UP.
+# (rendered as SPRING_APPLICATION_JSON so hyphenated context keys keep their hyphens). Copy this file and delete any
+# contexts your deployment does not run (do not override an unused entry with null: Spring Boot binds a null peer entry
+# as an incomplete contract: jar peer and refuses startup).
 settings:
   wow:
     peers:
