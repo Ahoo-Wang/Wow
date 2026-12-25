@@ -255,6 +255,10 @@ class NodeSample internal constructor(
     /** The parked entries of the sample before this one, by subscription. */
     val previousParked: Map<ParkedSubscription, Int> = previous?.parked.orEmpty()
 
+    /** Whether this sample read the heads of [group] (a group with no positions was not read). */
+    internal fun answered(group: CheckpointGroup): Boolean =
+        group !in unreadHeads && heads.keys.any { it.first == group }
+
     /**
      * What a subscription of [group] at [position] has yet to handle of its partition, up to the head the sample read:
      * empty once it has caught up, also with what retention left of a topic, and never less than the entries it has in

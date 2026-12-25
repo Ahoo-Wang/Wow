@@ -18,6 +18,7 @@ import com.mongodb.client.MongoClients
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.IndexOptions
 import com.mongodb.client.model.Indexes
+import com.mongodb.client.model.Sorts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -101,6 +102,46 @@ class MongoShardingTest {
         )
         listOf(byAggregate, tail).forEach { filter ->
             shardsOf(log.find(filter).explain()).assert().hasSize(1)
+        }
+        // Multi-partition `$or` tail-window filter and single-partition descending `limit(1)` used by MongoLogHeads
+        // target only the shard(s) owning those partitions and use `_id` index scans with no blocking SORT (#10715).
+        val namespace = "${MongoLogFixture.DATABASE}.${MongoNames.of("wow_log", context, "order")}"
+        val sameShardPartitions = chunksOf(namespace)
+            .groupBy { it.getString("shard") }
+            .values
+            .first { it.size >= 2 }
+            .take(2)
+            .map { (it.get("min", Document::class.java)["partition"] as? Int) ?: 0 }
+        val singleWindow = Filters.and(
+            Filters.eq("partition", sameShardPartitions.first()),
+            Filters.gte("_id", MongoEventLog.positionId(sameShardPartitions.first(), 0)),
+            Filters.lte("_id", MongoEventLog.positionId(sameShardPartitions.first(), MongoEventLog.BLOCK)),
+            Filters.exists("version"),
+        )
+        val multiPartitionWindow = Filters.or(
+            sameShardPartitions.map { partition ->
+                Filters.and(
+                    Filters.eq("partition", partition),
+                    Filters.gte("_id", MongoEventLog.positionId(partition, 0)),
+                    Filters.lte("_id", MongoEventLog.positionId(partition, MongoEventLog.BLOCK)),
+                    Filters.exists("version"),
+                )
+            },
+        )
+        val explainedMulti = log.find(multiPartitionWindow).hint(Document("_id", 1)).explain()
+        shardsOf(explainedMulti).assert().hasSize(1)
+        explainedMulti.toJson().let { json ->
+            json.assert().contains("\"stage\": \"IXSCAN\"")
+            json.assert().contains("\"indexName\": \"_id_\"")
+            json.assert().doesNotContain("\"stage\": \"SORT\"")
+        }
+        val explainedSingle = log.find(singleWindow).sort(Sorts.descending("_id")).limit(1)
+            .hint(Document("_id", 1)).explain()
+        shardsOf(explainedSingle).assert().hasSize(1)
+        explainedSingle.toJson().let { json ->
+            json.assert().contains("\"stage\": \"IXSCAN\"")
+            json.assert().contains("\"indexName\": \"_id_\"")
+            json.assert().doesNotContain("\"stage\": \"SORT\"")
         }
     }
 

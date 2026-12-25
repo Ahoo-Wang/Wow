@@ -515,16 +515,17 @@ class MongoEventLog(
     }
 
     /**
-     * The highest sequence of a stream in [partition], in one aggregation over the collections this log knows; a
-     * placeholder is no stream, and a reader that reads the tail up to the head waits for a stream there. The counter
-     * is the blocks reserved, not the streams written. A stream may still land below it, in an open block: another
-     * node's, or this node's while its group commit writes one collection after another. A caller that needs a point
-     * nothing lands below any more reads [frontier].
+     * The highest sequence of a stream in [partition], read counter-first through bounded `_id`-indexed tail-window
+     * finds across the collections this log knows ([MongoLogHeads]); a placeholder is no stream, and a reader that
+     * reads the tail up to the head waits for a stream there. The counter is the blocks reserved, not the streams
+     * written. A stream may still land below it, in an open block: another node's, or this node's while its group
+     * commit writes one collection after another. A caller that needs a point nothing lands below any more reads
+     * [frontier].
      *
-     * The aggregation also reads the context's registry: a collection another node registered since this log last
-     * read it (a new aggregate type's first commit, written by the partition's previous owner) makes it read the
-     * registry again and look once more, so the head never misses the streams of a collection it has not seen yet.
-     * It starts from the partition's counter: a partition without one is refused.
+     * The read also checks the context's registry: a collection another node registered since this log last read it
+     * (a new aggregate type's first commit, written by the partition's previous owner) makes it read the registry again
+     * before scanning the collections, so the head never misses the streams of a collection it has not seen yet. It
+     * starts from the partition's counter: a partition without one is refused.
      */
     override suspend fun head(partition: Int): Long? {
         require(partition in 0 until partitions) { "No partition $partition among $partitions." }
@@ -545,8 +546,10 @@ class MongoEventLog(
         dispatcher.mongo { foreignBlocks.appendedElsewhere(cursors) }
 
     /**
-     * The heads of [partitions], as [head] gives each, in one aggregation for every few hundred partitions and
-     * collections: their counters, the registry, and each known collection's highest stream in each partition.
+     * The heads of [partitions], as [head] gives each, through counter-first bounded `_id`-indexed tail-window finds
+     * per collection ([MongoLogHeads]): their counters, the registry, and one bounded tail-window `find` per known
+     * collection per 64-partition chunk (falling back below the window only when a trailing block holds no committed
+     * stream).
      */
     override suspend fun heads(partitions: Collection<Int>): Map<Int, Long?> {
         partitions.forEach { require(it in 0 until this.partitions) { "No partition $it among ${this.partitions}." } }
