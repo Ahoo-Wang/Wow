@@ -1256,6 +1256,7 @@ interface DefinitionNarrowing {
     findings: readonly Issue[];
     renamed?: Readonly<Record<string, string>>;
     version: string;
+    withheld?: readonly string[];
 }
 
 // @public

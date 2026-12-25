@@ -10,8 +10,8 @@
       "reason": "Raised 2026-12-14 to 282,000 B, about 17% over the 240,687 B measured after disabling JS minification (`build.minify: false`, stripping JSDoc/legal comments) to stop rolldown@1.4.0's Oxc minifier from mangling React Compiler block labels onto top-level import names (#9475). Host apps still minify the library in their own production bundles."
     },
     "./spi": {
-      "gzip": 125000,
-      "reason": "Tightened 2026-12-20 to 125,000 B (~21% over the 103,426 B measured) so accidental chunk leaks into @ahoo-wang/wow-view-engine/spi are caught immediately."
+      "gzip": 147000,
+      "reason": "Raised 2026-12-24 to 147,000 B, about 17% over the 125,379 B measured with the names a companion package reads a definition in force by (`definitionInForce`, `definitionOnceDescribed`, `canonicalFieldPath`, `currencyPathOf`); before them it was already within 1% of the 125,000 B set on 2026-12-20."
     },
     "./ui": {
       "gzip": 965000,

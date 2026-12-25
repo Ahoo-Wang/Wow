@@ -140,6 +140,16 @@ describe('tools/redact', () => {
     expect(confidential.has('state.ssn')).toBe(true);
     expect(confidential.has('ssn')).toBe(true);
     expect(confidential.has('state.taxId')).toBe(true);
+    // Every name of a masked column, as of a confidential field.
+    const { fields } = TEST_DESCRIPTOR;
+    const aliased = confidentialPathsOf({
+      ...TEST_DESCRIPTOR,
+      fields: [
+        ...fields,
+        { ...fields[0], path: 'state.taxId', aliases: ['taxNo'] },
+      ],
+    });
+    expect(aliased.has('taxNo')).toBe(true);
 
     const noAccess = confidentialPathsOf({
       ...TEST_DESCRIPTOR,

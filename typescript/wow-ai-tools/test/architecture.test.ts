@@ -134,6 +134,13 @@ describe('@ahoo-wang/wow-ai-tools entry isolation', () => {
     expect(violations).toEqual([]);
   });
 
+  it('reads a registered definition in force, never as declared, which lacks what only its source marks', () => {
+    const violations = filesIn('view').filter(file =>
+      /\bdefinitions\s*\.get\(/.test(readFileSync(file, 'utf8')),
+    );
+    expect(violations).toEqual([]);
+  });
+
   it('routes all confirmed write tools through defineConfirmedTool instead of direct ConfirmationSnapshotStore instantiation', () => {
     const allFiles = ['core', 'client', 'registry', 'view'].flatMap(filesIn);
     const violations = allFiles

@@ -56,7 +56,7 @@ import {
 } from './filterMembers.js';
 import { filterRefusal } from './filterShape.js';
 import type { FieldKindRegistry } from '@ahoo-wang/wow-view-engine';
-import { withheldPaths } from './withheldConditions.js';
+import { withheldOrUnnamed } from './withheldConditions.js';
 import {
   issuesShown,
   shownMaskRefusal,
@@ -298,7 +298,7 @@ export async function handleAnalysisQuery(
   const snap = runtime.getSnapshot();
   const def = runtime.definition;
   const cap = def.analysis;
-  const withholds = withheldPaths(def);
+  const withholds = withheldOrUnnamed(def);
   const analysisArg = isRecordObject(args.analysis)
     ? withHeldParts(args.analysis, snap.draft, withholds)
     : null;

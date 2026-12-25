@@ -14,8 +14,12 @@
 import type { ToolJsonObject } from '../core/contract.js';
 import type { NewPanel } from '@ahoo-wang/wow-view-engine';
 import type { OwnedView } from '@ahoo-wang/wow-view-engine';
-import { validateDataConfig } from '@ahoo-wang/wow-view-engine/spi';
+import {
+  definitionInForce,
+  validateDataConfig,
+} from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
+import { underCurrentNames } from './definitionFields.js';
 import {
   configBlankRefusal,
   configFiltersRefusal,
@@ -33,8 +37,8 @@ import { shownMaskRefusal } from './withheldToken.js';
  * and `open_ad_hoc` read theirs: the view's own, its elements' and its
  * metrics'. One that cannot be read as one meaning, that says what a view
  * cannot hold, that admission refuses, or that holds a condition with no
- * value is refused. Any other member of the
- * view is left as it was written, for admission to judge.
+ * value is refused. Any other member of the view is left as it was written,
+ * its fields under their current names, for admission to judge.
  */
 function readOwnedFilters(
   engine: ViewEngine,
@@ -42,9 +46,10 @@ function readOwnedFilters(
 ): { readonly panel: NewPanel } | { readonly error: ToolJsonObject } {
   if (!('owned' in panel) || !panel.owned) return { panel };
   const { owned } = panel;
-  const definition = engine.definitions.get(owned.definitionId);
-  const raw: unknown = owned.config;
-  if (definition?.kind !== 'data' || !isRecordObject(raw)) return { panel };
+  const definition = definitionInForce(engine, owned.definitionId);
+  const given: unknown = owned.config;
+  if (definition?.kind !== 'data' || !isRecordObject(given)) return { panel };
+  const raw = underCurrentNames(definition, given);
   const mask = shownMaskRefusal(withheldPaths(definition), raw);
   if (mask) return { error: mask };
   const fields = entryFilterFields(definition, raw.elements);

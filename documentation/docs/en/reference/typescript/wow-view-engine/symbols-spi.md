@@ -69,11 +69,15 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports, with its kind and the first
 | `boardFindings` | function | What a board says about itself, above its panels (A-07): every finding on the draft that no panel carries. | — |
 | `boardWidth` | function | The width a config lays its board out at. | — |
 | `callerStays` | function | Whether whoever is asking `engine` now still is, asked again later (`ViewEngine.forgetCaller`). | — |
+| `canonicalFieldPath` | function | A field's canonical path under `renamed`: its own mapping when listed, else its longest dot-separated prefix in `renamed` with the tail kept, as the server's `QueryModelSchema.canonical` resolves aliases (`state.oldName.city` → `state.newName.city`, `lines.sku` → `items.sku`). | — |
 | `choiceOf` | function | The choice an action's form is, or `null` for a form to fill (or none). | — |
 | `columnHidden` | function | Whether a stored column is switched off. | — |
 | `columnPinned` | function | Whether a stored column is held against the table's left edge. | — |
 | `confirmOf` | function | The question an action asks with this input over these records, or `null`. | — |
 | `countLeaves` | function | Counts the leaf conditions in a filter tree. | — |
+| `currencyPathOf` | function | Where the currency of this field's values is held, for money whose currency is per record: the sibling `currencyField` beside the field's own name — `price.currency` for `price.amount`, `currency` for `amount`. | — |
+| `definitionInForce` | function | The definition registered under `id`, narrowed to what its source is held to admit and mark; as declared while its source has not described itself. | — |
+| `definitionOnceDescribed` | function | `definitionInForce` once its source has described itself, which is asked for as an opening view asks: waited for no longer than one waits. | — |
 | `describeFilter` | function | The conditions in force, one item per child of the root, so the summary keeps the tree's logic: a group under the root is one item that reads out its own conditions joined by its own operator, with a group inside it in parentheses. | — |
 | `drawnResultIssues` | function | Collects rendering issues detected on an executed analysis result. | — |
 | `drillFilter` | function | The filter a drilled view opens under: the analysis view's own conditions with the row's added, flattened into one "all of" group when the analysis filter was one — so the record view opens in simple mode wherever the analysis view was in it — and nested under it otherwise. | — |

@@ -13,6 +13,7 @@
 
 import {
   bindingsOf,
+  definitionInForce,
   filterTypeOf,
   isMaskedColumn,
   isViewPanel,
@@ -33,7 +34,7 @@ import type {
   ViewEngine,
   ViewRuntime,
 } from '@ahoo-wang/wow-view-engine';
-import { collectDefinitionFields } from './definitionFields.js';
+import { collectDefinitionFields, currentPath } from './definitionFields.js';
 import { panelTimeField } from './panelTimeField.js';
 import { isSensitiveFieldDefinition } from './redact.js';
 
@@ -115,15 +116,22 @@ export function resolveFieldLookupModes(
   return modes;
 }
 
-/** Whether the field at `path`, or an array ancestor it belongs to, is withheld. */
-function isPathWithheld(definition: DataViewDefinition, path: string): boolean {
+/**
+ * Whether the field at `path`, or one it lies in, is withheld, also where only
+ * the source names it (`DefinitionNarrowing.withheld`).
+ */
+export function isPathWithheld(
+  definition: DataViewDefinition,
+  path: string,
+): boolean {
   const byPath = collectDefinitionFields(definition.fields);
   const segments = path.split('.');
   return segments.some((_segment, at) => {
     const here = segments.slice(0, at + 1).join('.');
     return (
       isSensitiveFieldDefinition(byPath.get(here), here) ||
-      isMaskedFieldInDefinition(definition, here)
+      isMaskedFieldInDefinition(definition, here) ||
+      definition.narrowing?.withheld?.includes(here) === true
     );
   });
 }
@@ -164,11 +172,16 @@ export function withholdsAny(definition: DataViewDefinition): boolean {
   return found;
 }
 
+/** The data definitions registered with `engine`, as they are in force. */
+export function dataDefinitionsOf(engine: ViewEngine): DataViewDefinition[] {
+  return [...engine.definitions.keys()]
+    .map(id => definitionInForce(engine, id))
+    .filter(definition => definition?.kind === 'data');
+}
+
 /** Whether any data definition registered with `engine` withholds a field. */
 export function withholdsAnywhere(engine: ViewEngine): boolean {
-  return [...engine.definitions.values()].some(
-    definition => definition.kind === 'data' && withholdsAny(definition),
-  );
+  return dataDefinitionsOf(engine).some(withholdsAny);
 }
 
 /**
@@ -177,12 +190,10 @@ export function withholdsAnywhere(engine: ViewEngine): boolean {
  * wire is gone, so the remote is judged by the fields that name it.
  */
 function isRemoteWithheld(remote: string, engine: ViewEngine): boolean {
-  const named = [...engine.definitions.values()].flatMap(definition =>
-    definition.kind === 'data'
-      ? definition.fields
-          .filter(field => field.remote === remote)
-          .map(field => isWithheldIn(definition, field))
-      : [],
+  const named = dataDefinitionsOf(engine).flatMap(definition =>
+    definition.fields
+      .filter(field => field.remote === remote)
+      .map(field => isWithheldIn(definition, field)),
   );
   return named.length > 0 && named.every(Boolean);
 }
@@ -207,7 +218,7 @@ export function resolvePanelDefinition(
   engine: ViewEngine,
 ): DataViewDefinition | null {
   if (panel.owned !== undefined) {
-    const def = engine.definitions.get(panel.owned.definitionId);
+    const def = definitionInForce(engine, panel.owned.definitionId);
     return def?.kind === 'data' ? def : null;
   }
   const applied = (runtime.getSnapshot().panels ?? []).find(
@@ -223,13 +234,8 @@ export function resolvePanelDefinition(
     if (known) return known;
   }
   if (typeof panel.instanceId === 'string') {
-    for (const def of engine.definitions.values()) {
-      if (
-        def.kind === 'data' &&
-        panel.instanceId.startsWith(`system:${def.id}:`)
-      ) {
-        return def;
-      }
+    for (const def of dataDefinitionsOf(engine)) {
+      if (panel.instanceId.startsWith(`system:${def.id}:`)) return def;
     }
   }
   return null;
@@ -320,7 +326,9 @@ export function wiresOf(
       ];
     }
     return bound.map(({ panelField }): FilterWire => {
-      const field = definition?.fields.find(each => each.name === panelField);
+      // The board may have read the field by the name it was declared by.
+      const named = definition && currentPath(definition, panelField);
+      const field = definition?.fields.find(each => each.name === named);
       return {
         panelId: panel.id,
         key: keyOf(panelField),

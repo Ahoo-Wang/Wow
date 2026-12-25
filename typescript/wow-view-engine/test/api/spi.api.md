@@ -656,6 +656,9 @@ interface CandlestickSpec {
 }
 
 // @public
+export function canonicalFieldPath(field: string, renamed: Readonly<Record<string, string>>): string;
+
+// @public
 interface CartesianData {
     // (undocumented)
     chart: ChartType;
@@ -866,6 +869,9 @@ export function countLeaves(tree: FilterTree): number;
 interface CsvOptions {
     neutralizeFormulas?: boolean;
 }
+
+// @public
+export function currencyPathOf(field: Pick<FieldDefinition, 'name' | 'numberFormat' | 'numeric'>, path?: string): string | undefined;
 
 // @public
 type CurrencyReading = {
@@ -1126,12 +1132,23 @@ interface DefinitionDescribed {
 type DefinitionFor<C extends ViewConfig> = C extends DashboardViewConfig ? DashboardDefinition : DataViewDefinition;
 
 // @public
+export function definitionInForce(engine: {
+    readonly definitions: ReadonlyMap<string, ViewDefinition>;
+}, id: string): ViewDefinition | undefined;
+
+// @public
 interface DefinitionNarrowing {
     // (undocumented)
     findings: readonly Issue[];
     renamed?: Readonly<Record<string, string>>;
     version: string;
+    withheld?: readonly string[];
 }
+
+// @public
+export function definitionOnceDescribed(engine: {
+    readonly definitions: ReadonlyMap<string, ViewDefinition>;
+}, id: string): Promise<ViewDefinition | undefined>;
 
 // @public
 type DerivedFormat = {
@@ -3130,6 +3147,9 @@ interface ViewConfigBase {
     // (undocumented)
     refresh: RefreshConfig;
 }
+
+// @public
+type ViewDefinition = DataViewDefinition | DashboardDefinition;
 
 // @public
 interface ViewErrorContexts {

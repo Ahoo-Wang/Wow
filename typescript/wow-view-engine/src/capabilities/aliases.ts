@@ -11,6 +11,11 @@
  * limitations under the License.
  */
 
+import type {
+  CountAggregationMetric,
+  FilterExpression,
+  SemanticMetricDescriptor,
+} from '@ahoo-wang/wow-client/dsl';
 import {
   canonicalFieldPath,
   sameJson,
@@ -169,6 +174,41 @@ function renamedRecord<R extends Partial<RecordViewConfig>>(
       field: name(summary.field),
     }));
   return next;
+}
+
+/** A metric its source predefines (`DataViewDefinition.metrics`), under the paths. */
+export function withCanonicalMetric(
+  entry: SemanticMetricDescriptor,
+  renamed: Readonly<Record<string, string>>,
+): SemanticMetricDescriptor {
+  const name = (field: string) => canonicalFieldPath(field, renamed);
+  // A count stands for every type: its filter is all that is read here.
+  const { filter, ...metric } = entry.metric as CountAggregationMetric;
+  return {
+    ...entry,
+    metric: {
+      ...(renamedMetric(metric, name) as CountAggregationMetric),
+      ...(filter ? { filter: renamedCondition(filter, name) } : {}),
+    },
+  };
+}
+
+/** A metric's filter as Wow takes it: it holds no search and no element match. */
+function renamedCondition(
+  filter: FilterExpression,
+  name: (field: string) => string,
+): FilterExpression {
+  if ('operands' in filter)
+    return {
+      ...filter,
+      operands: filter.operands.map(each => renamedCondition(each, name)),
+    };
+  if ('expression' in filter)
+    return {
+      ...filter,
+      expression: renamedExpression(filter.expression, name),
+    };
+  return 'field' in filter ? { ...filter, field: name(filter.field) } : filter;
 }
 
 function renamedMetric(

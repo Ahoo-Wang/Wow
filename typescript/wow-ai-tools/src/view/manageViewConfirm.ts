@@ -12,10 +12,16 @@
  */
 
 import type { ToolJsonObject } from '../core/contract.js';
-import { isNamedError, isViewPanel } from '@ahoo-wang/wow-view-engine/spi';
+import {
+  definitionInForce,
+  definitionOnceDescribed,
+  isNamedError,
+  isViewPanel,
+} from '@ahoo-wang/wow-view-engine/spi';
 import {
   isSystemInstanceId,
   type ViewConfig,
+  type ViewDefinition,
   type ViewEngine,
   type ViewInstanceSummary,
 } from '@ahoo-wang/wow-view-engine';
@@ -69,8 +75,8 @@ function shown(
   >,
   engine: ViewEngine,
   config: ViewConfig | undefined,
+  definition = definitionInForce(engine, summary.definitionId),
 ): ShownView {
-  const definition = engine.definitions.get(summary.definitionId);
   const withheld =
     definition !== undefined &&
     listedTitleWithheld(
@@ -105,12 +111,15 @@ async function readView(
       : current
         ? await engine.store.get(id, { signal })
         : await engine.store.get(id, { signal }).catch(() => undefined);
+    const definition = await definitionOnceDescribed(
+      engine,
+      found.definitionId,
+    );
     const view = shown(
       found,
       engine,
-      declared
-        ? declaredConfig(engine, found.definitionId, id)
-        : stored?.config,
+      declared ? declaredConfig(definition, id) : stored?.config,
+      definition,
     );
     // A write that reads the store itself (a publish, a copy) acts on what
     // the store holds now: shown from an older read, it is refused.
@@ -294,15 +303,13 @@ type DuplicateParts = Omit<
   'action' | 'targetId'
 >;
 
-/** The config a declared view `id` of `definitionId` holds. */
+/** The config a view `id` that `definition` declares holds. */
 function declaredConfig(
-  engine: ViewEngine,
-  definitionId: string,
+  definition: ViewDefinition | undefined,
   id: string,
 ): ViewConfig | undefined {
-  const definition = engine.definitions.get(definitionId);
-  return (definition?.views ?? []).find(
-    view => `system:${definitionId}:${view.id}` === id,
+  return definition?.views?.find(
+    view => `system:${definition.id}:${view.id}` === id,
   )?.config;
 }
 
@@ -462,7 +469,7 @@ export async function resolveManageEffect(
           'set_default requires definitionId.',
           hint,
         );
-      const definition = engine.definitions.get(definitionId);
+      const definition = definitionInForce(engine, definitionId);
       if (!definition)
         return unknownDefinition(
           host,

@@ -328,6 +328,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `DefineViewOptions` | interface | `@ahoo-wang/wow-view-engine` |
 | `DefineViewSpec` | interface | `@ahoo-wang/wow-view-engine` |
 | `DefinitionLookup` | type | `@ahoo-wang/wow-view-engine` |
+| `DefinitionNarrowing.withheld` | property | `@ahoo-wang/wow-view-engine` |
 | `DrillContext` | interface | `@ahoo-wang/wow-view-engine` |
 | `Dropped` | interface | `@ahoo-wang/wow-view-engine` |
 | `emptyPreferences` | function | `@ahoo-wang/wow-view-engine` |
@@ -541,6 +542,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `boardFindings` | function | `@ahoo-wang/wow-view-engine/spi` |
 | `boardWidth` | function | `@ahoo-wang/wow-view-engine/spi` |
 | `callerStays` | function | `@ahoo-wang/wow-view-engine/spi` |
+| `canonicalFieldPath` | function | `@ahoo-wang/wow-view-engine/spi` |
 | `CHART_FAMILY` | const | `@ahoo-wang/wow-view-engine/spi` |
 | `CHART_TYPES` | const | `@ahoo-wang/wow-view-engine/spi` |
 | `ChartFamily` | type | `@ahoo-wang/wow-view-engine/spi` |
@@ -551,11 +553,14 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `columnPinned` | function | `@ahoo-wang/wow-view-engine/spi` |
 | `confirmOf` | function | `@ahoo-wang/wow-view-engine/spi` |
 | `countLeaves` | function | `@ahoo-wang/wow-view-engine/spi` |
+| `currencyPathOf` | function | `@ahoo-wang/wow-view-engine/spi` |
 | `DASHBOARD_FILTER_TYPES` | const | `@ahoo-wang/wow-view-engine/spi` |
 | `DASHBOARD_GRID_COLUMNS` | const | `@ahoo-wang/wow-view-engine/spi` |
 | `DataPanelSource` | interface | `@ahoo-wang/wow-view-engine/spi` |
 | `DateInstant` | interface | `@ahoo-wang/wow-view-engine/spi` |
 | `DateTimeFilterValue` | type | `@ahoo-wang/wow-view-engine/spi` |
+| `definitionInForce` | function | `@ahoo-wang/wow-view-engine/spi` |
+| `definitionOnceDescribed` | function | `@ahoo-wang/wow-view-engine/spi` |
 | `describeFilter` | function | `@ahoo-wang/wow-view-engine/spi` |
 | `DescribeFilterOptions` | interface | `@ahoo-wang/wow-view-engine/spi` |
 | `drawnResultIssues` | function | `@ahoo-wang/wow-view-engine/spi` |

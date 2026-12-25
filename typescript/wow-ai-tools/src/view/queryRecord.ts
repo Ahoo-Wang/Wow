@@ -42,7 +42,7 @@ import {
 } from './normalizeConfig.js';
 import { topValidationHint } from './normalizeDateValue.js';
 import { filterRefusal } from './filterShape.js';
-import { withheldPaths, type WithholdsPath } from './withheldConditions.js';
+import { withheldOrUnnamed, type WithholdsPath } from './withheldConditions.js';
 import {
   holdsShownMask,
   issuesShown,
@@ -328,7 +328,7 @@ export async function handleRecordQuery(
   const def = runtime.definition;
   const validFields = new Set(def.fields.map(field => field.name));
   const recordArg = isRecordObject(args.record) ? args.record : null;
-  const withholds = withheldPaths(def);
+  const withholds = withheldOrUnnamed(def);
   const searched = { field: searchFieldOf(def.fields)?.name };
   const mask = shownMaskRefusal(withholds, args.filter);
   if (mask) return mask;

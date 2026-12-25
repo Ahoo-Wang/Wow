@@ -41,7 +41,7 @@ import {
   withheldCurrencies,
   withheldInView,
   withheldMetricConditions,
-  withheldPaths,
+  withheldOrUnnamed,
   type Withholds,
   type WithholdsPath,
 } from './withheldConditions.js';
@@ -153,7 +153,7 @@ export function projectRecordView(
   const snap = runtime.getSnapshot();
   const def = runtime.definition;
   const withholds = withheldInView(def);
-  const withholdsPath = withheldPaths(def);
+  const withholdsPath = withheldOrUnnamed(def);
   const appliedFilterSummary = conditionLines(
     def.fields,
     snap.applied.filter,
@@ -227,7 +227,7 @@ export function projectAnalysisView(
   const cap = def.analysis;
   const scope = cap ? analysisScope(def, cap, draft) : null;
   const withholds = withheldInView(def);
-  const withholdsPath = withheldPaths(def);
+  const withholdsPath = withheldOrUnnamed(def);
   const appliedFilterSummary = conditionLines(
     def.fields,
     snap.applied.filter,

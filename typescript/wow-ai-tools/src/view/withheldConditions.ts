@@ -28,22 +28,24 @@ import type {
   ViewRuntimeState,
 } from '@ahoo-wang/wow-view-engine';
 import {
+  currencyPathOf,
   describeFilter,
   groupFieldsOf,
   isFilterGroup,
   isFilterLeaf,
   isFilterNode,
-  targetFieldOf,
   wordReferences,
 } from '@ahoo-wang/wow-view-engine/spi';
 import {
-  collectDefinitionFields,
   collectDerivedMetricRefs,
+  currentPath,
+  fieldsByPath,
   metricSourceFields,
+  namedPaths,
 } from './definitionFields.js';
 import {
   hiddenFilterReason,
-  isMaskedFieldInDefinition,
+  isPathWithheld,
   isWithheldIn,
   withholdsAnywhere,
 } from './lookupModes.js';
@@ -115,24 +117,56 @@ export function withheldPaths(
   definition: DataViewDefinition,
   reachable?: ReadonlyMap<string, FieldDefinition>,
 ): WithholdsPath {
-  const byPath = new Map<string, FieldDefinition>();
-  collectDefinitionFields(definition.fields, '', byPath);
-  if (reachable) {
-    for (const [name, field] of reachable) byPath.set(name, field);
-  }
-  return path => {
+  const byPath = fieldsByPath(definition, reachable);
+  const isWithheld = (path: string) => {
     const field = byPath.get(path);
     return field
       ? isWithheldIn(definition, field)
-      : isMaskedFieldInDefinition(definition, path) ||
-          isSensitiveFieldDefinition(undefined, path);
+      : isPathWithheld(definition, path);
   };
+  return path =>
+    typeof path === 'string' &&
+    (isWithheld(path) || isWithheld(currentPath(definition, path)));
+}
+
+/** {@link withheldPaths}, and each path `definition` names nowhere: it may be another name of one. */
+export function withheldOrUnnamed(
+  definition: DataViewDefinition,
+  reachable?: ReadonlyMap<string, FieldDefinition>,
+): WithholdsPath {
+  const withholds = withheldPaths(definition, reachable);
+  const isNamed = namedPaths(definition, reachable);
+  // Asked of every cell of every row, whose paths are few.
+  const judged = new Map<string, boolean>();
+  return path => {
+    const known = judged.get(path);
+    if (known !== undefined) return known;
+    const found = withholds(path) || !isNamed(path);
+    judged.set(path, found);
+    return found;
+  };
+}
+
+/** The aliases of the groups of `config` that read a field {@link withheldOrUnnamed}. */
+export function withheldGroups(
+  definition: DataViewDefinition,
+  config: Pick<AnalysisViewConfig, 'groups'>,
+  reachable?: ReadonlyMap<string, FieldDefinition>,
+): ReadonlySet<string> {
+  const withholds = withheldOrUnnamed(definition, reachable);
+  return new Set(
+    entriesOf(config.groups)
+      .filter(group => groupFieldsOf(group).some(withholds))
+      .map(group => group.alias),
+  );
 }
 
 /**
  * Returns the alias-level withholding predicate for an analysis result over
  * `definition` and `config`, resolving group fields, metric source fields, and
  * arbitrary-order transitive derived-metric references with cycle protection.
+ * A column asked beside a metric and named after it (`total__share`) is judged
+ * by that metric, and by its currency.
  */
 export function withheldAnalysisAliases(
   definition: DataViewDefinition,
@@ -140,19 +174,20 @@ export function withheldAnalysisAliases(
   reachable?: ReadonlyMap<string, FieldDefinition>,
 ): WithholdsPath {
   const fieldWithholds = withheldPaths(definition, reachable);
-  const metricWithheld = withheldAliases(config, fieldWithholds);
-  const withheldGroupAliases = new Set<string>();
-  for (const group of entriesOf(config.groups)) {
-    if (groupFieldsOf(group).some(fieldWithholds)) {
-      withheldGroupAliases.add(group.alias);
-    }
-  }
-  const metricAliases = new Set(entriesOf(config.metrics).map(m => m.alias));
+  const sourceWithheld = withheldOrUnnamed(definition, reachable);
+  const metricWithheld = withheldAliases(config, sourceWithheld);
+  const currencyWithheld = withheldCurrencies(definition, config, reachable);
+  const withheldGroupAliases = withheldGroups(definition, config, reachable);
+  const metricAliases = entriesOf(config.metrics).map(metric => metric.alias);
   return path => {
     const root = path.split('.')[0] ?? path;
     if (withheldGroupAliases.has(root)) return true;
-    if (metricAliases.has(root)) return metricWithheld(root);
-    return fieldWithholds(path);
+    if (metricAliases.includes(root)) return metricWithheld(root);
+    const beside = metricAliases.filter(alias => root.startsWith(`${alias}__`));
+    return (
+      fieldWithholds(path) ||
+      beside.some(alias => metricWithheld(alias) || currencyWithheld(alias))
+    );
   };
 }
 
@@ -164,20 +199,15 @@ export function withheldAnalysisAliases(
 export function withheldCurrencies(
   definition: DataViewDefinition,
   config: Pick<AnalysisViewConfig, 'metrics'>,
-  reachable: ReadonlyMap<string, FieldDefinition> = new Map(),
+  reachable?: ReadonlyMap<string, FieldDefinition>,
 ): (alias: string) => boolean {
   const withholds = withheldPaths(definition, reachable);
-  const fields = new Map<string, FieldDefinition>();
-  collectDefinitionFields(definition.fields, '', fields);
-  for (const [name, field] of reachable) fields.set(name, field);
-  const isWithheld = withheldAliases(config, path => {
-    const numeric = fields.get(path)?.numeric;
-    const beside = path.slice(0, path.lastIndexOf('.') + 1);
-    return (
-      numeric?.type === 'money' &&
-      numeric.currencyField !== undefined &&
-      withholds(`${beside}${numeric.currencyField}`)
-    );
+  const fields = fieldsByPath(definition, reachable);
+  const isWithheld = withheldAliases(config, named => {
+    const path = currentPath(definition, named);
+    const field = fields.get(path);
+    const currency = field && currencyPathOf(field, path);
+    return currency !== undefined && withholds(currency);
   });
   return alias =>
     entriesOf(config.metrics).some(metric => metric.alias === alias) &&
@@ -194,7 +224,7 @@ export function withheldMetricConditions(
   config: Pick<AnalysisViewConfig, 'metrics'>,
   reachable?: ReadonlyMap<string, FieldDefinition>,
 ): (column: object) => boolean {
-  const withholds = withheldPaths(definition, reachable);
+  const withholds = withheldOrUnnamed(definition, reachable);
   const metrics = entriesOf(config.metrics);
   const holds = (metric: AnalysisMetric): boolean => {
     const { filter } = metric as { readonly filter?: unknown };
@@ -446,75 +476,6 @@ export function heldConditions(
   ];
 }
 
-/**
- * Returns a predicate identifying fields that are withheld in `source` but
- * would map onto a non-withheld field in `target`. A field whose entries
- * have fields of their own is such a field where any withheld path under it
- * would land on a path that is not withheld there.
- */
-export function shownAcross(
-  source: DataViewDefinition,
-  target: DataViewDefinition,
-): WithholdsPath {
-  const sourceWithholds = withheldPaths(source);
-  const targetWithholds = withheldPaths(target);
-  const bySource = new Map(source.fields.map(field => [field.name, field]));
-  const paths = new Map<string, FieldDefinition>();
-  collectDefinitionFields(source.fields, '', paths);
-  return name => {
-    const field = bySource.get(name);
-    const mapped = field ? targetFieldOf(field, target.fields) : undefined;
-    if (mapped === undefined) return false;
-    return [...paths.keys()].some(
-      path =>
-        (path === name || path.startsWith(`${name}.`)) &&
-        sourceWithholds(path) &&
-        !targetWithholds(`${mapped.name}${path.slice(name.length)}`),
-    );
-  };
-}
-
-/**
- * Wraps a `mapFilterAcross` admission predicate so a non-empty condition on a
- * field withheld in `source` is never carried onto a non-withheld field in
- * `target`.
- */
-export function admitsUnshown(
-  admits: (leaf: FilterLeaf) => boolean,
-  source: DataViewDefinition,
-  target: DataViewDefinition,
-): (leaf: FilterLeaf) => boolean {
-  const exposes = shownAcross(source, target);
-  const exposedTargets = new Set<string>();
-  for (const field of source.fields) {
-    if (!exposes(field.name)) continue;
-    const mapped = targetFieldOf(field, target.fields);
-    if (mapped) exposedTargets.add(mapped.name);
-  }
-  return leaf => {
-    if (exposedTargets.has(leaf.field) && !holdsNothing(leaf.value)) {
-      return false;
-    }
-    return admits(leaf);
-  };
-}
-
-/** Explains why each unmapped source field could not be carried onto `target`. */
-export function whyNotCarried(
-  unmapped: readonly string[],
-  filter: FilterTree | null,
-  source: DataViewDefinition,
-  target: DataViewDefinition,
-): string[] {
-  const exposes = shownAcross(source, target);
-  const heldFields = new Set(leavesIn(filter, exposes).map(leaf => leaf.field));
-  return unmapped.map(field =>
-    heldFields.has(field)
-      ? `${field} is withheld in "${source.id}" and would be shown in "${target.id}"; only the user can open it, in the interface`
-      : `${field} has no field there that admits it`,
-  );
-}
-
 /** Whether a filter of `board` holds a value, a default or a fixed condition its rule withholds. */
 function boardHoldsWithheld(
   board: DashboardRuntime,
@@ -533,7 +494,7 @@ function boardHoldsWithheld(
 
 /** Whether a view's own conditions or scope hold a value it withholds. */
 function viewHoldsWithheld(view: ViewRuntime<DataViewConfig>): boolean {
-  const withholds = withheldPaths(view.definition);
+  const withholds = withheldOrUnnamed(view.definition);
   return (
     heldConditions(view.getSnapshot().applied, withholds).length > 0 ||
     leavesIn(view.scopeFilter, withholds).length > 0

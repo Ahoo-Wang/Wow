@@ -20,13 +20,16 @@ import type {
   ViewDefinition,
 } from '@ahoo-wang/wow-view-engine';
 import type { TextWords } from '@ahoo-wang/wow-view-engine/spi';
-import { operatorsOf } from '@ahoo-wang/wow-view-engine/spi';
+import {
+  definitionOnceDescribed,
+  operatorsOf,
+} from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
 import type { ViewToolRegistry } from './types.js';
-import { collectDefinitionFields } from './definitionFields.js';
+import { collectDefinitionFields, currentPath } from './definitionFields.js';
 import { resolveFieldLookupModes } from './lookupModes.js';
 import { unknownDefinition } from './unknownDefinition.js';
-import { withheldPaths } from './withheldConditions.js';
+import { withheldOrUnnamed } from './withheldConditions.js';
 import { safeListedTitle } from './withheldTitles.js';
 import {
   formatBoundedList,
@@ -140,8 +143,7 @@ export function describeDataDefinition(
   hostWords?: TextWords,
 ): ToolJsonObject {
   const permissions = engine.permissions(def.id);
-  const listedPaths = new Map<string, FieldDefinition>();
-  collectDefinitionFields(def.fields, '', listedPaths);
+  const listedPaths = collectDefinitionFields(def.fields);
   return toToolJsonObject({
     ok: true,
     id: def.id,
@@ -180,8 +182,8 @@ export function describeDataDefinition(
     // A definition lists only some of its dataset's fields (not those the
     // host hides): a condition on another one cannot be judged here, so it
     // is masked. An element's fields are listed by their path.
-    metrics: maskConditions(def.metrics ?? [], withheldPaths(def), {
-      listed: path => listedPaths.has(path),
+    metrics: maskConditions(def.metrics ?? [], withheldOrUnnamed(def), {
+      listed: path => listedPaths.has(currentPath(def, path)),
     }),
     access: def.access ?? null,
     fields: def.fields.map(field =>
@@ -288,7 +290,7 @@ export async function describeViewSchemaPayload(
       ),
     };
   }
-  const def = engine.definitions.get(definitionId);
+  const def = await definitionOnceDescribed(engine, definitionId);
   if (!def) {
     return {
       ok: false,

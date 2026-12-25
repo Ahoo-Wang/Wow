@@ -39,7 +39,7 @@ import {
 import type { ToolLocale } from './titles.js';
 import { PERIODS_WITHHELD, withholdsPeriods } from './insights.js';
 import { answerOnPanel, withheldOnPanel } from './withheldBoard.js';
-import { withheldPaths, withheldSafeError } from './withheldConditions.js';
+import { withheldOrUnnamed, withheldSafeError } from './withheldConditions.js';
 import { withheldInAnswer } from './projectedView.js';
 import {
   formatBoundedList,
@@ -352,7 +352,7 @@ export async function buildCsvExport(
       truncated = exported.capped;
       changed = exported.changed === true;
     }
-    const withholdsPath = withheldPaths(recordRuntime.definition);
+    const withholdsPath = withheldOrUnnamed(recordRuntime.definition);
     const redactedRows = rows.map(
       row =>
         resolveJsonText(
