@@ -45,6 +45,7 @@ import me.ahoo.wow.manifest.tools.probe.UnwrittenReads
 import me.ahoo.wow.manifest.tools.probe.WrittenModelRefusals
 import me.ahoo.wow.manifest.tools.probe.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.WrittenSchemaParity
+import me.ahoo.wow.manifest.tools.probe.WrittenTypeIdParity
 import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.json.JsonMapper
@@ -181,8 +182,7 @@ internal class SchemaIntrospector(
             declared = declaredOverrides.keys,
             models = models,
         )
-        val writtenRoots = writtenRootsOf(normalized, defs)
-        WrittenSchemaParity.require(writtenRoots, defs, declaredOverrides.keys, models)
+        WrittenTypeIdParity.require(normalized, defs, declaredOverrides.keys, models, ::loadOrNull)
         return normalized.copyWith(
             contexts =
             normalized.contexts.map { context ->
@@ -215,25 +215,6 @@ internal class SchemaIntrospector(
         // An alias names one field of each payload, or the reader refuses the payload's schema.
         val aliases = QueryAliasPlaces.problems(normalized.contexts, defs)
         check(aliases.isEmpty()) { QueryAliasPlaces.problem(aliases) }
-    }
-
-    /** Neutral `$defs` key to JVM class for every state, event, command and route response in [manifest]. */
-    private fun writtenRootsOf(manifest: Manifest, defs: Map<String, Any?>): Map<String, Class<*>> = buildMap {
-        fun record(ref: String) {
-            if (!Manifest.isSchemaRef(ref)) return
-            val key = Manifest.schemaKey(ref)
-            val binary = schemaClassName(ref, defs) ?: return
-            loadOrNull(binary)?.let { putIfAbsent(key, it) }
-        }
-        manifest.contexts.forEach { context ->
-            context.aggregates.forEach { aggregate ->
-                record(aggregate.state.schema)
-                aggregate.events.forEach { record(it.schema) }
-                aggregate.commands.forEach { record(it.schema) }
-            }
-            context.commands.forEach { record(it.schema) }
-            context.routes.mapNotNull { it.response }.flatMap(Manifest::refsOf).forEach(::record)
-        }
     }
 
     private fun stateClassOf(schemaRef: String, defs: Map<String, Any?>): Class<*> {
