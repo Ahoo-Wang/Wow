@@ -77,6 +77,21 @@ class SubtypeFieldSnapshotTest {
     data class Look(val by: String)
     data class Looked(val payment: String)
 
+    /** The same payments, each in a value class, which a list boxes. */
+    @JvmInline
+    value class OldTender(val payment: OldPayment)
+
+    @JvmInline
+    value class Tender(val payment: Payment)
+
+    class OldTenderOrder {
+        var tenders: List<OldTender> = emptyList()
+    }
+
+    class TenderOrder {
+        var tenders: List<Tender> = emptyList()
+    }
+
     // Case 2: production path (leftOut carried) — field omitted at default, computed from known event fields.
     data class KnownPaid(val number: String, val note: String)
 
@@ -174,6 +189,27 @@ class SubtypeFieldSnapshotTest {
     )
 
     @Test
+    fun `behind a subtype in a value class in a list`() = decidesAsTheLogAlone(
+        oldTenderOrder(),
+        tenderOrder(),
+        passLeftOut = false,
+    )
+
+    private fun oldTenderOrder() = order(
+        { OldTenderOrder() },
+        { OldPaid(OldCard("1")) },
+        { tenders += OldTender(it.payment) },
+        { it.tenders },
+    )
+
+    private fun tenderOrder() = order(
+        { TenderOrder() },
+        { Paid(Card("1", it.coupon)) },
+        { tenders += Tender(it.payment) },
+        { it.tenders },
+    )
+
+    @Test
     fun `control - on a class the state holds directly`() = decidesAsTheLogAlone(
         order({ OldPlainOrder() }, { OldPlainPaid(OldCard("1")) }, { payment = it.payment }, { it.payment }),
         order({ PlainOrder() }, { PlainPaid(Card("1", it.coupon)) }, { payment = it.payment }, { it.payment }),
@@ -221,11 +257,22 @@ class SubtypeFieldSnapshotTest {
         passLeftOut = true,
     )
 
-    /** The one of the same subtypes is read instead of the log; the older release's costs the whole of it. */
     @Test
-    fun `a snapshot whose subtypes are the node's own is gone on from`() = runTest {
-        val older = order({ OldOrder() }, { OldPaid(OldCard("1")) }, { payment = it.payment }, { it.payment })
-        val newer = order({ Order() }, { Paid(Card("1", it.coupon)) }, { payment = it.payment }, { it.payment })
+    fun `a snapshot whose subtypes are the node's own is gone on from`() = goesOnFromItsOwnAlone(
+        order({ OldOrder() }, { OldPaid(OldCard("1")) }, { payment = it.payment }, { it.payment }),
+        order({ Order() }, { Paid(Card("1", it.coupon)) }, { payment = it.payment }, { it.payment }),
+    )
+
+    /** #11157: the subtype is held by a value class, in a list. */
+    @Test
+    fun `a snapshot is discarded for a field its subtype within a value class in a list lacks`() =
+        goesOnFromItsOwnAlone(oldTenderOrder(), tenderOrder())
+
+    /** The one of the same subtypes is read instead of the log; the older release's costs the whole of it. */
+    private fun <O : Any, N : Any> goesOnFromItsOwnAlone(
+        older: AggregateModel<O>,
+        newer: AggregateModel<N>,
+    ) = runTest {
         val log = CountingLog(InMemoryEventLog(partitions = 1))
         val ref = newer.type.ref("t", "o-1")
         Kernel(log).execute(newer, Command("c-0", "r-0", ref, Pay("C10")))
@@ -241,9 +288,12 @@ class SubtypeFieldSnapshotTest {
             seen.assert().contains("coupon=C10")
             return log.streamsRead
         }
+        val own = snapshotOf(newer, streams, passLeftOut = true)
+        val olders = snapshotOf(older, streams, passLeftOut = false)
+        olders.schemaFingerprint.assert().isNotEqualTo(own.schemaFingerprint)
         // The stream of the snapshot's version comes with it, and what was committed since.
-        streamsReadFrom(snapshotOf(newer, streams, passLeftOut = true)).assert().isEqualTo(1)
-        streamsReadFrom(snapshotOf(older, streams, passLeftOut = false)).assert().isEqualTo(2 + 7)
+        streamsReadFrom(own).assert().isEqualTo(1)
+        streamsReadFrom(olders).assert().isEqualTo(2 + 7)
     }
 
     private class CountingLog(private val delegate: EventLog) : EventLog by delegate {

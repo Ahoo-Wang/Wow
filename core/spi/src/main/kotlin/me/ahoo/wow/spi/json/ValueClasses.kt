@@ -121,6 +121,14 @@ internal object ValueClasses {
     private fun Class<*>.isValueClass(): Boolean =
         isAnnotationPresent(JvmInline::class.java) && !name.startsWith("kotlin.")
 
+    /**
+     * What a boxed value of [type] is written as, where that is a value class written as the value it holds: the type of
+     * that value. Null for any other type, and for a value class written otherwise: the serializer that [ctxt] finds for
+     * it tells, so that a function, a serializer or a converter of its own counts, as does what the Kotlin module keeps.
+     */
+    fun writtenAs(type: JavaType, ctxt: SerializationContext): JavaType? =
+        if (type.rawClass.isValueClass()) (ctxt.findValueSerializer(type) as? Writer)?.held else null
+
     /** The type of the one value that [type], a value class, holds, its type arguments in place. */
     private fun heldBy(type: JavaType, types: TypeFactory): JavaType {
         val field = type.rawClass.declaredFields.single { !Modifier.isStatic(it.modifiers) }
@@ -298,7 +306,7 @@ internal object ValueClasses {
      */
     private class Writer(
         private val type: JavaType,
-        private val held: JavaType,
+        val held: JavaType,
         private val unbox: MethodHandle,
         private val typeId: TypeSerializer? = null,
         private val contentTypeId: TypeSerializer? = null,
@@ -398,7 +406,8 @@ internal object ValueClasses {
             }
 
         /**
-         * Tells [StateJson.fingerprint] the held type. A value class that holds itself through a reference
+         * Tells [StateJson.fingerprint] the held type of a map's key, or of a value its property writes by a serializer
+         * of its own; elsewhere it asks [ValueClasses.writtenAs]. A value class that holds itself through a reference
          * (`Optional`), which no visitor is asked about, is told once: within itself it may be any value.
          */
         override fun acceptJsonFormatVisitor(visitor: JsonFormatVisitorWrapper, typeHint: JavaType?) {

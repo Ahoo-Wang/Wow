@@ -76,7 +76,10 @@ object StateJson {
      * - a primitive, a container or a `java.*`, `javax.*` or `kotlin.*` type is its class name with its type arguments
      *   described, `java.util.List<{...}>`, a map's key as its declared type; an array is its element's shape followed
      *   by `[]`;
-     * - a type Jackson writes as a scalar (a custom serializer, `@JsonValue`) is its class name;
+     * - a type Jackson writes as a scalar (a custom serializer, `@JsonValue`) is its class name, as is a value class
+     *   over a scalar where the JVM boxes it (`List<Code>`);
+     * - any other value class written as the value it holds ([ValueClasses]) is that value, wherever it is held, and no
+     *   level of its own: `List<Tender>` of `value class Tender(val payment: Payment)` is a list of payments;
      * - a type met again inside itself is a back-reference `^n`, `n` levels up, so recursive states terminate. An
      *   object, a container, an array and a polymorphic value are one level each;
      * - a polymorphic value, one that may be written as another class than its declared one, is
@@ -89,19 +92,18 @@ object StateJson {
      * - a polymorphic value met again is `#n`, the `n`-th the description began, within itself or beside. Where no ids
      *   tell a value's classes apart, those begun within one class count neither in the next nor after the value.
      *
-     * An object, an enum or a subtype is not named by its class, except where that name is the type id in the JSON, and
-     * every list is sorted. So the description does not depend on the JVM run, the order of declarations or of listed
-     * subtypes, or map ordering, and moving or renaming such a class keeps it, since the state's JSON does not carry
-     * its name; a type written as a scalar is known by its class name alone, and renaming it does not. Adding,
-     * removing, renaming or retyping a serialized property, of the state or of any type or subtype it holds, changes
-     * it, as does adding or removing an enum constant or a subtype. `Int` and `Int?` differ, as the JVM's `int` and
-     * `java.lang.Integer` do; no other nullability, nor required-ness, is part of it.
+     * An object, an enum, a subtype or a value class that is what it holds is not named by its class, except where that
+     * name is the type id in the JSON, and every list is sorted. So the description does not depend on the JVM run, the
+     * order of declarations or of listed subtypes, or map ordering, and moving or renaming such a class keeps it, since
+     * the state's JSON does not carry its name; a type written as a scalar is known by its class name alone, and
+     * renaming it does not. Adding, removing, renaming or retyping a serialized property, of the state or of any type
+     * or subtype it holds, changes it, as does adding or removing an enum constant or a subtype. `Int` and `Int?`
+     * differ, as the JVM's `int` and `java.lang.Integer` do; no other nullability, nor required-ness, is part of it.
      *
      * Some of what a state holds is told only in part:
      * - a type whose subtypes nothing lists is its base type;
      * - a value its property writes by a serializer or converter of its own is its declared type, and so is a
-     *   polymorphic value that a class writes for itself by a `@JsonValue` or a converter, or that is within a value
-     *   class held in a container, whose JSON has the type id and the subtype's fields all the same ([ValueClasses]);
+     *   polymorphic value that a class writes for itself by a `@JsonValue` or a converter;
      * - a class that extends a container and has no type arguments is its name;
      * - the type ids of a resolver of the domain's own are left out, so one that changes is not seen.
      *
