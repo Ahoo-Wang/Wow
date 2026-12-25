@@ -109,6 +109,24 @@ class DatasetTypedJsonTest {
         identity = "id",
     )
 
+    private fun partialCompileWithAbsent(def: DatasetDefinition, invoice: SourceState = invoiceSource()) =
+        DatasetCompiler.compile(
+            def.copy(
+                sources = def.sources + DatasetSource("absent", SHIPMENT_ID),
+                joins = listOf(
+                    DatasetJoin(
+                        "absent",
+                        on = listOf(DatasetJoinKey("inv.tenant_id", "absent.tenant_id")),
+                        kind = DatasetJoinKind.LEFT,
+                    ),
+                ),
+            ),
+            mapOf(INVOICE_ID to invoice, SHIPMENT_ID to null),
+            "billing",
+            "partial",
+            4,
+        ) as DatasetCompilation.Invalid
+
     @Test
     fun `retyped detects typed JSON path addition, change, and removal bidirectionally on Compiled and Invalid`() {
         val definition = DatasetDefinition(
@@ -155,15 +173,7 @@ class DatasetTypedJsonTest {
         DatasetExposure.retyped(typed.artifact, untyped).joinToString()
             .assert().contains("was Nullable(Decimal(76, 38))").contains("is String now")
 
-        val invalidSame = DatasetCompilation.Invalid(
-            problems = listOf("absent"),
-            absent = true,
-            sourceColumns = listOf(
-                SourceColumn("$INVOICE_ID/tenant_id", "String"),
-                SourceColumn("$INVOICE_ID/aggregate_id", "String"),
-                SourceColumn("$INVOICE_ID/state", "String"),
-            ) + DatasetTypedReads.allDeclaredPathColumnsOf(INVOICE_ID, invoiceSource()),
-        )
+        val invalidSame = partialCompileWithAbsent(definition)
         DatasetExposure.retyped(typed.artifact, invalidSame).assert().isEmpty()
         DatasetExposure.retyped(untyped.artifact, invalidSame).joinToString()
             .assert().contains("was String").contains("Nullable(Decimal(76, 38))")
@@ -285,25 +295,20 @@ class DatasetTypedJsonTest {
             ),
         )
         DatasetExposure.retyped(typed.artifact, invalidLost).assert().isEmpty()
-        val plainRead = DatasetCompiler.compile(
-            lenDef.copy(
-                columns = listOf(
-                    DatasetColumn("id", from = "inv.aggregate_id"),
-                    DatasetColumn("raw_items", from = "inv.state.items"),
-                ),
+        val plainDef = lenDef.copy(
+            columns = listOf(
+                DatasetColumn("id", from = "inv.aggregate_id"),
+                DatasetColumn("raw_items", from = "inv.state.items"),
             ),
+        )
+        val plainRead = DatasetCompiler.compile(
+            plainDef,
             mapOf(INVOICE_ID to invoiceSource(pathTypes = emptyList())),
             "billing",
             "plain_array",
             1,
         ) as DatasetCompilation.Compiled
-        val invalidTyped = DatasetCompilation.Invalid(
-            problems = listOf("absent"),
-            absent = true,
-            sourceColumns = listOf(SourceColumn("$INVOICE_ID/state", "String")) +
-                DatasetTypedReads.allDeclaredPathColumnsOf(INVOICE_ID, invoiceSource()),
-        )
-        DatasetExposure.retyped(plainRead.artifact, invalidTyped).assert().isEmpty()
+        DatasetExposure.retyped(plainRead.artifact, partialCompileWithAbsent(plainDef)).assert().isEmpty()
     }
 
     @Test
@@ -572,6 +577,60 @@ class DatasetTypedJsonTest {
         )
         (DatasetBinder.bind(siblingOnJoinedRoot, sources) as DatasetBinder.Result.Invalid).problems.single()
             .assert().contains("Cartesian product").contains("cl").contains("batch")
+    }
+
+    @Test
+    fun `DatasetTypedReads raw-definition and bound-dataset walkers agree across columns, unnests, filters, joins, rollups, and length`() {
+        val sources = mapOf(INVOICE_ID to invoiceSource(), CREDIT_ID to creditSource())
+        val definition = DatasetDefinition(
+            sources = listOf(DatasetSource("inv", INVOICE_ID)),
+            subject = "inv",
+            unnests = listOf(DatasetUnnest("item", "inv.state.items"), DatasetUnnest("tag", "item.tags")),
+            rollups = listOf(
+                DatasetRollup(
+                    alias = "cr",
+                    sourceId = CREDIT_ID,
+                    unnests = listOf(DatasetUnnest("cl", "cr.state.lines")),
+                    groupBy = listOf(
+                        DatasetRollupKey("tenant_id", "cr.tenant_id"),
+                        DatasetRollupKey("orig_id", "cl.originalItemId"),
+                    ),
+                    metrics = listOf(
+                        DatasetRollupMetric("qty_sum", DatasetRollupFunction.SUM, "cl.qty"),
+                        DatasetRollupMetric(
+                            "net",
+                            DatasetRollupFunction.SUM,
+                            expression = "if(cl.kind = 'CREDIT', -cl.amount, cl.amount)",
+                        ),
+                    ),
+                    filters = listOf("cl.qty > 0 AND length(cr.state.lines) > 0"),
+                ),
+            ),
+            joins = listOf(
+                DatasetJoin(
+                    alias = "cr",
+                    kind = DatasetJoinKind.LEFT,
+                    on = listOf(
+                        DatasetJoinKey("inv.tenant_id", "cr.tenant_id"),
+                        DatasetJoinKey("item.id", "cr.orig_id"),
+                    ),
+                ),
+            ),
+            columns = listOf(
+                DatasetColumn("id", from = "inv.aggregate_id"),
+                DatasetColumn("seq", from = "inv.state.seqNo"),
+                DatasetColumn("wallet", from = "inv.state.wallets.usd.balance"),
+                DatasetColumn("item_amt", from = "item.amount"),
+                DatasetColumn("tag_code", from = "tag.code"),
+                DatasetColumn("items_len", expression = "length(inv.state.items)"),
+                DatasetColumn("tags_len", expression = "length(item.tags)"),
+                DatasetColumn("cr_net", from = "cr.net"),
+            ),
+            filters = listOf("inv.state.active = true AND item.qty != 0"),
+        )
+        val bound = (DatasetBinder.bind(definition, sources) as DatasetBinder.Result.Bound).dataset
+        DatasetTypedReads.of(definition, sources).toSet()
+            .assert().isEqualTo(DatasetTypedReads.of(bound).toSet())
     }
 
     internal companion object {

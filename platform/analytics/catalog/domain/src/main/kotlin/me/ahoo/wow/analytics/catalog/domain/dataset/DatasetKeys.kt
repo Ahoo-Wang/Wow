@@ -14,9 +14,6 @@
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
-import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
-import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
-import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.api.decide.reject
 
@@ -78,34 +75,6 @@ internal object DatasetKeys {
                 else -> null
             }
         }
-    }
-
-    /** Records [join]'s alias in [maskedAliases] and returns `true` when [join] masks [source]'s columns. */
-    fun recordMaskedJoin(
-        join: DatasetJoin,
-        mode: JoinAccessMode,
-        source: BoundSource?,
-        maskedAliases: MutableSet<String>,
-    ): Boolean {
-        val masked = join.kind == DatasetJoinKind.LEFT && mode == JoinAccessMode.MASK_COLUMNS &&
-            source != null && DatasetSourceChecks.governs(source.state)
-        if (masked) maskedAliases += join.alias
-        return masked
-    }
-
-    /** Records a problem when [identity] reads any source whose resolved root alias is in [maskedAliases]. */
-    fun checkMaskedIdentity(
-        identity: String?,
-        rootAliases: List<String>,
-        maskedAliases: Set<String>,
-        problems: DatasetProblems,
-    ) {
-        if (identity == null || maskedAliases.isEmpty()) return
-        val masked = rootAliases.filter { it in maskedAliases }.distinct()
-        if (masked.isEmpty()) return
-        problems += "The identity column $identity reads $masked, whose columns a LEFT join masks from callers its " +
-            "access policy denies: masked, the key is null, and pages repeat or miss rows. Join it as INNER, or " +
-            "with accessMode RESTRICT and a key that is never null (ifNull), or drop identity."
     }
 
     private fun nullableProblem(name: String, type: String, identity: Boolean): String = if (identity) {

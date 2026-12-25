@@ -18,11 +18,10 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 
-/** Output of [DatasetJoinBinder.bindJoins]: bound joins, visible joined aliases, and masked source aliases. */
+/** Output of [DatasetJoinBinder.bindJoins]: bound joins and visible joined aliases. */
 internal data class BoundJoins(
     val joins: List<BoundJoin>,
     val joined: Set<String>,
-    val maskedAliases: Set<String>,
 )
 
 /** Binds dataset joins in declaration order, enforcing tenant isolation, rollup key coverage, and join access modes. */
@@ -36,13 +35,13 @@ internal object DatasetJoinBinder {
         rollups: Map<String, BoundRollup>,
         sensitiveRollups: Set<String>,
         scope: RelationScope,
+        maskLineage: DatasetMaskLineage,
         problems: DatasetProblems,
         approvals: MutableList<String>,
     ): BoundJoins {
         val joined = linkedSetOf(definition.subject)
         unnests.values.filter { it.rootSourceAlias == definition.subject }.forEach { joined += it.alias }
         val joins = mutableListOf<BoundJoin>()
-        val maskedAliases = HashSet<String>()
         definition.joins.forEach { join ->
             val what = "The join of ${join.alias}"
             val knownTarget = definition.sources.any { it.alias == join.alias } ||
@@ -58,10 +57,13 @@ internal object DatasetJoinBinder {
             } else {
                 setOf(join.alias) + unnests.values.filter { it.rootSourceAlias == join.alias }.map { it.alias }
             }
-            val rollup = rollups[join.alias]
+            val rollup = rollups[join.alias]?.takeIf { it.complete }
             var badRollupKeyFound = false
             val rights = mutableListOf<DatasetExpression.Ref>()
+            val allKeyRefs = mutableListOf<DatasetExpression.Ref>()
             val keys = join.on.mapNotNull { key ->
+                parsedVisibleRef(key.left, joined)?.let { allKeyRefs += it }
+                parsedVisibleRef(key.right, rightScope)?.let { allKeyRefs += it }
                 val left = scope.parseRef(key.left, joined, what, problems)
                 val right = scope.parseRef(key.right, rightScope, what, problems)?.also { rights += it }
                 val badRollupKey = right != null && rollup != null && rollup.keyByName(right.column) == null
@@ -76,8 +78,7 @@ internal object DatasetJoinBinder {
                 }
             }
             val source = aliases[join.alias]
-            val effectiveMode = join.accessMode
-                ?: if (join.kind == DatasetJoinKind.LEFT) JoinAccessMode.MASK_COLUMNS else JoinAccessMode.RESTRICT
+            val effectiveMode = DatasetMaskLineage.effectiveMode(join)
             if (join.kind == DatasetJoinKind.INNER && effectiveMode == JoinAccessMode.MASK_COLUMNS) {
                 problems += "$what uses MASK_COLUMNS, which is only allowed on a LEFT JOIN."
             }
@@ -94,7 +95,7 @@ internal object DatasetJoinBinder {
             val effectiveAllowUnmatched = join.kind == DatasetJoinKind.LEFT && join.allowUnmatched
             val joinBound = subject != null && source != null && keys.size == join.on.size
             if (join.alias !in joined) {
-                val masked = DatasetKeys.recordMaskedJoin(join, effectiveMode, source, maskedAliases)
+                maskLineage.joinProblem(join, source)?.let { problems += it }
                 val check = DatasetRollupJoinGuard.Context(
                     what = what,
                     rollup = rollup,
@@ -103,38 +104,38 @@ internal object DatasetJoinBinder {
                     rights = rights,
                     badRollupKeyFound = badRollupKeyFound,
                     joinBound = joinBound,
-                    masked = masked,
+                    maskedBy = maskLineage.maskedBy(join.alias),
                 )
                 DatasetRollupJoinGuard.checkJoinKeys(check, problems, approvals)
-            }
-            if (joinBound) {
-                tenantProblem(source, keys, scope, rollups, subject)?.let { problems += "$what $it" }
-                val sensitive = scope.sensitive(keys.flatMap { listOf(it.first, it.second) })
-                if (effectiveMode == JoinAccessMode.REFERENCE_ONLY) {
+                if (source != null && effectiveMode == JoinAccessMode.REFERENCE_ONLY) {
                     val aggregate = source.state.enrichment?.let { "${it.context}.${it.aggregate}" } ?: source.id
                     approvals += "$what exempts row-level access policy (REFERENCE_ONLY) on $aggregate."
                 }
-                // Whatever the mode: a shown key of the joined source gives the left value it equals.
+                // Whatever the mode and even on a half-bound join: known sensitive key values require approval.
+                val sensitive = scope.sensitive(allKeyRefs)
                 if (sensitive.isNotEmpty()) approvals += "$what keys on the sensitive values $sensitive."
+            }
+            if (joinBound) {
+                tenantProblem(source, keys, scope, rollups, subject)?.let { problems += "$what $it" }
                 val preUnnested = DatasetAdvancedBinder.preUnnestedFor(join.alias, keys, unnests, source, problems)
                 joins += BoundJoin(source, join.kind, keys, effectiveMode, effectiveAllowUnmatched, preUnnested)
-            } else if (source != null && keysOnNoTenant(join, source, definition, rollups)) {
-                // The subject or a key is not there for now: what the joined source says of its tenants still is.
-                problems += "$what ${noTenantKey(source)}"
+            } else if (source != null) {
+                // Another side or key is not there for now: every bound side's tenant scope still holds.
+                partialTenantProblem(join, source, subject, definition, rollups, scope)?.let { problems += "$what $it" }
             }
             joined += join.alias
             unnests.values.filter { it.rootSourceAlias == join.alias }.forEach { joined += it.alias }
         }
         rollups.values.forEach { rollup ->
-            val keys = joins.filter { it.source.alias == rollup.alias }
-                .flatMap { join -> join.on.map { it.second.column } }
+            val keys = definition.joins.filter { it.alias == rollup.alias }
+                .flatMap { join -> join.on.mapNotNull { declaredRollupKey(it.right, rollup.alias) } }
             approvals += rollup.keyApprovals(keys.toSet())
         }
         (definition.sources.map { it.alias } + definition.rollups.map { it.alias })
             .filter { it !in joined }
             .distinct()
             .forEach { problems += "The source $it is never joined." }
-        return BoundJoins(joins, joined, maskedAliases)
+        return BoundJoins(joins, joined)
     }
 
     /**
@@ -155,17 +156,10 @@ internal object DatasetJoinBinder {
         }
         val rightTenant = rollups[source.alias]?.tenantKeyName() ?: source.state.tenantColumn
         val tenant = keys.any { (left, right) ->
-            val (before, leftTenant) = when (val rel = scope.relationOf(left.alias)) {
-                is Relation.Table -> rel.source.state to rel.source.state.tenantColumn
-                is Relation.Totals -> rel.rollup.source.state to rel.rollup.tenantKeyName()
-                is Relation.Elements, null -> return@any false
-            }
-            !before.tenantless &&
-                left.path.isEmpty() &&
-                right.alias == source.alias &&
+            right.alias == source.alias &&
                 right.path.isEmpty() &&
-                left.column == leftTenant &&
-                right.column == rightTenant
+                right.column == rightTenant &&
+                isLeftTenantKey(left, scope, allowUnbound = false)
         }
         return if (tenant) null else noTenantKey(source)
     }
@@ -173,27 +167,56 @@ internal object DatasetJoinBinder {
     private fun noTenantKey(source: BoundSource): String =
         "keys on no tenant: one key pairs the tenant columns, unless ${source.alias} is an approved shared dimension."
 
-    /** Whether no key of [join], as it is written, names the tenant column of its [source], which is no shared dimension. */
-    private fun keysOnNoTenant(
+    /**
+     * Checks tenant isolation on a half-bound join where [source] bound: refuses a tenant-scoped [source] joined onto
+     * a tenantless [subject], or when no key pairs [source]'s tenant column with a non-tenantless bound left relation's
+     * tenant column (leaving unbound left sides unchecked until they bind).
+     */
+    @Suppress("LongParameterList")
+    private fun partialTenantProblem(
         join: DatasetJoin,
         source: BoundSource,
+        subject: BoundSource?,
         definition: DatasetDefinition,
         rollups: Map<String, BoundRollup>,
-    ): Boolean {
-        if (source.state.tenantless) return false
-        val rollup = rollups[source.alias]
-        // A rollup that is not bound says itself why.
-        if (rollup == null && definition.rollups.any { it.alias == source.alias }) return false
-        val tenant = DatasetExpression.Ref(
-            source.alias,
-            rollup?.tenantKeyName() ?: source.state.tenantColumn ?: return true,
-        )
-        return join.on.none { key ->
-            try {
-                DatasetExpression.parse(key.right) == tenant
-            } catch (_: DatasetExpressionException) {
-                false
-            }
+        scope: RelationScope,
+    ): String? {
+        if (source.state.tenantless) return null
+        if (subject?.state?.tenantless == true) {
+            return "brings a tenant's rows into a shared dimension's dataset, which has no tenant column to keep them apart."
         }
+        val rollup = rollups[source.alias]?.takeIf { it.complete }
+        if (rollup == null && definition.rollups.any { it.alias == source.alias }) return null
+        val rightTenant = DatasetExpression.Ref(
+            source.alias,
+            rollup?.tenantKeyName() ?: source.state.tenantColumn ?: return noTenantKey(source),
+        )
+        val hasValidTenantKey = join.on.any { key ->
+            parseRef(key.right) == rightTenant &&
+                parseRef(key.left)?.let { isLeftTenantKey(it, scope, allowUnbound = true) } != false
+        }
+        return if (hasValidTenantKey) null else noTenantKey(source)
+    }
+
+    private fun isLeftTenantKey(left: DatasetExpression.Ref, scope: RelationScope, allowUnbound: Boolean): Boolean {
+        val rel = scope.relationOf(left.alias) ?: return allowUnbound
+        val (before, leftTenant) = when (rel) {
+            is Relation.Table -> rel.source.state to rel.source.state.tenantColumn
+            is Relation.Totals -> rel.rollup.source.state to rel.rollup.tenantKeyName()
+            is Relation.Elements -> return false
+        }
+        return !before.tenantless && left.path.isEmpty() && left.column == leftTenant
+    }
+
+    private fun parsedVisibleRef(text: String, visible: Set<String>): DatasetExpression.Ref? =
+        parseRef(text)?.takeIf { it.alias in visible }
+
+    private fun declaredRollupKey(text: String, alias: String): String? =
+        parseRef(text)?.takeIf { it.alias == alias && it.path.isEmpty() }?.column
+
+    private fun parseRef(text: String): DatasetExpression.Ref? = try {
+        DatasetExpression.parse(text) as? DatasetExpression.Ref
+    } catch (_: DatasetExpressionException) {
+        null
     }
 }

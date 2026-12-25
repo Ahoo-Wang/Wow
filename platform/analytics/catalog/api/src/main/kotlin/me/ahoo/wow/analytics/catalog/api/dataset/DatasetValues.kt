@@ -25,8 +25,9 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
  *   source is a shared dimension (tenantless), declared and approved as such.
  * - A reference to a source's column is `<alias>.<column>`, or `<alias>.<column>.<path>` for a value inside a JSON
  *   column; a computed column and a filter are expressions over such references and the functions the catalog allows.
- * - [identity] and [eventTime] name columns of the dataset: the one that identifies a row (must be non-null, non-array,
- *   and never read a `LEFT` `MASK_COLUMNS` governed source), and when it last changed.
+ * - [identity] and [eventTime] name columns of the dataset: the one that identifies a row (must be non-null and
+ *   non-array), and when it last changed; neither may read, directly or through another join, a `LEFT`
+ *   `MASK_COLUMNS` governed source.
  */
 data class DatasetDefinition(
     val sources: List<DatasetSource>,
@@ -205,8 +206,10 @@ enum class DatasetJoinKind {
 enum class JoinAccessMode {
     /**
      * Default for `LEFT JOIN`: outer `WHERE` retains the left/subject policy so main-table metrics stay intact,
-     * while columns sourced from or computed from this joined alias are masked for unauthorized rows: to `NULL`, an
-     * array column to an empty array. Columns derived from a `MASK_COLUMNS` source cannot back [DatasetDefinition.identity].
+     * while columns sourced from or computed from this joined alias — or any later `LEFT`-joined source or rollup
+     * keyed on it — are masked for unauthorized rows: to `NULL`, an array column to an empty array. Definition
+     * filters, `INNER` joins, governed `LEFT` joins with `RESTRICT`, [DatasetDefinition.identity], and
+     * [DatasetDefinition.eventTime] may not read a masked relation.
      */
     MASK_COLUMNS,
 

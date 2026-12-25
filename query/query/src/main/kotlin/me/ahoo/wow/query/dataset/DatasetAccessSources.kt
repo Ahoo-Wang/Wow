@@ -27,9 +27,11 @@ import me.ahoo.wow.api.annotation.Poko
 enum class DatasetJoinAccessMode {
     /**
      * Default for `LEFT JOIN`: outer `WHERE` retains the left/subject policy so main-table metrics stay intact,
-     * while columns sourced from or computed from this joined alias are masked for unauthorized rows: to `NULL`, an
-     * array column to an empty array. Neither scope columns nor [QueryDataset.identity] may depend on a
-     * `MASK_COLUMNS` source.
+     * while columns sourced from or computed from this joined alias — or any later `LEFT`-joined source or rollup
+     * keyed on it, listed in [QueryDatasetAccessSource.dependentColumns] — are masked for unauthorized rows: to
+     * `NULL`, an array column to an empty array. Neither scope columns nor [QueryDataset.identity] may depend on a
+     * `MASK_COLUMNS` source; the analytics catalog compiler also refuses [QueryDataset.eventTime] on a masked
+     * relation.
      */
     MASK_COLUMNS,
 

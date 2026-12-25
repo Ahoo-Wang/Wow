@@ -47,7 +47,9 @@ class DatasetPublicationIntegrationTest {
         .build()
 
     init {
-        listOf(DATABASE, VIEWS, SCOPED_VIEWS, RETYPED_VIEWS).forEach { execute("DROP DATABASE IF EXISTS $it") }
+        listOf(DATABASE, VIEWS, SCOPED_VIEWS, RETYPED_VIEWS, PARTIAL_VIEWS).forEach {
+            execute("DROP DATABASE IF EXISTS $it")
+        }
         execute("CREATE DATABASE $DATABASE")
         execute(
             "CREATE TABLE $DATABASE.shop__order__state (id String, tenant_id String, owner_id String, version UInt32, " +
@@ -405,11 +407,84 @@ class DatasetPublicationIntegrationTest {
         warehouse.drop(VIEWS, listOf("ds_shop_maps_v1", "ds_shop_none_v1"))
     }
 
+    private fun registerAnalystTable(node: CatalogNode, table: String, reviewedFields: String): String {
+        val src = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, table)
+        node.command(src, "draft-source", """{"database":"$DATABASE","table":"$table"}""").assertOk()
+        node.command(src, "revise-source", """{"tenantColumn":"tenant"}""").assertOk()
+        node.command(src, "review-source-sensitivity", """{"fields":$reviewedFields}""").assertOk()
+        node.command(src, "mark-source-reviewed", "{}", Who.APPROVER).assertOk()
+        return src
+    }
+
+    @Test
+    fun `changing a bound source to ReplacingMergeTree while another source is under review stops serving until reviewed`() {
+        execute(
+            "CREATE TABLE $DATABASE.partial_a (tenant String, id String, amt Int64) " +
+                "ENGINE = MergeTree ORDER BY (tenant, id)",
+        )
+        execute(
+            "CREATE TABLE $DATABASE.partial_b (tenant String, id String, label String) " +
+                "ENGINE = MergeTree ORDER BY (tenant, id)",
+        )
+        execute("INSERT INTO $DATABASE.partial_a VALUES ('t1', 'a1', 10)")
+        execute("INSERT INTO $DATABASE.partial_b VALUES ('t1', 'a1', 'L1')")
+        start(PARTIAL_VIEWS).use { node ->
+            val srcA = registerAnalystTable(node, "partial_a", """[{"path":"tenant"},{"path":"id"}]""")
+            val srcB = registerAnalystTable(
+                node,
+                "partial_b",
+                """[{"path":"tenant"},{"path":"id"},{"path":"label"}]""",
+            )
+            val id = AnalyticsCatalogContext.datasetIdOf("shop", "partial_final")
+            val def = """{"sources":[{"alias":"a","sourceId":"$srcA"},{"alias":"b","sourceId":"$srcB"}],""" +
+                """"subject":"a","joins":[{"alias":"b","kind":"LEFT","on":[{"left":"a.tenant","right":"b.tenant"},""" +
+                """{"left":"a.id","right":"b.id"}]}],"columns":[{"name":"row_id","from":"a.id"},""" +
+                """{"name":"amt","from":"a.amt"},{"name":"label","from":"b.label"}],"identity":"row_id"}"""
+            node.datasetCommand(
+                id,
+                "draft-dataset",
+                """{"context":"shop","name":"partial_final","definition":$def}""",
+                Who.EDITOR,
+            ).assertOk()
+            node.datasetCommand(id, "publish-dataset", "{}", Who.EDITOR).assertOk()
+
+            val path = "/wow/dataset/shop/partial_final/query"
+            val reader = Who(mapOf(USER to "reader", TENANT to "t1"))
+            val query = """{"kind":"list","filter":{"op":"match-all"},"limit":5}"""
+            eventually("partial_final served") { node.post(path, query, reader).status == OK }
+
+            execute("ALTER TABLE $DATABASE.partial_b ADD COLUMN extra String DEFAULT ''")
+            eventually("source B moved to DRAFT") {
+                node.get("/analytics-catalog/source/$srcB/state", Who.VIEWER).json["state"]["status"].asString() == "DRAFT"
+            }
+            execute(
+                "CREATE OR REPLACE TABLE $DATABASE.partial_a (tenant String, id String, amt Int64) " +
+                    "ENGINE = ReplacingMergeTree ORDER BY (tenant, id)",
+            )
+            execute("INSERT INTO $DATABASE.partial_a VALUES ('t1', 'a1', 10)")
+            eventually("partial_final answers 409 while B is under review") {
+                node.post(path, query, reader).status == CONFLICT
+            }
+
+            node.command(
+                srcB,
+                "review-source-sensitivity",
+                """{"fields":[{"path":"tenant"},{"path":"id"},{"path":"label"},{"path":"extra"}]}""",
+            ).assertOk()
+            node.command(srcB, "mark-source-reviewed", "{}", Who.APPROVER).assertOk()
+            eventually("partial_final serves next version") {
+                node.post(path, query, reader).status == OK &&
+                    node.dataset(id)["state"]["current"].asInt() == 2
+            }
+        }
+    }
+
     private companion object {
         const val DATABASE = "wow_dataset_publication_it"
         const val VIEWS = "wow_datasets_it"
         const val SCOPED_VIEWS = "wow_datasets_scoped_it"
         const val RETYPED_VIEWS = "wow_datasets_retyped_it"
+        const val PARTIAL_VIEWS = "wow_datasets_partial_it"
         const val QUERY = "/wow/dataset/shop/order_customers/query"
         const val OK = 200
         const val BAD_REQUEST = 400

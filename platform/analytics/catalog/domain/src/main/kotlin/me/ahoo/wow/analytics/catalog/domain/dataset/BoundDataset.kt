@@ -31,7 +31,7 @@ internal data class BoundJoin(
     val source: BoundSource,
     val kind: DatasetJoinKind,
     val on: List<Pair<DatasetExpression.Ref, DatasetExpression.Ref>>,
-    val accessMode: JoinAccessMode = if (kind == DatasetJoinKind.LEFT) JoinAccessMode.MASK_COLUMNS else JoinAccessMode.RESTRICT,
+    val accessMode: JoinAccessMode = DatasetMaskLineage.effectiveMode(kind),
     val allowUnmatched: Boolean = kind == DatasetJoinKind.LEFT,
     val preUnnested: List<String> = emptyList(),
 )
@@ -71,6 +71,7 @@ internal data class BoundDataset(
     val rollups: List<BoundRollup> = emptyList(),
     val metrics: List<DatasetMetric> = emptyList(),
     val description: String? = null,
+    val maskLineage: DatasetMaskLineage,
 ) {
     /** Whether the dataset has no tenant column: its subject is a shared dimension, and it is the default tenant's. */
     val tenantless: Boolean get() = subject.state.tenantless
