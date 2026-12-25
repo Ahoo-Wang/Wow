@@ -13,8 +13,10 @@
 
 package me.ahoo.wow.runtime.health
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -25,7 +27,9 @@ import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.Observer
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
 /** A node's fatal errors (X-80): the first makes it fatal for good, each is recorded and observed once. */
@@ -127,5 +131,39 @@ class NodeFatalsTest {
         NodeFatals.NONE.isFatal.assert().isFalse()
         NodeFatals.NONE.count.assert().isEqualTo(0)
         NodeFatals.NONE.contextOf(Component.SUBSCRIPTION, "svc/bank").assert().isEqualTo(EmptyCoroutineContext)
+    }
+
+    @Test
+    fun `recordIfFatal should ignore contexts without a node loop and non-fatal throwables`() {
+        NodeFatals.recordIfFatal(EmptyCoroutineContext, OutOfMemoryError("no loop"))
+        val context = fatals.contextOf(Component.EXECUTOR, "shop")
+        NodeFatals.recordIfFatal(context, IllegalStateException("business failure"))
+        NodeFatals.recordIfFatal(context, StackOverflowError("overflow"))
+        fatals.isFatal.assert().isFalse()
+        fatals.count.assert().isEqualTo(0)
+
+        NodeFatals.recordIfFatal(context, OutOfMemoryError("heap"))
+        fatals.isFatal.assert().isTrue()
+        fatals.count.assert().isEqualTo(1)
+        fatals.first!!.component.assert().isEqualTo(Component.EXECUTOR)
+        fatals.first!!.name.assert().isEqualTo("shop")
+    }
+
+    @Test
+    fun `asyncRecorded should record a fatal error thrown while dispatching the coroutine`() {
+        val rejecting = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                throw OutOfMemoryError("unable to create native thread")
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + rejecting + fatals.contextOf(Component.EXECUTOR, "shop"))
+        assertThrows<OutOfMemoryError> {
+            scope.asyncRecorded(EmptyCoroutineContext) { Unit }
+        }
+        fatals.isFatal.assert().isTrue()
+        fatals.count.assert().isEqualTo(1)
+        fatals.first!!.component.assert().isEqualTo(Component.EXECUTOR)
+        fatals.first!!.name.assert().isEqualTo("shop")
+        fatals.first!!.error.assert().isEqualTo(OutOfMemoryError::class.java.name)
     }
 }

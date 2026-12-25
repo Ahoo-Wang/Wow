@@ -20,7 +20,6 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -44,6 +43,7 @@ import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.cluster.TopicRouter
 import me.ahoo.wow.runtime.cluster.executionExtras
 import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.health.asyncRecorded
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
@@ -507,7 +507,7 @@ class WaitCoordinator(
         known: KnownAnswer?,
     ): Settlement? {
         val taken = AtomicBoolean()
-        val execution: Deferred<Settlement> = executions.async(currentCoroutineContext().executionExtras()) {
+        val execution: Deferred<Settlement> = executions.asyncRecorded(currentCoroutineContext().executionExtras()) {
             routeReporting(model, command, wait, taken, known)
         }
         try {
@@ -546,7 +546,7 @@ class WaitCoordinator(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (failure: Exception) {
+        } catch (failure: Throwable) {
             if (!taken.compareAndSet(false, true)) {
                 logger.warn(failure) { "Command ${command.id} on ${command.ref} failed after its waiter had gone." }
             }

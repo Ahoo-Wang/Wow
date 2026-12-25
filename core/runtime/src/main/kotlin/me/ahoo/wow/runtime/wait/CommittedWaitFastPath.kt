@@ -28,6 +28,7 @@ import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.cluster.executionExtras
+import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.wait.Origin
@@ -117,6 +118,7 @@ internal class CommittedWaitFastPath(
                     }
                     return@launch
                 } catch (failure: Throwable) {
+                    NodeFatals.recordIfFatal(coroutineContext, failure)
                     if (!state.complete(CommittedFailure(failure))) {
                         throw failure
                     }

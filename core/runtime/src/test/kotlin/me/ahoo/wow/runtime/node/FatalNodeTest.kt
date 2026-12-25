@@ -13,15 +13,23 @@
 
 package me.ahoo.wow.runtime.node
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
+import me.ahoo.wow.runtime.cluster.ClusterChannel
+import me.ahoo.wow.runtime.cluster.ClusterStream
 import me.ahoo.wow.runtime.cluster.Hrw
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.cluster.fastOptions
@@ -100,6 +108,8 @@ class FatalNodeTest {
         name: String,
         backends: BackendFactory = this.backends,
         options: ServiceNodeOptions = fastNodeOptions(),
+        channel: ClusterChannel = this.channel,
+        bindChannel: LoopbackClusterChannel = this.channel,
         exhausts: (String) -> Boolean = { false },
     ): ServiceNode = ServiceNode(
         NODE_SERVICE,
@@ -127,25 +137,28 @@ class FatalNodeTest {
         },
     ).also {
         nodes += it
-        channel.bind(it.address, it.forwardHandler)
+        bindChannel.bind(it.address, it.forwardHandler)
     }
 
-    private fun deposit(id: String) = ServerCommandRequest(
+    private fun deposit(id: String, wait: WaitPlan = WaitPlan.COMMITTED) = ServerCommandRequest(
         context = BANK,
         aggregate = "account",
         command = "Deposit",
         body = CommandBody.of("""{"amount":1}"""),
         caller = Caller("t"),
         aggregateId = id,
-        wait = WaitPlan.COMMITTED,
+        wait = wait,
     )
 
     private fun ref(id: String): AggregateRef = accountModel(BANK).type.ref("t", id)
 
-    /** The [n]th account node-1 owns while both nodes run. */
-    private fun ownedByOne(n: Int = 0): String = (0 until 256).map { "acc-$it" }.filter { id ->
-        Hrw.owner(Partitioner.partitionOf(ref(id), PARTITIONS), names, PARTITIONS) == "node-1"
+    /** The [n]th account [owner] owns while both nodes run. */
+    private fun ownedBy(owner: String, n: Int = 0): String = (0 until 256).map { "acc-$it" }.filter { id ->
+        Hrw.owner(Partitioner.partitionOf(ref(id), PARTITIONS), names, PARTITIONS) == owner
     }[n]
+
+    /** The [n]th account node-1 owns while both nodes run. */
+    private fun ownedByOne(n: Int = 0): String = ownedBy("node-1", n)
 
     private suspend fun startBoth(one: ServiceNode, two: ServiceNode) {
         one.start()
@@ -291,6 +304,69 @@ class FatalNodeTest {
             }.message.assert().contains("fatal error")
             standby.context(BANK).ownership.isRunning.assert().isFalse()
         }
+
+    @Test
+    fun `a fatal error while routing a command takes the node down even after its waiter is cancelled`(): Unit =
+        runBlocking {
+            val cases = listOf(
+                Triple("committed-cancelled", WaitPlan.COMMITTED.within(30.seconds), true),
+                Triple(
+                    "multi-hop-cancelled",
+                    WaitPlan.of(Hop.accepted(BANK), Hop.committed(BANK)).within(30.seconds),
+                    true,
+                ),
+                Triple("committed-active", WaitPlan.COMMITTED.within(30.seconds), false),
+            )
+            cases.forEach { (label, wait, cancelWaiter) -> verifyRoutingFatal(label, wait, cancelWaiter) }
+        }
+
+    private suspend fun verifyRoutingFatal(label: String, wait: WaitPlan, cancelWaiter: Boolean) {
+        val caseBackends = InMemoryBackends(partitions = PARTITIONS)
+        val caseChannel = LoopbackClusterChannel()
+        val entered = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val failingChannel = object : ClusterChannel by caseChannel {
+            override fun tryReserve(address: String): ClusterStream? = null
+            override suspend fun reserve(address: String): ClusterStream {
+                entered.complete(Unit)
+                gate.await()
+                throw OutOfMemoryError("route-$label")
+            }
+        }
+        val one = node("node-1", backends = caseBackends, channel = failingChannel, bindChannel = caseChannel)
+        val two = node("node-2", backends = caseBackends, channel = caseChannel, bindChannel = caseChannel)
+        try {
+            startBoth(one, two)
+            val health = NodeHealth(one, NodeSampler(one, 1.seconds))
+            val targetOnTwo = ownedBy("node-2")
+            val partition = Partitioner.partitionOf(ref(targetOnTwo), PARTITIONS)
+            eventually(15.seconds) { one.context(BANK).ownership.routes.owners[partition]?.node == "node-2" }
+            if (cancelWaiter) {
+                coroutineScope {
+                    val waiter = launch { one.gateway.execute(deposit(targetOnTwo, wait)) }
+                    withTimeout(15.seconds) { entered.await() }
+                    waiter.cancelAndJoin()
+                    gate.complete(Unit)
+                }
+            } else {
+                gate.complete(Unit)
+                assertThrows<OutOfMemoryError> { runBlocking { one.gateway.execute(deposit(targetOnTwo, wait)) } }
+            }
+            eventually(15.seconds) {
+                one.fatals.isFatal && two.context(BANK).ownership.owned == (0 until PARTITIONS).toSet()
+            }
+            val fatal = checkNotNull(one.fatals.first)
+            fatal.component.assert().describedAs(label).isEqualTo(Component.EXECUTOR)
+            fatal.name.assert().describedAs(label).isEqualTo(BANK)
+            fatal.error.assert().describedAs(label).isEqualTo(OutOfMemoryError::class.java.name)
+            health.liveness().status.assert().describedAs(label).isEqualTo(HealthStatus.DOWN)
+        } finally {
+            one.stop()
+            two.stop()
+            nodes.remove(one)
+            nodes.remove(two)
+        }
+    }
 
     private companion object {
         const val BANK = "bank"

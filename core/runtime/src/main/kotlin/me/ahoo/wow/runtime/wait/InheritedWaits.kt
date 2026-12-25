@@ -18,7 +18,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.selects.select
@@ -29,6 +28,7 @@ import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.runtime.cluster.CommandRouter
+import me.ahoo.wow.runtime.health.asyncRecorded
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.observation.traceContext
@@ -148,7 +148,7 @@ internal class InheritedWaits(
         val deadline = CompletableDeferred<Unit>()
         val expiry = deadlines.schedule(timeout.inWholeMilliseconds) { deadline.complete(Unit) }
         val taken = AtomicBoolean()
-        val execution: Deferred<Settlement> = executions.async(currentCoroutineContext().traceContext) {
+        val execution: Deferred<Settlement> = executions.asyncRecorded(currentCoroutineContext().traceContext) {
             forwardReporting(model, command, wait, taken, known)
         }
         try {
@@ -187,7 +187,7 @@ internal class InheritedWaits(
             forward(model, command, wait, known)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (failure: Exception) {
+        } catch (failure: Throwable) {
             if (!taken.compareAndSet(false, true)) {
                 logger.warn(failure) { "Call ${command.id} on ${command.ref} failed after its caller had gone." }
             }

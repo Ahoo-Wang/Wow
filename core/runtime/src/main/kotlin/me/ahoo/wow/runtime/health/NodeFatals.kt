@@ -15,6 +15,9 @@ package me.ahoo.wow.runtime.health
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.observation.ObservedEvent
@@ -42,9 +45,10 @@ import kotlin.coroutines.EmptyCoroutineContext
  * every node that takes the partition over step out in turn, until the whole cluster stood still.
  *
  * Each error is recorded once ([record]), by whoever meets it first: the loop that met it, which knows what it was
- * doing, or the handler of the uncaught failures ([handler]) of the node's coroutine scopes, each of which carries the
- * part of the node it runs ([contextOf]). The first is logged at ERROR with its trace, a later one at WARN without it;
- * each is observed ([ObservedEvent.Fatal]), which the observability module counts as `wow.node.fatal.errors`.
+ * doing, [asyncRecorded] for deferred work whose result may never be awaited, or the handler of the uncaught failures
+ * ([handler]) of the node's coroutine scopes, each of which carries the part of the node it runs ([contextOf]). The
+ * first is logged at ERROR with its trace, a later one at WARN without it; each is observed ([ObservedEvent.Fatal]),
+ * which the observability module counts as `wow.node.fatal.errors`.
  *
  * [NONE], the default of a part built outside a node, records nothing: it logs each error at ERROR, and gives its scopes
  * no handler of their own.
@@ -218,6 +222,15 @@ class NodeFatals(
         fun isFatal(error: Throwable): Boolean = Fatals.isFatal(error)
 
         /**
+         * Records [error] on the [NodeFatals] carried by [context] ([contextOf]) when it is a fatal
+         * [VirtualMachineError]; does nothing when [context] carries no node loop or [error] is not fatal.
+         */
+        internal fun recordIfFatal(context: CoroutineContext, error: Throwable) {
+            val part = context[NodeLoop] ?: return
+            if (error is VirtualMachineError) part.fatals.record(part.component, part.name, error)
+        }
+
+        /**
          * Records that [loop], run in a coroutine of [context], ended with [error], which escaped its round while its
          * scope ran: as a fatal error when it is one, else as the loop's end (see `NodeLoops.kt`), by the [NodeFatals]
          * of the scope ([contextOf]); logged at ERROR where the scope has none.
@@ -246,3 +259,25 @@ data class NodeFatal(
     val error: String,
     val at: Long,
 )
+
+/**
+ * Starts a deferred computation in this scope like [async], recording any fatal [VirtualMachineError] on the scope's
+ * [NodeFatals] ([NodeFatals.recordIfFatal]) before rethrowing: unlike `launch`, `async` stores uncaught failures on
+ * its [Deferred] and never delivers them to the scope's [CoroutineExceptionHandler] (#11135).
+ */
+internal fun <T> CoroutineScope.asyncRecorded(
+    context: CoroutineContext,
+    block: suspend CoroutineScope.() -> T,
+): Deferred<T> = try {
+    async(context) {
+        try {
+            block()
+        } catch (fatal: VirtualMachineError) {
+            NodeFatals.recordIfFatal(coroutineContext, fatal)
+            throw fatal
+        }
+    }
+} catch (fatal: VirtualMachineError) {
+    NodeFatals.recordIfFatal(coroutineContext + context, fatal)
+    throw fatal
+}
