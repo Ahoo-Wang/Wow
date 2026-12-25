@@ -463,7 +463,7 @@ class AccessResolveClient(
             throw AccessResolveException(
                 status = HTTP_OK,
                 code = FrameworkCodes.PEER_UNAVAILABLE,
-                message = "Invalid JSON response from $from: ${ex.message}",
+                message = "Invalid JSON response from $from: ${ex.javaClass.name}",
                 cause = ex,
                 peerDecided = false,
             )
@@ -500,7 +500,7 @@ class AccessResolveClient(
                 throw AccessResolveException(
                     status = HTTP_OK,
                     code = FrameworkCodes.PEER_UNAVAILABLE,
-                    message = "Invalid AccessResolveResult from $from: ${ex.message}",
+                    message = "Invalid AccessResolveResult from $from: ${ex.javaClass.name}",
                     cause = ex,
                     peerDecided = false,
                 )

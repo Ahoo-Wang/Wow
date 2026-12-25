@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.spring.boot.query
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
@@ -32,6 +36,7 @@ import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.policy.SourceAccessDecision
 import me.ahoo.wow.spring.boot.http.NodeInternalPort
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import org.springframework.web.reactive.function.server.ServerRequest
 
 class RemoteDatasetAccessSourceResolverTest {
@@ -129,5 +134,41 @@ class RemoteDatasetAccessSourceResolverTest {
         val secondCaller = CallerResolver { alice }
         NodeInternalPort.accessResolveCallerResolver(listOf(firstNull), secondCaller)
             .resolve(request).assert().isEqualTo(alice)
+    }
+
+    @Test
+    fun `logs AccessResolveException message at WARN without stack trace and cause at DEBUG (#11192)`() = runTest {
+        val client = mockk<AccessResolveClient>()
+        val resolver = RemoteDatasetAccessSourceResolver(client)
+        val rootCause = IllegalArgumentException("Invalid aggregate 'hunter2token'.")
+        val failure = AccessResolveException(
+            status = 200,
+            code = FrameworkCodes.PEER_UNAVAILABLE,
+            message = "Invalid AccessResolveResult from context 'crm': java.lang.IllegalArgumentException",
+            cause = rootCause,
+            peerDecided = false,
+        )
+        coEvery { client.resolve(alice, any()) } throws failure
+
+        val logger = LoggerFactory.getLogger(RemoteDatasetAccessSourceResolver::class.java) as Logger
+        val previousLevel = logger.level
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.level = Level.DEBUG
+        logger.addAppender(appender)
+        try {
+            resolver.resolve(alice, source, QueryType.LIST).assert().isEqualTo(
+                SourceAccessDecision(false, AccessPredicate.Denied, FrameworkCodes.PEER_UNAVAILABLE, undecided = true),
+            )
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = previousLevel
+        }
+        val warn = appender.list.single { it.level == Level.WARN }
+        warn.formattedMessage.assert().contains("java.lang.IllegalArgumentException").doesNotContain("hunter2token")
+        warn.throwableProxy.assert().isNull()
+
+        val debug = appender.list.single { it.level == Level.DEBUG }
+        debug.throwableProxy.assert().isNotNull()
+        debug.throwableProxy.cause.message.assert().contains("hunter2token")
     }
 }

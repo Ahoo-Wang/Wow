@@ -62,6 +62,8 @@ class RemoteDatasetAccessSourceResolver(
                 "Layer 2 access resolve failed closed for ${source.aggregate} (${operation.name}): " +
                     "[${ex.code}] ${ex.message}"
             }
+            // The cause may quote the answer's values, so it is logged at DEBUG alone.
+            logger.debug(ex) { "Layer 2 access resolve of ${source.aggregate} failed." }
             val undecided = !ex.peerDecided ||
                 ex.code == FrameworkCodes.AUTH_UNAVAILABLE ||
                 !ex.code.startsWith(AUTH_PREFIX)

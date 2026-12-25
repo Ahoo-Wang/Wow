@@ -25,9 +25,11 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.spi.call.OutgoingCall
 import org.junit.jupiter.api.Test
+import tools.jackson.core.exc.StreamReadException
 import java.io.IOException
 import java.net.Authenticator
 import java.net.ConnectException
@@ -215,6 +217,70 @@ class FailureMessageValuesTest {
             FailureReasons.DEFAULT.reasonOf(problem).assert().doesNotContain(token)
         } finally {
             peer.close()
+        }
+    }
+
+    @Test
+    fun `a 200 access answer that does not read names its failure's class, never body values (#11192)`() {
+        val token = "hunter2token"
+        fun result(members: String) = """{"results":[{$members}]}"""
+        fun predicate(members: String) =
+            result(""""aggregate":"mail.box","authorized":true,"predicate":{$members}""")
+        val negativeTtl = result(
+            """"aggregate":"mail.box","authorized":true,"predicate":{"type":"allowed"},""" +
+                """"policyVersion":"v1","ttlSeconds":-424242""",
+        )
+        val rows = listOf(
+            Triple(token, token, StreamReadException::class.java),
+            Triple(result(""""aggregate":"$token""""), token, IllegalArgumentException::class.java),
+            Triple(predicate(""""type":"$token""""), token, IllegalArgumentException::class.java),
+            Triple(
+                predicate(""""type":"comparison","attribute":"dept","valueType":"string","operator":"$token""""),
+                token,
+                IllegalArgumentException::class.java,
+            ),
+            Triple(
+                predicate(""""type":"comparison","attribute":"dept","valueType":"$token","operator":"is-null""""),
+                token,
+                IllegalArgumentException::class.java,
+            ),
+            Triple(
+                predicate(""""type":"comparison","attribute":"owner","valueType":"$token","operator":"is-null""""),
+                token,
+                IllegalArgumentException::class.java,
+            ),
+            Triple(
+                predicate(""""type":"comparison","attribute":"$token","valueType":"string","operator":"equal""""),
+                token,
+                IllegalArgumentException::class.java,
+            ),
+            Triple(negativeTtl, "-424242", IllegalArgumentException::class.java),
+        )
+        FakePeer().use { peer ->
+            val endpoints = EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base))
+            AccessResolveClient("basket-service", endpoints, { mapOf("CoSec-Identity" to "token") }).use { client ->
+                rows.forEach { (body, value, causeType) ->
+                    peer.reply(Reply(200, mapOf("Content-Type" to "application/json"), body.toByteArray()))
+                    val failure = runCatching {
+                        runBlocking {
+                            client.resolve(Caller.of(tenantId = "t"), listOf(AccessResolveRequest.of(box, "list")))
+                        }
+                    }.exceptionOrNull() as AccessResolveException
+                    failure.status.assert().describedAs(body).isEqualTo(200)
+                    failure.code.assert().describedAs(body).isEqualTo(FrameworkCodes.PEER_UNAVAILABLE)
+                    failure.peerDecided.assert().describedAs(body).isFalse()
+                    val cause = checkNotNull(failure.cause)
+                    cause.assert().describedAs(body).isInstanceOf(causeType)
+                    cause.message.assert().describedAs(body).contains(value)
+                    failure.message.assert().describedAs(body)
+                        .contains("context 'mail'")
+                        .contains(cause.javaClass.name)
+                        .doesNotContain(value)
+                    FailureReasons.DEFAULT.reasonOf(failure).assert().describedAs(body).doesNotContain(value)
+                }
+                peer.taken.size.assert().isEqualTo(rows.size)
+                client.cacheSize().assert().isEqualTo(0)
+            }
         }
     }
 
