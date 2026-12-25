@@ -259,20 +259,20 @@ export const customerFields: FieldDefinition[] = [
 
 ## 文档
 
-| 想做的事                                           | 读                                                                                                                 |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| 了解核心概念与 L1 → L2 → L3 渐进接入               | [视图引擎的核心概念](https://wow.ahoo.me/zh/typescript/view-engine/)                                               |
-| 写定义：手写，或从查询描述生成                     | [写好一份定义](https://wow.ahoo.me/zh/typescript/view-engine/definitions)                                          |
-| 把引擎放进宿主：`ViewHost`、路由、嵌入、措辞、测试 | [宿主](https://wow.ahoo.me/zh/typescript/view-engine/host)                                                         |
-| 在记录上提供命令                                   | [声明式操作](https://wow.ahoo.me/zh/typescript/view-engine/actions)                                                |
-| 将视图持久化到 `platform/view-store`               | [存储](https://wow.ahoo.me/zh/typescript/view-engine/storage)                                                      |
-| 部署开箱即用的业务租户 BI 门户与联邦数据集 BFF     | [Wow Insights 与联邦数据集](https://wow.ahoo.me/zh/data/insights)                                                  |
-| 接入应用内 AI 助手（`@ahoo-wang/wow-ai-tools`）    | [AI 工具](https://wow.ahoo.me/zh/typescript/ai-tools)                                                              |
-| 主题，以及检查宿主主题                             | [主题](https://wow.ahoo.me/zh/typescript/view-engine/theming)                                                      |
-| 在严格的内容安全策略下运行                         | [CSP](https://wow.ahoo.me/zh/typescript/view-engine/csp)                                                           |
-| 可访问性                                           | [可访问性](https://wow.ahoo.me/zh/typescript/view-engine/accessibility)                                            |
-| 按入口列出的全部导出                               | [参考](https://wow.ahoo.me/zh/reference/typescript/wow-view-engine/)                                               |
-| 在线体验全部交互状态                               | [Storybook](https://wow.ahoo.me/storybook/)                                                                        |
+| 想做的事                                           | 读                                                                        |
+| -------------------------------------------------- | ------------------------------------------------------------------------- |
+| 了解核心概念与 L1 → L2 → L3 渐进接入               | [视图引擎的核心概念](https://wow.ahoo.me/zh/typescript/view-engine/)      |
+| 写定义：手写，或从查询描述生成                     | [写好一份定义](https://wow.ahoo.me/zh/typescript/view-engine/definitions) |
+| 把引擎放进宿主：`ViewHost`、路由、嵌入、措辞、测试 | [宿主](https://wow.ahoo.me/zh/typescript/view-engine/host)                |
+| 在记录上提供命令                                   | [声明式操作](https://wow.ahoo.me/zh/typescript/view-engine/actions)       |
+| 将视图持久化到 `platform/view-store`               | [存储](https://wow.ahoo.me/zh/typescript/view-engine/storage)             |
+| 部署开箱即用的业务租户 BI 门户与联邦数据集 BFF     | [Wow Insights 与联邦数据集](https://wow.ahoo.me/zh/data/insights)         |
+| 接入应用内 AI 助手（`@ahoo-wang/wow-ai-tools`）    | [AI 工具](https://wow.ahoo.me/zh/typescript/ai-tools)                     |
+| 主题，以及检查宿主主题                             | [主题](https://wow.ahoo.me/zh/typescript/view-engine/theming)             |
+| 在严格的内容安全策略下运行                         | [CSP](https://wow.ahoo.me/zh/typescript/view-engine/csp)                  |
+| 可访问性                                           | [可访问性](https://wow.ahoo.me/zh/typescript/view-engine/accessibility)   |
+| 按入口列出的全部导出                               | [参考](https://wow.ahoo.me/zh/reference/typescript/wow-view-engine/)      |
+| 在线体验全部交互状态                               | [Storybook](https://wow.ahoo.me/storybook/)                               |
 
 设计——模型、内核、运行时与界面上的决定——在 [docs/design/](https://github.com/Ahoo-Wang/Wow/tree/main/typescript/wow-view-engine/docs/design/)，它是模型的唯一依据。
 

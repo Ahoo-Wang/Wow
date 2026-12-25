@@ -267,20 +267,20 @@ export const customerFields: FieldDefinition[] = [
 
 ## Documentation
 
-| To                                                                      | Read                                                                                                             |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Decide whether the engine fits, and walk L1 → L2 → L3 adoption          | [View Engine Concepts](https://wow.ahoo.me/typescript/view-engine/)                                              |
-| Write definitions, from code or from the query descriptor               | [Definitions](https://wow.ahoo.me/typescript/view-engine/definitions)                                            |
-| Fit the engine into a host: `ViewHost`, routes, embeds, messages, tests | [Host](https://wow.ahoo.me/typescript/view-engine/host)                                                          |
-| Offer commands on records                                               | [Actions](https://wow.ahoo.me/typescript/view-engine/actions)                                                    |
-| Keep saved views on `platform/view-store`                               | [Storage](https://wow.ahoo.me/typescript/view-engine/storage)                                                    |
-| Deploy a ready-made tenant BI portal & federated dataset BFF            | [Wow Insights](https://wow.ahoo.me/data/insights)                                                                |
-| Connect an in-app AI assistant (`@ahoo-wang/wow-ai-tools`)              | [AI Tools](https://wow.ahoo.me/typescript/ai-tools)                                                              |
-| Theme it, or check a host theme                                         | [Theming](https://wow.ahoo.me/typescript/view-engine/theming)                                                    |
-| Run under a strict Content Security Policy                              | [CSP](https://wow.ahoo.me/typescript/view-engine/csp)                                                            |
-| Accessibility                                                           | [Accessibility](https://wow.ahoo.me/typescript/view-engine/accessibility)                                        |
-| Every export, by entry                                                  | [Reference](https://wow.ahoo.me/reference/typescript/wow-view-engine/)                                           |
-| Explore live interactive surfaces                                       | [Storybook](https://wow.ahoo.me/storybook/)                                                                      |
+| To                                                                      | Read                                                                      |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Decide whether the engine fits, and walk L1 → L2 → L3 adoption          | [View Engine Concepts](https://wow.ahoo.me/typescript/view-engine/)       |
+| Write definitions, from code or from the query descriptor               | [Definitions](https://wow.ahoo.me/typescript/view-engine/definitions)     |
+| Fit the engine into a host: `ViewHost`, routes, embeds, messages, tests | [Host](https://wow.ahoo.me/typescript/view-engine/host)                   |
+| Offer commands on records                                               | [Actions](https://wow.ahoo.me/typescript/view-engine/actions)             |
+| Keep saved views on `platform/view-store`                               | [Storage](https://wow.ahoo.me/typescript/view-engine/storage)             |
+| Deploy a ready-made tenant BI portal & federated dataset BFF            | [Wow Insights](https://wow.ahoo.me/data/insights)                         |
+| Connect an in-app AI assistant (`@ahoo-wang/wow-ai-tools`)              | [AI Tools](https://wow.ahoo.me/typescript/ai-tools)                       |
+| Theme it, or check a host theme                                         | [Theming](https://wow.ahoo.me/typescript/view-engine/theming)             |
+| Run under a strict Content Security Policy                              | [CSP](https://wow.ahoo.me/typescript/view-engine/csp)                     |
+| Accessibility                                                           | [Accessibility](https://wow.ahoo.me/typescript/view-engine/accessibility) |
+| Every export, by entry                                                  | [Reference](https://wow.ahoo.me/reference/typescript/wow-view-engine/)    |
+| Explore live interactive surfaces                                       | [Storybook](https://wow.ahoo.me/storybook/)                               |
 
 The design — the model, the kernels, the runtime and the UI decisions — is in [docs/design/](https://github.com/Ahoo-Wang/Wow/tree/main/typescript/wow-view-engine/docs/design/), the source of truth for the model.
 
