@@ -32,10 +32,10 @@ flowchart LR
 ```
 
 - **来源**：一物理表一来源，列取自数仓元数据。Wow 表信息由 Sink 写进 `wow_catalog`（[08](08-clickhouse-tables.md)）；目录采纳可信账号、uuid 相符且所列列均同类型存在（不限序，空清单拒；同结构滚动升级空 `path_types` 沿用已有类型）的行，数据集只读所列列。可信方更新但被拒的行仍收紧敏感、记原因；活跃行规则分歧答 409，当前版活跃时旧行不取而代之。声称有策略者谁写都听，须含 `access_attributes` 与 `access`/`access_*` 列。敏感只升不降，降级需批；企业表由分析师起草复核。
-- **定义**：选主表定作用域；写关联、`unnests`、`rollups`（含内部 `unnests` 与指标 `expression`）、选列、过滤与指标。右表键引展开数组时预展开；平行未关联展开、穿越未展开数组、非数值 `SUM`、`identity` 未覆盖汇总遗漏 `groupBy` 键或读受策略 `LEFT` 遮列来源均绑定拒。`_state` 子路径按 `path_types` 强类型提取，文本关联键用 `nullIf` 防空串误配。
-- **发布**：编译下一版视图 `ds_<上下文>_<名字>_<摘要>_v<N>`，旧视图保留；作用域或 `identity` 键为 `Nullable`/数组则拒发。敏感值计算/过滤/关联、降级、免来源策略或汇总遗漏 `groupBy` 键（无 `identity` 或 `identity` 已覆盖遗漏键）须先审批。
-- **来源变了**：读它的数据集重编。视图列、源列类型不变且不增审批时自动发新版；其余标 `NEEDS_REVISION`。旧版列在、[源列未换类型](#来源列换了类型旧版停止服务)、定义可编（仅缺/待审除外）、不缺新审批且保护不弱于今日则续服，否则答 409。
-- **分发**：写明发给谁（应用、上下文、标签，合其一即可）及通道/应用固定版，不动数仓；筛选非权限（调用方须持平台角色）。无固定则用当前版；有固定时未固定者跟 `stable`（无则取不到）。固定后发布须提升通道，旧版守不住今天的保护就挪到当前版。
+- **定义**：选主表定作用域；写关联、`unnests`、`rollups`（含内部 `unnests` 与指标 `expression`）、选列、过滤与指标。右表键引展开数组时预展开；平行未关联展开、穿越未展开数组、非数值 `SUM`、`identity` 未覆盖汇总遗漏 `groupBy` 键，或 `identity`/`eventTime` 读遮列来源（含经关联）均绑定拒。`_state` 子路径按 `path_types` 强类型提取，文本关联键用 `nullIf` 防空串误配。
+- **发布**：编译下一版视图 `ds_<上下文>_<名字>_<摘要>_v<N>`，旧视图保留；作用域或 `identity` 键为 `Nullable`/数组则拒发。敏感值计算/过滤/关联、降级、免策略或汇总遗漏 `groupBy` 键（无 `identity` 或已覆盖）须先审批。
+- **来源变了**：读它的数据集重编。视图列与源列类型不变且不增审批自动发新版，余标 `NEEDS_REVISION`。旧版列在、[源列未换类型](#来源列换了类型旧版停止服务)、定义可编（缺/待审除外，余源照比）、不缺新审批且保护不弱于今日则续服，否则答 409。
+- **分发**：写明发给谁（应用、上下文、标签，合其一即可）及通道/应用固定版，不动数仓；筛选非权限（须持平台角色）。无固定用当前版；有固定时未固定者跟 `stable`（无则取不到）。固定后发布须提升通道，旧版守不住保护就挪到当前版。
 - **到节点**：目录节点读快照；他服务开 `wow.query.dataset.catalog.*` 订 HTTP 发布流（增量+定期全量轮询），同名默认用本地文件。
 - **两份契约**：目录给节点的 `PublishedDatasetDescriptor` 无关存储，含字段、作用域、策略与后端表名；节点给浏览器仅清单与能力，无表名与访问列。
 - **多服务清单**：BFF（`wow.bff.datasets.*`）合清单改路径，重名取靠前者；未答上的列进 `missing` 且去 `ETag`，全无且无人拒绝答 503，拒调用方者不进 `missing`。
@@ -89,10 +89,10 @@ flowchart LR
 
 ### 左关联的表无权看时遮住它的列，不去掉主表的行
 
-去掉这些行，订单数与成交额就随右表的权限变小，看的人不知道少了什么。遮住的列与由它算出的列，在过滤、分组与指标里也当空值（数组列当空数组），试不出原值。连“有没有这一条”都要保密的，定义里改选 `RESTRICT`；经审批免去策略的来源用 `REFERENCE_ONLY`，只给不敏感的列。内关联不能选遮列，两边的策略都要满足，用 `REFERENCE_ONLY` 的那边除外。
+去掉它们，主表合计就随右表权限变小。遮住与由它算出的列，查询里当空值（数组当空数组）。键读遮列来源的左关联，右表列随之遮，逐层如此；去行过滤、内关联与受策略左 `RESTRICT` 读它即拒。“有没有这一条”也保密选 `RESTRICT`；经审批免策略用 `REFERENCE_ONLY`，只给不敏感列。内关联不能选遮列，除 `REFERENCE_ONLY` 外两边策略都要满足。
 
-- 没取：一律按两张表的策略取行，主表的合计失真；只在答复里遮，拿过滤条件一试就知道原值
-- 守住：`ClickHouseJoinAccessIntegrationTest` `DatasetAccessSourcesSpec` `GovernedDatasetAccessTest`
+- 没取：一律按两张表的策略取行，主表合计失真；只在答复里遮，过滤仍按原值算
+- 守住：`ClickHouseJoinAccessIntegrationTest` `DatasetAccessSourcesSpec` `GovernedDatasetAccessTest` `DatasetMaskLineageTest` `DatasetMaskLineageAccessTest`
 - 来历：D623
 
 ### 宽表的视图带着各个来源的访问属性，查询时直接比较
@@ -116,7 +116,7 @@ flowchart LR
 ClickHouse 把视图结果按建视图时的类型强转且多半不报错（2.75 变 2）。每版记下所读来源列及带类型 JSON 子路径当时的类型（`sourceColumns`），任一项换类型（含 `Nullable` 或文本/带类型切换）即答 409，重发恢复；代价是读得对的旧视图也停，分析师自建视图留旧类型只在文档声明。候选版无记录全部停，与 [08](08-data-protocols.md) §9 不合，所有者[接受](https://github.com/Ahoo-Wang/Wow/issues/10400#issuecomment-8009471151)仅重发一次。
 
 - 没取：按视图 SQL 判会读错的（每审必有漏判）
-- 守住：`DatasetRevisionServingTest` `DatasetTypedJsonTest` `DatasetPinnedVersionSpec`
+- 守住：`DatasetRevisionServingTest` `DatasetPartialRevisionServingTest` `DatasetTypedJsonTest` `DatasetPinnedVersionSpec`
 - 来历：#10400
 
 ### 分析目录与数据洞察是两个服务

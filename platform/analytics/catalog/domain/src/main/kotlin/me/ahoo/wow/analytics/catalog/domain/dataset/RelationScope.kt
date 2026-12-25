@@ -18,6 +18,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
+import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 
 /** A relation addressable by alias inside a dataset or subquery scope: a table, an unnest, or a rollup. */
 internal sealed interface Relation {
@@ -105,15 +106,20 @@ internal class RelationScope private constructor(
             return Resolution.Refused("$what reads $ref before ${ref.alias} is joined.", absent = false)
         }
         return when (relation) {
-            is Relation.Elements -> checkOrigin(
-                relation.source,
-                relation.unnest.expand(ref),
-                relation.unnest.depth,
-                ref,
-                what,
-            )
+            is Relation.Elements -> if (!relation.unnest.complete) {
+                Resolution.Unbound
+            } else {
+                checkOrigin(
+                    relation.source,
+                    relation.unnest.expand(ref),
+                    relation.unnest.depth,
+                    ref,
+                    what,
+                )
+            }
             is Relation.Table -> checkOrigin(relation.source, ref, 0, ref, what)
             is Relation.Totals -> when {
+                !relation.rollup.complete -> Resolution.Unbound
                 ref.path.isNotEmpty() ->
                     Resolution.Refused("$what reads $ref: rollup column ${ref.column} has no sub-path.", absent = false)
                 ref.column !in relation.rollup.outputNames -> Resolution.Refused(
@@ -214,11 +220,17 @@ internal class RelationScope private constructor(
     private fun resolveKnown(ref: DatasetExpression.Ref): ResolvedRef? {
         val relation = relations[ref.alias] ?: return null
         val valid = when (relation) {
-            is Relation.Elements -> DatasetLineage.problem(relation.source.state, relation.unnest.expand(ref)) == null
-            is Relation.Table -> DatasetLineage.problem(relation.source.state, ref) == null
+            is Relation.Elements -> hasPhysicalColumn(relation.source.state, relation.unnest.expand(ref))
+            is Relation.Table -> hasPhysicalColumn(relation.source.state, ref)
             is Relation.Totals -> ref.path.isEmpty() && ref.column in relation.rollup.outputNames
         }
         return if (valid) buildResolved(ref, relation) else null
+    }
+
+    /** Whether [ref]'s physical column exists on [source] (and is JSON when reading a sub-path), regardless of declaration. */
+    private fun hasPhysicalColumn(source: SourceState, ref: DatasetExpression.Ref): Boolean {
+        val col = source.columns.firstOrNull { it.name == ref.column } ?: return false
+        return ref.path.isEmpty() || DatasetLineage.isJsonColumn(col.type)
     }
 
     private fun buildResolved(ref: DatasetExpression.Ref, relation: Relation): ResolvedRef {

@@ -750,6 +750,155 @@ class DatasetSpec {
     }
 }
 
+class DatasetMaskLineageSpec {
+    private val ordId = DatasetFixtures.id("shop__ord__state")
+    private val invId = DatasetFixtures.id("shop__invoice__state")
+    private val costId = DatasetFixtures.id("shop__cost__state")
+    private val catalog = linkedMapOf<String, SourceState?>(
+        ordId to wow("shop__ord__state", "ord", governed = false),
+        invId to wow("shop__invoice__state", "invoice", governed = true),
+        costId to wow("shop__cost__state", "cost", governed = false),
+    )
+
+    private fun wow(table: String, agg: String, governed: Boolean): SourceState {
+        val cols = listOf(
+            SourceColumn("tenant_id", "String"),
+            SourceColumn("aggregate_id", "String"),
+            SourceColumn("ref_id", "String"),
+            SourceColumn("code", "String"),
+        ) + if (governed) {
+            listOf(SourceColumn("access", "String"), SourceColumn("access_region", "Nullable(String)"))
+        } else {
+            emptyList()
+        }
+        return SourceState().apply {
+            onSourcing(
+                me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted(
+                    connection = me.ahoo.wow.analytics.catalog.domain.FakeCatalog.CONNECTION,
+                    engine = "clickhouse",
+                    database = me.ahoo.wow.analytics.catalog.domain.FakeCatalog.DATABASE,
+                    table = table,
+                    tableUuid = "uuid-$table",
+                    tableEngine = "ReplacingMergeTree",
+                    columns = cols,
+                    enrichment = me.ahoo.wow.analytics.catalog.api.source.WowEnrichment(
+                        service = "shop-service",
+                        context = "shop",
+                        aggregate = agg,
+                        role = "state",
+                        ownership = "TENANT",
+                        fingerprint = "fp-$table",
+                        writer = "wow_sink",
+                        writtenAt = "t",
+                        access = if (governed) "policy" else "default",
+                        accessAttributes = if (governed) {
+                            listOf(me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute("region", "string"))
+                        } else {
+                            emptyList()
+                        },
+                        accessPolicyMode = if (governed) "declarative" else "",
+                        accessPolicyDigest = if (governed) "d1" else "",
+                        accessPolicyRule = if (governed) """{"kind":"allow"}""" else "",
+                    ),
+                    tenantColumn = "tenant_id",
+                    describedColumns = cols,
+                ),
+            )
+        }
+    }
+
+    private val chainedDef = DatasetDefinition(
+        sources = listOf(DatasetSource("o", ordId), DatasetSource("i", invId), DatasetSource("c", costId)),
+        subject = "o",
+        joins = listOf(
+            me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin(
+                alias = "i",
+                kind = me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind.LEFT,
+                on = listOf(
+                    me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey("o.tenant_id", "i.tenant_id"),
+                    me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey("o.aggregate_id", "i.ref_id"),
+                ),
+            ),
+            me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin(
+                alias = "c",
+                kind = me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind.LEFT,
+                on = listOf(
+                    me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey("o.tenant_id", "c.tenant_id"),
+                    me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey("i.aggregate_id", "c.ref_id"),
+                ),
+            ),
+        ),
+        columns = listOf(
+            DatasetColumn("order_id", from = "o.aggregate_id"),
+            DatasetColumn("inv_code", from = "i.code"),
+            DatasetColumn("cost_code", from = "c.code"),
+        ),
+        identity = "order_id",
+    )
+
+    private fun spec(id: String, block: AggregateSpec<DatasetState>.() -> Unit) = aggregateSpec(
+        datasetModel(
+            datasetSources = DatasetSources { catalog[it] },
+            knownAggregates = KnownAggregates { _, _ -> false },
+            datasetWarehouse = MemoryDatasetWarehouse(),
+            datasetPolicy = DatasetPolicy(database = "bi", retention = 7.days),
+        ),
+        id = id,
+        tenantId = AnalyticsCatalogContext.TENANT_ID,
+        block = block,
+    )
+
+    @Test
+    fun `pre-rule chained version recompiles to v2, pre-rule filter stops serving, and unchained stays unchanged`() {
+        val currentChained = (
+            DatasetCompiler.compile(chainedDef, catalog, "shop", "chained", 1, "bi")
+                as DatasetCompilation.Compiled
+            ).artifact
+        val legacyChained = currentChained.copy(
+            accessSources = currentChained.accessSources.map { it.copy(dependentColumns = listOf("inv_code")) },
+            columns = MemoryDatasetWarehouse.COLUMNS,
+        )
+        spec("shop.chained") {
+            given(
+                DatasetDrafted("shop", "chained", chainedDef, listOf(ordId, invId, costId)),
+                DatasetPublished(legacyChained, chainedDef),
+            )
+            whenCommand(RecompileDataset) {
+                expectEventTypes(DatasetPublished::class)
+                expectState {
+                    current.assert().isEqualTo(2)
+                    serving()!!.accessSources.single().dependentColumns
+                        .assert().containsExactly("inv_code", "cost_code")
+                }
+            }
+        }
+        val filteredDef = chainedDef.copy(filters = listOf("i.code = 'x'"))
+        spec("shop.filtered_masked") {
+            given(
+                DatasetDrafted("shop", "filtered_masked", filteredDef, listOf(ordId, invId, costId)),
+                DatasetPublished(legacyChained.copy(name = "filtered_masked"), filteredDef),
+            )
+            whenCommand(RecompileDataset) {
+                expectEventTypes(DatasetNeedsRevision::class)
+                expectState {
+                    status.assert().isEqualTo(DatasetStatus.NEEDS_REVISION)
+                    stillServing.assert().isFalse()
+                    serving().assert().isNull()
+                }
+            }
+        }
+        val unchainedDef = chainedDef.copy(
+            sources = listOf(DatasetSource("o", ordId), DatasetSource("i", invId)),
+            joins = chainedDef.joins.take(1),
+            columns = chainedDef.columns.take(2),
+        )
+        spec("shop.unchained") {
+            givenCommands(DraftDataset("shop", "unchained", unchainedDef), PublishDataset)
+            whenCommand(RecompileDataset) { expectUnchanged() }
+        }
+    }
+}
+
 class DatasetTenantlessSpec {
     @Test
     fun `a published tenantless dataset keeps its tenantless scope across an unchanged revision`() {

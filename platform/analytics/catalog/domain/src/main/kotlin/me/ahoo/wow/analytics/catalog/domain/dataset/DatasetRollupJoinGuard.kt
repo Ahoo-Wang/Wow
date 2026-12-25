@@ -31,7 +31,7 @@ internal object DatasetRollupJoinGuard {
         val rights: List<DatasetExpression.Ref>,
         val badRollupKeyFound: Boolean,
         val joinBound: Boolean,
-        val masked: Boolean,
+        val maskedBy: Set<String>,
     )
 
     /**
@@ -51,13 +51,16 @@ internal object DatasetRollupJoinGuard {
         if (identity != null && !coveredByIdentity) {
             val include = when {
                 context.join.kind != DatasetJoinKind.LEFT -> "include the omitted keys in $identity"
-                context.masked -> "join it as INNER and include the omitted keys in $identity"
-                else ->
+                context.maskedBy.isEmpty() ->
                     "include the omitted keys in $identity as values that are never null, " +
                         "such as ifNull(toString(${context.join.alias}.${omitted.first()}), '')"
+                context.maskedBy == setOf(context.join.alias) ->
+                    "join it as INNER and include the omitted keys in $identity"
+                else -> null
             }
+            val advice = include?.let { ", $it" }.orEmpty()
             problems += "${context.what} leaves out the rollup's groupBy keys $omitted, which repeats the subject's " +
-                "rows and breaks unique identity $identity: join on all groupBy keys, $include, " +
+                "rows and breaks unique identity $identity: join on all groupBy keys$advice, " +
                 "remove them from groupBy, or drop identity if finer rows are intended."
         } else if (context.joinBound) {
             approvals += "${context.what} leaves out the rollup's groupBy keys $omitted, which repeats the subject's rows."

@@ -386,4 +386,158 @@ class DatasetPinnedVersionSpec {
             expectState { serving()!!.version.assert().isEqualTo(1) }
         }
     }
+
+    private val noRegions: DatasetDefinition = DEFINITION.copy(
+        sources = DEFINITION.sources.filter { it.alias != "r" },
+        joins = DEFINITION.joins.filter { it.alias != "r" },
+        columns = DEFINITION.columns.filter { it.name != "region" },
+    )
+
+    private fun unreviewedRegions(): SourceState = DatasetFixtures.analyst(
+        "regions",
+        DatasetFixtures.REGIONS.columns,
+        tenant = null,
+        sensitivity = DatasetFixtures.REGIONS.sensitivity,
+        tenantless = true,
+        reviewed = false,
+    )
+
+    @Test
+    fun `an unrelated source under review keeps pins, while tightening sensitivity or scope on a bound source moves them`() {
+        spec {
+            firstVersionPinned()
+            givenCommands(ReviseDataset(noRegions), PublishDataset)
+            catalog[DatasetFixtures.REGIONS_ID] = unreviewedRegions()
+            whenCommand(RecompileDataset) {
+                expectUnchanged()
+                expectState { distribution.assert().isEqualTo(pinnedToFirst) }
+            }
+        }
+        catalog[DatasetFixtures.REGIONS_ID] = DatasetFixtures.REGIONS
+
+        spec {
+            firstVersionPinned()
+            givenCommands(ReviseDataset(noRegions), PublishDataset)
+            catalog[DatasetFixtures.REGIONS_ID] = unreviewedRegions()
+            catalog[ORDERS_ID] = DatasetFixtures.confidentialOrders()
+            whenCommand(RecompileDataset) {
+                expectEventTypes(DatasetPublished::class, DatasetDistributionConfigured::class)
+                expectState {
+                    distribution.channels.assert().isEqualTo(mapOf("stable" to 3))
+                    distribution.appOverrides.assert().isEqualTo(mapOf("web" to 3))
+                }
+            }
+        }
+        catalog[DatasetFixtures.REGIONS_ID] = DatasetFixtures.REGIONS
+        catalog[ORDERS_ID] = DatasetFixtures.ORDERS
+
+        val noRegionsOrMembers = noRegions.copy(
+            sources = noRegions.sources.filter { it.alias != "m" },
+            joins = noRegions.joins.filter { it.alias != "m" },
+            columns = noRegions.columns.filter { it.name != "member_phone" },
+        )
+        spec {
+            firstVersionPinned()
+            givenCommands(ReviseDataset(noRegionsOrMembers), PublishDataset)
+            catalog[DatasetFixtures.REGIONS_ID] = unreviewedRegions()
+            catalog[ORDERS_ID] = DatasetFixtures.analyst(
+                "orders",
+                DatasetFixtures.ORDERS.columns,
+                tenant = "region",
+                owner = "owner",
+                sensitivity = DatasetFixtures.ORDERS.sensitivity,
+            )
+            whenCommand(RecompileDataset) {
+                expectEventTypes(DatasetPublished::class, DatasetDistributionConfigured::class)
+                expectState {
+                    distribution.channels.assert().isEqualTo(mapOf("stable" to 3))
+                    distribution.appOverrides.assert().isEqualTo(mapOf("web" to 3))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a pin moves when a bound source adds a policy while another source is under review`() {
+        val noRegionsOrMembers = noRegions.copy(
+            sources = noRegions.sources.filter { it.alias != "m" },
+            joins = noRegions.joins.filter { it.alias != "m" },
+            columns = noRegions.columns.filter { it.name != "member_phone" },
+        )
+        val governedMembers = SourceState().apply {
+            val base = DatasetFixtures.members()
+            val cols = base.columns + listOf(
+                me.ahoo.wow.analytics.catalog.api.source.SourceColumn("access", "String"),
+                me.ahoo.wow.analytics.catalog.api.source.SourceColumn("access_region", "Nullable(String)"),
+            )
+            onSourcing(
+                me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted(
+                    connection = me.ahoo.wow.analytics.catalog.domain.FakeCatalog.CONNECTION,
+                    engine = "clickhouse",
+                    database = me.ahoo.wow.analytics.catalog.domain.FakeCatalog.DATABASE,
+                    table = "members",
+                    tableUuid = base.tableUuid,
+                    tableEngine = base.tableEngine,
+                    columns = cols,
+                    enrichment = base.enrichment!!.copy(
+                        access = "policy",
+                        accessAttributes = listOf(
+                            me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute("region", "string"),
+                        ),
+                        accessPolicyMode = "declarative",
+                        accessPolicyDigest = "d1",
+                        accessPolicyRule = """{"kind":"allow"}""",
+                    ),
+                    tenantColumn = base.tenantColumn!!,
+                    sensitivity = base.sensitivity,
+                    claimed = base.claimed,
+                    declaredPaths = base.declaredPaths,
+                    describedColumns = cols,
+                ),
+            )
+        }
+        spec {
+            firstVersionPinned()
+            givenCommands(ReviseDataset(noRegionsOrMembers), PublishDataset)
+            catalog[DatasetFixtures.REGIONS_ID] = unreviewedRegions()
+            catalog[MEMBERS_ID] = governedMembers
+            whenCommand(RecompileDataset) {
+                expectEvents(
+                    DatasetDistributionConfigured(
+                        pinnedToFirst.copy(channels = mapOf("stable" to 2), appOverrides = mapOf("web" to 2)),
+                    ),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `a pin moves when an undeclared JSON path tightens sensitivity on a source that lost enrichment`() {
+        val noMembers = DEFINITION.copy(
+            sources = DEFINITION.sources.filter { it.alias != "m" },
+            joins = DEFINITION.joins.filter { it.alias != "m" },
+            columns = DEFINITION.columns.filter { it.name != "member_phone" },
+        )
+        val tightenedLost = DatasetFixtures.members().apply {
+            onSourcing(me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentLost(emptyList()))
+            onSourcing(
+                me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentRefused(
+                    reasons = listOf("untrusted"),
+                    tightened = listOf(FieldSensitivity("state.customer.phone", SensitivityLevel.CONFIDENTIAL)),
+                ),
+            )
+        }
+        spec {
+            firstVersionPinned()
+            givenCommands(ReviseDataset(noMembers), PublishDataset)
+            catalog[MEMBERS_ID] = tightenedLost
+            whenCommand(RecompileDataset) {
+                expectEvents(
+                    DatasetDistributionConfigured(
+                        pinnedToFirst.copy(channels = mapOf("stable" to 2), appOverrides = mapOf("web" to 2)),
+                    ),
+                )
+            }
+        }
+    }
 }
