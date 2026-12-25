@@ -18,7 +18,7 @@ Wow inverts that cost structure. You write your domain model once in plain Kotli
 | **Eventual-consistency UX hacks** (frontend polling, stale reads after submit) | Callers declare a **multi-hop `Wow-Wait` / `WaitPlan`** (including SSE progress across sagas and contexts) and receive the exact stage they need. |
 | **Frontend / backend drift & silent breaking changes** | `wow-generator` emits strongly typed TypeScript clients directly from the Manifest, and `checkWowManifest` catches breaking contract changes in CI. |
 | **Separate BI stacks & mismatched security rules** | Tenant isolation, ownership, access policies, and field masking (`DISPLAY` / `CONFIDENTIAL`) are declared once and enforced uniformly across writes, queries, ClickHouse datasets, and View Engine workbenches. |
-| **Poison-pill consumer outages** (one bad record stalls a partition or gets skipped) | Persistent failures **park only the failing aggregate** in a failure ledger managed from the Ops Console — never skipping an event and never blocking healthy aggregates. |
+| **Poison-pill consumer outages** (one bad record stalls a partition or gets skipped) | Persistent failures **park only the failing aggregate** in a failure ledger managed from the Ops Console — never silently skipping an event and never blocking healthy aggregates. |
 | **Unsafe LLM/MCP wrappers** (hallucinated fields, duplicate writes on timeout) | `@ahoo-wang/wow-ai-tools` constrains queries by live capability descriptors, enforces approval gates, and recovers `outcome_unknown` writes idempotently by request ID. |
 
 ## Three guarantees: Write · Deliver · Use

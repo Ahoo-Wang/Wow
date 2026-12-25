@@ -138,11 +138,11 @@ Upgrades placed on the event class in `*-api` also run inside peer services read
 Commands and events are stored and routed by simple class name (or `@Name`).
 
 - **Refactor the Kotlin class name only:** Keep `@Name("OldName")` — zero wire or storage impact.
-- **Change the wire/stored name:** Add `@Alias("OldName")` (or `@Alias("other-ctx.agg.OldName")` when moving across aggregates) so historical logs remain readable. Because renaming an event changes what appears on published streams and event queries (and renaming a command changes its HTTP route), `checkWowManifest` treats wire renames as breaking until the next major version ([Compatibility Rules](../reference/compatibility-rules)).
+- **Change the wire/stored name:** Add `@Alias("OldName")` (or `@Alias("other-ctx.agg.OldName")` when moving across aggregates) so historical logs remain readable. For derived request IDs, sagas also use a command's **first** `@Alias` (or its current name if it has none): across chained renames, always append newer former names at the end — never reorder, prepend, or remove the first alias (`checkWowManifest` fails if the first alias changes, and `updateWowManifestBaseline` warns when recording it). Because renaming an event changes what appears on published streams and event queries (and renaming a command changes its HTTP route), `checkWowManifest` treats wire renames as breaking until the next major version ([Compatibility Rules](../reference/compatibility-rules)).
 
 ## Retire an event {#retire-an-event}
 
-Delete the obsolete event class and sourcing function, and list its stored name in `@AggregateRoot(retiredEvents = [...])`. Replays skip retired records while preserving stream version numbers.
+Delete the obsolete event class and sourcing function, and list its stored name in `@AggregateRoot(retiredEvents = [...])`. Replays skip retired records while preserving stream version numbers — and subscriptions skip them while keeping each remaining event's original position in the stored commit for derived request IDs and `invocationKey` on own-context logs.
 
 ::: warning Always retire across two releases
 Deploy release **N** that stops *producing* the event while keeping its class and sourcing function; only delete the class and add `retiredEvents` in release **N+1** after all older nodes are gone. Retiring in the same release risks dropping events committed by older nodes during a rolling upgrade ([Upgrade a Deployment](../operate/upgrades#your-code-events)).

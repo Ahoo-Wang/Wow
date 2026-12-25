@@ -115,7 +115,7 @@ Job 重试策略可依据退出码：校验失败、参数错误与比对差异�
 | **固定租户不匹配** | 固定租户聚合（`wow.aggregates.[<ctx>.<agg>].tenant` / `@StaticTenantId`）存在落在其他租户的实例；未固定租户的类型若全部实例都在同一个非 `(0)` 租户则报警告 | 在 `migrate-data.json` 的 `tenants` 同步配置（见下）；将宿主与 `tenants` 对齐到实际租户，或排除离群实例 |
 | **非法 `OwnerTransferred`** | 为固定所有者聚合（`TENANT` 或 `idSource = OWNER`）映射了 `wow.lifecycle.OwnerTransferred`（`to` 或 `lifecycle`） | 去掉该事件的所有者转移映射，或直接丢弃 |
 | **事件流转换失败** | 全量转换扫描发现：缺 `commandId` 或无事件；载荷同时含旧字段与 V10 重命名字段，或缺生命周期字段；租户/所有者/空间/请求 ID/事件名/修订号非文本，或头为对象/数组；MongoDB 目标或标签事件载荷非 JSON 对象；PostgreSQL 目标文本/载荷含 `\u0000` | 修正 9.x 事件流（及对应快照）或排除该实例。遇到缺失/非文本错误时 `check` 会跳过该实例剩余流，修完后需重跑。注意：首次 `import` 前也会对每个聚合跑一遍此扫描，需计入停写预算 |
-| **坏预留键或补偿条目** | 预留键或未解决执行缺少必要字段、或重试状态非法（如负重试次数）直接报错。含 `\u0000` 的键或执行报警告并在 `import` 中记为 `UNRESOLVED` 跳过 | 在 9.x 修正损坏记录；切换前在 9.x 处理完含 `\u0000` 的执行（重试或跳过）并重新预留键 |
+| **坏预留键或补偿条目** | 预留键或未解决执行缺少必要字段、或重试状态非法（如负重试次数）直接报错。含 `\u0000` 的键或执行，或在 PostgreSQL 上失败台账索引行超 2,600 字节（UTF-8）的未解决执行，报警告并在 `import` 中记为 `UNRESOLVED` 跳过 | 在 9.x 修正损坏记录；切换前在 9.x 处理完含 `\u0000` 或超长的执行（重试或跳过）并重新预留键 |
 | **PostgreSQL 索引行超限（>2,704 B）** | `tenant` 与（`aggregateId`、`requestId`+流 ID / `commandId`、`owner`、`space`）任一项之和超 2,600 UTF-8 字节，或 `owner`/`space` 单独超 2,048 字节（即便 PG 可压缩也拒绝；MongoDB 无限制；`PrepareKey` 存摘要不受限） | 缩短或修正 9.x 事件流与快照，或写明 `reason` 排除该实例 |
 
 ### 特殊映射规则与选项 {#special-map-rules-and-options}
@@ -138,7 +138,7 @@ Job 重试策略可依据退出码：校验失败、参数错误与比对差异�
   - *不改状态的事件（失败/通知）：* 标 `retire`。
   - *曾改状态但类已删的事件：* 在 V10 聚合加一个只读历史事件及 `onSourcing`（不由任何命令产出），保证快照比对一致。
   - *已删命令：* 映射到最接近的 V10 命令（仅作元数据保存）。
-- **标签与请求头。** 在映射中用 `"tags": true` 映射 9.x 标签事件并映射全部标签键（[映射文件](../reference/migrate-data#tags)）。未映射标签键或与目标属性类型冲突的值（标量出现多值、非 64 位整数或非布尔字符串）会让 `check`、`import`、`tail` 全部报错（推导键快照历史旧值仅报警告）。`check` 还会对未列入 `headers` 的非框架 9.x 请求头报警告——需保留的务必在导入前列出，已入库事件流不会重写。
+- **标签与请求头。** 在映射中用 `"tags": true` 映射 9.x 标签事件并映射全部标签键（[映射文件](../reference/migrate-data#tags)）。未映射标签键或与目标属性类型冲突的值（标量出现多值、非 64 位整数或非布尔字符串）会让 `check`、`import`、`tail` 全部报错（推导键快照历史旧值仅报警告）。`check` 还会对未列入 `headers` 的非框架 9.x 请求头报警告；`tail` 和 `import --final` 每次运行也会对遇到的每个未映射请求头告警一次并点名所在流，但不会停止——需保留的务必在导入前列出，已入库事件流不会重写。
 
 ## 3. 停止 9.x 的写入 {#_3-stop-9-x-writing}
 
@@ -239,7 +239,7 @@ MISSING view-store.view t0/0VZwlu3X00016xF v4: 9.x stream 0VZwlu3X00016xG (comma
 `tail` 按 `(createTime, _id)` 持续追踪导入之后 9.x 的新提交，每轮往回多看一个回看窗口（默认 5 分钟）捕捉延迟可见提交，重叠部分由 V10 日志版本唯一键去重。
 
 - **索引前提：** 9.x 默认没有 `(createTime, _id)` 索引。建议由 9.x 库负责人提前建好（只读账号必需），或开启 `source.createCommitTimeIndex`；缺少索引时 `tail` 拒绝启动并打印建索引命令。
-- **异常 `createTime` / `_id`：** 缺失或非时间型 `createTime` 会点名中止当前轮（在 9.x 修正，或排除后换新目标）；日期型 `createTime` 或非文本 `_id` 每轮最多重复读取 `pageSize` 条。
+- **异常 `createTime` / `_id`：** 缺失或非时间型 `createTime` 会点名中止当前轮（在 9.x 修正，或排除后换新目标）。不支持 `createTime` 为数组的流：当数组里含有一个旧数字时，`tail`、`import --final` 和 `compare` 的覆盖检查会略过它，由 `check` 或 `import --restart` 找出并拒绝。日期型 `createTime` 或非文本 `_id` 每轮最多重复读取 `pageSize` 条。
 - **终轮前停止追尾：** 让 `tail` 持续运行至 9.x 停写（`tail --once` 仅跑一轮）。执行 `import --final` 前先停止 `tail`（Kubernetes 上删除其 Deployment）以释放检查点租约。
 
 ### V10 待机 {#v10-on-standby}
@@ -258,7 +258,7 @@ MISSING view-store.view t0/0VZwlu3X00016xF v4: 9.x stream 0VZwlu3X00016xG (comma
 2. **终轮增量导入：** 先停 `tail`，再执行 `import --final`（跑完最后一轮追尾并重扫预留键与补偿执行）。若 `tail` 未能连续运行，`import --final` 会拒绝写入，此时改跑 `import --restart`。
 3. **增量 `compare` 与 `snapshot`**（步骤 5、6），仅覆盖双跑之后的变更。
 4. **激活全部 V10 节点：** 在内部端口调用 `POST /wow/node/activate`（头 `Wow-Service: <服务名>`，体 `{"by": "...", "reason": "..."}`；通过 `GET /wow/node/standby` 查询状态）。节点加入租约组即开始受理命令；投影随后按每节点最多 [`wow.subscription.max-catch-ups`](../reference/configuration)（2）个分区限速追赶，确保线上命令保有存储余量。
-5. **切换流量并迁移外部消费者**（[在线切换](./cutover#the-online-switch)）。
+5. **切换流量并迁移外部消费者**，并在扩容或下一次发布之前从配置中移除 `wow.node.standby`（[迁移切换时的待机](../operate/topology#standby-for-a-migrations-cut-over)；[在线切换](./cutover#the-online-switch)）。
 
 ## 回滚 {#roll-back}
 

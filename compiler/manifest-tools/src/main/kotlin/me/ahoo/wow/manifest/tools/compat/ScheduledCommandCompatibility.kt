@@ -97,8 +97,8 @@ private fun Changes.timerWords(scope: String, command: CommandManifest, name: St
  * A command removed from the aggregate [scope]: always breaks clients, and when timers may hold its stored body
  * ([isStored]) also leaves those timers unreadable, which no version allows (#8482, #8943).
  */
-internal fun Changes.removedCommand(path: String, scope: String, command: CommandManifest) {
-    breaking(path, "command removed")
+internal fun Changes.removedCommand(path: String, scope: String, command: CommandManifest, hint: String) {
+    breaking(path, "command removed$hint")
     if (!isStored(scope, command)) return
     val words = timerWords(scope, command, command.name)
     unreadable(

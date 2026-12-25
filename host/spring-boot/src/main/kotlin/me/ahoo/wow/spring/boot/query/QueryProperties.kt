@@ -403,7 +403,12 @@ class QueryProperties {
             /** How often the subscriber runs a full reconciliation without `since` to catch removals or target changes. */
             var reconcileInterval: Duration = DEFAULT_CATALOG_RECONCILE_INTERVAL
 
-            /** Optional disk path where the last-known-good publication snapshot is stored atomically for cold-start fallback. */
+            /**
+             * Optional disk path prefix for storing the last-known-good publication snapshot atomically for cold-start
+             * fallback. Each selection (`endpoint`, `app`, `contexts`, `tags`, and `channel`, with `contexts` and
+             * `tags` in their configured order, excluding `headers` and endpoint user info) has its own copy at
+             * `<lkg-path>.<digest>`, where `<digest>` is the first 16 hex digits of the selection URL's SHA-256.
+             */
             var lkgPath: String? = null
 
             /** HTTP request timeout for each call to the analytics catalog publication feed. */

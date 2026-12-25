@@ -38,14 +38,10 @@ import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.log.TransportCodec
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
-import me.ahoo.wow.spi.reservation.Reservation
-import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationKey
-import me.ahoo.wow.spi.reservation.ReservationLookup
+import me.ahoo.wow.spi.reservation.ReservationRow
 import me.ahoo.wow.spi.reservation.ReservationScope
-import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotFill.BACKFILL
 import me.ahoo.wow.spi.snapshot.SnapshotFill.SUBSCRIPTION
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -149,14 +145,7 @@ class RecordValuesTest {
         transport = Transport.of(wait),
     )
 
-    private fun reservation(key: String = "a@b.c") =
-        Reservation.of(
-            scope,
-            scope.digestOf(key),
-            ref,
-            9L,
-            listOf(ReservationHold.of(ReservationAttempt.of("c-1", "r-1", 1), 9L)),
-        )
+    private fun hold(version: Int = 1) = ReservationHold("h-1", ref, "r-1", drawn = false, version, expiresAt = 9L)
 
     @Test
     fun `the log records are values`() {
@@ -186,8 +175,8 @@ class RecordValuesTest {
             "{}".toByteArray()
         ).toString().assert().isEqualTo("Append(stream=${stream()}, transport=2 bytes)")
         valueSemantics({ Transport.of(wait, mapOf("traceparent" to "t")) }, Transport.of())
-        valueSemantics({ KeyChanges.of(listOf(key), listOf(key)) }, KeyChanges.of(released = listOf(key)))
-        valueSemantics({ stream().copyWith(keyChanges = KeyChanges.of(listOf(key))) }, stream())
+        valueSemantics({ KeyChanges.of(listOf(key), listOf(key), hold = "h-1") }, KeyChanges.of(released = listOf(key)))
+        valueSemantics({ stream().copyWith(keyChanges = KeyChanges.of(listOf(key), hold = "h-1")) }, stream())
         valueSemantics({ AppendOutcome.Committed.of(LogPosition(0, 1)) }, AppendOutcome.Committed.of(LogPosition(0, 2)))
         valueSemantics({ AppendOutcome.AlreadyCommitted.of(stream()) }, AppendOutcome.AlreadyCommitted.of(stream(2)))
         valueSemantics({ AppendOutcome.Conflict.of(1) }, AppendOutcome.Conflict.of(2))
@@ -247,8 +236,6 @@ class RecordValuesTest {
         timer().slotDueAt.assert().isEqualTo(3L)
         valueSemantics({ TimerChange.of(timer(), timer(2)) }, TimerChange.of(timer(), timer()))
         timer().copyWith(status = TimerStatus.FIRED).status.assert().isEqualTo(TimerStatus.FIRED)
-        valueSemantics({ reservation() }, reservation("d@e.f"))
-        reservation().copyWith(digest = scope.digestOf("d@e.f")).assert().isEqualTo(reservation("d@e.f"))
         valueSemantics(
             { ReservationScope.of(ref.type, "tenant", "email") },
             ReservationScope.of(ref.type, "other", "email")
@@ -262,30 +249,15 @@ class RecordValuesTest {
         ReservationScope.of(ref.type, "tenant", "email").copyWith(type = other).type.assert().isEqualTo(other)
         ReservationScope.of(other, "tenant", "email").toString().assert()
             .isEqualTo("ReservationScope(type=$other, tenantId=tenant, namespace=email)")
-        // Decision D307: a key is reserved by an aggregate of the scope's type.
-        assertThrownBy<IllegalArgumentException> {
-            Reservation.of(ReservationScope.of(other, "tenant", "email"), key.digest, ref, 9L)
-        }
         val system = ReservationKey.of("email", key.digest, system = true)
         valueSemantics({ ReservationKey.of("email", key.digest) }, system)
-        valueSemantics({ ConfirmOutcome.Taken.of(reservation()) }, ConfirmOutcome.Taken.of(reservation("d@e.f")))
-        valueSemantics({ ReserveOutcome.Reserved.of(reservation()) }, ReserveOutcome.Reserved.of(reservation("d@e.f")))
-        valueSemantics({ ReserveOutcome.Held.of(reservation()) }, ReserveOutcome.Held.of(reservation("d@e.f")))
-        valueSemantics({ ReserveOutcome.Expired.of(reservation()) }, ReserveOutcome.Expired.of(reservation("d@e.f")))
-        // Only a pending reservation expires.
-        val confirmed = reservation().copyWith(expiresAt = null, holds = emptyList())
-        assertThrownBy<IllegalArgumentException> { ReserveOutcome.Expired.of(confirmed) }
-        valueSemantics({ ReservationAttempt.of("c-1", "r-1", 1) }, ReservationAttempt.of("c-1", "r-1", 2))
-        valueSemantics(
-            { ReservationHold.of(ReservationAttempt.of("c-1", "r-1", 1), 9L) },
-            ReservationHold.of(ReservationAttempt.of("c-1", "r-1", 1), 10L),
-        )
-        // A hold names its attempt once, and an attempt commits at version 1 or later.
-        val hold = ReservationHold.of(ReservationAttempt.of("c-1", "r-1", 1), 9L)
-        assertThrownBy<IllegalArgumentException> { reservation().copyWith(holds = listOf(hold, hold)) }
-        assertThrownBy<IllegalArgumentException> { ReservationAttempt.of("c-1", "r-1", 0) }
-        assertThrownBy<IllegalArgumentException> { ReservationAttempt.of(" ", "r-1", 1) }
-        assertThrownBy<IllegalArgumentException> { ReservationAttempt.of("c-1", " ", 1) }
+        valueSemantics({ hold() }, hold(2))
+        hold(2).until(11L).assert().isEqualTo(ReservationHold("h-1", ref, "r-1", drawn = false, 2, expiresAt = 11L))
+        // An attempt commits at version 1 or later, and what it is known by is not blank.
+        assertThrownBy<IllegalArgumentException> { hold(0) }
+        assertThrownBy<IllegalArgumentException> { ReservationHold(" ", ref, "r-1", drawn = false, 1) }
+        assertThrownBy<IllegalArgumentException> { ReservationHold("h-1", ref, " ", drawn = false, 1) }
+        valueSemantics({ ReservationRow.Conf(ref, 1) }, ReservationRow.Conf(ref, 2))
         valueSemantics({ parked() }, parked(1))
         parked().copyWith(retries = 1).assert().isEqualTo(parked(1))
         valueSemantics({ ParkedRetrySpec.of() }, ParkedRetrySpec.of(maxRetries = 1))
@@ -360,20 +332,6 @@ class RecordValuesTest {
             { ParkedAmendment.Restate.of(1, "r", 2L, 3, null, null, Recoverable.UNKNOWN, 10L) },
             ParkedAmendment.Restate.of(1, "r", 2L, 3, null, null, Recoverable.UNKNOWN, 20L),
         )
-    }
-
-    @Test
-    fun `reservation lookup outcomes are values and the store default delegates to find`() {
-        valueSemantics(
-            { ReservationLookup.Live.of(reservation()) },
-            ReservationLookup.Live.of(reservation("d@e.f")),
-        )
-        valueSemantics(
-            { ReservationLookup.Expired.of(reservation()) },
-            ReservationLookup.Expired.of(reservation("d@e.f")),
-        )
-        val confirmed = reservation().copyWith(expiresAt = null, holds = emptyList())
-        assertThrownBy<IllegalArgumentException> { ReservationLookup.Expired.of(confirmed) }
     }
 
     private fun valueSemantics(make: () -> Any, other: Any) {

@@ -111,9 +111,9 @@ inline fun <reified C : Any> CommandAction.commandIs(): Boolean = commandIs(C::c
  * that the command is allowed whatever the others say, and there is no abstaining. An authorizer of one concern (the
  * service identities' calls, the commands no caller may forge) allows the actions outside it.
  *
- * A denial is returned, not thrown. An authorizer that throws, or runs out of time, gave no answer: the command does not
- * run, a port answers its caller the failure, and a command a relaying service wrote to the context's topic is retried,
- * then parked ([me.ahoo.wow.runtime.command.CommandIntake]).
+ * A denial is returned, not thrown. An authorizer that throws, or runs out of a time limit of its own, gave no answer:
+ * the command does not run, a port answers its caller the failure, and a command a relaying service wrote to the
+ * context's topic is retried, then parked ([me.ahoo.wow.runtime.command.CommandIntake]).
  *
  * Wow's operational commands ([CommandAction.isOperational]: a context's jobs, an aggregate type's snapshot rebuild,
  * the failure ledger's actions and read) are allowed on the public port and the operator's routes only when one of the
@@ -251,6 +251,13 @@ internal suspend fun CommandAuthorizer.refusalOf(caller: Caller, action: Command
 
 /** Whether this request's caller is one a calling service vouches for ([CommandAction.vouched]). */
 internal val ServerCommandRequest.vouched: Boolean get() = call?.isOwn == false
+
+/**
+ * Whether this request is a service's own call (a saga's, or the service as itself): a derived command, trusted in its
+ * root's tenant and scope. A call made for a caller's request is that caller's request, in the target it names (#7509,
+ * #7692).
+ */
+internal val ServerCommandRequest.derived: Boolean get() = call?.isOwn == true
 
 /**
  * Validates a command that is decoded and transformed and not yet decided ([CommandCandidate]): the violations it

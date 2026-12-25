@@ -37,8 +37,8 @@ flowchart LR
 
 Subscriptions guarantee **at-least-once** delivery. During partition hand-overs or crashes, an entry may be delivered twice. Instead of fragile distributed locks, Wow makes redelivery safe by design:
 
-- **Deterministic execution & invocation keys**: Every handler call receives a deterministic execution ID (`context`, subscription, aggregate, version) and `invocationKey` (adding event index for single-event handlers) to pass straight to external idempotency APIs.
-- **Deterministic saga commands**: Every command a saga derives carries a deterministic `Request-Id` computed from its execution ID, target, and command type—so re-running a saga never double-commits downstream commands.
+- **Deterministic execution & invocation keys**: Every handler call receives a deterministic execution ID (`context`, subscription, aggregate, version) and `invocationKey` (adding the event's stored position in the commit—counting earlier retired events on own-context logs—for single-event handlers) to pass straight to external idempotency APIs.
+- **Deterministic saga commands**: Every command a saga derives carries a deterministic `Request-Id` computed from its execution ID, target, and the command's stable wire name (its first `@Alias`, else its current or system name)—so re-running a saga never double-commits downstream commands, even after a command class is moved or renamed with `@Alias`.
 - **Version-guarded projections**: Projections check the applied aggregate version before updating read tables.
 
 ## Failures Park One Aggregate {#failures-park-one-aggregate}
@@ -71,7 +71,7 @@ Because the event log is permanent and checkpoints are isolated, **every read mo
 
 - **Zero-downtime side-by-side rebuild**: Deploy an updated projection under a new subscription name, let it replay from the beginning until caught up, switch reads to it, and delete the old one.
 - **Smart default start positions**:
-  - **Projections** start at the **beginning** so new read models automatically backfill full history.
+  - **Projections** start at the **beginning** of their own log, or at the earliest record another context's topic still retains ([Rebuild and Replay](../operate/replay#a-read-model-a-new-subscription)), so new read models automatically backfill available history.
   - **Sagas & reactors on their own context's log** start at the **end** so going live never triggers side effects for past history.
   - **Sagas & reactors on another context's published stream** use **`JOIN`** semantics—starting at the beginning when the service joins that stream for the first time, and at the end for handlers added later.
 - **Explicit naming prevents accidental resets**: A checkpoint only moves forward. Renaming a handler creates a new subscription (pin old names with `@Name` if you refactor code); to intentionally rewind, deploy under a new name with the desired start position—or bump `sink.generation` to rebuild ClickHouse/Elasticsearch sinks from scratch. Nodes log startup warnings for any orphaned checkpoints.

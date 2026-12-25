@@ -168,7 +168,7 @@ export interface ViewSource {
 **裁定**（技术细节，自定）：
 
 - **一个源一份**：`ViewEngine` 持有一份描述缓存（`src/capabilities/cache.ts`），按源键缓存 `{ descriptor, version, checkedAt }`。一个看板上十个面板读同一个源，只取一次。同一时刻的多次请求合并为一个在途的 Promise。
-- **首次**：打开第一个用到该源的视图时，先取描述，再准入并发出第一条查询。多一次很小的 GET（同一主机，一个源一次），换来的是不发注定被拒的查询，分页条也从一开始就停在对的窗口里。取描述失败时不挡视图，见下文「取不到时」。
+- **首次**：打开第一个用到该源的视图时，先取描述，再准入并发出第一条查询。多一次很小的 GET（同一主机，一个源一次），换来的是不发注定被拒的查询，分页条也从一开始就停在对的窗口里。取描述失败时不挡视图，见下文「取不到时」。助手的工具判一个没人打开过的视图时也照此先取（`definitionOnceDescribed`，`/spi`）。
 - **重新验证**：带着持有的版本发 `If-None-Match`，没变就是 304、没有正文，所以重新验证很便宜。时机：
   1. 打开视图、切回标签页（`visibilitychange`）、用户点刷新时，距上次检查超过 **5 分钟**（与服务端的缺省重新校验间隔相同）就在后台重新验证，不挡当前的查询；
   2. 查询被拒且违规码指向能力（第 7 节）时，立即重新验证一次；
@@ -315,6 +315,8 @@ wow-client 已镜像这些描述字段，引擎尚未采用；各记一行线索
 第 13 节的线索按条落地；别名与变体各起一个 PR（第 18、19 节）。
 
 - **不可比较的字段**（`sensitivity.comparable: false`）：描述本来就不列算子、不给分页排序，收窄随之去掉；另报一条 warning `capability.field.protected`，代替逐条的「不能筛选」「不能排序」。`PROTECTED_COMPARISON` 已在 C5 的表里，拒绝时重新验证描述。
+- **隐去的字段还有哪些名字**：要隐去的字段，定义没有照着隐去的名字记进 `narrowing.withheld`，助手的工具据此隐去。定义的字段或合并后的 `access` 已经隐去它的，记它的别名；只有描述把它标为隐去（`isWithheldField`）的，连路径一起记。这样的名字可能没被点名，就在定义点了名的字段里（定义写 `place`，描述标 `place.phone`，或给 `phone` 别名 `place.tel`）；也可能点在描述没有它的地方（列表条目里的字段写成了根字段）。工具按页面读到的描述判：视图或看板打开以后描述才读到，或者换了字段的名字或标记，重新载入页面以后才保证按新的判。
+- **两边都标了敏感**：取严的一边。定义没写时照描述；描述带 `mask` 而定义没有时补上；描述的级别该隐去、定义的不该时，级别照描述。定义可能写在规则之前。
 - **弃用**（`deprecated.message`；wow-client 的 `QueryDeprecation.message` 按 #3522 收窄为 `message?: string`）：收窄把它写进 `FieldDefinition.deprecated`（定义也可以自己写），报 warning `capability.field.deprecated`／`deprecated-because`；已保存视图的查询用到它时，准入报 warning `view.field.deprecated`／`deprecated-because`，不挡查询；条件拾取在字段旁标「已弃用」，原因放在徽标的 `title`。
 - **`NULL_OR_EMPTY_AS_MISSING`**（#3515）：约束里的字段收窄为 `FieldDefinition.emptyIsMissing`；在这些字段上写判空（`IS_NULL`、`IS_NOT_NULL`、`EXISTS`、`NOT_EXISTS`、`IS_EMPTY`）时，筛选准入报 note `filter.presence.empty-is-missing`——判空问的是「有没有非空的值」，说出来免得读成「有没有这个键」。
 - **列表路径（`kind: 'array'`）**（#10510）：`describedField` 带出描述符的 `kind`（含动态模式），`narrowField` 与 `defineView` 把 `kind === 'array'` 的路径写进 `FieldDefinition.list`，供分析追问区分列表与标量。
@@ -324,7 +326,7 @@ wow-client 已镜像这些描述字段，引擎尚未采用；各记一行线索
 ## 18. 别名的落地记录（2026-09-25）
 
 - **匹配**：`describedField` 先按路径找，找不到再用同一套最长前缀改名规则（`canonicalFieldPath`：直接命中别名，否则把最长改名前缀换成规范路径并保留后续段，与服务端 `QueryModelSchema.canonical` 一致）解析后再在同一作用域里查；按别名或改名前缀找到时带上规范路径。
-- **定义**：用别名写的字段（包括改名对象下的子路径）改名为规范路径（元素字段改为相对元素的名字），显示名不变；定义里其余引用它的地方一起改——字段分组、行键、`rowName` 与 `rowFields`、分析能力的字段与元素（嵌套展开路径按完整路径改名后再写回相对路径）、系统视图的配置；检索字段的 `searchFields` 也按规范路径与 `record.search.fields` 取交集。报 note `capability.field.alias`，改名记进 `narrowing.renamed`。
+- **定义**：用别名写的字段（包括改名对象下的子路径）改名为规范路径（元素字段改为相对元素的名字），显示名不变；定义里其余引用它的地方一起改——字段分组、行键、`rowName` 与 `rowFields`、分析能力的字段与元素（嵌套展开路径按完整路径改名后再写回相对路径）、预定义的指标（`metrics`，连同它的条件）、系统视图的配置；检索字段的 `searchFields` 也按规范路径与 `record.search.fields` 取交集。报 note `capability.field.alias`，改名记进 `narrowing.renamed`。
 - **配置**：打开视图时（`RuntimeFactory`，看板面板也在内）与版本变化重新收窄时（`renarrow`），草稿、已应用与保存基线的配置都经 `withCanonicalNames` 按 `canonicalFieldPath` 改成规范路径——条件（视图的、元素匹配谓词里的、展开元素的与指标的）、排序、列、卡片、看板泳道（`kanban.lane`）、汇总、维度、指标（`ANY`／`FIRST`／`LAST` 的字段、表达式里的字段）、展开路径（按完整路径改名后再写回相对路径）。基线一起改，所以打开不算改动；下次保存写的是规范名。元素匹配谓词与展开元素的条件在配置里都写完整路径，同样随改名一起更新。
 - **定义的起始配置**：`record.defaults`（部分配置）里点名字段的地方——条件、排序、列、卡片、看板泳道、汇总——在收窄时一起改成规范路径（`withCanonicalDefaults`，与 `withCanonicalNames` 共用记录配置的改名），新建的视图从一开始就按规范路径问。
 - **看板**：看板随面板的引用解析（`settled`；自有视图的定义在打开时就知道）按各面板定义的 `narrowing.renamed` 读成规范路径（`withCanonicalPanelFields`，`dashboard/panelFieldNames.ts`，不从入口导出）——接线的 `panelField`、打开另一块板时取值的维度（`dimension`）、页面跳转里的 `{{字段}}`、面板自有的视图。草稿、已应用与保存基线一起改，打开不算改动，下次保存写规范名；撤销到解析之前写下的一步时再读一遍。引用的已保存视图在解析时也读成规范路径（`RuntimeFactory.resolvePanel`），所以按下一组时组的字段与接线的字段对得上。存储里不合形状的部分原样留给准入报告；自有视图改名失败也原样留下，只影响它自己的面板。

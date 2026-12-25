@@ -63,6 +63,8 @@ flowchart LR
 
 CoSec 怎样认证请求、怎样检查客户端声明的应用和空间，见 CoSec 的指南：[认证](https://cosec.ahoo.me/integration/authentication)、[应用与空间](https://cosec.ahoo.me/integration/web#app-and-space)。
 
+Wow 不对应用的 `CallerResolver` 或其授权器（`CommandAuthorizer`、`ReadAuthorizer`、`ServiceRouteAuthorizer`）设置时间上限。永不应答的解析器或授权器会把请求拖过 `Wow-Wait-Timeout`，所以它调用的任何远程客户端都需要有自己的超时。
+
 ## 记录客户端地址 {#record-the-client-address}
 
 每条命令记录客户端的 `User-Agent` 和地址（`user_agent`、`remote_ip`），每个都截断到 512 个字符。宿主默认把 Spring Boot 的 `server.request.header.forwarded.strategy` 设为 `none`，并在启动时记录生效的策略：这样直接访问的节点（没有网关，或前面的代理追加而非覆盖请求头）会记录连接的对端地址，不会被客户端伪造 `X-Forwarded-For` 写入事件流。在会覆盖 `X-Forwarded-For` 的受信网关之后（并由网络策略保证客户端无法绕过网关）部署时，显式设置 `server.request.header.forwarded.strategy: web-server`（`SERVER_REQUEST_HEADER_FORWARDED_STRATEGY=web-server`）。应用若设的是 Spring Boot 4.2 弃用的键 `server.forward-headers-strategy`（其中 `native` 即 `web-server`），它的取值照旧生效：这时宿主两个键都不设，因为两个键同时设置时 Spring Boot 不启动；启动日志那一行会指出应改用的键。不用 `framework`：CoSec 在它之下不启动，因为 Spring 的转发头转换器会把客户端写下的地址当作远端地址（[代理之后的客户端 IP](https://cosec.ahoo.me/integration/web#client-ip-behind-proxies)）；在 `web-server` 之下，CoSec 自己读取 `X-Forwarded-For`，信任一层代理（`cosec.authorization.remote-ip.max-trusted-index`）。
@@ -234,7 +236,7 @@ Wow 信任网关转发的身份，所以网关本身就是一条边界。每个�
 
 **API 模式仅限内部使用时，不要把 `GET /wow/openapi` 暴露到公网。** `GET /wow/openapi` 在公开端口上默认打开（`wow.http.openapi.enabled: true`），方便 API 工具与 Swagger UI 开箱即用；它不包含 `@InternalCommand` 路由，而列出内部命令与完整模式的 `GET /wow/manifest` 在公开端口上默认关闭（`wow.http.manifest.enabled: false`）。在不希望对外公开 API 模式的生产部署中，请在网关或 Ingress 上拦截 `/wow/openapi`（或为该路由要求认证），或者设置 `wow.http.openapi.enabled: false`。
 
-再次发送的命令，只有带着同一个请求 ID 才是同一条命令。客户端在丢失应答后重发命令时，要带上同一个 `Wow-Request-Id`，服务会把它当作重复请求应答，而不会执行两次。CoSec 开启时，没有 `Wow-Request-Id` 的命令取请求的 `CoSec-Request-Id` 作为请求 ID；CoSec 关闭时（`wow.cosec.mode: disabled`），不读 CoSec 的任何头。CoSec 网关为它转发的每个请求设置一次这个头，请求的重试（例如 Spring Cloud Gateway 在连接重置后的重试）会再次发送同一个值，所以服务把重试当作重复请求应答。请求同时带有两者时，以 `Wow-Request-Id` 为准。
+再次发送的命令，只有带着同一个请求 ID 才是同一条命令。客户端在丢失应答后重发命令时，要带上同一个 `Wow-Request-Id`，服务会把它当作重复请求应答，而不会执行两次。CoSec 开启时，没有 `Wow-Request-Id` 的命令取请求的 `CoSec-Request-Id` 作为请求 ID；CoSec 关闭时（`wow.cosec.mode: disabled`），不读 CoSec 的任何头。CoSec 网关为它转发的每个请求设置一次这个头，请求的重试（例如 Spring Cloud Gateway 在连接重置后的重试）会再次发送同一个值，所以服务把重试的命令当作重复请求应答。这种去重只对命令成立：服务路由的处理函数在重试时会再次运行，它经 `call.commands` 发出的命令以 `call.requestId` 去重（[服务路由](../guide/service-routes)）。请求同时带有两者时，以 `Wow-Request-Id` 为准。
 
 ### 以网关模式运行服务 {#run-services-in-gateway-mode}
 
@@ -258,7 +260,7 @@ CoSec Gateway（`cosec-gateway-server`，镜像 `ghcr.io/ahoo-wang/cosec-gateway
 
 - **它是边缘。** `server.request.header.forwarded.strategy: none`（Spring Boot 4.2 的键；镜像从 CoSec 8.0.0-beta.6 起运行在 Spring Boot 4.2 上）：它从不把客户端的 `Forwarded` 或 `X-Forwarded-For` 当作自己的远端地址，而 Spring Boot 在 Kubernetes 上的默认做法会这样做。
 - **它只写一次客户端地址。** 从 Spring Cloud Gateway 4.1 起，X-Forwarded 头过滤器只为 `trusted-proxies` 匹配的对端写入，所以只设 `for-append: false` 不起作用。`trusted-proxies: ".*"` 加上 `for-append: false`，把它接受的对端写成唯一的 `X-Forwarded-For`，替换客户端带来的值；`forwarded.enabled: false` 不发送服务会优先采用的 `Forwarded` 头。
-- **它重试丢失的连接，从不重试回答。** `Retry` 过滤器在 `IOException` 或 `TimeoutException` 时把请求重发一次，`POST` 也一样：重试带着同一个 `CoSec-Request-Id`，或客户端的 `Wow-Request-Id`，所以服务把它当作重复请求回答。`series: INFORMATIONAL` 不匹配任何最终状态，所以不会重试任何响应。连接池中的连接最多空闲 15 秒，所以很少会复用到已经消失的 Pod 的连接。
+- **它重试丢失的连接，从不重试回答。** `Retry` 过滤器在 `IOException` 或 `TimeoutException` 时把请求重发一次，`POST` 也一样：重试带着同一个 `CoSec-Request-Id`，或客户端的 `Wow-Request-Id`，所以服务把重试的命令当作重复请求回答；服务路由的处理函数则会再次运行，它发出的命令以 `call.requestId` 去重（[服务路由](../guide/service-routes)）。`series: INFORMATIONAL` 不匹配任何最终状态，所以不会重试任何响应。连接池中的连接最多空闲 15 秒，所以很少会复用到已经消失的 Pod 的连接。
 - **它按自己 Redis 中的 CoSec 文档做决定。** 网关从 Redis 读取 CoSec 8 的文档（schema 2：平台文档，以及每个应用、每个租户各一份），这个 Redis 必须以 `maxmemory-policy noeviction` 运行：网关在启动时检查它，不满足就不启动。在流量到达之前用 `cosec-migrate publish --to-redis` 发布文档：平台文档存在之前，网关对每个路由的请求都回答 503，并报告自己未就绪。没有任何 Wow 服务连接这个 Redis。它在内存里保留多少文档，由它的堆（四分之一）决定，而不是由某个设置决定：2 GiB 堆约保留 14,500 份典型的租户文档，要保留更多就给它更大的堆；指标 `cosec.snapshot.bound` 和它的启动日志会说明算出的结果。Redis 启用了 ACL 用户时，给网关的用户授予 CoSec 的[存储](https://cosec.ahoo.me/operations/storage#redis-keys)一页为数据面列出的键；缺少它们，网关启动时以 `NOPERM` 失败。
 - **它只把身份转发给声明了的路由。** 只有指向已注册服务的路由（`lb://`），或元数据写了 `cosec-identity: true` 的路由，才会收到 `CoSec-Identity`。下面的路由指向 Kubernetes Service 的 URL，所以每条都带这个元数据；缺了它，路由后面的服务读不到调用方，以 401 回答。不要把它加到指向第三方的路由上。
 - **它不转发凭据。** 默认情况下，它会从转发的每个请求中去掉 `Authorization` 请求头、API Key 请求头、`authorization` 查询参数和 `authorization` Cookie。网关模式的服务不读取其中任何一个。

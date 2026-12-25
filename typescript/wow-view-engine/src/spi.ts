@@ -109,6 +109,7 @@ export {
   isReferenceFilterValue,
 } from './filter/values.js';
 export { expressionFieldsOf, groupFieldsOf } from './model/analysis.js';
+export { canonicalFieldPath } from './model/canonicalPath.js';
 export { type ChartFamily, CHART_FAMILY, CHART_TYPES } from './model/chart.js';
 export {
   DASHBOARD_FILTER_TYPES,
@@ -120,6 +121,7 @@ export {
   filterTypeOf,
 } from './model/dashboard.js';
 export { isMaskedColumn, isWithheldField } from './model/field.js';
+export { currencyPathOf } from './model/fieldNumeric.js';
 export { epochUnitOf, temporalOf } from './model/fieldTemporal.js';
 export { CODE_REVISION } from './model/instance.js';
 export { columnHidden, columnPinned } from './model/record.js';
@@ -144,6 +146,10 @@ export {
 export { type SettledAction, settleAction } from './runtime/settleAction.js';
 export { actionsOver } from './runtime/actionNeeds.js';
 export { boardFindings } from './runtime/dashboard/panels.js';
+export {
+  definitionInForce,
+  definitionOnceDescribed,
+} from './runtime/definitionInForce.js';
 export {
   type KernelContext,
   drawnResultIssues,

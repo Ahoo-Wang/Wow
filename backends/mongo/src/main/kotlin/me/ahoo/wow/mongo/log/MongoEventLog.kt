@@ -235,11 +235,17 @@ class MongoEventLog(
     private val groups = MongoLogGroupAppender(appender, sequencer, collections, lookups, lastSequences, placeholders)
 
     /**
-     * Creates the partition counters when missing; refuses another partition count, a log of another format
+     * Creates the partition counters when missing; refuses a missing counter whose partition still has entries
+     * ([MongoLogCollections.checkNoSurvivingEntries]), another partition count, a log of another format
      * ([MongoFormat]), an account that may not record the walks of the types its node walks ([serve],
      * [MongoLogAccess.verifyWalkGrant]), and a listed collection of such a type that differs ([MongoLogCollections.ensureServed]).
      */
     fun createSchema() {
+        // A log without a counter is a new one, or one whose counters are lost: told apart before anything is written,
+        // and before a structure that is missing is answered with the ddl that creates it.
+        if (counters.find().projection(Projections.include(ID)).first() == null) {
+            collections.checkNoSurvivingEntries(counters)
+        }
         MongoFormat.claim(database, countersName, FORMAT, ddl)
         MongoFormat.claim(database, REGISTRY, FORMAT, ddl)
         // Every step is idempotent, so nodes creating a new log at once all succeed. The partition count
@@ -247,16 +253,15 @@ class MongoEventLog(
         // and refuses another one before it adds a counter.
         val existingIds = counters.find().projection(Projections.include(ID))
             .mapTo(HashSet()) { it.getInteger(ID) }
+        val missing = (0 until partitions).filter { it !in existingIds }
+        // Before the count is read off the counters: one lost under entries is no log of fewer partitions.
+        if (existingIds.isNotEmpty() && missing.isNotEmpty()) collections.checkNoSurvivingEntries(counters, missing)
         val count = if (existingIds.isNotEmpty()) existingIds.size else partitions
         val recorded = collections.recordedPartitions(count)
         check(recorded == partitions) {
             "The log of $context has $recorded partitions, not $partitions: changing it is a repartition."
         }
-        val missing = (0 until partitions).filter { it !in existingIds }
-        if (missing.isNotEmpty()) {
-            collections.checkNoSurvivingEntries(counters, missing)
-            missing.forEach(::createCounter)
-        }
+        missing.forEach(::createCounter)
         val existing = counters.countDocuments()
         check(existing == partitions.toLong()) {
             "The log of $context has $existing partitions, not $partitions: changing it is a repartition."
@@ -515,16 +520,17 @@ class MongoEventLog(
     }
 
     /**
-     * The highest sequence of a stream in [partition], in one aggregation over the collections this log knows; a
-     * placeholder is no stream, and a reader that reads the tail up to the head waits for a stream there. The counter
-     * is the blocks reserved, not the streams written. A stream may still land below it, in an open block: another
-     * node's, or this node's while its group commit writes one collection after another. A caller that needs a point
-     * nothing lands below any more reads [frontier].
+     * The highest sequence of a stream in [partition], read counter-first through bounded `_id`-indexed tail-window
+     * finds across the collections this log knows ([MongoLogHeads]); a placeholder is no stream, and a reader that
+     * reads the tail up to the head waits for a stream there. The counter is the blocks reserved, not the streams
+     * written. A stream may still land below it, in an open block: another node's, or this node's while its group
+     * commit writes one collection after another. A caller that needs a point nothing lands below any more reads
+     * [frontier].
      *
-     * The aggregation also reads the context's registry: a collection another node registered since this log last
-     * read it (a new aggregate type's first commit, written by the partition's previous owner) makes it read the
-     * registry again and look once more, so the head never misses the streams of a collection it has not seen yet.
-     * It starts from the partition's counter: a partition without one is refused.
+     * The read also checks the context's registry: a collection another node registered since this log last read it
+     * (a new aggregate type's first commit, written by the partition's previous owner) makes it read the registry again
+     * before scanning the collections, so the head never misses the streams of a collection it has not seen yet. It
+     * starts from the partition's counter: a partition without one is refused.
      */
     override suspend fun head(partition: Int): Long? {
         require(partition in 0 until partitions) { "No partition $partition among $partitions." }
@@ -545,8 +551,10 @@ class MongoEventLog(
         dispatcher.mongo { foreignBlocks.appendedElsewhere(cursors) }
 
     /**
-     * The heads of [partitions], as [head] gives each, in one aggregation for every few hundred partitions and
-     * collections: their counters, the registry, and each known collection's highest stream in each partition.
+     * The heads of [partitions], as [head] gives each, through counter-first bounded `_id`-indexed tail-window finds
+     * per collection ([MongoLogHeads]): their counters, the registry, and one bounded tail-window `find` per known
+     * collection per 64-partition chunk (falling back below the window only when a trailing block holds no committed
+     * stream).
      */
     override suspend fun heads(partitions: Collection<Int>): Map<Int, Long?> {
         partitions.forEach { require(it in 0 until this.partitions) { "No partition $it among ${this.partitions}." } }

@@ -19,6 +19,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -67,18 +68,27 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
         val probe = refused(stream(bad, 1))
         Assumptions.assumeTrue(probe != null, "refused is null: this backend stores every stream.")
         val refused = checkNotNull(probe)
-        log.append(refused).assert().isInstanceOf(AppendOutcome.Rejected::class.java)
+        log.append(refused).assertRefusedForGood()
         log.head(0).assert().isNull()
         // The refused stream failed the whole group.
         val outcomes = log.appendAll(
             listOf(Append.of(stream(before, 1)), Append.of(refused), Append.of(stream(after, 1)))
         )
         outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
-        outcomes[1].assert().isInstanceOf(AppendOutcome.Rejected::class.java)
+        outcomes[1].assertRefusedForGood()
         outcomes[2].assert().isInstanceOf(AppendOutcome.Committed::class.java)
         log.read(refused.ref).toList().assert().isEmpty()
         withTimeout(tailTimeout) { log.tail(0).take(2).toList() }.map { it.stream.ref.id }
             .assert().containsExactlyInAnyOrder(before, after)
+    }
+
+    /**
+     * Rejected with the SPI's refusal as its cause, never the driver's own exception: a subscription whose command is
+     * refused so parks its aggregate at once, rather than spending its retries on what no retry changes (#10878).
+     */
+    private fun AppendOutcome.assertRefusedForGood() {
+        assert().isInstanceOf(AppendOutcome.Rejected::class.java)
+        (this as AppendOutcome.Rejected).cause.assert().isInstanceOf(StorageRefusedException::class.java)
     }
 
     @Test

@@ -38,16 +38,11 @@ import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
+import me.ahoo.wow.spi.reservation.KeyReservations
 import me.ahoo.wow.spi.reservation.ReservationScope
-import me.ahoo.wow.spi.reservation.ReservationStore
+import me.ahoo.wow.tck.MutableClock
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
-import java.io.IOException
-import java.time.Clock
-import java.time.Instant
-import java.time.ZoneId
-import java.time.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
@@ -84,20 +79,6 @@ class ReservationsWithoutTransportTest {
         evolve<Moved> { name = it.name }
     }
 
-    /** A clock that stands still until a test moves it, so a test decides when a pending reservation expires. */
-    private class TestClock : Clock() {
-        @Volatile
-        var now = 1_700_000_000_000L
-
-        override fun millis(): Long = now
-
-        override fun instant(): Instant = Instant.ofEpochMilli(now)
-
-        override fun getZone(): ZoneId = ZoneOffset.UTC
-
-        override fun withZone(zone: ZoneId): Clock = this
-    }
-
     /** The log, its transports gone: neither an append's entry nor a read's holds one. */
     private class WithoutTransport(private val delegate: EventLog) : EventLog by delegate {
         override fun tail(partition: Int, after: Long?): Flow<LogEntry> = delegate.tail(partition, after).map(::bare)
@@ -110,25 +91,13 @@ class ReservationsWithoutTransportTest {
         private fun bare(entry: LogEntry): LogEntry = LogEntry.of(entry.position, entry.stream)
     }
 
-    /** The kernel's view of the store: its confirmations and releases never happen, as when the node crashed. */
-    private class CrashAfterAppend(private val delegate: ReservationStore) : ReservationStore by delegate {
-        override suspend fun confirm(
-            scope: ReservationScope,
-            digest: String,
-            owner: AggregateRef,
-            version: Int,
-        ): ConfirmOutcome = throw IOException("crashed")
-
-        override suspend fun release(scope: ReservationScope, digest: String, owner: AggregateRef, version: Int): Boolean =
-            throw IOException("crashed")
-    }
-
-    private val clock = TestClock()
-    private val reservations = InMemoryReservationStore(clock)
+    private val clock = MutableClock()
+    private val reservations = InMemoryReservationStore()
     private val log = WithoutTransport(InMemoryEventLog(partitions = 2))
     private val kernel = Kernel(
         log,
-        reservations = CrashAfterAppend(reservations),
+        clock = clock::millis,
+        reservations = CrashingAfterAppend(reservations),
         options = KernelOptions(reservationTtl = TTL),
     )
     private val sequence = AtomicInteger()
@@ -151,7 +120,7 @@ class ReservationsWithoutTransportTest {
         (outcome as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("shop.user.taken")
     }
 
-    private suspend fun find(name: String) = reservations.find(SCOPE, SCOPE.digestOf(name))
+    private val keys = KeyReservations(reservations, log, clock::millis, TTL)
 
     @AfterEach
     fun stop(): Unit = runBlocking {
@@ -163,11 +132,11 @@ class ReservationsWithoutTransportTest {
         runBlocking {
             committed("u-1", Register("ahoo"))
             log.readEntries(user("u-1")).toList().map { it.transport }.assert().containsExactly(null)
-            clock.now += (TTL * 2).inWholeMilliseconds
-            find("ahoo").assert().isNull()
+            clock.advance(TTL * 2)
+            reservations.row(SCOPE, "ahoo")!!.isLive(clock.millis()).assert().isFalse()
 
             refused("u-2", Register("ahoo"))
-            find("ahoo")!!.owner.assert().isEqualTo(user("u-1"))
+            keys.find(SCOPE, SCOPE.digestOf("ahoo")).assert().isEqualTo(user("u-1"))
         }
 
     @Test
@@ -175,18 +144,20 @@ class ReservationsWithoutTransportTest {
         runBlocking {
             committed("u-1", Register("old"))
             committed("u-1", Move("new"))
-            clock.now += (TTL * 2).inWholeMilliseconds
+            clock.advance(TTL * 2)
 
             SubscriptionRuntime(
                 testGroup("shop"),
                 log,
                 InMemoryCheckpointStore(),
                 InMemoryFailureLedger(),
-                listOf(ReservationSubscription("shop", reservations).subscription),
+                listOf(ReservationSubscription("shop", keys).subscription),
                 testOptions(),
             ).also { runtimes += it }.start(setOf(0, 1))
 
-            eventually { find("new")?.let { it.confirmed && it.owner == user("u-1") } == true && find("old") == null }
+            eventually {
+                reservations.confirmedBy(SCOPE, "new", user("u-1")) && reservations.row(SCOPE, "old") == null
+            }
             committed("u-2", Register("old"))
             refused("u-2", Move("new"))
         }

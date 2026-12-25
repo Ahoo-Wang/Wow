@@ -14,7 +14,9 @@
 package me.ahoo.wow.kernel
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.Alias
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.SystemCommandGroups
 
 /**
  * Names the commands a decide function schedules for an aggregate of another type than its own: the
@@ -24,6 +26,13 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 @InternalWowApi
 fun interface CommandTypes {
     fun nameOf(target: AggregateType, command: Class<*>): String?
+
+    /**
+     * The canonical name of [command] on [target] for derived request identity: its first `@Alias` (qualified with
+     * [target] when it contains no dot) so renaming a command across releases keeps its derived request ids stable,
+     * else its current wire name ([nameOf]). Null when [command] is unknown on [target].
+     */
+    fun derivedNameOf(target: AggregateType, command: Class<*>): String? = nameOf(target, command)
 
     /**
      * The aggregate types that decide commands of the class [command]: those of the context's
@@ -56,8 +65,34 @@ fun interface CommandTypes {
         /**
          * Names a command by its class's `@Name`, else its simple name, in its target's type (`context.aggregate.Command`),
          * the name a model gives a command unless it says otherwise: for a saga outside a node, in a domain module's test.
+         * Its [derivedNameOf] takes the class's first `@Alias` when declared, else that same name.
          */
         @JvmField
-        val SIMPLE_NAMES: CommandTypes = CommandTypes { target, command -> "$target.${typeNameOf(command)}" }
+        val SIMPLE_NAMES: CommandTypes = object : CommandTypes {
+            override fun nameOf(target: AggregateType, command: Class<*>): String =
+                "$target.${typeNameOf(command)}"
+
+            override fun derivedNameOf(target: AggregateType, command: Class<*>): String {
+                val firstAlias = command.getDeclaredAnnotation(Alias::class.java)?.value?.firstOrNull()
+                return if (firstAlias != null) {
+                    if ('.' in firstAlias) firstAlias else "$target.$firstAlias"
+                } else {
+                    "$target.${typeNameOf(command)}"
+                }
+            }
+        }
     }
 }
+
+/**
+ * The stable command name used in derived request ids for [command] sent to [target]: a system command's fixed name
+ * ([SystemCommandGroups.SENT_BY_A_SAGA]), else [commandTypes]'s [CommandTypes.derivedNameOf], else
+ * [CommandTypes.SIMPLE_NAMES]'s (first `@Alias`, or `@Name` / simple name in [target]).
+ */
+internal fun resolveDerivedName(
+    target: AggregateType,
+    command: Class<*>,
+    commandTypes: CommandTypes,
+): String = SystemCommandGroups.SENT_BY_A_SAGA.nameOf(command)
+    ?: commandTypes.derivedNameOf(target, command)
+    ?: CommandTypes.SIMPLE_NAMES.derivedNameOf(target, command)!!

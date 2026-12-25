@@ -440,7 +440,7 @@ internal interface MigrationConnections : Closeable {
     /** The V10 reservation store, one for every context, on the target backend; its schema created. */
     suspend fun reservationStore(): ReservationStore
 
-    /** Batch reservation reads and confirms on the target backend (#7954); defaults to [FallbackReservationBatchOps]. */
+    /** Batch reservation reads and imports on the target backend (#7954); defaults to [FallbackReservationBatchOps]. */
     suspend fun reservationBatchOps(concurrency: Int): ReservationBatchOps =
         FallbackReservationBatchOps(reservationStore(), concurrency)
 

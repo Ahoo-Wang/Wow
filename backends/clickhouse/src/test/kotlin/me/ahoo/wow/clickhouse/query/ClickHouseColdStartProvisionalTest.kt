@@ -215,16 +215,16 @@ class ClickHouseColdStartProvisionalTest {
         val binding = checkNotNull(bindings.binding(dataset))
         compile(dataset, bindings).provisional.assert().isTrue()
 
+        val flatCols = listOf(
+            ClickHouseColumn("aggregate_id", "String"),
+            ClickHouseColumn("tenant_id", "String"),
+            ClickHouseColumn("commit_time", "DateTime64(3, 'UTC')"),
+            ClickHouseColumn("phone", "String"),
+        )
         tables.set(
             mapOf(
-                (DATABASE to "crm__member__state_flat") to (
-                    "View" to listOf(
-                        ClickHouseColumn("aggregate_id", "String"),
-                        ClickHouseColumn("tenant_id", "String"),
-                        ClickHouseColumn("commit_time", "DateTime64(3, 'UTC')"),
-                        ClickHouseColumn("phone", "String"),
-                    )
-                    ),
+                (DATABASE to "crm__member__state_flat") to ("View" to flatCols),
+                (DATABASE to "crm__member__state") to ("ReplacingMergeTree" to flatCols),
             ),
         )
         val established = compile(dataset, bindings)
@@ -236,6 +236,65 @@ class ClickHouseColdStartProvisionalTest {
             binding.backend.countBounded(QueryAdmission.Trusted.count(CountQuery(MatchAllFilter, 5), established))
         }
     }
+
+    @Test
+    fun `bindings wire backing _state FINAL validation for unbound, cross-DB, and drifted _state_flat views`(): Unit =
+        runBlocking {
+            val flatCols = listOf(
+                ClickHouseColumn("aggregate_id", "String"),
+                ClickHouseColumn("tenant_id", "String"),
+                ClickHouseColumn("commit_time", "DateTime64(3, 'UTC')"),
+                ClickHouseColumn("phone", "String"),
+            )
+            val tables = AtomicReference<Map<Pair<String, String>, Pair<String, List<ClickHouseColumn>>>>(emptyMap())
+            val bindings = ClickHouseDatasetBindings(
+                fakeClient(tables),
+                ClickHouseDatasetOptions(database = DATABASE, metadataTtl = Duration.ZERO),
+                sources,
+            )
+
+            // 1. Unbound view in default DB whose backing _state is non-merging MergeTree -> compile refused.
+            tables.set(
+                mapOf(
+                    (DATABASE to "crm__member__state_flat") to ("View" to flatCols),
+                    (DATABASE to "crm__member__state") to ("MergeTree" to flatCols),
+                ),
+            )
+            assertThrows<QuerySchemaValidationException> { compile(memberFlatDataset(), bindings) }
+                .message.assert().contains("crm__member__state", "MergeTree")
+
+            // 2. Cross-DB view whose backing _state in other_db is MergeTree (even when default DB _state is valid) -> refused.
+            tables.set(
+                mapOf(
+                    (DATABASE to "crm__member__state") to ("ReplacingMergeTree" to flatCols),
+                    ("other_db" to "crm__member__state_flat") to ("View" to flatCols),
+                    ("other_db" to "crm__member__state") to ("MergeTree" to flatCols),
+                ),
+            )
+            val crossDb = memberFlatDataset(table = "other_db.crm__member__state_flat")
+            assertThrows<QuerySchemaValidationException> { compile(crossDb, bindings) }
+                .message.assert().contains("crm__member__state", "MergeTree")
+
+            // 3. Compiled against valid _state, then _state changes to MergeTree -> runtime countBounded is refused.
+            val dataset = memberFlatDataset()
+            val binding = checkNotNull(bindings.binding(dataset))
+            tables.set(
+                mapOf(
+                    (DATABASE to "crm__member__state_flat") to ("View" to flatCols),
+                    (DATABASE to "crm__member__state") to ("ReplacingMergeTree" to flatCols),
+                ),
+            )
+            val compiled = compile(dataset, bindings)
+            tables.set(
+                mapOf(
+                    (DATABASE to "crm__member__state_flat") to ("View" to flatCols),
+                    (DATABASE to "crm__member__state") to ("MergeTree" to flatCols),
+                ),
+            )
+            assertThrows<QuerySchemaValidationException> {
+                binding.backend.countBounded(QueryAdmission.Trusted.count(CountQuery(MatchAllFilter, 5), compiled))
+            }.message.assert().contains("crm__member__state", "MergeTree")
+        }
 
     @Test
     fun `known Sink table missing on cold start should still refuse declaration mismatches`() {
@@ -332,16 +391,18 @@ class ClickHouseColdStartProvisionalTest {
         }
     }
 
-    private fun memberFlatTable(): Map<Pair<String, String>, Pair<String, List<ClickHouseColumn>>> = mapOf(
-        (DATABASE to "crm__member__state_flat") to (
-            "View" to listOf(
-                ClickHouseColumn("aggregate_id", "String"),
-                ClickHouseColumn("tenant_id", "String"),
-                ClickHouseColumn("commit_time", "DateTime64(3, 'UTC')"),
-                ClickHouseColumn("phone", "String"),
-            )
-            ),
-    )
+    private fun memberFlatTable(): Map<Pair<String, String>, Pair<String, List<ClickHouseColumn>>> {
+        val cols = listOf(
+            ClickHouseColumn("aggregate_id", "String"),
+            ClickHouseColumn("tenant_id", "String"),
+            ClickHouseColumn("commit_time", "DateTime64(3, 'UTC')"),
+            ClickHouseColumn("phone", "String"),
+        )
+        return mapOf(
+            (DATABASE to "crm__member__state_flat") to ("View" to cols),
+            (DATABASE to "crm__member__state") to ("ReplacingMergeTree" to cols),
+        )
+    }
 
     @Test
     fun `known Sink table missing while the log holds commits should mark rebuilding and answer inexact 0 until created`(): Unit =

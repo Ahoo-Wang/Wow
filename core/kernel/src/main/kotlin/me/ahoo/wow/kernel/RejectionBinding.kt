@@ -246,7 +246,13 @@ class ExecutionReceiptContext(
             receiptCommandId: String,
             ref: AggregateRef,
             commandType: Class<*>,
-        ): String = compensationIdOf(execution, receiptCommandId, ref, commandType, DerivedRequests.ONLY)
+        ): String = compensationIdOf(
+            execution,
+            receiptCommandId,
+            ref,
+            resolveDerivedName(ref.type, commandType, CommandTypes.NONE),
+            DerivedRequests.ONLY,
+        )
 
         /**
          * The id, and request id, of the command to [ref] of [commandType] derived by [execution] for the receipt of
@@ -259,13 +265,19 @@ class ExecutionReceiptContext(
             ref: AggregateRef,
             commandType: Class<*>,
             requestId: String,
-        ): String = compensationIdOf(execution, receiptCommandId, ref, commandType, DerivedRequests.keyed(requestId))
+        ): String = compensationIdOf(
+            execution,
+            receiptCommandId,
+            ref,
+            resolveDerivedName(ref.type, commandType, CommandTypes.NONE),
+            DerivedRequests.keyed(requestId),
+        )
 
         private fun compensationIdOf(
             execution: ExecutionId,
             receiptCommandId: String,
             ref: AggregateRef,
-            commandType: Class<*>,
+            commandType: String,
             key: String,
         ): String = DerivedIds.idOf(
             DerivedIds.encoded(

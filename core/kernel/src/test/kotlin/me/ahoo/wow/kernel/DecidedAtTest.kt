@@ -23,7 +23,6 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.schedule.ScheduleContext
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.spi.id.IdGenerators
-import me.ahoo.wow.spi.observation.Observer
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicLong
@@ -146,7 +145,6 @@ class DecidedAtTest {
             reservations = null,
             log = log,
             options = KernelOptions(),
-            observer = Observer.NONE,
             commandTypes = CommandTypes.NONE,
             codec = EventCodec(),
         )

@@ -48,10 +48,10 @@
 
 ### 租约、成员与预留按节点的时钟过期，不取数据库的时间
 
-时间只有一个来源 `StoreConfig.clock`：测试拨动它就能让租约到期，内存实现与各数据库也一样判。节点间有偏差，只会让两个节点短暂地重复处理同一分区；接手过期的预留之前，先作废持有者的请求（[01](01-programming-model.md) §7）。所以只要求部署时偏差远小于租约的时限。
+时间只取宿主的 `Clock`：存储经 `StoreConfig.clock` 拿到，预留由 `:spi` 判。测试拨动它就能让租约到期。节点间有偏差，只会让两个节点短暂地重复处理同一分区；接手过期的预留之前，先作废持有者的请求（[01](01-programming-model.md) §7）。所以只要求部署时偏差远小于租约的时限。
 
 - 没取：以数据库的时间判过期。它消掉了节点间的偏差，但偏差本来就写不坏数据，换来的是测试拨不动时间
-- 守住：`LeaseStoreSpec` `ReservationStoreSpec`
+- 守住：`LeaseStoreSpec` `ReservationHoldsSpec`
 - 来历：D53
 
 ### 处理函数没有拦截器，也不排先后
@@ -137,10 +137,10 @@
 
 ### 没写起点的：投影从头；Saga 与反应器从服务接入那条流的地方
 
-投影补齐历史；Saga 与反应器读自己的日志从末尾开始，不重做旧事。读别的上下文：分区无人读过就从头，已有则从末尾（Manifest 写作 `JOIN`）。首检通过 `CheckpointStore.begin` 全有或全无，避免存一半重启把其余 `JOIN` 误判为后加。`@OnEvent(start)` 与 `wow.subscriptions.[…].start` 可另定。
+投影补齐历史；Saga 与反应器读本日志从末尾，不重做旧事。读别的上下文：分区无人读过就从头，已有则从末尾（Manifest 写 `JOIN`）。首批由 `CheckpointStore.begin` 一次存齐，免得误判后加。检查点只在别的服务名下（改了名），拒启。`@OnEvent(start)` 与 `wow.subscriptions.[…].start` 可另定。
 
 - 没取：读别的上下文一律从头：给已接入的服务加一个处理函数，就把整段历史再做一遍
-- 守住：`:manifest QueryRoutesTest` `JoinEarlierIncarnationTest` `PaymentJoinsLaterTest` `:runtime FirstCheckpointAtomicityTest`
+- 守住：`:manifest QueryRoutesTest` `JoinEarlierIncarnationTest` `PaymentJoinsLaterTest` `:runtime FirstCheckpointAtomicityTest` `RenamedServiceTest`
 - 来历：D154、D194、D347
 
 ## 4. 抄到别处：Sink

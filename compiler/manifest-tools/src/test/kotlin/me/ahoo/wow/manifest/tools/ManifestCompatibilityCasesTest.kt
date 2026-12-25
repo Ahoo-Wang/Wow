@@ -89,10 +89,12 @@ class ManifestCompatibilityCasesTest {
             )
 
         val aliased = BASELINE.addItem { it.copyWith(aliases = listOf("Put")) }
-        changes(
-            aliased,
-            BASELINE
-        ).assert().containsExactly("BREAKING $CART.commands[AddItem].aliases: alias Put removed")
+        changes(aliased, BASELINE).assert().containsExactly(
+            "BREAKING $CART.commands[AddItem].aliases: alias Put removed",
+            "BREAKING $CART.commands[AddItem].aliases: derived request name changed from shop.cart.Put to " +
+                "shop.cart.AddItem: redelivered commits derive new request ids for this command and may commit it " +
+                "twice. Keep \"Put\" first in @Alias",
+        )
         changes(BASELINE.cart { it.copyWith(snapshot = SnapshotManifest(false)) }, BASELINE)
             .assert().containsExactly("ADDITIVE $CART.snapshot: snapshots enabled")
         changes(BASELINE.addItem { it.copyWith(internal = true) }, BASELINE).assert().containsExactly(
@@ -177,6 +179,9 @@ class ManifestCompatibilityCasesTest {
         changes(simple, BASELINE.addItem { it.copyWith(aliases = listOf("shop.cart.Place")) }).assert().containsExactly(
             "BREAKING $CART.commands[AddItem].aliases: alias Put removed",
             "ADDITIVE $CART.commands[AddItem].aliases: alias shop.cart.Place added",
+            "BREAKING $CART.commands[AddItem].aliases: derived request name changed from shop.cart.Put to " +
+                "shop.cart.Place: redelivered commits derive new request ids for this command and may commit it " +
+                "twice. Keep \"Put\" first in @Alias",
         )
     }
 

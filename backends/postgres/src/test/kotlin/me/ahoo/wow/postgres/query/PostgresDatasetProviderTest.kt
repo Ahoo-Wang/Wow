@@ -28,6 +28,7 @@ import org.junit.jupiter.api.assertThrows
 import java.time.Duration
 import java.util.ServiceLoader
 import javax.sql.DataSource
+import kotlin.time.Duration.Companion.seconds
 
 class PostgresDatasetProviderTest {
     private val dataSource: DataSource = mockk(relaxed = true)
@@ -67,11 +68,22 @@ class PostgresDatasetProviderTest {
                     "dataset.metadata-ttl" to "30s",
                     "dataset.max-offset-window" to "5000",
                     "dataset.fetch-size" to "128",
+                    "operation-timeout" to "5s",
                 ),
                 resources,
             ),
         )
         opened.assert().isInstanceOf(PostgresDatasetBindings::class.java)
+        (opened as PostgresDatasetBindings).operationTimeout.assert().isEqualTo(5.seconds)
+        assertThrows<WowConfigurationException> {
+            provider.open(
+                QueryDatasetConfig.of(
+                    "postgres",
+                    mapOf("dataset.enabled" to "true", "operation-timeout" to "0s"),
+                    resources,
+                ),
+            )
+        }
 
         val unbounded = provider.optionsOf(
             QueryDatasetConfig.of("postgres", mapOf("dataset.max-offset-window" to "0"), resources),

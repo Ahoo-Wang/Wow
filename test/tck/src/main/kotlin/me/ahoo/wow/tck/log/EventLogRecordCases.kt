@@ -24,6 +24,7 @@ import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.ReservationTenancy
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -193,7 +194,7 @@ abstract class EventLogRecordCases internal constructor() : EventLogFixtures() {
         when (val outcome = log.append(appended)) {
             is AppendOutcome.Committed -> log.read(appended.ref).toList().single().assertSameAs(appended)
             is AppendOutcome.Rejected -> {
-                outcome.cause.assert().isInstanceOf(IllegalArgumentException::class.java)
+                outcome.cause.assert().isInstanceOf(StorageRefusedException::class.java)
                 log.read(appended.ref).toList().assert().isEmpty()
             }
 
@@ -244,6 +245,7 @@ abstract class EventLogRecordCases internal constructor() : EventLogFixtures() {
                     reservedKey("email", "a@b.c ü", ReservationTenancy.SYSTEM),
                 ),
                 released = listOf(reservedKey("user-name", "old")),
+                hold = "0b7e3c1a-hold",
             )
             val appended = listOf(
                 stream("a", 1).copyWith(keyChanges = both),

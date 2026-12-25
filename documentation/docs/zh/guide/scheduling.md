@@ -117,7 +117,7 @@ wow:
         max-attempts: 3
 ```
 
-运维还可通过 `POST /<context>/schedule/{job}/wow.schedule.{enable-job,reschedule-job,disable-job}` 启停或改期（需运维授权；人工 `disable-job` 会跨重启持续保持禁用，直至显式调用 `enable-job`）。
+运维还可通过 `POST /<context>/schedule/{job}/wow.schedule.{enable-job,reschedule-job,disable-job}` 启停或改期（需运维授权；人工 `disable-job` 会跨重启持续保持禁用，直至显式调用 `enable-job`）。对于 `SHARDED` 任务，若仅部分分片实例接受了命令而其余实例失败或结果未知，宿主返回 `503 wow.command.unknown`（绝不作为拒绝返回），在扩展字段中附带 `taken` 与 `total` 计数并在 `detail` 中列出其余实例的原因——沿用同一请求 ID 重试会自动对已接受的实例去重。
 
 ## 按需立即运行任务或触发定时器 {#run-on-demand}
 

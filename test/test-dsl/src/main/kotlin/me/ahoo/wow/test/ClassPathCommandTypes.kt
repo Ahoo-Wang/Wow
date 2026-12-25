@@ -50,9 +50,17 @@ internal class ClassPathCommandTypes(
      * lists it, a mounted or system command left out, the first contract's on a conflict: a node's `CommandIndex`.
      */
     private val typesByClass: Map<String, Map<String, String>> = emptyMap(),
+    /**
+     * The canonical derived name (first alias, else current full type name) of each command class on each aggregate
+     * type whose contract lists it, matching `CommandIndex.derivedNameOf`.
+     */
+    private val derivedByClass: Map<String, Map<String, String>> = emptyMap(),
 ) : CommandTypes {
     override fun nameOf(target: AggregateType, command: Class<*>): String? =
         typesByClass[command.name]?.get(target.toString())
+
+    override fun derivedNameOf(target: AggregateType, command: Class<*>): String? =
+        derivedByClass[command.name]?.get(target.toString()) ?: nameOf(target, command)
 
     override fun aggregatesOf(command: Class<*>): List<AggregateType> =
         aggregates[command.name].orEmpty()
@@ -85,6 +93,13 @@ internal class ClassPathCommandTypes(
         override fun nameOf(target: AggregateType, command: Class<*>): String? {
             modelOf(target)?.let { model -> return model.commandTypes.firstOrNull { it.type == command }?.name }
             return this@ClassPathCommandTypes.nameOf(target, command)
+        }
+
+        override fun derivedNameOf(target: AggregateType, command: Class<*>): String? {
+            modelOf(target)?.let { model ->
+                return model.commandTypes.firstOrNull { it.type == command }?.let { it.aliases.firstOrNull() ?: it.name }
+            }
+            return this@ClassPathCommandTypes.derivedNameOf(target, command)
         }
 
         override fun aggregatesOf(command: Class<*>): List<AggregateType> {
@@ -127,6 +142,7 @@ internal class ClassPathCommandTypes(
             val idProperties = LinkedHashMap<String, String>()
             val addressedById = LinkedHashSet<String>()
             val typesByClass = LinkedHashMap<String, LinkedHashMap<String, String>>()
+            val derivedByClass = LinkedHashMap<String, LinkedHashMap<String, String>>()
             (fragments + contracts).distinct().forEach { resource ->
                 val manifest = runCatching {
                     resource.openStream().use { mapper.readValue(it.readBytes(), Map::class.java) }
@@ -138,6 +154,9 @@ internal class ClassPathCommandTypes(
                 typesOf(manifest).forEach { (binary, target, type) ->
                     typesByClass.getOrPut(binary, ::LinkedHashMap).putIfAbsent(target, type)
                 }
+                derivedTypesOf(manifest).forEach { (binary, target, derived) ->
+                    derivedByClass.getOrPut(binary, ::LinkedHashMap).putIfAbsent(target, derived)
+                }
             }
             return ClassPathCommandTypes(
                 aggregates.mapValues { it.value.toList() },
@@ -145,6 +164,7 @@ internal class ClassPathCommandTypes(
                 idProperties,
                 addressedById,
                 typesByClass,
+                derivedByClass,
             )
         }
 
@@ -182,6 +202,28 @@ internal class ClassPathCommandTypes(
          * (`x-wow-class`), its aggregate type (`ctx.agg`) and its full type name (`ctx.agg.Command`).
          */
         internal fun typesOf(manifest: Map<*, *>): List<Triple<String, String, String>> =
+            decidedCommandsOf(manifest).map { cmd -> Triple(cmd.binary, cmd.target, "${cmd.target}.${cmd.name}") }
+
+        /**
+         * Each command a Manifest's aggregates list, a mounted or system one left out: its binary class name
+         * (`x-wow-class`), its aggregate type (`ctx.agg`), and its canonical derived name (first alias, qualified
+         * with target when it has no dot, else `ctx.agg.Command`).
+         */
+        internal fun derivedTypesOf(manifest: Map<*, *>): List<Triple<String, String, String>> =
+            decidedCommandsOf(manifest).map { cmd ->
+                val derived = cmd.firstAlias?.let { if ('.' in it) it else "${cmd.target}.$it" }
+                    ?: "${cmd.target}.${cmd.name}"
+                Triple(cmd.binary, cmd.target, derived)
+            }
+
+        private data class DecidedCommand(
+            val binary: String,
+            val target: String,
+            val name: String,
+            val firstAlias: String?,
+        )
+
+        private fun decidedCommandsOf(manifest: Map<*, *>): List<DecidedCommand> =
             manifest.objects("contexts").flatMap { context ->
                 val contextName = context["name"] as? String ?: return@flatMap emptyList()
                 context.objects("aggregates").flatMap { aggregate ->
@@ -190,7 +232,8 @@ internal class ClassPathCommandTypes(
                         .mapNotNull { command ->
                             val binary = classNameOf(manifest, command["schema"] as? String) ?: return@mapNotNull null
                             val name = command["name"] as? String ?: return@mapNotNull null
-                            Triple(binary, target, "$target.$name")
+                            val firstAlias = (command["aliases"] as? List<*>)?.firstOrNull() as? String
+                            DecidedCommand(binary, target, name, firstAlias)
                         }
                 }
             }

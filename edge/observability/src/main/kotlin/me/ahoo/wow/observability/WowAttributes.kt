@@ -338,14 +338,15 @@ object WowMetrics {
 
     val RESERVATION_LOSSES: MetricSpec = MetricSpec.counter(
         "wow.reservation.losses",
-        "The keys committed facts lost to another owner. Each breaks the uniqueness its fact reserved for: alert on it.",
+        "The keys commits reserved and no longer hold. Each parks its aggregate until an operator settles it: alert " +
+            "on it.",
         tags = listOf(CONTEXT),
     )
 
     val ACCESS_STAMPED: MetricSpec = MetricSpec.counter(
         "wow.access.stamped",
         "The streams of a type's history stamped with their aggregate's current access attributes, by why: a commit " +
-            "that changed them, the type's walk, or a stream the follower read without them.",
+            "that changed them, the type's walk, or a stream the follower read without them or a parking held back.",
         tags = listOf(CONTEXT, AGGREGATE, REASON),
         values = mapOf(REASON to ObservedEvent.AccessStamped.Cause.entries.map { it.value }),
     )

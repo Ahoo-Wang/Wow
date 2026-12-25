@@ -37,6 +37,7 @@ internal data class BoundJoin(
     val on: List<Pair<DatasetExpression.Ref, DatasetExpression.Ref>>,
     val accessMode: JoinAccessMode = if (kind == DatasetJoinKind.LEFT) JoinAccessMode.MASK_COLUMNS else JoinAccessMode.RESTRICT,
     val allowUnmatched: Boolean = kind == DatasetJoinKind.LEFT,
+    val preUnnested: List<String> = emptyList(),
 )
 
 /**
@@ -83,6 +84,8 @@ internal data class BoundDataset(
     val unnestsByAlias: Map<String, BoundUnnest> get() = unnests.associateBy { it.alias }
 
     val rollupsByAlias: Map<String, BoundRollup> get() = rollups.associateBy { it.alias }
+
+    val preUnnestedAliases: Set<String> get() = joins.flatMap { it.preUnnested }.toSet()
 }
 
 /**
@@ -101,8 +104,10 @@ internal object DatasetBinder {
 
     /** Reserved column-name prefix for hidden access columns inlined into compiled wide-table views. */
     const val HIDDEN_ACCESS_PREFIX: String = "__access_"
+
+    /** Reserved prefix for pre-unnest projections in right-hand join subqueries. */
+    const val HIDDEN_UNNEST_PREFIX: String = "__unnest_"
     private const val POLICY_RULE = "policy"
-    private const val ACCESS_COLUMN = "access"
     private const val ACCESS_ATTR_PREFIX = "access_"
 
     private val NAME = Regex("[A-Za-z_][A-Za-z0-9_]*")
@@ -130,14 +135,18 @@ internal object DatasetBinder {
         val problems = DatasetProblems()
         var forbidden = false
         val aliases = linkedMapOf<String, BoundSource>()
+        val usedGlobalAliases = HashSet<String>()
         definition.sources.forEach { source ->
             if (!NAME.matches(source.alias)) {
                 problems += "The alias ${source.alias} is not a name: letters, digits and _."
+            } else if (source.alias.startsWith(HIDDEN_UNNEST_PREFIX)) {
+                problems += "The alias ${source.alias} uses the reserved prefix $HIDDEN_UNNEST_PREFIX."
             } else if (source.alias in aliases) {
                 problems += "The alias ${source.alias} names one source only."
             } else {
+                usedGlobalAliases += source.alias
                 val state = sources[source.sourceId]
-                forbidden = forbidden || state != null && unbindableGoverned(state)
+                forbidden = forbidden || state != null && unbindable(state)
                 val unusable = unusable(source.sourceId, state, approvedOnly)
                 if (unusable != null) {
                     problems.absent(unusable)
@@ -149,16 +158,17 @@ internal object DatasetBinder {
         if (definition.sources.isEmpty()) problems += "A dataset reads one source at least."
         val approvals = mutableListOf<String>()
         val sensitiveRollups = HashSet<String>()
-        val rollups = DatasetAdvancedBinder.bindRollups(
+        val rollups = DatasetRollupBinder.bindRollups(
             definition.rollups,
             sources,
             aliases,
+            usedGlobalAliases,
             approvedOnly,
             problems,
             approvals,
             ::unusable,
             onSensitive = sensitiveRollups::add,
-        ) { state -> forbidden = forbidden || unbindableGoverned(state) }
+        ) { state -> forbidden = forbidden || unbindable(state) }
         val warehouses = aliases.values.map { it.state.connection to it.state.engine }.distinct()
         if (warehouses.size > 1) problems += "A dataset reads one warehouse only, not $warehouses."
         val subject = aliases[definition.subject]
@@ -172,8 +182,15 @@ internal object DatasetBinder {
             // Every join and reference is read from the subject on: without it, nothing else can be checked.
             return Result.Invalid(problems)
         }
-        val unnests =
-            DatasetAdvancedBinder.bindUnnests(definition.unnests, definition, aliases, rollups, problems, approvals)
+        val unnests = DatasetAdvancedBinder.bindUnnests(
+            definition.unnests,
+            definition,
+            aliases,
+            rollups,
+            usedGlobalAliases,
+            problems,
+            approvals,
+        )
 
         fun parse(text: String, what: String): DatasetExpression? = try {
             DatasetExpression.parse(text)
@@ -190,9 +207,14 @@ internal object DatasetBinder {
             checkDeclared: Boolean = true,
         ): DatasetExpression? {
             var resolved = true
-            fun check(src: SourceState, target: DatasetExpression.Ref, shown: DatasetExpression.Ref) {
+            fun check(src: SourceState, target: DatasetExpression.Ref, shown: DatasetExpression.Ref, depth: Int) {
                 if (DatasetLineage.recordProblem(problems, src, target, "$what reads $shown", checkDeclared)) {
                     resolved = false
+                } else {
+                    DatasetPathTypes.refDepthProblem(src, target, depth, what, shown)?.let {
+                        problems += it
+                        resolved = false
+                    }
                 }
             }
             expression.refs().forEach { ref ->
@@ -205,7 +227,7 @@ internal object DatasetBinder {
                             problems += "$what reads $ref before ${ref.alias} is joined."
                             resolved = false
                         } else {
-                            check(aliases.getValue(unnest.rootSourceAlias).state, unnest.expand(ref), ref)
+                            check(aliases.getValue(unnest.rootSourceAlias).state, unnest.expand(ref), ref, unnest.depth)
                         }
                     }
 
@@ -242,11 +264,14 @@ internal object DatasetBinder {
                         resolved = false
                     }
 
-                    else -> check(source.state, ref, ref)
+                    else -> check(source.state, ref, ref, 0)
                 }
             }
             return expression.takeIf { resolved }
         }
+
+        fun typedNumericOf(ref: DatasetExpression.Ref): String? =
+            DatasetPathTypes.typedNumericOf(ref, aliases, unnests, rollups)
 
         val referenceOnlyAliases = definition.joins.filter { it.accessMode == JoinAccessMode.REFERENCE_ONLY }
             .mapTo(HashSet()) { it.alias }
@@ -293,10 +318,15 @@ internal object DatasetBinder {
                 !knownTarget -> problems += "$what: ${join.alias} is not an alias of the sources."
             }
             if (join.on.isEmpty()) problems += "$what has no key."
+            val rightScope = if (join.alias in rollups) {
+                setOf(join.alias)
+            } else {
+                setOf(join.alias) + unnests.values.filter { it.rootSourceAlias == join.alias }.map { it.alias }
+            }
             val rights = mutableListOf<DatasetExpression.Ref>()
             val keys = join.on.mapNotNull { key ->
                 val left = ref(key.left, joined, what)
-                val right = ref(key.right, setOf(join.alias), what)?.also { rights += it }
+                val right = ref(key.right, rightScope, what)?.also { rights += it }
                 val badRollupKey = right != null && rollups[right.alias]?.keyByName(right.column) == null &&
                     right.alias in rollups
                 if (badRollupKey) {
@@ -337,7 +367,8 @@ internal object DatasetBinder {
                 }
                 // Whatever the mode: a shown key of the joined source gives the left value it equals.
                 if (sensitive.isNotEmpty()) approvals += "$what keys on the sensitive values $sensitive."
-                joins += BoundJoin(source, join.kind, keys, effectiveMode, effectiveAllowUnmatched)
+                val preUnnested = DatasetAdvancedBinder.preUnnestedFor(join.alias, keys, unnests, source, problems)
+                joins += BoundJoin(source, join.kind, keys, effectiveMode, effectiveAllowUnmatched, preUnnested)
             } else if (source != null && keysOnNoTenant(join, source, definition, rollups)) {
                 // The subject or a key is not there for now: what the joined source says of its tenants still is.
                 problems += "$what ${noTenantKey(source)}"
@@ -358,7 +389,7 @@ internal object DatasetBinder {
         subject?.let { problems += DatasetLineage.scopeProblems(it.state) }
 
         // Check for hidden __access_<a>_<attr> column name collisions across governed sources.
-        checkHiddenAccessCollisions(subject, joins, rollups.keys, problems)
+        DatasetAdvancedBinder.checkHiddenAccessCollisions(subject, joins, rollups.keys, problems)
 
         // The columns: each from a source's value or computed from them, its protection from its lineage.
         val columns = mutableListOf<BoundColumn>()
@@ -370,6 +401,10 @@ internal object DatasetBinder {
                 !NAME.matches(column.name) -> problems += "$what is not a name: letters, digits and _."
                 column.name.startsWith(HIDDEN_ACCESS_PREFIX) ->
                     problems += "$what uses the reserved prefix $HIDDEN_ACCESS_PREFIX."
+                column.name.startsWith(HIDDEN_UNNEST_PREFIX) ->
+                    problems += "$what uses the reserved prefix $HIDDEN_UNNEST_PREFIX."
+                column.name in unnests ->
+                    problems += "$what shadows unnest alias ${column.name}; choose a different column name."
                 column.name in SCOPE -> problems += "$what is the subject's scope column, which the dataset has already."
                 !names.add(column.name) -> problems += "$what is declared once only."
             }
@@ -395,6 +430,7 @@ internal object DatasetBinder {
             }
             expression ?: return@forEach
             val computed = column.from == null
+            if (computed) DatasetPathTypes.checkTypeMismatches(expression, what, ::typedNumericOf, problems)
             val lineage = DatasetLineage.of(
                 expression,
                 aliases,
@@ -469,11 +505,16 @@ internal object DatasetBinder {
                 problems += "$what uses a REFERENCE_ONLY source and cannot filter on sensitive values $exempt."
             }
             resolve(parsed, joined, what)?.also { expression ->
+                DatasetPathTypes.checkTypeMismatches(expression, what, ::typedNumericOf, problems)
                 val sensitive = sensitiveRefs(expression.refs(), aliases, unnests, rollups)
                 if (sensitive.isNotEmpty()) {
                     approvals += "$what reads the sensitive values $sensitive."
                 }
             }
+        }
+        DatasetPathTypes.checkUnnestCartesian(unnests.values.toList(), joins, filters, "", problems)
+        if (problems.isEmpty() && !boundCompletely(definition, unnests, rollups, joins, columns, filters)) {
+            problems += "The dataset definition did not bind completely."
         }
         if (problems.isNotEmpty() || subject == null) {
             return Result.Invalid(problems.distinct(), absent = !forbidden && problems.absentOnly)
@@ -495,6 +536,20 @@ internal object DatasetBinder {
         )
     }
 
+    @Suppress("LongParameterList")
+    private fun boundCompletely(
+        definition: DatasetDefinition,
+        unnests: Map<String, BoundUnnest>,
+        rollups: Map<String, BoundRollup>,
+        joins: List<BoundJoin>,
+        columns: List<BoundColumn>,
+        filters: List<DatasetExpression>,
+    ): Boolean = unnests.size == definition.unnests.size &&
+        rollups.size == definition.rollups.size &&
+        joins.size == definition.joins.size &&
+        columns.size == definition.columns.size &&
+        filters.size == definition.filters.size
+
     private fun rootAlias(alias: String, unnests: Map<String, BoundUnnest>): String =
         unnests[alias]?.rootSourceAlias ?: alias
 
@@ -508,7 +563,7 @@ internal object DatasetBinder {
             return DatasetLineage.referenceOf(aliases.getValue(unnest.rootSourceAlias).state, unnest.expand(ref))
         }
         rollups[ref.alias]?.let { rollup ->
-            val keyRef = rollup.keyByName(ref.column)?.ref ?: return null
+            val keyRef = rollup.keyByName(ref.column)?.expandedRef ?: return null
             return DatasetLineage.referenceOf(rollup.source.state, keyRef)
         }
         return DatasetLineage.referenceOf(aliases.getValue(ref.alias).state, ref)
@@ -533,24 +588,21 @@ internal object DatasetBinder {
     private fun unusable(id: String, state: SourceState?, approvedOnly: Boolean): String? = when {
         state == null || !state.exists -> "The catalog has no source $id."
         state.missing -> "The source $id's table is gone."
-        state.governedUntrusted() -> governed(id, state)
+        state.governedUntrusted() -> DatasetAdvancedBinder.governedProblem(id, state)
+        state.unsupportedReadProblem(id) != null -> state.unsupportedReadProblem(id)
         state.status == SourceStatus.DRAFT -> "The source $id is a draft: it is reviewed first."
         approvedOnly && !state.approved -> "The source $id awaits an approver's approval."
-        unbindableGoverned(state) -> governed(id, state)
+        unbindableGoverned(state) -> DatasetAdvancedBinder.governedProblem(id, state)
         else -> null
     }
 
-    /**
-     * Whether [state] is a Wow table whose aggregate's rows an access policy decides: only its service says an
-     * aggregate is read by the default rule, so a row that does not say reads as a policy's.
-     */
+    /** Whether [state] is a Wow table whose aggregate's rows an access policy decides. */
     internal fun governs(state: SourceState): Boolean =
         state.exists && state.kind == SourceKind.WOW && state.enrichment?.access != DEFAULT_RULE
 
-    /**
-     * Whether [state] is a table a row not adopted says an access policy governs ([SourceState.governedUntrusted]), or a
-     * governed Wow source that lacks usable `access_attributes` metadata or physical `access`/`access_*` columns.
-     */
+    private fun unbindable(state: SourceState): Boolean =
+        state.unsupportedReadProblem("") != null || unbindableGoverned(state)
+
     private fun unbindableGoverned(state: SourceState): Boolean {
         if (state.governedUntrusted()) return true
         if (!governs(state)) return false
@@ -559,69 +611,6 @@ internal object DatasetBinder {
         if (enrichment.accessAttributes.isEmpty()) return true
         val attrs = enrichment.accessAttributes.map { "$ACCESS_ATTR_PREFIX${it.name}" }
         return !DatasetLineage.hasDescribedAccessColumns(state, attrs)
-    }
-
-    private fun checkHiddenAccessCollisions(
-        subject: BoundSource?,
-        joins: List<BoundJoin>,
-        rollups: Set<String>,
-        problems: MutableList<String>,
-    ) {
-        val seen = HashMap<String, String>()
-        val governedSources = buildList {
-            if (subject != null && governs(subject.state)) add(subject)
-            joins.filter { it.accessMode != JoinAccessMode.REFERENCE_ONLY && governs(it.source.state) }
-                .forEach { add(it.source) }
-        }
-        governedSources.forEach { bound ->
-            val names = listOf("${HIDDEN_ACCESS_PREFIX}${bound.alias}__raw") +
-                listOfNotNull(DatasetCompilerSql.recordsColumn(bound.alias).takeIf { bound.alias in rollups }) +
-                bound.state.enrichment?.accessAttributes.orEmpty()
-                    .map { "${HIDDEN_ACCESS_PREFIX}${bound.alias}_${it.name}" }
-            names.forEach { name ->
-                seen.put(name, bound.alias)?.let { prev ->
-                    problems += "Hidden access column $name collides between aliases $prev and ${bound.alias}."
-                }
-            }
-        }
-    }
-
-    /**
-     * Why the governed Wow source [id] ([state]) cannot be bound into a catalog-hosted dataset:
-     * distinguishes missing `wow_catalog.access_attributes` metadata or missing physical `access`/`access_*` columns
-     * from sources without usable row-level policy projection metadata.
-     */
-    private fun governed(id: String, state: SourceState): String {
-        if (state.governedUntrusted()) {
-            return "The source $id is read by no dataset while that holds: ${state.policyClaims().joinToString(" ")}"
-        }
-        val enrichment = state.enrichment
-        val aggregate = enrichment?.let { "${it.context}.${it.aggregate}" } ?: "its aggregate"
-        if (enrichment?.access == POLICY_RULE) {
-            val columnNames = state.columns.mapTo(HashSet()) { it.name }
-            if (enrichment.accessAttributes.isNotEmpty()) {
-                val attrs = enrichment.accessAttributes.map { "$ACCESS_ATTR_PREFIX${it.name}" }
-                return DatasetLineage.accessColumnProblem(id, state, aggregate, attrs)
-            }
-            val hasPhysicalAccess = ACCESS_COLUMN in columnNames ||
-                columnNames.any { it.startsWith(ACCESS_ATTR_PREFIX) }
-            if (hasPhysicalAccess) {
-                return "The source $id cannot be compiled into a catalog-hosted dataset yet: the access policy of " +
-                    "$aggregate decides its rows and physical access columns exist, but its wow_catalog row has no " +
-                    "access_attributes metadata yet. Upgrade the owning service's ClickHouse Sink so it syncs " +
-                    "wow_catalog.access_attributes and re-sync the source in the catalog, or serve this dataset " +
-                    "from that service with a dataset file bound to $aggregate (scope.access)."
-            }
-        }
-        val why = if (enrichment?.access.isNullOrEmpty()) {
-            "its wow_catalog row does not say whether an access policy decides the rows of $aggregate, which reads " +
-                "as one does: that service's Sink says so when its node runs the query engine"
-        } else {
-            "the access policy of $aggregate decides its rows"
-        }
-        return "The source $id cannot be read by the catalog's datasets: $why, and only the service that owns " +
-            "$aggregate can evaluate the policy. Serve this dataset from that service instead: a dataset file bound " +
-            "to $aggregate (scope.access)."
     }
 
     /**
@@ -646,6 +635,7 @@ internal object DatasetBinder {
             val leftTenant = rollups[left.alias]?.tenantKeyName() ?: before.tenantColumn
             !before.tenantless &&
                 left.path.isEmpty() &&
+                right.alias == source.alias &&
                 right.path.isEmpty() &&
                 left.column == leftTenant &&
                 right.column == rightTenant

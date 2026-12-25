@@ -14,11 +14,11 @@
 package me.ahoo.wow.runtime.admission
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
@@ -28,6 +28,7 @@ import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.schedule.EnableJob
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.RescheduleJob
@@ -160,18 +161,29 @@ class ShardedJobs private constructor(
         }
 
         /**
-         * Combines the per-partition [results] of [parent] back onto [parent]'s job ref so no partition-derived id
-         * appears in the outward result or problem detail.
+         * Combines the per-partition [results] of [parent] back onto [parent]'s job ref so no partition-derived id,
+         * command id or request id appears in the outward result or problem detail.
+         *
+         * Precedence when shards disagree: if some took the command and others did not, the answer is FAILED with
+         * [FrameworkCodes.COMMAND_UNKNOWN] (503, retry with the same request id) carrying the `taken` and `total`
+         * counts in the error's extensions and sanitized reasons in its message; otherwise (none took, or all took
+         * while a later wait failed) unknown outcomes precede failures, and failures precede rejections (#10419).
          */
+        @Suppress("LongParameterList")
         internal fun aggregate(
             parent: Command<*>,
+            shards: List<Command<*>>,
             function: FunctionInfo,
             results: List<CommandResult>,
             now: Long,
+            fallbackHop: Hop = Hop.committed(parent.ref.type.context),
         ): CommandResult {
-            val failed = results.firstOrNull { it.status != CommandResult.Status.SUCCEEDED }
-            if (failed == null) {
-                return CommandResult(
+            require(shards.size == results.size) { "Expected ${shards.size} shard results, got ${results.size}." }
+            val entries = shards.zip(results)
+            val taken = results.count { it.took }
+            val total = results.size
+            return when {
+                results.all { it.status == CommandResult.Status.SUCCEEDED } -> CommandResult(
                     commandId = parent.id,
                     requestId = parent.requestId,
                     correlationId = parent.correlationId,
@@ -182,27 +194,50 @@ class ShardedJobs private constructor(
                     duplicate = results.all { it.duplicate },
                     signalTime = now,
                 )
+
+                taken in 1 until total -> CommandResult(
+                    commandId = parent.id,
+                    requestId = parent.requestId,
+                    correlationId = parent.correlationId,
+                    ref = parent.ref,
+                    hop = fallbackHop,
+                    function = function,
+                    status = CommandResult.Status.FAILED,
+                    error = ErrorInfo(
+                        code = FrameworkCodes.COMMAND_UNKNOWN,
+                        message = partialMessage(parent, entries, taken, total),
+                        extensions = mapOf(TAKEN_EXTENSION to taken, TOTAL_EXTENSION to total),
+                    ),
+                    duplicate = false,
+                    signalTime = now,
+                )
+
+                else -> {
+                    val (shard, winner) = entries
+                        .filter { (_, result) -> result.status != CommandResult.Status.SUCCEEDED }
+                        .minBy { (_, result) -> result.rank }
+                    CommandResult(
+                        commandId = parent.id,
+                        requestId = parent.requestId,
+                        correlationId = parent.correlationId,
+                        ref = parent.ref,
+                        hop = winner.hop,
+                        function = function,
+                        status = winner.status,
+                        error = winner.error?.let { sanitizeError(it, parent, shard, winner.ref) },
+                        duplicate = winner.duplicate,
+                        signalTime = now,
+                    )
+                }
             }
-            return CommandResult(
-                commandId = parent.id,
-                requestId = parent.requestId,
-                correlationId = parent.correlationId,
-                ref = parent.ref,
-                hop = failed.hop,
-                function = function,
-                status = failed.status,
-                error = failed.error?.let { sanitizeError(it, failed.ref, parent.ref) },
-                duplicate = failed.duplicate,
-                signalTime = now,
-            )
         }
 
         /**
          * Dispatches [admission], a sharded job command addressed by the job's name, to all its per-partition shard
-         * instances through [execute] and emits the aggregated result back on the job's ref. For a streamed wait
-         * ([streaming]), any non-fatal failure after acceptance becomes a FAILED result on the job's ref (#6817).
+         * instances through [execute] and emits the aggregated result back on the job's ref. Any non-fatal failure
+         * from a shard becomes that shard's FAILED result before results are combined (#6817, #10419).
          */
-        @Suppress("LongParameterList", "TooGenericExceptionCaught")
+        @Suppress("LongParameterList")
         internal suspend fun dispatch(
             coordinator: WaitCoordinator,
             admission: Admission.Admitted,
@@ -220,7 +255,8 @@ class ShardedJobs private constructor(
                 return
             }
             if (admission.call != null) {
-                emit(aggregate(parent, function, runShards(admission.shards, execute), clock.millis()))
+                val results = runShards(parent, admission.shards, function, clock, execute = execute)
+                emit(aggregate(parent, admission.shards, function, results, clock.millis()))
                 return
             }
             coordinator.validatePlan(parent)?.let { reason ->
@@ -231,39 +267,134 @@ class ShardedJobs private constructor(
             if (streaming) {
                 currentCoroutineContext()[StreamedWait]?.accepted?.invoke()
                 emit(reachedResult(parent, function, Hop.accepted(parent.ref.type.context), clock.millis()))
-                val result = try {
-                    aggregate(parent, function, runShards(admission.shards, execute), clock.millis())
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (failure: Throwable) {
-                    if (NodeFatals.isFatal(failure)) throw failure
-                    logger.warn(failure) {
-                        "Sharded job command ${parent.id} on ${parent.ref} failed after it was accepted."
-                    }
-                    failedAfterAcceptance(parent, function, failure, clock.millis())
-                }
-                emit(result)
-                return
             }
-            emit(aggregate(parent, function, runShards(admission.shards, execute), clock.millis()))
+            val results = runShards(parent, admission.shards, function, clock, execute = execute)
+            emit(aggregate(parent, admission.shards, function, results, clock.millis()))
         }
 
-        private suspend fun runShards(
+        /**
+         * Runs [execute] for every shard of [parent] concurrently, turning any non-fatal shard throw (foreign
+         * cancellations included, while propagating the caller's own cancellation and fatal errors) into that shard's
+         * FAILED result at [fallbackHop] so sibling commits stay visible (#6817, #10419).
+         */
+        @Suppress("LongParameterList", "TooGenericExceptionCaught")
+        internal suspend fun runShards(
+            parent: Command<*>,
             shards: List<Command<*>>,
+            function: FunctionInfo,
+            clock: Clock,
+            fallbackHop: Hop = Hop.committed(parent.ref.type.context),
             execute: suspend (Command<*>) -> CommandResult,
         ): List<CommandResult> = coroutineScope {
-            shards.map { shard -> async { execute(shard) } }.awaitAll()
+            shards.map { shard ->
+                async {
+                    try {
+                        execute(shard)
+                    } catch (failure: Throwable) {
+                        if (NodeFatals.isFatal(failure)) throw failure
+                        currentCoroutineContext().ensureActive()
+                        logger.warn(failure) {
+                            "Sharded job command ${parent.id} on ${parent.ref} failed on shard ${shard.ref}."
+                        }
+                        val failed = failedAfterAcceptance(shard, function, failure, clock.millis())
+                        if (failed.hop == fallbackHop) failed else failed.copyWith(hop = fallbackHop)
+                    }
+                }
+            }.awaitAll()
         }
 
-        private fun sanitizeError(error: ErrorInfo, shard: AggregateRef, job: AggregateRef): ErrorInfo {
-            val sanitized = error.message
-                .replace(shard.toString(), job.toString())
-                .replace(shard.id, job.id)
+        private val CommandResult.took: Boolean
+            get() = when (status) {
+                CommandResult.Status.SUCCEEDED -> true
+                CommandResult.Status.FAILED -> hop.stage == Stage.HANDLED || version != null
+                CommandResult.Status.REJECTED -> hop.stage == Stage.HANDLED
+                else -> false
+            }
+
+        private val CommandResult.rank: Int
+            get() = when {
+                status == CommandResult.Status.UNKNOWN -> UNKNOWN_RANK
+                status == CommandResult.Status.FAILED &&
+                    (error?.code == FrameworkCodes.COMMAND_UNKNOWN || error?.code == FrameworkCodes.WAIT_TIMEOUT) ->
+                    UNKNOWN_RANK
+                status == CommandResult.Status.FAILED -> FAILURE_RANK
+                else -> REJECTION_RANK
+            }
+
+        private fun partialMessage(
+            parent: Command<*>,
+            entries: List<Pair<Command<*>, CommandResult>>,
+            taken: Int,
+            total: Int,
+        ): String {
+            val grouped = LinkedHashMap<Pair<String, String>, Pair<Int, Int>>()
+            entries.filterNot { (_, result) -> result.took }.forEach { (shard, result) ->
+                val reason = reasonOf(parent, shard, result)
+                val existing = grouped[reason]
+                grouped[reason] = if (existing == null) {
+                    result.rank to 1
+                } else {
+                    minOf(existing.first, result.rank) to (existing.second + 1)
+                }
+            }
+            val reasons = grouped.entries.sortedBy { it.value.first }
+            val shown = reasons.take(MAX_PARTIAL_REASONS).joinToString("; ") { (reason, info) ->
+                "${reason.first} (${info.second}): ${reason.second.trimEnd('.')}"
+            }
+            val hidden = reasons.size - MAX_PARTIAL_REASONS
+            val suffix = if (hidden > 0) {
+                val noun = if (hidden == 1) "reason" else "reasons"
+                "; and $hidden more $noun."
+            } else {
+                "."
+            }
+            return "$taken of $total instances took the command. Retrying it with the same request id is safe, " +
+                "but an instance that refused it answers the same until its reason is dealt with. " +
+                "The others: $shown$suffix"
+        }
+
+        private fun reasonOf(parent: Command<*>, shard: Command<*>, result: CommandResult): Pair<String, String> =
+            if (result.status == CommandResult.Status.UNKNOWN) {
+                FrameworkCodes.COMMAND_UNKNOWN to UNKNOWN_STATUS_REASON
+            } else {
+                val error = checkNotNull(result.error) { "A result that did not succeed has an error." }
+                error.code to sanitizeText(error.message, parent, shard, result.ref)
+            }
+
+        private fun sanitizeError(
+            error: ErrorInfo,
+            parent: Command<*>,
+            shard: Command<*>,
+            resultRef: AggregateRef,
+        ): ErrorInfo {
+            val sanitized = sanitizeText(error.message, parent, shard, resultRef)
             return if (sanitized == error.message) {
                 error
             } else {
                 ErrorInfo(error.code, sanitized, error.violations, error.extensions)
             }
         }
+
+        private fun sanitizeText(
+            text: String,
+            parent: Command<*>,
+            shard: Command<*>,
+            resultRef: AggregateRef,
+        ): String = text
+            .replace(resultRef.toString(), parent.ref.toString())
+            .replace(shard.ref.toString(), parent.ref.toString())
+            .replace(resultRef.id, parent.ref.id)
+            .replace(shard.ref.id, parent.ref.id)
+            .replace(shard.requestId, parent.requestId)
+            .replace(shard.id, parent.id)
+
+        private const val UNKNOWN_RANK = 0
+        private const val FAILURE_RANK = 1
+        private const val REJECTION_RANK = 2
+        private const val MAX_PARTIAL_REASONS = 3
+        private const val TAKEN_EXTENSION = "taken"
+        private const val TOTAL_EXTENSION = "total"
+        private const val UNKNOWN_STATUS_REASON =
+            "answered with a status this node does not know; a peer is newer, so upgrade it."
     }
 }

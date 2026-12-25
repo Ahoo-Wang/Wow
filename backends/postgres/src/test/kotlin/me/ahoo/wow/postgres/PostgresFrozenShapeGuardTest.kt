@@ -43,8 +43,9 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.KeyChanges
-import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.ReservationRow
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.timer.Timer
@@ -56,15 +57,11 @@ import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.Statement
-import java.time.Clock
-import java.time.Instant
-import java.time.ZoneOffset
 import javax.sql.DataSource
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * Golden fail-on-change guard for every frozen PostgreSQL storage shape (#8631):
@@ -118,7 +115,7 @@ class PostgresFrozenShapeGuardTest {
         val payload = linkedMapOf<String, Any?>(
             "log_stream_write" to captureLogStreamWrite(),
             "access_walk_write" to sampleAccessWalkWrite(),
-            "reservation_hold_write" to captureReservationHoldWrite(),
+            "reservation_write" to captureReservationWrites(),
             "snapshot_json_write" to sampleSnapshotJsonWrite(),
             "timer_write" to captureTimerWrite(),
             "wire_enum_values" to linkedMapOf(
@@ -246,6 +243,7 @@ class PostgresFrozenShapeGuardTest {
                     ReservationKey("sys-lock", SYSTEM_LOCK.digestOf("L-1"), system = true)
                 ),
                 released = listOf(ReservationKey("order-no", ORDER_NO.digestOf("ORD-0"))),
+                hold = "hold-1",
             ),
         )
         PostgresLogRows(
@@ -254,19 +252,8 @@ class PostgresFrozenShapeGuardTest {
         return captured
     }
 
-    private fun captureReservationHoldWrite(): Map<String, Any?> {
-        val bound = linkedMapOf<Int, Any?>()
-        val row = mockk<ResultSet>(relaxed = true) {
-            var read = false
-            every { next() } answers { !read.also { read = true } }
-            every { getBoolean("mine") } returns true
-            every { getString("aggregate_tenant_id") } returns "t1"
-            every { getString("aggregate_id") } returns "ord-1"
-            every { getObject("expires_at") } returns 1_760_950_830_000L
-            every { getString("holds") } answers { "[${bound[7] as String}]" }
-            every { getInt("version") } returns 0
-        }
-        val statement = recordingPreparedStatement(resultSet = row) { index, value -> bound[index] = value }
+    private fun captureReservationWrites(): Map<String, Any?> {
+        val bound = mutableListOf<Map<Int, Any?>>()
         val connection = mockk<Connection>(relaxed = true) {
             answersSession()
             every { autoCommit } returns true
@@ -277,35 +264,29 @@ class PostgresFrozenShapeGuardTest {
                         every { executeQuery() } returns emptyResultSet()
                     }
                 } else {
-                    statement
+                    val parameters = linkedMapOf<Int, Any?>().also(bound::add)
+                    recordingPreparedStatement(updateCount = 1) { index, value -> parameters[index] = value }
                 }
             }
         }
         val dataSource = mockk<DataSource> { every { this@mockk.connection } returns connection }
-        val clock = Clock.fixed(Instant.ofEpochMilli(1_760_950_800_000L), ZoneOffset.UTC)
-        val store = PostgresReservationStore(
-            dataSource = dataSource,
-            clock = clock,
-            dispatcher = Dispatchers.Unconfined,
-            ddl = Ddl.NONE,
+        val store = PostgresReservationStore(dataSource, dispatcher = Dispatchers.Unconfined, ddl = Ddl.NONE)
+        val digest = ORDER_NO.digestOf("ORD-2026-001")
+        val owner = ORDER_TYPE.ref("t1", "ord-1")
+        val held = ReservationRow.first(
+            ReservationHold("hold-1", owner, "req-1", drawn = true, version = 1, expiresAt = 1_760_950_830_000L),
         )
         runBlocking {
-            store.reserve(
-                scope = ORDER_NO,
-                digest = ORDER_NO.digestOf("ORD-2026-001"),
-                owner = ORDER_TYPE.ref("t1", "ord-1"),
-                attempt = ReservationAttempt("att-1", "req-1", 1),
-                ttl = 30.seconds,
-            )
+            store.replace(ORDER_NO, digest, null, held)
+            store.replace(ORDER_NO, digest, held, ReservationRow.of(ORDER_NO, held).confirmed(owner, 1))
         }
+        val (insert, update) = bound
         return linkedMapOf(
-            "tenant_id" to bound[1],
-            "namespace" to bound[2],
-            "key_digest" to bound[3],
-            "aggregate_tenant_id" to bound[4],
-            "aggregate_id" to bound[5],
-            "expires_at" to bound[6],
-            "hold_json" to WowJson.mapper.readTree(bound[7] as String),
+            "tenant_id" to insert[1],
+            "namespace" to insert[2],
+            "key_digest" to insert[3],
+            "held" to insert[4],
+            "confirmed" to update[1],
         )
     }
 

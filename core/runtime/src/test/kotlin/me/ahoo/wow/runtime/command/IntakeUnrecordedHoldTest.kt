@@ -679,6 +679,8 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
 
         override suspend fun listByIncarnation(group: LeaseGroup) = inner.listByIncarnation(group)
 
+        override suspend fun services(group: String): Set<String> = inner.services(group)
+
         override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
             asked += checkpoints.filter { it.subscription == CommandIntake.NAME }.map { it.position }
             check(lost || !down || checkpoints.none { it.position > 0L }) { "The checkpoint store is unreachable." }

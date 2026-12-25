@@ -30,7 +30,9 @@ import kotlin.time.Duration.Companion.seconds
  * another (`wow.postgres.operation-timeout`) or the application's pool sets a shorter one; the schema's statements (format records, tables, indexes) have [DDL],
  * as an index built over a large table may take minutes. A call that times out loses its connection (pgjdbc closes
  * it, the pool replaces it) and fails as an I/O error: a transient failure, a write's outcome unknown. The queries
- * keep their own budget (`statement_timeout`) on the connections of their own data source.
+ * keep their own budget (`statement_timeout`) on the connections of their own data source, and their reads run
+ * interruptibly ([jdbcRead]) so a lost reply or a caller that leaves ends the read and its connection at the budget
+ * instead of waiting forever; their schema reads take the store's `operation-timeout`.
  *
  * Each transaction a store opens tells the server the same bound with `SET LOCAL` ([boundTransaction]):
  * its statements and lock waits stop a margin before the client gives up ([serverMillis]), and it may sit idle at most

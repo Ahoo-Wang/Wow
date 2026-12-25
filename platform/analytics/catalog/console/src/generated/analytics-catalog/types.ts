@@ -98,10 +98,10 @@ export interface DatasetDefinition {
   identity?: string | null;
   joins?: { accessMode?: null | JoinAccessMode; alias: string; allowUnmatched?: boolean; kind?: DatasetJoinKind; on: { left: string; right: string; }[]; }[];
   metrics?: DatasetMetric[];
-  rollups?: { alias: string; filters?: string[]; groupBy: { from: string; name: string; }[]; metrics: { from?: string | null; function: 'SUM' | 'COUNT' | 'MIN' | 'MAX'; name: string; }[]; sourceId: string; }[];
+  rollups?: { alias: string; filters?: string[]; groupBy: { from: string; name: string; }[]; metrics: { expression?: string | null; from?: string | null; function: 'SUM' | 'COUNT' | 'MIN' | 'MAX'; name: string; }[]; sourceId: string; unnests?: DatasetUnnest[]; }[];
   sources: { alias: string; sourceId: string; }[];
   subject: string;
-  unnests?: { alias: string; from: string; }[];
+  unnests?: DatasetUnnest[];
 }
 
 
@@ -263,6 +263,13 @@ export interface DatasetState {
   stillServing: boolean;
   title?: string | null;
   versions: { artifact: DatasetArtifact; definition: DatasetDefinition; }[];
+}
+
+
+/** - key: `analytics-catalog.DatasetUnnest` */
+export interface DatasetUnnest {
+  alias: string;
+  from: string;
 }
 
 
@@ -442,7 +449,19 @@ export interface SourceDrafted {
   engine: string;
   table: string;
   tableEngine: string;
+  tableReadMode?: null | TableReadMode;
+  tableReadProblem?: string | null;
   tableUuid: string;
+}
+
+
+/** - key: `analytics-catalog.SourcePathType` */
+export interface SourcePathType {
+  arrayDepth?: number;
+  format?: string | null;
+  kind: string;
+  path: string;
+  valueType?: string | null;
 }
 
 
@@ -501,6 +520,7 @@ export interface SourceState {
   kind: 'ANALYST' | 'WOW';
   missing: boolean;
   ownerColumn?: string | null;
+  pathTypes: SourcePathType[];
   pending: string[];
   references: SourceReference[];
   refusals: string[];
@@ -511,6 +531,8 @@ export interface SourceState {
   supersededFingerprints: string[];
   table: string;
   tableEngine: string;
+  tableReadMode?: null | TableReadMode;
+  tableReadProblem?: string | null;
   tableUuid: string;
   tenantColumn?: string | null;
   tenantless: boolean;
@@ -525,6 +547,8 @@ export interface SourceTableChanged {
   columns: SourceColumn[];
   reopened?: boolean;
   tableEngine: string;
+  tableReadMode?: null | TableReadMode;
+  tableReadProblem?: string | null;
   tableUuid: string;
 }
 
@@ -534,6 +558,9 @@ export interface SourceTableChanged {
  * - key: `analytics-catalog.source.SourceTableMissing`
  */
 export type SourceTableMissing = Record<string, unknown>;
+
+/** - key: `analytics-catalog.TableReadMode` */
+export type TableReadMode = 'DIRECT' | 'FINAL' | 'UNSUPPORTED';
 
 /** - key: `wow.result.CommandResult` */
 export interface WowCommandResult {
@@ -592,6 +619,7 @@ export interface WowEnrichmentAdopted {
   enrichment: WowEnrichment;
   fromAnalyst?: boolean;
   ownerColumn?: string | null;
+  pathTypes?: SourcePathType[];
   pending?: string[];
   references?: SourceReference[];
   sensitivity?: FieldSensitivity[];
@@ -599,6 +627,8 @@ export interface WowEnrichmentAdopted {
   supersededFingerprints?: string[];
   table: string;
   tableEngine: string;
+  tableReadMode?: null | TableReadMode;
+  tableReadProblem?: string | null;
   tableUuid: string;
   tenantColumn: string;
 }

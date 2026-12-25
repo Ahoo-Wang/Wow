@@ -15,6 +15,7 @@ package me.ahoo.wow.analytics.catalog.domain.source
 
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceKind
+import me.ahoo.wow.analytics.catalog.api.source.SourcePathType
 import me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
@@ -186,6 +187,12 @@ internal object SourceCatalogSync {
         return candidates.filter { CatalogTrust.isWithinLivenessWindow(it.row.writtenAt, newestAt) }
     }
 
+    /** Whether [table]'s physical identity, engine, read mode/problem, columns, or missing flag changed from [state]. */
+    fun tableChanged(state: SourceState, table: WarehouseTable): Boolean =
+        state.missing ||
+            listOf(state.tableUuid, state.tableEngine, state.tableReadMode, state.tableReadProblem, state.columns) !=
+            listOf(table.uuid, table.tableEngine, table.readMode, table.readProblem, table.columns)
+
     @Suppress("LongParameterList")
     private suspend fun holdCurrent(
         state: SourceState,
@@ -216,8 +223,17 @@ internal object SourceCatalogSync {
             SourceSensitivity.claimed(extraRows.flatMap { it.sensitive }, table.columns),
         )
         val events = buildList {
-            if (table.columns != state.columns || state.missing) {
-                add(SourceTableChanged(table.uuid, table.tableEngine, table.columns, reopened = false))
+            if (tableChanged(state, table)) {
+                add(
+                    SourceTableChanged(
+                        table.uuid,
+                        table.tableEngine,
+                        table.columns,
+                        reopened = false,
+                        tableReadMode = table.readMode,
+                        tableReadProblem = table.readProblem,
+                    ),
+                )
             }
             if (reasons != state.refusals || governedBy != state.governedBy || tightened.isNotEmpty()) {
                 add(WowEnrichmentRefused(reasons, governedBy, tightened))
@@ -254,6 +270,7 @@ internal object SourceCatalogSync {
         val governedBy = (policyClaims + ruleConflicts).distinct().sorted()
         val refusalReasons = live.refused.map { it.reason }.distinct().sorted()
         val extraRows = live.refused.map { it.row } + live.trusted.filter { it.fingerprint != chosen.fingerprint }
+        val pathTypes = effectivePathTypes(state, table, chosen, live.trusted)
         return adopted(
             state,
             AdoptionContext(
@@ -261,12 +278,42 @@ internal object SourceCatalogSync {
                 engine = catalog.engine,
                 table = table,
                 row = chosen,
+                pathTypes = pathTypes,
                 superseded = nextSuperseded,
                 refusals = refusalReasons,
                 governedBy = governedBy,
                 extraRows = extraRows,
             ),
         )
+    }
+
+    /**
+     * Preserves trusted `pathTypes` across rolling upgrades when an older Sink pod writes an empty `path_types`
+     * column for the exact same `(tableUuid, columns, declaredPaths)`: empty means unknown rather than untyped,
+     * preventing datasets from flapping between typed and text extraction during mixed-version rollouts.
+     */
+    private fun effectivePathTypes(
+        state: SourceState,
+        table: WarehouseTable,
+        chosen: CatalogRow,
+        trusted: List<CatalogRow>,
+    ): List<SourcePathType> {
+        if (chosen.pathTypes.isNotEmpty()) return chosen.pathTypes
+        val peer = trusted.filter {
+            it.pathTypes.isNotEmpty() &&
+                it.tableUuid == chosen.tableUuid &&
+                it.columns == chosen.columns &&
+                it.declaredPaths == chosen.declaredPaths
+        }.maxWithOrNull(CatalogTrust.ROW_ORDER)
+        if (peer != null) return peer.pathTypes
+        val canPreserveState = state.exists &&
+            state.kind == SourceKind.WOW &&
+            !state.enrichmentLost &&
+            state.tableUuid == table.uuid &&
+            state.describedColumns == chosen.columns &&
+            state.declaredPaths == chosen.declaredPaths &&
+            state.pathTypes.isNotEmpty()
+        return if (canPreserveState) state.pathTypes else emptyList()
     }
 
     private fun buildSuperseded(
@@ -291,25 +338,40 @@ internal object SourceCatalogSync {
         val engine: String,
         val table: WarehouseTable,
         val row: CatalogRow,
+        val pathTypes: List<SourcePathType>,
         val superseded: List<String>,
         val refusals: List<String>,
         val governedBy: List<String>,
         val extraRows: List<CatalogRow>,
     )
 
-    private fun follows(state: SourceState, table: WarehouseTable, row: CatalogRow, superseded: List<String>): Boolean =
+    private fun follows(
+        state: SourceState,
+        table: WarehouseTable,
+        row: CatalogRow,
+        pathTypes: List<SourcePathType>,
+        superseded: List<String>,
+    ): Boolean =
         state.kind == SourceKind.WOW && !state.enrichmentLost && !state.missing &&
             state.enrichment?.copy(writtenAt = "") == enrichmentOf(row).copy(writtenAt = "") &&
             listOf(
                 state.tableUuid,
+                state.tableEngine,
+                state.tableReadMode,
+                state.tableReadProblem,
                 state.columns,
                 state.declaredPaths,
+                state.pathTypes,
                 state.describedColumns,
                 state.supersededFingerprints,
             ) == listOf(
                 table.uuid,
+                table.tableEngine,
+                table.readMode,
+                table.readProblem,
                 table.columns,
                 row.declaredPaths,
+                pathTypes,
                 row.columns,
                 superseded,
             )
@@ -318,7 +380,7 @@ internal object SourceCatalogSync {
         val table = context.table
         val row = context.row
         val extraClaimed = SourceSensitivity.claimed(context.extraRows.flatMap { it.sensitive }, table.columns)
-        if (follows(state, table, row, context.superseded)) {
+        if (follows(state, table, row, context.pathTypes, context.superseded)) {
             val tightened = tightenedDelta(state.sensitivity, extraClaimed)
             val unchanged = context.refusals == state.refusals &&
                 context.governedBy == state.governedBy &&
@@ -353,6 +415,9 @@ internal object SourceCatalogSync {
             declaredPaths = row.declaredPaths,
             describedColumns = row.columns,
             supersededFingerprints = context.superseded,
+            tableReadMode = table.readMode,
+            tableReadProblem = table.readProblem,
+            pathTypes = context.pathTypes,
         )
         val hasRefusal = context.refusals.isNotEmpty() || context.governedBy.isNotEmpty() || tightened.isNotEmpty()
         return if (!hasRefusal) {

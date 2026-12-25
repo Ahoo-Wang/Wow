@@ -62,11 +62,10 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
         entry: SourcedEntry,
     ) {
         val throughOrdinal = worker.source.ordinalOf(entry)
-        val signaled = synchronized(worker) {
+        synchronized(worker) {
             worker.parking.retriedInRun(ref, startOrdinal, throughOrdinal)
             drainRetriedLocked(lane, startOrdinal, throughOrdinal)
         }
-        signalSkipped(signaled)
         if (!worker.holds.holdWhileRunning(ref, entry.position.sequence, worker.running.stop)) {
             worker.running.givenUp(ref)
             awaitCancellation()
@@ -75,17 +74,16 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
 
     /**
      * Called under `worker`'s monitor: removes and completes any live items already queued in [lane] whose ordinal lies
-     * in [fromOrdinal]..[throughOrdinal], returning those whose wait hops must be signaled once the monitor is released.
-     * What is held back up to there completes too: a retry that waits for the checkpoint to pass it handled it, or one
-     * before it did.
+     * in [fromOrdinal]..[throughOrdinal]. Their wait hops were already signalled by the retry that handled them
+     * (#10766). What is held back up to there completes too: a retry that waits for the checkpoint to pass it handled
+     * it, or one before it did.
      */
     fun drainRetriedLocked(
         lane: Lane<LaneItem>,
         fromOrdinal: Long,
         throughOrdinal: Long,
-    ): List<SourcedEntry> {
+    ) {
         worker.heldEntries.handledLocked(lane.ref, throughOrdinal)
-        val signaled = ArrayList<SourcedEntry>()
         val iterator = lane.items.iterator()
         while (iterator.hasNext()) {
             val queued = iterator.next()
@@ -93,18 +91,7 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
                 iterator.remove()
                 queued.observation?.also { queued.observation = null }?.skipped()
                 worker.completeLocked(queued.slot)
-                if (worker.hops.waitsHere(queued.entry)) {
-                    signaled += queued.entry
-                }
             }
-        }
-        return signaled
-    }
-
-    fun signalSkipped(entries: List<SourcedEntry>) {
-        if (entries.isEmpty()) return
-        worker.lanes.launch {
-            entries.forEach { worker.hops.signal(it, Result.success(HandledEntry.NOTHING), parked = false) }
         }
     }
 

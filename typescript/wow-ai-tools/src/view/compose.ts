@@ -40,9 +40,10 @@ import type {
   FieldDefinition,
 } from '@ahoo-wang/wow-view-engine';
 import type { ViewEngine, ViewRuntime } from '@ahoo-wang/wow-view-engine';
+import { definitionOnceDescribed } from '@ahoo-wang/wow-view-engine/spi';
 import type { CreateViewEngineToolsOptions } from './types.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
-import { collectDefinitionFields } from './definitionFields.js';
+import { collectDefinitionFields, currentPath } from './definitionFields.js';
 import { findLookupEngine } from './lookupOptions.js';
 import {
   RESOLVED_LABELS_SHRINK_STEPS,
@@ -179,36 +180,20 @@ function wrapToolWithObserver(
   };
 }
 
-function getDataDefinition(
-  engine: ViewEngine,
-  id: string | null | undefined,
-): DataViewDefinition | null {
-  if (!id) return null;
-  const def = engine.definitions.get(id);
-  return def?.kind === 'data' ? def : null;
-}
-
-function findMatchingDataDefinition(
+/** The id of the data definition registered for what `target` names. */
+function findMatchingDefinitionId(
   engine: ViewEngine,
   target: WowModelTarget,
   result: ToolJsonObject,
   resolveDefinitionId?: (target: WowModelTarget) => string | null,
-): DataViewDefinition | null {
+): string | undefined {
+  const dataDefs = [...engine.definitions.values()].filter(
+    (def): def is DataViewDefinition => def.kind === 'data',
+  );
+  const registered = (id: unknown) => dataDefs.find(def => def.id === id)?.id;
   const suggestion = isRecordObject(result.visualSuggestion)
     ? result.visualSuggestion
     : null;
-  const suggestedId =
-    suggestion && typeof suggestion.definitionId === 'string'
-      ? suggestion.definitionId
-      : null;
-  const bySuggested = getDataDefinition(engine, suggestedId);
-  if (bySuggested) return bySuggested;
-
-  if (resolveDefinitionId) {
-    const byResolver = getDataDefinition(engine, resolveDefinitionId(target));
-    if (byResolver) return byResolver;
-  }
-
   // Never by the bare aggregate name: two contexts may each have an `order`,
   // and one's options would name the other's keys. A host whose definitions
   // are registered otherwise says which one it is (`resolveDefinitionId`).
@@ -216,19 +201,14 @@ function findMatchingDataDefinition(
     `${target.context}.${target.name}`,
     `${target.kind}:${target.context}.${target.name}`,
   ];
-  for (const candidate of candidates) {
-    const byId = getDataDefinition(engine, candidate);
-    if (byId) return byId;
-  }
-
-  const dataDefs = [...engine.definitions.values()].filter(
-    (def): def is DataViewDefinition => def.kind === 'data',
+  return (
+    registered(suggestion?.definitionId) ??
+    registered(resolveDefinitionId?.(target)) ??
+    candidates.map(registered).find(id => id !== undefined) ??
+    candidates
+      .map(source => dataDefs.find(def => def.source === source)?.id)
+      .find(id => id !== undefined)
   );
-  for (const candidate of candidates) {
-    const bySource = dataDefs.find(def => def.source === candidate);
-    if (bySource) return bySource;
-  }
-  return null;
 }
 
 function extractAggregateTermsGroups(
@@ -262,7 +242,8 @@ function extractAggregateTermsGroups(
         ? `${innerScope}.${entry.field}`
         : undefined;
     const field =
-      scopedCandidate !== undefined && allFields.has(scopedCandidate)
+      scopedCandidate !== undefined &&
+      allFields.has(currentPath(definition, scopedCandidate))
         ? scopedCandidate
         : entry.field;
     groups.push({
@@ -344,13 +325,17 @@ function wrapAggregateWithResolveLabels(
         ]);
       }
 
-      const definition = findMatchingDataDefinition(
+      const definitionId = findMatchingDefinitionId(
         engine,
         target,
         rawResult,
         wowClientOpts.resolveDefinitionId,
       );
-      if (!definition) {
+      const definition =
+        definitionId === undefined
+          ? undefined
+          : await definitionOnceDescribed(engine, definitionId);
+      if (definition?.kind !== 'data') {
         return appendWarnings(rawResult, [
           `Could not resolve labels for ${target.kind} "${target.context}.${target.name}": no matching DataViewDefinition is registered in ViewEngine. Raw IDs remain in result rows.`,
         ]);

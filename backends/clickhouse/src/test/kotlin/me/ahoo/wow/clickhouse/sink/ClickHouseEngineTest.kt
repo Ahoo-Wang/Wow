@@ -91,4 +91,33 @@ class ClickHouseEngineTest {
             .isEqualTo(ClickHouseEngine("MergeTree", null, "", "", null))
         ClickHouseEngine.of("View", "", "", "").version.assert().isNull()
     }
+
+    @Test
+    fun `a Distributed table's sharding key should reference columns of the local sorting key only`() {
+        val distributed = state.copy(
+            table = "`db`.`shop__order__state_local`",
+            cluster = "'default'",
+            shardingKey = "sipHash64(tenant_id, aggregate_id)",
+        )
+        state.mismatch(distributed).assert().isNull()
+        state.mismatch(distributed.copy(shardingKey = "sipHash64(tenant_id)")).assert().isNull()
+        history.mismatch(
+            history.copy(
+                table = "`db`.`shop__order__state_events_local`",
+                cluster = "'default'",
+                shardingKey = "sipHash64(tenant_id, aggregate_id)",
+            ),
+        ).assert().isNull()
+
+        state.mismatch(distributed.copy(shardingKey = "sipHash64(id)")).assert()
+            .contains("sipHash64(id)", "[id]", "outside the local sorting key (tenant_id, aggregate_id)")
+        state.mismatch(distributed.copy(shardingKey = "sipHash64(owner_id)")).assert()
+            .contains("sipHash64(owner_id)", "[owner_id]", "outside the local sorting key")
+        state.mismatch(distributed.copy(shardingKey = "rand()")).assert()
+            .contains("unsupported sharding key (rand())")
+        state.mismatch(distributed.copy(shardingKey = null)).assert()
+            .contains("has no sharding key")
+        state.mismatch(ClickHouseEngine("Distributed", null, "", "", null)).assert()
+            .contains("Distributed table whose local table cannot be inspected")
+    }
 }

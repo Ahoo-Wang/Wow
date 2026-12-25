@@ -46,7 +46,6 @@ import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.manifest.CommandIndex
 import me.ahoo.wow.manifest.CommandRoutes
-import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.spi.SystemCommandGroups
@@ -135,12 +134,12 @@ internal class HttpCommandClient(
         when (val answer = transport.streamOrWhole(peer.http, Exchange.COMMAND)) {
             is Answer.Ok -> {
                 val results = when (val body = answer.value) {
-                    is StreamBody.Whole -> flow { emit(decode(peer.what, body.body)) }
+                    is StreamBody.Whole -> flow { emit(decode(peer, body.body)) }
                     is StreamBody.Lines -> streamResults(peer, body.lines)
                 }
-                emitAll(answer.open?.let { results.unlessOpen(it, peer.what) } ?: results)
+                emitAll(answer.open?.let { results.unlessOpen(it, peer) } ?: results)
             }
-            is Answer.Problem -> emit(answer.problem.result ?: throw answer.problem.exception(peer.what))
+            is Answer.Problem -> emit(answer.problem.result ?: throw peer.failure(answer.problem))
         }
     }
 
@@ -149,16 +148,16 @@ internal class HttpCommandClient(
      * cannot know (#10749): once one tells what came of it, all of them; else the first that says that its own attempt
      * committed nothing, or a stream without any, fails as that attempt, still unknown, as [wait] does.
      */
-    private fun Flow<CommandResult>.unlessOpen(open: PeerProblem, what: String): Flow<CommandResult> = flow {
+    private fun Flow<CommandResult>.unlessOpen(open: PeerProblem, peer: Sent): Flow<CommandResult> = flow {
         var told = false
         var empty = true
         collect { result ->
             empty = false
             told = told || PeerProblem.tellsOutcome(result)
-            if (!told && !PeerProblem.mayHaveCommitted(result)) throw open.exception(what)
+            if (!told && !PeerProblem.mayHaveCommitted(result)) throw peer.failure(open)
             emit(result)
         }
-        if (empty) throw open.exception(what)
+        if (empty) throw peer.failure(open)
     }
 
     /** The answer to [peer], or its refusal ([Sent.refused]), as its target would answer it, with nothing sent. */
@@ -182,22 +181,19 @@ internal class HttpCommandClient(
             }
             // A result is a stage's named event alone; unnamed (`message`) or newer events are skipped.
             .filter { event -> event.event in RESULTS }
-            .map { event -> decode(peer.what, event.data.toByteArray()) }
+            .map { event -> decode(peer, event.data.toByteArray()) }
             // Upstream of the collector: past an oversized line or event, or a lost connection, the outcome is unknown.
             .catch { lost ->
                 throw when (lost) {
-                    is ResponseTooLargeException ->
-                        PeerProblem.tooLarge(Exchange.COMMAND, lost).exception(peer.what)
-                    is IOException -> unknown(peer, lost).exception(peer.what)
+                    is ResponseTooLargeException -> peer.failure(PeerProblem.tooLarge(Exchange.COMMAND, lost))
+                    is IOException -> peer.failure(unknown(peer, lost))
                     else -> lost
                 }
             }
             .collect { emit(it) }
         when {
-            !ended -> throw unknown(peer, IOException("The stream ended without its end event."))
-                .exception(peer.what)
-
-            reason != COMPLETE -> throw endedFor(peer, reason).exception(peer.what)
+            !ended -> throw peer.failure(unknown(peer, IOException("The stream ended without its end event.")))
+            reason != COMPLETE -> throw peer.failure(endedFor(peer, reason))
         }
     }
 
@@ -227,8 +223,8 @@ internal class HttpCommandClient(
 
     /** The result [answer] holds, of whatever status, or the exception of a problem that holds none. */
     private fun resultOf(peer: Sent, answer: Answer<ByteArray>): CommandResult = when (answer) {
-        is Answer.Ok -> decode(peer.what, answer.value)
-        is Answer.Problem -> answer.problem.result ?: throw answer.problem.exception(peer.what)
+        is Answer.Ok -> decode(peer, answer.value)
+        is Answer.Problem -> answer.problem.result ?: throw peer.failure(answer.problem)
     }
 
     /**
@@ -237,19 +233,22 @@ internal class HttpCommandClient(
      * committed is unknown (`wow.command.unknown`), and it may be sent again with its request id alone (#10379).
      */
     private fun settled(peer: Sent, answer: Answer<ByteArray>): CommandResult = when (answer) {
-        is Answer.Ok -> decode(peer.what, answer.value).also { result ->
+        is Answer.Ok -> decode(peer, answer.value).also { result ->
             when (result.status) {
-                CommandResult.Status.REJECTED -> throw CommandRejectedException(result)
-                CommandResult.Status.UNKNOWN -> throw FrameworkErrors.problemOf(
-                    FrameworkCodes.COMMAND_UNKNOWN,
-                    "${peer.what} was answered with a status this client does not know, so whether it committed is " +
-                        "unknown: the peer is newer than this client, so upgrade it.",
-                    result,
+                CommandResult.Status.REJECTED -> throw CommandRejectedException(result, peer.requestId)
+                CommandResult.Status.UNKNOWN -> throw peer.failure(
+                    PeerProblem.of(
+                        FrameworkCodes.COMMAND_UNKNOWN,
+                        "The result has a status this client does not know, so whether the command committed is " +
+                            "unknown: the peer is newer than this client, so upgrade it.",
+                        IOException("The result has a status this client does not know."),
+                        result,
+                    ),
                 )
                 else -> Unit
             }
         }
-        is Answer.Problem -> throw answer.problem.exception(peer.what)
+        is Answer.Problem -> throw peer.failure(answer.problem)
     }
 
     /** The HTTP request of a command, with what a problem names it by. */
@@ -258,7 +257,13 @@ internal class HttpCommandClient(
         val what: String,
         /** The refusal of the command's id, which no path carries, or of its wait plan; null when it is sent. */
         val refused: CommandResult? = null,
-    )
+    ) {
+        /** The request id it goes with, given, derived or drawn: its headers', never a result's. */
+        val requestId: String get() = http.headers.getValue(WowHeaders.REQUEST_ID)
+
+        /** The exception [problem] of this command is thrown as, whatever met it: it names the [requestId] (#10682). */
+        fun failure(problem: PeerProblem): RuntimeException = problem.exception(what, requestId)
+    }
 
     private suspend fun peerRequestOf(request: CommandRequest<*>, plan: WaitPlan?): Sent {
         val context = currentCoroutineContext()
@@ -271,7 +276,7 @@ internal class HttpCommandClient(
         val target = if (targeted) TargetScope(targetTenant, request.targetScope?.scope) else null
         val root = (transport.mode as? ClientMode.Service)?.let { rootOf(target, it.service) }
         val id = request.aggregateId
-        val declared = declaredOf(command, type, root)
+        val declared = declaredOf(request, type, root)
         // A command whose body names its aggregate goes to its route without an id, the body naming the request's.
         val byId = id != null && declared.idProperty == null
         val route = routeOf(declared.name, byId, declared.routes(byId))
@@ -280,19 +285,20 @@ internal class HttpCommandClient(
         // else a new one. User mode has no root to mark it, and the peer's public port refuses an unmarked derived id:
         // a route call's is not taken there, so its command takes a new id and a retry of the call is decided again; a
         // decide function's is refused above (#9009).
-        val requestId = if (transport.mode is ClientMode.User) {
+        val given = if (transport.mode is ClientMode.User) {
             context.minusKey(RouteCallRequest).requestIdOf(request)
         } else {
             context.requestIdOf(request)
         }
-        val headers = headersOf(request, plan, target, requestId ?: ids.next())
+        val requestId = given ?: ids.next()
+        val headers = headersOf(request, plan, target, requestId)
         val body = if (command is NamedCommand) command.body else command
         val http = PeerRequest(
             context = type.context,
             path = CommandRoutes.pathOf(route, id?.takeIf { byId }?.let(HttpTransport::encode)),
             method = route.method,
             caller = caller,
-            call = root?.markingDerivedId(request.requestId == null && requestId != null),
+            call = root?.markingDerivedId(request.requestId == null && given != null),
             headers = headers,
             body = CommandBodies.of(declared.name, body, declared.idProperty, id),
             // A command with a wait is answered within it: the peer answers 504 at its end, so the request waits no
@@ -304,25 +310,22 @@ internal class HttpCommandClient(
         return Sent(http, "The command ${nameOf(command)} to $type${id?.let { "/$it" }.orEmpty()}", refused)
     }
 
-    /** The answer to [request], whose request id is [requestId] when it has one, refused for [refusal] with nothing sent. */
+    /** The answer to [request], whose request id is [requestId], refused for [refusal] with nothing sent. */
     private fun refusedOf(
         request: CommandRequest<*>,
         type: AggregateType,
         tenant: String,
-        requestId: String?,
+        requestId: String,
         refusal: ErrorInfo,
-    ): CommandResult {
-        val commandId = ids.next()
-        return HttpTransport.refusedCommand(
-            commandId,
-            requestId ?: commandId,
-            request.aggregateId?.let { type.ref(tenant, it) } ?: type.unassigned(tenant),
-            nameOf(request.command),
-            refusal.message,
-            System.currentTimeMillis(),
-            refusal.code,
-        )
-    }
+    ): CommandResult = HttpTransport.refusedCommand(
+        ids.next(),
+        requestId,
+        request.aggregateId?.let { type.ref(tenant, it) } ?: type.unassigned(tenant),
+        nameOf(request.command),
+        refusal.message,
+        System.currentTimeMillis(),
+        refusal.code,
+    )
 
     /**
      * Why a command of [type] waiting with [plan], whose path names its aggregate [pathId], is refused before it is
@@ -393,18 +396,19 @@ internal class HttpCommandClient(
     private class Declared(val name: String, val idProperty: String?, val routes: (byId: Boolean) -> RouteManifest?)
 
     /**
-     * [command] to [type] as its contract declares it: a [NamedCommand], once the Manifest of its peer declares it; a
-     * command object, as the contract on the class path names it. A peer described by its Manifest takes named commands
-     * alone, and a named command goes only to such a peer.
+     * The command of [request] to [type] as its contract declares it: a [NamedCommand], once the Manifest of its peer
+     * declares it; a command object, as the contract on the class path names it. A peer described by its Manifest takes
+     * named commands alone, and a named command goes only to such a peer.
      */
-    private suspend fun declaredOf(command: Any, type: AggregateType, call: CallWire?): Declared {
+    private suspend fun declaredOf(request: CommandRequest<*>, type: AggregateType, call: CallWire?): Declared {
+        val command = request.command
         val manifestPeer = described?.describes(type.context) == true
         if (command is NamedCommand) {
             requireUse(manifestPeer) {
                 "${type.context} is not described by its Manifest: a named command goes only to a context of " +
                     "wow.peers with contract: manifest."
             }
-            val declared = described.commandOf(command, type, caller, call)
+            val declared = described.commandOf(command, type, caller, call, request.requestId)
             val name = "$type.${declared.name}"
             requireSendable(name, declared.internal, call)
             return Declared(name, declared.idProperty) { CommandRoutes.routeOf(declared.routes, it) }
@@ -505,26 +509,30 @@ internal class HttpCommandClient(
         val RESPONSE_GRACE = 5.seconds
 
         /**
-         * The result [body] holds, the answer to [what]. An answer that holds none, or holds one of a format this
+         * The result [body] holds, the answer to [peer]. An answer that holds none, or holds one of a format this
          * client does not read, is the wire's or the peer's fault, as an answer that never came is:
          * `wow.command.unknown`, whether the command committed unknown, which the same request id may be sent again
          * for.
          */
-        fun decode(what: String, body: ByteArray): CommandResult = try {
+        fun decode(peer: Sent, body: ByteArray): CommandResult = try {
             CommandResults.read(body)
         } catch (invalid: JacksonException) {
-            throw PeerProblem.of(
-                FrameworkCodes.COMMAND_UNKNOWN,
-                "The answer holds no result (${invalid.javaClass.name}): whether the command committed is unknown.",
-                invalid,
-            ).exception(what)
+            throw peer.failure(
+                PeerProblem.of(
+                    FrameworkCodes.COMMAND_UNKNOWN,
+                    "The answer holds no result (${invalid.javaClass.name}): whether the command committed is unknown.",
+                    invalid,
+                ),
+            )
         } catch (unsupported: IllegalArgumentException) {
-            throw PeerProblem.of(
-                FrameworkCodes.COMMAND_UNKNOWN,
-                "The answer holds a result of a format this client does not read (${unsupported.message}): " +
-                    "whether the command committed is unknown.",
-                unsupported,
-            ).exception(what)
+            throw peer.failure(
+                PeerProblem.of(
+                    FrameworkCodes.COMMAND_UNKNOWN,
+                    "The answer holds a result of a format this client does not read (${unsupported.message}): " +
+                        "whether the command committed is unknown.",
+                    unsupported,
+                ),
+            )
         }
     }
 }

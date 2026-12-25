@@ -19,6 +19,7 @@ import {
   DEFAULT_SEARCH_MODE,
   includesValue,
   isFieldlessKind,
+  isWithheldField,
   without,
   AggregationGroupTypes,
   AggregationMetricTypes,
@@ -224,7 +225,8 @@ function narrowField(
           : { mask: described.sensitivity.mask }),
       },
     };
-  // A mask on either side masks: the definition may be older than the rule.
+  // What either side masks or withholds is masked or withheld: the definition
+  // may be older than the rule.
   else if (
     described.sensitivity?.mask &&
     next.sensitivity &&
@@ -233,6 +235,16 @@ function narrowField(
     next = {
       ...next,
       sensitivity: { ...next.sensitivity, mask: described.sensitivity.mask },
+    };
+  else if (
+    described.sensitivity &&
+    next.sensitivity &&
+    isWithheldField(described) &&
+    !isWithheldField(next)
+  )
+    next = {
+      ...next,
+      sensitivity: { ...next.sensitivity, level: described.sensitivity.level },
     };
   if (described.project === false) {
     context.findings.push(

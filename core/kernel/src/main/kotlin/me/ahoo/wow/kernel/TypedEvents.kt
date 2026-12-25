@@ -33,11 +33,12 @@ suspend fun <S, E : Any, C : SubscriptionContext, R> eachEvent(
     context: C,
     handle: suspend (StateTypedEvent<S, E>, C) -> R,
 ): List<R> = stream.events.withIndex().filter { type.isInstance(it.value) }.map { (index, _) ->
-    handle(StateTypedEvent.of(stream, index), invocationOf(context, index)).also { returned ->
+    val position = stream.positionOf(index)
+    handle(StateTypedEvent.of(stream, index), invocationOf(context, position)).also { returned ->
         if (context is ExecutionSagaContext) {
             when (returned) {
-                is Iterable<*> -> context.returned(returned, index)
-                is CommandRequest<*> -> context.returned(listOf(returned), index)
+                is Iterable<*> -> context.returned(returned, position)
+                is CommandRequest<*> -> context.returned(listOf(returned), position)
             }
         }
     }

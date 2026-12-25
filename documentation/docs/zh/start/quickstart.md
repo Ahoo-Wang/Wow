@@ -358,7 +358,7 @@ class Teller(private val commands: CommandClient) {
 
 准备把项目纳入团队正式仓库时，可以按需开启以下能力：
 
-- **在 CI 中锁住接口契约：** `./gradlew build` 会执行 `checkWowManifest`，将 `build/wow/manifest.json` 与提交在仓库里的 `manifest/baseline.json` 对比，防止意外引入破坏性变更。首次建好领域模型后执行一次并提交基线即可：
+- **在 CI 中锁住接口契约：** `./gradlew build` 会执行 `checkWowManifest`，将 `build/wow/manifest.json` 与提交在仓库里的 `manifest/baseline.json` 对比，防止意外引入破坏性变更（在未设置 `CI` 的本地构建中，若基线缺失，`checkWowManifest` 会先写出该文件但仍判失败，方便你评审并提交后重跑）。你也可以直接执行一次记录并提交基线：
 
 ```bash
 ./gradlew updateWowManifestBaseline

@@ -16,8 +16,6 @@ package me.ahoo.wow.postgres.query
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AggregationQuery
@@ -27,7 +25,8 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.autoCommitted
-import me.ahoo.wow.postgres.inTransaction
+import me.ahoo.wow.postgres.inReadTransaction
+import me.ahoo.wow.postgres.jdbcRead
 import me.ahoo.wow.postgres.snapshot.PostgresOperators
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.BackendPage
@@ -62,9 +61,10 @@ import javax.sql.DataSource
  * projection is applied to each record as it is read.
  *
  * Every read runs in a read-only transaction of its own under `SET LOCAL statement_timeout` of the admitted timeout;
- * PostgreSQL cancelling it there is a [StorageTimeoutException]. The transaction reads one snapshot (`REPEATABLE
- * READ`), so a read of two statements, a keyset window in two parts or an offset page with its total, answers as of
- * one moment. JDBC calls run on [dispatcher], virtual threads by default. A table not created yet (no snapshot of the
+ * PostgreSQL cancelling it there is a [StorageTimeoutException], and the read runs interruptibly ([jdbcRead]) on
+ * [dispatcher], virtual threads by default, so a lost reply or a caller that leaves ends the read and its connection
+ * at once. The transaction reads one snapshot (`REPEATABLE READ`), so a read of two statements, a keyset window in two
+ * parts or an offset page with its total, answers as of one moment. A table not created yet (no snapshot of the
  * aggregate type was saved, no stream appended) holds no records: every primitive answers as over an empty table, as
  * the provisional facts of [PostgresQuerySchemaAdapter] describe it.
  */
@@ -107,21 +107,19 @@ class PostgresQueryBackend internal constructor(
             }
         }
         read.forEach { emit(it) }
-    }.flowOn(dispatcher)
+    }
 
     override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage =
-        withContext(dispatcher) {
-            when (window) {
-                is PageWindow.Offset -> offset(query, window)
-                is PageWindow.Keyset -> keyset(query, window)
-            }
+        when (window) {
+            is PageWindow.Offset -> offset(query, window)
+            is PageWindow.Keyset -> keyset(query, window)
         }
 
     /**
      * An offset page and, when asked, its total, of the transaction's one snapshot: the total counts the rows the page
      * was read from, whatever commits between the two statements.
      */
-    private fun offset(query: AdmittedQuery<Queryable<*>>, window: PageWindow.Offset): BackendPage {
+    private suspend fun offset(query: AdmittedQuery<Queryable<*>>, window: PageWindow.Offset): BackendPage {
         val statement = records.page(query, window)
         val count = if (window.withTotal) {
             records.count(
@@ -144,7 +142,7 @@ class PostgresQueryBackend internal constructor(
      * whose first key is `NULL`, only runs when the first does not fill the window, for the rows left. Both read the
      * transaction's one snapshot, so no row is in both, whatever commits between them (#7589).
      */
-    private fun keyset(query: AdmittedQuery<Queryable<*>>, window: PageWindow.Keyset): BackendPage {
+    private suspend fun keyset(query: AdmittedQuery<Queryable<*>>, window: PageWindow.Keyset): BackendPage {
         val statements = records.keyset(query, window)
         val projection = query.query.projection
         val keys = query.query.sort.size
@@ -161,9 +159,9 @@ class PostgresQueryBackend internal constructor(
         }
     }
 
-    override suspend fun count(query: AdmittedQuery<CountQuery>): Long = withContext(dispatcher) {
+    override suspend fun count(query: AdmittedQuery<CountQuery>): Long {
         val statement = records.count(query, query.query.filter, query.query.limit?.let { it + 1L })
-        transaction(query.timeout, { 0L }) { connection -> count(connection, statement) }
+        return transaction(query.timeout, { 0L }) { connection -> count(connection, statement) }
     }
 
     override fun aggregate(query: AdmittedQuery<AggregationQuery>, window: GroupWindow): Flow<ObjectNode> = flow {
@@ -175,7 +173,7 @@ class PostgresQueryBackend internal constructor(
             read(connection, statement) { group(it, groups, metrics) }
         }
         read.forEach { emit(it) }
-    }.flowOn(dispatcher)
+    }
 
     /** One group's row: its keys under their aliases, then each metric, in the query's order. */
     private fun group(
@@ -203,17 +201,20 @@ class PostgresQueryBackend internal constructor(
      * ([queryFailure]). It commits when [block] returns and rolls back when it throws. A table that does not exist yet
      * is empty: the answer is [missing]'s, unless [missed] refuses it.
      */
-    private inline fun <T> transaction(timeout: Duration?, missing: () -> T, block: (Connection) -> T): T = try {
-        dataSource.autoCommitted(readCommitted = false) { connection ->
-            inTransaction(connection, timeout?.let(::statementTimeout), readOnly = true) { bound ->
-                block(bound)
+    private suspend fun <T> transaction(timeout: Duration?, missing: () -> T, block: (Connection) -> T): T =
+        dispatcher.jdbcRead {
+            try {
+                dataSource.autoCommitted(readCommitted = false) { connection ->
+                    inReadTransaction(connection, timeout?.let(::statementTimeout)) { bound ->
+                        block(bound)
+                    }
+                }
+            } catch (error: SQLException) {
+                if (error.sqlState != UNDEFINED_TABLE) throw queryFailure(error, timeout)
+                missed()
+                missing()
             }
         }
-    } catch (error: SQLException) {
-        if (error.sqlState != UNDEFINED_TABLE) throw queryFailure(error, timeout)
-        missed()
-        missing()
-    }
 
     private fun <T> read(connection: Connection, statement: SqlStatement, map: (ResultSet) -> T): List<T> =
         statement.prepare(connection).use { prepared ->

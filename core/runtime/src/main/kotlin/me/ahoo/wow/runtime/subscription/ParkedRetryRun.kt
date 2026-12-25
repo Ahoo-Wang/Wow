@@ -23,9 +23,9 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 /**
  * The retry of a parked aggregate in its lane, which [SubscriptionWorker.retry] queues there: it streams the
  * aggregate's entries from where it is parked, handles them in order without materializing the whole history
- * ([RetryWalk]), and resolves the ledger entry, or parks the aggregate again from the entry that still fails. The park
- * state is the worker's ([parking]), read and changed under the worker's monitor ([lock]), as the worker's own paths
- * do.
+ * ([RetryWalk]), does what the subscription does after them ([Subscription.afterRetry]), and resolves the ledger entry,
+ * or parks the aggregate again from the entry that still fails. The park state is the worker's ([parking]), read and
+ * changed under the worker's monitor ([lock]), as the worker's own paths do.
  */
 internal class ParkedRetryRun(
     private val subscription: Subscription,
@@ -40,9 +40,9 @@ internal class ParkedRetryRun(
     /** Waits for the stored checkpoint to pass an unrecorded entry before running the next (#8967). */
     private val awaitUnrecorded: suspend (AggregateRef, Lane<LaneItem>, Long, SourcedEntry) -> Unit,
     /** Completes live copies already queued in the lane up to an unrecorded entry before returning to hold (#8967). */
-    private val drainRetried: (Lane<LaneItem>, Long, Long) -> List<SourcedEntry>,
-    /** Signals wait hops of drained skipped live entries outside the monitor (#8967). */
-    private val signalSkipped: (List<SourcedEntry>) -> Unit,
+    private val drainRetried: (Lane<LaneItem>, Long, Long) -> Unit,
+    /** Signals wait hops for entries this retry handles, passes over, or stops at (#10766). */
+    private val hops: WaitHops,
     /** Records the highest ordinal handled by a retry on a repeating source so later duplicates stay skipped (#8426). */
     private val rememberRetried: (AggregateRef, Long) -> Unit,
     /** What the worker holds back, released when a retry's parking is gone that the worker did not hold (#10760). */
@@ -71,9 +71,10 @@ internal class ParkedRetryRun(
                         return heldUnread(ref, item, pass.named())
                     }
                 }
+                stoppedAt = stoppedAt ?: pass.ended()
                 // And past those another worker of the partition held back behind the parking meanwhile (#10760).
                 while (stoppedAt == null && !pass.resolved()) {
-                    stoppedAt = walk.run(source.retryEntries(pass.readOnFrom()), pass::step)
+                    stoppedAt = walk.run(source.retryEntries(pass.readOnFrom()), pass::step) ?: pass.ended()
                 }
                 stoppedAt
             } catch (gone: UnrecoverableException) {
@@ -124,6 +125,9 @@ internal class ParkedRetryRun(
         /** The last entry it read. */
         private var last: SourcedEntry? = null
 
+        /** Whether it handled an entry since [ended] did what comes after them. */
+        private var owing = false
+
         /**
          * [parked], by the failure time the ledger holds it at: another once it went from there behind this worker,
          * which put it back ([WorkerParkCoordinator.putBack]) at its first revision. What the retry writes names it.
@@ -160,6 +164,7 @@ internal class ParkedRetryRun(
         suspend fun step(entry: SourcedEntry): Throwable? {
             last = entry
             if (!subscription.takes(entry.stream) || passesOver(entry)) {
+                hops.signal(entry, Result.success(HandledEntry.NOTHING))
                 return null
             }
             unrecorded?.let { pending ->
@@ -167,11 +172,27 @@ internal class ParkedRetryRun(
                 parked = writes.advance(named(), entry)
                 unrecorded = null
             }
+            owing = true
             val handled = handling.handle(entry, lane, parkedRetry = true)
+            if (handled.isSuccess) {
+                hops.signal(entry, handled)
+            }
             if (handled.getOrNull()?.unrecorded == true) {
                 unrecorded = entry
             }
             return handled.exceptionOrNull()
+        }
+
+        /**
+         * Does what the subscription does once the entries read are handled ([Subscription.afterRetry]), the parking
+         * still on the ledger, so a retry cut short before does it when it runs again; nothing when a read on found no
+         * other. Its failure stops the retry at the last entry.
+         */
+        suspend fun ended(): RetryStopped? {
+            val entry = last?.takeIf { owing } ?: return null
+            owing = false
+            val failure = handling.afterRetry(entry, lane).exceptionOrNull() ?: return null
+            return RetryStopped(entry, failure, source.sourcePosition(entry))
         }
 
         /** Where it reads on from (#9782): the last entry it read, which the walk passes over as a copy. */
@@ -194,16 +215,15 @@ internal class ParkedRetryRun(
             pass.item.result.complete(RetryOutcome.PARKED)
             return null
         }
-        val signaled = synchronized(lock) {
+        synchronized(lock) {
             // As the ledger held it, for the marks ([ResolutionMarks]).
             parking.resolved(ref, pass.removed ?: pass.parked)
             retried?.let {
                 parking.retried(ref, it.ordinal, it.sequence)
                 rememberRetried(ref, it.ordinal)
             }
-            pass.unrecorded?.let { drainRetried(pass.lane, Long.MIN_VALUE, source.ordinalOf(it)) }.orEmpty()
+            pass.unrecorded?.let { drainRetried(pass.lane, Long.MIN_VALUE, source.ordinalOf(it)) }
         }
-        signalSkipped(signaled)
         pass.item.result.complete(RetryOutcome.RESOLVED)
         return pass.unrecorded?.position?.sequence
     }
@@ -254,8 +274,9 @@ internal class ParkedRetryRun(
     }
 
     /**
-     * Persists a retry or replay that stopped at [stopped], restores its parked state, completes [item], and emits
-     * a live-park notice after state restoration when a replay created a new parking (#8119).
+     * Persists a retry or replay that stopped at [stopped], restores its parked state, completes [item], emits a
+     * live-park notice after state restoration when a replay created a new parking (#8119), and signals [stopped]'s
+     * wait hop with its failure or rejection (#10766).
      */
     private suspend fun finishStopped(
         ref: AggregateRef,
@@ -284,6 +305,7 @@ internal class ParkedRetryRun(
         if (item.replay && changed) {
             tellParked(reparked)
         }
+        hops.signal(stopped.entry, Result.failure(stopped.failure))
         return reparked
     }
 

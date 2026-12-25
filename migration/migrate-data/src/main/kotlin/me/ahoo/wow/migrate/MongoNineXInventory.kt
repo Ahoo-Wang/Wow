@@ -71,9 +71,10 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
                 events = events.filter { it.first.aggregate() == aggregate && it.first.textOrNull(EVENT_NAME) != null }
                     .associate { (id, count) -> id.eventType() to count },
                 commands = ofAggregate.mapNotNull { (id, count) ->
-                    id.command().takeIf { it.isNotBlank() }?.let { it to count }
+                    id.commandName()?.takeIf { it.isNotBlank() }?.let { it to count }
                 }.summed(),
-                streamsWithoutCommand = ofAggregate.filter { it.first.command().isBlank() }.sumOf { it.second },
+                streamsWithoutCommand = ofAggregate.filter { it.first.commandName()?.isBlank() == true }
+                    .sumOf { it.second },
                 streamEventTypes = shapes.getValue(aggregate),
                 refusedIds = refused[aggregate].orEmpty(),
                 tenantless = tenantless[aggregate].orEmpty(),
@@ -227,21 +228,33 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
             .mapValues { (_, ids) -> ids.groupBy({ it.first }) { it.second }.mapValues { it.value.sum() } }
 
     /**
-     * Refuses [group], streams whose context or aggregate name is none, blank or no text, naming the first: every walk
-     * reads the streams of an aggregate, so none would read these.
+     * Refuses [group], streams whose context or aggregate name is none, blank or no text, naming the first: the walk
+     * filters by [CONTEXT_NAME] alone, so a stream without one is never read, and one without an [AGGREGATE_NAME]
+     * stops the import when it reads it.
      */
     private fun requireAggregate(collection: MongoCollection<Document>, group: Document) {
         val (key, field) = listOf("context" to CONTEXT_NAME, "aggregate" to AGGREGATE_NAME)
             .firstOrNull { (key, _) -> group.textOrNull(key).isNullOrBlank() } ?: return
         val stream = collection.find(Filters.eq(field, group[key])).projection(Document(NineXMongoFields.ID, 1)).first()
+        val effect =
+            if (field == CONTEXT_NAME) "so the import would never read it" else "and the import would stop at it"
         throw MigrationException(
             "9.x stream ${stream?.get(NineXMongoFields.ID)} of ${collection.namespace.collectionName} has no $field " +
-                "that is a text, so the import would never read it; correct it in the 9.x store, or remove the stream.",
+                "that is a text, $effect; correct it in the 9.x store, or remove the stream.",
         )
     }
 
-    /** The command a group of streams records, a number's text too, as the stream's headers read it; blank for none. */
-    private fun Document.command(): String = get("command")?.toString().orEmpty()
+    /**
+     * The command a group of streams records: a string, or a number or boolean as its text, matching [NineXStream];
+     * empty when it records none; null for an object, array, date, binary or other non-scalar, left to the stream's own
+     * check or skipped when the instance is excluded.
+     */
+    private fun Document.commandName(): String? = when (val value = get("command")) {
+        null -> ""
+        is String -> value
+        is Number, is Boolean -> value.toString()
+        else -> null
+    }
 
     private fun Document.aggregate(): NineXAggregate = NineXAggregate(getString("context"), getString("aggregate"))
 

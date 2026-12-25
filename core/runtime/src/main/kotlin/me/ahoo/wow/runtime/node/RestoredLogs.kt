@@ -26,8 +26,9 @@ import me.ahoo.wow.runtime.subscription.Subscription
  */
 internal object RestoredLogs {
     /**
-     * Refuses the start when a context's log group has a registered subscription's checkpoint past its log's head
-     * (#8764), and when what a sink of its [subscriptions], by context, wrote comes from a commit its log no longer
+     * Refuses the start when a context's log group has no checkpoint under this service while another service holds
+     * checkpoints under the same group name (#10697), when a registered subscription's checkpoint is past its log's
+     * head (#8764), or when what a sink of its [subscriptions], by context, wrote comes from a commit its log no longer
      * holds (#10449): every such sink and partition named, for the operator to clear in one stop.
      */
     suspend fun requireNoneBehind(subscriptions: Map<ContextNode, List<Subscription>>) {

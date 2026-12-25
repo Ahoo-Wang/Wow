@@ -44,6 +44,9 @@ class InMemoryCheckpointStore : CheckpointStore {
         .map { (each, kept) -> each.incarnation to kept.list() }
         .toMap()
 
+    override suspend fun services(group: String): Set<String> =
+        groups.keys.filter { it.group.name == group }.mapTo(HashSet()) { it.group.service }
+
     override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
         if (checkpoints.isEmpty()) return
         groups.compute(group) { _, kept -> (kept ?: GroupCheckpoints()).also { it.save(checkpoints) } }

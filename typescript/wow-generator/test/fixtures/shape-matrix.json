@@ -150,7 +150,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -515,7 +515,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -860,7 +860,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -1240,7 +1240,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -1594,7 +1594,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -1948,7 +1948,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -2302,7 +2302,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -2662,7 +2662,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -3022,7 +3022,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -3378,7 +3378,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -3750,7 +3750,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -4118,7 +4118,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -4469,7 +4469,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -4815,7 +4815,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -5189,7 +5189,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -5542,7 +5542,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -5936,7 +5936,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -6289,7 +6289,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -6652,7 +6652,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -7005,7 +7005,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -7356,7 +7356,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -7709,7 +7709,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -8092,7 +8092,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },
@@ -8519,7 +8519,7 @@
       {
         "code": "wow.command.unknown",
         "status": 503,
-        "description": "Whether the command committed is unknown; retrying with the same request id is safe.",
+        "description": "Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe.",
         "retry": "same-request",
         "retryAfter": 1
       },

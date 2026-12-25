@@ -39,6 +39,7 @@ class CommandIndex(manifests: List<Manifest>) {
      * aggregate.
      */
     private val commandsByClass = HashMap<String, LinkedHashMap<String, String>>()
+    private val derivedNamesByClass = HashMap<String, LinkedHashMap<String, String>>()
     private val schemasByCommand = HashMap<String, String>()
     private val classesByCommand = HashMap<String, String>()
     private val classesBySchema = HashMap<String, String>()
@@ -70,6 +71,10 @@ class CommandIndex(manifests: List<Manifest>) {
                         schemasByCommand.putIfAbsent(type, command.schema)
                         schemaClassName(command.schema, manifest.defs)?.let { binary ->
                             commandsByClass.getOrPut(binary, ::LinkedHashMap).putIfAbsent(target, type)
+                            val derived = command.aliases.firstOrNull()?.let { alias ->
+                                if ('.' in alias) alias else "$target.$alias"
+                            } ?: type
+                            derivedNamesByClass.getOrPut(binary, ::LinkedHashMap).putIfAbsent(target, derived)
                             classesByCommand.putIfAbsent(type, binary)
                         }
                     }
@@ -108,6 +113,14 @@ class CommandIndex(manifests: List<Manifest>) {
      */
     fun commandTypeOf(target: String, type: Class<*>): String? =
         commandsByClass[type.name]?.get(target)
+
+    /**
+     * The canonical command name used in derived request ids for [type] on [target] (`context.aggregate`): the
+     * command's first alias (qualified with [target] when it contains no dot), else its current full type name; null
+     * when [target] decides no command of [type].
+     */
+    fun derivedNameOf(target: String, type: Class<*>): String? =
+        derivedNamesByClass[type.name]?.get(target)
 
     /**
      * The full type name of the system command [name] (`wow.lifecycle.DeleteAggregate`, a [SystemCommands] name) on the

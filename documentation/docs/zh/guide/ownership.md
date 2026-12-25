@@ -49,7 +49,7 @@ class Product(private val state: ProductState) {
 - **租户级调用方**（无 `ownerId`，如员工）可触及同租户、同空间的全部聚合，具体动作权限由动作级授权器（`CommandAuthorizer` / CoSec）决定（[授权命令](../operate/security#authorize-commands)）。
 - **`TENANT` 聚合**不记录所有者（只校验空间），谁能修改完全由动作级授权器控制。
 
-关于同租户内的 `Wow-Request-Id`：重复提交结果仅返回给在该次提交前有权访问该聚合的调用方；其他所有者复用同一 ID 会收到 `404`。若连请求 ID 是否存在也不允许在同租户内被推断，请用 `SecureRandom` 生成请求 ID（[重试与幂等矩阵](../reference/retry-and-idempotency#wow-request-id-deduplication-and-idempotency)）。
+关于同租户内的 `Wow-Request-Id`：重复提交结果仅返回给在该次提交前有权访问该聚合的调用方，且仅针对该聚合（发往其他聚合返回 `409 wow.command.request-id-reused`，但若同一请求由 `CommandTransformer` 选定聚合且授权器允许调用方在该已提交聚合上执行原命令，仍返回原提交，见[在转换器中拒绝](./rejections#reject-in-a-transformer)）；其他所有者复用同一 ID 会收到 `404`。若连请求 ID 是否存在也不允许在同租户内被推断，请用 `SecureRandom` 生成请求 ID（[重试与幂等矩阵](../reference/retry-and-idempotency#wow-request-id-deduplication-and-idempotency)）。
 
 ## 谁能读取它 {#who-reads-it}
 

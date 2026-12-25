@@ -29,14 +29,8 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.RequestLookup
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
-import me.ahoo.wow.spi.reservation.Reservation
-import me.ahoo.wow.spi.reservation.ReservationAttempt
-import me.ahoo.wow.spi.reservation.ReservationHold
-import me.ahoo.wow.spi.reservation.ReservationLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
-import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.store.Opened
@@ -69,7 +63,7 @@ internal class FakeStorage {
     val leases = LinkedHashMap<Pair<LeaseGroup, Int>, Lease>()
     val members = ArrayList<Member>()
     val parked = HashMap<Pair<SubscriptionId, AggregateRef>, ParkedAggregate>()
-    val reservations = HashMap<Pair<String, String>, Reservation>()
+    val reservations = HashMap<Pair<ReservationScope, String>, String>()
 
     /** Holds what [other] holds, and nothing else. */
     fun become(other: FakeStorage) {
@@ -323,6 +317,12 @@ internal class FakeStore(
                     .mapValues { (_, entries) -> entries.map { (key, at) -> Checkpoint.of(key.first, key.second, at) } }
                     .filterValues { it.isNotEmpty() }
                     .mapKeys { (each, _) -> each.incarnation }
+
+            override suspend fun services(group: String): Set<String> =
+                storage.checkpoints
+                    .filter { (each, entries) -> each.group.name == group && entries.isNotEmpty() }
+                    .keys
+                    .mapTo(HashSet()) { it.group.service }
         },
     )
 
@@ -367,46 +367,22 @@ internal class FakeStore(
         object : ReservationStore by unused() {
             private fun made(scope: ReservationScope) = made(structureOf(StorePort.RESERVATIONS, scope.type))
 
-            override suspend fun reserve(
+            override suspend fun read(scope: ReservationScope, digest: String, majority: Boolean): String? {
+                made(scope)
+                return storage.reservations[scope to digest]
+            }
+
+            override suspend fun replace(
                 scope: ReservationScope,
                 digest: String,
-                owner: AggregateRef,
-                attempt: ReservationAttempt,
-                ttl: Duration,
-            ): ReserveOutcome {
+                before: String?,
+                after: String?,
+            ): Boolean {
                 made(scope)
-                val held = storage.reservations[scope.namespace to digest]
-                if (held != null && held.owner != owner) return ReserveOutcome.Held.of(held)
-                val expiresAt = config.clock.millis() + ttl.inWholeMilliseconds
-                val reserved = held ?: Reservation.of(
-                    scope,
-                    digest,
-                    owner,
-                    expiresAt,
-                    listOf(ReservationHold.of(attempt, expiresAt)),
-                )
-                storage.reservations[scope.namespace to digest] = reserved
-                return ReserveOutcome.Reserved.of(reserved)
+                val held = storage.reservations[scope to digest] == before
+                if (held) storage.reservations[scope to digest] = checkNotNull(after) { "A sample deletes no row." }
+                return held
             }
-
-            override suspend fun confirm(
-                scope: ReservationScope,
-                digest: String,
-                owner: AggregateRef,
-                version: Int,
-            ): ConfirmOutcome {
-                made(scope)
-                storage.reservations[scope.namespace to digest] = Reservation.of(scope, digest, owner, null)
-                return ConfirmOutcome.Confirmed
-            }
-
-            override suspend fun find(scope: ReservationScope, digest: String): Reservation? {
-                made(scope)
-                return storage.reservations[scope.namespace to digest]
-            }
-
-            override suspend fun lookup(scope: ReservationScope, digest: String): ReservationLookup =
-                find(scope, digest)?.let { ReservationLookup.Live.of(it) } ?: ReservationLookup.Absent
         },
     )
 

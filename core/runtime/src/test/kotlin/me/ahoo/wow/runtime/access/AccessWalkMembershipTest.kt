@@ -37,6 +37,7 @@ import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A node's membership in the access walks means that it is alive (#7452): it is heartbeated on a timer of its own from
@@ -125,6 +126,40 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
             history(log, "d-1").toSet().assert().containsExactly(access("HR"))
             history(log, "d-2").toSet().assert().containsExactly(access("LEGAL"))
             later.stop()
+        }
+
+    @Test
+    fun `a version walks the history over that another left, whether that one ran for a second or a minute`() =
+        runTest(timeout = 1.minutes) {
+            for (ran in listOf(1.seconds, 5.seconds, 20.seconds, 60.seconds)) {
+                for (back in listOf(1.seconds, 15.seconds, 35.seconds)) {
+                    val leases = leases()
+                    val log = InMemoryEventLog()
+                    // A deployment and its rollback, every node of one version stopped before the first of the next.
+                    val versions = listOf(
+                        Triple(model, 60.seconds, 1.seconds),
+                        Triple(raised, ran, back),
+                        Triple(model, 60.seconds, 1.seconds),
+                    )
+                    versions.forEachIndexed { index, (version, up, apart) ->
+                        val node = node(log, version, "n-$index", leases)
+                        node.enter(backgroundScope)
+                        node.start(backgroundScope)
+                        val command = Command("c-$index", "r-$index", type.ref("tenant", "d-$index"), Move("sales"))
+                        Kernel(log).execute(version, command)
+                        delay(up)
+                        node.stop()
+                        delay(apart)
+                    }
+                    log.walk(type)!!.let {
+                        it.schema.assert().isEqualTo(AccessSchema.of(model))
+                        it.completed.assert().isTrue()
+                    }
+                    (0..2).flatMap { history(log, "d-$it") }.map { it!!["department"] }.assert()
+                        .describedAs("the later version up for $ran, the earlier back $back after")
+                        .containsExactly("sales", "sales", "sales")
+                }
+            }
         }
 
     @Test

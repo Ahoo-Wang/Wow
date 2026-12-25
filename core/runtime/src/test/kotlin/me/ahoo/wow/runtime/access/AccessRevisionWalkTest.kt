@@ -26,6 +26,7 @@ import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
+import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -131,6 +132,38 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
                 it.completed.assert().isTrue()
             }
             history(log, "d-1").assert().containsExactly(access("LEGAL"), access("LEGAL"))
+        }
+
+    @Test
+    fun `a revision raised once more is walked whole from what the log records, the walk before it completed or not`(): Unit =
+        runBlocking {
+            for (completed in listOf(true, false)) {
+                val leases = InMemoryLeaseStore()
+                val log = walkedAsWritten(leases)
+                val schema = AccessSchema.of(upperCased(revision = 2))
+                val before = AccessWalk(schema, mapOf(0 to 4L), completed = completed)
+                log.claim(type, before, expected = AccessSchema.of(model)).assert().isTrue()
+                val earlier = node(log, upperCased(revision = 2), "n-2", leases)
+                earlier.enter(noHeartbeats)
+
+                val raised = node(log, upperCased(revision = 3), "n-3", leases)
+                raised.enter(noHeartbeats)
+                raised.maintain()
+                log.walk(type).assert().isEqualTo(before)
+                raised.pending(type).assert().isTrue()
+
+                earlier.stop()
+                raised.maintain()
+                raised.pending(type).assert().isFalse()
+                log.walk(type)!!.let {
+                    it.schema.assert().isEqualTo("department:string;revision=3")
+                    it.walked.assert().isEqualTo(2)
+                    it.completed.assert().isTrue()
+                }
+                listOf("d-1", "d-2").forEach { id ->
+                    history(log, id).assert().containsExactly(access("LEGAL"), access("LEGAL"))
+                }
+            }
         }
 
     @Test

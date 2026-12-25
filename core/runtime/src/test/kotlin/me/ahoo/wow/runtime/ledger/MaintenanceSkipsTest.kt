@@ -79,6 +79,29 @@ class MaintenanceSkipsTest {
         }
 
     @Test
+    fun `a success resolves the entry that stood before it began, never one made while it ran`(): Unit = runBlocking {
+        val ref = type.ref("tenant", "a")
+        suspend fun parks() = ledger.park(ParkedAggregate(parked, ref, 0, 1, "skipped", 1))
+
+        // Made by this node, which lists what it parks, while the run's listing stands.
+        skips.attempt(type.ref("tenant", "b")) {}.assert().isTrue()
+        skips.attempt(ref) { skips.absent(ref).assert().isTrue() }.assert().isTrue()
+        ledger.isParked(parked, ref).assert().isTrue()
+
+        // The next success is of work that began after it.
+        skips.attempt(ref) {}.assert().isTrue()
+        ledger.isParked(parked, ref).assert().isFalse()
+
+        // Beyond the entries it lists, too.
+        repeat(MANY) {
+            ledger.park(ParkedAggregate(parked, type.ref("tenant", "p-%06d".format(it)), 0, 1, "skipped", 1))
+        }
+        skips.refresh()
+        skips.attempt(ref) { parks().assert().isTrue() }.assert().isTrue()
+        ledger.isParked(parked, ref).assert().isTrue()
+    }
+
+    @Test
     fun `beyond the entries it lists, every success resolves its aggregate's entry by key`(): Unit = runBlocking {
         repeat(MANY) {
             val ref = type.ref("tenant", "p-%06d".format(it))

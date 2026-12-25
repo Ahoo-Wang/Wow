@@ -101,11 +101,11 @@ The variables Kubernetes gives a pod for a Service named `wow-<group>` are left 
 
 ## What must match across nodes
 
-The nodes of one service form one cluster, so some settings must be the same on every node, and should change only as the reference describes:
+The nodes of one service form one cluster, so some settings must be the same on every node:
 
-- The service's name: `spring.application.name`, or `wow.service` when that is set. It is the name the service's build gives it (`wow { service }`): a node built with Wow's Gradle plugin refuses to start under another, naming the key to change. A node built without the plugin carries no build name, and its name is not checked ([Add Wow to an Existing Service](../start/existing-project)).
+- The service's name: `spring.application.name`, or `wow.service` when that is set. It is the name the service's build gives it (`wow { service }`): a node built with Wow's Gradle plugin refuses to start under another, naming the key to change. It is fixed once the service has started on its stores, even before they hold an event: its checkpoints and its parked aggregates are kept under it. Started under another name, the node finds none of its own and refuses to start, naming the group and the service that has them; keep the old name, in the configuration and in the build. A node built without the plugin carries no build name, and its name is not compared with one ([Add Wow to an Existing Service](../start/existing-project)).
 - `wow.log.partitions`: a power of two that divides 4,096 (64 by default), fixed once the log is created, at the service's first start, before it holds any entry. Choose it before the first deployment.
-- The stores and the placement of each aggregate type: `wow.backend`, `wow.stores`, `wow.log.store`, `wow.snapshot.*`, `wow.aggregates.*.log`.
+- The stores and the placement of each aggregate type: `wow.backend`, `wow.stores`, `wow.log.store`, `wow.snapshot.*`, `wow.aggregates.*.log`, which change only as the [configuration reference](../reference/configuration) says.
 
 ## What Wow derives {#what-wow-derives}
 

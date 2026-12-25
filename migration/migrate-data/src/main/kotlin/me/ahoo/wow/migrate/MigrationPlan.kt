@@ -41,6 +41,8 @@ internal class MigrationPlan(
      * and no event payload but an object. PostgreSQL is the other way round.
      */
     val keepsNul: Boolean = true,
+    /** The V10 service whose failure ledger holds imported 9.x compensation entries ([CompensationConfig.service]). */
+    val compensationService: String = "",
 ) {
     /**
      * The tenant each V10 type of [tenants] is fixed to, read and checked as the host reads its
@@ -74,7 +76,7 @@ internal class MigrationPlan(
 
     /** The 9.x compensation executions the map imports as V10 parked entries (.4). */
     val compensation: CompensationPlan =
-        CompensationPlan(map.subscriptions, manifest, aggregates, keepsNul, ::exclusionOf)
+        CompensationPlan(map.subscriptions, manifest, aggregates, keepsNul, ::exclusionOf, compensationService)
 
     /** The plan of [aggregate]; a [MigrationException] when the map does not name it. */
     fun of(aggregate: NineXAggregate): AggregatePlan =

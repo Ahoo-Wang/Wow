@@ -18,6 +18,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.mongo.ExactBson
 import me.ahoo.wow.mongo.MongoOperators
+import me.ahoo.wow.mongo.snapshot.MongoSnapshotReads
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QueryPathSegment
@@ -93,7 +94,7 @@ internal object MongoSnapshotDocuments : MongoQueryDocuments {
     override val indexLeads: Set<String> = setOf(TENANT_ID, AGGREGATE_ID) + MongoSnapshotStore.SCOPE_INDEXES.values
 
     /** [tenantId]'s snapshots, one range of their `_id`, which the default order then reads in index order. */
-    override fun keysOf(tenantId: String): Bson = MongoSnapshotStore.tenantKeys(tenantId)
+    override fun keysOf(tenantId: String): Bson = MongoSnapshotReads.tenantKeys(tenantId)
 
     override val edgeTieBreakers: List<String> = listOf(AGGREGATE_ID, TENANT_ID)
 

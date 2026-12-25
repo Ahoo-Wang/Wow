@@ -29,7 +29,7 @@ import { stableFingerprint } from '../core/snapshots.js';
 import { FILTER_NAMES, filterPartsIn } from './misplacedFilter.js';
 import { isRecordObject, toolError } from './text.js';
 import type { AnalysisSurfaceBinding, RecordSurfaceBinding } from './types.js';
-import { withheldPaths } from './withheldConditions.js';
+import { withheldOrUnnamed } from './withheldConditions.js';
 import { withHeldParts } from './withheldToken.js';
 
 type Is = (value: unknown) => boolean;
@@ -331,7 +331,7 @@ function analysisParts(
   const { elements, groups, metrics } = withHeldParts(
     given,
     draft,
-    withheldPaths(runtime.definition),
+    withheldOrUnnamed(runtime.definition),
   );
   const analysis = part(
     'analysis',

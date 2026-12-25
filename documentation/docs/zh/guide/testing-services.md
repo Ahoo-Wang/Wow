@@ -205,7 +205,7 @@ runBlocking { reserve(inventory, "cup") }.assert().isEqualTo("try again later")
 - `call.rejected(code, message, ref, violations, extensions)` 会让 `send` 与 `wait` 像真实客户端一样抛出 `CommandRejectedException`。
 - `call.failed(code, message)` 会让 `send` 与 `wait` 抛出代表调用失败的 `WowProblemException`（使用同一请求 ID 重试可能恢复）。如需自定义状态码或重试策略，可直接在 lambda 中抛出自定义的 `WowProblemException`。
 - `stream` 会将每种结果（包括拒绝和失败）原样发到流中，与真实客户端的行为完全一致。
-- `call.requestId` 为调用携带的请求 ID。决策函数发出的未指定请求 ID 的调用，会自动获得与真实节点一致的确定性推导 ID：每次重试保持相同，若后续重试改变了调用内容则令命令失败（[撤销对外部的操作](./aggregates#undo-an-outside-act)）；其他位置发出的调用则保留其原有请求 ID（或为空）。
+- `call.requestId` 为调用携带的请求 ID。决策函数发出的未指定请求 ID 的调用，会自动获得与真实节点一致的确定性推导 ID：每次重试保持相同，若后续重试改变了调用内容则令命令失败（[撤销对外部的操作](./aggregates#undo-an-outside-act)）；其他位置发出的调用则保留其原有请求 ID（或为空）。两种异常也会记录该请求 ID（`requestId`），未提供时为 `null`，而经 HTTP 的客户端会记录其自行生成的 ID：如需测试带 ID 重试，请为请求指定一个 ID。
 
 在完整服务测试中，`fakePeer` 会通过 HTTP 返回同样的三种响应，由服务端的客户端自动解析还原：
 
@@ -280,7 +280,7 @@ private val server = wowServer<OrderingServer>(
 
 ## 检查契约 {#check-the-contract}
 
-Gradle 插件 `me.ahoo.wow.service` 会合并服务各模块的 Manifest，并在 `checkWowManifest` 任务（随 `check` 运行）中将其与提交的基线文件 `manifest/baseline.json` 对比。如果在同一兼容线（服务的主版本）内引入了破坏客户端的变更，构建会失败并列出每处破坏性变更及其路径；存在未录入基线的变更或缺少基线文件同样会失败。导致服务无法读取自身历史数据的变更（如直接删除未停用的事件）在任何兼容线和版本下都会被拒绝。确认是有意变更后，运行 `updateWowManifestBaseline` 更新基线（基线记录兼容线而非具体小版本）；该任务同样拒绝记录兼容线内的破坏性变更以及不可读历史变更（除非传入 `-Pwow.manifest.discardHistory` 明确放弃历史数据；而改变[已存储事件的反序列化结构](./event-evolution#a-field-given-up-or-renamed)则一律拒绝）。请将更新后的基线随代码一同提交，方便评审清晰看到面向客户端的契约变化。破坏性变更的判定规则见[一份契约](../concepts/contract#compatibility)。
+Gradle 插件 `me.ahoo.wow.service` 会合并服务各模块的 Manifest，并在 `checkWowManifest` 任务（随 `check` 运行）中将其与提交的基线文件 `manifest/baseline.json` 对比。如果在同一兼容线（服务的主版本）内引入了破坏客户端的变更，构建会失败并列出每处破坏性变更及其路径；存在未录入基线的变更或缺少基线文件同样会失败（未设置 `CI` 环境变量时，`checkWowManifest` 会自动写出缺失的基线文件但仍使构建失败，以便你审阅并提交后重跑；设置了 `CI` 时则直接失败而不写文件）。导致服务无法读取自身历史数据的变更（如直接删除未停用的事件）在任何兼容线和版本下都会被拒绝。确认是有意变更后，运行 `updateWowManifestBaseline` 更新基线（基线记录兼容线而非具体小版本）；该任务同样拒绝记录兼容线内的破坏性变更以及不可读历史变更（除非传入 `-Pwow.manifest.discardHistory` 明确放弃历史数据；而改变[已存储事件的反序列化结构](./event-evolution#a-field-given-up-or-renamed)则一律拒绝）。请将更新后的基线随代码一同提交，方便评审清晰看到面向客户端的契约变化。破坏性变更的判定规则见[一份契约](../concepts/contract#compatibility)。
 
 ## 跨服务测试 {#test-across-services}
 

@@ -78,7 +78,9 @@ class PublishedSinks @InternalWowApi constructor(
                 val type = typeOf(context.context, stream, context.models)
                 val sink = sinkOf(context.context, stream)
                 // A sink that keeps the stamps of the history it writes is one more store the walks stamp.
-                (sink as? AccessStamps)?.let { context.accessWalking?.target(type, it, name) }
+                val stamps = sink as? AccessStamps
+                val walking = context.accessWalking?.takeIf { stamps != null }
+                stamps?.let { walking?.target(type, it, name) }
                 SinkSubscription(
                     name = name,
                     type = type,
@@ -95,6 +97,7 @@ class PublishedSinks @InternalWowApi constructor(
                     history = (sink as? MarkingSink)?.let { marking ->
                         SinkHistory(name, marking, context.logGroups.first { type in it.types }.log)
                     },
+                    afterRetry = walking?.let { walks -> { ref -> walks.stampRetried(ref, stamps) } },
                 ).subscription
             }
 

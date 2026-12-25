@@ -26,7 +26,6 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.KernelOptions
-import me.ahoo.wow.kernel.KeyReservations
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -34,10 +33,10 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.RequestLookup
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
-import me.ahoo.wow.spi.reservation.Reservation
+import me.ahoo.wow.spi.reservation.KeyReservations
+import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.ReservationRows
 import me.ahoo.wow.spi.reservation.ReservationScope
-import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.tck.MutableClock
 import org.junit.jupiter.api.Test
 import java.io.IOException
@@ -87,20 +86,6 @@ class PostgresReservationExpiryTest {
             }
     }
 
-    /** The kernel's view of the store: its confirmations never happen while [crashing], as when the node crashed. */
-    private class CrashBeforeConfirm(private val delegate: ReservationStore) : ReservationStore by delegate {
-        @Volatile
-        var crashing = true
-
-        override suspend fun confirm(
-            scope: ReservationScope,
-            digest: String,
-            owner: AggregateRef,
-            version: Int,
-        ): ConfirmOutcome =
-            if (crashing) throw IOException("crashed") else delegate.confirm(scope, digest, owner, version)
-    }
-
     private val clock = MutableClock()
     private val context = PostgresFixture.newContext("expiry")
     private val model = aggregate<User>(context, "user") {
@@ -113,10 +98,15 @@ class PostgresReservationExpiryTest {
         }
         evolve<Registered> { name = it.name }
     }
-    private val reservations = PostgresReservationStore(PostgresFixture.dataSource, clock = clock)
-    private val crashing = CrashBeforeConfirm(reservations)
+    private val reservations = PostgresReservationStore(PostgresFixture.dataSource)
     private val log = UnknownAppends(PostgresFixture.log(1, context, listOf("user")))
-    private val kernel = Kernel(log, reservations = crashing, options = KernelOptions(reservationTtl = TTL))
+    private val kernel = Kernel(
+        log,
+        clock = clock::millis,
+        reservations = reservations,
+        options = KernelOptions(reservationTtl = TTL),
+    )
+    private val keys = KeyReservations(reservations, log, clock::millis, TTL)
     private val scope = ReservationScope.of(model.type, "t", NAMES)
     private var sequence = 0
 
@@ -128,17 +118,16 @@ class PostgresReservationExpiryTest {
     private suspend fun refused(id: String, name: String) =
         (register(id, name) as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("$context.user.taken")
 
-    private suspend fun confirmedBy(id: String, name: String) =
-        reservations.find(
-            scope,
-            scope.digestOf(name)
-        ).assert().isEqualTo(Reservation.of(scope, scope.digestOf(name), user(id), null, version = 1))
+    private suspend fun holder(name: String): AggregateRef? = keys.find(scope, scope.digestOf(name))
 
-    /** The key is still [id]'s, and the `reservation` subscription, catching up, confirms it for [id]'s fact 1. */
+    /** The key is [id]'s, and the `reservation` subscription, catching up, confirms it for [id]'s fact 1. */
     private suspend fun keptBy(id: String, name: String) {
-        reservations.find(scope, scope.digestOf(name))?.owner.assert().isEqualTo(user(id))
-        reservations.confirm(scope, scope.digestOf(name), user(id), 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
-        confirmedBy(id, name)
+        holder(name).assert().isEqualTo(user(id))
+        val key = ReservationKey(NAMES, scope.digestOf(name))
+        val hold = log.read(user(id)).toList().single().keyChanges!!.hold!!
+        keys.confirm(scope, key, user(id), 1, hold).lost.assert().isFalse()
+        ReservationRows(reservations).read(scope, key.digest)!!.text.assert()
+            .isEqualTo("""{"conf":{"tenantId":"t","id":"$id","version":1}}""")
     }
 
     @Test
@@ -147,8 +136,6 @@ class PostgresReservationExpiryTest {
         register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
         log.readEntries(user("u-1")).toList().single().transport.assert().isNull()
         clock.advance(TTL)
-        reservations.find(scope, scope.digestOf("ahoo")).assert().isNull()
-        crashing.crashing = false
 
         refused("u-2", "ahoo")
         keptBy("u-1", "ahoo")
@@ -160,7 +147,6 @@ class PostgresReservationExpiryTest {
             log.next = true
             register("u-1", "ahoo", request = "r-first").assert().isInstanceOf(CommandOutcome.Unknown::class.java)
             clock.advance(TTL)
-            crashing.crashing = false
             register("u-1", "ahoo", request = "r-first")
                 .assert().isInstanceOf(CommandOutcome.AlreadyCommitted::class.java)
 
@@ -175,16 +161,14 @@ class PostgresReservationExpiryTest {
             register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Unknown::class.java)
             refused("u-2", "ahoo")
             clock.advance(TTL)
-            crashing.crashing = false
 
             register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
-            confirmedBy("u-2", "ahoo")
+            keptBy("u-2", "ahoo")
         }
 
     @Test
     fun `an append of the holder in flight past its key's takeover meets the void, and the key stays the taker's`():
         Unit = runBlocking {
-        crashing.crashing = false
         // The holder's append is held past its reservation's time to live; another owner takes the key meanwhile.
         log.beforeAppend = {
             clock.advance(TTL)
@@ -193,34 +177,23 @@ class PostgresReservationExpiryTest {
         listOf("the held append", "a retry of its request").forEach { attempt ->
             val voided = register("u-1", "ahoo", request = "r-held") as CommandOutcome.Rejected
             voided.rejection.code.assert().describedAs(attempt).isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
-            confirmedBy("u-2", "ahoo")
+            keptBy("u-2", "ahoo")
         }
         log.findByRequestId(user("u-1"), "r-held").assert().isEqualTo(RequestLookup.Voided)
     }
 
     @Test
-    fun `a committed fact's key reads as held through KeyReservations after its pending reservation expired`(): Unit =
-        runBlocking {
-            val keys = KeyReservations(reservations, log, TTL)
-            register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
-            clock.advance(TTL)
-            reservations.find(scope, scope.digestOf("ahoo")).assert().isNull()
+    fun `a committed fact's key reads as held after its hold expired, and asking changes nothing`(): Unit = runBlocking {
+        log.next = true
+        register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Unknown::class.java)
+        log.next = false
+        register("u-3", "ghost", request = "r-ghost").assert().isInstanceOf(CommandOutcome.Unknown::class.java)
+        clock.advance(TTL)
 
-            keys.find(scope, scope.digestOf("ahoo"))?.owner.assert().isEqualTo(user("u-1"))
-            keptBy("u-1", "ahoo")
-
-            log.next = true
-            register("u-2", "bob").assert().isInstanceOf(CommandOutcome.Unknown::class.java)
-            clock.advance(TTL)
-            reservations.find(scope, scope.digestOf("bob")).assert().isNull()
-            keys.find(scope, scope.digestOf("bob"))?.owner.assert().isEqualTo(user("u-2"))
-
-            log.next = false
-            register("u-3", "ghost", request = "r-ghost").assert().isInstanceOf(CommandOutcome.Unknown::class.java)
-            clock.advance(TTL)
-            keys.find(scope, scope.digestOf("ghost")).assert().isNull()
-            log.findByRequestId(user("u-3"), "r-ghost").assert().isNull()
-        }
+        holder("ghost").assert().isNull()
+        log.findByRequestId(user("u-3"), "r-ghost").assert().isNull()
+        keptBy("u-1", "ahoo")
+    }
 
     private companion object {
         const val NAMES = "user.name"

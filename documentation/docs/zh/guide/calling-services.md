@@ -44,7 +44,7 @@ submitted.ref.assert().isEqualTo(ref)
 | `CommandRejectedException` | 聚合拒绝或准入拒绝（命令未知、格式错误、校验失败或无权操作）。提供 `code`、`error` 与字段 `violations` | 不可原样重试。请确认是否[失败发生在命令之后的下游步骤](#when-what-failed-came-after-the-command) |
 | `WowProblemException` | 技术故障（节点繁忙或关闭、存储/Broker 不可用、等待超时等）。提供 `code`、`status` 及对端校验 `violations`（如 `wow.request.invalid`） | 按 `retry` 与 `retryAfter` 指示处理（`SAME_REQUEST`、`NEW_REQUEST` 或 `NONE`） |
 
-- **重试与结果定论：** 需同时结合异常类型与 `retry` 字段判断。`retry == SAME_REQUEST` 的 `WowProblemException`（如 `wow.command.unknown`、`wow.wait.timeout`）可能已经提交，必须沿用同一 `requestId` 重试；`NEW_REQUEST` 未产生副作用；`NONE`（如 `wow.command.failed`）重试仍会失败。自行重试前务必显式设置 `requestId`（未设置时每次发送都会生成新 ID）；修改命令内容后必须更换新 `requestId`，因为对端仅按命令类型识别复用的 ID，不会比对命令体。在结果未知之后，应继续保留原 `requestId`，直到异常来自命令处理阶段（`COMMITTED` 且 `retry != SAME_REQUEST`，含 `403`，或 `wow.command.request-voided`）——仅停留在准入阶段的拒绝（`ACCEPTED`）以及不含结果的异常（登录过期、`wow.peer.unavailable`、`wow.request.rate-limited`、网关 `http.<status>`）都无法定论先前的未知尝试。完整的跨层重试矩阵见[重试与幂等性](../reference/retry-and-idempotency)。
+- **重试与结果定论：** 需同时结合异常类型与 `retry` 字段判断。`retry == SAME_REQUEST` 的 `WowProblemException`（如 `wow.command.unknown`、`wow.wait.timeout`）可能已经提交，必须沿用同一 `requestId` 重试；`NEW_REQUEST` 未产生副作用；`NONE`（如 `wow.command.failed`）重试仍会失败。自行重试前务必显式设置 `requestId`（未设置时每次发送都会生成新 ID）。对于经 HTTP 发送的命令，异常的 `requestId` 也会带上该次实际使用的请求 ID（进程内或命令主题发送时为 `null`）；若其以 `wow:` 开头，说明是由服务路由或决策函数派生的内部 ID，对端会拒绝直接传入——请沿用外层调用或决策自身的 `Wow-Request-Id` 整体重试（[服务路由](./service-routes#parameters)）。修改命令内容后必须更换新 `requestId`，因为对端仅按命令类型识别复用的 ID，不会比对命令体。在结果未知之后，应继续保留原 `requestId`，直到异常来自命令处理阶段（`COMMITTED` 且 `retry != SAME_REQUEST`，含 `403`，或 `wow.command.request-voided`）——仅停留在准入阶段的拒绝（`ACCEPTED`）以及不含结果的异常（登录过期、`wow.peer.unavailable`、`wow.request.rate-limited`、网关 `http.<status>`）都无法定论先前的未知尝试。完整的跨层重试矩阵见[重试与幂等性](../reference/retry-and-idempotency)。
 - **命令主题上的对端拒绝：** 经对端 Kafka 命令主题发送的命令在 `send` 返回 `ACCEPTED` 后才异步决策。仅对端能作出的拒绝可在 `wait(COMMITTED)` 期间收到（但若对端关闭 `wow.kafka.command-intake.enabled` 仅运行台账摄入，命令会被跳过且不发回执与信号，导致 `wait` 超时）。无论是否有等待方，对端都会按聚合与错误码递增 `wow.command.refusals` 指标（[可观测性](../operate/observability)）并记录 `WARN` 日志。若对端授权器发生瞬态故障，命令会被保留并重试，持续失败后停放至失败台账（[主题上的命令](../reference/protocols#commands-on-a-topic)）。
 - **流式结果：** `stream` 会发出每一跳结果，无论成功与否；仅当该客户端先前的尝试结果未知且本次重试返回“未提交任何数据”的尝试级失败时，`stream` 会以先前尝试的问题失败。按错误码捕获拒绝的示例见[拒绝与错误码](./rejections#what-the-caller-receives)。
 
@@ -56,7 +56,7 @@ submitted.ref.assert().isEqualTo(ref)
 - **命令已提交：** `hop.stage` 为 `HANDLED`，或 `commandId != correlationId`（表示 Saga 派生的下游命令）。此时失败的是下游处理函数或派生命令。
 - **`wow.subscription.parked` 从不代表命令被拒：** 在 `HANDLED` 阶段意味着命令已提交但下游订阅已停放；在 `COMMITTED` 阶段意味着命令被同一聚合上更早的停放命令阻塞，待前者重试或跳过后会继续执行。
 
-后两种情况下切勿更换新 `requestId` 重发（否则会导致重复执行）。沿用原 `requestId` 重发是安全的——请自行保存该 ID，因为派生命令的结果里记录的是派生命令自身的 ID。
+后两种情况下切勿更换新 `requestId` 重发（否则会导致重复执行）。沿用原 `requestId` 重发是安全的——经 HTTP 发送时异常的 `requestId` 即为该 ID，其余场景请自行保存，因为派生命令的结果里记录的是派生命令自身的 ID。
 
 ## 每条命令发往哪里 {#where-each-command-goes}
 

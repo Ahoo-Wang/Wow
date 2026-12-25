@@ -31,7 +31,11 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.SourceDrafted
+import me.ahoo.wow.analytics.catalog.api.source.SourceReviewed
+import me.ahoo.wow.analytics.catalog.api.source.SourceRevised
 import me.ahoo.wow.analytics.catalog.api.source.SourceSensitivityReviewed
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.MEMBERS_ID
@@ -607,5 +611,63 @@ class DatasetCompilerTest {
         assertThrownBy<IllegalArgumentException> { DatasetCompiler.compile(bound(DEFINITION), "shop", "orders", 0) }
         DatasetCompiler.quote("a`b\\c").assert().isEqualTo("`a\\`b\\\\c`")
         DatasetCompiler.literal("it's \\").assert().isEqualTo("'it\\'s \\\\'")
+    }
+
+    @Test
+    fun `a Distributed source should compile with FINAL when verified, directly when non-merging, and fail closed otherwise`() {
+        fun distributedSource(table: String, mode: TableReadMode?, problem: String? = null) =
+            me.ahoo.wow.analytics.catalog.domain.source.SourceState().apply {
+                onSourcing(
+                    SourceDrafted(
+                        "warehouse",
+                        "clickhouse",
+                        "analytics",
+                        table,
+                        "uuid-$table",
+                        "Distributed",
+                        listOf(SourceColumn("tenant_id", "String"), SourceColumn("quantity", "Int64")),
+                        mode,
+                        problem,
+                    ),
+                )
+                onSourcing(SourceRevised(tenantColumn = "tenant_id"))
+                onSourcing(SourceSensitivityReviewed(listOf(FieldSensitivity("tenant_id"))))
+                onSourcing(SourceReviewed)
+            }
+
+        val definition = DatasetDefinition(
+            sources = listOf(DatasetSource("s", "dist")),
+            subject = "s",
+            columns = listOf(DatasetColumn("quantity", from = "s.quantity")),
+        )
+        val finalCompiled = DatasetCompiler.compile(
+            definition,
+            mapOf("dist" to distributedSource("shop__order__state", TableReadMode.FINAL)),
+            "shop",
+            "orders_dist",
+            1,
+        ) as DatasetCompilation.Compiled
+        finalCompiled.artifact.ddl.assert()
+            .contains("FROM (SELECT `tenant_id`, `quantity` FROM `analytics`.`shop__order__state` FINAL) AS `s`")
+
+        val directCompiled = DatasetCompiler.compile(
+            definition,
+            mapOf("dist" to distributedSource("shop__events_plain", TableReadMode.DIRECT)),
+            "shop",
+            "events_dist",
+            1,
+        ) as DatasetCompilation.Compiled
+        directCompiled.artifact.ddl.assert().contains("FROM `analytics`.`shop__events_plain` AS `s`")
+            .doesNotContain("FINAL")
+
+        val unsupported = DatasetCompiler.compile(
+            definition,
+            mapOf("dist" to distributedSource("shop__bad__state", TableReadMode.UNSUPPORTED, "has no sharding key")),
+            "shop",
+            "bad_dist",
+            1,
+        ) as DatasetCompilation.Invalid
+        unsupported.absent.assert().isFalse()
+        unsupported.problems.single().assert().contains("shop__bad__state", "has no sharding key")
     }
 }

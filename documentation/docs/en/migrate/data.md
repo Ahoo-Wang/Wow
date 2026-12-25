@@ -115,7 +115,7 @@ In our rehearsal kind cluster, importing 50,000 orders took 99 s in-cluster, 114
 | **Fixed-tenant mismatch** | Instance of a fixed-tenant aggregate (`wow.aggregates.[<ctx>.<agg>].tenant` / `@StaticTenantId`) lives in another tenant; also warns if an unfixed type lives entirely in one non-default `(0)` tenant | Mirror host fixed tenants in `migrate-data.json`'s `tenants` (below); either align the fixed tenant across hosts and `tenants`, or exclude outlier instances |
 | **Illegal `OwnerTransferred`** | Map writes `wow.lifecycle.OwnerTransferred` (via `to` or `lifecycle`) for a fixed-owner aggregate (`TENANT` or `idSource = OWNER`) | Map the 9.x event without owner transfer, or drop it |
 | **Stream conversion errors** | Full conversion pass finds: missing `commandId`/events; payload has both old & V10 renamed field or lacks lifecycle field; non-text metadata (`tenant`/`owner`/`space`/`requestId`/event name/revision) or object/array header; non-object payload on MongoDB or tag events; PostgreSQL `\u0000` in any text/payload field | Fix the 9.x stream (and snapshot if affected) or exclude the instance. Because `check` skips to the next instance after missing/non-text failures, re-run after fixing. Note: `import` runs this read pass once per aggregate before first write—budget it in your stop window |
-| **Bad keys or compensation entries** | Reserved key or unresolved execution missing required fields, or unparkable retry state (e.g. negative retries) fails check. Keys/executions holding `\u0000` warn and are skipped by `import` as `UNRESOLVED` | Fix corrupt records in 9.x; settle any `\u0000` execution (retry/skip) and re-reserve keys in 9.x before cut-over |
+| **Bad keys or compensation entries** | Reserved key or unresolved execution missing required fields, or unparkable retry state (e.g. negative retries) fails check. Keys/executions holding `\u0000`, or unresolved executions whose failure ledger index row exceeds 2,600 UTF-8 bytes on PostgreSQL, warn and are skipped by `import` as `UNRESOLVED` | Fix corrupt records in 9.x; settle any `\u0000` or oversized execution (retry/skip) and re-reserve keys in 9.x before cut-over |
 | **PostgreSQL index row size (>2,704 B)** | `tenant` + (`aggregateId`, `requestId`+stream id / `commandId`, `owner`, or `space`) exceeds 2,600 UTF-8 bytes, or `owner`/`space` alone exceeds 2,048 bytes (even if PostgreSQL would compress; MongoDB has no limit; `PrepareKey` hashes to digest) | Shorten/fix the 9.x stream and snapshot, or exclude the instance with `reason` |
 
 ### Special map rules and options
@@ -138,7 +138,7 @@ In our rehearsal kind cluster, importing 50,000 orders took 99 s in-cluster, 114
   - *No-op event (failure/notice):* `retire`.
   - *State-changing event whose class was deleted:* add a history-only V10 event with its `onSourcing` (no command produces it) so snapshots still match.
   - *Deleted command:* map to the closest V10 command (stored as metadata only).
-- **Tags and headers.** Map the 9.x tags event with `"tags": true` and map every tag key to its `@Access` attribute ([The map](../reference/migrate-data#tags)). Unmapped tag keys or values incompatible with the target attribute type (multiple values for a scalar, or non-64-bit integer / non-boolean strings) fail `check`, `import`, and `tail` (derived-key historical values in snapshots emit a warning). `check` also warns about every non-framework 9.x stream header not listed in `headers`—add any you want to keep before importing, since already-imported streams are never rewritten.
+- **Tags and headers.** Map the 9.x tags event with `"tags": true` and map every tag key to its `@Access` attribute ([The map](../reference/migrate-data#tags)). Unmapped tag keys or values incompatible with the target attribute type (multiple values for a scalar, or non-64-bit integer / non-boolean strings) fail `check`, `import`, and `tail` (derived-key historical values in snapshots emit a warning). `check` also warns about every non-framework 9.x stream header not listed in `headers`; `tail` and `import --final` likewise warn once per run of each unmapped header they encounter, naming the stream, without stopping—add any you want to keep before importing, since already-imported streams are never rewritten.
 
 ## 3. Stop 9.x writing
 
@@ -239,7 +239,7 @@ Complete steps 1 and 2, then run `import` (step 4) while 9.x remains live. Each 
 `tail` continuously scans 9.x commits by `(createTime, _id)` with a rolling look-back window (5 minutes default) to catch late-visible commits; V10's version key deduplicates overlaps.
 
 - **Index prerequisite:** 9.x does not create `(createTime, _id)`. Build it on 9.x beforehand (recommended under read-only credentials) or enable `source.createCommitTimeIndex`; `tail` refuses to start without it and prints the creation command.
-- **Bad `createTime` / `_id`:** Missing or non-time `createTime` stops the pass by name (fix in 9.x or exclude into a fresh target); date-typed `createTime` or non-text `_id` re-reads up to `pageSize` per pass.
+- **Bad `createTime` / `_id`:** Missing or non-time `createTime` stops the pass by name (fix in 9.x or exclude into a fresh target). An array-typed `createTime` is not supported: when it holds an old number, `tail`, `import --final`, and `compare`'s coverage check pass over it, while `check` or `import --restart` finds and refuses it. Date-typed `createTime` or non-text `_id` re-reads up to `pageSize` per pass.
 - **Stopping before final pass:** Run `tail` until 9.x stops (`tail --once` runs a single pass). Stop `tail` (on Kubernetes, delete its Deployment) so it releases its checkpoint lease before `import --final`.
 
 ### V10 on standby
@@ -258,7 +258,7 @@ Once initial `import` finishes and `tail` catches up, run full `compare` and `sn
 2. **Final pass:** Stop `tail`, then run `import --final` (one final tail pass plus fresh walks of reservations and compensation executions). If `tail` did not run continuously, `import --final` refuses without writing—run `import --restart` instead.
 3. **Delta `compare` and `snapshot`** (steps 5 and 6) over what changed since the dual run.
 4. **Activate every V10 node** via `POST /wow/node/activate` on the internal port (`Wow-Service: <service>`, body `{"by": "...", "reason": "..."}`; check status via `GET /wow/node/standby`). Commands are admitted as lease groups join; projections catch up afterward at most [`wow.subscription.max-catch-ups`](../reference/configuration) (2) partitions at a time so live commands keep store headroom.
-5. **Switch traffic and move external consumers** ([The online switch](./cutover#the-online-switch)).
+5. **Switch traffic and move external consumers**, and remove `wow.node.standby` from the configuration before scaling out or the next release ([Standby for a migration's cut-over](../operate/topology#standby-for-a-migrations-cut-over); [The online switch](./cutover#the-online-switch)).
 
 ## Roll back
 

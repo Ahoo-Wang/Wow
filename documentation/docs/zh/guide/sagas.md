@@ -43,7 +43,7 @@ fun onOrderSubmitted(
 
 ### 确定性请求 ID 与幂等保障 {#deterministic-request-ids-idempotency}
 
-每条派生命令都会由 `(订阅名, 源聚合, 源版本, 目标聚合, 命令类型, 业务键)` 确定性地生成 `wow:` 前缀请求 ID——无论重试或重放多少次，目标聚合都只执行一次（详见[重试与幂等参考](../reference/retry-and-idempotency)）。
+每条派生命令都会由 `(订阅名, 源聚合, 源版本, 事件存储位置, 目标聚合, 命令稳定线上名, 业务键)` 确定性地生成 `wow:` 前缀请求 ID——其中稳定线上名优先取首个 `@Alias`，否则取当前名或系统名（绝不使用 JVM 类名，因此移动包路径或带 `@Alias` 重命名均保持同一 ID），按事件触发的处理器使用事件在本次提交中的 0 基存储位置（本上下文日志计入其前已退役事件；测试中用 `ExecutionSagaContext.derivedId(…, eventIndex = position)`）。无论重试或重放多少次，目标聚合都只执行一次（详见[重试与幂等参考](../reference/retry-and-idempotency)）。
 
 - **自动继承调用范围：** 派生命令携带原提交的操作者、所有者与空间（例如购物篮结账生成的订单自动归属该买家）。派生命令受信任、不经目标的范围守卫拦截，请在 `sagaSpec` 中验证目标归属。
 - **禁止附带等待参数：** 为派生请求设置 `wait` 或 `timeout` 会导致处理失败。
@@ -204,6 +204,7 @@ fun onReserveRejected(rejected: CommandReceipt.Rejected<ReserveStock>): CommandR
         .toCommandRequest(rejected.source.id)
 ```
 
+- **至少一次投递：** 运行时至少一次将每个拒绝交由处理器处理（重试或重启后遇到旧回执副本时会再次执行）；派生命令保持确定性 ID 自动去重，其他副作用须保证幂等。
 - **绝不静默丢弃：** 与 9.x 不同，任何没有 `@OnRejected` 承接的拒绝都会**立即停放源聚合**（无论是本上下文还是跨上下文通过 `wow.<sender>.receipts` 返回的拒绝）。因此凡是有 Saga 向外部上下文发命令的服务，都需要配置回执主题（[Kafka](../operate/kafka#creating-topics)）。
 - **显式接受无需补偿的拒绝码：** 调用 `rejected.accept(code, …)` 确认预期内无需补偿的错误码（以 `INFO` 级别记录在 `wow.saga.rejection` 日志器下）；未列出的错误码仍会立即停放源聚合：
 

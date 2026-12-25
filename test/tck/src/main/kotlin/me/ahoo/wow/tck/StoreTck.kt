@@ -338,7 +338,7 @@ abstract class StoreTck {
         @BeforeEach
         fun holdsLogs() = assumeHolds(Store::holdsLogs, NO_LOG)
 
-        override fun createStore(clock: Clock): ReservationStore = logPort(openStore(clock)) { it.reservations }
+        override fun createStore(): ReservationStore = logPort { it.reservations }
     }
 
     @Nested
@@ -346,7 +346,9 @@ abstract class StoreTck {
         @BeforeEach
         fun holdsLogs() = assumeHolds(Store::holdsLogs, NO_LOG)
 
-        override fun createStore(clock: Clock): ReservationStore = logPort(openStore(clock)) { it.reservations }
+        override fun createStore(): ReservationStore = logPort { it.reservations }
+
+        override fun createLog(context: String, partitions: Int): EventLog = logPort { it.log(context, partitions) }
     }
 
     /**

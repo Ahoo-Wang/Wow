@@ -62,7 +62,7 @@ internal val UNPLACED: Bson = Filters.or(UNTIMED, Filters.not(Filters.gte(ID, ""
  * that has no JSON is refused by the stream's name.
  */
 internal fun nodeOf(document: Document): JsonNode {
-    val stream = "9.x stream ${textOf(document[ID], ID, "A 9.x stream")}"
+    val stream = "9.x stream ${textOf(document[ID], ID, "A 9.x stream", allowObjectId = true)}"
     return try {
         NineXBson.toNode(document)
     } catch (unsupported: MigrationException) {
@@ -70,11 +70,15 @@ internal fun nodeOf(document: Document): JsonNode {
     }
 }
 
-/** The id [value] at [field] of [subject], as [NineXStream.parse] reads it, empty for none; any other type is refused. */
-private fun textOf(value: Any?, field: String, subject: String): String = when (value) {
-    null -> ""
-    is String -> value
-    is ObjectId -> value.toHexString()
+/**
+ * The id [value] at [field] of [subject], empty for none; any other type is refused. An `ObjectId` is taken only when
+ * [allowObjectId] is true: `_id` and `aggregateId` may hold one mongosh made, while a `tenantId` never reads as one
+ * ([toStream]).
+ */
+private fun textOf(value: Any?, field: String, subject: String, allowObjectId: Boolean): String = when {
+    value == null -> ""
+    value is String -> value
+    allowObjectId && value is ObjectId -> value.toHexString()
     else -> throw MigrationException(
         "$subject has the $field $value (${value.javaClass.simpleName}), no text, as 9.x writes it: correct it in the " +
             "9.x store.",
@@ -116,8 +120,8 @@ internal class MongoNineXChanges(private val collection: MongoCollection<Documen
             val instance = group.get(ID, Document::class.java)
             val subject = "9.x stream ${group.get("last", Document::class.java)[ID]}"
             val id = NineXAggregateId(
-                textOf(instance[AGGREGATE_ID], AGGREGATE_ID, subject),
-                textOf(instance[TENANT_ID], TENANT_ID, subject),
+                textOf(instance[AGGREGATE_ID], AGGREGATE_ID, subject, allowObjectId = true),
+                textOf(instance[TENANT_ID], TENANT_ID, subject, allowObjectId = false),
             )
             id to changeOf(id, group)
         }

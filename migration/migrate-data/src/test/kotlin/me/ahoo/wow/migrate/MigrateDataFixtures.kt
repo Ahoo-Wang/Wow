@@ -53,6 +53,7 @@ internal abstract class MigrateDataFixtures {
     /** The V10 snapshot store the run writes to: [store], unless a case puts another in its place. */
     protected var snapshotStore: SnapshotStore = store
     protected val prepared = InMemoryNineXReservationSource()
+    protected var nineXReservations: NineXReservationSource = prepared
     protected val reservationStore = InMemoryReservationStore()
     protected val checkpointStore = InMemoryCheckpointStore()
     protected var nineXCompensation: NineXCompensationSource? = null
@@ -71,7 +72,7 @@ internal abstract class MigrateDataFixtures {
 
         override suspend fun snapshotStoreOf(context: String): SnapshotStore = snapshotStore
 
-        override val reservations: NineXReservationSource get() = prepared
+        override val reservations: NineXReservationSource get() = nineXReservations
 
         override suspend fun reservationStore(): ReservationStore = reservationStore
 

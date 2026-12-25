@@ -27,6 +27,7 @@ import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.DateDiffUnit
+import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
@@ -49,6 +50,8 @@ import me.ahoo.wow.query.schema.QuerySchemaRegistration
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.querySchema
+import me.ahoo.wow.query.store.QueryIndexReport
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.query.SnapshotFields
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
@@ -155,6 +158,108 @@ class ElasticsearchStateMappingsTest {
         }
         validating.manageIndexes(type, QueryIndexPlan.of(schema(validating, wider), emptyList())).missing
             .assert().containsExactly("state.extra")
+    }
+
+    @Test
+    fun `a value that became an object is reported and left alone, and a new field is mapped beside it`(): Unit =
+        runBlocking {
+            store.createIndex(type.name)
+            // Mapped before as values, by the state of an earlier release (#10644).
+            putStateMapping(
+                """{"address":{"type":"keyword"},"amount":{"type":"long"},"labels":{"type":"flattened"},""" +
+                    """"lines":{"type":"keyword"}}""",
+            )
+            val objects = querySchema {
+                listOf("state.address", "state.amount", "state.labels").forEach { path ->
+                    field(path) {
+                        kind(QueryValueKind.OBJECT)
+                        property("inner") { types(QueryValueType.STRING) }
+                        property("deep") {
+                            kind(QueryValueKind.OBJECT)
+                            property("leaf") { types(QueryValueType.INTEGER) }
+                        }
+                    }
+                }
+                field("state.lines") {
+                    items {
+                        kind(QueryValueKind.OBJECT)
+                        property("sku") { types(QueryValueType.STRING) }
+                    }
+                }
+                field("state.fresh") { types(QueryValueType.STRING) }
+            }
+            val report = manage(objects)
+            report.invalid.assert()
+                .containsExactlyInAnyOrder("state.address", "state.amount", "state.labels", "state.lines")
+            report.created.assert().containsExactly("state.fresh")
+            val fields = ElasticsearchIndexMappingResolver(ElasticsearchFixture.client).refresh(index).fields
+            fields.filterKeys { it.startsWith("state.") }.mapValues { it.value.kind }.assert().isEqualTo(
+                mapOf(
+                    "state.address" to Property.Kind.Keyword,
+                    "state.amount" to Property.Kind.Long,
+                    "state.labels" to Property.Kind.Flattened,
+                    "state.lines" to Property.Kind.Keyword,
+                    "state.fresh" to Property.Kind.Keyword,
+                ),
+            )
+            // The new field answers; the objects, and what is below them, bind nothing the index could answer wrongly.
+            store.save(snapshot("o1", """{"fresh":"yes"}""")).assert().isTrue()
+            store.save(snapshot("o2", """{"fresh":"no"}""")).assert().isTrue()
+            val queries = ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names)
+            val bound = schema(queries, objects)
+            queries.binding(type).backend
+                .list(QueryAdmission.Trusted.list(ListQuery(EqualFilter(QueryField("state.fresh"), "yes")), bound))
+                .toList().map { it.path("aggregateId").stringValue() }.assert().containsExactly("o1")
+            listOf("state.address.inner", "state.amount.inner", "state.amount.deep.leaf").forEach { path ->
+                checkNotNull(bound.field(QueryField(path))).binding(QueryCapability.EXACT_MATCH)
+                    .assert().describedAs(path).isNull()
+            }
+        }
+
+    @Test
+    fun `an object that became a list of objects, or the other way round, is reported and gains its new fields`(): Unit =
+        runBlocking {
+            store.createIndex(type.name)
+            putStateMapping(
+                """{"single":{"properties":{"old":{"type":"keyword"}}},""" +
+                    """"many":{"type":"nested","properties":{"old":{"type":"keyword"}}}}""",
+            )
+            val turned = querySchema {
+                field("state.single") {
+                    items {
+                        kind(QueryValueKind.OBJECT)
+                        property("old") { types(QueryValueType.STRING) }
+                        property("added") { types(QueryValueType.STRING) }
+                    }
+                }
+                field("state.many") {
+                    kind(QueryValueKind.OBJECT)
+                    property("old") { types(QueryValueType.STRING) }
+                    property("added") { types(QueryValueType.STRING) }
+                }
+            }
+            val report = manage(turned)
+            report.invalid.assert().containsExactlyInAnyOrder("state.single", "state.many")
+            report.created.assert().containsExactlyInAnyOrder("state.single.added", "state.many.added")
+            val fields = ElasticsearchIndexMappingResolver(ElasticsearchFixture.client).refresh(index).fields
+            fields.getValue("state.single").kind.assert().isEqualTo(Property.Kind.Object)
+            fields.getValue("state.many").kind.assert().isEqualTo(Property.Kind.Nested)
+        }
+
+    /** Maps [properties] in the index's `state`, as an earlier release did. */
+    private fun putStateMapping(properties: String) {
+        ElasticsearchFixture.client.indices().putMapping(
+            PutMappingRequest.of {
+                it.index(index).withJson(StringReader("""{"properties":{"state":{"properties":$properties}}}"""))
+            },
+        ).get()
+    }
+
+    /** What a node maps of [declaration] at its start, under `auto`. */
+    private suspend fun manage(declaration: QuerySchemaDeclaration): QueryIndexReport {
+        val none = ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names, Ddl.NONE)
+        return ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names)
+            .manageIndexes(type, QueryIndexPlan.of(schema(none, declaration), emptyList()))
     }
 
     @Test

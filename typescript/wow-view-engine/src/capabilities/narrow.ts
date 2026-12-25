@@ -15,8 +15,11 @@ import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 import {
   canonicalFieldPath,
   without,
+  isMaskedColumn,
+  isWithheldField,
   QueryConstraintTypes,
   type DataViewDefinition,
+  type FieldDefinition,
   type Issue,
 } from '../model/index.js';
 import type { FieldKindRegistry } from '../filter/index.js';
@@ -24,13 +27,18 @@ import { narrowAnalysis } from './analysis.js';
 import { narrowFields } from './fields.js';
 import { narrowRecord } from './record.js';
 import { reopened } from './open.js';
-import { withCanonicalDefaults, withCanonicalNames } from './aliases.js';
+import {
+  withCanonicalDefaults,
+  withCanonicalMetric,
+  withCanonicalNames,
+} from './aliases.js';
 
 /**
  * The definition's own references to a field it names by an alias, renamed
  * to the path: its groups, row key, row name, row fields and record defaults,
- * its aggregation capability and its system views. The fields themselves — a
- * search's fields among them — are renamed as they are narrowed.
+ * its aggregation capability, its metrics and its system views. The fields
+ * themselves — a search's fields among them — are renamed as they are
+ * narrowed.
  */
 function renamedDefinition(
   definition: DataViewDefinition,
@@ -108,6 +116,10 @@ function renamedDefinition(
         : {}),
     };
   }
+  if (definition.metrics)
+    next.metrics = definition.metrics.map(metric =>
+      withCanonicalMetric(metric, renamed),
+    );
   if (definition.views)
     next.views = definition.views.map(view => {
       if (view.config.kind === 'dashboard') return view;
@@ -174,6 +186,35 @@ function maskedOnEitherSide(
     ...(columns.size > 0 ? { maskedColumns: [...columns] } : {}),
     ...(joins.size > 0 ? { joinMasks: [...joins.values()] } : {}),
   };
+}
+
+/** The path of every withheld field in `fields`, an entry's under its array's. */
+function withheldIn(fields: readonly FieldDefinition[], under = ''): string[] {
+  return fields.flatMap(field => [
+    ...(isWithheldField(field) ? [`${under}${field.name}`] : []),
+    ...withheldIn(field.elements ?? [], `${under}${field.name}.`),
+  ]);
+}
+
+/**
+ * Every name of a withheld field that neither `fields` nor `access` withholds
+ * it by. Of one they withhold, its aliases, which a record may hold inside
+ * another field; of one the descriptor alone marks, its path too: `fields` do
+ * not name it, or name it where the descriptor has none, such as an entry's
+ * field at the root.
+ */
+function withheldBeside(
+  descriptor: QueryModelDescriptor,
+  fields: readonly FieldDefinition[],
+  access: DataViewDefinition['access'],
+): string[] {
+  const held = new Set(withheldIn(fields));
+  return descriptor.fields.flatMap(field => {
+    const aliases = field.aliases ?? [];
+    if (held.has(field.path) || isMaskedColumn(field.path, access))
+      return aliases;
+    return isWithheldField(field) ? [field.path, ...aliases] : [];
+  });
 }
 
 /** A definition as one deployment admits it, and what was taken away. */
@@ -243,10 +284,12 @@ export function narrowDefinition(
   }
   const access = maskedOnEitherSide(declared.access, descriptor.access);
   if (access) next.access = access;
+  const withheld = withheldBeside(descriptor, fields, access);
   next.narrowing = {
     version: descriptor.version,
     findings,
     ...(Object.keys(renamed).length > 0 ? { renamed } : {}),
+    ...(withheld.length > 0 ? { withheld } : {}),
   };
   return { definition: next, findings };
 }

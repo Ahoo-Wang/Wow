@@ -31,6 +31,7 @@ import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.mongo.MongoDatabases
+import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.MongoOperators
@@ -222,10 +223,14 @@ class MongoTimerStore(
             setOrUnset(SPACE_ID, timer.scope.spaceId),
             setOrUnset(EXPIRE_FROM, timer.expireFrom),
         )
-        keys.hinted(timers) {
-            conditionalUpsert { upsert ->
-                val result = timers.updateOne(replaceable, write, UpdateOptions().upsert(upsert).hintString(keys.hint))
-                result.upsertedId != null || result.matchedCount == 1L
+        // The command's body may be of any size: one beyond the document limit is refused for good, not tried again.
+        MongoFailures.refusing("the timer ${timer.key} of ${timer.owner}") {
+            keys.hinted(timers) {
+                conditionalUpsert { upsert ->
+                    val options = UpdateOptions().upsert(upsert).hintString(keys.hint)
+                    val result = timers.updateOne(replaceable, write, options)
+                    result.upsertedId != null || result.matchedCount == 1L
+                }
             }
         }
     }

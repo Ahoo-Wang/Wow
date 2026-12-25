@@ -85,8 +85,10 @@ flowchart LR
 
 以 `DraftDataset` 提交至 `POST /analytics-catalog/dataset/draft-dataset`（ID 为 `<context>.<name>`），后续通过 `ReviseDataset` 修订。分析目录在接收定义时即时校验所有来源、列、关联键与表达式：
 
-- **租户安全关联：** 除非关联表是经审批的共享维表，否则必须配对整列租户键（`<alias>.<column>`）；其他关联键支持整列或已声明的 JSON 子路径（`<alias>.<column>.<path>`）。`kind` 默认为 `INNER`，`LEFT` 缺失侧为 `null`。
-- **血缘追踪的列与表达式：** 列可取自 `<alias>.<column>`、JSON 子路径 `<alias>.<column>.<path>`（Wow 表仅允许读取 `wow_catalog.declared_paths` 声明的路径，`{key}` 匹配类型化 Map 键），或受限的单行 `expression`（算术、比较、逻辑运算、`in`、`between`、`is null` 及白名单内的 ClickHouse 标量函数，禁止跨行、跨表或读取服务端状态）。
+- **租户安全关联：** 除非关联表是经审批的共享维表，否则必须配对整列租户键（`<alias>.<column>`）；其他关联键可在任意一侧引用整列（`<alias>.<column>`）、已声明的 JSON 子路径（`<alias>.<column>.<path>`）或已展开的数组字段（遵循 `wow_catalog.declared_paths` 与敏感血缘校验）。当关联键右侧引用该源的展开数组别名时，编译器会先把右表包成子查询，在 `ON` 匹配前用内联 `ARRAY JOIN` 展开祖先链（空数组直接丢弃，不产生空白关联行）。关联键仅在两侧同为整型时使用强类型提取；其余 JSON 文本键（含来自 JSON 文本的汇总分组键）均包以 `nullIf(..., '')`，避免缺失键因 `'' = ''` 误匹配。`kind` 默认为 `INNER`，`LEFT` 缺失侧为 `null`。
+- **数组展开（`unnests`）：** 将 JSON 数组按元素展开为多行。顶层 `unnests` 编译为 `LEFT ARRAY JOIN`（空数组仍保留一行空字段，并对 `LEFT` 关联产生的可空父列包裹 `ifNull(..., '')`）；位于 `rollups` 内或右表预展开子查询中的数组展开编译为内联 `ARRAY JOIN`，直接丢弃空数组。存在 `wow_catalog.path_types` 时，禁止未展开数组直接穿越其内部字段（引用数组容器本身如 `length(o.state.items)` 仍允许），也禁止会产生笛卡尔积的平行数组展开（除非通过关联键或顶层 `AND` 等值过滤相连）。
+- **预汇总（`rollups`）：** 在关联到主体之前先对一对多来源做预聚合（`groupBy`、`metrics`、可选 `filters` 与可选内部 `unnests`），避免一对多关系让主表指标翻倍。每个指标支持 `SUM`、`COUNT`、`MIN` 或 `MAX`，可指定 `from` 或标量 `expression`（如 `if(item.kind = 'CREDIT', -item.amount, item.amount)`）；`COUNT` 可两者皆省。`SUM` 拒绝非数值列、无类型 JSON 文本路径与非数值表达式。汇总内 `unnests`、`groupBy`、`filters` 与 `metrics`（含条件分支及 `COUNT` 参数）读取的全部敏感引用均沿血缘传播并触发审批。
+- **血缘追踪的列与表达式：** 列可取自 `<alias>.<column>`、JSON 子路径 `<alias>.<column>.<path>`（Wow 表仅允许读取 `wow_catalog.declared_paths` 声明的路径，`{key}` 匹配类型化 Map 键），或受限的单行 `expression`（算术、比较、逻辑运算、`in`、`between`、`is null` 及白名单内的 ClickHouse 标量函数，禁止跨行、跨表或读取服务端状态）。当 `__state` 源带有 `wow_catalog.path_types` 时，标量 JSON 子路径会按声明类型强类型提取（`int32`/`int64` 为 `Nullable(Int64)`、无界整数为 `Nullable(Int256)`、`decimal` 为 `Nullable(Decimal(76, 38))`、其余数字为 `Nullable(Float64)`、布尔为 `Nullable(Bool)`），字符串保持 `JSONExtractString(...)`。
 - **保护级别沿血缘传播：** 任何由敏感值算出的列自动继承敏感保护，降低保护须审批。主体的 `tenant_id`、`owner_id` 与 `space_id` 同样继承源保护（`tenant_id` 受保护的数据集不支持游标分页与流式续传）。`identity` 与 `eventTime` 不得为受保护列（除非经审批显式降级为无保护）。
 - **关联与汇总中的访问策略：** 聚合配置了 `AccessPolicy` 的 Wow 表始终按策略读取：
   - 作为主体或 `INNER` 关联时，策略直接过滤行；
@@ -96,8 +98,9 @@ flowchart LR
   - 声明式策略随 `wow_catalog` 携带，代码策略在查询时向拥有聚合的服务实时询问（服务不可达则拒绝读取）。缺少访问属性列或由关闭查询引擎节点（`wow.query.enabled: false`）写入的受控表会被目录拒绝，此时请改由拥有服务通过绑定聚合的本地数据集文件提供（[受访问策略约束聚合的行](../guide/datasets#rows-of-an-aggregate-with-an-access-policy)）。
 
 <details>
-<summary>ClickHouse 表达式精度、空值语义、大小写折叠与写入者活跃窗口细节</summary>
+<summary>ClickHouse 表达式精度、强类型 JSON 子路径、空值语义、大小写折叠与写入者活跃窗口细节</summary>
 
+- **强类型 JSON 子路径与小数精度：** 绑定时会拒绝将强类型数字 JSON 路径与非数字文本（如 `''`）比较或调用 `nullIf(num, '')`，因为缺失的 JSON 数字本身已读作 `NULL`。`state_numbers` 只为顶层扁平列保存原文（`_state_flat` / `o.total`）：通过 JSON 子路径读取任何 `decimal`（含 `o.state.total` 或嵌套 `item.amount`）都会经过 ClickHouse JSON 解析并损失超过约 15 位有效数字的精度（需精确 >15 位顶层小数时请引用扁平列）。缺少 `path_types` 的无类型 JSON 路径上，`MIN`/`MAX` 按文本字典序比较。
 - **高精度小数与大整数表达式：** 超过 38 位的 `BigDecimal` 在表达式计算时会转为最近的双精度浮点数，但直接取列或显式转换（`toDecimal64(o.total, 2)`、`toString(o.total)`、`concat(o.total, ' CNY')`）保留全部精度；不参与算术的分支选择（`ifNull`、`coalesce`、`nullIf`、`if`、`multiIf`、`greatest`、`least`）在全部参数为同精度小数、整数字面量或 `null` 时同样精确（`ifNull(o.discount, 0)` 精确，`ifNull(o.discount, 0.5)` 为双精度；与整型列混用需显式写 `toFloat64(o.points)`）。ClickHouse 不支持 `Float64` 与 `Int256`（`BigInteger`/`ULong`）直接加乘，请写 `toFloat64(o.supply) * o.price`。防除零请用 `o.a / nullIf(o.b, 0)`，避免查询因 `NaN`/`Infinity` 失败（[查询数据集](../guide/datasets#query-it)）。
 - **空值过滤与 Unicode 忽略大小写：** 定义中的 `filters` 使用 `not`、`!=`、`not in` 时保留值为 `null` 的行（不同于查询的 `expression` 过滤）。`containsIgnoreCase`、`startsWithIgnoreCase`、`endsWithIgnoreCase` 的第二个参数必须为字符串字面量，统一使用 Unicode 简单大小写折叠（如 `λόγος` 包含 `σ`、`Maſſe` 以 `mas` 开头），不受 ClickHouse 本地大小写函数差异影响。
 - **多写入者活跃窗口（45 分钟）：** 即使已采纳的 `wow_catalog` 行写着 `default`，只要同一表（或关联表）在已采纳行最新写入的 45 分钟内仍有其他写入者声称受策略约束，数据集就会暂停服务（`409 wow.query.dataset-unavailable`，`governedBy` 指明相关行）。切换 Sink 数据库账号时，先将新账号加入 `wow.analytics.catalog.trusted-writers`，再停止旧账号节点等待其行自然过期（至多约 1 小时）。
@@ -125,12 +128,12 @@ flowchart LR
 - **兼容变更（输出列名与类型不变，且未新增审批要求）：** 自动发布下一版本（例如脱敏规则收紧）。
 - **破坏性或需审批变更：** 将数据集标记为 `NEEDS_REVISION`。只要当前在服版本的视图列完整、读取的每一源列类型未变（含 `Nullable`），且保护不弱于当前定义，旧版本继续照常服务；一旦上述条件不再满足，查询立即返回 `409 wow.query.dataset-unavailable`，直至重新发布或来源恢复。
 
-严格校验源列类型的原因：ClickHouse 会把视图输出静默强转为建视图时的旧类型（例如聚合字段从 `Int` 改为 `Double` 时把 `2.75` 截断成 `2` 而不报错）。分析目录为每个版本记录 `sourceColumns`，一旦源列类型变更即以 `409` 停服并指明列名与新旧类型，避免静默产出错误数字；按原定义重新发布即可生成匹配新类型的视图。
+严格校验源列与 JSON 子路径类型的原因：ClickHouse 会把视图输出静默强转为建视图时的旧类型（例如聚合字段从 `Int` 改为 `Double` 时把 `2.75` 截断成 `2` 而不报错）。分析目录为每个版本记录 `sourceColumns` 与带类型 JSON 子路径（`wow_catalog.path_types`），一旦源列或 JSON 子路径换了类型（包括在无类型文本与强类型数字/布尔之间切换），即以 `409` 停服并指明列名或路径及新旧类型，避免静默产出错误数字；按原定义重新发布即可生成匹配新类型的视图。
 
 <details>
 <summary>通道固定自动推进、分析师自建视图与监听开关说明</summary>
 
-- **分析师自建 ClickHouse 视图：** 分析目录只检测定义直接引用的来源列，无法感知分析师在 ClickHouse 中自建视图背后的底层表变更。若底层表列类型变化，请先重建该 ClickHouse 视图再重新发布数据集（[重建数仓](../operate/clickhouse#rebuild-the-warehouse)）。
+- **分析师自建 ClickHouse 视图：** 分析目录只检测定义直接引用的来源列与带类型 JSON 子路径，无法感知分析师自建 SQL 视图底层又读取了什么。若因超出声明式定义边界（如 `UNION ALL`）而将自建 SQL 视图登记为 `ANALYST` 源，请把视图建在独立的视图数据库中而非 Sink 库内，以免重建 Sink 库时将其一并删掉；上游表列换类型时需先重建该视图再重新发布数据集（[重建数仓](../operate/clickhouse#rebuild-the-warehouse)）。
 - **关闭监听器：** 设置 `wow.analytics.catalog.watch.enabled: false` 后，目录不再定期巡检数仓元数据，也无法察觉列类型变化。
 - **通道固定自动推进：** 每次来源变化或发布时都会复核所有通道与应用固定。若某个固定的旧版本会削弱当前保护、改变行作用域、引用了类型已变的源列，或因“来源缺失/审核中”以外的原因无法编译，固定会自动推进至数据集当前在服版本（历史记录为 `DatasetDistributionConfigured`）。如需重新固定旧定义，请先执行 `RollbackDataset` 按当前保护重新发布，再固定新生成的版本号。10.0.0 之前设置的固定在同样时机及下一次 `PublishDataset` 时校验。
 

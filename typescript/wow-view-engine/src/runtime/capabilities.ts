@@ -286,23 +286,15 @@ export class SourceCapabilities {
   }
 
   /**
-   * The definition a runtime over it runs on, and the limits: narrowed to
-   * the descriptor held for its source, or as declared while there is
-   * none. Refused, as a definition failing admission is, when the
-   * descriptor contradicts it (capabilities.md 4.6).
+   * The definition a runtime over it runs on, and the limits: `inForce`.
+   * Refused, as a definition failing admission is, when the descriptor
+   * contradicts it (capabilities.md 4.6).
    */
   effective(definition: DataViewDefinition): EffectiveDefinition {
     const descriptor = this.cache.current(definition.source);
     if (!descriptor)
-      return {
-        definition: this.exactly(definition, undefined),
-        limits: this.fallback,
-      };
-    const { definition: narrowed, findings } = this.narrow(
-      definition.id,
-      definition,
-      descriptor,
-    );
+      return { definition: this.inForce(definition), limits: this.fallback };
+    const { findings } = this.narrow(definition.id, definition, descriptor);
     const errors = findings.filter(found => found.severity === 'error');
     if (errors.length > 0)
       throw new ViewCommandError(
@@ -312,9 +304,24 @@ export class SourceCapabilities {
         }),
       );
     return {
-      definition: this.exactly(narrowed, descriptor),
+      definition: this.inForce(definition),
       limits: this.limitsOf(definition.source, descriptor),
     };
+  }
+
+  /**
+   * The definition narrowed to the descriptor held for its source, or as
+   * declared while there is none. Also where the descriptor contradicts it,
+   * which `effective` refuses: what it marks is marked all the same.
+   */
+  inForce(definition: DataViewDefinition): DataViewDefinition {
+    const descriptor = this.cache.current(definition.source);
+    return descriptor
+      ? this.exactly(
+          this.narrow(definition.id, definition, descriptor).definition,
+          descriptor,
+        )
+      : this.exactly(definition, undefined);
   }
 
   /**

@@ -141,7 +141,8 @@ suspend fun ProcessorBinding<*>.invokeShared(
                 )
             }
             val typed = StateTypedEvent.of<Any?, Any>(event, eventIndex)
-            val invocation = invocationOf<SagaContext>(memberContext, eventIndex)
+            val position = event.positionOf(eventIndex)
+            val invocation = invocationOf<SagaContext>(memberContext, position)
             val requests = try {
                 if (dispatchBlocking && member.blocking) {
                     BlockingDispatcher.interruptible { member.invokeRequests(typed, invocation) }
@@ -151,7 +152,7 @@ suspend fun ProcessorBinding<*>.invokeShared(
             } catch (rejected: CommandRejectedException) {
                 throw MemberCallRejectedException(memberContext.executionId, rejected)
             }
-            memberContext.returned(requests, eventIndex)
+            memberContext.returned(requests, position)
             memberContext.deriveReturned(requests).forEach { command ->
                 returned += DerivedCommand(command, memberContext.executionId)
             }

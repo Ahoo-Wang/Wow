@@ -310,7 +310,7 @@ class StateQueryFieldsCausesTest {
     private companion object {
         val OVERRIDES = mapOf(
             "me.ahoo.wow.manifest.tools.CausesText" to """{"type":"string"}""",
-            "me.ahoo.wow.manifest.tools.CausesCount" to """{"type":"integer"}""",
+            "me.ahoo.wow.manifest.tools.CausesCount" to """{"type":"integer","format":"int32"}""",
             "me.ahoo.wow.manifest.tools.CausesRatio" to """{"type":"number"}""",
             "me.ahoo.wow.manifest.tools.CausesFlag" to """{"type":"boolean"}""",
             "me.ahoo.wow.manifest.tools.CausesList" to """{"type":"array","items":{"type":"string"}}""",

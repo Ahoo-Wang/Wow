@@ -26,9 +26,16 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test")
 }
 
-// ChartGracePeriodTest reads the wow-service chart's shutdown values and the grace periods its unit tests assert.
+// ChartGracePeriodTest reads the wow-service chart's shutdown values and the grace periods its unit tests assert;
+// ProtocolSamplesTest holds the wire protocols reference pages to every wire class's fields and Kafka headers.
 tasks.named<Test>("test") {
     inputs.files(
         rootProject.fileTree("deploy/helm/wow-service") { include("values.yaml", "tests/deployment_test.yaml") },
     ).withPropertyName("chartGracePeriods").withPathSensitivity(PathSensitivity.RELATIVE)
+}
+tasks.withType<Test>().configureEach {
+    val root = rootDir
+    inputs.files(rootProject.fileTree("documentation/docs") { include("*/reference/protocols.md") })
+        .withPropertyName("protocolsReference").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
+    systemProperty("wow-test.repository.root", root.path)
 }

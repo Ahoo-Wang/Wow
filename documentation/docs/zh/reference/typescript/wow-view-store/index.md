@@ -15,17 +15,18 @@ description: '@ahoo-wang/wow-view-store 包的 WowViewStore：视图引擎的 Vi
 
 | 导出 | 作用 |
 |---|---|
-| `WowViewStore` | store 本身：`new WowViewStore({ fetcher, basePath?, defaultWaitMs?, permissions?, pageSize? })`，交给 `new ViewEngine({ store })` |
-| `WowViewStoreOptions` | wow-client 的 `WowClientOptions`，与每个 Wow 客户端接收的一样：`fetcher`，这里必填，由它的拦截器带上授权信息，即为前端的应用签发的令牌；`basePath`：每条路由前面的网关前缀；`defaultWaitMs`：服务的默认等待。再加 store 自己的：`permissions`：哪些按钮可用；`pageSize`：`list` 一页的视图数 |
+| `WowViewStore` | store 本身：`new WowViewStore({ fetcher, basePath?, defaultWaitMs?, permissions?, pageSize?, timeout? })`，交给 `new ViewEngine({ store })` |
+| `WowViewStoreOptions` | wow-client 的 `WowClientOptions`，与每个 Wow 客户端接收的一样：`fetcher`，这里必填，由它的拦截器带上授权信息，即为前端的应用签发的令牌；`basePath`：每条路由前面的网关前缀；`defaultWaitMs`：服务的默认等待。再加 store 自己的：`permissions`：哪些按钮可用；`pageSize`：`list` 一页的视图数；`timeout`：请求未指定时的默认 HTTP 超时毫秒数（请求带 `signal` 时需要 `@ahoo-wang/fetcher` 6 或更高版本） |
 | `WowViewStoreErrorCodes`、`WowViewStoreErrorCode` | 视图存储自己的 problem 错误码，与 Wow 的并列，以及它们的联合类型 |
 | `datasetCatalogOf(client)` | 基于 `DatasetClient` 的视图引擎数据集目录：Wow 服务提供的数据集（`GET /wow/dataset`）、每个数据集在它所列路径上的数据源，以及数据集 BFF 没拿到清单的服务（`missing`） |
-| `WowDatasetWordings`、`WowDatasetWordingsOptions` | 视图引擎落在视图存储上的 `DatasetWordingStore`：租户对每个数据集的措辞，每个数据集与应用一份；它与 `WowViewStore` 一样接收 wow-client 的选项，`fetcher` 必填 |
+| `WowDatasetWordings`、`WowDatasetWordingsOptions` | 视图引擎落在视图存储上的 `DatasetWordingStore`：租户对每个数据集的措辞，每个数据集与应用一份；它与 `WowViewStore` 一样接收 wow-client 的选项，`fetcher` 必填，另带 `timeout`（请求带 `signal` 时需要 `@ahoo-wang/fetcher` 6 或更高版本） |
 
 ```ts
 export interface WowViewStoreOptions extends WowClientOptions {
   readonly fetcher: Fetcher;
   readonly permissions?: (definitionId: string) => ViewPermissions;
   readonly pageSize?: number;
+  readonly timeout?: number;
 }
 ```
 
@@ -37,6 +38,7 @@ export interface WowViewStoreOptions extends WowClientOptions {
 - `permissions` 决定一份定义的视图哪些按钮可用，从不决定写入能做什么：每次写入都由服务授权。宿主按调用者持有的角色回答：`createShared` 与 `changeAudience` 按能写所有者 `(shared)` 的角色（出厂为 `view-store.shared-writer`），因为新建共享视图、共享个人视图和认领共享视图都需要它；`editSystem` 按能写 `(platform)` 的 `(system)` 的角色（`view-store.system-writer`）。不给时除 `editSystem` 外全部允许，`editSystem` 只有回答为 `true` 才开启。
 - `basePath` 与 `defaultWaitMs` 是 wow-client 的选项，每个 Wow 客户端都这样读：网关在自己的前缀下提供服务时，用 `basePath`，而不是用改写 URL 的 fetcher；部署的服务对没有说明等待的命令等得比一分钟更久时（`wow.wait.default-timeout`），给出这个等待，它限定除共享与认领之外的每次写入，那两者的等待由 store 说明。
 - `pageSize` 是 `list` 一页最多返回的视图数，默认 100，即服务的默认游标页大小。服务整体返回系统视图，store 像对其他视图一样把它们分页，所以没有哪一页会更多。共享与个人视图用每次至多 `pageSize` 个视图的游标查询读取，所以 `pageSize` 高于服务的游标页上限（`wow.query.budgets.http.max-page-size`，出厂为 100）时，服务会拒绝每个读到它们的列表，即 `INVALID`：服务的上限低于 100 时，把 `pageSize` 设为不超过它的数。`store.capabilities()` 以 `limits.maxPageSize` 回答这个上限；`available` 为 `true` 时，`null` 表示没有上限，为 `false` 时（服务没有这条路由）表示上限未知。
+- `timeout` 是请求未指定超时时应用的默认 HTTP 超时毫秒数（正有限数）；`WowDatasetWordingsOptions` 也接收它。在 `@ahoo-wang/fetcher` 5 下，它对带 `AbortSignal` 的请求（例如视图引擎对列表的读取）不起作用，因此需要 `@ahoo-wang/fetcher` 6 或更高版本。
 
 ```ts
 export declare class WowViewStore implements ViewStore {
@@ -109,7 +111,7 @@ export type WowViewStoreErrorCode = (typeof WowViewStoreErrorCodes)[keyof typeof
 | `delete` | `DELETE /view-store/view/{id}`，即生命周期命令，以视图的所有者身份发送 |
 | `changeAudience('shared')` | `POST /view-store/view/{id}/share-view`，带 `{}`，以调用者身份发送 |
 | `changeAudience('personal')` | `POST /view-store/view/{id}/claim-view`，带 `{}`，以 `(shared)` 身份发送 |
-| `getPreferences` | 按 `state.definitionId` 对 `view_preferences` 快照做一次 single 查询；没写过时读作端口的空偏好，revision 为 `'0'` |
+| `getPreferences` | 按 `state.definitionId` 过滤、`limit: 1` 对 `view_preferences` 快照做一次 list 查询；没写过时读作端口的空偏好，revision 为 `'0'` |
 | `setPreferences` | `POST /view-store/view_preferences/set-view-preferences`；服务由所有者、应用与定义推导出它们的 id |
 
 视图写入的回答，用 `GET /view-store/view/{id}/state?version=` 在写入后的版本上读回。

@@ -467,9 +467,6 @@ internal object ContractSources {
     /** [value] as a Kotlin string literal. */
     private fun literal(value: String): String =
         "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$").replace("\n", "\\n") + "\""
-
-    /** [text] on one line of a KDoc comment, which it cannot close. */
-    private fun comment(text: String): String = text.replace("*/", "*&#47;").replace(Regex("\\s*\\n\\s*"), " ")
 }
 
 /**

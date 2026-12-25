@@ -20,6 +20,8 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.mongo.reservation.MongoReservationStore
+import me.ahoo.wow.spi.reservation.ReservationRow
+import me.ahoo.wow.spi.reservation.ReservationRows
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.tck.containers.WowContainers
@@ -73,8 +75,9 @@ class NineXReservationImportTest {
     private fun scope(tenantId: String, namespace: String = "order.no") =
         ReservationScope.of(NineXExample.orderModel.type, tenantId, namespace)
 
-    /** What this store holds of the 9.x key [key] in [scope]: by its digest, as V10 stores it. */
-    private suspend fun ReservationStore.held(scope: ReservationScope, key: String) = find(scope, scope.digestOf(key))
+    /** Who this store holds the 9.x key [key] in [scope] for: by its digest, as V10 stores it. */
+    private suspend fun ReservationStore.held(scope: ReservationScope, key: String) =
+        ReservationRows(this).read(scope, scope.digestOf(key))?.conf?.owner
 
     @Test
     @Suppress("LongMethod") // One import, then each kind of key it reserved, checked in turn.
@@ -122,16 +125,11 @@ class NineXReservationImportTest {
             )
             .contains("PrepareKey order_code reservations done: 1 keys, 1 imported")
         val store = MongoReservationStore(NineXMongoStore.client, TARGET)
-        checkNotNull(store.held(scope(first.aggregateId.tenantId), "NO-1")).also {
-            it.owner.assert().isEqualTo(owner)
-            it.confirmed.assert().isTrue()
-        }
-        checkNotNull(store.held(scope(TENANT_B), "NO-2")).owner.assert().isEqualTo(ownerB)
+        store.held(scope(first.aggregateId.tenantId), "NO-1").assert().isEqualTo(owner)
+        store.held(scope(TENANT_B), "NO-2").assert().isEqualTo(ownerB)
         store.held(scope(TENANT_B), "NO-3").assert().isNull()
         store.held(scope(TENANT_B), "NO-4").assert().isNull()
-        checkNotNull(
-            store.held(scope(ReservationScope.SYSTEM_TENANT, "order.code"), "C-1")
-        ).owner.assert().isEqualTo(owner)
+        store.held(scope(ReservationScope.SYSTEM_TENANT, "order.code"), "C-1").assert().isEqualTo(owner)
 
         // V10 holds the keys by their digests alone: their text is in none of its documents.
         val database = NineXMongoStore.client.getDatabase(TARGET)
@@ -152,12 +150,9 @@ class NineXReservationImportTest {
         output.toString().assert()
             .contains("PrepareKey order_no compared: 2 confirmed keys, 0 differ, 0 without an owner")
             .contains("PrepareKey order_code compared: 1 confirmed keys, 0 differ, 0 without an owner")
-        store.release(
-            scope(TENANT_B),
-            scope(TENANT_B).digestOf("NO-2"),
-            ownerB,
-            ReservationStore.ANY_VERSION
-        ).assert().isTrue()
+        val scopeB = scope(TENANT_B)
+        ReservationRows(store).release(scopeB, scopeB.digestOf("NO-2"), ownerB, ReservationRow.IMPORTED)
+            .assert().isTrue()
         run("compare", "--config", config.toString(), "--restart").assert().isEqualTo(MigrateData.DIFFERS)
         output.toString().assert().contains("DIFFERS PrepareKey order_no/NO-2: 9.x $ownerB, V10 (none)")
 
@@ -176,10 +171,8 @@ class NineXReservationImportTest {
             .contains("RELEASED PrepareKey order_no/NO-1 of $owner")
             .contains("RELEASED PrepareKey order_code/C-1 of $owner")
         store.held(scope(first.aggregateId.tenantId), "NO-1").assert().isNull()
-        checkNotNull(store.held(scope(TENANT_B), "NO-2")).owner.assert().isEqualTo(ownerB)
-        checkNotNull(
-            store.held(scope(ReservationScope.SYSTEM_TENANT, "order.code"), "C-1")
-        ).owner.assert().isEqualTo(ownerB)
+        store.held(scope(TENANT_B), "NO-2").assert().isEqualTo(ownerB)
+        store.held(scope(ReservationScope.SYSTEM_TENANT, "order.code"), "C-1").assert().isEqualTo(ownerB)
         run("compare", "--config", config.toString(), "--restart").assert().describedAs(output.toString())
             .isEqualTo(MigrateData.OK)
     }

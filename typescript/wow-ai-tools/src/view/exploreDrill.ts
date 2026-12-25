@@ -25,10 +25,10 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import {
   analysisScope,
+  definitionInForce,
   drillFilter,
   drillGroups,
   focusOn,
-  groupFieldsOf,
   groupFor,
   isSimpleTree,
   momentMetrics,
@@ -51,21 +51,20 @@ import {
   scopeHandedOn,
 } from '@ahoo-wang/wow-view-engine/spi';
 import {
+  admitsUnshown,
   admittedOn,
   carriedScopeRefusal,
+  namedAsIn,
   refusedFor,
   scopeNotCarried,
+  shownAcross,
+  whyNotCarried,
 } from './carriedScope.js';
+import { underCurrentNames } from './definitionFields.js';
 import type { SurfaceRegistrationEntry, ToolHostContext } from './types.js';
 import { unknownDefinition } from './unknownDefinition.js';
 import { applyOutputBudget } from '../core/budget.js';
-import {
-  admitsUnshown,
-  questionsOf,
-  shownAcross,
-  whyNotCarried,
-  withheldPaths,
-} from './withheldConditions.js';
+import { questionsOf, withheldGroups } from './withheldConditions.js';
 import { safeViewTitle, titledByTool } from './withheldTitles.js';
 import { maskedGroupRefusal } from './withheldToken.js';
 import {
@@ -109,7 +108,7 @@ async function handleCrossDatasetDrill(
       },
     );
   }
-  const targetDef = entry.binding.engine.definitions.get(targetDefId);
+  const targetDef = definitionInForce(entry.binding.engine, targetDefId);
   if (!targetDef || targetDef.kind !== 'data') {
     const message = `Target dataset definition "${targetDefId}" was not found.`;
     const extra = {
@@ -125,7 +124,8 @@ async function handleCrossDatasetDrill(
   }
   const snap = analysisRuntime.getSnapshot();
   const config = questionsOf(snap)[0];
-  const isShown = shownAcross(analysisRuntime.definition, targetDef);
+  const named = namedAsIn(analysisRuntime.definition, targetDef);
+  const isShown = shownAcross(analysisRuntime.definition, named);
   const mapped = crossDatasetDrillConditions(
     config,
     analysisRuntime.definition.fields.filter(
@@ -135,7 +135,7 @@ async function handleCrossDatasetDrill(
           group => group.field !== field.name || row[group.alias] == null,
         ),
     ),
-    targetDef.fields,
+    named.fields,
     analysisRuntime.kinds,
     row,
     drillContext,
@@ -161,14 +161,18 @@ async function handleCrossDatasetDrill(
   // The question the bucket answered travels with it (#9914): the source
   // view's own filter, with a part that cannot be carried left behind and
   // named, and the host's scope, carried whole or the drill is refused.
-  const carried = carryFilterAndScope(analysisRuntime, targetDef);
+  const carried = carryFilterAndScope(analysisRuntime, named);
   if ('error' in carried) return carried.error;
   // Joined as every followed-up group is: a group on a field the filter is
   // on already is a second question, which one group may not ask (#10512).
-  const filter = drillFilter(
-    carried.filter ?? { op: FilterOperators.AND, children: [] },
-    mapped.conditions,
+  const filter = underCurrentNames(
+    targetDef,
+    drillFilter(
+      carried.filter ?? { op: FilterOperators.AND, children: [] },
+      mapped.conditions,
+    ),
   );
+  const scope = carried.scope && underCurrentNames(targetDef, carried.scope);
   const drilledConfig: RecordViewConfig = {
     ...defaultRecordConfig(targetDef),
     filter,
@@ -176,13 +180,8 @@ async function handleCrossDatasetDrill(
   };
   // Admitted on the target as the runtime will admit it, which asks
   // nothing where it refuses a scope.
-  const refused = carried.scope
-    ? carriedScopeRefusal(
-        targetDef,
-        drilledConfig,
-        carried.scope,
-        entry.binding.engine,
-      )
+  const refused = scope
+    ? carriedScopeRefusal(targetDef, drilledConfig, scope, entry.binding.engine)
     : [];
   if (refused.length > 0)
     return scopeNotCarried(targetDef.id, refusedFor(refused));
@@ -193,7 +192,7 @@ async function handleCrossDatasetDrill(
     definitionId: targetDef.id,
     title: resolveText(targetDef.title, resolver),
     config: drilledConfig,
-    scopeFilter: carried.scope,
+    scopeFilter: scope,
   });
   const filteredElements = (config.elements ?? [])
     .filter(element => element.filter && !isEmptyFilter(element.filter))
@@ -413,11 +412,8 @@ export async function handleAnalysisDrillAction(
   const throughRow = isRecordObject(args.throughRow)
     ? (args.throughRow as RecordData)
     : null;
-  const withholds = withheldPaths(def);
   const masked = maskedGroupRefusal(
-    config.groups
-      .filter(group => groupFieldsOf(group).some(withholds))
-      .map(group => group.alias),
+    [...withheldGroups(def, config)],
     row,
     throughRow,
   );

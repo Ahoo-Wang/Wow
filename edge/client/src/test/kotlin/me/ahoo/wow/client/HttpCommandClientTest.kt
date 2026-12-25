@@ -575,7 +575,8 @@ class HttpCommandClientTest {
         }
         newerPeer.result!!.status.assert().isEqualTo(CommandResult.Status.UNKNOWN)
         newerPeer.result!!.hop.stage.assert().isEqualTo(Stage.UNKNOWN)
-        newerPeer.message!!.assert().contains("the peer is newer than this client")
+        // The peer answered 200, so the message names no other status it would have answered.
+        newerPeer.message!!.assert().contains("the peer is newer than this client").doesNotContain("HTTP")
         newerPeer.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
         newerPeer.status.assert().isEqualTo(503)
         newerPeer.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)

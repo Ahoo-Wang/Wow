@@ -32,7 +32,10 @@ object SystemSubscriptions {
      */
     const val QUERYABLE: String = "wow.queryable"
 
-    /** The built-in subscription that confirms reservations. */
+    /**
+     * The built-in subscription that settles the reserved keys from the log: it alone confirms the ones a commit
+     * reserved, and releases the ones it released.
+     */
     const val RESERVATION: String = "wow.reservation"
 
     /** The built-in subscription that writes the timers of scheduled commands. */

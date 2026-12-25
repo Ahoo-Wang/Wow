@@ -31,7 +31,7 @@ import {
   HAVING_OPERANDS,
   heldConditions,
   leavesIn,
-  withheldPaths,
+  withheldOrUnnamed,
   type HeldCondition,
 } from './withheldConditions.js';
 
@@ -103,7 +103,7 @@ function saysHeld(
 }
 
 function heldIn(runtime: ViewRuntime<DataViewConfig>): HeldCondition[] {
-  const withholds = withheldPaths(runtime.definition);
+  const withholds = withheldOrUnnamed(runtime.definition);
   return [
     ...heldConditions(runtime.getSnapshot().applied, withholds),
     ...leavesIn(runtime.scopeFilter, withholds).map(asHeld),
@@ -121,32 +121,29 @@ export function safeViewTitle(
 ): string {
   const { definition } = runtime;
   const { saved, title } = runtime.getSnapshot();
-  if (saved) {
-    return saysHeld(title, heldIn(runtime), definition)
-      ? definition.title
-      : title;
-  }
-  if (wasGiven(runtime, engine, title)) return title;
-  return withholdsAny(definition) ? definition.title : title;
+  if (!saved && wasGiven(runtime, engine, title)) return title;
+  return (!saved && withholdsAny(definition)) ||
+    saysHeld(title, heldIn(runtime), definition)
+    ? definition.title
+    : title;
 }
 
 /**
  * Whether a listed view's title, as words, is to be withheld from the
- * assistant: its definition withholds a field, and the config the list
- * carries holds a value on one that the title repeats, or the list carries
- * no config to tell.
+ * assistant: the config the list carries holds a withheld value that the title
+ * repeats, or it carries none to tell and the definition withholds a field.
  */
 export function listedTitleWithheld(
   title: string,
   config: ViewConfig | undefined,
   definition: ViewDefinition,
 ): boolean {
-  if (definition.kind === 'dashboard' || !withholdsAny(definition))
-    return false;
-  if (config === undefined || config.kind === 'dashboard') return true;
+  if (definition.kind === 'dashboard') return false;
+  if (config === undefined || config.kind === 'dashboard')
+    return withholdsAny(definition);
   return saysHeld(
     title,
-    heldConditions(config, withheldPaths(definition)),
+    heldConditions(config, withheldOrUnnamed(definition)),
     definition,
   );
 }
@@ -245,7 +242,7 @@ export function safePanelTitle(
   const held = [
     ...(config === undefined
       ? []
-      : heldConditions(config, withheldPaths(definition))),
+      : heldConditions(config, withheldOrUnnamed(definition))),
     ...fromBoard,
   ];
   return saysHeld(title, held, definition) ? definition.title : title;

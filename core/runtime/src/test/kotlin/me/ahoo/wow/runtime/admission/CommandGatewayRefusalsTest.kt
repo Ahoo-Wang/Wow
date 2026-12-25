@@ -529,7 +529,7 @@ class CommandGatewayRefusalsTest : CommandGatewayFixtures() {
         }
 
     @Test
-    fun `a transformer's creation its caller may not send is neither looked up nor claimed`(): Unit = runBlocking {
+    fun `a transformer's creation its caller may not send is refused as such, and never claimed`(): Unit = runBlocking {
         // A checkout sent without a cart opens one.
         val opening = object : CommandTransformer {
             override val input = model.commandType(Checkout::class.java)
@@ -551,20 +551,22 @@ class CommandGatewayRefusalsTest : CommandGatewayFixtures() {
         )
         gateway.execute(request("Checkout", "{}", caller = bob, aggregateId = null, requestId = "bob-checkout"))
             .assertRefused(FrameworkCodes.AUTH_FORBIDDEN)
-        lookups.assert().isEmpty()
+        // The transformer may have made something else of it before, so a commit of its request is looked for (#10876);
+        // what is told of one is TransformedRetriesSecurityTest's.
+        lookups.assert().containsExactly("bob-checkout")
         claims.assert().isEmpty()
         // Authorized as it arrived and as the creation it became, neither with an id.
         actions.map { it.type.name to it.ref.id }.assert().containsExactly(
             "shop.cart.Checkout" to CommandGateway.UNADDRESSED,
             "shop.cart.OpenCart" to CommandGateway.UNADDRESSED,
         )
-        // One that is admitted is looked up and claimed, once, and goes to the aggregate drawn for it.
+        // One that is admitted is looked up again for its id, claimed once, and goes to the aggregate drawn for it.
         val opened = gateway.execute(
             request("Checkout", "{}", aggregateId = null, requestId = "alice-checkout", wait = WaitPlan.COMMITTED),
         )
         opened.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         opened.ref.assert().isEqualTo(model.type.ref(TENANT, "cart-1"))
-        lookups.assert().containsExactly("alice-checkout")
+        lookups.assert().containsExactly("bob-checkout", "alice-checkout", "alice-checkout")
         claims.assert().containsExactly("alice-checkout")
     }
 }

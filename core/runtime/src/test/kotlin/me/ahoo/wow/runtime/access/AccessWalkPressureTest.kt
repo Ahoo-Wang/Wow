@@ -28,7 +28,10 @@ import me.ahoo.wow.runtime.clockOf
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.StorageBusyException
+import me.ahoo.wow.spi.access.AccessWalk
+import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.AccessStamped.Cause
 import me.ahoo.wow.spi.subscription.FailureClass
@@ -40,6 +43,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
@@ -206,6 +210,38 @@ class AccessWalkPressureTest : AccessWalkingFixtures() {
         }
         walking.share(type)!!.assert().isBetween(1.0 / 8, 0.5)
         ids.forEach { history(log, it).assert().containsExactly(access("sales")) }
+    }
+
+    @Test
+    fun `a look for a commit that came meanwhile takes its share of the time, and no more`() = runTest {
+        val log = InMemoryEventLog()
+        unstamped(log, listOf("d-1"), "sales")
+        val took = 100.milliseconds
+        val clock = testScheduler.timeSource
+        var looked: TimeMark? = null
+        var waited: Duration? = null
+        val looking = object : EventLog by log, AccessWalks by log {
+            override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? {
+                delay(took)
+                looked = clock.markNow()
+                return log.positionOf(ref, version)
+            }
+
+            override suspend fun advance(
+                type: AggregateType,
+                expected: AccessWalk,
+                cursor: String?,
+                walked: Long,
+                completed: Boolean,
+            ): Boolean {
+                waited = checkNotNull(looked).elapsedNow()
+                return log.advance(type, expected, cursor, walked, completed)
+            }
+        }
+        // An aggregate stamped would wait out its second; a look waits its share alone.
+        val options = AccessStampOptions(walkRate = 1, walkShare = 0.25)
+        gated(looking, Gate(), options, clock).maintain().assert().isFalse()
+        waited.assert().isEqualTo(took * 3)
     }
 
     @Test

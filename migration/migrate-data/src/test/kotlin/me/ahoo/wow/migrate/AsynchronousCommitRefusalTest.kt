@@ -71,7 +71,7 @@ class AsynchronousCommitRefusalTest {
     }
 
     @Test
-    fun `a page of reservations should be neither read nor confirmed on it`() = runTest {
+    fun `a page of reservations should be neither read nor imported on it`() = runTest {
         val type = AggregateType("shop", "order")
         val scope = ReservationScope.of(type, "t1", "order.no")
         val digest = scope.digestOf("K-1")
@@ -82,9 +82,9 @@ class AsynchronousCommitRefusalTest {
             assertThrows<AsynchronousCommitException> { ops.findAll(type, listOf(ReservationKeyRef(scope, digest))) },
         )
         assertRefused(
-            "confirmAll",
+            "importAll",
             assertThrows<AsynchronousCommitException> {
-                ops.confirmAll(type, listOf(ReservationConfirm(scope, digest, type.ref("t1", "o-1"))))
+                ops.importAll(type, listOf(ReservationImport(ReservationKeyRef(scope, digest), type.ref("t1", "o-1"))))
             },
         )
         lent.assert().hasSize(2)

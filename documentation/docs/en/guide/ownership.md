@@ -49,7 +49,7 @@ Without an `AccessPolicy`, the kernel applies the **default rule** (owner + spac
 - **Tenant-level callers** (no `ownerId`, e.g. staff) reach every aggregate of their tenant within their space; action-level authorization (`CommandAuthorizer` / CoSec) decides what they may run ([Authorize commands](../operate/security#authorize-commands)).
 - **`TENANT` aggregates** record no owner (only space is checked); action-level authorization decides who may modify them.
 
-Note on `Wow-Request-Id` within a tenant: duplicate replies are returned only to callers who could reach the aggregate before that commit; another owner reusing the ID gets `404`. If even request-ID existence must not be inferable within a tenant, generate IDs from `SecureRandom` ([Retry and Idempotency](../reference/retry-and-idempotency#wow-request-id-deduplication-and-idempotency)).
+Note on `Wow-Request-Id` within a tenant: duplicate replies are returned only to callers who could reach the aggregate before that commit, and only for that aggregate (`409 wow.command.request-id-reused` on another, unless a `CommandTransformer` chose the aggregate for the same request and the authorizer allows the caller that committed command on that aggregate; [Reject in a transformer](./rejections#reject-in-a-transformer)); another owner reusing the ID gets `404`. If even request-ID existence must not be inferable within a tenant, generate IDs from `SecureRandom` ([Retry and Idempotency](../reference/retry-and-idempotency#wow-request-id-deduplication-and-idempotency)).
 
 ## Who reads it
 

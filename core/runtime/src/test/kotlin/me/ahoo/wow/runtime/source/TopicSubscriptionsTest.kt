@@ -16,24 +16,33 @@ package me.ahoo.wow.runtime.source
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.cluster.FlakyLeases
 import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.cluster.topicGroup
+import me.ahoo.wow.runtime.subscription.HandledEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionStart
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
+import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.transport.EnvelopeCodec
+import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -106,6 +115,31 @@ class TopicSubscriptionsTest : TopicSubscriptionsFixtures() {
         eventually {
             checkpoints.loadCheckpoint(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf("o-1"))?.position == 4L
         }
+        handled.versionsOf("o-1").assert().containsExactly(1, 2)
+    }
+
+    @Test
+    fun `a record published twice should signal its wait once with what it derived`(): Unit = runBlocking {
+        val sent = CopyOnWriteArrayList<WaitSignal>()
+        val saga = Subscription.saga(BOARD, SubscriptionFilter(ORDER.context, setOf(ORDER.name))) { entry ->
+            handled.record(entry)
+            if (entry.version == 1) HandledEntry(listOf("derived-1")) else HandledEntry.NOTHING
+        }
+        start("node-1", subscription = saga, signals = SignalSender { _, signal, _ -> sent += signal })
+        val wait1 = Transport(
+            WaitContext("w-1", Origin("sales", "node-1"), listOf(Hop.handled(BOARD, ORDER.context)), Long.MAX_VALUE),
+        )
+        val wait2 = Transport(
+            WaitContext("w-2", Origin("sales", "node-1"), listOf(Hop.handled(BOARD, ORDER.context)), Long.MAX_VALUE),
+        )
+        val first = orderRecord("o-1", 1).copyWith(transport = wait1)
+        val second = orderRecord("o-1", 2).copyWith(transport = wait2)
+        topics.publish(first, first, second)
+        eventually { sent.any { it.waitId == "w-2" } }
+        val v1Signals = sent.filter { it.waitId == "w-1" }
+        v1Signals.assert().hasSize(1)
+        v1Signals.single().result.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        v1Signals.single().result.derived.assert().containsExactly("derived-1")
         handled.versionsOf("o-1").assert().containsExactly(1, 2)
     }
 

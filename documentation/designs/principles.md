@@ -22,7 +22,7 @@
 
 - 〔至少一次〕订阅该收的条目，没处理完、没停放、broker 也没确认的，检查点不越过它；没订的、用户明说略过的、重复导入的，以及目标表已标为被删的内置订阅，不算该收。读日志不越过还可能提交的位置。守 `SubscriptionCheckpointTest` `HeldEntriesTest` `PublishedSinksTest` `EventLogSpec`。缺▲ 台账写不进去时，检查点停在失败的那条之前。
 - 〔按先后〕前一版没处理完，不处理同一聚合的后一版；前一版停放了，后面的都扣住，直到它处理好，或由人明说略过。换节点、加分区、重试时也一样。守 `SubscriptionOrderingTest` `SubscriptionParkingTest` `RetryStartTest` `TopicGrowthOrderTest`。缺 真实存储上杀节点时的先后。
-- 〔请求 ID 不变〕同一订阅重投同一条提交，每条引出的命令都得到原来的请求 ID，不同的命令不会撞；处理函数里的先后、类改名、别的事件退役、Wow 升级都不改变它。守 `DerivedIdentityTest` `SagaReceiptsTest`。缺▲ 写成定值的 ID，类改名、事件退役后再算。
+- 〔请求 ID 不变〕同一订阅重投同一条提交，每条引出的命令都得到原来的请求 ID，不同的命令不会撞；处理函数里的先后、类改名、别的事件退役、Wow 升级都不改变它。守 `DerivedIdentityTest` `DerivedRequestIdsGoldenTest` `RedeliveredAfterEvolutionTest` `SagaReceiptsTest`。缺▲ 发布流退役后位置。
   解：订阅换了名字从头读，是新订阅，不是重投。
 
 **用**
@@ -85,7 +85,7 @@
   解：读别的上下文的，日志就是主题里还留着的那些；要追得更久，由发布方把保留期设长。
 - 〔必须能重建〕重建时命令照常提交，默认的等待照常返回。守 `SnapshotRebuildSpec`。缺▲ 新存储当副本填的过程中，用默认的等待发命令。
   解：把一个类型自己的快照换到从没用过的存储，分两步：先当副本填完，再切过去；默认的等待照常返回，说的是这样换。
-- 〔读模型〕重建、恢复、升级与再次导入 9.x 历史，都不让 Saga 与反应器重做旧事；认不出它们读到哪里，就拒绝启动。守 `ImportedHistoryTest` `UnadoptedCheckpointsTest` `ProcessorBindingTest`。缺▲ `SnapshotRebuildSpec` 里加一个计数的 Saga。
+- 〔读模型〕重建、恢复、升级与再次导入 9.x 历史，都不让 Saga 与反应器重做旧事；认不出它们读到哪里，就拒绝启动。守 `ImportedHistoryTest` `UnadoptedCheckpointsTest` `ProcessorBindingTest` `RenamedServiceTest`。缺▲ `SnapshotRebuildSpec` 里加一个计数的 Saga。
   解：新加的默认不读以前的历史（服务第一次接入别的上下文除外）；用户写明从头，就从头。
 
 ## 第七条　失败

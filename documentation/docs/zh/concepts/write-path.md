@@ -79,7 +79,7 @@ flowchart LR
 
 每个缓存的聚合状态旁都附带最近提交的请求 ID（默认 32 条），命中时零查库直接去重；未命中时查存储确认。最终由日志的 `(tenant, request_id)` 唯一约束兜底，即便并发重试也严格至多提交一次。
 
-一个请求 ID 代表一次业务意图：将同一 ID 用于不同命令类型或其他聚合会被拒绝（`wow.command.request-id-reused`）。同类型重试直接返回首次结果而不比对请求体，因此修改命令内容后必须生成新的 `Request-Id`。
+一个请求 ID 代表一次业务意图：将同一 ID 用于不同命令类型或其他聚合会被拒绝（`wow.command.request-id-reused`）。同类型重试直接返回首次结果而不比对请求体，因此修改命令内容后必须生成新的 `Request-Id`。由 `CommandTransformer` 接手的命令按原始请求指明的内容（命令类型与目标聚合，或未指明聚合）判定重试，而不是按转换后的结果——即便转换器此刻会解析出其他聚合或命令，也仍按同一次请求处理（见[在转换器中拒绝](../guide/rejections#reject-in-a-transformer)）。
 
 ## 内核执行步骤 {#inside-the-kernel}
 

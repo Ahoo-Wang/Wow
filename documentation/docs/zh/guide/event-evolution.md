@@ -138,11 +138,11 @@ internal fun withConfigKind(node: ObjectNode): ObjectNode {
 命令与事件默认按简单类名（或 `@Name`）存储与路由。
 
 - **仅重构 Kotlin 类名：** 保留 `@Name("OldName")`，对线上协议和存储零影响。
-- **变更线上/存储名称：** 加上 `@Alias("OldName")`（跨聚合迁移写全限定名 `other-ctx.agg.OldName`）以继续读取历史日志。由于事件改名会影响已发布流与事件查询消费方（命令改名会改变 HTTP 路由），`checkWowManifest` 将其视为破坏性变更，需在下一个主版本发布（[兼容性规则参考](../reference/compatibility-rules)）。
+- **变更线上/存储名称：** 加上 `@Alias("OldName")`（跨聚合迁移写全限定名 `other-ctx.agg.OldName`）以继续读取历史日志。Saga 推导派生命令请求 ID 时会使用命令的**第一个** `@Alias`（无别名时用当前名称）：多次连续重命名时，务必把新的旧名追加在末尾，绝不重排、前置或删除首个别名（更改首个别名会导致 `checkWowManifest` 失败，且 `updateWowManifestBaseline` 记录时会发出警告）。由于事件改名会影响已发布流与事件查询消费方（命令改名会改变 HTTP 路由），`checkWowManifest` 将其视为破坏性变更，需在下一个主版本发布（[兼容性规则参考](../reference/compatibility-rules)）。
 
 ## 退役事件 {#retire-an-event}
 
-删除不再使用的事件类及其 `onSourcing` 方法，并将原存储名列入 `@AggregateRoot(retiredEvents = [...])`。重放时内核会跳过已退役事件，同时保持流版本号连续。
+删除不再使用的事件类及其 `onSourcing` 方法，并将原存储名列入 `@AggregateRoot(retiredEvents = [...])`。重放时内核会跳过已退役事件并保持流版本号连续；本上下文日志上的订阅同样跳过它们，同时保留其余事件在原提交中的位置以维持派生请求 ID 与 `invocationKey` 稳定。
 
 ::: warning 务必分两个版本完成退役
 先发布版本 **N** 停止*产生*该事件（保留类与演化函数）；待旧节点全部下线后，再在版本 **N+1** 删除类并加入 `retiredEvents`。在同一版本内直接退役会导致滚动升级期间旧节点提交的事件被新节点静默忽略（[升级部署](../operate/upgrades#your-code-events)）。

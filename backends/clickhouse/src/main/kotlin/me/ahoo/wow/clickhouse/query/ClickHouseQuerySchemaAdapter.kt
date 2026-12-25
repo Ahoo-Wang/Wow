@@ -55,6 +55,10 @@ internal class ClickHouseQuerySchemaAdapter(
     private val maxOffsetWindow: Int? = ClickHouseDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW,
     /** Cold-start Sink status used as provisional facts before the Sink creates the table; null for other tables. */
     private val coldStart: ColdStartStatus? = null,
+    /** Backing `_state` metadata in [storage.database] when [storage.table] is a `__state_flat` view. */
+    private val backingState: ClickHouseTableMetadata? = null,
+    /** Whether `EXISTS TABLE` on the backing `_state` table is refused with `ACCESS_DENIED` (497). */
+    private val isBackingStateDenied: suspend (String) -> Boolean = { false },
 ) : QueryStorageAdapter {
     override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts = resolved {
         val (table, provisional, rebuilding) = try {
@@ -64,6 +68,9 @@ internal class ClickHouseQuerySchemaAdapter(
         } catch (missing: ClickHouseTableMissingException) {
             val status = coldStart ?: throw missing.unavailable()
             Triple(status.table, true, status.checkMissing())
+        }
+        if (!provisional && table.engine == VIEW_ENGINE && table.name.endsWith(STATE_FLAT_SUFFIX)) {
+            requireBackingStateFinal(table)
         }
         facts(logicalSchema, table, provisional, rebuilding)
     }
@@ -81,6 +88,27 @@ internal class ClickHouseQuerySchemaAdapter(
         throw QuerySchemaUnavailableException("Failed to resolve ClickHouse dataset [${dataset.name}].", error)
     }
 
+    private suspend fun requireBackingStateFinal(view: ClickHouseTable) {
+        val loader = backingState ?: return
+        val stateName = view.name.removeSuffix(STATE_FLAT_SUFFIX) + STATE_SUFFIX
+        val stateTable = try {
+            loader.table()
+        } catch (_: ClickHouseTableMissingException) {
+            if (isBackingStateDenied(stateName)) return
+            throw invalid("reads view [${view.name}] whose backing table [$stateName] does not exist")
+        }
+        stateTable.finalProblem()?.let { problem ->
+            throw invalid("reads view [${view.name}] whose backing $problem")
+        }
+    }
+
+    private fun requireFinalSupport(table: ClickHouseTable) {
+        if (storage.deduplicate != ClickHouseDatasetStorage.Deduplicate.FINAL) return
+        table.finalProblem()?.let { reason ->
+            throw invalid("deduplicates with FINAL, but $reason")
+        }
+    }
+
     @Suppress("ThrowsCount") // Each check states one way the table can contradict the declaration.
     private fun facts(
         logicalSchema: LogicalQuerySchema,
@@ -88,9 +116,7 @@ internal class ClickHouseQuerySchemaAdapter(
         provisional: Boolean = false,
         rebuilding: Boolean = false,
     ): QueryStorageFacts {
-        if (storage.deduplicate == ClickHouseDatasetStorage.Deduplicate.FINAL && !table.supportsFinal) {
-            throw invalid("deduplicates with FINAL, but table [${table.name}] has engine [${table.engine}]")
-        }
+        requireFinalSupport(table)
         val keys = dataset.scope.fields + listOfNotNull(dataset.identity)
         // An array column's elements are part of the column: their path ends in an item segment.
         val paths = logicalSchema.values.filterKeys { it.segments.isNotEmpty() && it.segments.last() != ITEM }
@@ -169,6 +195,9 @@ internal class ClickHouseQuerySchemaAdapter(
 
     companion object {
         private val ITEM = QueryPathSegment.Item
+        internal const val VIEW_ENGINE = "View"
+        internal const val STATE_FLAT_SUFFIX = "__state_flat"
+        internal const val STATE_SUFFIX = "__state"
 
         /**
          * Paging (offset window bounded by [maxOffsetWindow]), HAVING, top-N, percentiles, distinct counts and

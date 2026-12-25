@@ -46,6 +46,7 @@ import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.runtime.state.SharedStateOptions
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
@@ -66,6 +67,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * node's subscriptions before the executor returns (decision D249; [SlowReturns] makes sure they get it first); the
  * shared state of that commit is taken before the append, so the saga and the snapshot subscription read the state of
  * the node's own commits without a read of the snapshots or the log, even when the aggregate's earlier views are gone.
+ * Nor does `wow.access` read the log for a commit of theirs, on a node that just started.
  */
 class LocalSagaStateTest {
     private val log = CountingLog(InMemoryEventLog(PARTITIONS))
@@ -216,8 +218,10 @@ private object SlowReturns : Observer {
     const val HOLD_MILLIS = 50L
 }
 
-/** A log recording each stream read of an aggregate. */
-private class CountingLog(private val delegate: EventLog) : EventLog by delegate {
+/** A log recording each stream read of an aggregate; it keeps stamps and walks, as every store does. */
+private class CountingLog(private val delegate: InMemoryEventLog) :
+    EventLog by delegate,
+    AccessWalks by delegate {
     val streams: MutableList<String> = CopyOnWriteArrayList()
 
     fun reset() = streams.clear()

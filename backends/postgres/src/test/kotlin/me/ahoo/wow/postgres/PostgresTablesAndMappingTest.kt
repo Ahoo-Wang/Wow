@@ -198,17 +198,11 @@ class PostgresTablesAndMappingTest {
             .contains("""namespace text COLLATE "C" NOT NULL""")
             .contains("""key_digest text COLLATE "C" NOT NULL""")
             .contains("PRIMARY KEY (tenant_id, namespace, key_digest)")
-            .contains("holds jsonb NOT NULL DEFAULT '[]'")
-        tables.reserve.assert().contains(
-            "ON CONFLICT (tenant_id, namespace, key_digest) DO UPDATE"
-        ).contains("RETURNING")
-        tables.confirm.assert().contains("expires_at = NULL").contains("RETURNING expires_at")
-            .contains("'$[*] ? (@.version > \$v)'")
-        tables.abandon.assert().contains("'$[*] ? (@.attempt != \$a)'")
-        tables.abandoned.assert().contains("jsonb_array_length(holds) = 0")
-        tables.release.assert().contains("version <= ?").contains("'$[*] ? (@.version > \$v)'")
-        tables.find.assert().contains("expires_at IS NULL OR expires_at > ?")
-        tables.held.assert().contains("WHERE tenant_id = ? AND namespace = ? AND key_digest = ?")
+            .contains("""reservation text COLLATE "C" NOT NULL""")
+        val key = "WHERE tenant_id = ? AND namespace = ? AND key_digest = ?"
+        tables.read.assert().endsWith(key)
+        tables.insert.assert().endsWith("ON CONFLICT (tenant_id, namespace, key_digest) DO NOTHING")
+        listOf(tables.update, tables.delete).forEach { it.assert().endsWith("$key AND reservation = ?") }
     }
 
     @Test

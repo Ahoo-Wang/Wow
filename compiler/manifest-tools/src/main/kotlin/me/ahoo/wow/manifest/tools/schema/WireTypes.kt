@@ -49,6 +49,9 @@ internal object WireTypes {
     private const val BIGINT = "bigint"
     private const val DECIMAL = "decimal"
 
+    /** The width formats that tell an `integer` schema's range (`int32`, `int64`, `bigint`). */
+    val INTEGER_FORMATS: Set<String> = setOf(INT32, INT64, BIGINT)
+
     /** The range of a `Double`, a `number` of no format ([rangeOf]); as a format, OpenAPI's name of the same range. */
     private const val DOUBLE = "double"
 

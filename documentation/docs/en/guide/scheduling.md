@@ -117,7 +117,7 @@ wow:
         max-attempts: 3
 ```
 
-Operators can also enable, reschedule, or disable jobs via `POST /<context>/schedule/{job}/wow.schedule.{enable-job,reschedule-job,disable-job}` (protected by operational authorization; `disable-job` holds the job disabled across restarts until an explicit `enable-job`).
+Operators can also enable, reschedule, or disable jobs via `POST /<context>/schedule/{job}/wow.schedule.{enable-job,reschedule-job,disable-job}` (protected by operational authorization; `disable-job` holds the job disabled across restarts until an explicit `enable-job`). For a `SHARDED` job, when only some shard instances take the command and others fail or have an unknown outcome, the host answers `503 wow.command.unknown` (never a rejection) with `taken` and `total` counts in extensions and the other instances' reasons in `detail` — retrying with the same request id deduplicates instances that already took it.
 
 ## Run a job or timer on demand {#run-on-demand}
 

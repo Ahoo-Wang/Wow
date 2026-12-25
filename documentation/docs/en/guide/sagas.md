@@ -43,7 +43,7 @@ Inside the builder block you can also set `targetTenant`, `targetScope` (`Target
 
 ### Deterministic request IDs & idempotency
 
-Every derived command automatically receives a deterministic `wow:` request ID computed from `(subscription, source ref, source version, target ref, command type, business key)` — so retries and replays always produce the exact same request ID and targets execute it once ([Retry and Idempotency](../reference/retry-and-idempotency)).
+Every derived command automatically receives a deterministic `wow:` request ID computed from `(subscription, source ref, source version, event stored position, target ref, command stable wire name, business key)` — where the stable wire name is the command's first `@Alias` when declared, else its current name or system name (never its JVM class name, so moving packages or renaming with `@Alias` preserves the same ID), and per-event handlers use the event's 0-based stored position in the commit (counting earlier retired events on own-context logs; `ExecutionSagaContext.derivedId(…, eventIndex = position)`). Retries and replays therefore always produce the exact same request ID and targets execute it once ([Retry and Idempotency](../reference/retry-and-idempotency)).
 
 - **Inherits caller scope:** Derived commands carry the commit's operator, owner, and space (so a basket checkout creates an order owned by that buyer). Because derived commands are trusted, test target selection in `sagaSpec`.
 - **No waits inside derived requests:** Setting `wait` or `timeout` on a derived request fails the handler.
@@ -204,6 +204,7 @@ fun onReserveRejected(rejected: CommandReceipt.Rejected<ReserveStock>): CommandR
         .toCommandRequest(rejected.source.id)
 ```
 
+- **At-least-once delivery:** The runtime hands each rejection over at least once (re-running on retry or an old receipt copy after restart); derived commands keep their deterministic IDs so they deduplicate, while any other side effect must be idempotent.
 - **No silent drops:** Unlike Wow 9.x, any rejection without a matching `@OnRejected` handler **parks the saga's source aggregate** under the deriving subscription (same-context or cross-context via `wow.<sender>.receipts`), so nothing is ever lost quietly. Services whose sagas send cross-context commands therefore need a receipts topic ([Kafka](../operate/kafka#creating-topics)).
 - **Explicitly accept expected no-op rejections:** Call `rejected.accept(code, …)` to acknowledge rejection codes that need no compensation (logged at `INFO` under `wow.saga.rejection`). Any unlisted code still parks the aggregate immediately:
 

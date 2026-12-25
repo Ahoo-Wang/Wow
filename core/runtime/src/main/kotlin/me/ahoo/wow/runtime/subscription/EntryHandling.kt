@@ -96,6 +96,15 @@ internal class EntryHandling(
         }
     }
 
+    /**
+     * Runs what the subscription does once a retry handled its aggregate's entries, [last] the last of them
+     * ([Subscription.afterRetry]), attempted as [last] is handled, and observed as no handling of it.
+     */
+    suspend fun afterRetry(last: SourcedEntry, slot: AttemptSlot): Result<HandledEntry> {
+        val work = subscription.afterRetry ?: return Result.success(HandledEntry.NOTHING)
+        return retried(last, slot, work = work)
+    }
+
     /** The observation of a handling of [sourced], in the trace the entry carries; its caller ends it. */
     fun observation(sourced: SourcedEntry): Observation {
         if (observer === Observer.NONE) {
@@ -159,7 +168,9 @@ internal class EntryHandling(
     private suspend fun retried(
         sourced: SourcedEntry,
         slot: AttemptSlot,
-        parkedRetry: Boolean = false
+        parkedRetry: Boolean = false,
+        /** What each attempt does for the aggregate in place of handling [sourced]; null: it handles it. */
+        work: (suspend (AggregateRef) -> Unit)? = null,
     ): Result<HandledEntry> {
         val ref = sourced.stream.ref
         var failures = 0
@@ -167,7 +178,7 @@ internal class EntryHandling(
         while (true) {
             val probing = if (pause.tryAdmitFast() && throttle.tryAcquireFast()) false else enter(ref)
             val failure = try {
-                val handled = attempt(sourced, slot, parkedRetry)
+                val handled = attempt(sourced, slot, parkedRetry, work)
                 succeeded(ref)
                 return Result.success(handled)
             } catch (rejected: HandlingRejectedException) {
@@ -268,9 +279,13 @@ internal class EntryHandling(
             }
         } ?: failure.javaClass.name
 
-    /** One attempt of the handler, within the budget's timeout when it has one. */
-    private suspend fun attempt(sourced: SourcedEntry, slot: AttemptSlot, parkedRetry: Boolean = false): HandledEntry =
-        timed(slot) { decodeAndHandle(sourced, parkedRetry) } ?: throw timeoutOf(sourced)
+    /** One attempt of the handler, or of [work] in its place, within the budget's timeout when it has one. */
+    private suspend fun attempt(
+        sourced: SourcedEntry,
+        slot: AttemptSlot,
+        parkedRetry: Boolean,
+        work: (suspend (AggregateRef) -> Unit)?,
+    ): HandledEntry = timed(slot) { decodeAndHandle(sourced, parkedRetry, work) } ?: throw timeoutOf(sourced)
 
     /**
      * Runs [block] as one attempt recorded in [slot], in a scope of its own whether the budget has a timeout or not: a
@@ -286,7 +301,15 @@ internal class EntryHandling(
     private fun timeoutOf(sourced: SourcedEntry) =
         HandlerTimeoutException(subscription.name, sourced.stream.ref, sourced.stream.version, retry.timeout)
 
-    private suspend fun decodeAndHandle(sourced: SourcedEntry, parkedRetry: Boolean = false): HandledEntry {
+    private suspend fun decodeAndHandle(
+        sourced: SourcedEntry,
+        parkedRetry: Boolean,
+        work: (suspend (AggregateRef) -> Unit)?,
+    ): HandledEntry {
+        if (work != null) {
+            work(sourced.stream.ref)
+            return HandledEntry.NOTHING
+        }
         val decoded = decode(sourced, parkedRetry)
         val unit = subscription.unitHandler
         if (unit != null) {

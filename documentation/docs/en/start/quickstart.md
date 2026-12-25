@@ -358,7 +358,7 @@ class Teller(private val commands: CommandClient) {
 
 When you move from trying Wow out to a real repository:
 
-- **Lock your API contract in CI:** `./gradlew build` runs `checkWowManifest`, which compares `build/wow/manifest.json` against `manifest/baseline.json` so breaking changes cannot slip into a release. Record the baseline once and commit it:
+- **Lock your API contract in CI:** `./gradlew build` runs `checkWowManifest`, which compares `build/wow/manifest.json` against `manifest/baseline.json` so breaking changes cannot slip into a release (in a local build without `CI` set, `checkWowManifest` writes the missing file first and still fails so you can review and commit it). You can also record the baseline explicitly and commit it:
 
 ```bash
 ./gradlew updateWowManifestBaseline

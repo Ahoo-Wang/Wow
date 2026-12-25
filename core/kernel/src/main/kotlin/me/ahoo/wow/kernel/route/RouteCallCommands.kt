@@ -40,9 +40,11 @@ import me.ahoo.wow.spi.call.RouteCallRequests
  * scope, as [CommandClient.of] gives one everywhere else: its requests still take the call's request ids.
  *
  * A request with no request id of its own takes the next of the call's [requests] (#8973), whichever caller it is sent
- * as: the call's id, so a route called again under the same request id sends the same commands under the same ids. A
- * client of Wow's takes it ([me.ahoo.wow.spi.call.requestIdOf]); a client of the application's own takes it only
- * through one of Wow's.
+ * as: the call's id, so a route called again under the same request id sends the same commands under the same ids. That
+ * holds only while each request names the aggregate it named in the first call, or again names none, and sends the same
+ * command type; otherwise the retry takes another id and commits on two aggregates, or on one aggregate twice
+ * ([RouteCallRequests], #10899). A client of Wow's takes the id ([me.ahoo.wow.spi.call.requestIdOf]); a client of the
+ * application's own takes it only through one of Wow's.
  *
  * The one rule of a call's commands, which the edge gives a handler and the test DSL's call gives it too: built by
  * [Companion.of] with the call's [requests].

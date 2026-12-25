@@ -236,7 +236,7 @@ A 9.x scheduler that sends a command and waits for processing before sending the
 
 ## Reserved keys
 
-A 9.x `PrepareKey` becomes a reservation acquired inside decide and confirmed atomically with the appended events. Because 9.x keys were global while V10 keys default to per-aggregate-type and per-tenant (unless `ReservationTenancy.SYSTEM`), decide the tenancy for each key and mirror its `namespace` and `tenancy` in `migration-map.json`'s `reservations`. Keys shared across multiple aggregate types become a dedicated aggregate whose id hashes any personal value ([Unique Keys](../guide/unique-keys#a-key-unique-across-aggregate-types)).
+A 9.x `PrepareKey` becomes a reservation acquired inside decide: it commits with the events, and the built-in `wow.reservation` subscription confirms it from the log. Because 9.x keys were global while V10 keys default to per-aggregate-type and per-tenant (unless `ReservationTenancy.SYSTEM`), decide the tenancy for each key and mirror its `namespace` and `tenancy` in `migration-map.json`'s `reservations`. Keys shared across multiple aggregate types become a dedicated aggregate whose id hashes any personal value ([Unique Keys](../guide/unique-keys#a-key-unique-across-aggregate-types)).
 
 <!-- sample: examples/eshop/catalog/catalog-domain/src/main/kotlin/me/ahoo/wow/example/eshop/catalog/domain/brand/Brand.kt#take -->
 

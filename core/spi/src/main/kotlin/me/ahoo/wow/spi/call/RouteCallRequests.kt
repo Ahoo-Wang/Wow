@@ -33,8 +33,24 @@ import kotlin.coroutines.CoroutineContext
  * under the same request ids, and their aggregates answer them as the repeats they are, with the first call's commits,
  * rather than deciding them again: as a decide function's calls ([DecidingCommand]). Commands to different targets are
  * told apart whatever their order, so a handler may send requests that name different aggregates concurrently. Commands
- * of one class to one aggregate, and of one class naming no aggregate in their request (one whose body names it, or a
- * creation), are told apart by their order alone, so the handler sends those in a fixed order.
+ * of one class to one aggregate, and of one class naming no aggregate in their request (one whose body names it, one a
+ * `CommandTransformer` finds it for, or a creation), are told apart by their order alone, so the handler sends those in
+ * a fixed order.
+ *
+ * A retry is the same only while each request names the aggregate it named in the first call, or again names none, and
+ * sends the same command type (#10899). The aggregate a request names, or that it names none, is part of its id, as
+ * nothing else tells commands of one class to several aggregates apart in any order. Otherwise the retry takes another
+ * id and commits on two aggregates, such as when a query finds another one by then, or on one aggregate twice, such as
+ * when a first call that named none created an aggregate and a query finds that one at the retry. There are two ways to
+ * keep the id:
+ *
+ * - The handler finds a target by something that is the same at the retry, whoever may change it, such as an id the
+ *   caller gives. A query another request can move before the retry is not that.
+ * - It names no aggregate and leaves the target to a `CommandTransformer`, for a command this service admits or sends
+ *   to a peer over HTTP in service mode: the request keeps its id wherever its transformer now leads, and admission
+ *   answers it with its first commit, within the transformer's rules (#10876). A command sent over a peer's command
+ *   topic runs no transformer: with no aggregate id, one that creates no aggregate is refused as malformed, and a
+ *   creation gets a new aggregate.
  *
  * The ids are the call's, whichever caller a command is sent as, so another route, another caller, another target or
  * another request id derives others. A caller with no subject (the anonymous caller) has no ids derived: two such

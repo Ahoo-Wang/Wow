@@ -331,7 +331,7 @@ suspend fun onCommand(command: PayOrder, scope: DecideScope): Decision {
   2. **不撤销的 Wow 客户端调用**默认自动根据当前命令和调用序号派生确定性请求 ID（[重试与幂等矩阵](../reference/retry-and-idempotency#derived-request-ids-in-decide-functions-and-service-routes)）。
 - **何时触发 `onAppendFailure`**：拒绝、`Decision.NoOp`、抛异常、版本冲突（重决前）、存储确凿拒收或检测到重复请求时，按后进先出顺序无超时等待执行。
 - **无法触发的场景**：追加结果未知（`wow.command.unknown`）或进程宕机——对不可逆外部动作应同时配置外部过期或对账机制。
-- **唯一键预留（`reserve`）**：自动注册自身补偿；进程崩溃遗留的待确认预留在 30 秒后过期并与日志对账。
+- **唯一键预留（`reserve`）**：自动注册自身补偿（确凿未追加时放弃持有）。预留与释放的键随追加事件一起写入日志，由内置 `wow.reservation` 订阅按日志确认与释放，因此未知结果或追加后崩溃均不会丢失；内核在追加后也会立即释放，让被释放的键立刻空闲。仅当没有任何已追加条目记录该持有时，才在 30 秒过期后由下一次预留接管。
 - **测试**：在 `aggregateSpec` 中使用 `whenConflicted`、`expectCompensated` 与 `expectContended`（[测试领域代码](./testing)）。
 
 ## 编写状态 {#write-the-state}

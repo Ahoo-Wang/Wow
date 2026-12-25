@@ -72,7 +72,6 @@ class ReservationDigestTest {
             listOf<() -> Any>(
                 { ReservationKey.requireDigest(text) },
                 { ReservationKey.of("user.email", text) },
-                { Reservation.of(scope, text, type.ref("acme", "u-1"), expiresAt = null) },
             ).forEach { make ->
                 val refusal = assertThrows<IllegalArgumentException> { make() }.message
                 refusal.assert().contains("digestOf").doesNotContain("alice")

@@ -219,7 +219,8 @@ class CommandBodyPropertiesTest {
         complete(fragment(OccurredComputed::class.java, occurredAtProperty = "placedAt")).defs.assert().isNotEmpty()
         val idWrittenOverride = mapOf(
             IdWrittenOnly::class.java.name to
-                """{"type":"object","properties":{"productId":{"type":["string","null"]},"quantity":{"type":"integer"}}}""",
+                """{"type":"object","properties":{"productId":{"type":["string","null"]},""" +
+                """"quantity":{"type":"integer","format":"int32"}}}""",
         )
         SchemaIntrospector(javaClass.classLoader, idWrittenOverride)
             .complete(fragment(IdWrittenOnly::class.java, idProperty = "productId")).defs.assert().isNotEmpty()
@@ -242,7 +243,8 @@ class CommandBodyPropertiesTest {
         }
         val idWrittenOverride = mapOf(
             IdWrittenOnly::class.java.name to
-                """{"type":"object","properties":{"productId":{"type":["string","null"]},"quantity":{"type":"integer"}}}""",
+                """{"type":"object","properties":{"productId":{"type":["string","null"]},""" +
+                """"quantity":{"type":"integer","format":"int32"}}}""",
         )
         SchemaIntrospector(javaClass.classLoader, idWrittenOverride)
             .complete(fragment(IdWrittenOnly::class.java, idProperty = "productId")).defs.assert().isNotEmpty()

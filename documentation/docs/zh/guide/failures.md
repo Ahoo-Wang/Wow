@@ -97,7 +97,7 @@ wow:
 | **系统性（Systemic）** | 列入 `@Retry(systemic)`、存储/Broker 宕机或鉴权失败，或分区内 `10 秒`内连续 `3` 个聚合失败且无成功（`wow.subscription.systemic.*`） | **暂停整个分区**并低频探测（`1 s → 30 s`）直到恢复——故障期间不消耗任何聚合预算、不产生批量停放 |
 | **背压（Backpressure）** | `429 wow.command.busy`、等待超时、查询舱壁满载 | 按 `100 ms → 10 s`（含抖动与 `Retry-After`）重试，不扣减函数尝试次数；每次拒绝将分区并发减半；连续 20 次仍被拒后停放（`wow.subscription.backpressure.max-attempts`） |
 
-**分类优先级：** 框架自身不变量优先（因此把 `IllegalStateException` 写入 `@Retry` 不会误判缺失 `@Sends` 或版本缺口） → 函数 `@Retry` 列表（更具体的子类优先，平局按 `recoverable` 优先于 `systemic`） → 应用自定义 `FailureClassifier` Bean → 后端/客户端模块分类器 → 内置 SPI 规则 → 默认 `Recoverable`。
+**分类优先级：** 框架自身不变量优先（因此把 `IllegalStateException` 写入 `@Retry` 不会误判缺失 `@Sends` 或版本缺口） → 函数 `@Retry` 列表（更具体的子类优先，平局按 `recoverable` 优先于 `systemic`） → 应用自定义 `FailureClassifier` Bean → 后端/客户端模块分类器 → 内置 SPI 规则 → 默认 `Recoverable`。此外，若 Saga 派生的命令遭遇存储永久拒绝（例如事件流超过 MongoDB 的 16 MiB 文档上限），在 Saga 所在本机执行时会直接暴露该拒绝原因并立即停放聚合；若跨节点转发，底层原因不会跨节点传递，而是返回可恢复的 `wow.command.failed`，在预算内重试后停放。
 
 ::: tip 外部长时宕机建议显式标为 `systemic`
 由 3 个聚合失败推断出的分区暂停会在 `wow.subscription.systemic.max-inferred-pause`（默认 `1 分钟`）后自动结束，避免代码缺陷永久卡死整个分区。如果下游接口可能宕机超过 1 分钟，请将其超时/断连异常列入 `@Retry(systemic = [...])` 或注册 `FailureClassifier` Bean，让分区在下游恢复前始终干净暂停。
@@ -160,7 +160,7 @@ class PaymentGatewayUnreachableException(message: String) : IllegalStateExceptio
 
 ## 命令如何重试 {#how-a-command-is-retried}
 
-除事件处理函数外，命令本身在每一层也有幂等重试保护——HTTP 调用方（`Wow-Request-Id`）、`CommandClient`（`wow.peer.retry.*`）、内核乐观并发冲突重试（最多 3 次，随后返回 `409 wow.command.contended`）、Saga、定时器（`wow.timers.max-attempts`）与 Kafka 命令入口。由于每次重试都携带同一请求 ID，目标聚合至多执行一次。
+除事件处理函数外，命令本身在每一层也有幂等重试保护——HTTP 调用方（`Wow-Request-Id`）、`CommandClient`（`wow.peer.retry.*`）、内核乐观并发冲突重试（最多 3 次，随后返回 `409 wow.command.contended`）、Saga、定时器（`wow.timers.max-attempts`）与 Kafka 命令入口。由于每次重试都携带同一请求 ID，目标聚合至多执行一次（对于经 `CommandTransformer` 处理的命令，同命令类型且请求指定同一聚合或均未指定聚合时，无论请求体指向何目标，重复请求均按幂等重复返回而非 `409 wow.command.request-id-reused`，见[在转换器中拒绝](./rejections#reject-in-a-transformer)）。
 
 完整的跨层重试表、未知结果恢复（`503 wow.command.unknown`）与重复检测规则，请参阅[重试与幂等参考](../reference/retry-and-idempotency)。
 

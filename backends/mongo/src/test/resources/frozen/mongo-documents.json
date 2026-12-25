@@ -92,7 +92,7 @@
     "headers" : {
       "app_id" : "checkout-web"
     },
-    "key_changes" : "{\"reserved\":[{\"namespace\":\"order-no\",\"digest\":\"67e8350fa8acce40f76b5bd3c154fe87c0410ad8318f44fe815c7012071053b6\"},{\"namespace\":\"sys-lock\",\"digest\":\"97f3bd9cf8152e977f14049658a9bda19ae80d5c1cf39fe6593f1dcc8935cb51\",\"system\":true}],\"released\":[{\"namespace\":\"order-no\",\"digest\":\"3f9dabfc02f925871a769127d7f1c1ed3f1385e34d81bad263cb7eab1e88d447\"}]}",
+    "key_changes" : "{\"hold\":\"hold-1\",\"reserved\":[{\"namespace\":\"order-no\",\"digest\":\"67e8350fa8acce40f76b5bd3c154fe87c0410ad8318f44fe815c7012071053b6\"},{\"namespace\":\"sys-lock\",\"digest\":\"97f3bd9cf8152e977f14049658a9bda19ae80d5c1cf39fe6593f1dcc8935cb51\",\"system\":true}],\"released\":[{\"namespace\":\"order-no\",\"digest\":\"3f9dabfc02f925871a769127d7f1c1ed3f1385e34d81bad263cb7eab1e88d447\"}]}",
     "operator" : {
       "id" : "u-op",
       "tenant_id" : "t1",
@@ -361,6 +361,16 @@
     }
   },
   "reservation" : {
+    "inserted" : {
+      "_id" : {
+        "t" : "t1",
+        "n" : "order-no",
+        "k" : "67e8350fa8acce40f76b5bd3c154fe87c0410ad8318f44fe815c7012071053b6"
+      },
+      "tenant_id" : "t1",
+      "key_digest" : "67e8350fa8acce40f76b5bd3c154fe87c0410ad8318f44fe815c7012071053b6",
+      "reservation" : "{\"holds\":[{\"id\":\"hold-1\",\"tenantId\":\"t1\",\"aggregateId\":\"ord-1\",\"requestId\":\"req-1\",\"drawn\":true,\"version\":1,\"expiresAt\":1760950830000}]}"
+    },
     "filter" : {
       "$and" : [ {
         "$and" : [ {
@@ -375,98 +385,14 @@
           "key_digest" : "67e8350fa8acce40f76b5bd3c154fe87c0410ad8318f44fe815c7012071053b6"
         } ]
       }, {
-        "$and" : [ {
-          "aggregate.tenant_id" : "t1"
-        }, {
-          "aggregate.id" : "ord-1"
-        } ]
+        "reservation" : "{\"holds\":[{\"id\":\"hold-1\",\"tenantId\":\"t1\",\"aggregateId\":\"ord-1\",\"requestId\":\"req-1\",\"drawn\":true,\"version\":1,\"expiresAt\":1760950830000}]}"
       } ]
     },
-    "pipeline" : [ {
+    "update" : {
       "$set" : {
-        "aggregate" : {
-          "tenant_id" : {
-            "$literal" : "t1"
-          },
-          "id" : {
-            "$literal" : "ord-1"
-          }
-        },
-        "expires_at" : {
-          "$cond" : [ {
-            "$and" : [ {
-              "$and" : [ {
-                "$eq" : [ "$aggregate.tenant_id", {
-                  "$literal" : "t1"
-                } ]
-              }, {
-                "$eq" : [ "$aggregate.id", {
-                  "$literal" : "ord-1"
-                } ]
-              } ]
-            }, {
-              "$eq" : [ "$expires_at", null ]
-            } ]
-          }, null, {
-            "$max" : [ "$expires_at", {
-              "$numberLong" : "1760950830000"
-            } ]
-          } ]
-        },
-        "holds" : {
-          "$cond" : [ {
-            "$in" : [ {
-              "$literal" : "att-1"
-            }, {
-              "$map" : {
-                "input" : {
-                  "$ifNull" : [ "$holds", [ ] ]
-                },
-                "in" : "$$this.attempt"
-              }
-            } ]
-          }, {
-            "$map" : {
-              "input" : {
-                "$ifNull" : [ "$holds", [ ] ]
-              },
-              "in" : {
-                "$cond" : [ {
-                  "$eq" : [ "$$this.attempt", {
-                    "$literal" : "att-1"
-                  } ]
-                }, {
-                  "$mergeObjects" : [ "$$this", {
-                    "expires_at" : {
-                      "$max" : [ "$$this.expires_at", {
-                        "$numberLong" : "1760950830000"
-                      } ]
-                    }
-                  } ]
-                }, "$$this" ]
-              }
-            }
-          }, {
-            "$concatArrays" : [ {
-              "$ifNull" : [ "$holds", [ ] ]
-            }, [ {
-              "attempt" : {
-                "$literal" : "att-1"
-              },
-              "request_id" : {
-                "$literal" : "req-1"
-              },
-              "version" : {
-                "$numberInt" : "1"
-              },
-              "expires_at" : {
-                "$numberLong" : "1760950830000"
-              }
-            } ] ]
-          } ]
-        }
+        "reservation" : "{\"conf\":{\"tenantId\":\"t1\",\"id\":\"ord-1\",\"version\":1}}"
       }
-    } ]
+    }
   },
   "checkpoint" : {
     "checkpoint_filter" : {

@@ -119,6 +119,7 @@ override suspend fun transform(input: CommandInput): CommandTarget {
 
 - **错误码限定：** 本地名会按目标/挂载聚合自动限定（如 `eshop-payment.payment.unknown-payment`）。请在对应聚合根中用 `@ErrorCode` 声明以同步 HTTP 状态码到 Manifest（未声明码默认返回 `422`）。
 - **响应与副作用：** 准入层直接返回携带错误码、消息、扩展字段及状态码的拒绝。因未执行聚合决策，附带的事件会被丢弃并记录一次告警；转换器抛出的其他异常均返回不暴露原因的 `500`。
+- **已提交请求的重试不会被拒绝：** 转换器在每次尝试时都会运行，即使它查询的目标此后已变化。同一命令类型（指明同一聚合或不指明聚合）沿用同一请求 ID 重试时，无论转换器现在拒绝、查无结果还是选中了另一聚合/命令，只要发送方仍有权触及原已提交聚合，都会以原提交作为重复应答。由于不比对命令体，两条不指明聚合的请求若共用同一请求 ID，后者会直接返回首次提交（`SUCCEEDED`、`duplicate: true`），请为每条请求分配独立请求 ID。以下两种重试无法识别、可能重复提交：转换器改选了另一*类型*的聚合；或在 MongoDB（请求键按分区唯一）上于首次提交落盘前改选了另一*分区*的聚合——请依据命令本身不会改变的标识来定位聚合。
 
 ## 调用方收到什么 {#what-the-caller-receives}
 
@@ -157,7 +158,7 @@ rejected.violations.single().path.assert().isEqualTo("items")
 
 决定函数在乐观锁版本冲突或未提交命令重试时会重新执行，因此其中的远程调用必须要么**幂等**，要么在 `onAppendFailure` 中**撤销**（[撤销对外部的操作](./aggregates#undo-an-outside-act)）。实践中通常更建议在决策之前获取外部事实——通过 `CommandTransformer` 补全命令，或交由 Saga 调用后再发送结果。
 
-- **Wow 客户端自动派生幂等请求 ID：** Wow 客户端会根据当前决定命令的聚合类型、租户、请求 ID（而非每次重试都会变的命令 ID）及调用序号自动推导发出命令的 `requestId`。只要各次尝试调用顺序稳定即可自动去重（即使无 ID 创建命令重试分配了新聚合 ID 亦然）；若重放时改动了目标、命令类型或命令体，则会令命令失败。完整推导规则见[重试与幂等性](../reference/retry-and-idempotency)。
+- **Wow 客户端自动派生幂等请求 ID：** Wow 客户端会根据当前决定命令的聚合类型、租户、请求 ID（而非每次重试都会变的命令 ID）及调用序号自动推导发出命令的 `requestId`。只要各次尝试调用顺序稳定即可自动去重（即使无 ID 创建命令重试分配了新聚合 ID 亦然）。在同一次执行内（跨版本冲突重试），重放时改动目标、命令类型或命令体会令命令失败；而在调用方重试时，目标仅比对命令类型并返回首次提交结果，因此目标或命令体可能变化的调用应显式传入独立的 `CommandRequest.requestId`。完整推导规则见[重试与幂等性](../reference/retry-and-idempotency)。
 - **可撤销、并发及第三方调用的显式幂等键：** 在 `onAppendFailure` 中撤销的调用应将 `scope.attemptKey()` 设为 `CommandRequest.requestId`（或第三方幂等键），避免下一次尝试被已撤销的调用结果命中。同一决策中并发发出的命令序号不稳定，请改为顺序发送或显式传入 `CommandRequest.requestId`。
 - **响应式与 `@Blocking` 上下文传播：** 返回或等待 `mono { … }` / `flux { … }` 的响应式决定函数，以及在自身线程运行 `runBlocking { … }` 的 `@Blocking` 决定函数均自动传播派生 ID；切换到其他协程作用域或调度器时无法自动传播，需显式传入 `requestId`。
 - **错误映射：** Wow 客户端抛出的 `CommandRejectedException` 若为领域错误码、`wow.command.invalid` 或 `wow.command.refused`，会直接作为当前命令的拒绝透传；其他框架错误码转为 `wow.command.failed`（`500`，目标错误码记入 `rejectedCode` 扩展）。目标故障、超时、未知结果、I/O 错误以及第三方抛出的 `IllegalStateException`/`IllegalArgumentException` 一律导致当前命令失败。

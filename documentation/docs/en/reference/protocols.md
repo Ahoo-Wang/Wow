@@ -73,7 +73,7 @@ The event stream is the fact: the events one command produced, committed by one 
 | `causation` | The chain the command belongs to, if a saga sent it. |
 | `headers` | The request facts admission recorded, such as `app_id`. |
 | `operator` | Whose name the commit is recorded under; null for an anonymous caller. |
-| `keyChanges` | The [reserved keys](../guide/unique-keys) this commit took and gave up; null when it changed none. Only the log keeps them, as `key_changes`, one JSON text `{"reserved": [{"namespace", "digest", "system"}], "released": […]}`: each key [by its digest](../guide/unique-keys#what-is-stored-of-a-key), and an empty list, and a `system` that is false, are left out. No query and no published record shows them. |
+| `keyChanges` | The [reserved keys](../guide/unique-keys) this commit took and gave up; null when it changed none. Only the log keeps them, as `key_changes`, one JSON text `{"hold", "reserved": [{"namespace", "digest", "system"}], "released": […]}`: the id of the hold the commit reserved its keys by, left out when it reserved none, and each key [by its digest](../guide/unique-keys#what-is-stored-of-a-key); an empty list, and a `system` that is false, are left out. No query and no published record shows them. |
 
 Beside the facts, a log entry has a **position**, its sequence number within its partition, and may have **transport data**: the wait context of an open wait, and trace context.
 
@@ -445,8 +445,25 @@ The nodes of one service forward commands to each other on their internal ports,
 | Forward | `{format, command, transport, deadline}`: the [command](#commands-on-a-topic) in its wire form, the transport data (the wait context of an open wait and the trace propagation fields, null when there is neither) and the absolute deadline. |
 | Reply | `{format, result, reached, refused}`: either the owner's `result` at `COMMITTED` with the later hops it `reached` at once, its `result` at `ACCEPTED` (`wow.command.malformed`) when it cannot read the body as the command's type, or `refused` with one of `not-owner`, `expired`, `unknown-type`, `too-large`, `unknown-format` (the forward, or a format it carries, is one the node does not read) and `malformed` (a body the node cannot read as a forward). |
 | Parked | `{format, subscription, ref, partition}`: a node that parked an aggregate tells the partition's owner, which then holds the aggregate's later entries back at once. When it is lost, the owner finds the parked entry at its next scan of the failure ledger. |
+| Members | `{format, service, members}`: the answer to `GET /wow/internal/members`, listing the live nodes of `service` as one of its nodes knows them, each `{node, address}` (its node id and internal `host:port` address), so a node of another service resolves a wait's `origin` without carrying internal addresses on stored rows or published records. |
 
 A node answers every forward it does not run with a refusal, never with a 400, so its sender knows it was not executed. A forward refused before its deadline is executed by the sending node itself; one refused after it is not executed at all. A reply of a format the sender does not read leaves the outcome unknown to it, as no reply does. A forward that was sent and got no reply by its deadline and the 2 seconds after it is not executed by the sender either: the sender answers that the outcome is unknown, and the caller retries with the same request id.
+
+## Service calls (`Wow-Call`) {#wow-call}
+
+A service's synchronous call to another service carries the root command it acts for in the `Wow-Call` header: unpadded base64url of the JSON of one structure. The edge accepts it from a service identity only and refuses it from any other caller.
+
+| Field | Meaning |
+| --- | --- |
+| `format` | The structure's format version. |
+| `commandId` | The id of the call's command. |
+| `tenantId`, `ownerId`, `spaceId` | The root command's tenant, owner and space (the caller's own when `request` is set). |
+| `causation` | For the service's own call (a saga's call or the service acting as itself): the root chain (`{correlationId, causationId}`); null when `request` is set. |
+| `operator` | Whose name the call acts under; null when none. |
+| `wait` | Wait context for a wait following the calling saga: `{waitId, origin, remaining, deadline}`, with `origin` `{node, service}` (never an internal address); null when none. |
+| `facts` | The root request's facts that propagate (such as `app_id`). |
+| `actingTenant` | The tenant the calling saga's execution acts for, which the target decides its aggregate's tenant from; null when absent (`tenantId` then counts as named). |
+| `request` | For a service calling on a caller's behalf (`wow-client` in service mode), with `causation` null: `{crossScope, target, frameworkRequestId}`. `target` is null or `{tenantId, ownerId, spaceId}`; `frameworkRequestId` marks a request id derived by the framework (`wow:`). A call with both `causation` and `request`, or neither, is malformed. |
 
 ## Snapshot
 

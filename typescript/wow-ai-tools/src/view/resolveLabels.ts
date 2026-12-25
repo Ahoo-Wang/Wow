@@ -28,7 +28,7 @@ import type { BudgetShrinkStep } from '../core/budget.js';
 import { safeResolveOptionSource } from './lookupOptions.js';
 import { REDACTED_VALUE } from './redact.js';
 import { resolveText } from './text.js';
-import { collectDefinitionFields } from './definitionFields.js';
+import { collectDefinitionFields, currentPath } from './definitionFields.js';
 import { withheldPaths, type WithholdsPath } from './withheldConditions.js';
 
 /** Default maximum number of unique raw group keys resolved per group column. */
@@ -115,7 +115,7 @@ function collectResolvableTargets(
       if (UNSAFE_KEYS.has(group.alias) || seenAliases.has(group.alias)) {
         continue;
       }
-      const fieldDef = allFields.get(group.field);
+      const fieldDef = allFields.get(currentPath(definition, group.field));
       if (!canResolveField(withholds, fieldDef, group.field, group.alias)) {
         continue;
       }

@@ -22,12 +22,10 @@ import com.mongodb.client.model.Aggregates
 import com.mongodb.client.model.Field
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Projections
-import com.mongodb.client.model.Sorts
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.mongo.forEachClosing
 import me.ahoo.wow.mongo.hasMoreThan
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.BRANCH
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.CONTEXT
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_SEALED
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_TO
@@ -77,6 +75,9 @@ internal class MongoTailReads(
 
     /** When this log last warned that a half-sealed done block could not be sealed under `ddl: none` (#7650). */
     private val doneSealRefusedWarned = ConcurrentHashMap<String, TimeMark>()
+
+    /** Bounded `_id`-indexed head reads for [headOf] and [headsOf]. */
+    private val heads = MongoLogHeads(committedCounters, collections, committedRegistry, context)
 
     /**
      * One read of the tail after [last]: the counter of [partition], then each aggregate collection's entries and
@@ -469,265 +470,11 @@ internal class MongoTailReads(
         }
     }
 
-    /** The head of [partition], delegated to [headsOf] so single- and multi-partition reads share the same path. */
-    fun headOf(partition: Int): Long? = headsOf(listOf(partition))[partition]
+    /** The head of [partition], delegated to [MongoLogHeads]. */
+    fun headOf(partition: Int): Long? = heads.headOf(partition)
 
-    /**
-     * The head of each of [partitions] (#9550, #9591):
-     * 1. Reads the partition counters first (`_id`, `sequence`) and refuses any partition without its counter.
-     *    Partitions with `sequence <= 0` have head `null` immediately without touching the registry or any log
-     *    collection.
-     * 2. Reads the context's committed registry once to discover collections registered by another node before
-     *    querying aggregate collections.
-     * 3. Uses a covered `DISTINCT_SCAN` on each collection's partial `version_key` index (`version >= 1`) to skip
-     *    collections and partitions with no committed streams (even when packed with seal placeholders).
-     * 4. Step A (exact reserved-ID batch point lookup): for each active collection, batch-probes the exact reserved
-     *    `_id` (`positionId(p, reserved[p])`) of unresolved partitions with `reserved[p] > 0`, carrying `partition` for
-     *    shard targeting and hinting `_id` (zero `$unionWith`, zero `$mergeCursors`, zero `SORT`). Every partition
-     *    matched at its exact reserved ceiling is immediately resolved and skipped by all later collections.
-     * 5. Step B (single-partition fallback): only for partitions not resolved by Step A (open/uncommitted tail,
-     *    trailing gap/seal, or a counter missing `sequence`), probes each active collection with a shard-targeted
-     *    (`partition: p`), `_id`-hinted descending `find` over `(max(head, reserved - BLOCK), reserved]`, falling back
-     *    below `reserved - BLOCK` only when the entire trailing block holds no committed stream.
-     */
-    fun headsOf(partitions: Collection<Int>): Map<Int, Long?> {
-        val uniquePartitions = partitions.distinct()
-        if (uniquePartitions.isEmpty()) {
-            return emptyMap()
-        }
-        val counters = readCounters(uniquePartitions)
-        val missing = uniquePartitions.filter { it !in counters }
-        check(missing.isEmpty()) { "The log of $context has no counter of partition ${missing.min()}." }
-
-        val heads = partitions.associateWithTo(LinkedHashMap<Int, Long?>()) { null }
-        val nonEmpty = LinkedHashMap<Int, Long?>()
-        for (partition in uniquePartitions) {
-            val reserved = counters[partition]
-            if (reserved == null || reserved > 0L) {
-                nonEmpty[partition] = reserved
-            }
-        }
-        if (nonEmpty.isEmpty()) {
-            return heads
-        }
-        val known = knownCollections()
-        if (known.isEmpty()) {
-            return heads
-        }
-        val activeByCollection = activePartitionsByCollection(known, nonEmpty.keys)
-        if (activeByCollection.isEmpty()) {
-            return heads
-        }
-
-        probeExactReserved(activeByCollection, nonEmpty, heads)
-        probeCollections(activeByCollection, nonEmpty, heads, tailWindowOnly = true)
-        probeFallbackBelowTailWindow(activeByCollection, nonEmpty, heads)
-        return heads
-    }
-
-    /** Reads `_id` and `sequence` for [uniquePartitions] from the committed counters collection. */
-    private fun readCounters(uniquePartitions: List<Int>): Map<Int, Long?> {
-        val filter = if (uniquePartitions.size == 1) {
-            Filters.eq(ID, uniquePartitions.single())
-        } else {
-            Filters.`in`(ID, uniquePartitions)
-        }
-        val counters = HashMap<Int, Long?>(uniquePartitions.size)
-        for (document in committedCounters.find(filter).projection(COUNTER_HEAD_PROJECTION)) {
-            counters[document.getInteger(ID)] = document.getLong(SEQUENCE)
-        }
-        return counters
-    }
-
-    /**
-     * Returns this log's known aggregate collections after checking the committed registry for any collection another
-     * node registered since the last read, re-reading the registry once when an unknown collection appears.
-     */
-    private fun knownCollections(): List<AggregateCollection> {
-        val known = collections.known()
-        val names = known.mapTo(HashSet()) { it.name }
-        var unknown = false
-        for (document in committedRegistry.find(Filters.eq(CONTEXT, context)).projection(ID_ONLY)) {
-            val id = document.getString(ID)
-            if (id != null && id !in names) {
-                unknown = true
-                break
-            }
-        }
-        if (!unknown) {
-            return known
-        }
-        val found = collections.register().mapTo(HashSet()) { it.name } - names
-        if (found.isEmpty()) {
-            return known
-        }
-        logger.info { "The log of $context found the collections $found, registered by another node; it reads them now." }
-        return collections.known()
-    }
-
-    /**
-     * For each collection in [known], returns the subset of [candidates] holding at least one committed stream
-     * (`version >= 1`, answered as a covered `DISTINCT_SCAN` on `version_key` with zero documents examined).
-     */
-    private fun activePartitionsByCollection(
-        known: List<AggregateCollection>,
-        candidates: Set<Int>,
-    ): List<Pair<AggregateCollection, List<Int>>> {
-        val partitionFilter = if (candidates.size == 1) {
-            Filters.eq(PARTITION, candidates.single())
-        } else {
-            Filters.`in`(PARTITION, candidates)
-        }
-        val filter = Filters.and(partitionFilter, Filters.gte(VERSION, 1))
-        return buildList {
-            for (collection in known) {
-                val active = collection.committed.distinct(PARTITION, filter, Int::class.javaObjectType)
-                    .filterTo(ArrayList()) { it in candidates }
-                if (active.isNotEmpty()) {
-                    add(collection to active)
-                }
-            }
-        }
-    }
-
-    /**
-     * Step A: for each active collection, batch-probes the exact reserved `_id` (`positionId(p, reserved[p])`) of
-     * unresolved partitions with a known `reserved[p] > 0`, carrying `partition` for shard targeting and hinting `_id`
-     * so MongoDB answers with primary-key index lookups (zero `$unionWith`, zero `$mergeCursors`, zero `SORT`).
-     */
-    private fun probeExactReserved(
-        activeByCollection: List<Pair<AggregateCollection, List<Int>>>,
-        reservedByPartition: Map<Int, Long?>,
-        heads: MutableMap<Int, Long?>,
-    ) {
-        for ((collection, activePartitions) in activeByCollection) {
-            val exactTargets = buildExactTargets(activePartitions, reservedByPartition, heads)
-            if (exactTargets.isEmpty()) {
-                continue
-            }
-            val matched = collection.committed.find(exactProbeFilter(exactTargets))
-                .projection(PARTITION_AND_SEQUENCE)
-                .hint(ID_HINT)
-            for (document in matched) {
-                val partition = document.getInteger(PARTITION)
-                val sequence = document.getLong(SEQUENCE)
-                heads[partition] = sequence
-            }
-        }
-    }
-
-    private fun buildExactTargets(
-        activePartitions: List<Int>,
-        reservedByPartition: Map<Int, Long?>,
-        heads: Map<Int, Long?>,
-    ): List<Pair<Int, Long>> = buildList(activePartitions.size) {
-        for (partition in activePartitions) {
-            val reserved = reservedByPartition[partition] ?: continue
-            if (heads[partition] != null) {
-                continue
-            }
-            add(partition to reserved)
-        }
-    }
-
-    private fun exactProbeFilter(targets: List<Pair<Int, Long>>): Bson = if (targets.size == 1) {
-        val (partition, sequence) = targets.single()
-        Filters.and(
-            Filters.eq(PARTITION, partition),
-            Filters.eq(ID, positionId(partition, sequence)),
-            Filters.exists(VERSION),
-        )
-    } else {
-        Filters.and(
-            Filters.`in`(PARTITION, targets.map { it.first }),
-            Filters.`in`(ID, targets.map { (partition, sequence) -> positionId(partition, sequence) }),
-            Filters.exists(VERSION),
-        )
-    }
-
-    /**
-     * Step B: probes each collection in [activeByCollection] for the highest committed stream per unresolved partition
-     * up to [upperByPartition], advancing each partition's lower bound as higher sequences are discovered.
-     */
-    private fun probeCollections(
-        activeByCollection: List<Pair<AggregateCollection, List<Int>>>,
-        upperByPartition: Map<Int, Long?>,
-        heads: MutableMap<Int, Long?>,
-        tailWindowOnly: Boolean,
-    ) {
-        for ((collection, activePartitions) in activeByCollection) {
-            val targets = buildTargets(activePartitions, upperByPartition, heads, tailWindowOnly)
-            maxInCollection(collection, targets, heads)
-        }
-    }
-
-    /** Fallback scan below `reserved - BLOCK` for partitions whose entire trailing block held no committed stream. */
-    private fun probeFallbackBelowTailWindow(
-        activeByCollection: List<Pair<AggregateCollection, List<Int>>>,
-        nonEmpty: Map<Int, Long?>,
-        heads: MutableMap<Int, Long?>,
-    ) {
-        val fallback = LinkedHashMap<Int, Long?>()
-        for ((partition, reserved) in nonEmpty) {
-            if (heads[partition] == null && reserved != null && reserved > MongoEventLog.BLOCK) {
-                fallback[partition] = reserved - MongoEventLog.BLOCK
-            }
-        }
-        if (fallback.isEmpty()) {
-            return
-        }
-        val fallbackActive = activeByCollection.mapNotNull { (collection, activePartitions) ->
-            val needed = activePartitions.filter { it in fallback }
-            if (needed.isEmpty()) null else collection to needed
-        }
-        probeCollections(fallbackActive, fallback, heads, tailWindowOnly = false)
-    }
-
-    private fun buildTargets(
-        activePartitions: List<Int>,
-        upperByPartition: Map<Int, Long?>,
-        heads: Map<Int, Long?>,
-        tailWindowOnly: Boolean,
-    ): List<PartitionWindow> = buildList(activePartitions.size) {
-        for (partition in activePartitions) {
-            val upper = upperByPartition[partition]
-            val current = heads[partition]
-            if (upper != null && current != null && current >= upper) {
-                continue
-            }
-            val windowFloor = if (tailWindowOnly && upper != null) {
-                (upper - MongoEventLog.BLOCK).coerceAtLeast(0L)
-            } else {
-                0L
-            }
-            val lowerExclusive = maxOf(current ?: 0L, windowFloor).takeIf { it > 0L }
-            add(PartitionWindow(partition, lowerExclusive, upper))
-        }
-    }
-
-    /**
-     * Reads the highest committed stream of each window in [targets] from [collection]: one shard-targeted
-     * (`partition`), `_id`-hinted descending `find` per unresolved partition (zero `$unionWith`, zero `$mergeCursors`,
-     * zero `SORT`).
-     */
-    private fun maxInCollection(
-        collection: AggregateCollection,
-        targets: List<PartitionWindow>,
-        heads: MutableMap<Int, Long?>,
-    ) {
-        for (target in targets) {
-            val found = collection.committed.find(target.filter())
-                .sort(Sorts.descending(ID))
-                .limit(1)
-                .projection(SEQUENCE_ONLY)
-                .hint(ID_HINT)
-                .first()
-            if (found != null) {
-                val sequence = found.getLong(SEQUENCE)
-                heads[target.partition] = maxOf(heads[target.partition] ?: sequence, sequence)
-            }
-        }
-    }
+    /** The head of each of [partitions], delegated to [MongoLogHeads]. */
+    fun headsOf(partitions: Collection<Int>): Map<Int, Long?> = heads.headsOf(partitions)
 
     internal companion object {
         /**
@@ -787,27 +534,7 @@ internal class TailBatch(
     val sealing: Boolean,
 )
 
-/** A partition's `_id` sequence window for [MongoTailReads.headsOf]: `(lowerExclusive, upperInclusive]`. */
-private data class PartitionWindow(
-    val partition: Int,
-    val lowerExclusive: Long?,
-    val upperInclusive: Long?,
-) {
-    fun filter(): Bson {
-        val lower = if (lowerExclusive == null) {
-            Filters.gte(ID, positionId(partition, 0))
-        } else {
-            Filters.gt(ID, positionId(partition, lowerExclusive))
-        }
-        val upper = Filters.lte(
-            ID,
-            if (upperInclusive == null) lastPositionId(partition) else positionId(partition, upperInclusive),
-        )
-        return Filters.and(Filters.eq(PARTITION, partition), lower, upper, Filters.exists(VERSION))
-    }
-}
-
-// The log's category, which the head's line on a collection another node registered keeps.
+// The log's category, which the tail's warning on an unlisted collection keeps.
 private val logger = KotlinLogging.logger(MongoEventLog::class.java.name)
 
 /**
@@ -821,19 +548,3 @@ private val UNLISTED_REPEAT = 1.minutes
 
 /** Causally consistent session options used on a mongos to order a confirming read after its main read (#7619). */
 private val CAUSAL_SESSION: ClientSessionOptions = ClientSessionOptions.builder().causallyConsistent(true).build()
-
-/** Counter fields needed by [MongoTailReads.headsOf]: partition `_id` and reserved `sequence`. */
-private val COUNTER_HEAD_PROJECTION: Bson = Projections.include(ID, SEQUENCE)
-
-/** Registry `_id` alone, used to detect collections registered by another node. */
-private val ID_ONLY: Bson = Projections.include(ID)
-
-/** Single-partition head probe projection: `sequence` alone without `_id` or payload fields. */
-private val SEQUENCE_ONLY: Bson = Projections.fields(Projections.include(SEQUENCE), Projections.excludeId())
-
-/** Per-collection multi-partition head probe projection: `partition` and `sequence` without `_id`. */
-private val PARTITION_AND_SEQUENCE: Bson =
-    Projections.fields(Projections.include(PARTITION, SEQUENCE), Projections.excludeId())
-
-/** Explicit `_id` index hint preventing MongoDB from choosing `version_key` + blocking `SORT` on head probes. */
-private val ID_HINT: Bson = Document(ID, 1)

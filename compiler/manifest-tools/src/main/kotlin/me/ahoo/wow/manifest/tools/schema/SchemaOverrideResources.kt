@@ -15,10 +15,13 @@ package me.ahoo.wow.manifest.tools.schema
 
 import me.ahoo.wow.manifest.tools.ManifestJson
 import tools.jackson.core.JacksonException
+import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 import java.io.File
+import java.math.BigDecimal
 import java.net.URI
 import java.net.URL
 
@@ -27,8 +30,9 @@ import java.net.URL
  * shared validation for both classpath and explicit `wow { schemaOverrides }` declarations.
  *
  * - Producer ([write]): validates every entry (non-blank key, valid JSON Schema object, no non-object schema where
- *   Wow's reader takes a schema object) and writes them deterministically (sorted keys, UTF-8) to [RESOURCE], a JSON
- *   object of format [FORMAT] holding them by key: `{"format":1,"overrides":{"<key>":{…}}}`.
+ *   Wow's reader takes a schema object, no integer without a width format or safe bounds) and writes them
+ *   deterministically (sorted keys, UTF-8) to [RESOURCE], a JSON object of format [FORMAT] holding them by key:
+ *   `{"format":1,"overrides":{"<key>":{…}}}`.
  * - Consumer ([resolve]): scans every [RESOURCE] on the classpath in deterministic order, refusing one of another
  *   format or of none, merges them with the
  *   consumer's explicit `wow { schemaOverrides }`, allows identical duplicates across jars, lets explicit consumer
@@ -43,6 +47,17 @@ internal object SchemaOverrideResources {
     const val FORMAT: Int = 1
 
     private const val OVERRIDES: String = "overrides"
+    private const val MINIMUM: String = "minimum"
+    private const val MAXIMUM: String = "maximum"
+    private const val EXCLUSIVE_MINIMUM: String = "exclusiveMinimum"
+    private const val EXCLUSIVE_MAXIMUM: String = "exclusiveMaximum"
+
+    /** The largest integer an IEEE-754 double holds without rounding (`2^53 - 1`). */
+    private const val MAX_SAFE_INTEGER: Long = 9_007_199_254_740_991L
+    private val SAFE_MIN: BigDecimal = BigDecimal.valueOf(-MAX_SAFE_INTEGER)
+    private val SAFE_MAX: BigDecimal = BigDecimal.valueOf(MAX_SAFE_INTEGER)
+    private val BELOW_SAFE_MIN: BigDecimal = BigDecimal.valueOf(-MAX_SAFE_INTEGER - 1L)
+    private val ABOVE_SAFE_MAX: BigDecimal = BigDecimal.valueOf(MAX_SAFE_INTEGER + 1L)
 
     private val defaultMapper: JsonMapper = JsonMapper.builder().build()
 
@@ -122,7 +137,7 @@ internal object SchemaOverrideResources {
                 failure,
             )
         }
-        return validateSchemaObject(type, node, schema, mapper)
+        return validateSchemaObject(type, node, exactTree(schema, mapper), schema, mapper)
     }
 
     /** Reads and validates one classpath [RESOURCE] file from [url], naming [source] in any error. */
@@ -148,19 +163,24 @@ internal object SchemaOverrideResources {
         require(overrides is ObjectNode) {
             "The classpath schema overrides resource $source holds no \"$OVERRIDES\" object."
         }
+        val exactOverrides = (exactTree(text, mapper) as ObjectNode).get(OVERRIDES) as ObjectNode
         val parsed = linkedMapOf<String, ObjectNode>()
         overrides.properties().sortedBy { it.key }.forEach { (key, value) ->
             require(key.isNotBlank()) {
                 "A schema override key in $source must not be blank."
             }
-            parsed[key] = validateSchemaObject(key, value, value.toString(), mapper, source)
+            parsed[key] = validateSchemaObject(key, value, exactOverrides.get(key), value.toString(), mapper, source)
         }
         return parsed
     }
 
+    private fun exactTree(text: String, mapper: JsonMapper): JsonNode =
+        mapper.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(text)
+
     private fun validateSchemaObject(
         type: String,
         node: JsonNode,
+        exact: JsonNode,
         rawDescription: String,
         mapper: JsonMapper,
         source: String? = null,
@@ -173,6 +193,15 @@ internal object SchemaOverrideResources {
         require(other == null) {
             "The schema override of $type$location holds $other where Wow's reader takes a schema object: write {} " +
                 "for true (any value) and {\"not\": {}} for false (no value)."
+        }
+        val unbounded = unboundedIntegerIn(exact as ObjectNode, "")
+        if (unbounded != null) {
+            val at = if (unbounded.isEmpty()) "" else " at $unbounded"
+            throw IllegalArgumentException(
+                "The schema override of $type$location declares an integer$at without a format or safe bounds: " +
+                    "set \"format\" to \"int32\", \"int64\" or \"bigint\", or bound its values within " +
+                    "[-$MAX_SAFE_INTEGER, $MAX_SAFE_INTEGER] with \"enum\", \"const\", or \"minimum\" and \"maximum\".",
+            )
         }
         return node
     }
@@ -200,6 +229,73 @@ internal object SchemaOverrideResources {
             ?: (properties + members + contained).firstNotNullOfOrNull { (at, child) ->
                 otherThanSchemaIn(child as Map<*, *>, "$at.")
             }
+    }
+
+    /**
+     * The first place of [schema] declaring an `integer` with neither a width format ([WireTypes.INTEGER_FORMATS]) nor
+     * bounds keeping every value within `±(2^53 - 1)` ([MAX_SAFE_INTEGER]), or null when none does. Walks the same
+     * schema positions as [otherThanSchemaIn] (already checked to hold schema objects), using [BigDecimal]-backed
+     * numbers so fractional bounds past `2^52` are never rounded into false acceptance.
+     */
+    private fun unboundedIntegerIn(schema: ObjectNode, place: String): String? {
+        if (needsIntegerFormat(schema)) return place
+        val prefix = if (place.isEmpty()) "" else "$place."
+        val properties = (schema.get(SchemaShapes.PROPERTIES) as? ObjectNode)?.properties().orEmpty()
+            .map { (name, child) -> "${prefix}properties.$name" to (child as ObjectNode) }
+        val members = SchemaShapes.BRANCHES.flatMap { keyword ->
+            (schema.get(keyword) as? ArrayNode)?.mapIndexed { index, child ->
+                "$prefix$keyword[$index]" to (child as ObjectNode)
+            }.orEmpty()
+        }
+        val contained = SchemaShapes.CONTAINED.keys.mapNotNull { keyword ->
+            (schema.get(keyword) as? ObjectNode)?.let { "$prefix$keyword" to it }
+        }
+        return (properties + members + contained).firstNotNullOfOrNull { (at, child) ->
+            unboundedIntegerIn(child, at)
+        }
+    }
+
+    private fun needsIntegerFormat(schema: ObjectNode): Boolean =
+        includesIntegerType(schema) && !hasIntegerFormat(schema) && !isBoundedSafeInteger(schema)
+
+    private fun includesIntegerType(schema: ObjectNode): Boolean = when (val type = schema.get(SchemaShapes.TYPE)) {
+        is ArrayNode -> type.any { it.isString && it.asString() == SchemaShapes.INTEGER }
+        else -> type != null && type.isString && type.asString() == SchemaShapes.INTEGER
+    }
+
+    private fun hasIntegerFormat(schema: ObjectNode): Boolean {
+        val format = schema.get(SchemaShapes.FORMAT)
+        return format != null && format.isString && format.asString() in WireTypes.INTEGER_FORMATS
+    }
+
+    private fun isBoundedSafeInteger(schema: ObjectNode): Boolean =
+        isSafeConst(schema.get(SchemaShapes.CONST)) ||
+            isSafeEnum(schema.get(SchemaShapes.ENUM)) ||
+            isSafeRange(schema)
+
+    private fun isSafeConst(node: JsonNode?): Boolean = node != null && isSafeIntegral(node)
+
+    private fun isSafeEnum(node: JsonNode?): Boolean {
+        if (node !is ArrayNode || node.isEmpty) return false
+        val nonNull = node.filter { !it.isNull }
+        return nonNull.isNotEmpty() && nonNull.all(::isSafeIntegral)
+    }
+
+    private fun isSafeRange(schema: ObjectNode): Boolean {
+        val min = numberOf(schema.get(MINIMUM))
+        val exMin = numberOf(schema.get(EXCLUSIVE_MINIMUM))
+        val max = numberOf(schema.get(MAXIMUM))
+        val exMax = numberOf(schema.get(EXCLUSIVE_MAXIMUM))
+        val lowerSafe = (min != null && min > BELOW_SAFE_MIN) || (exMin != null && exMin >= BELOW_SAFE_MIN)
+        val upperSafe = (max != null && max < ABOVE_SAFE_MAX) || (exMax != null && exMax <= ABOVE_SAFE_MAX)
+        return lowerSafe && upperSafe
+    }
+
+    private fun numberOf(node: JsonNode?): BigDecimal? = node?.takeIf { it.isNumber }?.decimalValue()
+
+    private fun isSafeIntegral(node: JsonNode): Boolean {
+        val value = numberOf(node) ?: return false
+        return value >= SAFE_MIN && value <= SAFE_MAX && value.stripTrailingZeros().scale() <= 0
     }
 
     /** Human-readable source path for a classpath resource [url] (jar entry or file path). */

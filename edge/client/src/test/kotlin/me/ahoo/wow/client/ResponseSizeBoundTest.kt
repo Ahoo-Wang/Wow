@@ -69,7 +69,7 @@ class ResponseSizeBoundTest {
         failure.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
         failure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
         failure.message.assert().contains("Whether the command committed is unknown.")
-        peer.taken.assert().hasSize(1)
+        failure.requestId.assert().isEqualTo(peer.taken.single().headers["Wow-Request-Id"])
     }
 
     @Test

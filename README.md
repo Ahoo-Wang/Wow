@@ -116,7 +116,7 @@ const placed = await baskets.checkoutBasketOwn(
 Every mechanism in Wow serves one of three [constitutional values](documentation/designs/constitution.md):
 
 - **Write (At-most-once atomic facts):** Commands run in lock-free per-aggregate lanes and commit atomically to PostgreSQL or MongoDB with request-ID deduplication. Bindings are generated at compile time by KSP (coroutines-first, zero runtime reflection), and tenant/owner/access boundaries are enforced at admission.
-- **Deliver (Reliable, replayable subscriptions):** The event log is the bus — zero outbox tables or dual writes. Subscriptions track checkpoints, rebalance partitions automatically via store leases, and stream cross-context events over Kafka. A poison-pill failure **parks only the failing aggregate** in a failure ledger (managed in the Ops Console) without skipping events or stalling the partition.
+- **Deliver (Reliable, replayable subscriptions):** The event log is the bus — zero outbox tables or dual writes. Subscriptions track checkpoints, rebalance partitions automatically via store leases, and stream cross-context events over Kafka. A poison-pill failure **parks only the failing aggregate** in a failure ledger (managed in the Ops Console) without silently skipping events or stalling the partition.
 - **Use (One Manifest, zero drift):** Aggregate state is immediately queryable under adaptive query bulkheads. Every read model — snapshots, projections, Elasticsearch indexes, and ClickHouse datasets — is rebuildable from the log and inherits the domain's tenant, owner, access-lineage, and masking rules all the way into TypeScript clients, the View Engine, and AI tools.
 
 ## Architecture

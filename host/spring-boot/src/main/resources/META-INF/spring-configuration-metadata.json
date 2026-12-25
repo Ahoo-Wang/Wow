@@ -1422,7 +1422,7 @@
   }, {
     "name" : "wow.query.dataset.catalog.lkg-path",
     "type" : "java.lang.String",
-    "description" : "Optional disk path where the last-known-good publication snapshot is stored atomically for cold-start fallback.",
+    "description" : "Optional disk path prefix for storing the last-known-good publication snapshot atomically for cold-start fallback. Each selection (`endpoint`, `app`, `contexts`, `tags`, and `channel`, with `contexts` and `tags` in their configured order, excluding `headers` and endpoint user info) has its own copy at `<lkg-path>.<digest>`, where `<digest>` is the first 16 hex digits of the selection URL's SHA-256.",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset$Catalog"
   }, {
     "name" : "wow.query.dataset.catalog.poll-interval",

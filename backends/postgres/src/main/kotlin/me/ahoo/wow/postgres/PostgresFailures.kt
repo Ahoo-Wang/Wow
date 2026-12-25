@@ -21,9 +21,14 @@ import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.causesOf
+import org.postgresql.core.BaseConnection
+import org.postgresql.core.QueryExecutor
+import org.slf4j.LoggerFactory
+import java.sql.Connection
 import java.sql.SQLException
 import java.sql.SQLRecoverableException
 import java.sql.SQLTransientException
+import java.util.concurrent.Semaphore
 
 /**
  * Tells a transient failure of PostgreSQL from a defect: the first is a [StorageUnavailableException], so the runtime
@@ -96,17 +101,90 @@ internal suspend fun <T> CoroutineDispatcher.jdbc(block: suspend CoroutineScope.
 /**
  * [jdbc] for a read its caller may give up on: cancelling the caller interrupts the thread blocked in the driver, which
  * closes the connection's socket, so the read ends at once and the pool replaces its broken connection instead of
- * waiting out the store's operation timeout. Only for reads in autocommit: a write interrupted half-way has an unknown
- * outcome.
+ * waiting out the store's operation timeout. Only for reads in autocommit, read-only query transactions, or repeatable
+ * missing-table registry checks (which may record a removed snapshot table, safe to repeat as snapshot loads already
+ * do): a write interrupted half-way has an unknown outcome.
  */
 internal suspend fun <T> CoroutineDispatcher.jdbcRead(block: () -> T): T = runInterruptible(this) {
     try {
         block()
+    } catch (failure: InterruptedException) {
+        throw failure
     } catch (failure: SQLException) {
-        // The driver reports its interruption as an I/O failure: it is the caller's cancellation.
-        if (Thread.currentThread().isInterrupted) {
-            throw InterruptedException(failure.message).apply { initCause(failure) }
-        }
+        rethrowIfInterrupted(failure)
         throw PostgresFailures.translate(failure)
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+        // The driver reports its interruption as an I/O failure, which block may have translated: it is the caller's
+        // cancellation.
+        rethrowIfInterrupted(failure)
+        throw failure
     }
 }
+
+/** Converts [failure] into an [InterruptedException] when the read thread was interrupted by caller cancellation. */
+private fun rethrowIfInterrupted(failure: Exception) {
+    if (Thread.currentThread().isInterrupted) {
+        throw InterruptedException(failure.message).apply { initCause(failure) }
+    }
+}
+
+/**
+ * Runs [block] in a read-only PostgreSQL transaction ([inTransaction]) with [statementMillis], sending a bounded
+ * fire-and-forget `CancelRequest` if [jdbcRead] interrupts the socket so a healthy server stops the statement at once.
+ */
+internal inline fun <T> inReadTransaction(
+    connection: Connection,
+    statementMillis: Long?,
+    block: (Connection) -> T,
+): T {
+    // Capture before inTransaction so an interrupt closing the Hikari proxy still reaches pgjdbc's QueryExecutor.
+    val executor = queryExecutorOf(connection)
+    return try {
+        inTransaction(connection, statementMillis, readOnly = true, block = block)
+    } catch (error: SQLException) {
+        // Only cancel when pgjdbc actually closed the connection on interrupt: an open connection stays in the pool
+        // and cancelling it after return could kill the next borrower's statement (#10642).
+        if (Thread.currentThread().isInterrupted && executor != null && executor.isClosed) {
+            cancelQueryInBackground(executor)
+        }
+        throw error
+    }
+}
+
+internal fun queryExecutorOf(connection: Connection): QueryExecutor? = runCatching {
+    if (connection.isWrapperFor(BaseConnection::class.java)) {
+        connection.unwrap(BaseConnection::class.java).queryExecutor
+    } else {
+        null
+    }
+}.getOrNull()
+
+/**
+ * Sends a fire-and-forget PostgreSQL `CancelRequest` on a bounded virtual thread after [jdbcRead] interrupted its
+ * socket, so a running statement on a healthy server stops instead of outliving the caller and holding a backend slot,
+ * while a paused server never delays returning to the caller.
+ */
+internal fun cancelQueryInBackground(executor: QueryExecutor) {
+    if (!pgCancelPermits.tryAcquire()) {
+        pgCancelLog.debug(
+            "Skipped background PostgreSQL query cancel: {} cancel requests already in flight.",
+            PG_CANCEL_LIMIT,
+        )
+        return
+    }
+    Thread.ofVirtual().name("wow-pg-cancel").start {
+        try {
+            executor.sendQueryCancel()
+        } catch (@Suppress("TooGenericExceptionCaught") ignored: Exception) {
+            // Best-effort server cancel; the caller has already returned.
+        } finally {
+            pgCancelPermits.release()
+        }
+    }
+}
+
+private const val PG_CANCEL_LIMIT = 16
+
+/** Bounds concurrent fire-and-forget PostgreSQL cancel requests so a paused server cannot stack threads. */
+private val pgCancelPermits = Semaphore(PG_CANCEL_LIMIT)
+private val pgCancelLog = LoggerFactory.getLogger(PostgresFailures::class.java)

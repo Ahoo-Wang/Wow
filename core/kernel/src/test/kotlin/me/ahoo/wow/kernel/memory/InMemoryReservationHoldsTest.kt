@@ -13,10 +13,12 @@
 
 package me.ahoo.wow.kernel.memory
 
+import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.tck.reservation.ReservationHoldsSpec
-import java.time.Clock
 
 class InMemoryReservationHoldsTest : ReservationHoldsSpec() {
-    override fun createStore(clock: Clock): ReservationStore = InMemoryReservationStore(clock)
+    override fun createStore(): ReservationStore = InMemoryReservationStore()
+
+    override fun createLog(context: String, partitions: Int): EventLog = InMemoryEventLog(partitions)
 }

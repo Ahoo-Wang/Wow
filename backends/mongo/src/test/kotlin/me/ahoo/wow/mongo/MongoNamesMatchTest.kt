@@ -14,6 +14,7 @@
 package me.ahoo.wow.mongo
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.mongo.timer.MongoTimerStore
 import org.junit.jupiter.api.Test
 
@@ -57,5 +58,33 @@ class MongoNamesMatchTest {
         val longContext = "l".repeat(50)
         MongoNames.matchesContext(prefix, longContext, "wow_timer__${"l".repeat(43)}_notahash").assert().isFalse()
         MongoNames.matchesContext(prefix, longContext, "wow_timer__other__order").assert().isFalse()
+    }
+
+    @Test
+    fun `every log collection of a context matches it, whatever the lengths, and the log's others match none`() {
+        // A start without its counters looks for a context's log collections by name alone (#11102): one that matched
+        // neither the prefix nor the shape would be passed over, and the counters begun again under its entries.
+        val prefix = MongoEventLog.PREFIX
+        (1..60).forEach { length ->
+            val context = "c".repeat(length)
+            val scanPrefix = MongoNames.scanPrefix(prefix, context)
+            (1..60).forEach { aggregateLength ->
+                val collection = MongoNames.of(prefix, context, "a".repeat(aggregateLength))
+                collection.startsWith(scanPrefix).assert()
+                    .describedAs("$collection begins with $scanPrefix").isTrue()
+                MongoNames.matchesContext(prefix, context, collection).assert()
+                    .describedAs("$collection is of $context").isTrue()
+            }
+            val counters = MongoNames.of(MongoEventLog.PARTITIONS_PREFIX, context)
+            val claims = MongoNames.of("wow_claim", context, "order")
+            listOf(MongoEventLog.REGISTRY, counters, claims).forEach { other ->
+                MongoNames.matchesContext(prefix, context, other).assert()
+                    .describedAs("$other is of $context").isFalse()
+            }
+        }
+        // `_` is a letter here, no wildcard, and a context's name ends at `__`.
+        listOf("wow_log__my_shop_cart__order", "wow_log__myxshop__order", "wow_log__my_shop2__order").forEach { other ->
+            MongoNames.matchesContext(prefix, "my-shop", other).assert().describedAs(other).isFalse()
+        }
     }
 }

@@ -221,6 +221,8 @@ class StateViewSourcesTest {
             "description" to "What a buyer collects.",
             "properties" to mapOf(
                 "code" to mapOf("type" to "string", "title" to "Code", "description" to "Its */ code,\n  as printed."),
+                "glob" to mapOf("type" to "string", "description" to "Accepts /files/*"),
+                "slash" to mapOf("type" to "string", "description" to "Matches /*/ here."),
                 "item" to mapOf("\$ref" to Manifest.schemaRef(Item::class.java.name), "title" to "Its item"),
                 "name" to mapOf("type" to "string", "description" to "Its name."),
                 // A blank word, and one that is no text, say nothing.
@@ -250,6 +252,10 @@ class StateViewSourcesTest {
             |     * Its *&#47; code, as printed.
             |     */
             |    val code: kotlin.String? = null,
+            |    /** Accepts /files&#47;* */
+            |    val glob: kotlin.String? = null,
+            |    /** Matches &#47;*&#47; here. */
+            |    val slash: kotlin.String? = null,
             |    /** Its item */
             |    val item: me.ahoo.wow.manifest.tools.StateViewSourcesTest.Item? = null,
             |    /** Its name. */

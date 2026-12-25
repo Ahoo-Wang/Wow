@@ -59,6 +59,7 @@ abstract class ServiceNodeFixtures {
     protected fun node(
         name: String,
         vararg contexts: String = arrayOf(BANK),
+        service: String = NODE_SERVICE,
         backends: BackendFactory = InMemoryBackends(),
         decided: MutableList<String> = CopyOnWriteArrayList(),
         model: (String) -> AggregateModel<*> = { accountModel(it, decided) },
@@ -69,11 +70,11 @@ abstract class ServiceNodeFixtures {
         peers: List<ManifestFragment> = emptyList(),
         observer: Observer = Observer.NONE,
     ): ServiceNode = ServiceNode(
-        NODE_SERVICE,
+        service,
         name,
         address,
         contexts.map(model),
-        accountsManifest(*contexts),
+        accountsManifest(*contexts, service = service),
         backends,
         channel,
         remoteSignals = { origin, signal, _ ->
@@ -83,7 +84,7 @@ abstract class ServiceNodeFixtures {
         options = options,
         subscriptions = subscriptions,
         listener = listener,
-        contracts = ContractDirectory(accountsManifest(*contexts), peers),
+        contracts = ContractDirectory(accountsManifest(*contexts, service = service), peers),
         observer = observer,
     ).also {
         nodes[name] = it

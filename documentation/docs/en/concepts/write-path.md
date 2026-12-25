@@ -79,7 +79,7 @@ flowchart LR
 
 Each cached aggregate keeps its most recent committed request IDs (32 by default) for zero-read deduplication; cache misses check storage. Ultimately, the log's `(tenant, request_id)` unique constraint guarantees at-most-once commits even under concurrent retries.
 
-A request ID identifies one logical business intent: reusing the same ID for a different command type or another aggregate is rejected (`wow.command.request-id-reused`). Retrying with the same type returns the original outcome without comparing request bodies, so always generate a new `Request-Id` when sending a modified command.
+A request ID identifies one logical business intent: reusing the same ID for a different command type or another aggregate is rejected (`wow.command.request-id-reused`). Retrying with the same type returns the original outcome without comparing request bodies, so always generate a new `Request-Id` when sending a modified command. For a command routed through a `CommandTransformer`, retries are matched by what the incoming request named (command type and aggregate, or none)—not by what the transformer produces—even if the transformer would now resolve another aggregate or command ([Reject in a transformer](../guide/rejections#reject-in-a-transformer)).
 
 ## Inside the Kernel
 

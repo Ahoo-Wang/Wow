@@ -18,7 +18,7 @@ description: 为 Wow 添加一个存储后端：存储要实现的 SPI 端口、
 | `CheckpointStore` | 每个订阅在每个分区上的位置 | `CheckpointStoreSpec` |
 | `LeaseStore` | 哪个节点拥有哪个分区 | `LeaseStoreSpec` |
 | `FailureLedger` | 停放的聚合，按订阅所属的上下文和订阅名区分 | `FailureLedgerSpec`、`FailureLedgerContextsSpec`、`FailureLedgerParkingSpec` |
-| `ReservationStore` | 已预留的唯一键，每个只有摘要：直接传入键的原文会被拒绝 | `ReservationStoreSpec`、`ReservationHoldsSpec` |
+| `ReservationStore` | 已预留的唯一键：每个键一段文本，读出来与写进去的完全一样，并且只在它仍是先前读到的那一段时才替换。文本说的是什么由 Wow 自己解读，所以没有哪个存储来判断谁持有键。键以摘要指明：直接传入键的原文会被拒绝 | `ReservationStoreSpec`、`ReservationHoldsSpec` |
 | `TimerStore` | 为稍后安排的命令 | `TimerStoreSpec` |
 
 端口的抽象成员是后端必须实现的；带默认实现的成员是可选优化，默认实现本身是正确的，例如 `EventLog.appendAll`、`SnapshotStore.saveAll` 和 `SnapshotStore.loadAll`。以委托方式包装端口（`SnapshotStore by store`）并改变某个成员的包装类，也要改变对应的批量成员：它没有覆盖的成员会直接交给被委托对象。有两项能力是可选的，并且显式提供：把一个上下文的日志和快照放在同一个数据库、并能在一次往返中同时读出聚合的快照和其后尾部的存储，从 `Store.openSnapshotTails` 返回一个 `SnapshotTailReader`（节点只对日志和自己的快照都在这个存储上的聚合类型使用它）；能原地重建快照的快照存储，从 `SnapshotStore.rebuilds` 返回一个 `SnapshotRebuildStore`（状态修订号变化时的表声明、过期标记与重写）。没有这些能力时，节点分开读取快照和尾部，并保留其他状态修订号的快照，直到有新的提交替换它们。某项能力失败时，节点以同样的方式退回，第一次记日志，每次都计数（`wow.store.fallbacks`）。
@@ -261,8 +261,8 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 | `FailureLedgerSpec` | `wow-tck` | `createLedger()` | |
 | `FailureLedgerContextsSpec` | `wow-tck` | `createLedger()` | |
 | `FailureLedgerParkingSpec` | `wow-tck` | `createLedger()` | |
-| `ReservationStoreSpec` | `wow-tck` | `createStore(clock)` | |
-| `ReservationHoldsSpec` | `wow-tck` | `createStore(clock)` | |
+| `ReservationStoreSpec` | `wow-tck` | `createStore()` | |
+| `ReservationHoldsSpec` | `wow-tck` | `createStore()`、`createLog(context, partitions)` | |
 | `TimerStoreSpec` | `wow-tck` | `createStore()` | `context`、`logPartitions` |
 | `SinkSpec` | `wow-tck` | `createSink()`、`written(ref)`：目标处保存的版本 | `aggregateType`、`record(ref, version)`、`visibleWithin`、`provided()` |
 | `TopicTransportSpec` | `wow-tck` | `producer`、`source`、`newTopic(partitions)` | `readTimeout`、`provided()` |
@@ -284,7 +284,7 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 - **存储保存什么。** `Store.holdsLogs` 与 `Store.holdsSnapshots` 默认都为 `true`，说明它打开哪些端口。对不保存日志的存储，`StoreTck` 跳过日志的 spec 和控制面（`Skipped: the <type> store holds no log, so no control plane either.`），对不保存快照的存储跳过快照的 spec，并改为检查这样的存储会拒绝它不保存的东西。测试列出的 `facets` 是断言，从不跳过。
 - **存储的可选能力。** 快照尾读的测试用日志的尾部读取 `createSnapshots` 返回的快照：在 `EventLogSpec` 里经由 `snapshotTailsOf`，在 `StoreTck` 下经由存储的 `openSnapshotTails`，即节点使用的一次往返读取；两者都没有时，spec 像节点那时一样分开读取快照和尾部，`createSnapshots` 回答 `null` 时则跳过这些测试。`EventLog.appendsAcrossPartitions` 让跨分区的单次 `appendAll` 测试运行。是 `AccessStamps` 的日志运行盖章的测试，是 `AccessWalks` 的日志还运行分页取聚合与认领遍历的测试。在 10.0 中两者都是 `@InternalWowApi`，是 Wow 自己的日志的能力（内存日志、MongoDB 与 PostgreSQL 的日志；Elasticsearch 的事件 Sink 也会盖章），这些用例为 Wow 的后端运行：Wow 之外写的日志两者都没有。事件查询按这些属性判定，所以当某个类型的事件模型由无法让它们保持最新的存储提供时，节点拒绝启动，并点名类型、存储和所缺的能力：由该类型的日志提供时，日志须两者兼备；由另一个存储提供时（某个 Sink 写入的事件索引），Sink 须是 `AccessStamps`，日志须是 `AccessWalks`，因为遍历要逐页读日志。事件模型不由这类存储提供的类型照常启动，其历史上的属性也就不再保持最新：没有东西读它们。`SnapshotStore.rebuilds`（一个 `SnapshotRebuildStore`）让重建的测试运行。`SnapshotStoreSpec` 的 `removeTable` 像运维那样在记录之下删掉一张表的结构，让已删除表的测试运行；`createGatedStore` 给出一个存储，它对表记录的每次写入都先调用一个钩子，在驱动层卡住（命令监听器、传输层、连接代理），让在那里卡住两个节点交错的测试运行；`writeRecordField` 像之后的版本那样往表记录里写一个字段，`recordField` 把它读回来，让“记录的每次写入都保留它”的测试运行。`renew` 对已认领的表回答其记录的存储（SPI 的默认实现不会）运行续期的测试：spec 直接问存储，存储的 spec 无须声明。
 - **提供者。** `SinkSpec` 和 `TopicTransportSpec` 里的 `provided()` 通过提供者、按它声明的选项打开 Sink 或传输，并运行「提供者只读取这些选项」的测试；没有它时跳过这个测试（`No provider opens this sink.`）。
-- **存储拒绝什么。** `refused` 返回一个后端的存储无法保存的流，比如 PostgreSQL `jsonb` 字符串中的 NUL，spec 期望它的追加被拒绝（`AppendOutcome.Rejected`），并且在 `appendAll` 中只有它单独失败；没有它时，spec 跳过这个测试。
+- **存储拒绝什么。** `refused` 返回一个后端的存储无法保存的流，比如 PostgreSQL `jsonb` 字符串中的 NUL，spec 期望它的追加被拒绝（`AppendOutcome.Rejected`），原因是 `StorageRefusedException`，而不是驱动自己的异常，并且在 `appendAll` 中只有它单独失败；没有它时，spec 跳过这个测试。
 - **存储无法接收的类型。** 当存储以现有状态无法接收某个聚合类型（在不建表的模式下其表或集合缺失、缺少授权、键或格式不符），且在流的任何部分写入之前就已知道时，该类型的每个流都回答为 `AppendOutcome.Unwritable`，携带这个拒绝，`append` 与 `appendAll` 都是如此，后者继续处理其他类型。无论存储是在确认该类型时发现，还是在写入时才发现（比如 PostgreSQL 因缺少权限拒绝该语句），都是如此。可能掩盖了一次已落地写入的拒绝（比如重试后的 MongoDB 插入得到 `Unauthorized`）仍是 `AppendOutcome.Unknown`。SPI 默认的 `appendAll` 也守住这一点，所以由 `append` 回答它的后端不必重写 `appendAll`：重写只为省往返。
 - **抛出异常说明不了什么。** 抛出异常的 `append` 或 `appendAll` 可能已经写成：内核把它读作 `AppendOutcome.Unknown`，去看这个流本该占的版本，那里仍然空着时回答 `wow.command.unknown`，并保留命令预留的唯一键。所以日志把它知道的作为值回答：什么都没有发出时，回答携带该失败的 `AppendOutcome.Unwritable`，访问不到的存储携带 `StorageUnavailableException`，调用方看到的是 `wow.storage.unavailable`。只有另一个上下文的流和断开的版本链，即调用方自己的错误，才以 `IllegalArgumentException` 抛出。`losingAnswer` 给 spec 一个写入落地而答复丢失的日志：这个流必须留在日志里，而调用要么抛出异常，要么回答 `Committed` 或 `Unknown`。在丢掉答复的地方调用 `lost`：从不调用它的日志不能通过这个测试。没有这个钩子时，spec 跳过这个测试。
 - **查询后端的存储。** 绑定的存储事实（`StorageSupport`）说明存储对哪些特性是原生支持、部分支持还是不支持，声明为 `NONE` 的特性，spec 会跳过它的测试，并说明是哪个事实、取什么值：`Skipped: the storage declares storage.paging.keyset = NONE (keyset pages).` spec 读取的事实有 keyset 分页、无界流、`having`、展开元素后在记录根上的分组，以及去重计数。

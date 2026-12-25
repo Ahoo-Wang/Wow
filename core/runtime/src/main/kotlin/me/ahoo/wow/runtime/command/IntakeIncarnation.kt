@@ -147,6 +147,9 @@ internal class IntakeIncarnation(
         override suspend fun listByIncarnation(group: LeaseGroup): Map<String, List<Checkpoint>> =
             store.listByIncarnation(if (group == logGroup.group) intake else group)
 
+        override suspend fun services(group: String): Set<String> =
+            store.services(if (group == logGroup.group.name) intake.name else group)
+
         override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) =
             store.saveAll(of(group), checkpoints)
 

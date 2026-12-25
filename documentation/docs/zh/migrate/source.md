@@ -236,7 +236,7 @@ fun onOrderSubmitted(
 
 ## 预留键 {#reserved-keys}
 
-9.x 的 `PrepareKey` 变为决定函数内获取的预留键，随事件追加原子确认。9.x 的键是全局的，而 V10 默认按聚合类型与租户隔离（除非指定 `ReservationTenancy.SYSTEM`），请为每个键确定租户范围，并在 `migration-map.json` 的 `reservations` 中填写一致的 `namespace` 与 `tenancy`。跨多种聚合类型共享的唯一键应抽为独立聚合，个人敏感值取哈希作为其 ID（[跨聚合的唯一键](../guide/unique-keys#a-key-unique-across-aggregate-types)）。
+9.x 的 `PrepareKey` 变为决定函数内获取的预留键：它随事件一起提交，由内置的 `wow.reservation` 订阅按日志确认。9.x 的键是全局的，而 V10 默认按聚合类型与租户隔离（除非指定 `ReservationTenancy.SYSTEM`），请为每个键确定租户范围，并在 `migration-map.json` 的 `reservations` 中填写一致的 `namespace` 与 `tenancy`。跨多种聚合类型共享的唯一键应抽为独立聚合，个人敏感值取哈希作为其 ID（[跨聚合的唯一键](../guide/unique-keys#a-key-unique-across-aggregate-types)）。
 
 <!-- sample: examples/eshop/catalog/catalog-domain/src/main/kotlin/me/ahoo/wow/example/eshop/catalog/domain/brand/Brand.kt#take -->
 

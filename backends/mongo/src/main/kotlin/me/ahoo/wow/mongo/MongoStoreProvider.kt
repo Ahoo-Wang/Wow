@@ -300,7 +300,6 @@ internal class MongoStore(
         MongoReservationStore(
             client,
             database,
-            clock = config.clock,
             ddl = ddl,
             sharding = sharding,
             operationTimeout = operationTimeout

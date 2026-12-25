@@ -73,7 +73,7 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 | `causation` | 命令所属的链，如果它是 Saga 发出的。 |
 | `headers` | 准入记录的请求事实，例如 `app_id`。 |
 | `operator` | 提交以谁的名义记录；匿名调用方为 null。 |
-| `keyChanges` | 这次提交占用的和放弃的[预留键](../guide/unique-keys)；没有改动任何键时为 null。只有日志保存它们，名为 `key_changes`，是一段 JSON 文本 `{"reserved": [{"namespace", "digest", "system"}], "released": […]}`：每个键[只记摘要](../guide/unique-keys#what-is-stored-of-a-key)，空列表和为 false 的 `system` 都省略。任何查询、任何发布的记录都不显示它们。 |
+| `keyChanges` | 这次提交占用的和放弃的[预留键](../guide/unique-keys)；没有改动任何键时为 null。只有日志保存它们，名为 `key_changes`，是一段 JSON 文本 `{"hold", "reserved": [{"namespace", "digest", "system"}], "released": […]}`：`hold` 是这次提交预留键时所用持有的 id，没有预留键时省略；每个键[只记摘要](../guide/unique-keys#what-is-stored-of-a-key)；空列表和为 false 的 `system` 都省略。任何查询、任何发布的记录都不显示它们。 |
 
 在事实之外，日志条目还有一个**位置**，即它在分区内的序号，并且可能带有**传输段**：未结束的等待的等待上下文，以及追踪上下文。
 
@@ -445,8 +445,25 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | 转发 | `{format, command, transport, deadline}`：线上形式的[命令](#commands-on-a-topic)、传输段（未结束的等待的等待上下文与追踪传播字段，两者都没有时为 null）和绝对截止时间。 |
 | 回复 | `{format, result, reached, refused}`：要么是属主在 `COMMITTED` 上的 `result`，以及它当即 `reached` 的后续各跳；要么是属主无法把命令体读作这个命令类型时，在 `ACCEPTED` 上的 `result`（`wow.command.malformed`）；要么是 `refused`，取值为 `not-owner`、`expired`、`unknown-type`、`too-large`、`unknown-format`（转发或它所带的格式是节点不读的）与 `malformed`（节点无法把请求体读作转发）之一。 |
 | 停放通知 | `{format, subscription, ref, partition}`：停放了聚合的节点告诉分区的属主，属主随即扣住这个聚合之后的条目。通知丢失时，属主在下一次扫描失败台账时发现这个停放条目。 |
+| 成员 | `{format, service, members}`：`GET /wow/internal/members` 的应答，列出本节点所知 `service` 的活跃节点，每条为 `{node, address}`（节点 ID 与内部 `host:port` 地址），让另一个服务的节点据此解析等待的 `origin`，不在存储行或发布记录里携带内部地址。 |
 
 节点对它不执行的每个转发都以拒绝应答，从不回 400，于是发送方确知它没有执行。在期限之前被拒绝的转发由发送节点自己执行；在期限之后被拒绝的，不再执行。发送方读不懂格式的回复，与没有回复一样，结果对它是未知的。已经发出、在期限及其后 2 秒内没有得到回复的转发，发送方也不执行：发送方回答结果未知，调用方用同一个请求 ID 重试。
+
+## 服务间调用（`Wow-Call`） {#wow-call}
+
+服务对另一个服务的同步调用在 `Wow-Call` 请求头里携带它所代表的根命令：一个结构的 JSON 经无填充 base64url 编码后的文本。边缘层只接受来自服务身份的这个请求头，来自其他调用方一律拒绝。
+
+| 字段 | 含义 |
+| --- | --- |
+| `format` | 结构的格式版本。 |
+| `commandId` | 这次调用的命令 ID。 |
+| `tenantId`、`ownerId`、`spaceId` | 根命令的租户、所有者与空间（设置 `request` 时为调用方自己的）。 |
+| `causation` | 服务自己的调用（Saga 的调用或服务以自身身份发起的调用）的因果链（`{correlationId, causationId}`）；设置 `request` 时为 null。 |
+| `operator` | 这次调用以谁的名义行事；没有时为 null。 |
+| `wait` | 跟随调用方 Saga 的等待上下文：`{waitId, origin, remaining, deadline}`，其中 `origin` 为 `{node, service}`（从不含内部地址）；没有时为 null。 |
+| `facts` | 随根请求传播的请求事实（例如 `app_id`）。 |
+| `actingTenant` | 调用方 Saga 的执行所代行的租户，目标据此决定其聚合的租户；未给出时为 null（此时 `tenantId` 算作指名）。 |
+| `request` | 服务代表调用方发起调用时（服务模式的 `wow-client`）携带，此时 `causation` 为 null：`{crossScope, target, frameworkRequestId}`。`target` 为 null 或 `{tenantId, ownerId, spaceId}`；`frameworkRequestId` 标明请求 ID 由框架派生（`wow:`）。同时带有 `causation` 与 `request`，或两者都没有，均视为格式错误。 |
 
 ## 快照 {#snapshot}
 

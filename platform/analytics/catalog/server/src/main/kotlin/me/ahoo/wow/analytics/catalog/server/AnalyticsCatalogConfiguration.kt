@@ -291,7 +291,7 @@ class AnalyticsCatalogConfiguration {
             val builder = Health.up().withDetail("lastSuccess", Instant.ofEpochMilli(watcher.lastSuccess).toString())
             val refused = watcher.refused
             if (refused.isNotEmpty()) {
-                builder.withDetail("refused", refused.mapKeys { (name, _) -> name.toString() })
+                builder.withDetail("refused", refused.keys.map { it.toString() })
             }
             builder.build()
         } else {

@@ -38,7 +38,6 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
-import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.cluster.CommandRouter
@@ -242,6 +241,15 @@ class WaitCoordinator(
     }.flowOn(executionContext)
 
     /**
+     * The results [stream] would emit for [command], of [model], were it executed and answered [known]: its request
+     * committed that before, so it is neither executed, routed nor sent to a command topic.
+     */
+    internal fun answer(model: AggregateModel<*>, command: Command<*>, known: KnownAnswer): Flow<CommandResult> = flow {
+        val streamed = currentCoroutineContext()[StreamedWait]
+        runChecked(model, command, known.function, null, streamed, checkPlan(command), known) { emit(it) }
+    }.flowOn(executionContext)
+
+    /**
      * Sends [command], admitted here for an aggregate of another service's context (a peer's), to
      * its context's command topic through [relay], and emits a result for each hop of its wait plan as it is reached,
      * as the topic router's commands do: ACCEPTED once the broker acknowledged it, durable from then
@@ -316,7 +324,7 @@ class WaitCoordinator(
             results(committedFastPath.runCommittedOnly(checkNotNull(model), command, function, checked as WaitChain))
             return
         }
-        runChecked(model, command, function, relay, streamed, checked, results)
+        runChecked(model, command, function, relay, streamed, checked, results = results)
     }
 
     private fun isDirectCommitted(relay: CommandRelay?, streamed: StreamedWait?, checked: CheckedPlan): Boolean =
@@ -330,6 +338,7 @@ class WaitCoordinator(
         relay: CommandRelay?,
         streamed: StreamedWait?,
         checked: CheckedPlan,
+        known: KnownAnswer? = null,
         results: suspend (CommandResult) -> Unit,
     ) {
         val emit: suspend (CommandResult) -> Unit = { observed(command, it, results) }
@@ -394,7 +403,7 @@ class WaitCoordinator(
             val wait = WaitContext(waitId, origin, chain.hops, deadline)
             val executed = checkNotNull(model)
             if (streamed == null) {
-                settle(executed, command, wait, waiting)?.let { settled(it, waiting) }
+                settle(executed, command, wait, waiting, known)?.let { waiting.offer(it, clock.millis()) }
                 // Until the wait ends: with its final result, or with the timeout its deadline put there.
                 for (result in waiting.results) {
                     emit(waiting.carry(result))
@@ -405,7 +414,7 @@ class WaitCoordinator(
                 // An event stream's: settled apart from its results, which are handed on as their hops are reached
                 // (#6817). Started undispatched, the execution starts here, and the drain once settling suspends.
                 launch(start = CoroutineStart.UNDISPATCHED) {
-                    settleStreamed(executed, command, function, wait, waiting)
+                    settleStreamed(executed, command, function, wait, waiting, known)
                 }
                 for (result in waiting.results) {
                     emit(waiting.carry(result))
@@ -451,7 +460,7 @@ class WaitCoordinator(
             ?: reachedResult(command, function, hop, clock.millis())
     }
 
-    /** As [settled], for an event stream: an execution that throws ends it ([StreamedWait]), a fatal one fails it. */
+    /** As [settle], for an event stream, its settlement handed to [waiting]: an execution that throws ends it ([StreamedWait]), a fatal one fails it. */
     @Suppress("TooGenericExceptionCaught") // Whatever the execution threw, a streamed wait ends with a result.
     private suspend fun settleStreamed(
         model: AggregateModel<*>,
@@ -459,9 +468,10 @@ class WaitCoordinator(
         function: FunctionInfo,
         wait: WaitContext,
         waiting: Waiting,
+        known: KnownAnswer?,
     ) {
         val settlement = try {
-            settle(model, command, wait, waiting)
+            settle(model, command, wait, waiting, known)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
@@ -470,30 +480,12 @@ class WaitCoordinator(
             waiting.offer(failedAfterAcceptance(command, function, failure, clock.millis()))
             return
         }
-        settlement?.let { settled(it, waiting) }
-    }
-
-    /** Hands [settlement] to [waiting]: the hops reached at once, then its commit; the deadline's end if withdrawn. */
-    private fun settled(settlement: Settlement, waiting: Waiting) {
-        if (isWithdrawn(settlement)) {
-            // Withdrawn because the deadline passed: the wait ends as the deadline ends it,
-            // whichever of the lane's timer and the deadline thread fired first.
-            waiting.expire(clock.millis(), ::waitTimedOutMessage)
-            return
-        }
-        // The later hops it reached at once first: a duplicate's commit then ends the wait (WaitState). As one, so the
-        // hop that the commit lets apply is not held for its grace in between.
-        val reached = settlement.reached
-        when (reached.size) {
-            0 -> waiting.offer(settlement.committed)
-            1 -> waiting.offerPair(reached[0], settlement.committed)
-            else -> waiting.offerAll(reached + settlement.committed)
-        }
+        settlement?.let { waiting.offer(it, clock.millis()) }
     }
 
     /**
-     * Routes and executes [command] in [executions] and returns its settlement, or null when [waiting]'s deadline
-     * passes first. The execution is cancelled neither then nor with the caller: of the waiter giving up and the
+     * Routes and executes [command] in [executions], unless its answer is [known], and returns its settlement, or null
+     * when [waiting]'s deadline passes first. The execution is cancelled neither then nor with the caller: of the waiter giving up and the
      * execution finishing, whichever comes second learns it from [AtomicBoolean.compareAndSet] failing, and when the
      * execution finishes second, it logs its outcome.
      */
@@ -502,10 +494,11 @@ class WaitCoordinator(
         command: Command<*>,
         wait: WaitContext,
         waiting: Waiting,
+        known: KnownAnswer?,
     ): Settlement? {
         val taken = AtomicBoolean()
         val execution: Deferred<Settlement> = executions.async(currentCoroutineContext().executionExtras()) {
-            routeReporting(model, command, wait, taken)
+            routeReporting(model, command, wait, taken, known)
         }
         try {
             val settlement = select {
@@ -520,9 +513,10 @@ class WaitCoordinator(
     }
 
     /**
-     * Routes and executes [command]; logs its outcome when its waiter has gone ([taken] already set). The hand-off to
-     * [executions] is a suspension: past the wait's deadline the command is not started, but withdrawn
-     * ([notStarted]), as one still waiting in its lane at the deadline is.
+     * Routes and executes [command], or settles it as [known]; logs its outcome when its waiter has gone ([taken]
+     * already set). The hand-off to [executions] is a suspension: past the wait's deadline the command is not started,
+     * but withdrawn ([notStarted]), as one still waiting in its lane at the deadline is; a [known] one has nothing to
+     * start, nor to withdraw.
      */
     @Suppress("TooGenericExceptionCaught") // What the execution throws is the waiter's, or logged once it has gone.
     private suspend fun routeReporting(
@@ -530,9 +524,12 @@ class WaitCoordinator(
         command: Command<*>,
         wait: WaitContext,
         taken: AtomicBoolean,
+        known: KnownAnswer?,
     ): Settlement {
         val settlement = try {
-            if (wait.deadline <= clock.millis()) {
+            if (known != null) {
+                local.settled(command, known.function, wait, known.outcome)
+            } else if (wait.deadline <= clock.millis()) {
                 committedFastPath.notStarted(model, command)
             } else {
                 router.route(model, command, wait) { executeHere(model, command, wait) }
@@ -570,9 +567,16 @@ class WaitCoordinator(
     suspend fun forward(model: AggregateModel<*>, command: Command<*>, wait: WaitContext?): Settlement =
         inherited.forward(model, command, wait)
 
-    /** Executes [command], a synchronous call another context's saga made, and answers it ([InheritedWaits.call]). */
-    suspend fun call(model: AggregateModel<*>, command: Command<*>, wait: WaitContext?): CommandResult =
-        inherited.call(model, command, wait)
+    /**
+     * Executes [command], a synchronous call another context's saga made, unless its answer is [known], and answers it
+     * ([InheritedWaits.call]).
+     */
+    internal suspend fun call(
+        model: AggregateModel<*>,
+        command: Command<*>,
+        wait: WaitContext?,
+        known: KnownAnswer? = null,
+    ): CommandResult = inherited.call(model, command, wait, known)
 
     /** Signals [result] to the node that waits on [wait], best effort ([InheritedWaits.signal]). */
     suspend fun signal(wait: WaitContext, result: CommandResult) = inherited.signal(wait, result)
@@ -584,13 +588,3 @@ class WaitCoordinator(
         val logger = KotlinLogging.logger {}
     }
 }
-
-/** This router's relay of [model]'s commands. */
-private fun TopicRouter.relayOf(model: AggregateModel<*>): CommandRelay = object : CommandRelay {
-    override val topic: String get() = this@relayOf.topic
-
-    override suspend fun send(command: Command<*>, wait: WaitContext?) = this@relayOf.send(model, command, wait)
-}
-
-/** Whether this plan's only hop is ACCEPTED: the caller is answered at admission. */
-internal val WaitPlan.isAcceptedOnly: Boolean get() = hops.size == 1 && hops.single().stage == Stage.ACCEPTED

@@ -331,7 +331,7 @@ suspend fun onCommand(command: PayOrder, scope: DecideScope): Decision {
   2. **Standing Wow client calls** (not undone) automatically derive deterministic request IDs from the deciding command and call order ([Retry and Idempotency](../reference/retry-and-idempotency#derived-request-ids-in-decide-functions-and-service-routes)).
 - **When `onAppendFailure` runs:** on rejection, `Decision.NoOp`, thrown exception, version conflict (before re-deciding), definitive store refusal, or duplicate request detection — latest-first, awaited unconditionally.
 - **When it cannot run:** unknown append outcome (`wow.command.unknown`) or process crash — pair irreversible outside acts with external expiry or reconciliation.
-- **Reserved keys (`reserve`):** automatically register their own compensation; pending holds left by a crashed process expire after 30 s and are reconciled against the log.
+- **Reserved keys (`reserve`):** automatically register their own compensation (given up when events are surely not appended). Reserved and released keys travel with the appended events, and the built-in `wow.reservation` subscription confirms and releases them from the log so unknown outcomes or crashes lose none; the kernel also releases them right after append so released keys are free immediately. Only a hold named by no appended entry expires after 30 s for the next reservation to take.
 - **Testing:** use `whenConflicted`, `expectCompensated`, and `expectContended` in `aggregateSpec` ([Test Domain Code](./testing)).
 
 ## Write the state

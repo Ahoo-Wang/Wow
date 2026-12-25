@@ -120,6 +120,17 @@ describe('the title of a panel whose view is not running', () => {
         [
           owned('p1', { tab: 't1' }),
           owned('p2', { tab: 't2', title: `Calls to ${PHONE}` }),
+          // Held on a name the definition lacks.
+          owned('p3', {
+            tab: 't2',
+            title: 'Calls to Ada',
+            owned: {
+              definitionId: 'orders',
+              config: analysisConfig({
+                filter: is('customer', 'Ada'),
+              } as never),
+            },
+          }),
         ],
         { tabs },
       ),
@@ -127,8 +138,9 @@ describe('the title of a panel whose view is not running', () => {
     );
     expect(runtime.panelRuntime('p2')).toBeNull();
     const seen = JSON.stringify(await call('view_inspect'));
-    expect(seen).toContain('"p2"');
+    expect(seen).toContain('"p3"');
     expect(seen).not.toContain(PHONE);
+    expect(seen).not.toContain('Ada');
   });
 });
 

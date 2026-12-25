@@ -47,7 +47,7 @@ spring:
 | `wow_checkpoint`、`wow_lease`、`wow_lease_member` | 每个订阅进行到哪里（所读主题的每一代分开记），以及哪个节点拥有哪个分区 |
 | `wow_database_life` | 一行，给 PostgreSQL 上一次从崩溃恢复以来的这段时间一个名字。这张表是 `UNLOGGED` 的，崩溃会清空它；只有上下文的快照[被覆盖](#covered-snapshots)时才有它 |
 | `wow_failure_ledger` | 停放的聚合 |
-| `wow_reservation__<context>__<aggregate>` | 一种类型的聚合预留的唯一键：每个（租户、命名空间、`key_digest`）一行，带着它的所有者；[键的原文不保存](../guide/unique-keys#what-is-stored-of-a-key) |
+| `wow_reservation__<context>__<aggregate>` | 一种类型的聚合预留的唯一键：每个（租户、命名空间、`key_digest`）一行，其中的 `reservation` 是一段 JSON 文本：`conf` 是提交了这个键而持有它的聚合，`holds` 是待定持有它的各次尝试；[键的原文不保存](../guide/unique-keys#what-is-stored-of-a-key) |
 | `wow_format` | 每个结构的格式版本 |
 
 日志表的键是位置（`partition`、`sequence`）、版本（`tenant_id`、`aggregate_id`、`version`）和请求（`tenant_id`、`request_id`）：数据库本身就会拒绝同一版本或同一请求的第二次提交。
@@ -82,7 +82,7 @@ SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
 
 **什么时候检查这些表。** 存储在 `auto` 或 `validate` 下启动时，会检查本上下文是否存在未记入 `wow_timer_aggregate` 的定时表（存在时拒绝启动并列出每张未登记的表，避免其中的定时器被静默忽略），并像第一次使用那样确认 `wow_timer_aggregate` 为它的上下文列出的每张定时表，以及它的节点所服务的类型中 `wow_log_aggregate` 列出的每张日志表：缺少键、索引或列会拒绝启动，并点名，无论查询引擎是否开启。登记表还没有列出的表，即还没有追加过或还没有安排过定时器的类型的表，在它第一次追加或第一个定时器时确认：在 `auto` 下创建，在 `validate` 下在那时被拒绝。运行中的定时器存储在 `due` 或 `parked` 读取重新加载登记表时，也会保留手里已有的定时表。
 
-**登记表是数据。** 尾读只在 `wow_log_aggregate` 里找一个上下文的日志表，定时循环只在 `wow_timer_aggregate` 里找它的定时表。无论 `wow.ddl` 取什么值，存储在启动时都会读取登记表，并在发现一张已有的表在那里没有记录时于第一次使用时写入这条记录，所以账户需要这两张表的 `SELECT` 和 `INSERT` 权限。手工应用的 schema（比如只复制了 schema 的数据库副本）有登记表本身，却没有其中的记录。`validate` 与 `none` 写不进记录时拒绝这张表，并说出是哪张登记表：给账户授予那里的 `INSERT` 权限，存储下一次使用时自己写入这条记录。不要手工插入。尾读停在计数器已经越过的序号上（没有一张已登记的表持有这个条目）达 30 秒时发出警告，说出分区与序号。
+**登记表是数据。** 尾读只在 `wow_log_aggregate` 里找一个上下文的日志表，定时循环只在 `wow_timer_aggregate` 里找它的定时表。无论 `wow.ddl` 取什么值，存储在启动时都会读取登记表，并在发现一张已有的表在那里没有记录时于第一次使用时写入这条记录，所以账户需要这两张表的 `SELECT` 和 `INSERT` 权限。手工应用的 schema（比如只复制了 schema 的数据库副本）有登记表本身，却没有其中的记录。`validate` 与 `none` 写不进记录时拒绝这张表，并说出是哪张登记表：给账户授予那里的 `INSERT` 权限，存储下一次使用时自己写入这条记录。不要手工插入。尾读停在计数器已经越过的序号上（没有一张已登记的表持有这个条目）达 30 秒时发出警告，说出分区与序号；等待满一分钟后，节点的 `subscriptions` 健康检查也会将该订阅报告为 `DEGRADED`，并在 `waiting` 下列出该分区（[健康](./observability#health)）。
 
 **访问遍历与盖章需要 `UPDATE` 权限。** 日志存储在 `wow_log_aggregate` 里认领并推进每个聚合类型的访问遍历，所以节点的账户需要对 `wow_log_aggregate`（或它的 `access_walk` 列）拥有 `UPDATE` 权限。每次为事件流盖章（访问遍历的和订阅 `wow.access` 的）都会更新其类型的日志表（`wow_log__<context>__<aggregate>`），所以账户对日志表（或它们的 `access` 和 `access_version` 列）同样需要 `UPDATE` 权限；而追加本身除了日志表上的 `INSERT` 和 `SELECT` 之外，还需要上下文分区计数器表（`wow_log_partition__<context>`）上的 `SELECT` 和 `UPDATE` 权限。无论 `wow.ddl` 取什么值，节点每次启动时（以待命方式启动也一样）都会通过 `has_column_privilege` 检查 `wow_log_aggregate` 以及它所遍历类型中每张已存在的日志表——什么都不写、不加表锁也不创建表，尚未建出的日志表留给第一次使用时处理。缺少其中任何一项都会拒绝启动，并写明表名、`UPDATE` 权限和本上下文的类型：没有它们，遍历永远无法完成，较早的事件流会保留写入时的访问属性（[重建与重放](./replay#access-attributes)）。工具的日志（例如 `migrate-data` 的）不做这项检查。运行中的节点被收回这项权限时，认领、推进与盖章都会因 `42501` 失败，写明表名、所需权限和类型，节点下次启动时会拒绝启动。
 
@@ -242,7 +242,7 @@ nodes * pool + rolling + admin <= max_connections
 
 例如，4 节点服务、单节点 `maximum-pool-size: 32` 且滚动余量为 1 个节点时，至少需要 `4 * 32 + 32 + 20 = 180` 个连接，因此应将 PostgreSQL 的 `max_connections` 设为 `200` 或更高。
 
-存储借出的每个连接等待回应最多 `wow.postgres.operation-timeout`（默认 30 秒，单个存储的 `operation-timeout`（`wow.stores.<name>.operation-timeout`）可覆盖），建表类语句最多 5 分钟：在故障切换中或代理之后丢失的回应会让调用以暂时性错误失败并换掉这个连接，而不是一直挂住。连接池的驱动已设了更短的 `socketTimeout` 时保留它。服务器按同一个超时为 Wow 的每个事务设上限（[服务端设置](#server-settings)）。超时为零或负数，或超过约 24.8 天（JDBC 的网络超时是以毫秒计的 `int`），会拒绝启动并指出该键。
+存储借出的每个连接以及查询的 schema 读取等待回应最多 `wow.postgres.operation-timeout`（默认 30 秒，单个存储的 `operation-timeout`（`wow.stores.<name>.operation-timeout`）可覆盖），建表类语句最多 5 分钟：在故障切换中或代理之后丢失的回应会让调用以暂时性错误失败并换掉这个连接，而不是一直挂住。查询在查询数据源上（未配置时使用存储自身的数据源）保留各自的超时预算（`statement_timeout`），并在到达预算或调用方取消时中断底层套接字、关闭并替换其连接，同时在后台取消服务端语句，不会因回应丢失而一直等待。连接池的驱动已设了更短的 `socketTimeout` 时保留它。服务器按同一个超时为 Wow 的每个事务设上限（[服务端设置](#server-settings)）。超时为零或负数，或超过约 24.8 天（JDBC 的网络超时是以毫秒计的 `int`），会拒绝启动并指出该键。
 
 ## 空闲节点读取什么 {#what-an-idle-node-reads}
 
@@ -250,9 +250,9 @@ nodes * pool + rolling + admin <= max_connections
 
 - **每半个 `wow.log.max-poll-interval`**（默认 0.5 秒），每个日志组用一条语句读取节点拥有的所有分区的计数器行（`WHERE partition = ANY(?)`）。计数器超过 tail 的分区会被读取：先读头部，再在 tail 空闲半个该间隔后读取条目。
 - **每 10 秒**（若 `max-poll-interval` 更长则按它），用一条语句读取同样的头部：这是兜底，在 PostgreSQL 上它找不到计数器漏掉的东西，因为计数器行随每次追加而变化。
-- **每个 `wow.node.sample-interval`**（10 秒），节点的采样器用一条语句读取同样的头部，用于它报告的延迟；它的健康检查读取每个日志一个分区的头部，看存储是否应答。
+- **每个 `wow.node.sample-interval`**（10 秒），节点的采样器用一条语句读取同样的头部，用于它报告的延迟；它的健康检查只在本次采样未读到该日志（待命节点、未持有分区或读取失败）时，才额外查询分区 0 的头部。
 
-以上是一个节点按日志组的读取：每个节点读取自己拥有的分区，所以服务的读取随节点数增长。使用默认值时，一个节点每秒约两条读取计数器行的语句，每 10 秒另有两条读取批量头部的语句和一次头部查询；三个节点是它的三倍。
+以上是一个节点按日志组的读取：每个节点读取自己拥有的分区，所以服务的读取随节点数增长。使用默认值时，一个节点每秒约两条读取计数器行的语句，每 10 秒另有两条读取批量头部的语句（一次兜底、一次采样器）；三个节点是它的三倍。
 
 所以，其他节点追加的条目会在 tail 停顿后的 `max-poll-interval` 内读到。租约、成员关系和定时器循环按各自的节奏读取，与这些并行。
 

@@ -55,7 +55,7 @@ export const FrameworkErrorCodes = {
   AGGREGATE_DELETED: 'wow.aggregate.deleted',
   /** 429 Command busy: The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later. */
   COMMAND_BUSY: 'wow.command.busy',
-  /** 503 Command outcome unknown: Whether the command committed is unknown; retrying with the same request id is safe. */
+  /** 503 Command outcome unknown: Whether the command committed is unknown, or only some of the instances of the sharded job it addresses took it; retrying with the same request id is safe. */
   COMMAND_UNKNOWN: 'wow.command.unknown',
   /** 500 Command failed: The command's handling failed with an unexpected error; it committed nothing, and a retry fails alike. */
   COMMAND_FAILED: 'wow.command.failed',

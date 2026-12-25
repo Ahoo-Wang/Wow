@@ -29,7 +29,9 @@ import kotlin.time.Duration.Companion.seconds
  * (`wow.mongo.append-timeout`); the
  * schema's commands (format records, indexes, sharding) have [DDL], as an index built over a large collection may
  * take minutes. A call that times out fails as transient ([MongoFailures]): a write's outcome is then unknown. The
- * queries keep their own budget (`maxTimeMS`).
+ * queries keep their own budget (`maxTimeMS`), and their reads run interruptibly ([mongoRead]) so a lost reply or a
+ * caller that leaves ends the read and its connection at the budget instead of waiting forever; their schema reads
+ * take the store's `operation-timeout`.
  */
 @InternalWowApi
 object MongoTimeouts {

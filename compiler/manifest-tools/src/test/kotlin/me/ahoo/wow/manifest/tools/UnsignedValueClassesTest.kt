@@ -226,7 +226,7 @@ class UnsignedValueClassesTest {
 
     @Test
     fun `a schema override should not let it through, nor a value that holds it`() {
-        val override = mapOf(Units::class.java.name to """{"type":"integer"}""")
+        val override = mapOf(Units::class.java.name to """{"type":"integer","format":"int32"}""")
         refusal(fragment(command = OfUInt::class.java), override).assert()
             .contains(REFUSED, "${OfUInt::class.java.name}#count, a value class over UInt")
         refusal(fragment(command = Holder::class.java), override).assert()

@@ -35,8 +35,12 @@ export function confidentialPathsOf(
   descriptor: QueryModelDescriptor,
 ): ReadonlySet<string> {
   const paths = new Set<string>();
+  const { isMasked } = buildFieldLookup(descriptor);
   for (const field of descriptor.fields) {
-    if (field.sensitivity?.level === SensitivityLevel.CONFIDENTIAL) {
+    if (
+      field.sensitivity?.level === SensitivityLevel.CONFIDENTIAL ||
+      isMasked(field.path)
+    ) {
       paths.add(field.path);
       for (const alias of field.aliases) {
         paths.add(alias);

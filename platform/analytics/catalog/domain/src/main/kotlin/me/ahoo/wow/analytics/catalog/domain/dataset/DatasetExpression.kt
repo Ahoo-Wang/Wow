@@ -113,6 +113,17 @@ internal sealed interface DatasetExpression {
         is Between -> operand.refs() + lower.refs() + upper.refs()
     }
 
+    /** Every function call within the expression, outer before inner. */
+    fun calls(): List<Call> = when (this) {
+        is Ref, is Literal -> emptyList()
+        is Call -> listOf(this) + arguments.flatMap { it.calls() }
+        is Unary -> operand.calls()
+        is Binary -> left.calls() + right.calls()
+        is In -> operand.calls() + values.flatMap { it.calls() }
+        is IsNull -> operand.calls()
+        is Between -> operand.calls() + lower.calls() + upper.calls()
+    }
+
     companion object {
         /** The longest expression a definition may hold. */
         const val MAX_LENGTH: Int = 4096

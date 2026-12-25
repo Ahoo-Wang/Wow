@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS `default`.`wow_catalog`
     `access_policy_mode` LowCardinality(String),
     `access_policy_digest` String,
     `access_policy_rule` String,
+    `path_types` String,
     `written_at` DateTime64(3, 'UTC') DEFAULT now64(3),
     `writer` String MATERIALIZED currentUser(),
     CONSTRAINT writer_is_the_account CHECK writer = currentUser()

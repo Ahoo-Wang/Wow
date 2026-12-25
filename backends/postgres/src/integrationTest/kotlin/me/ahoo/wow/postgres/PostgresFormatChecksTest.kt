@@ -23,21 +23,22 @@ import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import javax.sql.DataSource
 import kotlin.time.Duration.Companion.seconds
 
 /**
  * The format checks name the cause of a refusal: a log whose schema was applied without its partition counters is
- * refused as that by `validate`, not as a repartition, and has them written by `auto`; the snapshot tables' registry has a format record, so a registry missing
- * under `validate` is refused at start, naming it, not at the first read; a fresh store's tables are their `CREATE`
- * statements whole, no column added after.
+ * refused as that by `validate`, not as a repartition, and has them written by `auto`, unless a table of its own holds
+ * an entry, whether or not the registry lists it (#10550); the snapshot tables' registry has a format record, so a
+ * registry missing under `validate` is refused at start, naming it, not at the first read; a fresh store's tables are
+ * their `CREATE` statements whole, no column added after.
  */
-class PostgresFormatChecksTest {
+class PostgresFormatChecksTest : PostgresLogFixtures() {
     private val dataSource = PostgresFixture.dataSource
-
-    private fun execute(sql: String) = dataSource.connection.use { it.createStatement().use { s -> s.execute(sql) } }
 
     @Test
     fun `a log without its partition counters should be refused as that, naming the ddl that writes them`() {
@@ -54,6 +55,142 @@ class PostgresFormatChecksTest {
         // auto writes them, as it does when it creates the log; validate then finds them.
         PostgresEventLog(dataSource, context, 2).createSchema()
         PostgresEventLog(dataSource, context, 2, options = PostgresEventLogOptions(ddl = Ddl.VALIDATE)).createSchema()
+    }
+
+    @Test
+    fun `a log that lost its registry rows and its counters should be refused while a table of it holds entries`() {
+        // A table's name whole, then cut and hashed within its aggregate, then within its context.
+        val order = AggregateType(PostgresFixture.newContext("formats"), ORDER)
+        val longAggregate = AggregateType(PostgresFixture.newContext("formats"), "a".repeat(80))
+        val longContext = AggregateType(longContext(), ORDER)
+        listOf(order, longAggregate, longContext).forEach { type ->
+            commit(type, versions = 2)
+            loseRegistryRows(type.context)
+            loseCounters(type.context)
+
+            EVERY_DDL.forEach { ddl -> refusedStart(type.context, ddl, tableOf(type), "partition 0 up to sequence 2") }
+            counters(type.context).assert().isEmpty()
+        }
+    }
+
+    @Test
+    fun `a log whose registry and counter tables are gone should be refused while a table of it holds entries`() {
+        isolated().use { dataSource ->
+            val type = AggregateType(PostgresFixture.newContext("formats"), ORDER)
+            commit(type, versions = 1, dataSource)
+            val counters = PostgresEventLogTables(type.context).partitions
+            execute(dataSource, "DELETE FROM $counters")
+            execute(dataSource, "DROP TABLE ${PostgresEventLogTables.REGISTRY}")
+            refusedStart(type.context, Ddl.NONE, tableOf(type), "sequence 1", dataSource = dataSource)
+            execute(dataSource, "DROP TABLE $counters")
+            refusedStart(type.context, Ddl.AUTO, tableOf(type), "sequence 1", dataSource = dataSource)
+        }
+    }
+
+    @Test
+    fun `a log that lost its registry rows and its counters should have them written by auto over empty tables`() {
+        val type = AggregateType(PostgresFixture.newContext("formats"), ORDER)
+        PostgresFixture.log(2, type.context, listOf(ORDER))
+        loseRegistryRows(type.context)
+        loseCounters(type.context)
+
+        val restarted = PostgresFixture.log(2, type.context)
+        counters(type.context).assert().isEqualTo(mapOf(0 to 0L, 1 to 0L))
+        runBlocking { restarted.append(stream("a", 1, aggregate = type)) }
+            .assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        counters(type.context).values.sum().assert().isEqualTo(1L)
+    }
+
+    @Test
+    fun `a new log should not be refused for the entries of another context's table`() {
+        val context = PostgresFixture.newContext("formats")
+        // The name alone tells these from the context's own, so their registry rows are gone too.
+        listOf("$context-other", "${context}x").forEach { other ->
+            commit(AggregateType(other, ORDER))
+            loseRegistryRows(other)
+        }
+        PostgresFixture.log(2, context)
+        counters(context).assert().isEqualTo(mapOf(0 to 0L, 1 to 0L))
+
+        // Cut and hashed within the context, two contexts' names are of one shape: the registry tells whose one is.
+        val long = longContext()
+        val sibling = AggregateType(long + "x", ORDER)
+        commit(sibling)
+        PostgresFixture.log(2, long)
+        counters(long).assert().isEqualTo(mapOf(0 to 0L, 1 to 0L))
+
+        // Without its row it cannot be told whose entries it holds, which is refused.
+        loseRegistryRows(sibling.context)
+        loseCounters(long)
+        refusedStart(long, Ddl.AUTO, tableOf(sibling), "sequence 1")
+        counters(long).assert().isEmpty()
+    }
+
+    @Test
+    fun `a table of the log's name that cannot be read as one should be refused, not taken as empty`() {
+        isolated().use { dataSource ->
+            val context = PostgresFixture.newContext("formats")
+            val table = "${table(context, "order")}_\"notes\""
+            execute(dataSource, "CREATE TABLE \"${table.replace("\"", "\"\"")}\" (id integer)")
+            refusedStart(context, Ddl.AUTO, table, "could not be read", dataSource = dataSource)
+        }
+    }
+
+    @Test
+    fun `a log that lost one of its counters should be refused by auto, which adds none`() {
+        val type = AggregateType(PostgresFixture.newContext("formats"), ORDER)
+        PostgresFixture.log(2, type.context, listOf(ORDER))
+        execute("DELETE FROM ${PostgresEventLogTables(type.context).partitions} WHERE partition = 1")
+        loseRegistryRows(type.context)
+
+        assertThrows<IllegalStateException> { PostgresFixture.log(2, type.context) }.message.assert()
+            .contains("has 1 partitions, not 2")
+        counters(type.context).assert().isEqualTo(mapOf(0 to 0L))
+    }
+
+    /** A context so long that every log table's name is cut and hashed within it. */
+    private fun longContext() = PostgresFixture.newContext("formats") + "-" + "c".repeat(40)
+
+    private fun tableOf(type: AggregateType) = PostgresEventLogTables(type.context).aggregate(type.name).base
+
+    /** Commits [versions] streams of an aggregate of [type] to a log of one partition. */
+    private fun commit(type: AggregateType, versions: Int = 1, dataSource: DataSource = this.dataSource) {
+        val log = PostgresEventLog(dataSource, type.context, 1).also { it.createSchema() }
+        for (version in 1..versions) {
+            runBlocking { log.append(stream("a", version, aggregate = type)) }
+                .assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        }
+    }
+
+    private fun loseRegistryRows(context: String) =
+        execute("DELETE FROM ${PostgresEventLogTables.REGISTRY} WHERE context = '$context'")
+
+    private fun loseCounters(context: String) = execute("DELETE FROM ${PostgresEventLogTables(context).partitions}")
+
+    /** A start of [context]'s log under [ddl] is refused, naming [table] and [said], and never as a first start. */
+    private fun refusedStart(
+        context: String,
+        ddl: Ddl,
+        table: String,
+        said: String,
+        dataSource: DataSource = this.dataSource,
+    ) {
+        val log = PostgresEventLog(dataSource, context, 1, options = PostgresEventLogOptions(ddl = ddl))
+        assertThrows<IllegalStateException>("$context under $ddl") { log.createSchema() }.message.assert()
+            .contains(context, table, said, "refusing to initialize counters at sequence 0")
+            .doesNotContain("ddl auto writes them")
+    }
+
+    /** The sequence of each partition's counter. */
+    private fun counters(context: String): Map<Int, Long> = dataSource.connection.use { connection ->
+        connection.createStatement().use { statement ->
+            statement.executeQuery("SELECT partition, sequence FROM ${PostgresEventLogTables(context).partitions}")
+                .use { rows -> buildMap { while (rows.next()) put(rows.getInt(1), rows.getLong(2)) } }
+        }
+    }
+
+    private fun execute(dataSource: DataSource, sql: String) {
+        dataSource.connection.use { connection -> connection.createStatement().use { it.execute(sql) } }
     }
 
     private fun isolated(): HikariDataSource = PostgresFixture.isolated("formats")
@@ -161,6 +298,8 @@ class PostgresFormatChecksTest {
 
     private companion object {
         const val VERSION = "10.0.0-test"
+        const val ORDER = "order"
+        val EVERY_DDL = listOf(Ddl.AUTO, Ddl.VALIDATE, Ddl.NONE)
         val CREATE_TABLE = Regex("""^\s*CREATE\s+TABLE""", RegexOption.IGNORE_CASE)
         val CONSTRAINT = Regex("""^(?:PRIMARY\s+KEY|UNIQUE|CONSTRAINT)\b""", RegexOption.IGNORE_CASE)
     }

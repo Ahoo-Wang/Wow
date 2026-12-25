@@ -215,9 +215,9 @@ sealed class ObservedEvent {
     }
 
     /**
-     * A committed fact of [context] that lost a key it reserved: another owner holds the key, so confirming it could
-     * not get it back. A pending reservation's expiry alone never causes it: a taker voids the holder's request first. Logged as an error too; a count to alert on, since
-     * the fact now breaks the uniqueness it reserved for.
+     * A committed fact of [context] that lost a key it reserved: the hold it names is gone, and it neither holds the
+     * key by a commit nor released it since. An expiry alone never causes it: a taker voids the holder's request first.
+     * Logged as an error and parked too; a count to alert on, since the fact may now break its uniqueness.
      */
     class ReservationLost @InternalWowApi constructor(val context: String) : ObservedEvent() {
         override fun fields() = listOf("context" to context)
@@ -247,7 +247,7 @@ sealed class ObservedEvent {
             /** The walk of the type stamped one of its aggregates. */
             WALK("walk"),
 
-            /** The follower read a stream without attributes after the walk's heads, and stamped its aggregate. */
+            /** The follower read a stream without attributes after the walk's heads, or a retry what a parking held. */
             CATCH_UP("catch-up"),
         }
     }

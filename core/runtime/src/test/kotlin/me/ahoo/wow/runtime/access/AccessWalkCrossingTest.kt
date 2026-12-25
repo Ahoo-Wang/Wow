@@ -13,12 +13,14 @@
 
 package me.ahoo.wow.runtime.access
 
+import ch.qos.logback.classic.Level
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
@@ -81,26 +83,21 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
         }
 
     @Test
-    fun `an in-flight walk crossed before completion stays pending after finishing and triggers a second walk`(): Unit =
+    fun `an in-flight walk that was crossed is claimed again once the older node left, and nodes that start then finish it`(): Unit =
         runBlocking {
             val log = InMemoryEventLog()
             val leases = InMemoryLeaseStore()
             val time = TestTimeSource()
-            unstamped(log, listOf("d-1", "d-2"), "sales")
-            var expireAfterPage = true
+            unstamped(log, listOf("d-1", "d-2", "d-3"), "sales")
+            // A run walks a page of one aggregate, then its deadline passed.
             val stepping = object : EventLog by log, AccessWalks by log {
-                override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage {
-                    val page = log.aggregates(type, after, limit)
-                    if (expireAfterPage) {
-                        time += 2.seconds
-                    }
-                    return page
-                }
+                override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
+                    log.aggregates(type, after, limit).also { time += 2.seconds }
             }
-            val walking = AccessWalking(
+            fun node(id: String) = AccessWalking(
                 "office",
                 LeaseGroup.of("service", "office"),
-                "n-1",
+                id,
                 listOf(model),
                 Kernel(stepping),
                 { stepping },
@@ -110,31 +107,96 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
                 time = time,
             )
 
-            // First run claims W1 and walks 1 of 2 aggregates before its deadline passes.
-            walking.maintain().assert().isTrue()
-            log.walk(type)!!.completed.assert().isFalse()
-            walking.pending(type).assert().isTrue()
+            val staying = node("n-1")
+            staying.maintain().assert().isTrue()
+            val crossed = log.walk(type)!!
 
-            // While W1 is in-flight, an older node joins, appends d-3 past W1's heads, is observed, and leaves.
+            // While the walk is under way, an older node joins, appends an aggregate it has passed, is seen, and leaves.
             leases.olderNode()
-            unstamped(log, listOf("d-3"), "hr")
-            walking.maintain().assert().isTrue()
+            unstamped(log, listOf("d-0"), "hr")
+            staying.maintain().assert().isTrue()
             leases.leave("service", "n-0", members)
+            log.walk(type)!!.let {
+                it.heads.assert().isEqualTo(crossed.heads)
+                it.completed.assert().isFalse()
+            }
 
-            // W1 finishes its final page; pending() must STAY true (zero blink to false) because W1 was crossed.
-            expireAfterPage = false
-            walking.maintain().assert().isFalse()
-            log.walk(type)!!.completed.assert().isTrue()
-            walking.pending(type).assert().isTrue()
+            // The next run claims it again, over the heads by now, with an aggregate of the first left to walk.
+            staying.maintain().assert().isTrue()
+            log.walk(type)!!.let {
+                it.schema.assert().isEqualTo(schema)
+                it.heads.assert().isNotEqualTo(crossed.heads)
+                it.walked.assert().isEqualTo(1L)
+                it.completed.assert().isFalse()
+            }
+            staying.pending(type).assert().isTrue()
 
-            // Next run sees W1 completed with no older node left, re-claims W2 over new heads, and stamps d-3.
-            walking.maintain().assert().isFalse()
-            walking.pending(type).assert().isFalse()
+            // The node that saw the older one is replaced: its successor finishes the walk the log records.
+            staying.stop()
+            val successor = node("n-2")
+            repeat(4) { successor.maintain() }
+            successor.pending(type).assert().isFalse()
             log.walk(type)!!.let {
                 it.completed.assert().isTrue()
-                it.walked.assert().isEqualTo(3L)
+                it.walked.assert().isEqualTo(4L)
             }
-            history(log, "d-3").assert().containsExactly(access("hr"))
+            history(log, "d-0").assert().containsExactly(access("hr"))
+        }
+
+    @Test
+    fun `a walk ends and reaches every aggregate though a node of another schema comes and goes faster than it walks`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog()
+            val leases = InMemoryLeaseStore()
+            val time = TestTimeSource()
+            val ids = (1..6).map { "d-$it" }
+            unstamped(log, ids, "sales")
+            var ended = 0
+            // A run walks a page of one aggregate, then its deadline passed.
+            val stepping = object : EventLog by log, AccessWalks by log {
+                override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
+                    log.aggregates(type, after, limit).also { time += 2.seconds }
+
+                override suspend fun advance(
+                    type: AggregateType,
+                    expected: AccessWalk,
+                    cursor: String?,
+                    walked: Long,
+                    completed: Boolean,
+                ): Boolean {
+                    if (completed) ended++
+                    return log.advance(type, expected, cursor, walked, completed)
+                }
+            }
+            val walking = walkingOf(
+                stepping,
+                leases,
+                AccessStampOptions(walkBatch = 1, walkRate = 1_000_000, interval = 1.seconds),
+                time,
+            )
+            walking.maintain().assert().isTrue()
+            log.walk(type)!!.walked.assert().isEqualTo(1L)
+
+            // It comes for one run and is gone for the next: the walk starts over once, then ends before it is repeated.
+            suspend fun comesAndGoes(times: Int) = repeat(times) {
+                leases.olderNode()
+                walking.maintain()
+                leases.leave("service", "n-0", members)
+                walking.maintain()
+                walking.pending(type).assert().isTrue()
+            }
+            comesAndGoes(1)
+            log.walk(type)!!.walked.assert().isEqualTo(1L)
+            comesAndGoes(3)
+            ended.assert().isEqualTo(1)
+            ids.forEach { history(log, it).assert().containsExactly(access("sales")) }
+
+            // What it left meanwhile is walked once it stays away.
+            unstamped(log, listOf("d-0"), "hr")
+            comesAndGoes(6)
+            repeat(12) { walking.maintain() }
+            walking.pending(type).assert().isFalse()
+            history(log, "d-0").assert().containsExactly(access("hr"))
         }
 
     @Test
@@ -157,10 +219,13 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
                 time = walkTime,
             )
 
-            first.maintain().assert().isFalse()
-            second.maintain().assert().isFalse()
-            first.pending(type).assert().isFalse()
-            second.pending(type).assert().isFalse()
+            repeat(2) {
+                first.maintain().assert().isFalse()
+                second.maintain().assert().isFalse()
+                walkTime += options.memberTtl
+            }
+            first.unsettled(type).assert().isFalse()
+            second.unsettled(type).assert().isFalse()
             stampedCount().assert().isEqualTo(2)
 
             leases.olderNode()
@@ -221,6 +286,74 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
         }
         history(log, "d-2").assert().containsExactly(access("hr"))
     }
+
+    @Test
+    fun `each time a node of another schema is seen beside a recorded walk, one warning names the type and the page`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog()
+            val leases = InMemoryLeaseStore()
+            unstamped(log, listOf("d-1"), "sales")
+            val walking = walking(log, leases)
+            LoggedEvents.of<AccessWalking>().use { logged ->
+                val warnings = { logged.events.filter { it.level == Level.WARN }.map { it.formattedMessage } }
+                // The log records the other schema's walk, whose node is up: a rolling deployment under way.
+                log.claim(type, AccessWalk(older, mapOf(0 to 0L), completed = true), expected = null).assert().isTrue()
+                leases.olderNode()
+                walking.maintain().assert().isFalse()
+                warnings().assert().isEmpty()
+
+                leases.leave("service", "n-0", members)
+                walking.maintain().assert().isFalse()
+                repeat(2) { time ->
+                    leases.olderNode()
+                    repeat(3) { walking.maintain().assert().isFalse() }
+                    warnings().assert().hasSize(time + 1).last().asString()
+                        .contains("$type", "[$schema]", "https://wow.ahoo.me/operate/replay#access-attributes")
+                    leases.leave("service", "n-0", members)
+                    walking.maintain().assert().isFalse()
+                }
+            }
+        }
+
+    @Test
+    fun `a node of another schema that comes after another node claimed the walk again has it claimed once more`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog()
+            val leases = InMemoryLeaseStore()
+            unstamped(log, listOf("d-1"), "sales")
+            fun node(id: String) = AccessWalking(
+                "office",
+                LeaseGroup.of("service", "office"),
+                id,
+                listOf(model),
+                Kernel(log),
+                { log },
+                leases,
+                options,
+                time = walkTime,
+            )
+            val first = node("n-1")
+            val second = node("n-2")
+            listOf(first, second).forEach { it.maintain() }
+            leases.olderNode()
+            unstamped(log, listOf("d-2"), "hr")
+            listOf(first, second).forEach { it.maintain() }
+            leases.leave("service", "n-0", members)
+            // The second claims the walk again, completes it and stops, before the first's next run.
+            second.maintain().assert().isFalse()
+            second.stop()
+            log.walk(type)!!.walked.assert().isEqualTo(2L)
+
+            // The first sees the next one with that walk recorded.
+            leases.olderNode()
+            first.maintain().assert().isFalse()
+            unstamped(log, listOf("d-3"), "legal")
+            leases.leave("service", "n-0", members)
+            first.maintain().assert().isFalse()
+            first.pending(type).assert().isFalse()
+            log.walk(type)!!.walked.assert().isEqualTo(3L)
+            history(log, "d-3").assert().containsExactly(access("legal"))
+        }
 
     @Test
     fun `a second node adopts an in-flight second walk without starting a third`(): Unit = runBlocking {

@@ -19,6 +19,7 @@ import io.mockk.spyk
 import io.mockk.unmockkAll
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.migrate.example.NineXCompensationExample
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.reservation.ReservationScope
@@ -268,6 +269,29 @@ internal class BlockingDriversTest : MigrateDataFixtures() {
                     override fun inventory(): List<NineXInventory> = source.inventory().also { record() }
                 }
                 run("check", "--config", config().toString()).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+            },
+            "check: the reserved keys read (#10623)" to {
+                val reservingMap = NineXExample.MAP_TEXT.replace(
+                    "\"to\": \"example.order\",",
+                    "\"to\": \"example.order\", " +
+                        "\"reservations\": [{ \"from\": \"order_no\", \"namespace\": \"order.no\" }],",
+                )
+                nineXReservations = object : NineXReservationSource by prepared {
+                    override fun keys(name: String, after: String?, limit: Int): List<NineXPreparedKey> =
+                        prepared.keys(name, after, limit).also { record() }
+                }
+                run("check", "--config", config(reservingMap).toString()).assert().describedAs(printed)
+                    .isEqualTo(MigrateData.OK)
+            },
+            "check: the unresolved executions read (#10623)" to {
+                val baseComp = InMemoryNineXCompensationSource(NineXCompensationExample.executions())
+                nineXCompensation = object : NineXCompensationSource by baseComp {
+                    override fun unresolved(after: String?, limit: Int): List<NineXExecutionFailed> =
+                        baseComp.unresolved(after, limit).also { record() }
+                }
+                val path = config(NineXCompensationExample.mapText())
+                Files.writeString(directory.resolve("manifest.json"), NineXCompensationExample.MANIFEST_TEXT)
+                run("check", "--config", path.toString()).assert().describedAs(printed).isEqualTo(MigrateData.OK)
             },
             "tail: the commit-time index, created and checked" to {
                 val config = imported()

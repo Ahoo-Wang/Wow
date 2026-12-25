@@ -25,8 +25,15 @@ import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.KernelOptions
 import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.simulation.BlockStore.Rules
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.RequestLookup
+import me.ahoo.wow.spi.reservation.KeyReservations
+import me.ahoo.wow.spi.reservation.ReservationHold
+import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.ReservationScope
+import me.ahoo.wow.tck.MutableClock
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 
@@ -43,11 +50,17 @@ class BlockLogRequestReuseTest {
     data class Add(val quantity: Int)
     data class Added(val quantity: Int)
 
+    /** Reserves [key]. */
+    data class Take(val key: String)
+
     class Cart
 
     private val model = aggregate<Cart>("sim_reuse", "cart") {
         initial { Cart() }
         decide<Add>(Creation.ALLOWED) { _, body -> Decision.events(Added(body.quantity)) }
+        decideSuspending<Take>(Creation.ALLOWED) { _, body ->
+            if (reserve(KEYS, body.key)) Decision.events(Added(1)) else Decision.reject("taken", body.key)
+        }
         evolve<Added> { }
     }
 
@@ -98,7 +111,56 @@ class BlockLogRequestReuseTest {
         }
     }
 
+    /**
+     * A key left held by an attempt that may still commit, for a request now sent to an id the caller chose: another
+     * attempt, not the same one under a drawn id (#8545). Taking the key over voids the first, and the second then commits
+     * nothing under its own request id where the log's key meets the void.
+     */
+    @ParameterizedTest
+    @EnumSource(Rules::class, names = ["CORRECT", "NODE_CLAIMS"])
+    fun `a request that left a key held on one id and is sent to another meets its own void where the log's key does`(
+        rules: Rules,
+    ): Unit =
+        runBlocking {
+            val log = BlockLog(BlockStore(rules), 1, PARTITIONS)
+            val requestKeySpansType = rules != Rules.NODE_CLAIMS
+            val clock = MutableClock()
+            val keys = InMemoryReservationStore()
+            val rule = KeyReservations(keys, log, clock::millis)
+            val kernel = Kernel(log, clock = clock::millis, reservations = keys)
+            val cases = listOf(false to false, false to true, true to false, true to true)
+            for ((drawn, samePartition) in cases) {
+                val case = "drawn-$drawn-same-$samePartition"
+                val first = model.type.ref("t", "left-$case")
+                val scope = ReservationScope(model.type, "t", KEYS)
+                val key = ReservationKey(KEYS, scope.digestOf(case))
+                // The node died before the append of the first was answered.
+                val left = ReservationHold("h-$case", first, "r-$case", drawn, version = 1)
+                rule.reserve(scope, key, left).assert().isTrue()
+                val second = cart(first, samePartition, name = "second-$case")
+                suspend fun send(command: String) =
+                    kernel.execute(model, Command(command, "r-$case", second, Take(case)))
+
+                (send("c-1-$case") as CommandOutcome.Rejected).rejection.code
+                    .assert().describedAs(case).endsWith(".cart.taken")
+                clock.advance(KeyReservations.DEFAULT_TTL)
+                val outcome = send("c-2-$case")
+                log.voidRequest(first, "r-$case").assert().describedAs(case).isEqualTo(RequestLookup.Voided)
+                if (requestKeySpansType || samePartition) {
+                    (outcome as CommandOutcome.Rejected).rejection.code
+                        .assert().describedAs(case).isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+                    log.read(second).toList().assert().isEmpty()
+                    // It gave the key up: another request has it at once.
+                    rule.find(scope, key.digest).assert().describedAs(case).isNull()
+                } else {
+                    outcome.assert().describedAs(case).isInstanceOf(CommandOutcome.Committed::class.java)
+                    rule.find(scope, key.digest).assert().describedAs(case).isEqualTo(second)
+                }
+            }
+        }
+
     private companion object {
         const val PARTITIONS = 4
+        const val KEYS = "cart.key"
     }
 }

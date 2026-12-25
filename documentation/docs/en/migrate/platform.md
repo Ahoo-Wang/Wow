@@ -18,7 +18,7 @@ Treat platform services as nodes in your estate dependency graph and cut them ov
 
 ## Compensation service → ops service
 
-In 9.x, failed event handling was recorded and retried by an external compensation service, where operators could also skip failures. In V10, nothing is skipped and nothing leaves the owning service: a handler that exhausts its in-process retries parks only that aggregate in the service's own failure ledger beside its checkpoints, and retries it over a longer horizon. The ops service aggregates ledgers across services so operators can inspect, retry, or skip parked entries from one console ([The Ops Service and Console](../operate/ops-console)).
+In 9.x, failed event handling was recorded and retried by an external compensation service, where operators could also skip failures. In V10, nothing is skipped in silence and nothing leaves the owning service: a handler that exhausts its in-process retries parks only that aggregate in the service's own failure ledger beside its checkpoints, and retries it over a longer horizon. The ops service aggregates ledgers across services so operators can inspect, retry, or skip parked entries from one console ([The Ops Service and Console](../operate/ops-console)).
 
 Migration steps:
 

@@ -85,16 +85,16 @@ wow {
 
 ## 兼容性检查 {#the-compatibility-check}
 
-每个服务都将合并后的 Manifest 提交到仓库中，路径为 `manifest/baseline.json`。运行 `./gradlew check` 会执行 `checkWowManifest`，在代码合并前拦截破坏客户端、对端或历史事件日志的变更。
+每个服务都将合并后的 Manifest 提交到仓库中，路径为 `manifest/baseline.json`。运行 `./gradlew check` 会执行 `checkWowManifest`，在代码合并前拦截破坏客户端、对端或历史事件日志的变更。在未设置 `CI` 的本地构建中，若缺少 `manifest/baseline.json`，`checkWowManifest` 会先写出该文件但仍判失败（打印完整路径），方便你评审并提交；设为 `wow { autoInitializeBaseline = false }` 可改为直接失败不写文件（`CI` 环境下始终不写文件）。
 
 ### 日常 CI 处置：`checkWowManifest` 失败时怎么办 {#day-2-ci-workflow-when-checkwowmanifest-fails}
 
 | 失败类型 | 含义 | 处理步骤 |
 | --- | --- | --- |
 | **增量（Additive）** | 新增命令、事件、聚合、路由或安全可选字段（如命令上的 `val note: String? = null`、计算 getter、放宽命令约束） | 查看 `build/wow/manifest-compatibility.txt`，运行 `./gradlew updateWowManifestBaseline`，将更新后的 `manifest/baseline.json` 一同提交。 |
-| **破坏性（Breaking）** | 移除/改类型字段、收紧命令约束、新增必填字段、命令新增非 `null` 默认值（`Int = 0`）、重命名状态/事件字段、修改归属或访问属性 | 优先采用非破坏方案（如命令先加 `Int? = null` 下一版再给默认值，或并行新增命令/事件）。确需破坏时，升级服务主版本号后运行 `updateWowManifestBaseline`（若经明确批准在同线内放行，可加 `-Pwow.manifest.allowBreaking`）。 |
-| **不可读（Unreadable）** | 移除事件未入 `retiredEvents`、降低 `@Revision`、同修订号修改/删改事件字段而未升版或未用 `@JsonIgnoreProperties`/`@JsonAlias`、移除或收窄定时命令、重命名上下文/聚合 | **升主版本也无法解决**——服务自身日志或定时器将无法加载。请按任务输出提示修复（`@Revision` + `@Upgrade`、`retiredEvents`、`@Alias`、`@Name`）。仅在确认无历史数据需保留时才传 `-Pwow.manifest.discardHistory`。 |
-| **生成器修订号不匹配** | 升级 Wow 提升了 schema 生成器的 `generatorRevision` | 运行 `./gradlew updateWowManifestBaseline` 并复核 diff，确认只有生成器元数据变动。 |
+| **破坏性（Breaking）** | 移除/改类型字段、收紧命令约束、新增必填字段、命令新增非 `null` 默认值（`Int = 0`）、修改领域命令的首个 `@Alias`、重命名状态/事件字段、修改归属或访问属性 | 优先采用非破坏方案（如命令先加 `Int? = null` 下一版再给默认值，连续重命名命令时将新旧名追加到 `@Alias` 末尾，或并行新增命令/事件）。确需破坏时，升级服务主版本号后运行 `updateWowManifestBaseline`（若经明确批准在同线内放行，可加 `-Pwow.manifest.allowBreaking`）。 |
+| **不可读（Unreadable）** | 移除事件未入 `retiredEvents`、降低 `@Revision`、同修订号修改/删改事件字段、将 `List` 改为 `Set` 或改为不兼容的字符串类型（`LocalTime`→`OffsetTime`、`Duration`→`Period`、`URI`→`URL`、`OffsetDateTime`→`LocalDateTime`；`OffsetDateTime`/`ZonedDateTime`→`Instant` 属有意放行）而未升版或未用 `@JsonIgnoreProperties`/`@JsonAlias`、移除或收窄定时命令、重命名上下文/聚合 | **升主版本也无法解决**——服务自身日志或定时器将无法加载。请按任务输出提示修复（`@Revision` + `@Upgrade`、`retiredEvents`、`@Alias`、`@Name`）。仅在确认无历史数据需保留时才传 `-Pwow.manifest.discardHistory`。 |
+| **生成器修订号不匹配** | 升级 Wow 提升了 schema 生成器的 `generatorRevision` | 在改动任何领域模型*之前*，先单独通过 `./gradlew updateWowManifestBaseline` 提交一次仅含升级基线的改动，避免模型差异隐藏在生成器差异中。 |
 
 ### 改动领域模型时的核心准则 {#key-rules-to-remember-when-editing-domain-models}
 

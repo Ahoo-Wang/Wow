@@ -176,7 +176,7 @@ abstract class EventLogEntryCases internal constructor() : EventLogAccessCases()
         ).let {
             it.copyWith(
                 events = listOf(EventRecord("$context.aggregate.Priced", 1, ExactJson.NUMBERS)) + it.events,
-                keyChanges = KeyChanges.of(reserved = listOf(reservedKey("user-name", "ahoo ü"))),
+                keyChanges = KeyChanges.of(reserved = listOf(reservedKey("user-name", "ahoo ü")), hold = "hold"),
             )
         }
         val encoded = TransportCodec.encode(transport)

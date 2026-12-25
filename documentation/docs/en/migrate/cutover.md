@@ -165,7 +165,7 @@ All estate services share one write stop (offline services run full imports insi
 7. **Activate every node of every service** (`POST /wow/node/activate`). Where synchronous peer calls (`SagaContext.call`, `CommandClient`/`QueryApi` over `wow.peers`) have no cycle, activate callees before callers so standby nodes do not refuse synchronous calls (command-topic commands queue until activated).
 8. **Let V10 catch up and verify.** Wait until [every subscription has finished](#let-every-subscription-finish), then check reads, queries, subscriptions, and parked entries. *(Any probe command counts as a V10 write.)*
 9. **Go / Rollback decision point (before traffic opens).** Decide now: if V10 wrote nothing, restart 9.x directly; if V10 wrote (jobs, probes, or retried imported parked entries), roll back via `export` ([Roll back](#roll-back)). Once traffic opens, the first unexportable write closes the rollback window ([The point of no easy return](#the-point-of-no-easy-return)).
-10. **Release front ends, open traffic, and start V10 external command producers**, then scale out. Keep all 9.x services stopped.
+10. **Release front ends, open traffic, and start V10 external command producers.** Remove `wow.node.standby` from every service's configuration before scaling out or the next release ([Standby for a migration's cut-over](../operate/topology#standby-for-a-migrations-cut-over)). Keep all 9.x services stopped.
 11. **Observe** every service and cross-service flow end to end.
 
 ### Who creates the topics {#who-creates-the-topics}
@@ -202,7 +202,7 @@ While 9.x serves, run `import` → `tail` → dual-run `compare` + `snapshot` wi
 5. **Probe standby nodes** against production target.
 6. **Move external Kafka consumers.**
 7. **Activate every V10 node:** `POST /wow/node/activate` on internal port (`Wow-Service: <service>`, `{"by": "<operator>", "reason": "<why>"}`; verify via `GET /wow/node/standby`). Activation ends the write stop.
-8. **Switch traffic and V10 external command producers**, then scale out. Keep 9.x stopped.
+8. **Switch traffic and V10 external command producers.** Remove `wow.node.standby` from the configuration before scaling out or the next release ([Standby for a migration's cut-over](../operate/topology#standby-for-a-migrations-cut-over)). Keep 9.x stopped.
 9. **Observe** all agreed health, error, lag, and business signals.
 
 ## Move the external command producers
@@ -239,10 +239,10 @@ flowchart TD
 | **V10 has written & `export --dry-run` allows every context** | Stop V10 writes, drain subscriptions, run `export`, restart 9.x *(rehearsal exported & checked 16,914 order + 16,815 view commands in 52.9 s)* | Reconcile reserved keys, compensation entries, 9.x projections, external producers (below) |
 | **Any context reports `REFUSED`, `CONFLICT`, or window closed** | Cannot roll back cleanly via `export`—redeploying 9.x alone loses V10 writes | Stay on V10 and fix forward |
 
-**Reconciling non-stream state after `export`** (only event streams export back; let `wow.reservation` finish before stopping V10's last node):
+**Reconciling non-stream state after `export`** (only event streams export back; let `wow.reservation` finish before stopping V10's last node, and settle what it parked, so that every key a commit took is confirmed):
 
 1. **List changed key digests** from `key_changes` on commits after cut-over (take digests + namespaces only; do not infer owner order from log entries).
-2. **Check current holder** by `key_digest` in `wow_reservation__…` (a row with no expiry holds the key; no row means released).
+2. **Check current holder** by `key_digest` in `wow_reservation__…`. The row's `reservation` is a JSON text whose `conf` names the aggregate holding the key now by `tenantId` and `id`; no row means nobody holds it. When a row has `holds` and no `conf`, do not assume the key is free (for example, after an operator skipped a parked entry on `wow.reservation` after re-reserving): check each hold's `id` against the exported log's `key_changes` (`hold` and `reserved`)—a hold whose commit named it and whose aggregate did not release the key in a later commit still holds the key. Only when no hold stands is the key free.
 3. **Recover raw key text** from exported events or aggregate state (normalized as decide does, e.g. `"Contoso"` → `"contoso"`), or from 9.x keys for released ones, and verify its [digest](../guide/unique-keys#what-is-stored-of-a-key). Any held key whose text exists nowhere is lost to rollback.
 4. **Update 9.x `prepare_<name>`:** prepare held keys for the V10 holder (replacing prior owners) and remove released keys before 9.x accepts writes.
 5. **Settle 9.x compensation:** Before starting 9.x compensation, settle imported saga/processor executions no longer parked in V10, while keeping projection executions so 9.x re-runs them.

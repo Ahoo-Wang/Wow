@@ -13,6 +13,11 @@
 
 package me.ahoo.wow.mongo.query
 
+import com.mongodb.client.ListCollectionsIterable
+import com.mongodb.client.MongoDatabase
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
@@ -22,13 +27,19 @@ import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryPathSegment
 import me.ahoo.wow.query.schema.QueryPathTemplate
+import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QueryStorageType
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.query.schema.Temporal
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.VirtualThreads
 import org.bson.Document
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.CountDownLatch
+import kotlin.time.Duration.Companion.milliseconds
 
 class MongoQuerySchemaAdapterTest {
     private fun QueryModelSchema.capabilities(path: String): Set<QueryCapability> =
@@ -192,5 +203,34 @@ class MongoQuerySchemaAdapterTest {
         search(Document(text).append("hidden", true)).assert().isEmpty()
         search(Document(text).append("partialFilterExpression", Document("deleted", false))).assert().isEmpty()
         search(Document("name", "owner_ix").append("key", Document("tenant_id", 1))).assert().isEmpty()
+    }
+
+    @Test
+    fun `a schema read that outlasts operationTimeout fails with StorageUnavailableException cause (#10642)`() {
+        val blocked = CountDownLatch(1)
+        val listing = mockk<ListCollectionsIterable<Document>> {
+            every { filter(any()) } returns this
+            every { first() } answers {
+                blocked.await()
+                null
+            }
+        }
+        val database = mockk<MongoDatabase> {
+            every { listCollections() } returns listing
+        }
+        val adapter = MongoQuerySchemaAdapter(
+            database,
+            "wow_snapshot__shop__order",
+            VirtualThreads.dispatcher,
+            operationTimeout = 20.milliseconds,
+        )
+        try {
+            val thrown = assertThrows<QuerySchemaUnavailableException> {
+                runBlocking { adapter.facts(LogicalQuerySchema(QueryValueSchema(QueryValueKind.OBJECT))) }
+            }
+            (thrown.cause is StorageUnavailableException).assert().isTrue()
+        } finally {
+            blocked.countDown()
+        }
     }
 }

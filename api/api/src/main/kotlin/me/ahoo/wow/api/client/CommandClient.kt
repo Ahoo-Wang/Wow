@@ -108,8 +108,17 @@ interface CommandClient {
  * it, was rejected. The [result]'s hop is then `HANDLED`, or its `commandId` is not its `correlationId`: the command
  * itself has committed, and sent again as a new request it is carried out twice.
  */
-class CommandRejectedException(val result: CommandResult) :
-    RuntimeException("${result.ref} rejected the command: ${result.error?.code} ${result.error?.message}") {
+class CommandRejectedException @InternalWowApi constructor(
+    val result: CommandResult,
+    /**
+     * The request id the client sent the command over HTTP with, as [WowProblemException.requestId]; null for a command
+     * sent otherwise. The [result]'s is the derived command's when that one was rejected.
+     */
+    val requestId: String?,
+) : RuntimeException("${result.ref} rejected the command: ${result.error?.code} ${result.error?.message}") {
+    /** The rejection [result] tells, its [requestId] null. */
+    constructor(result: CommandResult) : this(result, requestId = null)
+
     init {
         require(result.status == CommandResult.Status.REJECTED) { "A rejection has a REJECTED result." }
     }

@@ -32,6 +32,7 @@ outline: deep
 | --- | --- | --- |
 | No durable backend（没有持久后端） | 非开发 profile 下未提供 `DataSource` 或 `MongoClient` Bean | 配置 `spring.datasource.url`（类路径含 HikariCP）或 `spring.mongodb.uri`，提供存储 Bean，或显式设置 `wow.backend: memory` |
 | The service's name is no name its nodes can state on the internal port | `wow.service`（或 `spring.application.name`）含非法字符（仅允许字母、数字、`.`、`_`、`-`）、非字母数字开头或超过 253 字符 | 重命名服务，确保所有节点及对端 `wow.callers` 一致 |
+| Subscription group … has no checkpoint, while this store holds those of group … under another service's name | 服务曾以另一个名字在这个存储上运行，检查点和停放的聚合都存在那个名字下 | 以旧名字启动：`wow.service`（没有时为 `spring.application.name`）和构建里的 `wow { service }` 都用它；新服务使用自己的存储（[配置服务](./configuration#what-must-match-across-nodes)） |
 | Unknown Wow configuration keys | `wow` 下存在拼错键（含任意大小写/环境变量形式 `Wow.…`、`wow_…`）、历史废弃键，或类路径缺少对应模块 | 修正键名、按日志链接迁移新键，或引入缺失模块（[配置服务](./configuration#keys-are-checked)） |
 | Wow configuration values that cannot be read | 配置值与目标键类型不匹配（如应在映射/嵌套块位置写了标量，或依赖不作用于 Wow 配置的应用自定义转换器） | 按标准 Spring Boot 格式修正日志所指属性源中的值（[配置服务](./configuration#keys-are-checked)） |
 | Wow configuration keys read wrongly | 宽松绑定产生冲突的重复映射项（如 `WOW_STORES_MAINSTORE_TYPE` 与 `wow.stores.main-store` 并存），或 Kubernetes Service 环境变量被误解析为 `wow.*` 键 | 按提示改写变量/配置项；若来自 K8s Service 环境变量，在 Pod 上设置 `enableServiceLinks: false` 或重命名 Service（[Kubernetes](./kubernetes#service-links)） |
@@ -54,8 +55,8 @@ outline: deep
   - **使用完全相同的请求 ID** 安全重试：若已提交，Wow 会按幂等重复请求直接返回原始结果。
   - 等待后续阶段（`HANDLED`、Saga 跳转或 `SNAPSHOT`）依赖订阅执行，请排查链路中是否存在停放或积压的订阅（[等待结果](../concepts/waits)）。
 - **`wow.command.decide-timeout`（504）：** 决策函数运行超过 `wow.executor.decide-timeout`（默认 2 分钟）、存储中止了语句、查询超时或 `withTimeout` 块超时。**未提交任何事件。** 查看节点 `WARN` 日志定位阻塞调用；若某聚合决策确需更长耗时，单独调高 `wow.aggregates.[<context>.<aggregate>].decide-timeout`（[聚合](../guide/aggregates)）。
-- **`wow.command.unknown`（503）：** 提交结果不确定（转发给属主超时、命令主题未确认、存储未返回追加结果，或滚动升级期间新节点返回了旧节点不认识的状态——查看 problem `detail` 并完成滚动升级）。
-  - 使用**同一请求 ID** 重试始终安全。
+- **`wow.command.unknown`（503）：** 提交结果不确定，或对 `SHARDED` 任务的命令只有部分分区实例接受了它（转发给属主超时、命令主题未确认、存储未返回追加结果，或滚动升级期间新节点返回了旧节点不认识的状态——查看 problem `detail` 并完成滚动升级）。
+  - 使用**同一请求 ID** 重试始终安全（对 `SHARDED` 任务，problem 还会带上 `taken` 与 `total` 两个计数及未接受实例的原因：拒绝了该命令的实例在原因解决之前仍会给出同样的拒绝）。
   - *访问策略下移交聚合的边界情况：* 若重试一条在访问策略下移交过聚合的命令时无法重放移交前状态（超过 10,000 次提交或存在不可读事件），节点每次都会返回 `wow.command.unknown`：命令已提交，但无法确认当前调用方是否有权得知结果（见节点日志）。若经命令主题重读，每次重试都会停放在 `wow.commands` 下——请在事件日志中确认该请求已提交，随后跳过该台账条目即可（不会丢数据）。
 
 ## 命令被拒绝 {#commands-are-refused}
@@ -65,8 +66,8 @@ outline: deep
 | `wow.command.busy`（429） | 节点或聚合在途命令过多，或发往分区属主的转发过载（`wow.command.forward.failures` 且 `wow.outcome=busy`） | 按 `Retry-After` 重试；若持续出现则扩容节点（[伸缩与容量](./scaling#limits-a-node-enforces)） |
 | `wow.aggregate.version-mismatch`（409；带 `If-Match` 为 412） | 聚合当前版本与客户端预期不符 | 重新读取最新状态后决定是否重试 |
 | `wow.command.contended`（409） | 并发写入反复抢先赢得乐观锁版本 | 用同一请求 ID 重试 |
-| `wow.command.request-id-reused`（409） | 请求 ID 已被其他命令类型或同类型另一聚合占用（MongoDB 上限于同一分区内） | 为每条命令生成唯一请求 ID |
-| `wow.command.request-voided`（409） | 唯一键预留在提交前过期，且另一聚合抢占了该键，导致本次请求永久作废 | 使用**新**请求 ID 重新发送命令 |
+| `wow.command.request-id-reused`（409） | 请求 ID 已被其他命令类型或同类型另一聚合占用（MongoDB 上限于同一分区内：在另一个分区复用的请求 ID 识别不到，会提交）。`CommandTransformer` 接手的请求，只要命令类型与指明的聚合（或都没有指明）和第一次相同，就不算复用，不论命令体里写了什么、转换器现在把它变成什么：以第一次的提交应答，标记为重复 | 为每条命令生成唯一请求 ID |
+| `wow.command.request-voided`（409） | 唯一键预留在提交前过期，且另一聚合抢占了该键，导致本次请求永久作废。同一个请求 ID 发给调用方自己选定的两个聚合 ID，也会这样作废自己 | 使用**新**请求 ID 重新发送命令，每条命令一个 |
 | `wow.aggregate.forbidden`（403） | 创建命令指向了其他属主/空间的聚合（其他命令会返回 `404 wow.aggregate.not-found`），或在访问策略下调用方可读但无权修改/创建/变更其访问属性 | 核查调用方作用域与目标 ID（[内核检查什么](../guide/ownership#what-the-kernel-checks)），或核对策略 `write` 规则与声明（[策略在哪里生效](../guide/ownership#where-a-policy-applies)） |
 | `wow.auth.forbidden`（403） | 授权器拒绝调用方执行该命令 | 检查调用方角色或授权策略 |
 | `wow.call.command-forbidden`（403） | 对端服务调用了未在其 `wow.callers` 中放行的命令 | 在目标服务的 `wow.callers` 中添加该命令 |
@@ -87,6 +88,13 @@ outline: deep
 - **Saga 拒绝：** 派生命令被拒绝且无匹配的 `@OnRejected` 处理器（或未通过 `rejected.accept(...)` 接受该错误码）时，无论本上下文还是跨上下文，源聚合均停放在**派生处理函数的订阅**下，重试可重新派生命令。仍停放在 `wow.receipts.<context>` 下的拒绝（补偿命令拒绝，或派生处理器已移除/不再匹配/源无法按版本重读）会标为 `unrecoverable`，等待运维跳过或发版解决。同步调用的命令被拒绝且无处理器时同样停放聚合（[失败与重试](../guide/failures)）。
 - **跨上下文事件修订号：** 类型化处理器遇到无法读取的修订号会停放记录，原因中注明记录修订号、契约修订号与类可读最早修订号。若记录修订号**更新**，升级生产者契约后重试；若记录修订号**更旧**（低于类可读范围），换用事件类带对应 `@Upgrade` 的契约后重试，否则跳过或改用整流 `PublishedEvent` 处理器（[发布与消费事件流](../guide/published-streams#events-the-subscriber-has-no-class-for)）。若类上 `@Upgrade` 抛异常，在生产者 `api` 模块修复并更新依赖后重试。
 - **命令入口（`wow.commands` / `wow.ledger.commands`）：** Broker 可达但回执写入失败时停放命令（`receipts topic '…' is missing while the broker answers` → 创建回执主题；`does not take writes of this node while the broker answers` → 授予 `Write` 权限或恢复分区 Leader/ISR），随后重试或等待自动重试。重试会对被拒命令重新决策并补发回执（若期间有其他提交改了状态，按最新状态决策并可能提交），对已提交命令按重复请求补发回执；选择跳过会永久丢弃回执，导致发送方 Saga 永远收不到结果（[Kafka](./kafka#topics)）。若转发来的调用方请求因本服务授权器抛异常而失败（`AuthorizerFailedException`），同样会停放在此——请修复授权器使其返回拒绝而非抛异常后再重试（[安全](./security)）。
+
+### 某次提交丢了它预留的键 {#a-commit-lost-its-reserved-key}
+
+一个聚合的某次提交预留了某个[唯一键](../guide/unique-keys)，现在这个键却已不归它，而它从未释放过：内置的 `wow.reservation` 订阅会立刻停放这个聚合，并标记为不可恢复。预留过期不会造成这种情况；`wow_reservation__…` 的某一行被手工改动或删除，则有可能。这个条目的其他键会先处理完。原因写明键的命名空间、这个聚合，以及现在持有这个键的聚合，或者说明没有聚合持有它，但从不写出键：从聚合的状态里读出这个值。重试本身拿不回键。由你决定这个值归哪个聚合：
+
+- **归另一个，或者都不归：** 给停放的聚合发一条命令，让它的决定释放这个键，例如重命名，然后重试这个条目。此后已释放的键不再算丢失。
+- **归停放的这个：** 有另一个聚合持有这个键时，先让那个聚合释放它。然后先跳过这个停放的条目，再给停放的聚合发一条重新预留这个键的命令，这样 `wow.reservation` 会把这次新提交确认为 `conf`（如果先预留再跳过，新提交也会一起被跳过，键只能靠它的 hold 护着）。
 
 ## 部署之后订阅重新开始了 {#a-subscription-starts-over-after-a-deploy}
 
@@ -111,6 +119,8 @@ outline: deep
 `wow.subscription.backlog` 持续上涨且 `subscriptions` 健康降级，说明消费速度跟不上日志写入速度（外部调用慢、目标存储缺少索引，或下游反压导致 `wow.subscription.throttled.partitions > 0`）。优先优化处理函数性能，再通过增加节点打散分区（[伸缩与容量](./scaling#subscriptions)）。
 
 健康详情列在 `failing` 下的分区完全未在消费：查看订阅日志，读取恢复后会自动续跑。若包含 `remedy` 字段，则需要人工介入（例如日志恢复后清理残留的 Redis 状态视图缓存键，见[恢复之后](../guide/extensions/cocache#after-a-restore)）。
+
+健康项列在 `waiting` 下的日志分区已落后于日志头部且无在途条目满一分钟：尾读停在缺失的序号，或未记入 `wow_log_aggregate` 的日志表或集合上。查看节点写明分区与序号的警告（[尾随停在没有块持有的序号上](./mongodb#a-tail-that-waits-at-a-sequence-no-block-holds)、[管理 schema](./postgresql#manage-the-schema)）。
 
 ## 分区没有属主 {#a-partition-has-no-owner}
 

@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.TransformedFrom
@@ -25,6 +26,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.runtime.admission.CommandGateway.Companion.UNADDRESSED
 import me.ahoo.wow.runtime.wait.CommandRelay
+import me.ahoo.wow.runtime.wait.KnownAnswer
 import me.ahoo.wow.runtime.wait.admissionRejected
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.observation.ObservedOutcome
@@ -76,6 +78,28 @@ internal class Facts(
         }
     var transformedFrom: TransformedFrom? = null
 
+    /**
+     * Whether the request committed on an aggregate its caller may not be told of ([TransformedRetries]): it goes on for
+     * the aggregate its transformer finds now, to be refused as that one refuses it, and commits nothing there. False
+     * when that is the aggregate it committed on and the kernel refuses the caller there itself.
+     */
+    var withheld: Boolean = false
+
+    /**
+     * The refusal of a [withheld] request nothing else refused: as the kernel answers whom it keeps from [ref], or, for
+     * a creation admission was to name, as one nothing is found for, since no id is there to name.
+     *
+     * It is a refusal at ACCEPTED, as every one of admission's, where the kernel's is at COMMITTED. One who may not
+     * reach [ref] either, or whose plan ends at ACCEPTED, can tell by that that the request id was used, as any caller
+     * can from the refusal on an aggregate it may reach, and learns nothing of the commit. In return it settles nothing:
+     * the sender whose own request it was, and who lost its right to the aggregate since, keeps the request id. At
+     * COMMITTED it would send the command again under a new one, and commit a second time on [ref].
+     */
+    fun refuseWithheld(): Admission.Refused = refuse(
+        FrameworkCodes.AGGREGATE_NOT_FOUND,
+        if (ref.isAssigned) "$ref does not exist." else "No ${ref.type} is found for ${function.name}.",
+    )
+
     fun refuse(denied: Authorization.Denied): Admission.Refused = refuse(denied.code, denied.message)
 
     fun refuse(
@@ -107,7 +131,9 @@ internal sealed interface Admission {
         val call: CallContext? = null,
         /** Per-partition commands when [command] addresses a sharded job by its name; empty otherwise. */
         val shards: List<Command<*>> = emptyList(),
-    ) : Admission
+        /** The answer to [command], which then does not run: its request committed before ([TransformedRetries]). */
+        val known: KnownAnswer? = null,
+    ) : Admission, Transformed
 
     class Refused(val result: CommandResult) : Admission, Transformed
 

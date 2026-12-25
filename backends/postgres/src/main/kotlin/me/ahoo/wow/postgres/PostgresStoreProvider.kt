@@ -233,7 +233,7 @@ internal class PostgresStore(
         PostgresFailureLedger(timed, service = config.service, ddl = ddl).let { facts(it, it::createSchema) }
 
     override fun openReservations(): Opened<ReservationStore> =
-        PostgresReservationStore(timed, clock = config.clock, ddl = ddl).let { facts(it, it::createSchema) }
+        PostgresReservationStore(timed, ddl = ddl).let { facts(it, it::createSchema) }
 
     private val logs = ConcurrentHashMap<String, PostgresEventLog>()
     private val snapshotStores = ConcurrentHashMap<String, PostgresSnapshotStore>()

@@ -16,6 +16,7 @@ package me.ahoo.wow.migrate
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.migrate.example.NineXCompensationExample
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
@@ -153,5 +154,86 @@ internal class MigrateDataCheckTest : MigrateDataFixtures() {
         source.add(payment)
         run("check", "--config", config, "--decode").assert().isEqualTo(MigrateData.FAILED)
         printed.assert().endsWith("Decode check not run: the mapping check failed.${System.lineSeparator()}")
+    }
+
+    @Test
+    fun `check into MongoDB reads reserved keys and fails on one that does not read`() {
+        val reservingMap = NineXExample.MAP_TEXT.replace(
+            "\"to\": \"example.order\",",
+            "\"to\": \"example.order\", \"reservations\": [{ \"from\": \"order_no\", \"namespace\": \"order.no\" }],",
+        )
+        prepared.add(
+            NineXPreparedKey(
+                "order_no",
+                "no-1",
+                WowJson.mapper.readTree("\"0VY3GwaK4OmV00E\""),
+                NineXPreparedKey.TTL_FOREVER,
+            ),
+        )
+        nineXReservations = object : NineXReservationSource by prepared {
+            override fun keys(name: String, after: String?, limit: Int): List<NineXPreparedKey> =
+                throw MigrationException("The 9.x PrepareKey $name/no-1 does not read.")
+        }
+        run(
+            "check",
+            "--config",
+            mongo(config(reservingMap))
+        ).assert().describedAs(printed).isEqualTo(MigrateData.FAILED)
+        printed.assert().contains("FAILED The 9.x PrepareKey order_no/no-1 does not read.")
+    }
+
+    @Test
+    fun `check --decode reads reserved keys and unresolved executions after decoding`() {
+        val reservingMap = NineXCompensationExample.mapText().replace(
+            "\"to\": \"example.order\",",
+            "\"to\": \"example.order\", \"reservations\": [{ \"from\": \"order_no\", \"namespace\": \"order.no\" }],",
+        )
+        prepared.add(
+            NineXPreparedKey(
+                "order_no",
+                "no\u00001",
+                WowJson.mapper.readTree("\"0VY3GwaK4OmV00E\""),
+                NineXPreparedKey.TTL_FOREVER,
+            ),
+        )
+        val held = NineXCompensationExample.execution(1).copy(errorCode = "a\u0000b")
+        nineXCompensation = InMemoryNineXCompensationSource(NineXCompensationExample.executions().drop(1) + held)
+        val path = config(reservingMap)
+        Files.writeString(directory.resolve("manifest.json"), NineXCompensationExample.MANIFEST_TEXT)
+
+        run("check", "--config", path.toString(), "--decode").assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        printed.assert()
+            .contains("Decode check passed: the V10 models read every 9.x event.")
+            .contains("WARNING the PrepareKey order_no/no\\u00001 will not be imported")
+            .contains("WARNING the 9.x execution $held will not be imported")
+
+        // An unreadable key or execution fails check --decode too.
+        nineXReservations = object : NineXReservationSource by prepared {
+            override fun keys(name: String, after: String?, limit: Int): List<NineXPreparedKey> =
+                throw MigrationException("The 9.x PrepareKey $name/bad does not read.")
+        }
+        output.reset()
+        run(
+            "check",
+            "--config",
+            path.toString(),
+            "--decode"
+        ).assert().describedAs(printed).isEqualTo(MigrateData.FAILED)
+        printed.assert().contains("FAILED The 9.x PrepareKey order_no/bad does not read.")
+
+        nineXReservations = prepared
+        val baseComp = checkNotNull(nineXCompensation)
+        nineXCompensation = object : NineXCompensationSource by baseComp {
+            override fun unresolved(after: String?, limit: Int): List<NineXExecutionFailed> =
+                throw MigrationException("9.x execution bad does not read.")
+        }
+        output.reset()
+        run(
+            "check",
+            "--config",
+            path.toString(),
+            "--decode"
+        ).assert().describedAs(printed).isEqualTo(MigrateData.FAILED)
+        printed.assert().contains("FAILED 9.x execution bad does not read.")
     }
 }

@@ -13,12 +13,16 @@
 
 import type { ToolJsonObject } from '../core/contract.js';
 import type {
+  AnalysisViewRuntime,
   DataViewConfig,
   DataViewDefinition,
   FilterTree,
   TextResolver,
 } from '@ahoo-wang/wow-view-engine';
-import { validateDataConfig } from '@ahoo-wang/wow-view-engine/spi';
+import {
+  definitionOnceDescribed,
+  validateDataConfig,
+} from '@ahoo-wang/wow-view-engine/spi';
 import type { ViewEngine, ViewRuntime } from '@ahoo-wang/wow-view-engine';
 import type { SurfaceRegistrationEntry, ToolHostContext } from './types.js';
 import { chartInsightsShown } from './insights.js';
@@ -32,22 +36,22 @@ import {
   resolveAnalysisLabelFields,
   WORKBENCH_RESOLVE_LABELS_WARNING,
 } from './resolveLabels.js';
-import { toolError, toToolJsonObject } from './text.js';
+import { ABORTED_HINT, toolError, toToolJsonObject } from './text.js';
 import { mapFilterAcross } from '@ahoo-wang/wow-view-engine/spi';
 import { boardScopeOnto } from './boardScope.js';
 import {
+  admitsUnshown,
   admittedOn,
   carriedScopeRefusal,
+  namedAsIn,
   refusedFor,
   scopeNotCarried,
-} from './carriedScope.js';
-import { isSensitiveKanban } from './inspectRecord.js';
-import {
-  admitsUnshown,
   whyNotCarried,
-  withheldAnalysisAliases,
-  withheldPaths,
-} from './withheldConditions.js';
+} from './carriedScope.js';
+import { underCurrentNames } from './definitionFields.js';
+import { isSensitiveKanban } from './inspectRecord.js';
+import { withheldInAnswer } from './projectedView.js';
+import { withheldPaths } from './withheldConditions.js';
 import { titledByTool } from './withheldTitles.js';
 import { shownMaskRefusal } from './withheldToken.js';
 import { unknownDefinition } from './unknownDefinition.js';
@@ -81,7 +85,11 @@ export async function handleOpenAdHoc(
       },
     );
   }
-  const def = engine.definitions.get(defId);
+  const def = await definitionOnceDescribed(engine, defId);
+  if (signal.aborted)
+    return toolError('aborted', 'View exploration was aborted.', {
+      hint: ABORTED_HINT,
+    });
   if (!def || def.kind !== 'data') {
     const dataDefIds = [...engine.definitions.values()]
       .filter(d => d.kind === 'data')
@@ -98,7 +106,10 @@ export async function handleOpenAdHoc(
       ? toolError('not_found', message, extra)
       : unknownDefinition(host, defId, message, extra);
   }
-  const rawConfig = adHoc.config as Record<string, unknown>;
+  const rawConfig = underCurrentNames(
+    def,
+    adHoc.config as Record<string, unknown>,
+  );
   const kindError = validateAdHocKindMatch(adHoc.kind, rawConfig.kind);
   if (kindError) return kindError;
   const mask = shownMaskRefusal(withheldPaths(def), rawConfig);
@@ -211,12 +222,17 @@ export async function handleOpenAdHoc(
     const data = settled.result?.data;
     const labelFields =
       resolveLabels && config.kind === 'analysis' && data?.kind === 'analysis'
-        ? await resolveAnalysisLabelFields(def, config, data.view.rows, {
-            engine,
-            runtime: dataRuntime,
-            resolver: options?.resolver,
-            signal,
-          })
+        ? await resolveAnalysisLabelFields(
+            dataRuntime.definition,
+            config,
+            data.view.rows,
+            {
+              engine,
+              runtime: dataRuntime,
+              resolver: options?.resolver,
+              signal,
+            },
+          )
         : {};
     return toToolJsonObject({
       ...basePayload,
@@ -228,7 +244,8 @@ export async function handleOpenAdHoc(
             insights: chartInsightsShown(
               data.view.chart,
               config,
-              withheldAnalysisAliases(def, config),
+              withheldInAnswer(dataRuntime as AnalysisViewRuntime)
+                .withholdsAlias,
               // None: a scope the board withholds is not carried here.
               undefined,
             ),
@@ -267,17 +284,18 @@ function scopeCarriedOnto(
       return {
         error: scopeNotCarried(def.id, refusedFor(source.refusedScopeFilter)),
       };
+    const named = namedAsIn(source.definition, def);
     const carried =
       source.definition.id === def.id || !source.scopeFilter
         ? { filter: source.scopeFilter, unmapped: [] }
         : mapFilterAcross(
             source.scopeFilter,
             source.definition.fields,
-            def.fields,
+            named.fields,
             admitsUnshown(
-              admittedOn(def.fields, engine.kinds),
+              admittedOn(named.fields, engine.kinds),
               source.definition,
-              def,
+              named,
             ),
           );
     if (carried.unmapped.length > 0) {
@@ -288,12 +306,12 @@ function scopeCarriedOnto(
             carried.unmapped,
             source.scopeFilter,
             source.definition,
-            def,
+            named,
           ),
         ),
       };
     }
-    scope = carried.filter;
+    scope = carried.filter && underCurrentNames(def, carried.filter);
   }
   if (!scope) return { scope: null };
   const refused = carriedScopeRefusal(def, config, scope, engine);

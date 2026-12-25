@@ -18,7 +18,7 @@ context.aggregate / tenant / id
    └─ e.g.  eshop.order / acme / ord-42
 ```
 
-- **Tenant is baked into identity**: Two tenants using the exact same aggregate ID (`ord-42`) have different references, hash to different log partitions, and never collide on version constraints, request IDs, or reserved unique keys.
+- **Tenant is baked into identity**: Two tenants using the exact same aggregate ID (`ord-42`) have different references, hash to different log partitions, and never collide on version constraints, request IDs, or reserved unique keys—unless a key is explicitly reserved across tenants (`ReservationTenancy.SYSTEM`).
 - **Command bodies never carry identity**: Payloads hold pure business data; routes, headers, and the authenticated principal supply identity.
 
 ## Who an Aggregate Belongs To {#who-an-aggregate-belongs-to}

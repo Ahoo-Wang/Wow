@@ -291,7 +291,7 @@ private const val ASSUMED_FORMER = "taken for a name that"
 
 /** Whether [BaselineGate] warns of this change when it records it, whatever kind it is. */
 internal val ManifestChange.isWarned: Boolean
-    get() = SNAPSHOTS_STAY in description || ASSUMED_FORMER in description
+    get() = SNAPSHOTS_STAY in description || ASSUMED_FORMER in description || DERIVED_NAME_CHANGED in description
 
 private const val LOST = "neither reads nor names as given up, so its value is lost without a word"
 private const val AMONG_OTHERS = "reads among any other names now (an any-setter), no longer as the property it was"

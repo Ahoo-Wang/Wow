@@ -35,8 +35,11 @@ import java.io.StringReader
  *   an aggregation expands them (`expand("events")`).
  * - The bodies are **not** mapped dynamically (`dynamic: false`): a body field is indexed only once the index maps it,
  *   and the query side maps the fields of the events' schemas (`ElasticsearchPayloadMappings`), as a snapshot index's
- *   state. A body of any shape is kept in `_source` all the same, so a write never fails on it, and a value of another
- *   type than its field's is kept unindexed (`index.mapping.ignore_malformed`).
+ *   state. An unmapped body field is kept in `_source` without failing the write, and a scalar of another type than
+ *   its mapped field's is kept unindexed (`index.mapping.ignore_malformed`); Elasticsearch still refuses an object
+ *   where a mapped field holds a value (or the reverse) or more than `index.mapping.nested_objects.limit` (10,000 by
+ *   default) objects in `events` or another `nested` field. So a commit whose field became an object in a later
+ *   revision of its event parks its aggregate in the sink, until a new generation of the sink fills a new index.
  */
 internal object ElasticsearchEventIndex {
     /** [MAPPINGS] as the client's mapping. */

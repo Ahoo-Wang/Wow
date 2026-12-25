@@ -104,6 +104,70 @@ class StateEventTest {
     }
 
     @Test
+    fun `stored event positions survive typed views and copyWith until events are replaced`() {
+        val shifted = StateEvent(
+            ref = ref,
+            version = 3,
+            commandId = "cmd-3",
+            requestId = "req-3",
+            commandType = "example.cart.AddItem",
+            commitTime = 42,
+            events = listOf("ItemAdded", "ItemChecked"),
+            state = mapOf("items" to 2),
+            positions = listOf(1, 3),
+        )
+        shifted.positionOf(0).assert().isEqualTo(1)
+        shifted.positionOf(1).assert().isEqualTo(3)
+        // TypedStateEvent explicitly delegates positionOf rather than falling back to the default method.
+        val typed = StateTypedEvent.of<Map<String, Int>, String>(shifted, 0)
+        typed.positionOf(0).assert().isEqualTo(1)
+        typed.positionOf(1).assert().isEqualTo(3)
+        // copyWith preserves positions while events are unchanged and drops them when events are replaced.
+        shifted.copyWith(commandId = "cmd-4").positionOf(0).assert().isEqualTo(1)
+        typed.copyWith(commandId = "cmd-4").positionOf(1).assert().isEqualTo(3)
+        shifted.copyWith(events = listOf("Other")).positionOf(0).assert().isEqualTo(0)
+        // Identity positions [0, 1] normalize to null so equality matches a stream built without positions.
+        val identity = StateEvent(
+            ref = ref,
+            version = 3,
+            commandId = "cmd-3",
+            requestId = "req-3",
+            commandType = "example.cart.AddItem",
+            commitTime = 42,
+            events = listOf("ItemAdded"),
+            state = mapOf("items" to 1),
+            positions = listOf(0),
+        )
+        identity.assert().isEqualTo(stateEvent())
+        identity.hashCode().assert().isEqualTo(stateEvent().hashCode())
+        shifted.assert().isNotEqualTo(shifted.copyWith(events = listOf("ItemAdded", "ItemChecked")))
+        // Invalid position lists (wrong size or negative) are refused.
+        assertThrownBy<IllegalArgumentException> {
+            StateEvent(ref, 3, "cmd-3", "req-3", "example.cart.AddItem", 42, listOf("A"), "s", positions = listOf(0, 1))
+        }
+        assertThrownBy<IllegalArgumentException> {
+            StateEvent(ref, 3, "cmd-3", "req-3", "example.cart.AddItem", 42, listOf("A"), "s", positions = listOf(-1))
+        }
+        // Custom StateEvent implementation exercises default positionOf and fallback copyWith branch.
+        val custom = object : StateEvent<String> {
+            override val ref = this@StateEventTest.ref
+            override val version = 1
+            override val commandId = "c"
+            override val requestId = "r"
+            override val commandType = "example.cart.AddItem"
+            override val commitTime = 1L
+            override val events = listOf("A")
+            override val state = "s"
+            override val scope = Scope.NONE
+            override val causation: Causation? = null
+            override val headers = emptyMap<String, String>()
+            override val operator = null
+        }
+        custom.positionOf(0).assert().isEqualTo(0)
+        custom.copyWith(commandId = "c2").positionOf(0).assert().isEqualTo(0)
+    }
+
+    @Test
     fun `an execution id is the idempotency key of one handler for one commit`() {
         val id = ExecutionId(ref.type.context, "cart-projection.onEvent", ref, 3)
         id.toString().assert().isEqualTo("example.cart-projection.onEvent:example.cart/tenant/c-1@3")

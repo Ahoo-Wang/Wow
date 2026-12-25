@@ -476,7 +476,7 @@ class PartitionAppendQueueDeadlineTest {
                 userModel.type,
                 "t",
                 NAMES
-            ).let { reservations.find(it, it.digestOf("alice")) }.assert().isNull()
+            ).let { reservations.read(it, it.digestOf("alice")) }.assert().isNull()
             queue.close()
         }
 

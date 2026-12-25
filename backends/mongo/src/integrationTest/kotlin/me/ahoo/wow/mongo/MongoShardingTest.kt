@@ -18,6 +18,7 @@ import com.mongodb.client.MongoClients
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.IndexOptions
 import com.mongodb.client.model.Indexes
+import com.mongodb.client.model.Sorts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -39,9 +40,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
-import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
-import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.tck.containers.WowContainers
@@ -102,18 +101,105 @@ class MongoShardingTest {
         listOf(byAggregate, tail).forEach { filter ->
             shardsOf(log.find(filter).explain()).assert().hasSize(1)
         }
+        // Multi-partition `$or` tail-window filter and single-partition descending `limit(1)` used by MongoLogHeads
+        // target only the shard(s) owning those partitions and use `_id` index scans with no blocking SORT (#10715).
+        val namespace = "${MongoLogFixture.DATABASE}.${MongoNames.of("wow_log", context, "order")}"
+        val sameShardPartitions = chunksOf(namespace)
+            .groupBy { it.getString("shard") }
+            .values
+            .first { it.size >= 2 }
+            .take(2)
+            .map { (it.get("min", Document::class.java)["partition"] as? Int) ?: 0 }
+        val singleWindow = Filters.and(
+            Filters.eq("partition", sameShardPartitions.first()),
+            Filters.gte("_id", MongoEventLog.positionId(sameShardPartitions.first(), 0)),
+            Filters.lte("_id", MongoEventLog.positionId(sameShardPartitions.first(), MongoEventLog.BLOCK)),
+            Filters.exists("version"),
+        )
+        val multiPartitionWindow = Filters.or(
+            sameShardPartitions.map { partition ->
+                Filters.and(
+                    Filters.eq("partition", partition),
+                    Filters.gte("_id", MongoEventLog.positionId(partition, 0)),
+                    Filters.lte("_id", MongoEventLog.positionId(partition, MongoEventLog.BLOCK)),
+                    Filters.exists("version"),
+                )
+            },
+        )
+        val explainedMulti = log.find(multiPartitionWindow).hint(Document("_id", 1)).explain()
+        shardsOf(explainedMulti).assert().hasSize(1)
+        explainedMulti.toJson().let { json ->
+            json.assert().contains("\"stage\": \"IXSCAN\"")
+            json.assert().contains("\"indexName\": \"_id_\"")
+            json.assert().doesNotContain("\"stage\": \"SORT\"")
+        }
+        val explainedSingle = log.find(singleWindow).sort(Sorts.descending("_id")).limit(1)
+            .hint(Document("_id", 1)).explain()
+        shardsOf(explainedSingle).assert().hasSize(1)
+        explainedSingle.toJson().let { json ->
+            json.assert().contains("\"stage\": \"IXSCAN\"")
+            json.assert().contains("\"indexName\": \"_id_\"")
+            json.assert().doesNotContain("\"stage\": \"SORT\"")
+        }
     }
 
     @Test
     fun `a new snapshot collection is sharded by tenant and the aggregate id's hash`(): Unit = runBlocking {
         val context = MongoLogFixture.newContext()
         val store = MongoSnapshotStore(client, MongoLogFixture.DATABASE, context).also { it.createCollection("order") }
-        val namespace = "${MongoLogFixture.DATABASE}.${MongoSnapshotStore.collectionName(context, "order")}"
+        val collectionName = MongoSnapshotStore.collectionName(context, "order")
+        val namespace = "${MongoLogFixture.DATABASE}.$collectionName"
         keyOf(namespace).assert().isEqualTo(Document("tenant_id", 1).append("aggregate_id", "hashed"))
-        val ref = AggregateType(context, "order").ref("tenant", "a")
-        store.save(snapshot(ref, 1)).assert().isTrue()
-        store.save(snapshot(ref, 1)).assert().isFalse()
-        store.load(ref)?.version.assert().isEqualTo(1)
+        val type = AggregateType(context, "order")
+        val refZ1 = type.ref("tenant-z", "order-1")
+
+        // Split the snapshot collection inside `tenant-a` (by hashed aggregate_id at 0L) and at `tenant-m`, moving the
+        // upper `tenant-a` hash half to the second shard so `tenant-a` itself spans both shards (#10716).
+        val admin = client.getDatabase("admin")
+        val shards = admin.runCommand(Document("listShards", 1))
+            .getList("shards", Document::class.java)
+            .map { it.getString("_id") }
+        val initialShard = chunksOf(namespace).single().getString("shard")
+        val otherShard = shards.first { it != initialShard }
+        admin.runCommand(
+            Document("split", namespace)
+                .append("middle", Document("tenant_id", "tenant-a").append("aggregate_id", 0L)),
+        )
+        admin.runCommand(
+            Document("split", namespace)
+                .append("middle", Document("tenant_id", "tenant-m").append("aggregate_id", 0L)),
+        )
+        admin.runCommand(
+            Document("moveChunk", namespace)
+                .append("find", Document("tenant_id", "tenant-a").append("aggregate_id", 1L))
+                .append("to", otherShard),
+        )
+        chunksOf(namespace).mapTo(HashSet()) { it.getString("shard") }.assert().hasSize(2)
+
+        val collection = client.getDatabase(MongoLogFixture.DATABASE).getCollection(collectionName)
+        // Find two `tenant-a` refs on `initialShard` and one on `otherShard` so hashed `aggregate_id` pruning is real.
+        val tenantARefs = (1..100).map { type.ref("tenant-a", "order-$it") }
+            .groupBy { shardsOf(collection.find(store.loadFilter(it)).explain()).single() }
+        val refA1 = tenantARefs.getValue(initialShard)[0]
+        val refA2 = tenantARefs.getValue(initialShard)[1]
+        val refAOther = tenantARefs.getValue(otherShard)[0]
+        store.save(snapshot(refA1, 1)).assert().isTrue()
+        store.save(snapshot(refA1, 1)).assert().isFalse()
+        store.save(snapshot(refA2, 1)).assert().isTrue()
+        store.save(snapshot(refAOther, 1)).assert().isTrue()
+        store.save(snapshot(refZ1, 1)).assert().isTrue()
+        store.load(refA1)?.version.assert().isEqualTo(1)
+
+        val sameShardRefs = listOf(refA1, refA2)
+        // Control: `_id: { $in: [...] }` alone scatter-gathers across both shards.
+        val idOnly = Filters.`in`(MongoSnapshotStore.ID, sameShardRefs.map(MongoSnapshotStore::keyOf))
+        shardsOf(collection.find(idOnly).explain()).assert().hasSize(2)
+        // Fix (#10716): `loadAllFilter` includes `tenant_id` and `aggregate_id` so `mongos` targets only `initialShard`
+        // even though `tenant-a` spans both shards.
+        shardsOf(collection.find(store.loadAllFilter(sameShardRefs)).explain()).assert().containsExactly(initialShard)
+        store.loadAll(sameShardRefs).keys.assert().containsExactlyInAnyOrder(refA1, refA2)
+        // Cross-shard multi-tenant batch returns exact refs with zero cross-product leak (refA1/refA2 excluded).
+        store.loadAll(listOf(refAOther, refZ1)).keys.assert().containsExactlyInAnyOrder(refAOther, refZ1)
     }
 
     @Test
@@ -153,13 +239,7 @@ class MongoShardingTest {
             val type = AggregateType(MongoLogFixture.newContext(), "user")
             val store = MongoReservationStore(client, MongoLogFixture.DATABASE)
             val scope = ReservationScope.of(type, "tenant", "name")
-            store.reserve(
-                scope,
-                scope.digestOf("ahoo"),
-                type.ref("tenant", "u-1"),
-                ReservationAttempt.of("h", "r-h", 1),
-                TTL
-            ).assert().isNotNull()
+            store.replace(scope, scope.digestOf("ahoo"), null, "row").assert().isTrue()
             val name = MongoNames.of("wow_reservation", type.context, type.name)
             keyOf("${MongoLogFixture.DATABASE}.$name").assert()
                 .isEqualTo(Document("tenant_id", 1).append("key_digest", "hashed"))
@@ -185,21 +265,15 @@ class MongoShardingTest {
             val won = keys.flatMap { key ->
                 (1..OWNERS).map { owner ->
                     async(Dispatchers.IO) {
-                        val ref = type.ref("tenant", "u-$owner")
-                        val held = stores[owner % stores.size].reserve(
-                            scope,
-                            key,
-                            ref,
-                            ReservationAttempt.of("h-$owner", "r-h-$owner", 1),
-                            TTL
-                        )
-                        if ((held as? ReserveOutcome.Reserved)?.reservation?.owner == ref) key to ref else null
+                        val row = "row of u-$owner"
+                        val inserted = stores[owner % stores.size].replace(scope, key, null, row)
+                        if (inserted) key to row else null
                     }
                 }
             }.awaitAll().filterNotNull()
-            won.groupBy({ it.first }, { it.second }).forEach { (key, owners) ->
-                owners.assert().hasSize(1)
-                stores.forEach { it.find(scope, key)?.owner.assert().isEqualTo(owners.single()) }
+            won.groupBy({ it.first }, { it.second }).forEach { (key, rows) ->
+                rows.assert().hasSize(1)
+                stores.forEach { it.read(scope, key, majority = true).assert().isEqualTo(rows.single()) }
             }
             won.map { it.first }.toSet().assert().isEqualTo(keys.toSet())
         } finally {

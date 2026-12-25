@@ -60,6 +60,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.sink.Sink
+import me.ahoo.wow.spi.sink.SinkRefusedException
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TopicProducer
@@ -71,6 +72,7 @@ import tools.jackson.core.JacksonException
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration
@@ -678,6 +680,79 @@ class SinkSubscriptionTest {
                 it.failure.assert().isNull()
             }
             sent.sumOf { it.size }.assert().isEqualTo(10)
+        }
+
+    @Test
+    fun `sink-owned refusal backoff bounds probes across batched and lone retries and resumes batched writes on recovery`(): Unit =
+        runBlocking {
+            val probes = AtomicInteger(0)
+            val batchSizes = CopyOnWriteArrayList<Int>()
+            val now = AtomicInteger(0)
+            val refused = AtomicBoolean(true)
+            val lock = Any()
+            var refusedUntil = -1
+            var lastRefusal: SinkRefusedException? = null
+            val gate = CompletableDeferred<Unit>()
+            val batchingSink = object : Sink {
+                override val maxBatch: Int = MAX_BATCH
+                override suspend fun write(records: List<StateEventRecord>) {
+                    val active = synchronized(lock) {
+                        if (now.get() < refusedUntil) lastRefusal else null
+                    }
+                    active?.let { throw it }
+                    if (refused.get()) {
+                        val failure = synchronized(lock) {
+                            if (now.get() < refusedUntil) {
+                                lastRefusal!!
+                            } else {
+                                probes.incrementAndGet()
+                                SinkRefusedException("tables missing").also {
+                                    lastRefusal = it
+                                    refusedUntil = now.get() + 1_000
+                                }
+                            }
+                        }
+                        throw failure
+                    }
+                    synchronized(lock) {
+                        refusedUntil = -1
+                        lastRefusal = null
+                    }
+                    if (!gate.isCompleted) gate.await()
+                    batchSizes += records.size
+                    written += records
+                }
+            }
+            val reader = SharedStateReader(NAME, listOf(model), kernel, codec, views)
+            val subscription = SinkSubscription(NAME, type, batchingSink, reader, masks = null).subscription
+
+            // 1. Batched failure across 3 aggregate runs + subsequent lone handler retries (as LaneRuns.handleAlone runs)
+            //    probe the destination only once within the refusal window.
+            val runs = (1..3).map { i -> runOf(subscription, aggregate = type.ref("t", "refused-$i")) }
+            runs.map { run -> async { subscription.runHandler!!(run) } }.awaitAll().forEach {
+                it.done.assert().isEqualTo(0)
+                it.failure.assert().isInstanceOf(SinkRefusedException::class.java)
+            }
+            runs.forEach { run ->
+                assertThrows<SinkRefusedException> { subscription.handle(run.first().entry) }
+            }
+            probes.get().assert().isEqualTo(1)
+
+            // 2. Once repaired and past the backoff window, a lone retry succeeds and clears refusal,
+            //    and subsequent runs immediately resume batched writes together (no single-row storm).
+            refused.set(false)
+            now.addAndGet(1_000)
+            gate.complete(Unit)
+            subscription.handle(runs[0].first().entry)
+            batchSizes.assert().containsExactly(1)
+
+            val freshRuns = (1..3).map { i -> runOf(subscription, aggregate = type.ref("t", "recovered-$i")) }
+            freshRuns.map { run -> async { subscription.runHandler!!(run) } }.awaitAll().forEach {
+                it.done.assert().isEqualTo(3)
+                it.failure.assert().isNull()
+            }
+            // Multiple runs combined into a single batched write > 1 immediately after recovery.
+            batchSizes.drop(1).any { it > 1 }.assert().isTrue()
         }
 
     private companion object {
