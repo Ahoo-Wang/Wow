@@ -18,10 +18,12 @@ import co.elastic.clients.elasticsearch._types.ShardStatistics
 import co.elastic.clients.elasticsearch.core.CountResponse
 import co.elastic.clients.elasticsearch.core.SearchRequest
 import co.elastic.clients.elasticsearch.core.search.ResponseBody
+import co.elastic.clients.elasticsearch.indices.RefreshResponse
 import kotlinx.coroutines.future.await
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.spi.StorageTimeoutException
+import me.ahoo.wow.spi.StorageUnavailableException
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.time.Duration
@@ -86,6 +88,14 @@ internal fun <T> ResponseBody<T>.requireComplete(timeout: Duration?): ResponseBo
 
 internal fun CountResponse.requireComplete(): CountResponse = apply {
     shards().requireNoFailures("count")
+}
+
+/** Requires that each shard copy of [index] took the refresh: a search would miss the writes of one that did not. */
+internal fun RefreshResponse.requireComplete(index: String) {
+    val failed = shards()?.failed()?.toInt() ?: 0
+    if (failed > 0) {
+        throw StorageUnavailableException("Elasticsearch's refresh of [$index] failed on $failed shard copies.")
+    }
 }
 
 private fun ShardStatistics.requireNoFailures(operation: String) {

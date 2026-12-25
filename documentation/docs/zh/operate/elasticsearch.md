@@ -162,7 +162,7 @@ curl -X POST "$ELASTICSEARCH_URL/_update_by_query/<node>:<id>/_rethrottle?reques
 
 ## 事件检索 {#event-search}
 
-事件检索 Sink 把每次提交写成 `[<prefix>_]wow_events__<context>__<aggregate>` 中的一个文档：`events` 模型的记录、它的系统字段，以及作为嵌套数组 `events` 的事件，每个事件带着提交时的名字、修订号和 body。文档的 ID 是提交的标识，即租户、聚合 ID 和版本，所以再次写入同一次提交不会增加文档，也不改变其中的事件：只有它的访问属性可能换成更晚版本的。body 字段根据 Manifest 的事件 schema 建立映射；两个事件以不同类型声明的字段不建立映射。body 中的 [`@Sensitive`](../guide/queries#where-masking-stops) 值按原样写入索引：`events` 查询在返回时脱敏，直接读索引的人读到的是原始值，所以索引的权限就是边界。
+事件检索 Sink 把每次提交写成 `[<prefix>_]wow_events__<context>__<aggregate>` 中的一个文档：`events` 模型的记录、它的系统字段，以及作为嵌套数组 `events` 的事件，每个事件带着名字、修订号和 body，以较旧修订存储的事件先升级到当前修订。文档的 ID 是提交的标识，即租户、聚合 ID 和版本，所以再次写入同一次提交不会增加文档，也不改变其中的事件：只有它的访问属性可能换成更晚版本的。body 字段根据 Manifest 的事件 schema 建立映射；两个事件以不同类型声明的字段不建立映射。索引已映射为值、而事件的后一个修订改成对象（或反过来）的字段保持原来的映射：查询不能按它的新形态过滤、排序或分组，其他字段的查询照旧。索引拒绝新形状的提交，这些提交会停放。重试解决不了，只有清空索引并让 Sink 进入新一代才行（[重建](#rebuild)）。body 中的 [`@Sensitive`](../guide/queries#where-masking-stops) 值按原样写入索引：`events` 查询在返回时脱敏，直接读索引的人读到的是原始值，所以索引的权限就是边界。
 
 `query.events.store` 指向 Elasticsearch 存储的聚合，它的 `events` 查询从那个索引提供：事件条件是一个 nested 查询，`expand("events")` 聚合是一个 nested 聚合，不指明聚合的查询会检索索引，而不是扫描日志。索引显示的是 Sink 已写入的内容：一次提交在 Sink 写入并且索引刷新之后才可检索，刷新默认为一秒。
 

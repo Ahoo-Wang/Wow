@@ -27,8 +27,8 @@ import tools.jackson.databind.node.ObjectNode
 /**
  * The stream document of the events index: each field of the `events` model under its stored `snake_case` name
  * ([PHYSICAL]), the operator `{id, tenant_id, acted_elsewhere}` or null, each event `{name, revision, body}` as
- * committed: its stored name and revision, its body as Wow's JSON, whose numbers Elasticsearch keeps exactly in
- * `_source`; the aggregate's access attributes with [ElasticsearchEventIndex.ACCESS_VERSION], the version they are of,
+ * the sink is handed it: its current name and revision, its body as Wow's JSON, whose numbers Elasticsearch keeps exactly
+ * in `_source`; the aggregate's access attributes with [ElasticsearchEventIndex.ACCESS_VERSION], the version they are of,
  * which a record holding them names. A document of a stream not stamped has neither, and its record's `access` is
  * null. The position, causation, headers, state and transport of a commit are not part of it.
  */

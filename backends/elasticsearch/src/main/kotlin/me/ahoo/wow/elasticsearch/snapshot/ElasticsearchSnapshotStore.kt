@@ -33,6 +33,7 @@ import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
+import me.ahoo.wow.elasticsearch.query.requireComplete
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.AGGREGATE_ID
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.STALE_VERSION
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.STATE_REVISION
@@ -388,7 +389,7 @@ class ElasticsearchSnapshotStore internal constructor(
      * made searchable at least ([SnapshotRebuildStore.pending]). It refreshes whatever this store's own `refresh`: the
      * writes it must see may be another node's, at another `refresh` (a rolling upgrade that sets `wait-for` with a
      * raised revision). The refresh needs the index privilege `maintenance` (or `manage`): refused, it fails naming the
-     * index and the privilege.
+     * index and the privilege. A refresh or a search that a shard did not answer fails too: its page would end the scan.
      */
     override suspend fun pending(
         type: AggregateType,
@@ -403,6 +404,7 @@ class ElasticsearchSnapshotStore internal constructor(
             search.index(index)
                 .query(pendingAt(revision))
                 .size(limit)
+                .allowPartialSearchResults(false)
                 .trackTotalHits { it.enabled(false) }
                 .source { it.filter { filter -> filter.includes(TENANT_ID, AGGREGATE_ID) } }
                 .sort(ascending(TENANT_ID), ascending(AGGREGATE_ID))
@@ -414,7 +416,8 @@ class ElasticsearchSnapshotStore internal constructor(
                 if (after == null) {
                     refreshed(index)
                 }
-                whenShardReady { client.search(request, ObjectNode::class.java).awaitElasticsearch() }.hits().hits()
+                whenShardReady { client.search(request, ObjectNode::class.java).awaitElasticsearch() }
+                    .requireComplete(timeout = null).hits().hits()
             } catch (failure: ElasticsearchException) {
                 if (!ElasticsearchFailures.isIndexNotFound(failure)) throw failure
                 indexes.forget(index)
@@ -432,7 +435,7 @@ class ElasticsearchSnapshotStore internal constructor(
     /** Refreshes [index], so a search sees every write that returned; a refusal for want of the privilege says so. */
     private suspend fun refreshed(index: String) {
         try {
-            whenShardReady { client.indices().refresh { it.index(index) }.awaitElasticsearch() }
+            whenShardReady { client.indices().refresh { it.index(index) }.awaitElasticsearch() }.requireComplete(index)
         } catch (refused: ElasticsearchException) {
             if (!ElasticsearchFailures.hasStatus(refused, ElasticsearchFailures.FORBIDDEN)) throw refused
             throw StorageRefusedException(

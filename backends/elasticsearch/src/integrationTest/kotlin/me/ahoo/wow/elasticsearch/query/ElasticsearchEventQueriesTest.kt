@@ -23,6 +23,9 @@ import me.ahoo.wow.api.access.AccessOperator
 import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.ElementMatchFilter
+import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
@@ -47,7 +50,11 @@ import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.StorageRefusedException
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.json.query.EventStreamFields
+import me.ahoo.wow.spi.state.StateEventPayload
+import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.store.facet
 import org.junit.jupiter.api.Test
 
@@ -109,7 +116,10 @@ class ElasticsearchEventQueriesTest {
         ),
     )
 
-    private fun schema(queries: ElasticsearchEventQueries): QueryModelSchema = runBlocking {
+    private fun schema(
+        queries: ElasticsearchEventQueries,
+        manifest: Manifest = this.manifest,
+    ): QueryModelSchema = runBlocking {
         QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
             .compile(QuerySchemaContext(type, QueryModel.EVENTS), queries.binding(type).storage)
             .schema()
@@ -132,6 +142,79 @@ class ElasticsearchEventQueriesTest {
         fields.getValue("events.body.detail.y").kind.assert().isEqualTo(Property.Kind.Keyword)
         fields.containsKey("events.body.kind").assert().isFalse()
     }
+
+    @Test
+    fun `the events queries go on once body fields became objects, those fields and what is below them left out`():
+        Unit = runBlocking {
+        // #10644: an earlier release's nodes mapped the values, and its sink wrote them.
+        val sink = ElasticsearchEventSinks.of(ElasticsearchFixture.store()).sinkOf(type.context, type.name)
+        sink.prepare()
+        val text = mapOf("type" to "string")
+        val map = mapOf("type" to "object", "additionalProperties" to text)
+        schema(
+            ElasticsearchEventQueries(ElasticsearchFixture.client, ElasticsearchFixture.names),
+            moved("address" to text, "amount" to int, "labels" to map),
+        )
+        sink.write(listOf(moved("o1", """{"address":"Main St 1","amount":5,"labels":{"k":"v"}}""")))
+        // The next release makes each an object and adds a field: its node loads the schema at its first events query.
+        val queries = ElasticsearchEventQueries(ElasticsearchFixture.client, ElasticsearchFixture.names)
+        val city = mapOf("type" to "object", "properties" to mapOf("city" to text))
+        val schema = schema(queries, moved("address" to city, "amount" to city, "labels" to city, "note" to text))
+        val kinds = fields().filterKeys { it.startsWith("events.body.") }.mapValues { it.value.kind }
+        kinds.assert().isEqualTo(
+            mapOf(
+                "events.body.address" to Property.Kind.Keyword,
+                "events.body.amount" to Property.Kind.Long,
+                "events.body.labels" to Property.Kind.Flattened,
+                "events.body.note" to Property.Kind.Keyword,
+            ),
+        )
+        sink.write(listOf(moved("o2", """{"note":"new"}""")))
+        suspend fun ids(filter: FilterExpression) = queries.binding(type).backend
+            .list(QueryAdmission.Trusted.list(ListQuery(filter), schema)).toList()
+            .map { it.path(EventStreamFields.AGGREGATE_ID).stringValue() }
+        // On system fields alone, and on the new field.
+        ids(EqualFilter(QueryField(EventStreamFields.AGGREGATE_ID), "o1")).assert().containsExactly("o1")
+        ids(ElementMatchFilter(QueryField(EventStreamFields.EVENTS), EqualFilter(QueryField("body.note"), "new")))
+            .assert().containsExactly("o2")
+        // A commit of the new shape is refused, which parks its aggregate: only a new index takes it.
+        listOf("address", "amount").forEach { field ->
+            assertThrownBy<StorageRefusedException> {
+                runBlocking { sink.write(listOf(moved("o3", """{"$field":{"city":"Basel"}}"""))) }
+            }
+        }
+    }
+
+    /** A Manifest whose one event, `Moved`, declares [properties]. */
+    private fun moved(vararg properties: Pair<String, Any>) = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                type.context,
+                aggregates = listOf(
+                    AggregateManifest(
+                        type.name,
+                        state = StateManifest("#/\$defs/t.State"),
+                        events = listOf(EventManifest("Moved", schema = "#/\$defs/t.Moved")),
+                    ),
+                ),
+            ),
+        ),
+        defs = mapOf(
+            "t.State" to mapOf("type" to "object"),
+            "t.Moved" to mapOf("type" to "object", "properties" to mapOf(*properties)),
+        ),
+    )
+
+    /** The first commit of [id], one `Moved` of [body]. */
+    private fun moved(id: String, body: String) = StateEventRecord(
+        ref = type.ref("tenant", id),
+        version = 1,
+        commandId = "c-$id",
+        requestId = "r-$id",
+        commandType = "${type.context}.${type.name}.Move",
+        commitTime = 1,
+        events = listOf(StateEventPayload("${type.context}.${type.name}.Moved", 1, WowJson.mapper.readTree(body))),
+    )
 
     @Test
     fun `the access attributes are mapped by their kinds, so a policy comparing one no stream holds is answered`():
