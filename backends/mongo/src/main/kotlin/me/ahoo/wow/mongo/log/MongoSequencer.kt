@@ -47,9 +47,10 @@ import kotlin.time.TimeSource
  * Until a block is done, the partition's tail can resolve a sequence it waits at ([resolve]): its own unallocated remainder is closed, an
  * allocated sequence whose placeholder could not be written is filled again, another node's block is the log's to seal
  * with placeholders (a node that stopped, or a zombie, may still write it, and the placeholders take its sequences
- * first). A node whose block another node sealed meets a taken position on its next insert and drops the block
- * ([abandon]). A done block holds no sequence a tail waits at, but a seal's placeholder another node's seal left
- * there, not final yet ([MongoTailReads.read]): the tail then seals the block before it asks the
+ * first). A node whose block another node sealed meets a taken position on its next insert and drops the block from
+ * its lane ([abandon]), so its reservations never take the block off the counter's list and a tail finishes sealing it
+ * across every collection it names. A done block holds no sequence a tail waits at, but a seal's placeholder another
+ * node's seal left there, not final yet ([MongoTailReads.read]): the tail then seals the block before it asks the
  * lane ([MongoMissingSequences]), which takes it off the list. The collections a block names were registered when it
  * was reserved.
  *
@@ -136,14 +137,18 @@ internal class MongoSequencer(
      */
     fun unallocated(partition: Int, sequence: Long): Closing? = lanes[partition].unallocated(sequence)
 
-    /** Another node sealed the block [sequence] of [partition] came from: this node allocates from it no more. */
+    /**
+     * Another node started sealing the block [sequence] of [partition] came from: this lane drops the block completely
+     * (never moving it to done), so this node allocates from it no more, its reservations never take the block off the
+     * counter's list, and a tail seals the whole block ([resolve]).
+     */
     fun abandon(partition: Int, sequence: Long) = lanes[partition].abandon(sequence)
 
     /**
      * What the tail waiting at [sequence] of [partition] does about it, given the counter's open [blocks]: nothing yet
      * (an append of this node is in flight, a done block of it, or no block holds it), close this node's unallocated
      * remainder, fill a sequence of this node again, or seal the block that holds it: another node's, or one of this
-     * node that none of its lanes holds (a reservation that committed and whose reply was lost).
+     * node that none of its lanes holds (a reservation whose reply was lost, or a block [abandon]ed to a seal).
      */
     fun resolve(partition: Int, sequence: Long, blocks: List<OpenBlock>): Resolution {
         val holder = blocks.holding(sequence) ?: return Resolution.Wait
@@ -311,11 +316,8 @@ internal class MongoSequencer(
 
         fun abandon(sequence: Long) = lock.withLock {
             val block = block(sequence) ?: return@withLock
-            if (block === current) {
-                current = null
-                retired += block
-            }
-            block.closed = true
+            if (block === current) current = null
+            retired -= block
         }
 
         /**

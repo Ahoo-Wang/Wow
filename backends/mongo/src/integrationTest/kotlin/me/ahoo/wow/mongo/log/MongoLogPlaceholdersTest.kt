@@ -387,6 +387,7 @@ class MongoLogPlaceholdersTest {
         placeholders.close(closing, deadline = null)
 
         verify(exactly = 0) { sequencer.settle(any<MongoSequencer.Closing>()) }
+        verify(exactly = 1) { sequencer.abandon(0, closing.from) }
     }
 
     @Test
@@ -407,6 +408,7 @@ class MongoLogPlaceholdersTest {
         placeholders.close(closing, deadline = null)
 
         verify(exactly = 0) { sequencer.settle(any<MongoSequencer.Closing>()) }
+        verify(exactly = 0) { sequencer.abandon(any(), any()) }
     }
 
     @Test

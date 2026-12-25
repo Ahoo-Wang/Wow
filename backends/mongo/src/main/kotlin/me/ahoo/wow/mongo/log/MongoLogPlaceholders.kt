@@ -29,7 +29,6 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_CLOSED
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_NODE
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_SEALED
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_TO
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_UNKNOWN
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.MAX_SEQUENCE
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.PARTITION
@@ -144,11 +143,11 @@ internal class MongoLogPlaceholders(
 
     /**
      * Writes a placeholder at [sequence] of [partition] in [collection] and settles the sequence when it is settled:
-     * written and acknowledged, or, after a duplicate key, held by a majority ([taken]). A placeholder that cannot be
-     * written now is left to the tail. An append writes it within its bound ([deadline]), the tail without one. A
-     * collection that refuses it for want of a grant has it written into another ([elsewhere]) by the tail, for a
-     * sequence left unfilled first [since], when no stream can land at it ([stays]); else, and within an append, it is
-     * left to the tail.
+     * written and acknowledged, or, after a duplicate key, held by a majority ([settleIfHeld]). A placeholder that
+     * cannot be written now is left to the tail. An append writes it within its bound ([deadline]), the tail without
+     * one. A collection that refuses it for want of a grant has it written into another ([elsewhere]) by the tail, for
+     * a sequence left unfilled first [since], when no stream can land at it ([stays]); else, and within an append, it
+     * is left to the tail.
      */
     fun fill(
         collection: AggregateCollection,
@@ -228,21 +227,9 @@ internal class MongoLogPlaceholders(
     }
 
     /**
-     * [sequence] of [partition], whose write in [collection] met a duplicate key at its position: settled when a
-     * majority holds a stream or placeholder there, else left unfilled, for the tail to fill again, with [reason]: an
-     * unknown write's unless the fill that met it was for a stream that surely did not land. An append reads it within
-     * its bound ([deadline]).
+     * Settles [sequence] of [partition] in [collection] after a duplicate key when a majority holds a stream or
+     * placeholder there, else leaves it unfilled for the tail to fill again with [reason] (#6745).
      */
-    fun taken(
-        collection: AggregateCollection,
-        partition: Int,
-        sequence: Long,
-        deadline: AppendDeadline?,
-        reason: String = GAP_UNKNOWN,
-    ) {
-        settleIfHeld(collection, partition, sequence, deadline, reason, recordUnfilled = true)
-    }
-
     private fun settleIfHeld(
         collection: AggregateCollection,
         partition: Int,
@@ -314,7 +301,13 @@ internal class MongoLogPlaceholders(
             collection.writes(deadline).insertOne(placeholder)
         } catch (failure: MongoException) {
             if (failure.isUnauthorized()) throw failure
-            if (!failure.isDuplicateKey() || !covered(collection, closing, deadline)) return false
+            if (!failure.isDuplicateKey()) return false
+            val held = heldOf(collection, closing, deadline)
+            if (!covers(held, closing)) {
+                // Part of the range is already held by a majority: a seal stopped partway; hand the block over to seal.
+                if (held.isNotEmpty()) sequencer.abandon(closing.partition, closing.from)
+                return false
+            }
         }
         sequencer.settle(closing)
         return true
@@ -375,24 +368,26 @@ internal class MongoLogPlaceholders(
             false
         }
 
-    /** Whether every sequence of [closing] is held by a majority in [collection]: one range, or each sequence. */
-    private fun covered(
+    /** The documents a majority holds in [collection] across [closing]'s range; empty when the read fails. */
+    private fun heldOf(
         collection: AggregateCollection,
         closing: MongoSequencer.Closing,
         deadline: AppendDeadline?,
-    ): Boolean {
+    ): List<Document> = try {
+        collection.confirms(deadline).find(
+            Filters.and(
+                Filters.eq(PARTITION, closing.partition),
+                Filters.gte(ID, positionId(closing.partition, closing.from)),
+                Filters.lte(ID, positionId(closing.partition, closing.to)),
+            ),
+        ).projection(Projections.include(ID, GAP_TO)).toList()
+    } catch (_: MongoException) {
+        emptyList()
+    }
+
+    /** Whether [found] covers every sequence of [closing]: one range placeholder from its first, or each sequence. */
+    private fun covers(found: List<Document>, closing: MongoSequencer.Closing): Boolean {
         val first = positionId(closing.partition, closing.from)
-        val found = try {
-            collection.confirms(deadline).find(
-                Filters.and(
-                    Filters.eq(PARTITION, closing.partition),
-                    Filters.gte(ID, first),
-                    Filters.lte(ID, positionId(closing.partition, closing.to)),
-                ),
-            ).projection(Projections.include(ID, GAP_TO)).toList()
-        } catch (failure: MongoException) {
-            return false
-        }
         return found.any { it.getLong(ID) == first && (it.getLong(GAP_TO) ?: closing.from) >= closing.to } ||
             found.size.toLong() == closing.to - closing.from + 1
     }
