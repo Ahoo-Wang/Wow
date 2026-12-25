@@ -18,6 +18,7 @@ import com.clickhouse.client.api.query.QueryResponse
 import com.clickhouse.client.api.query.QuerySettings
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
@@ -25,8 +26,10 @@ import me.ahoo.wow.analytics.catalog.api.source.SourcePathType
 import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.json.JsonMapper
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.util.concurrent.CompletableFuture
 
 /** Source table discovery and lookup SQL filtering in [ClickHouseWarehouseCatalog]. */
@@ -348,6 +351,125 @@ class ClickHouseWarehouseCatalogTest {
             ),
         ).pathTypes.assert().containsExactly(SourcePathType("state.a", SourcePathType.SCALAR))
     }
+
+    @Test
+    fun `watchSnapshot isolates per-database Distributed local lookup failures and preserves cross-db Distributed links on batch fallback`(): Unit =
+        runBlocking {
+            var failBatchScan = false
+            val catalog = ClickHouseWarehouseCatalog(
+                watchFallbackClient { failBatchScan },
+                "ch",
+                listOf("bad_db", "local_db", "dist_db"),
+            )
+
+            val isolated = catalog.watchSnapshot()
+            isolated.getValue("bad_db").failure.assert().isInstanceOf(IllegalStateException::class.java)
+            isolated.getValue("bad_db").tables.assert().isEmpty()
+            isolated.getValue("local_db").changes.assert().isEqualTo(mapOf("part" to "t1|7"))
+            isolated.getValue("dist_db").changes.assert().isEqualTo(mapOf("whole" to "local_db.part=t1|7"))
+
+            failBatchScan = true
+            val fallback = catalog.watchSnapshot()
+            fallback.getValue("bad_db").failure.assert().isInstanceOf(IOException::class.java)
+            fallback.getValue("bad_db").tables.assert().isEmpty()
+            fallback.getValue("local_db").tables.map { it.name }.assert().containsExactly("part")
+            fallback.getValue("local_db").changes.assert().isEqualTo(mapOf("part" to "t1|7"))
+            fallback.getValue("dist_db").tables.map { it.name }.assert().containsExactly("whole")
+            fallback.getValue("dist_db").changes.assert().isEqualTo(mapOf("whole" to "local_db.part=t1|7"))
+        }
+
+    private fun watchFallbackClient(failBatchScan: () -> Boolean): Client {
+        val badRows = listOf(
+            watchRow(
+                "bad_db",
+                "dist_orders",
+                "Distributed",
+                "Distributed('c', 'outside', 'local_orders', sipHash64(id))",
+            ),
+            watchRow("bad_db", "second_table", "MergeTree", sortingKey = "id"),
+        ).joinToString("\n")
+        val localRows = listOf(
+            watchRow("local_db", "part", "ReplacingMergeTree", sortingKey = "id"),
+            watchRow("local_db", "wow_catalog", "ReplacingMergeTree"),
+        ).joinToString("\n")
+        val distRow = watchRow("dist_db", "whole", "Distributed", "Distributed('c', 'local_db', 'part', sipHash64(id))")
+        val batchScanBody = listOf(badRows, localRows, distRow).joinToString("\n")
+        val client = mockk<Client>()
+        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+            val sql = firstArg<String>()
+            val params = secondArg<Map<String, Any>>()
+            when {
+                "database IN {databases:Array(String)}" in sql && "LEFT JOIN" in sql -> {
+                    val dbs = params["databases"] as List<*>
+                    when {
+                        dbs.size > 1 && failBatchScan() ->
+                            CompletableFuture.failedFuture(IOException("batch scan failed"))
+                        dbs.size > 1 -> responseOf(batchScanBody)
+                        dbs == listOf("bad_db") -> CompletableFuture.failedFuture(IOException("bad_db failed"))
+                        dbs == listOf("local_db") -> responseOf(localRows)
+                        dbs == listOf("dist_db") -> responseOf(distRow)
+                        else -> error("Unexpected databases: $dbs")
+                    }
+                }
+                "SELECT engine, sorting_key FROM system.tables" in sql ->
+                    CompletableFuture.failedFuture(IllegalStateException("local engine lookup failed"))
+                "GROUP BY `table`" in sql -> responseOf("""{"table":"part","written_at":"t1","rows":"7"}""")
+                else -> error("Unexpected SQL: $sql")
+            }
+        }
+        return client
+    }
+
+    private fun watchRow(
+        database: String,
+        name: String,
+        engine: String,
+        engineFull: String = "",
+        sortingKey: String = "",
+    ) = """{"database":"$database","name":"$name","uuid":"u-$name","engine":"$engine",""" +
+        """"engine_full":"$engineFull","comment":"","sorting_key":"$sortingKey",""" +
+        """"modified":"2026-01-01 00:00:00","columns":"1"}"""
+
+    @Test
+    fun `watchSnapshot propagates CancellationException from batch scan, table lookup, and fallback`(): Unit =
+        runBlocking {
+            val cancellingBatch = mockk<Client>()
+            every { cancellingBatch.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns
+                CompletableFuture.failedFuture(CancellationException("cancelled"))
+            assertThrows<CancellationException> {
+                runBlocking { ClickHouseWarehouseCatalog(cancellingBatch, "ch", listOf("db")).watchSnapshot() }
+            }
+
+            val cancellingLookup = mockk<Client>()
+            every { cancellingLookup.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+                val sql = firstArg<String>()
+                if ("LEFT JOIN" in sql) {
+                    responseOf(
+                        """{"database":"db","name":"dist","uuid":"u1","engine":"Distributed",""" +
+                            """"engine_full":"Distributed('c', 'outside', 'local', sipHash64(id))",""" +
+                            """"comment":"","sorting_key":"","modified":"0","columns":"1"}""",
+                    )
+                } else {
+                    CompletableFuture.failedFuture(CancellationException("cancelled"))
+                }
+            }
+            assertThrows<CancellationException> {
+                runBlocking { ClickHouseWarehouseCatalog(cancellingLookup, "ch", listOf("db")).watchSnapshot() }
+            }
+
+            val cancellingFallback = mockk<Client>()
+            var fallbackCalls = 0
+            every { cancellingFallback.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+                if (fallbackCalls++ == 0) {
+                    CompletableFuture.failedFuture(IOException("batch failed"))
+                } else {
+                    CompletableFuture.failedFuture(CancellationException("cancelled"))
+                }
+            }
+            assertThrows<CancellationException> {
+                runBlocking { ClickHouseWarehouseCatalog(cancellingFallback, "ch", listOf("db")).watchSnapshot() }
+            }
+        }
 
     private fun spread(database: String, name: String, definition: String) =
         """{"database":"$database","name":"$name","engine_full":"$definition"}"""

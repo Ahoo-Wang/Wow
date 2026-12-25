@@ -93,6 +93,8 @@ The analytics catalog server reports two gauges of its own, in seconds, while it
 | `wow.analytics.catalog.datasets.publication.lag` | Gauge | | How long the newest publication the node applied took to be served |
 | `wow.analytics.catalog.datasets.refused` | Gauge | | Published datasets this node refused to serve |
 
+While warehouse watching is enabled (`wow.analytics.catalog.watch.enabled`), its `catalogWatch` health component reports `DEGRADED` (never `DOWN`) whenever any database or table fails to sync, ClickHouse insert grants cannot be read, or untrusted accounts may insert into `wow_catalog`, and `UP` otherwise.
+
 ## Spans
 
 The tracer is named `me.ahoo.wow`, at Wow's version. A stage that starts from what arrived, a request's trace or a message's propagation fields, is the child of the span they name; any other is the child of the current span. The admission's parent is the current span when there is one, the request's server span. Every span ends with its `wow.outcome`. A failure is recorded on it by its full class name alone, as `error.type` and as the span's status description: never its message or its stack trace, and no exception event, since a message may hold a value the failure was about and a span leaves the node for the tracing backend. The message and the stack trace go where the failure is logged, in the node's log. A caller the failure is answered to gets a problem: its code, its detail and its violations, never a stack trace. A subscription is one by its group and its name, `wow.group` and `wow.subscription`: each context has its own `wow.snapshot`. A `process <topic>` span carries `wow.incarnation` when the topic tells its id.

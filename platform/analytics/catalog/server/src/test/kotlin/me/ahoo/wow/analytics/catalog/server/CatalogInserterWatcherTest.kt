@@ -74,14 +74,25 @@ class CatalogInserterWatcherTest {
                 "db.wow_catalog is open to accounts outside wow.analytics.catalog.trusted-writers: [etl] may " +
                     "insert into it, and [wide] perhaps"
             ).doesNotContain("[sink")
+        watcher.healthSnapshot().assert().isEqualTo(
+            CatalogInserterWatcher.HealthSnapshot(
+                grantsReadable = true,
+                grantsError = null,
+                warnedDatabases = listOf("db"),
+            ),
+        )
         watcher.look().assert().isEmpty()
+        // Health still reports the warned database even when the duplicate warning log is suppressed.
+        watcher.healthSnapshot().warnedDatabases.assert().containsExactly("db")
         grants = listOf(grant("sink"), grant("wide", "d")).joinToString("\n")
         watcher.look().single().assert().contains("[wide] perhaps")
         // Nobody else now, and the same account again later: a warning of its own.
         grants = grant("sink")
         watcher.look().assert().isEmpty()
+        watcher.healthSnapshot().warnedDatabases.assert().isEmpty()
         grants = listOf(grant("sink"), grant("etl")).joinToString("\n")
         watcher.look().single().assert().contains("[etl]")
+        watcher.healthSnapshot().warnedDatabases.assert().containsExactly("db")
     }
 
     @Test
@@ -102,16 +113,33 @@ class CatalogInserterWatcherTest {
         val watcher = CatalogInserterWatcher(client, listOf("db"), setOf("sink"))
         refused = IllegalStateException("query", ServerException(497, "Not enough privileges", 403, "q"))
         watcher.look().single().assert().contains("checks nothing").contains("system.role_grants")
+        watcher.healthSnapshot().assert().isEqualTo(
+            CatalogInserterWatcher.HealthSnapshot(grantsReadable = false, grantsError = "ACCESS_DENIED"),
+        )
         watcher.look().assert().isEmpty()
+        watcher.healthSnapshot().grantsReadable.assert().isFalse()
         // The server gone is another reason, and a refusal after it one again.
         refused = IllegalStateException("Connection refused")
         watcher.look().single().assert().contains("did not answer").contains("Connection refused")
+        watcher.healthSnapshot().assert().isEqualTo(
+            CatalogInserterWatcher.HealthSnapshot(
+                grantsReadable = false,
+                grantsError = IllegalStateException::class.java.name,
+            ),
+        )
         refused = IllegalStateException("query", ServerException(497, "Not enough privileges", 403, "q"))
         watcher.look().single().assert().contains("system.role_grants")
         watcher.look().assert().isEmpty()
         refused = null
         grants = grant("etl")
         watcher.look().single().assert().contains("[etl]")
+        watcher.healthSnapshot().assert().isEqualTo(
+            CatalogInserterWatcher.HealthSnapshot(
+                grantsReadable = true,
+                grantsError = null,
+                warnedDatabases = listOf("db"),
+            ),
+        )
         refused = IllegalStateException("query", ServerException(497, "Not enough privileges", 403, "q"))
         watcher.look().single().assert().contains("checks nothing")
         // A look cancelled says nothing of the grants.
@@ -139,11 +167,15 @@ class CatalogInserterWatcherTest {
     @Test
     fun `it should skip grant scans when no configured database has wow_catalog or databases is empty`(): Unit =
         runBlocking {
-            CatalogInserterWatcher(client, emptyList(), setOf("sink")).look().assert().isEmpty()
+            val emptyDbs = CatalogInserterWatcher(client, emptyList(), setOf("sink"))
+            emptyDbs.look().assert().isEmpty()
+            emptyDbs.healthSnapshot().grantsReadable.assert().isNull()
             seenSql.assert().isEmpty()
 
             catalogDatabases = ""
-            CatalogInserterWatcher(client, listOf("db1", "db2"), setOf("sink")).look().assert().isEmpty()
+            val noCatalog = CatalogInserterWatcher(client, listOf("db1", "db2"), setOf("sink"))
+            noCatalog.look().assert().isEmpty()
+            noCatalog.healthSnapshot().grantsReadable.assert().isNull()
             seenSql.assert().hasSize(1)
             seenSql.single().assert().contains("system.tables")
             seenSql.none { "system.grants" in it || "system.role_grants" in it }.assert().isTrue()

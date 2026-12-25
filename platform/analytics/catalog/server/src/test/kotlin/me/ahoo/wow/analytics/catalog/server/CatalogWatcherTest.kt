@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
@@ -29,7 +30,11 @@ import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.test.answeringCommandClient
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.io.IOException
+import java.time.Clock
 import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** The watcher sends `SyncSource` through the node's [CommandClient] as the catalog administrator (decision D257). */
@@ -450,6 +455,313 @@ class CatalogWatcherTest {
                 sent.map { (it.second.command as SyncSource).let { cmd -> "${cmd.database}.${cmd.table}" } }
                     .assert().containsExactly("good_db.ok")
             }
+        }
+
+    @Test
+    fun `two databases where the first throws still syncs the second and recovers health`(): Unit = runBlocking {
+        val commands = commands().also { down = false }
+        var failFirst = true
+        var failSourcesForFirst = false
+        val fixedAt = Instant.parse("2026-12-25T12:00:00Z")
+        val twoDbs = object : WarehouseCatalog by WarehouseCatalog.NONE {
+            override val connection: String = "ch"
+            override val databases: List<String> = listOf("a", "b")
+
+            override suspend fun tables(database: String): List<WarehouseTableInfo> {
+                if (database == "a" && failFirst) {
+                    throw IllegalStateException("secret password in db a error")
+                }
+                return listOf(WarehouseTableInfo("ok", "u-$database", "MergeTree", "0", "f-1"))
+            }
+        }
+        val sources = CatalogSources { _, database ->
+            if (database == "a" && failSourcesForFirst) {
+                throw IOException("secret host in store error")
+            }
+            emptySet()
+        }
+        val watcher = CatalogWatcher(
+            twoDbs,
+            { commands },
+            Duration.ofSeconds(1),
+            sources,
+            wallClock = Clock.fixed(fixedAt, ZoneOffset.UTC),
+        )
+
+        // First database throws from tables(): second database still syncs, health names "a" with class name only.
+        assertThrows<IllegalStateException> { runBlocking { watcher.look() } }
+        sent.map { (it.second.command as SyncSource).let { cmd -> "${cmd.database}.${cmd.table}" } }
+            .assert().containsExactly("b.ok")
+        watcher.healthSnapshot().assert().isEqualTo(
+            CatalogWatcher.HealthSnapshot(
+                lastAllSucceededAt = null,
+                failingDatabases = mapOf("a" to IllegalStateException::class.java.name),
+                failingTables = emptyMap(),
+            ),
+        )
+
+        // First database answers tables(), but sources.present() fails for "a": health still names "a", "b" stays healthy.
+        sent.clear()
+        failFirst = false
+        failSourcesForFirst = true
+        assertThrows<IOException> { runBlocking { watcher.look() } }
+        watcher.healthSnapshot().assert().isEqualTo(
+            CatalogWatcher.HealthSnapshot(
+                lastAllSucceededAt = null,
+                failingDatabases = mapOf("a" to IOException::class.java.name),
+                failingTables = emptyMap(),
+            ),
+        )
+
+        // Recovery clears failingDatabases and records lastAllSucceededAt.
+        failSourcesForFirst = false
+        watcher.look().assert().isEqualTo(1)
+        sent.map { (it.second.command as SyncSource).let { cmd -> "${cmd.database}.${cmd.table}" } }
+            .assert().containsExactly("a.ok")
+        watcher.healthSnapshot().assert().isEqualTo(
+            CatalogWatcher.HealthSnapshot(
+                lastAllSucceededAt = fixedAt,
+                failingDatabases = emptyMap(),
+                failingTables = emptyMap(),
+            ),
+        )
+    }
+
+    @Test
+    fun `first look where sources present fails for first database still syncs second and publishes health incrementally`(): Unit =
+        runBlocking {
+            val fixedAt = Instant.parse("2026-12-25T12:30:00Z")
+            var failFirstSources = true
+            var healthDuringSecondDb: CatalogWatcher.HealthSnapshot? = null
+            var watcherRef: CatalogWatcher? = null
+            val commands = answeringCommandClient { call ->
+                sent += call.caller to call.request
+                val cmd = call.request.command as SyncSource
+                if (cmd.database == "b") {
+                    healthDuringSecondDb = watcherRef?.healthSnapshot()
+                }
+                val ref = AnalyticsCatalogContract.Source.ref(call.caller!!.tenantId, call.request.aggregateId!!)
+                call.committed(ref = ref)
+            }
+            val twoDbs = object : WarehouseCatalog by WarehouseCatalog.NONE {
+                override val connection: String = "ch"
+                override val databases: List<String> = listOf("a", "b")
+
+                override suspend fun tables(database: String): List<WarehouseTableInfo> =
+                    listOf(WarehouseTableInfo("ok", "u-$database", "MergeTree", "0", "f-1"))
+            }
+            val sources = CatalogSources { _, database ->
+                if (database == "a" && failFirstSources) throw IOException("sources down for a")
+                emptySet()
+            }
+            val watcher = CatalogWatcher(
+                twoDbs,
+                { commands },
+                Duration.ofSeconds(1),
+                sources,
+                wallClock = Clock.fixed(fixedAt, ZoneOffset.UTC),
+            ).also { watcherRef = it }
+
+            assertThrows<IOException> { runBlocking { watcher.look() } }
+            sent.map { (it.second.command as SyncSource).let { cmd -> "${cmd.database}.${cmd.table}" } }
+                .assert().containsExactly("b.ok")
+            // Health already reflected failing database "a" while database "b" was syncing.
+            healthDuringSecondDb!!.failingDatabases.assert().isEqualTo(mapOf("a" to IOException::class.java.name))
+
+            sent.clear()
+            failFirstSources = false
+            watcher.look().assert().isEqualTo(1)
+            sent.map { (it.second.command as SyncSource).let { cmd -> "${cmd.database}.${cmd.table}" } }
+                .assert().containsExactly("a.ok")
+            watcher.healthSnapshot().failingDatabases.assert().isEmpty()
+            watcher.healthSnapshot().lastAllSucceededAt.assert().isEqualTo(fixedAt)
+        }
+
+    @Test
+    fun `failing table that reverts from L2 back to previously seen L1 is retried and clears failingTables`(): Unit =
+        runBlocking {
+            var nowNanos = 0L
+            var listing = "L1"
+            var failSync = false
+            val commands = answeringCommandClient { call ->
+                sent += call.caller to call.request
+                if (failSync) throw IllegalStateException("transient L2 failure")
+                val ref = AnalyticsCatalogContract.Source.ref(call.caller!!.tenantId, call.request.aggregateId!!)
+                call.committed(ref = ref)
+            }
+            val warehouse = object : WarehouseCatalog by WarehouseCatalog.NONE {
+                override val connection: String = "ch"
+                override val databases: List<String> = listOf("db")
+
+                override suspend fun tables(database: String): List<WarehouseTableInfo> =
+                    listOf(WarehouseTableInfo("orders", "u-orders", "MergeTree", "0", listing))
+            }
+            val watcher = CatalogWatcher(warehouse, { commands }, Duration.ofMinutes(5), NONE, clock = { nowNanos })
+
+            // L1 succeeds and enters seen.
+            watcher.look().assert().isEqualTo(1)
+            watcher.healthSnapshot().failingTables.assert().isEmpty()
+
+            // L2 fails and enters backoffs while seen still holds L1.
+            listing = "L2"
+            failSync = true
+            watcher.look().assert().isEqualTo(0)
+            watcher.healthSnapshot().failingTables.assert()
+                .isEqualTo(mapOf("db.orders" to IllegalStateException::class.java.name))
+
+            // Table reverts to L1 within backoff window: must retry immediately and clear failingTables!
+            listing = "L1"
+            failSync = false
+            sent.clear()
+            watcher.look().assert().isEqualTo(1)
+            sent.map { (it.second.command as SyncSource).table }.assert().containsExactly("orders")
+            watcher.healthSnapshot().failingTables.assert().isEmpty()
+        }
+
+    @Test
+    fun `table sync throwing IllegalStateException syncs subsequent tables, backs off, and clears on recovery`(): Unit =
+        runBlocking {
+            var nowNanos = 0L
+            var failBoom = true
+            val fixedAt = Instant.parse("2026-12-25T13:00:00Z")
+            val commands = answeringCommandClient { call ->
+                sent += call.caller to call.request
+                val cmd = call.request.command as SyncSource
+                if (cmd.table == "boom" && failBoom) {
+                    throw IllegalStateException("sensitive payload detail")
+                }
+                val ref = AnalyticsCatalogContract.Source.ref(call.caller!!.tenantId, call.request.aggregateId!!)
+                call.committed(ref = ref)
+            }
+            val warehouse = object : WarehouseCatalog by WarehouseCatalog.NONE {
+                override val connection: String = "ch"
+                override val databases: List<String> = listOf("db")
+
+                override suspend fun tables(database: String): List<WarehouseTableInfo> =
+                    listOf("boom", "after").map { WarehouseTableInfo(it, "u-$it", "MergeTree", "0", "f-1") }
+            }
+            val watcher = CatalogWatcher(
+                warehouse,
+                { commands },
+                Duration.ofSeconds(10),
+                NONE,
+                clock = { nowNanos },
+                wallClock = Clock.fixed(fixedAt, ZoneOffset.UTC),
+            )
+
+            // "boom" throws IllegalStateException -> "after" is still synced; health records class name, no message.
+            watcher.look().assert().isEqualTo(1)
+            sent.map { (it.second.command as SyncSource).table }.assert().containsExactly("boom", "after")
+            watcher.healthSnapshot().assert().isEqualTo(
+                CatalogWatcher.HealthSnapshot(
+                    lastAllSucceededAt = fixedAt,
+                    failingDatabases = emptyMap(),
+                    failingTables = mapOf("db.boom" to IllegalStateException::class.java.name),
+                ),
+            )
+
+            // Within backoff window, "boom" is skipped and stays failing in health.
+            sent.clear()
+            nowNanos += Duration.ofSeconds(5).toNanos()
+            watcher.look().assert().isEqualTo(0)
+            sent.assert().isEmpty()
+            watcher.healthSnapshot().failingTables.assert()
+                .isEqualTo(mapOf("db.boom" to IllegalStateException::class.java.name))
+
+            // Once backoff elapses and "boom" recovers, it syncs and clears health.
+            failBoom = false
+            nowNanos += Duration.ofSeconds(5).toNanos()
+            watcher.look().assert().isEqualTo(1)
+            sent.map { (it.second.command as SyncSource).table }.assert().containsExactly("boom")
+            watcher.healthSnapshot().failingTables.assert().isEmpty()
+        }
+
+    @Test
+    fun `records whole-pass watchSnapshot failure for all databases and collects multiple database failures`(): Unit =
+        runBlocking {
+            val commands = commands().also { down = false }
+            var mode = "throw-all"
+            val batched = object : BatchedWarehouseCatalog, WarehouseCatalog by WarehouseCatalog.NONE {
+                override val connection: String = "ch"
+                override val databases: List<String> = listOf("a", "b")
+
+                override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> = when (mode) {
+                    "throw-all" -> throw IOException("warehouse unreachable")
+                    "both-fail" -> mapOf(
+                        "a" to DatabaseWatchSnapshot(emptyList(), emptyMap(), IllegalStateException("a down")),
+                        "b" to DatabaseWatchSnapshot(emptyList(), emptyMap(), IOException("b down")),
+                    )
+                    else -> mapOf(
+                        "a" to DatabaseWatchSnapshot(emptyList(), emptyMap()),
+                        "b" to DatabaseWatchSnapshot(emptyList(), emptyMap()),
+                    )
+                }
+
+                override suspend fun catalogRows(database: String, table: String, tableUuid: String?): List<CatalogRow> =
+                    emptyList()
+            }
+            val watcher = CatalogWatcher(batched, { commands }, Duration.ofSeconds(1), NONE)
+
+            assertThrows<IOException> { runBlocking { watcher.look() } }
+            watcher.healthSnapshot().failingDatabases.assert().isEqualTo(
+                mapOf("a" to IOException::class.java.name, "b" to IOException::class.java.name),
+            )
+
+            mode = "both-fail"
+            val thrown = assertThrows<IllegalStateException> { runBlocking { watcher.look() } }
+            thrown.suppressed.map { it.javaClass.name }.assert().containsExactly(IOException::class.java.name)
+            watcher.healthSnapshot().failingDatabases.assert().isEqualTo(
+                mapOf("a" to IllegalStateException::class.java.name, "b" to IOException::class.java.name),
+            )
+
+            mode = "ok"
+            watcher.look().assert().isEqualTo(0)
+            watcher.healthSnapshot().failingDatabases.assert().isEmpty()
+            watcher.healthSnapshot().lastAllSucceededAt.assert().isNotNull()
+        }
+
+    @Test
+    fun `propagates CancellationException from watchSnapshot, snapshot failure, sources, and sync without recording failures`(): Unit =
+        runBlocking {
+            val cancellingSnapshot = object : BatchedWarehouseCatalog, WarehouseCatalog by WarehouseCatalog.NONE {
+                override val connection: String = "ch"
+                override val databases: List<String> = listOf("a")
+                override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> =
+                    throw CancellationException("stop")
+                override suspend fun catalogRows(
+                    database: String,
+                    table: String,
+                    tableUuid: String?,
+                ): List<CatalogRow> = emptyList()
+            }
+            val w1 = CatalogWatcher(cancellingSnapshot, { commands() }, Duration.ofSeconds(1), NONE)
+            assertThrows<CancellationException> { runBlocking { w1.look() } }
+            w1.healthSnapshot().failingDatabases.assert().isEmpty()
+
+            val snapshotWithCancel = object : BatchedWarehouseCatalog, WarehouseCatalog by WarehouseCatalog.NONE {
+                override val connection: String = "ch"
+                override val databases: List<String> = listOf("a")
+                override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> =
+                    mapOf("a" to DatabaseWatchSnapshot(emptyList(), emptyMap(), CancellationException("stop")))
+                override suspend fun catalogRows(
+                    database: String,
+                    table: String,
+                    tableUuid: String?,
+                ): List<CatalogRow> = emptyList()
+            }
+            val w2 = CatalogWatcher(snapshotWithCancel, { commands() }, Duration.ofSeconds(1), NONE)
+            assertThrows<CancellationException> { runBlocking { w2.look() } }
+            w2.healthSnapshot().failingDatabases.assert().isEmpty()
+
+            val cancellingSources = CatalogSources { _, _ -> throw CancellationException("stop") }
+            val w3 = CatalogWatcher(catalog, { commands() }, Duration.ofSeconds(1), cancellingSources)
+            assertThrows<CancellationException> { runBlocking { w3.look() } }
+            w3.healthSnapshot().failingDatabases.assert().isEmpty()
+
+            val cancellingCommands = answeringCommandClient { throw CancellationException("stop") }
+            val w4 = CatalogWatcher(catalog, { cancellingCommands }, Duration.ofSeconds(1), NONE)
+            assertThrows<CancellationException> { runBlocking { w4.look() } }
+            w4.healthSnapshot().failingTables.assert().isEmpty()
         }
 
     private companion object {

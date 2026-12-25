@@ -51,6 +51,7 @@ import org.springframework.boot.context.properties.bind.Bindable
 import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.boot.health.contributor.Health
 import org.springframework.boot.health.contributor.HealthIndicator
+import org.springframework.boot.health.contributor.Status
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
@@ -78,7 +79,8 @@ import kotlin.time.toKotlinDuration
  *   and the [CatalogInserterWatcher] that warns of any other account that may insert into a `wow_catalog`; the
  *   [KnownAggregates] of the sources' snapshots (plus the host's own Manifest aggregates for dataset name checks); the [DatasetSources] a dataset's definition is checked against,
  *   the sources' latest states; and the [CatalogWatcher] that syncs what changed every
- *   `wow.analytics.catalog.refresh-interval`, unless `wow.analytics.catalog.watch.enabled=false`.
+ *   `wow.analytics.catalog.refresh-interval` with its `catalogWatch` health component (covering both watchers),
+ *   unless `wow.analytics.catalog.watch.enabled=false`.
  * - The datasets (-2): the [DatasetWarehouse] their versions' views are created in, on the same
  *   ClickHouse server ([DatasetWarehouse.NONE] without one), the [DatasetPolicy] of `wow.analytics.catalog.datasets.*`,
  *   and, unless `wow.analytics.catalog.datasets.serving.enabled=false`, the [DatasetPublicationWatcher] that serves the published
@@ -290,6 +292,20 @@ class AnalyticsCatalogConfiguration {
         }
     }
 
+    /**
+     * `catalogWatch`: `DEGRADED` (never `DOWN`) while any database or table fails to sync, ClickHouse insert grants
+     * cannot be read, or untrusted accounts may insert into `wow_catalog`; `UP` otherwise (the catalog goes on
+     * serving). Absent when `wow.analytics.catalog.watch.enabled=false`.
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = AnalyticsCatalogProperties.PREFIX, name = ["watch.enabled"], matchIfMissing = true)
+    fun catalogWatchHealthIndicator(
+        watcher: CatalogWatcher,
+        inserters: ObjectProvider<CatalogInserterWatcher>,
+    ): HealthIndicator = HealthIndicator {
+        catalogWatchHealth(watcher.healthSnapshot(), inserters.ifAvailable?.healthSnapshot())
+    }
+
     @Bean
     @ConditionalOnProperty(prefix = AnalyticsCatalogProperties.PREFIX, name = ["watch.enabled"], matchIfMissing = true)
     fun catalogWatcher(
@@ -322,6 +338,36 @@ class AnalyticsCatalogConfiguration {
         fun requireSignedInCaller(): BeanPostProcessor = object : BeanPostProcessor {
             override fun postProcessAfterInitialization(bean: Any, beanName: String): Any =
                 if (bean is DevelopmentCallerResolver) SignedInCallerResolver(bean) else bean
+        }
+
+        /** Wow's status between `UP` and `DOWN`: informative without taking readiness or liveness down. */
+        val DEGRADED: Status = Status("DEGRADED")
+
+        internal fun catalogWatchHealth(
+            watch: CatalogWatcher.HealthSnapshot,
+            inserters: CatalogInserterWatcher.HealthSnapshot?,
+        ): Health {
+            val degraded = watch.failingDatabases.isNotEmpty() ||
+                watch.failingTables.isNotEmpty() ||
+                (inserters != null && (inserters.grantsReadable == false || inserters.warnedDatabases.isNotEmpty()))
+            val builder = if (degraded) Health.status(DEGRADED) else Health.up()
+            watch.lastAllSucceededAt?.let { builder.withDetail("lastSuccess", it.toString()) }
+            if (watch.failingDatabases.isNotEmpty()) {
+                builder.withDetail("failingDatabases", watch.failingDatabases)
+            }
+            if (watch.failingTables.isNotEmpty()) {
+                builder.withDetail("failingTables", watch.failingTables)
+            }
+            if (inserters != null) {
+                inserters.grantsReadable?.let { builder.withDetail("grantsReadable", it) }
+                if (inserters.grantsReadable == false) {
+                    inserters.grantsError?.let { builder.withDetail("grantsError", it) }
+                }
+                if (inserters.warnedDatabases.isNotEmpty()) {
+                    builder.withDetail("untrustedInserterDatabases", inserters.warnedDatabases)
+                }
+            }
+            return builder.build()
         }
 
         const val PREFIX: String = AnalyticsCatalogProperties.PREFIX

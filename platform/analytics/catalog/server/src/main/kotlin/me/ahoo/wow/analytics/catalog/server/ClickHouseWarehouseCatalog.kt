@@ -238,7 +238,8 @@ class ClickHouseWarehouseCatalog(
         if (databases.isEmpty()) {
             return emptyMap()
         }
-        val scanned = rows(WATCH_TABLES_SQL, mapOf("databases" to databases))
+        val failuresByDb = HashMap<String, Exception>()
+        val scanned = scanWatchTables(failuresByDb)
         val scannedMeta = HashMap<Pair<String, String>, ScannedTableMeta>(scanned.size)
         scanned.forEach { row ->
             scannedMeta[row.text("database") to row.text("name")] =
@@ -249,20 +250,93 @@ class ClickHouseWarehouseCatalog(
         val spreads = mutableListOf<WarehouseSpread>()
         for (row in scanned) {
             val database = row.text("database")
+            if (database in failuresByDb) {
+                continue
+            }
             val name = row.text("name")
             val engine = row.text("engine")
             if (name == CATALOG) {
                 catalogDatabases += database
             } else if (isSourceTable(name, engine)) {
-                tablesByDb[database]?.add(tableInfoOf(database, row, scannedMeta))
+                val info = tableInfoOrRecordFailure(database, row, scannedMeta, failuresByDb) ?: continue
+                tablesByDb[database]?.add(info)
             }
             if (engine == DISTRIBUTED_ENGINE) {
                 spreadOf(database, name, row.text("engine_full"))?.let(spreads::add)
             }
         }
-        databases.forEach { database -> updateCatalogPresence(database, database in catalogDatabases) }
+        databases.filterNot { it in failuresByDb }.forEach { database ->
+            updateCatalogPresence(database, database in catalogDatabases)
+        }
+        val listingsByDb = readCatalogListings(catalogDatabases.filterNot { it in failuresByDb }, failuresByDb)
+        return buildWatchSnapshots(tablesByDb, listingsByDb, spreads, failuresByDb)
+    }
+
+    private suspend fun scanWatchTables(failuresByDb: MutableMap<String, Exception>): List<JsonNode> = try {
+        rows(WATCH_TABLES_SQL, mapOf("databases" to databases))
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // Fall back per database so one broken db never stalls healthy ones.
+        failure: Exception,
+    ) {
+        logger.warn(failure) {
+            "Batched warehouse watch scan failed for $databases; falling back per database."
+        }
+        databases.flatMap { database ->
+            try {
+                rows(WATCH_TABLES_SQL, mapOf("databases" to listOf(database)))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // One unreadable database never stalls healthy ones.
+                dbFailure: Exception,
+            ) {
+                failuresByDb[database] = dbFailure
+                emptyList()
+            }
+        }
+    }
+
+    private fun buildWatchSnapshots(
+        tablesByDb: Map<String, List<WarehouseTableInfo>>,
+        listingsByDb: Map<String, Map<String, String>>,
+        spreads: List<WarehouseSpread>,
+        failuresByDb: Map<String, Exception>,
+    ): Map<String, DatabaseWatchSnapshot> = databases.associateWith { database ->
+        val failure = failuresByDb[database]
+        if (failure != null) {
+            DatabaseWatchSnapshot(emptyList(), emptyMap(), failure)
+        } else {
+            DatabaseWatchSnapshot(
+                tables = tablesByDb[database].orEmpty(),
+                changes = ClickHouseWarehouseSpreads.changesFor(database, listingsByDb, spreads, databases),
+            )
+        }
+    }
+
+    private suspend fun tableInfoOrRecordFailure(
+        database: String,
+        row: JsonNode,
+        scannedMeta: Map<Pair<String, String>, ScannedTableMeta>,
+        failuresByDb: MutableMap<String, Exception>,
+    ): WarehouseTableInfo? = try {
+        tableInfoOf(database, row, scannedMeta)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // One failing table inspection never stalls healthy databases.
+        failure: Exception,
+    ) {
+        failuresByDb[database] = failure
+        null
+    }
+
+    private suspend fun readCatalogListings(
+        catalogDatabases: Collection<String>,
+        failuresByDb: MutableMap<String, Exception>,
+    ): Map<String, Map<String, String>> {
         val listingsByDb = HashMap<String, Map<String, String>>(catalogDatabases.size)
-        val failuresByDb = HashMap<String, Exception>()
         catalogDatabases.forEach { database ->
             try {
                 listingsByDb[database] = queryCatalogListing(database)
@@ -275,18 +349,7 @@ class ClickHouseWarehouseCatalog(
                 failuresByDb[database] = failure
             }
         }
-        return databases.associateWith { database ->
-            val failure = failuresByDb[database]
-            DatabaseWatchSnapshot(
-                tables = tablesByDb[database].orEmpty(),
-                changes = if (failure == null) {
-                    ClickHouseWarehouseSpreads.changesFor(database, listingsByDb, spreads, databases)
-                } else {
-                    emptyMap()
-                },
-                failure = failure,
-            )
-        }
+        return listingsByDb
     }
 
     override suspend fun sameRows(database: String, table: String): List<WarehouseTableName> =
