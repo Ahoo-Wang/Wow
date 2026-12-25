@@ -24,6 +24,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.Fatals
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.function.LongSupplier
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -146,16 +148,55 @@ fun cancellationOf(job: Job): CancellationException? = try {
 /**
  * What the scope of [job] ended with, once it threw [failure]: the instance the work in it threw, a coroutine launched
  * in it included, not the copy coroutines' stack-trace recovery (on with assertions) makes of it as it leaves the
- * scope. A fatal error comes first wherever it is: a scope ends with the failure that came first, and only suppresses
- * in it one that came second.
+ * scope. A fatal error comes first wherever it is in `cause` or `suppressed` ([fatalIn]): a scope ends with the
+ * failure that came first, and only suppresses in it one that came second, which recovery may place under its copy's
+ * cause (#11166).
  */
 @InternalWowApi
 fun failureOf(job: Job, failure: Throwable): Throwable {
     val cancellation = cancellationOf(job)
     val ended = (if (failure is CancellationException) cancellation else cancellation?.cause) ?: failure
-    // Of both: recovery's copy carries no suppressed failure, and names its original only as its cause.
-    return (listOf(ended, failure) + ended.suppressed + failure.suppressed).firstOrNull(Fatals::isFatal) ?: ended
+    // Check ended before failure so the original instance is returned ahead of a recovery copy.
+    return fatalIn(ended, failure) ?: ended
 }
+
+private const val MAX_FATAL_WALK = 256
+
+/**
+ * The nearest fatal error reachable from [failures] across `cause` and `suppressed` (BFS with identity cycle
+ * detection, #11166), or null when there is none. Every root and every neighbor of an expanded node is checked before
+ * enqueueing; [MAX_FATAL_WALK] bounds only further expansion so wide direct `suppressed` fan-outs never drop a fatal
+ * error while cyclic or freshly generated cause graphs always terminate. Does not follow a [CancellationException]'s
+ * non-cancellation cause, which normally names what cancelled a parent job rather than a failure this work met (a
+ * self-cancel with a fatal cause is intentionally left unwalked).
+ */
+internal fun fatalIn(vararg failures: Throwable): Throwable? {
+    failures.firstOrNull(Fatals::isFatal)?.let { return it }
+    if (failures.size == 1 && failures[0].cause == null && failures[0].suppressed.isEmpty()) {
+        return null
+    }
+    val met = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+    val waiting = ArrayDeque<Throwable>()
+    failures.forEach { if (met.add(it)) waiting.addLast(it) }
+    fun visit(candidate: Throwable): Throwable? {
+        if (Fatals.isFatal(candidate)) return candidate
+        if (met.size < MAX_FATAL_WALK && met.add(candidate)) waiting.addLast(candidate)
+        return null
+    }
+    while (waiting.isNotEmpty()) {
+        val failure = waiting.removeFirst()
+        failure.walkableCause()?.let(::visit)?.let { return it }
+        failure.suppressed.firstNotNullOfOrNull(::visit)?.let { return it }
+    }
+    return null
+}
+
+/**
+ * The [cause] of this throwable when it belongs to this work's failure chain: why a [CancellationException] was
+ * cancelled normally names a parent job's failure, not one this work met.
+ */
+private fun Throwable.walkableCause(): Throwable? =
+    cause?.takeIf { this !is CancellationException || it is CancellationException }
 
 /**
  * Runs [block] in its own [coroutineScope], isolating any coroutine launched on `currentCoroutineContext()` so a

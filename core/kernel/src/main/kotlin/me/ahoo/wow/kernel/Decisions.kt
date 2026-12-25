@@ -202,26 +202,31 @@ internal class Decisions(private val blocking: CoroutineContext) {
         state: S,
         body: Any,
         deciding: DecidingCommand,
-    ): Decision = try {
-        when (decider) {
-            is DecideFunction.Sync -> decider.decide(scope, state, body)
-            is DecideFunction.Suspending -> if (decider.blocking) {
-                BlockingDispatcher.interruptible(blocking, deciding.onThread()) { decider.decide(scope, state, body) }
-            } else {
-                decider.decide(scope, state, body)
+    ): Decision = rethrowFatal {
+        try {
+            when (decider) {
+                is DecideFunction.Sync -> decider.decide(scope, state, body)
+                is DecideFunction.Suspending -> if (decider.blocking) {
+                    BlockingDispatcher.interruptible(blocking, deciding.onThread()) {
+                        decider.decide(scope, state, body)
+                    }
+                } else {
+                    decider.decide(scope, state, body)
+                }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancellationOf(cancelled, body, "decide function")
+        } catch (@Suppress("TooGenericExceptionCaught") thrown: Exception) {
+            fatalIn(thrown)?.let { throw it }
+            DecideTimeoutException.of(thrown, body.javaClass, "decide function")?.let { throw it }
+            val handler = when (decider) {
+                is DecideFunction.Sync -> decider.decide
+                is DecideFunction.Suspending -> decider.decide
+            }
+            ThrownRejections.rejectionOf(thrown, ThrownRejections.originClassOf(handler), model.stateType, body.javaClass)
+                ?.let { Decision.Rejected(it, (thrown as? RejectedException)?.events.orEmpty()) }
+                ?: throw thrown
         }
-    } catch (cancelled: CancellationException) {
-        throw cancellationOf(cancelled, body, "decide function")
-    } catch (@Suppress("TooGenericExceptionCaught") thrown: Exception) {
-        DecideTimeoutException.of(thrown, body.javaClass, "decide function")?.let { throw it }
-        val handler = when (decider) {
-            is DecideFunction.Sync -> decider.decide
-            is DecideFunction.Suspending -> decider.decide
-        }
-        ThrownRejections.rejectionOf(thrown, ThrownRejections.originClassOf(handler), model.stateType, body.javaClass)
-            ?.let { Decision.Rejected(it, (thrown as? RejectedException)?.events.orEmpty()) }
-            ?: throw thrown
     }
 
     /** The events of the after hook [after], or its refusal, thrown as a decide function's is ([ThrownRejections]). */
@@ -232,28 +237,39 @@ internal class Decisions(private val blocking: CoroutineContext) {
         state: S,
         body: Any,
         deciding: DecidingCommand,
-    ): AfterResult = try {
-        AfterResult.Appended(
-            when (after) {
-                is AfterFunction.Sync -> after.after(scope, state, body)
-                is AfterFunction.Suspending -> if (after.blocking) {
-                    BlockingDispatcher.interruptible(blocking, deciding.onThread()) { after.after(scope, state, body) }
-                } else {
-                    after.after(scope, state, body)
-                }
-            },
-        )
-    } catch (cancelled: CancellationException) {
-        throw cancellationOf(cancelled, body, "after hook")
-    } catch (@Suppress("TooGenericExceptionCaught") thrown: Exception) {
-        DecideTimeoutException.of(thrown, body.javaClass, "after hook")?.let { throw it }
-        val handler = when (after) {
-            is AfterFunction.Sync -> after.after
-            is AfterFunction.Suspending -> after.after
+    ): AfterResult = rethrowFatal {
+        try {
+            AfterResult.Appended(
+                when (after) {
+                    is AfterFunction.Sync -> after.after(scope, state, body)
+                    is AfterFunction.Suspending -> if (after.blocking) {
+                        BlockingDispatcher.interruptible(blocking, deciding.onThread()) {
+                            after.after(scope, state, body)
+                        }
+                    } else {
+                        after.after(scope, state, body)
+                    }
+                },
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancellationOf(cancelled, body, "after hook")
+        } catch (@Suppress("TooGenericExceptionCaught") thrown: Exception) {
+            fatalIn(thrown)?.let { throw it }
+            DecideTimeoutException.of(thrown, body.javaClass, "after hook")?.let { throw it }
+            val handler = when (after) {
+                is AfterFunction.Sync -> after.after
+                is AfterFunction.Suspending -> after.after
+            }
+            ThrownRejections.rejectionOf(thrown, ThrownRejections.originClassOf(handler), model.stateType, body.javaClass)
+                ?.let { AfterResult.Refused(Decision.Rejected(it, (thrown as? RejectedException)?.events.orEmpty())) }
+                ?: throw thrown
         }
-        ThrownRejections.rejectionOf(thrown, ThrownRejections.originClassOf(handler), model.stateType, body.javaClass)
-            ?.let { AfterResult.Refused(Decision.Rejected(it, (thrown as? RejectedException)?.events.orEmpty())) }
-            ?: throw thrown
+    }
+
+    private inline fun <T> rethrowFatal(block: () -> T): T = try {
+        block()
+    } catch (@Suppress("TooGenericExceptionCaught") error: Error) {
+        throw fatalIn(error) ?: error
     }
 
     /**
@@ -263,8 +279,8 @@ internal class Decisions(private val blocking: CoroutineContext) {
      * not finish in time ([DecideTimeoutException.own]), or another, a plain failure of the command, never the caller's
      * cancellation.
      */
-    private suspend fun cancellationOf(cancelled: CancellationException, body: Any, function: String): Exception =
-        when {
+    private suspend fun cancellationOf(cancelled: CancellationException, body: Any, function: String): Throwable =
+        fatalIn(cancelled) ?: when {
             !currentCoroutineContext().isActive -> cancelled
             cancelled is TimeoutCancellationException -> DecideTimeoutException.own(body.javaClass, function, cancelled)
             // A cancellation of its own that is no timeout, a cancelled Deferred it awaited, say: a plain failure.

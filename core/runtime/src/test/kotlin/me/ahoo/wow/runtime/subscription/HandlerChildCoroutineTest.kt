@@ -13,9 +13,11 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
@@ -225,6 +227,50 @@ class HandlerChildCoroutineTest {
         reason().assert().startsWith("java.lang.IllegalStateException")
         lanesGoOn()
     }
+
+    @ParameterizedTest
+    @EnumSource(Attempts::class)
+    fun `a fatal error suppressed inside a handler's nested coroutineScope should stop the lane as fatal (#11166)`(
+        how: Attempts,
+    ): Unit =
+        runBlocking {
+            val runtime = runtime(how) {
+                coroutineScope {
+                    val armed = CompletableDeferred<Unit>()
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            armed.complete(Unit)
+                            awaitCancellation()
+                        } catch (_: CancellationException) {
+                            throw OutOfMemoryError("nested handler oom")
+                        }
+                    }
+                    launch {
+                        armed.await()
+                        throw Refused("first child failed")
+                    }
+                }
+            }
+            runtime.start(setOf(0))
+            val first = appender.append("x")
+            appender.append("y")
+
+            eventually(WITHIN) { fatals.isFatal && returned.versionsOf("y").isNotEmpty() }
+            runtime.stop()
+            started = null
+            fatals.first.assert().isEqualTo(
+                NodeFatal(
+                    Component.SUBSCRIPTION,
+                    "group/$NAME",
+                    0,
+                    OutOfMemoryError::class.java.name,
+                    fatals.first!!.at,
+                ),
+            )
+            attempts.get().assert().isEqualTo(1)
+            parked().assert().isFalse()
+            checkpoint().assert().isLessThan(first)
+        }
 
     /** A failure the handler's budget takes for unrecoverable. */
     class Refused(message: String) : IllegalStateException(message)
