@@ -42,8 +42,11 @@ import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.clickhouse.query.ClickHouseDatasetBindings
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
@@ -223,6 +226,86 @@ class DatasetRollupAccessTest {
         val matched = publish("matched", JoinAccessMode.RESTRICT, allowUnmatched = false)
         paid(matched, listOf("east")).assert().isEqualTo(mapOf("east" to 3L))
         paid(matched, listOf("north")).assert().isEmpty()
+    }
+
+    @Test
+    fun `finer identity over governed rollup is refused when masked and cursor-pages each row once under RESTRICT with ifNull`() {
+        fun finerDef(mode: JoinAccessMode) = DatasetDefinition(
+            sources = listOf(DatasetSource("o", ORDERS_ID)),
+            subject = "o",
+            rollups = listOf(
+                DatasetRollup(
+                    alias = "pay",
+                    sourceId = PAYMENTS_ID,
+                    groupBy = listOf("tenant_id", "order_id", "aggregate_id").map { DatasetRollupKey(it, "pay.$it") },
+                    metrics = listOf(DatasetRollupMetric("paid", DatasetRollupFunction.SUM, "pay.paid")),
+                ),
+            ),
+            joins = listOf(
+                DatasetJoin(
+                    alias = "pay",
+                    on = listOf(
+                        DatasetJoinKey("o.tenant_id", "pay.tenant_id"),
+                        DatasetJoinKey("o.aggregate_id", "pay.order_id"),
+                    ),
+                    kind = DatasetJoinKind.LEFT,
+                    accessMode = mode,
+                ),
+            ),
+            columns = listOf(
+                DatasetColumn("order_id", from = "o.aggregate_id"),
+                DatasetColumn("row_id", expression = "concat(o.aggregate_id, '/', ifNull(pay.aggregate_id, ''))"),
+                DatasetColumn("paid", from = "pay.paid"),
+            ),
+            identity = "row_id",
+        )
+        val sources = mapOf(ORDERS_ID to ORDERS, PAYMENTS_ID to PAYMENTS)
+        val masked = DatasetCompiler.compile(finerDef(JoinAccessMode.MASK_COLUMNS), sources, "shop", "finer_masked", 1)
+            as DatasetCompilation.Invalid
+        masked.problems.single().assert()
+            .contains("The identity column row_id reads [pay]")
+            .contains("Join it as INNER, or with accessMode RESTRICT")
+
+        val restricted = DatasetCompiler.compile(
+            finerDef(JoinAccessMode.RESTRICT),
+            sources,
+            "shop",
+            "finer_restricted",
+            1,
+        ) as DatasetCompilation.Compiled
+        val published = restricted.artifact.copy(columns = runBlocking { warehouse.create(restricted.artifact) })
+
+        fun cursorRows(regions: List<String>): List<String> = runBlocking {
+            val dataset = DatasetPublicationWatcher.datasetOf(published)
+            val bindings = RoutingDatasetBindings.of(mapOf("clickhouse" to ClickHouseDatasetBindings(client)))
+            val gateway = QueryEngine.Builder(Manifest())
+                .datasets(QueryDatasets(listOf(dataset)), bindings)
+                .build()
+                .datasets[dataset.name]!!
+            val caller = QueryCaller.of(
+                Caller.of(subject = "alice", tenantId = "t1", attributes = mapOf("region" to regions)),
+            )
+            val rows = mutableListOf<String>()
+            var cursor: String? = null
+            do {
+                val page = gateway.cursor(
+                    CursorQuery(
+                        filter = MatchAllFilter,
+                        sort = listOf(Sort(QueryField("order_id"), Sort.Direction.ASC)),
+                        size = 1,
+                        cursor = cursor,
+                    ),
+                    caller,
+                )
+                page.list.forEach { rows += it["row_id"].asString() }
+                cursor = page.nextCursor
+            } while (cursor != null)
+            rows
+        }
+
+        cursorRows(listOf("east")).assert().containsExactly("east/p1", "east/p2", "mixed/p3", "none/")
+        cursorRows(listOf("east", "west")).assert()
+            .containsExactly("east/p1", "east/p2", "mixed/p3", "mixed/p4", "none/")
     }
 
     private companion object {

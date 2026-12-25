@@ -223,9 +223,12 @@ internal object DatasetValueTypes {
     /** Whether [type] is a numeric type (integer, float, or decimal). */
     fun isNumericType(type: String): Boolean = NUMERIC.matches(type)
 
+    /** Whether [type] may hold null (`Nullable`, `LowCardinality(Nullable)`, `Dynamic`, or `Variant`). */
+    fun isNullableType(type: String): Boolean = NULLABLE.containsMatchIn(type)
+
     /** Whether physical [column] on [alias] has a nullable ClickHouse type. */
     fun isNullableColumn(alias: String, column: String, dataset: BoundDataset): Boolean =
-        NULLABLE.containsMatchIn(of(alias, column, dataset))
+        isNullableType(of(alias, column, dataset))
 
     /**
      * Effective ClickHouse type if [ref] is a typed numeric JSON text sub-path or unnest field; null for physical

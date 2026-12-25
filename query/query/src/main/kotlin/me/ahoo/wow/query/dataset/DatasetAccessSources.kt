@@ -28,7 +28,8 @@ enum class DatasetJoinAccessMode {
     /**
      * Default for `LEFT JOIN`: outer `WHERE` retains the left/subject policy so main-table metrics stay intact,
      * while columns sourced from or computed from this joined alias are masked for unauthorized rows: to `NULL`, an
-     * array column to an empty array.
+     * array column to an empty array. Neither scope columns nor [QueryDataset.identity] may depend on a
+     * `MASK_COLUMNS` source.
      */
     MASK_COLUMNS,
 

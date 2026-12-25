@@ -15,42 +15,52 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
 
 /**
  * Guards joins onto pre-aggregated [DatasetRollup]s against leaving out `groupBy` keys, which turns a rollup join
  * into a 1-to-N fan-out that repeats subject rows and breaks unique row identity (#10787).
  */
 internal object DatasetRollupJoinGuard {
+    /** Bound join facts passed from [DatasetBinder] to [checkJoinKeys]. */
+    internal data class Context(
+        val what: String,
+        val rollup: BoundRollup?,
+        val join: DatasetJoin,
+        val definition: DatasetDefinition,
+        val rights: List<DatasetExpression.Ref>,
+        val badRollupKeyFound: Boolean,
+        val joinBound: Boolean,
+        val masked: Boolean,
+    )
+
     /**
-     * Checks that a [join] onto a rollup (bound as [rollup], or declared in [definition] when its own source is absent)
-     * covers every `groupBy` key unless [DatasetDefinition.identity] is omitted or references every omitted key; when
-     * allowed, records a publication approval reason naming any omitted keys.
+     * Checks that a [Context.join] onto a rollup (bound as [Context.rollup], or declared in [Context.definition] when
+     * its own source is absent) covers every `groupBy` key unless [DatasetDefinition.identity] is omitted or
+     * references every omitted key; when allowed, records a publication approval reason naming any omitted keys.
      */
-    @Suppress("LongParameterList")
-    fun checkJoinKeys(
-        what: String,
-        rollup: BoundRollup?,
-        join: DatasetJoin,
-        definition: DatasetDefinition,
-        rights: List<DatasetExpression.Ref>,
-        badRollupKeyFound: Boolean,
-        joinBound: Boolean,
-        problems: DatasetProblems,
-        approvals: MutableList<String>,
-    ) {
-        if (join.on.isEmpty() || badRollupKeyFound) return
-        val (groupBy, joinedOn) = rollupJoinKeys(rollup, join, definition, rights) ?: return
+    fun checkJoinKeys(context: Context, problems: DatasetProblems, approvals: MutableList<String>) {
+        if (context.join.on.isEmpty() || context.badRollupKeyFound) return
+        val (groupBy, joinedOn) = rollupJoinKeys(context.rollup, context.join, context.definition, context.rights)
+            ?: return
         val omitted = omittedKeys(groupBy, joinedOn)
         if (omitted.isEmpty()) return
-        val identity = definition.identity
+        val identity = context.definition.identity
         val coveredByIdentity = identity != null &&
-            omittedKeys(groupBy, joinedOn + identityRollupKeys(definition, join.alias)).isEmpty()
+            omittedKeys(groupBy, joinedOn + identityRollupKeys(context.definition, context.join.alias)).isEmpty()
         if (identity != null && !coveredByIdentity) {
-            problems += "$what leaves out the rollup's groupBy keys $omitted, which repeats the subject's rows and " +
-                "breaks unique identity $identity: join on all groupBy keys, include the omitted keys in $identity, " +
+            val include = when {
+                context.join.kind != DatasetJoinKind.LEFT -> "include the omitted keys in $identity"
+                context.masked -> "join it as INNER and include the omitted keys in $identity"
+                else ->
+                    "include the omitted keys in $identity as values that are never null, " +
+                        "such as ifNull(toString(${context.join.alias}.${omitted.first()}), '')"
+            }
+            problems += "${context.what} leaves out the rollup's groupBy keys $omitted, which repeats the subject's " +
+                "rows and breaks unique identity $identity: join on all groupBy keys, $include, " +
                 "remove them from groupBy, or drop identity if finer rows are intended."
-        } else if (joinBound) {
-            approvals += "$what leaves out the rollup's groupBy keys $omitted, which repeats the subject's rows."
+        } else if (context.joinBound) {
+            approvals += "${context.what} leaves out the rollup's groupBy keys $omitted, which repeats the subject's rows."
         }
     }
 

@@ -69,13 +69,16 @@ class MemoryDatasetWarehouse : DatasetWarehouse {
     val dropped = mutableListOf<String>()
     var failing: String? = null
 
+    /** The columns [create] returns for newly created views. */
+    var createdColumns: List<SourceColumn> = COLUMNS
+
     /** The columns a recompiled view would give; [COLUMNS] unless a test changes them, none when it cannot tell. */
     var described: List<SourceColumn>? = COLUMNS
 
     override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> {
         failing?.let { throw DatasetWarehouseException(it) }
         created["${artifact.database}.${artifact.view}"] = artifact
-        return COLUMNS
+        return createdColumns
     }
 
     override suspend fun describe(select: String): List<SourceColumn>? = if (select.startsWith("SELECT * FROM ")) {

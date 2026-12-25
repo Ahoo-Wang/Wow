@@ -308,6 +308,7 @@ internal object DatasetBinder {
         val joined = linkedSetOf(definition.subject)
         unnests.values.filter { it.rootSourceAlias == definition.subject }.forEach { joined += it.alias }
         val joins = mutableListOf<BoundJoin>()
+        val maskedAliases = HashSet<String>()
         definition.joins.forEach { join ->
             val what = "The join of ${join.alias}"
             val knownTarget = definition.sources.any { it.alias == join.alias } ||
@@ -341,11 +342,8 @@ internal object DatasetBinder {
                 }
             }
             val source = aliases[join.alias]
-            val effectiveMode = join.accessMode ?: if (join.kind == DatasetJoinKind.LEFT) {
-                JoinAccessMode.MASK_COLUMNS
-            } else {
-                JoinAccessMode.RESTRICT
-            }
+            val effectiveMode = join.accessMode
+                ?: if (join.kind == DatasetJoinKind.LEFT) JoinAccessMode.MASK_COLUMNS else JoinAccessMode.RESTRICT
             if (join.kind == DatasetJoinKind.INNER && effectiveMode == JoinAccessMode.MASK_COLUMNS) {
                 problems += "$what uses MASK_COLUMNS, which is only allowed on a LEFT JOIN."
             }
@@ -362,7 +360,8 @@ internal object DatasetBinder {
             val effectiveAllowUnmatched = join.kind == DatasetJoinKind.LEFT && join.allowUnmatched
             val joinBound = subject != null && source != null && keys.size == join.on.size
             if (join.alias !in joined) {
-                DatasetRollupJoinGuard.checkJoinKeys(
+                val masked = DatasetKeys.recordMaskedJoin(join, effectiveMode, source, maskedAliases)
+                val check = DatasetRollupJoinGuard.Context(
                     what = what,
                     rollup = rollup,
                     join = join,
@@ -370,9 +369,9 @@ internal object DatasetBinder {
                     rights = rights,
                     badRollupKeyFound = badRollupKeyFound,
                     joinBound = joinBound,
-                    problems = problems,
-                    approvals = approvals,
+                    masked = masked,
                 )
+                DatasetRollupJoinGuard.checkJoinKeys(check, problems, approvals)
             }
             if (joinBound) {
                 tenantProblem(source, keys, aliases, rollups, subject)?.let { problems += "$what $it" }
@@ -410,6 +409,7 @@ internal object DatasetBinder {
         // The columns: each from a source's value or computed from them, its protection from its lineage.
         val columns = mutableListOf<BoundColumn>()
         val names = HashSet<String>()
+        val identityRefs = mutableListOf<DatasetExpression.Ref>()
         if (definition.columns.isEmpty()) problems += "A dataset shows one column at least."
         definition.columns.forEach { column ->
             val what = "The column ${column.name}"
@@ -444,6 +444,7 @@ internal object DatasetBinder {
             ) {
                 problems += "$what reads a REFERENCE_ONLY source and cannot project sensitive value ${column.name}."
             }
+            if (column.name == definition.identity) identityRefs += read.flatMap { it.refs() }
             expression ?: return@forEach
             val computed = column.from == null
             if (computed) DatasetPathTypes.checkTypeMismatches(expression, what, ::typedNumericOf, problems)
@@ -509,6 +510,8 @@ internal object DatasetBinder {
                 }
             }
         }
+        val identityAliases = identityRefs.map { rootAlias(it.alias, unnests) }
+        DatasetKeys.checkMaskedIdentity(definition.identity, identityAliases, maskedAliases, problems)
         DatasetAdvancedBinder.validateMetrics(definition.metrics, names, boundByName, problems)
 
         // The filters every row passes; one reading a sensitive value asks an approver, as a computed column does.
