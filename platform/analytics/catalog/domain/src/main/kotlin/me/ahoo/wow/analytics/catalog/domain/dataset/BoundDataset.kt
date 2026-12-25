@@ -86,6 +86,9 @@ internal data class BoundDataset(
     /** The relational scope resolving every source, unnest, and rollup alias in this dataset. */
     val scope: RelationScope by lazy { RelationScope.of(this) }
 
+    /** Transitive mask lineage for `LEFT` + `MASK_COLUMNS` governed joins. */
+    val maskLineage: DatasetMaskLineage by lazy { DatasetMaskLineage.of(this) }
+
     /** Every typed JSON text sub-path and JSON array length path read by this dataset. */
     val typedReads: List<SourceColumn> get() = DatasetTypedReads.of(this)
 }

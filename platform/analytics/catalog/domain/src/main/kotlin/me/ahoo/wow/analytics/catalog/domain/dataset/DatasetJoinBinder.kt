@@ -18,11 +18,10 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 
-/** Output of [DatasetJoinBinder.bindJoins]: bound joins, visible joined aliases, and masked source aliases. */
+/** Output of [DatasetJoinBinder.bindJoins]: bound joins and visible joined aliases. */
 internal data class BoundJoins(
     val joins: List<BoundJoin>,
     val joined: Set<String>,
-    val maskedAliases: Set<String>,
 )
 
 /** Binds dataset joins in declaration order, enforcing tenant isolation, rollup key coverage, and join access modes. */
@@ -36,13 +35,13 @@ internal object DatasetJoinBinder {
         rollups: Map<String, BoundRollup>,
         sensitiveRollups: Set<String>,
         scope: RelationScope,
+        maskLineage: DatasetMaskLineage,
         problems: DatasetProblems,
         approvals: MutableList<String>,
     ): BoundJoins {
         val joined = linkedSetOf(definition.subject)
         unnests.values.filter { it.rootSourceAlias == definition.subject }.forEach { joined += it.alias }
         val joins = mutableListOf<BoundJoin>()
-        val maskedAliases = HashSet<String>()
         definition.joins.forEach { join ->
             val what = "The join of ${join.alias}"
             val knownTarget = definition.sources.any { it.alias == join.alias } ||
@@ -94,7 +93,7 @@ internal object DatasetJoinBinder {
             val effectiveAllowUnmatched = join.kind == DatasetJoinKind.LEFT && join.allowUnmatched
             val joinBound = subject != null && source != null && keys.size == join.on.size
             if (join.alias !in joined) {
-                val masked = DatasetKeys.recordMaskedJoin(join, effectiveMode, source, maskedAliases)
+                maskLineage.joinProblem(join, source)?.let { problems += it }
                 val check = DatasetRollupJoinGuard.Context(
                     what = what,
                     rollup = rollup,
@@ -103,7 +102,7 @@ internal object DatasetJoinBinder {
                     rights = rights,
                     badRollupKeyFound = badRollupKeyFound,
                     joinBound = joinBound,
-                    masked = masked,
+                    maskedBy = maskLineage.maskedBy(join.alias),
                 )
                 DatasetRollupJoinGuard.checkJoinKeys(check, problems, approvals)
             }
@@ -134,7 +133,7 @@ internal object DatasetJoinBinder {
             .filter { it !in joined }
             .distinct()
             .forEach { problems += "The source $it is never joined." }
-        return BoundJoins(joins, joined, maskedAliases)
+        return BoundJoins(joins, joined)
     }
 
     /**

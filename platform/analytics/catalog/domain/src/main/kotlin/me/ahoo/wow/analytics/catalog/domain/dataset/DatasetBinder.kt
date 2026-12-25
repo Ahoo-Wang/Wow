@@ -114,7 +114,8 @@ internal object DatasetBinder {
             approvals,
         )
         val scope = RelationScope.of(definition, aliases, unnests, rollups)
-        val (joins, joined, maskedAliases) = DatasetJoinBinder.bindJoins(
+        val maskLineage = DatasetMaskLineage.of(definition, aliases)
+        val (joins, joined) = DatasetJoinBinder.bindJoins(
             definition = definition,
             subject = subject,
             aliases = aliases,
@@ -122,6 +123,7 @@ internal object DatasetBinder {
             rollups = rollups,
             sensitiveRollups = sensitiveRollups,
             scope = scope,
+            maskLineage = maskLineage,
             problems = problems,
             approvals = approvals,
         )
@@ -178,7 +180,20 @@ internal object DatasetBinder {
                     null
                 }
 
-                column.from != null -> scope.parseRef(column.from!!, joined, what, problems)?.also { read += it }
+                column.from != null -> {
+                    val parsed = parse(column.from!!, what)
+                    when {
+                        parsed == null -> null
+                        parsed !is DatasetExpression.Ref -> {
+                            problems += "$what is ${column.from}: a reference <alias>.<column>."
+                            null
+                        }
+                        else -> {
+                            read += parsed
+                            scope.resolve(parsed, joined, what, problems)
+                        }
+                    }
+                }
                 else -> parse(column.expression!!, what)
                     ?.also { read += it }
                     ?.let { scope.resolve(it, joined, what, problems) }
@@ -223,18 +238,16 @@ internal object DatasetBinder {
                 }
             }
         }
-        DatasetKeys.checkMaskedIdentity(
-            definition.identity,
-            identityRefs.map { scope.rootAlias(it.alias) },
-            maskedAliases,
-            problems,
-        )
+        definition.identity?.let { identity ->
+            maskLineage.identityProblem(identity, identityRefs)?.let { problems += it }
+        }
         DatasetAdvancedBinder.validateMetrics(definition.metrics, names, boundByName, problems)
 
         // The filters every row passes; one reading a sensitive value asks an approver, as a computed column does.
         val filters = definition.filters.mapIndexedNotNull { index, filter ->
             val what = "The filter ${index + 1}"
             val parsed = parse(filter, what) ?: return@mapIndexedNotNull null
+            maskLineage.filterProblem(what, parsed)?.let { problems += it }
             val exempt = exempt(parsed).filter { it.sensitivity != null }.map { it.ref }
             if (exempt.isNotEmpty()) {
                 problems += "$what uses a REFERENCE_ONLY source and cannot filter on sensitive values $exempt."

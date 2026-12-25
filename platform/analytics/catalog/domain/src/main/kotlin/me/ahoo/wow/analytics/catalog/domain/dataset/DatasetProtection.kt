@@ -66,8 +66,14 @@ internal object DatasetProtection {
      * hidden `__access_<a>_` column prefix, attributes, dependent exposed columns, and Layer 1 policy metadata.
      */
     fun accessSourcesOf(dataset: BoundDataset): List<PublishedDatasetAccessSource> {
-        fun dependentColumns(alias: String): List<String> = dataset.columns
-            .filter { col -> col.expression.refs().any { dataset.scope.rootAlias(it.alias) == alias } }
+        val maskLineage = dataset.maskLineage
+
+        fun dependentColumns(alias: String, masking: Boolean): List<String> = dataset.columns
+            .filter { col ->
+                col.expression.refs().any { ref ->
+                    if (masking) alias in maskLineage.maskedBy(ref.alias) else maskLineage.rootOf(ref.alias) == alias
+                }
+            }
             .map { it.name }
 
         fun entryOf(
@@ -80,6 +86,7 @@ internal object DatasetProtection {
             if (!DatasetSourceChecks.governs(bound.state)) return null
             val enrichment = bound.state.enrichment ?: return null
             val exempt = mode == JoinAccessMode.REFERENCE_ONLY
+            val masking = joinKind == DatasetJoinKind.LEFT && mode == JoinAccessMode.MASK_COLUMNS
             val prefix = if (exempt) null else "${DatasetBinder.HIDDEN_ACCESS_PREFIX}${bound.alias}_"
             val raw = if (exempt) null else "${DatasetBinder.HIDDEN_ACCESS_PREFIX}${bound.alias}__raw"
             return PublishedDatasetAccessSource(
@@ -93,7 +100,7 @@ internal object DatasetProtection {
                 accessColumnPrefix = prefix,
                 rawAccessColumn = raw,
                 attributes = if (exempt) emptyList() else enrichment.accessAttributes,
-                dependentColumns = dependentColumns(bound.alias),
+                dependentColumns = dependentColumns(bound.alias, masking),
                 ownership = enrichment.ownership,
                 policyMode = enrichment.accessPolicyMode,
                 policyDigest = enrichment.accessPolicyDigest,
