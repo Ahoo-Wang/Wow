@@ -78,7 +78,8 @@ object PostgresFormat {
      * [create], in one transaction ([creating]); validating checks that each is recorded at its version and exists
      * ([validate]), and that `wow_format` and the tables have the keys, columns, defaults, `CHECK` constraints and
      * indexes [statements] declare ([PostgresKeys.check]): `auto` validates what it created or found too. Under
-     * [Ddl.NONE] it checks the formats alone ([validateRegistered]).
+     * [Ddl.NONE] it checks the formats alone ([validateRegistered]); a log table's version and request unique keys are
+     * checked before its first append or void ([PostgresLogCatalog.requireKeys]).
      *
      * Answers whether each structure's format is checked for good, always under a ddl that checks: a caller that
      * remembers what it made sure of remembers only then. Under `none` a structure that does not exist yet is not: a

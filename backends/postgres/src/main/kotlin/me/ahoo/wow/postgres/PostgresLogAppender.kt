@@ -41,11 +41,11 @@ internal class PostgresLogAppender(
     /**
      * [stream], of [partition], in one autocommitted statement; [marks] when the call is clocked. It is
      * [AppendOutcome.Unwritable], with what says so, when nothing of it was written:
-     * - its table is one the store, as it now stands, cannot make sure of ([PostgresLogCatalog.tableOf]'s
-     *   [IllegalStateException]), one gone under the statement (`42P01`) that the store then cannot make sure of again
-     *   or that still does not exist ([PostgresTypeRefusals.missingRefusal]), or one the store's account may not insert
-     *   into or read, once PostgreSQL refused the statement for a privilege (`42501`) and ran nothing
-     *   ([PostgresTypeRefusals.ungrantedRefusal]);
+     * - its table is one the store, as it now stands, cannot make sure of ([PostgresLogCatalog.tableOf]'s or
+     *   [PostgresLogCatalog.requireKeys]'s [IllegalStateException]), one gone under the statement (`42P01`) that the
+     *   store then cannot make sure of again or that still does not exist ([PostgresTypeRefusals.missingRefusal]), or
+     *   one the store's account may not insert into or read, once PostgreSQL refused the statement for a privilege
+     *   (`42501`) and ran nothing ([PostgresTypeRefusals.ungrantedRefusal]);
      * - its statement was never sent, whatever failed before it, or the one sent ran nothing (`42P01`, `42501`) and
      *   the store failed before it sent another ([unsentOrOutcome]);
      * - the server cancelled it at its bound, and it was the append's first ([PostgresAppendDeadline.cancelledFirst]):

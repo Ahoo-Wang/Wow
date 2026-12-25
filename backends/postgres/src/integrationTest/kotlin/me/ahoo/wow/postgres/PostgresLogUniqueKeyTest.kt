@@ -172,7 +172,14 @@ class PostgresLogUniqueKeyTest : PostgresLogFixtures() {
             val normalMark = counted.begin()
             val seed = log.append(stream("o-1", 1, requestId = "req-seed", aggregate = order))
             seed.assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            counted.since(normalMark).count { "pg_index" in it }.assert().isZero()
+            counted.since(normalMark).count { "pg_index" in it }.assert().isEqualTo(1)
+
+            val steadyMark = counted.begin()
+            log.append(stream("o-0", 1, requestId = "req-o0", aggregate = order))
+                .assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            counted.since(steadyMark).count { "pg_index" in it }.assert().isZero()
+            log.append(stream("c-0", 1, requestId = "req-c0", aggregate = cart))
+                .assert().isInstanceOf(AppendOutcome.Committed::class.java)
 
             val reqMark = counted.begin()
             val reqOutcomes = log.appendAll(
@@ -269,6 +276,8 @@ class PostgresLogUniqueKeyTest : PostgresLogFixtures() {
         ).also { it.createSchema() }
 
         log.append(stream("o-1", 1, requestId = "req-1", aggregate = order))
+            .assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        log.append(stream("c-0", 1, requestId = "req-c0", aggregate = cart))
             .assert().isInstanceOf(AppendOutcome.Committed::class.java)
 
         val mark = counted.begin()

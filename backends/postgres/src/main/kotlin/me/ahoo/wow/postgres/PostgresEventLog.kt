@@ -319,7 +319,10 @@ class PostgresEventLog(
      */
     override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = dispatcher.jdbc {
         dataSource.autoCommitted { connection ->
-            catalog.withTable(connection, ref.type) { lookups.voidIn(connection, it, ref.tenantId, requestId) }
+            catalog.withTable(connection, ref.type) { table ->
+                catalog.requireKeys(connection, table)
+                lookups.voidIn(connection, table, ref.tenantId, requestId)
+            }
         }
     }
 

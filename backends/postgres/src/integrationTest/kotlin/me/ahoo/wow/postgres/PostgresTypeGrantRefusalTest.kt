@@ -110,7 +110,8 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
                 var reads = 0
                 val failing = onPrepare(account.dataSource) { sql ->
                     if ("INSERT INTO" in sql) armed = true
-                    if (armed && "to_regclass" in sql && ++reads >= 3) {
+                    val isExistenceRead = "to_regclass" in sql && "pg_index" !in sql
+                    if (armed && isExistenceRead && ++reads >= 3) {
                         throw SQLException("The table is not read.", "XX000")
                     }
                 }

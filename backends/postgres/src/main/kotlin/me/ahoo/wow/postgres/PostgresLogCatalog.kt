@@ -43,6 +43,9 @@ internal class PostgresLogCatalog(
     /** The aggregate tables whose format version this log has verified. */
     private val formatVerified: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    /** The aggregate tables whose version and request unique keys this log has verified under `ddl: none`. */
+    private val keysVerified: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     /** Resolved non-default unique constraint names of this log's tables: `(table.base, constraint) -> key kind`. */
     private val uniqueKeys = ConcurrentHashMap<Pair<String, String>, LogUniqueKey>()
 
@@ -376,10 +379,37 @@ internal class PostgresLogCatalog(
         return kind
     }
 
+    /**
+     * Under a `ddl` that skips startup key checks, makes sure [table] has its version and request unique keys before
+     * its first append or void in this process: one `pg_index` query per table, never remembered on refusal so a key
+     * restored afterwards is taken without a restart. A table that does not resolve on `search_path` is left to the
+     * write's `42P01` and missing-table refusal. Dropping or replacing a verified table's key while the node runs with
+     * no `42P01` in between bypasses Wow and is outside the premise.
+     */
+    fun requireKeys(connection: Connection, table: AggregateLogTable) {
+        if (ddl.checks || table.base in keysVerified) return
+        val unique = PostgresKeys.uniqueKeys(connection, table.log) ?: return
+        val missing = buildList {
+            if (VERSION_KEY_COLUMNS !in unique) {
+                add("${table.versionKey} on (${AggregateLogTable.VERSION_KEY.joinToString()})")
+            }
+            if (REQUEST_KEY_COLUMNS !in unique) {
+                add("${table.requestKey} on (${AggregateLogTable.REQUEST_KEY.joinToString()})")
+            }
+        }
+        check(missing.isEmpty()) {
+            "${table.base} has no unique key for ${missing.joinToString(" and ")}; this version of Wow relies on " +
+                "them to refuse a duplicate version or request. Restore each missing key as Wow's schema creates it, " +
+                "or start from an empty store."
+        }
+        keysVerified += table.base
+    }
+
     /** Forgets that [aggregate]'s [table] was made sure of: it is made sure of again on its next use. */
     fun forget(aggregate: String, table: AggregateLogTable) {
         ensured.forget(aggregate, table)
         formatVerified.remove(table.base)
+        keysVerified.remove(table.base)
         uniqueKeys.keys.removeIf { it.first == table.base }
     }
 
@@ -388,6 +418,7 @@ internal class PostgresLogCatalog(
         ensured.forget(aggregate)
         val base = tables.aggregate(aggregate).base
         formatVerified.remove(base)
+        keysVerified.remove(base)
         uniqueKeys.keys.removeIf { it.first == base }
     }
 

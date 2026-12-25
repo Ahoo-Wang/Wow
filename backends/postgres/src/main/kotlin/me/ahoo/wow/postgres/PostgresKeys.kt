@@ -22,7 +22,10 @@ import java.sql.Connection
  * A table's unique keys (its `PRIMARY KEY`, a column's `PRIMARY KEY` or `UNIQUE`, a `[CONSTRAINT …] UNIQUE (…)`) are
  * what the stores rely on to refuse what must not be written twice: a log's version key refuses a second commit of
  * one version, its request key a second commit of one request. `CREATE TABLE IF NOT EXISTS` leaves a table that exists
- * as it is, so a key dropped since, or never made by a schema written by hand, would pass unseen; [check] refuses it.
+ * as it is, so a key dropped since, or never made by a schema written by hand, would pass unseen; [check] refuses it
+ * under `auto` and `validate`, and [PostgresLogCatalog.requireKeys] checks a log table's version and request keys
+ * before its first append or void under `none` (every other store's writes use `ON CONFLICT (<columns>)`, which
+ * PostgreSQL refuses itself with `42P10`).
  * A key holds when a valid unique index of the table, without a predicate or an expression, covers exactly its columns,
  * in any order (PostgreSQL makes one for each such constraint). An index a `CREATE INDEX` statement makes must exist by
  * its name: `auto` makes a missing one, and `validate` refuses it. A unique key is declared in its table's
@@ -108,6 +111,14 @@ internal object PostgresKeys {
 
     /** The key-column sets of [table]'s valid unique indexes that have no predicate and no expression. */
     private fun uniqueIndexes(connection: Connection, table: String): Set<Set<String>> =
+        uniqueKeys(connection, table).orEmpty()
+
+    /**
+     * The key-column sets of [table]'s valid unique indexes that have no predicate and no expression, or `null` when
+     * [table] does not resolve on `search_path` (`to_regclass(?)` is null). An empty set means [table] exists with no
+     * such unique index.
+     */
+    fun uniqueKeys(connection: Connection, table: String): Set<Set<String>>? =
         connection.prepareStatement(
             """
             SELECT array(
@@ -115,18 +126,21 @@ internal object PostgresKeys {
                 FROM pg_attribute a
                 WHERE a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey[0:i.indnkeyatts - 1])
             )
-            FROM pg_index i
-            WHERE i.indrelid = to_regclass(?) AND i.indisunique AND i.indisvalid
+            FROM (SELECT to_regclass(?) AS oid) t
+            LEFT JOIN pg_index i ON i.indrelid = t.oid AND i.indisunique AND i.indisvalid
                 AND i.indpred IS NULL AND i.indexprs IS NULL
+            WHERE t.oid IS NOT NULL
             """.trimIndent(),
         ).use { query ->
             query.setString(1, table)
             query.executeQuery().use { rows ->
+                if (!rows.next()) return null
                 buildSet {
-                    while (rows.next()) {
+                    do {
                         @Suppress("UNCHECKED_CAST")
-                        add((rows.getArray(1).array as Array<String>).toSet())
-                    }
+                        val columns = (rows.getArray(1).array as Array<String>).toSet()
+                        if (columns.isNotEmpty()) add(columns)
+                    } while (rows.next())
                 }
             }
         }

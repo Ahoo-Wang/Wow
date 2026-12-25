@@ -72,11 +72,11 @@ SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
 | --- | --- |
 | `auto`（默认） | 创建缺失的东西，再像 `validate` 一样检查已有的 |
 | `validate` | 什么都不创建；缺少表、表是另一种格式、表缺少 Wow 的 schema 中的某个键或格式内追加的列、缺少索引，或某列、某个 `CHECK` 或某个索引与 Wow 的 schema 不同时拒绝启动，并点名 |
-| `none` | 什么都不创建，只检查 `wow_format` 记录的格式版本（启动时，以及第一次用到某个类型或从登记表发现它时），以及快照[被覆盖](#covered-snapshots)时的 `wow_database_life` 表 |
+| `none` | 什么都不创建；检查 `wow_format` 记录的格式版本（启动时，以及第一次用到某个类型或从登记表发现它时）、日志表在本进程第一次追加或作废前的版本键与请求唯一键，以及快照[被覆盖](#covered-snapshots)时的 `wow_database_life` 表 |
 
 数据库账户不能建表的部署，先用一个能建表的账户运行一次，或者自己应用 schema，然后以 `validate` 运行。`wow.stores.<name>.ddl` 为单个存储设置它。
 
-**键会被检查。** 表的唯一键负责拒绝重复写入：日志表的版本键拒绝同一版本的第二次提交，请求键拒绝同一请求的第二次提交。`CREATE TABLE IF NOT EXISTS` 不改动已存在的表，所以在 `auto` 和 `validate` 下，存储检查它用到的每张表在每个键的列上都有唯一索引（名字、列序不限，不带谓词），缺少时拒绝启动，并指出表和键。手工应用的 schema 要保留 Wow 语句中的每个 `PRIMARY KEY` 和 `UNIQUE`。其他索引按名字检查：`auto` 创建缺少的，`validate` 拒绝。
+**键会被检查。** 表的唯一键负责拒绝重复写入：日志表的版本键拒绝同一版本的第二次提交，请求键拒绝同一请求的第二次提交。`CREATE TABLE IF NOT EXISTS` 不改动已存在的表，所以在 `auto` 和 `validate` 下，存储检查它用到的每张表在每个键的列上都有唯一索引（名字、列序不限，不带谓词），缺少时拒绝启动，并指出表和键。在 `none` 下，日志表在本进程第一次追加或作废之前，存储按同一规则检查它的版本键 `(tenant_id, aggregate_id, version)` 与请求键 `(tenant_id, request_id)`，缺少时拒绝并指出表和每个缺失的键，且不缓存拒绝结果，补回键后无需重启即可写入；其余每个 PostgreSQL 存储的写入都使用 `ON CONFLICT (<columns>)`，缺少键时 PostgreSQL 自己会以 `42P10` 拒绝。手工应用的 schema 要保留 Wow 语句中的每个 `PRIMARY KEY` 和 `UNIQUE`。其他索引按名字检查：`auto` 创建缺少的，`validate` 拒绝。
 
 **schema 的其余部分也会被检查。** 在 `auto` 和 `validate` 下，存储还会把每张表（包括 `wow_format` 本身）与 Wow 的语句所建的表比较：每一列比较类型、排序规则、`NOT NULL` 和默认值表达式（字面量 `NULL` 默认值等同于无默认值），每个 `CHECK` 比较定义（名字不限），每个索引比较整个定义 `pg_get_indexdef`，包括谓词。有任何不同就拒绝启动，指出表和列或索引、找到的是什么、Wow 的 schema 建的是什么（`wow_log__shop__order.tenant_id is text COLLATE "default" NOT NULL, where Wow's schema makes text COLLATE "C" NOT NULL`）。键按码点比较，所以排序规则不同的键列会让游标分页的顺序和键的比较与 Wow 的读取方式不一致；写入也依赖声明的列默认值，例如失败台账的 `revision` 以及快照登记表的 `removed` 和 `generation`。表中多于 Wow 语句声明的额外列和额外 `CHECK` 约束会放行，以免同一格式内的滚动升级或运维添加的辅助列阻断启动。比较时会在一个随后回滚的事务里，以同名的临时表再执行一遍 Wow 的语句，所以存储的账户需要数据库上的 `TEMPORARY` 权限，PostgreSQL 默认授予每个角色；没有这个权限时启动被拒绝，并指出要授予的权限。它还需要一个可写的会话：在只读会话上（例如备库的），PostgreSQL 会拒绝建临时表，而 Wow 的存储都不在这样的会话上打开。
 
