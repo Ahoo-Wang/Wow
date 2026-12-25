@@ -157,7 +157,8 @@ object FrameworkErrors {
         ErrorManifest(
             FrameworkCodes.COMMAND_UNKNOWN,
             503,
-            "Whether the command committed is unknown; retrying with the same request id is safe.",
+            "Whether the command committed is unknown, or only some of the instances of the sharded job it " +
+                "addresses took it; retrying with the same request id is safe.",
             retry = RetryAdvice.SAME_REQUEST,
             retryAfter = RETRY_AFTER_SECONDS,
         ),

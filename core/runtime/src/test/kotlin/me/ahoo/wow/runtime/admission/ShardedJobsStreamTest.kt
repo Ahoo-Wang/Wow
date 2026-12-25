@@ -13,16 +13,31 @@
 
 package me.ahoo.wow.runtime.admission
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.FunctionInfo
+import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
+import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.api.schedule.DisableJob
 import me.ahoo.wow.api.schedule.EnableJob
+import me.ahoo.wow.api.schedule.JobRule
 import me.ahoo.wow.api.schedule.JobScope
+import me.ahoo.wow.api.schedule.RescheduleJob
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.Kernel
@@ -32,39 +47,94 @@ import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.cluster.CommandRouter
+import me.ahoo.wow.runtime.cluster.TopicRouter
 import me.ahoo.wow.runtime.wait.LocalSignalSender
+import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.runtime.wait.StreamedWait
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitRegistry
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.transport.TopicMessage
+import me.ahoo.wow.spi.transport.TopicProducer
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import kotlin.time.Duration.Companion.milliseconds
 
-/** Streamed sharded job commands turn non-fatal post-acceptance failures into FAILED results (#6817, #8556). */
+/**
+ * Sharded job commands combine per-partition outcomes without hiding commits, unknown outcomes,
+ * or throwing shards (#6817, #8556, #10419).
+ */
 class ShardedJobsStreamTest {
     private val sweep = ScheduleJob("sweep", ScheduleRule.Cron("0 */5 * * * *"), JobScope.SHARDED)
 
-    private fun gateway(failure: () -> Throwable): CommandGateway {
-        val log = InMemoryEventLog(partitions = 2)
+    private fun gateway(
+        partitions: Int = 2,
+        log: InMemoryEventLog = InMemoryEventLog(partitions = partitions),
+        topicRouter: TopicRouter? = null,
+        directory: SubscriptionDirectory = SubscriptionDirectory.NONE,
+        router: CommandRouter = CommandRouter.LOCAL,
+    ): CommandGateway {
         val registry = ModelRegistry(listOf(ScheduleJobModel.model("shop", listOf(sweep))))
         val waits = WaitRegistry()
         val coordinator = WaitCoordinator(
             Executor(Kernel(log)),
             waits,
-            SubscriptionDirectory.NONE,
+            directory,
             LocalSignalSender("node-1", waits),
             Origin("shop-service", "node-1"),
-            router = CommandRouter { _, _, _, _ -> throw failure() },
+            router = router,
+            topicRouter = topicRouter,
         )
         return CommandGateway(
             registry,
             mapOf("shop" to coordinator),
             committed = CommittedRequests.of(log),
             policies = WritePolicies.NONE,
-            shardedJobs = ShardedJobs.of(mapOf("shop" to listOf(sweep)), mapOf("shop" to 2)),
+            shardedJobs = ShardedJobs.of(mapOf("shop" to listOf(sweep)), mapOf("shop" to partitions)),
         )
     }
+
+    private fun request(
+        command: String = ScheduleJobs.ENABLE_JOB,
+        body: Any = EnableJob(sweep.name),
+        requestId: String? = null,
+        wait: WaitPlan = WaitPlan.DEFAULT,
+        call: CallContext? = null,
+        caller: Caller = Caller.of(Caller.DEFAULT_TENANT, subject = "operator"),
+    ): ServerCommandRequest = ServerCommandRequest(
+        context = "shop",
+        aggregate = ScheduleJobs.AGGREGATE,
+        command = command,
+        body = CommandBody.Value(body),
+        caller = caller,
+        aggregateId = sweep.name,
+        requestId = requestId,
+        wait = wait,
+        call = call,
+    )
+
+    private fun shardResult(
+        shard: Command<*>,
+        status: CommandResult.Status,
+        code: String? = null,
+        message: String? = null,
+        hop: Hop = Hop.committed("shop"),
+        version: Int? = null,
+    ): CommandResult = CommandResult(
+        commandId = shard.id,
+        requestId = shard.requestId,
+        correlationId = shard.id,
+        ref = shard.ref,
+        hop = hop,
+        function = FunctionInfo(FunctionKind.COMMAND, "shop", ScheduleJobs.AGGREGATE, "EnableJob"),
+        status = status,
+        version = version,
+        error = code?.let { ErrorInfo(it, message ?: it) },
+        signalTime = 1L,
+    )
 
     @Test
     fun `a streamed sharded job command whose shard throws after acceptance emits a failed result on the job ref`():
@@ -74,16 +144,9 @@ class ShardedJobsStreamTest {
             { IllegalStateException("router failure") } to FrameworkCodes.COMMAND_UNKNOWN,
         ).forEach { (failure, expectedCode) ->
             var accepted = false
-            val request = ServerCommandRequest(
-                context = "shop",
-                aggregate = ScheduleJobs.AGGREGATE,
-                command = ScheduleJobs.ENABLE_JOB,
-                body = CommandBody.Value(EnableJob(sweep.name)),
-                caller = Caller.of(Caller.DEFAULT_TENANT, subject = "operator"),
-                aggregateId = sweep.name,
-            )
+            val gw = gateway(router = CommandRouter { _, _, _, _ -> throw failure() })
             val results = withContext(StreamedWait { accepted = true }) {
-                gateway(failure).send(request).toList()
+                gw.send(request()).toList()
             }
             accepted.assert().isTrue()
             results.size.assert().isEqualTo(2)
@@ -95,5 +158,323 @@ class ShardedJobsStreamTest {
             results[1].error?.code.assert().isEqualTo(expectedCode)
             results[1].ref.id.assert().isEqualTo(sweep.name)
         }
+    }
+
+    @Test
+    fun `a shard that throws beside a committed shard answers command-unknown with counts on every path`():
+        Unit = runBlocking {
+        listOf(
+            { StorageUnavailableException("log unreachable") },
+            { IllegalStateException("router failure") },
+        ).forEach { failure ->
+            val shard0 = ScheduleJobModel.shardRef("shop", sweep.name, 0, 2)
+            val router = CommandRouter { _, command, _, local ->
+                if (command.ref == shard0) local() else throw failure()
+            }
+            // Non-streamed execute path
+            val nonStreamed = gateway(router = router).execute(request())
+            nonStreamed.status.assert().isEqualTo(CommandResult.Status.FAILED)
+            nonStreamed.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+            nonStreamed.error!!.extensions.assert().isEqualTo(mapOf("taken" to 1, "total" to 2))
+            nonStreamed.error!!.message.assert().contains("1 of 2").doesNotContain("sweep~")
+
+            // Streamed path
+            val streamed = withContext(StreamedWait {}) {
+                gateway(router = router).send(request()).toList()
+            }
+            streamed.size.assert().isEqualTo(2)
+            val terminal = streamed[1]
+            terminal.status.assert().isEqualTo(CommandResult.Status.FAILED)
+            terminal.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+            terminal.error!!.extensions.assert().isEqualTo(mapOf("taken" to 1, "total" to 2))
+            terminal.error!!.message.assert().contains("1 of 2").doesNotContain("sweep~")
+
+            // Internal call path
+            val call = CallContext("call-1", Caller.DEFAULT_TENANT, Scope.NONE, Causation("root-1", "ops/default/r@1"))
+            val called = gateway(router = router).execute(
+                request(call = call, caller = Caller.ofService("ops-service")),
+            )
+            called.status.assert().isEqualTo(CommandResult.Status.FAILED)
+            called.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+            called.error!!.extensions.assert().isEqualTo(mapOf("taken" to 1, "total" to 2))
+            called.error!!.message.assert().contains("1 of 2").doesNotContain("sweep~")
+        }
+    }
+
+    @Test
+    fun `a foreign CancellationException from one shard becomes that shard's failure and does not hide commits`():
+        Unit = runBlocking {
+        val shard0 = ScheduleJobModel.shardRef("shop", sweep.name, 0, 2)
+        val gw = gateway(
+            router = CommandRouter { _, command, _, local ->
+                if (command.ref == shard0) local() else throw CancellationException("peer scope closed")
+            },
+        )
+        val result = gw.execute(request())
+        result.status.assert().isEqualTo(CommandResult.Status.FAILED)
+        result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        result.error!!.extensions.assert().isEqualTo(mapOf("taken" to 1, "total" to 2))
+        result.error!!.message.assert().contains("1 of 2").doesNotContain("sweep~")
+    }
+
+    @Test
+    fun `caller cancellation and fatal errors still propagate out of shard execution`(): Unit = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val cancelling = gateway(
+            router = CommandRouter { _, _, _, _ ->
+                entered.complete(Unit)
+                CompletableDeferred<Settlement>().await()
+            },
+        )
+        val job = async { cancelling.send(request()).toList() }
+        entered.await()
+        job.cancel()
+        assertThrows<CancellationException> { job.await() }
+
+        val fatal = gateway(router = CommandRouter { _, _, _, _ -> throw OutOfMemoryError("fatal") })
+        assertThrows<OutOfMemoryError> { fatal.send(request()).toList() }
+    }
+
+    @Test
+    fun `a partial commit beside a missing shard answers command-unknown with counts and sanitized reason`():
+        Unit = runBlocking {
+        val log = InMemoryEventLog(partitions = 4)
+        val kernel = Kernel(log)
+        val model = ScheduleJobModel.model("shop", listOf(sweep))
+        // Enable shards 0, 1, 2 directly, leaving shard 3 missing.
+        (0 until 3).forEach { partition ->
+            val ref = ScheduleJobModel.shardRef("shop", sweep.name, partition, 4)
+            kernel.execute(
+                model,
+                Command(
+                    id = "seed-$partition",
+                    requestId = "seed-req-$partition",
+                    ref = ref,
+                    body = EnableJob(sweep.name),
+                    caller = Caller.of(Caller.DEFAULT_TENANT, subject = "operator"),
+                ),
+            )
+        }
+        val gw = gateway(partitions = 4, log = log)
+        val result = gw.execute(
+            request(
+                command = ScheduleJobs.RESCHEDULE_JOB,
+                body = RescheduleJob(JobRule(cron = "0 */10 * * * *")),
+                requestId = "reschedule-1",
+            ),
+        )
+        result.status.assert().isEqualTo(CommandResult.Status.FAILED)
+        result.duplicate.assert().isFalse()
+        result.ref.id.assert().isEqualTo(sweep.name)
+        val error = result.error!!
+        error.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        error.extensions.assert().isEqualTo(mapOf("taken" to 3, "total" to 4))
+        error.message.assert()
+            .contains("3 of 4")
+            .contains("same request id")
+            .contains(FrameworkCodes.AGGREGATE_NOT_FOUND)
+            .doesNotContain("sweep~")
+    }
+
+    private suspend fun pairOutcome(
+        first: (Command<*>) -> CommandResult,
+        second: (Command<*>) -> CommandResult,
+    ): CommandResult {
+        val shard0 = ScheduleJobModel.shardRef("shop", sweep.name, 0, 2)
+        return gateway(
+            router = CommandRouter { _, command, _, _ ->
+                Settlement(if (command.ref == shard0) first(command) else second(command))
+            },
+        ).execute(request())
+    }
+
+    @Test
+    fun `when no shard took the command, unknown outcomes precede failures and failures precede rejections`(): Unit =
+        runBlocking {
+            val missing: (Command<*>) -> CommandResult = {
+                shardResult(it, CommandResult.Status.REJECTED, FrameworkCodes.AGGREGATE_NOT_FOUND, "${it.ref} missing.")
+            }
+            val disabled: (Command<*>) -> CommandResult = {
+                shardResult(it, CommandResult.Status.REJECTED, FrameworkCodes.SCHEDULE_JOB_INVALID, "Disabled.")
+            }
+            val unavailable: (Command<*>) -> CommandResult = {
+                shardResult(it, CommandResult.Status.FAILED, FrameworkCodes.STORAGE_UNAVAILABLE, "Store down.")
+            }
+            val unknown: (Command<*>) -> CommandResult = {
+                shardResult(it, CommandResult.Status.FAILED, FrameworkCodes.COMMAND_UNKNOWN, "Outcome unknown.")
+            }
+            val timedOut: (Command<*>) -> CommandResult = {
+                shardResult(
+                    it,
+                    CommandResult.Status.FAILED,
+                    FrameworkCodes.WAIT_TIMEOUT,
+                    "Wait timed out.",
+                    hop = Hop.accepted("shop"),
+                )
+            }
+            val statusUnknown: (Command<*>) -> CommandResult = { shardResult(it, CommandResult.Status.UNKNOWN) }
+
+            pairOutcome(missing, unknown).also {
+                it.status.assert().isEqualTo(CommandResult.Status.FAILED)
+                it.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+                it.error!!.extensions.assert().isEmpty()
+            }
+            pairOutcome(disabled, timedOut).also {
+                it.status.assert().isEqualTo(CommandResult.Status.FAILED)
+                it.error!!.code.assert().isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
+                it.error!!.extensions.assert().isEmpty()
+            }
+            pairOutcome(missing, statusUnknown).also {
+                it.status.assert().isEqualTo(CommandResult.Status.UNKNOWN)
+                it.error.assert().isNull()
+            }
+            pairOutcome(missing, unavailable).also {
+                it.status.assert().isEqualTo(CommandResult.Status.FAILED)
+                it.error!!.code.assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
+            }
+            pairOutcome(unavailable, timedOut).also {
+                it.status.assert().isEqualTo(CommandResult.Status.FAILED)
+                it.error!!.code.assert().isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
+            }
+        }
+
+    @Test
+    fun `a post-commit wait timeout beside successes counts as taken and answers wait-timeout without partial counts`():
+        Unit = runBlocking {
+        val shard0 = ScheduleJobModel.shardRef("shop", sweep.name, 0, 2)
+        val snapshotHop = Hop.snapshot("shop")
+        val withSnapshot = object : SubscriptionDirectory {
+            override fun kindOf(context: String, subscription: String): FunctionKind? =
+                FunctionKind.SYSTEM.takeIf { context == "shop" && subscription == snapshotHop.subscription }
+
+            override suspend fun hasHandled(subscription: String, stream: EventStreamRecord): Boolean = false
+        }
+        val result = gateway(
+            directory = withSnapshot,
+            router = CommandRouter { _, command, _, local ->
+                val settled = local()
+                if (command.ref == shard0) {
+                    settled.copy(
+                        reached = listOf(
+                            shardResult(command, CommandResult.Status.SUCCEEDED, hop = snapshotHop, version = 1),
+                        ),
+                    )
+                } else {
+                    settled
+                }
+            },
+        ).execute(request(wait = WaitPlan.DEFAULT.within(100.milliseconds)))
+        result.status.assert().isEqualTo(CommandResult.Status.FAILED)
+        result.error!!.code.assert().isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
+        result.error!!.extensions.assert().isEmpty()
+    }
+
+    @Test
+    fun `partial reasons sanitize shard request ids and command ids and deduplicate identical causes`(): Unit =
+        runBlocking {
+            val shard0 = ScheduleJobModel.shardRef("shop", sweep.name, 0, 4)
+            val reused = gateway(
+                partitions = 4,
+                router = CommandRouter { _, command, _, local ->
+                    if (command.ref == shard0) {
+                        local()
+                    } else {
+                        Settlement(
+                            shardResult(
+                                command,
+                                CommandResult.Status.REJECTED,
+                                FrameworkCodes.COMMAND_REQUEST_ID_REUSED,
+                                "Request ${command.requestId} (${command.id}) was already used on ${command.ref}.",
+                            ),
+                        )
+                    }
+                },
+            ).execute(request(requestId = "parent-req-1"))
+            val shard1ReqId = ShardedJobs.shardRequestId("parent-req-1", 1)
+            val shard2ReqId = ShardedJobs.shardRequestId("parent-req-1", 2)
+            val shard3ReqId = ShardedJobs.shardRequestId("parent-req-1", 3)
+            reused.status.assert().isEqualTo(CommandResult.Status.FAILED)
+            reused.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+            reused.error!!.extensions.assert().isEqualTo(mapOf("taken" to 1, "total" to 4))
+            reused.error!!.message.assert()
+                .contains("1 of 4")
+                .contains("${FrameworkCodes.COMMAND_REQUEST_ID_REUSED} (3):")
+                .contains("parent-req-1")
+                .doesNotContain(shard1ReqId)
+                .doesNotContain(shard2ReqId)
+                .doesNotContain(shard3ReqId)
+                .doesNotContain("sweep~")
+        }
+
+    @Test
+    fun `partial reasons cap at three distinct causes and report the remainder`(): Unit = runBlocking {
+        val shards = (0 until 8).map { ScheduleJobModel.shardRef("shop", sweep.name, it, 8) }
+        val capped = gateway(
+            partitions = 8,
+            router = CommandRouter { _, command, _, local ->
+                when (command.ref) {
+                    shards[0], shards[1], shards[2], shards[3] -> local()
+                    shards[4] -> Settlement(
+                        shardResult(command, CommandResult.Status.REJECTED, FrameworkCodes.AGGREGATE_NOT_FOUND, "One."),
+                    )
+                    shards[5] -> Settlement(
+                        shardResult(
+                            command,
+                            CommandResult.Status.REJECTED,
+                            FrameworkCodes.SCHEDULE_JOB_INVALID,
+                            "Two.",
+                        ),
+                    )
+                    shards[6] -> Settlement(
+                        shardResult(
+                            command,
+                            CommandResult.Status.FAILED,
+                            FrameworkCodes.STORAGE_UNAVAILABLE,
+                            "Three.",
+                        ),
+                    )
+                    else -> Settlement(shardResult(command, CommandResult.Status.UNKNOWN))
+                }
+            },
+        ).execute(request())
+        capped.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        capped.error!!.extensions.assert().isEqualTo(mapOf("taken" to 4, "total" to 8))
+        capped.error!!.message.assert()
+            .contains("4 of 8")
+            .contains(FrameworkCodes.AGGREGATE_NOT_FOUND)
+            .contains(FrameworkCodes.SCHEDULE_JOB_INVALID)
+            .contains(FrameworkCodes.STORAGE_UNAVAILABLE)
+            .contains("and 1 more reason")
+    }
+
+    @Test
+    fun `topic-routed accepted-only wait answers partial command-unknown at ACCEPTED when one shard fails`():
+        Unit = runBlocking {
+        val scheduleType = AggregateType("shop", ScheduleJobs.AGGREGATE)
+        val topicRouter = TopicRouter(
+            types = setOf(scheduleType),
+            topic = "shop.commands",
+            partitions = 2,
+            producer = object : TopicProducer {
+                override suspend fun send(topic: String, messages: List<TopicMessage>) {
+                    if (messages.any { it.partition == 1 }) {
+                        throw IllegalStateException("broker rejected partition 1")
+                    }
+                }
+            },
+        )
+        val gw = gateway(partitions = 2, topicRouter = topicRouter)
+        val result = gw.execute(
+            request(
+                command = ScheduleJobs.DISABLE_JOB,
+                body = DisableJob(),
+                wait = WaitPlan.ACCEPTED,
+            ),
+        )
+        result.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
+        result.status.assert().isEqualTo(CommandResult.Status.FAILED)
+        result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        result.error!!.extensions.assert().isEqualTo(mapOf("taken" to 1, "total" to 2))
+        result.error!!.message.assert().contains("1 of 2").doesNotContain("sweep~")
     }
 }

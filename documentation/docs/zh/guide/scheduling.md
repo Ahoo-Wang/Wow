@@ -130,7 +130,7 @@ wow:
 
 任务的实例由获得其分区的节点、按该节点对任务的定义对齐：新版本新增的任务，在该版本的节点获得其实例的分区时启用，变更后的默认规则也在那时生效。滚动升级期间，旧版本的节点获得分区时按它自己的定义对齐实例，并记录它改变了什么；滚动结束后，以最后的属主的定义为准。
 
-任务也接收 HTTP 命令：`POST /<context>/schedule/{id}/wow.schedule.<command>`，命令为 `enable-job`、`reschedule-job`、`disable-job`，路径中的 id 始终是任务声明的名字（从不使用分区号或按分区派生的 ID）。对于 `SHARDED` 任务，宿主会把任务名映射到每个分区的实例，启用、改期或停用会同时作用于所有分区实例；`wow.schedule.EnableJob` 请求体只包含 `job` 和可选的 `rule`，不包含 `partition`。它们是 Wow 的系统命令，公开端口默认从不放行：服务拒绝它们（403 `wow.auth.forbidden`），除非有授权器决定它们（`CommandAuthorizer.operational { … }` 或 CoSec 的），这时由它决定。在 CoSec 下，动作是 `schedule/<job>` 上的 `<context>:wow.schedule.EnableJob`（以及其他任务命令），由策略授予运维人员（[动作名称](../operate/security#action-names)）。发给 `SYSTEM` 或 `SHARDED` 任务的命令还要求调用方可以跨作用域行事，因为它为所有租户停止、启动或改期该任务（[涉及所有租户的动作](../operate/security#whole-service-actions)）。任务自己的命令、Saga 发出的命令以及 ops 在内部端口发送的命令不受影响。
+任务也接收 HTTP 命令：`POST /<context>/schedule/{id}/wow.schedule.<command>`，命令为 `enable-job`、`reschedule-job`、`disable-job`，路径中的 id 始终是任务声明的名字（从不使用分区号或按分区派生的 ID）。对于 `SHARDED` 任务，宿主会把任务名映射到每个分区的实例，启用、改期或停用会同时作用于所有分区实例；`wow.schedule.EnableJob` 请求体只包含 `job` 和可选的 `rule`，不包含 `partition`。当只有部分分区实例接受了这条命令而其余没有接受（或结果未知）时，宿主回答 `503` `wow.command.unknown` 而非拒绝，在 problem 的扩展成员里给出 `taken` 与 `total` 两个计数，并在 `detail` 中写明其余实例的原因：用同一个请求 ID 重试会对已接受的实例去重，但拒绝了该命令的实例在原因解决之前仍会给出同样的拒绝。它们是 Wow 的系统命令，公开端口默认从不放行：服务拒绝它们（403 `wow.auth.forbidden`），除非有授权器决定它们（`CommandAuthorizer.operational { … }` 或 CoSec 的），这时由它决定。在 CoSec 下，动作是 `schedule/<job>` 上的 `<context>:wow.schedule.EnableJob`（以及其他任务命令），由策略授予运维人员（[动作名称](../operate/security#action-names)）。发给 `SYSTEM` 或 `SHARDED` 任务的命令还要求调用方可以跨作用域行事，因为它为所有租户停止、启动或改期该任务（[涉及所有租户的动作](../operate/security#whole-service-actions)）。任务自己的命令、Saga 发出的命令以及 ops 在内部端口发送的命令不受影响。
 
 ## 按需立即运行任务或定时器 {#run-on-demand}
 
