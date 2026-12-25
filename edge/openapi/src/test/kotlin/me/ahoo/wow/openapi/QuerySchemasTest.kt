@@ -57,7 +57,6 @@ class QuerySchemasTest {
             """{"kind":"single","filter":{"op":"aggregate-id","value":"c-1"}}""",
             """{"kind":"count","filter":{"op":"deletion","state":"active"},"limit":1000}""",
             """{"kind":"aggregate","metrics":[{"type":"count","alias":"total"}]}""",
-            """{"kind":"aggregate","metrics":[{"type":"count","alias":"total"}],"limit":null}""",
         ).forEach { payload ->
             OpenApiChecks.validate(document, WowSchemas.QUERY_REQUEST, payload).assert()
                 .describedAs(payload).isEmpty()
@@ -71,6 +70,7 @@ class QuerySchemasTest {
             """{"kind":"paged","cursor":"tok"}""",
             """{"kind":"aggregate"}""",
             """{"kind":"aggregate","metrics":[]}""",
+            """{"kind":"aggregate","metrics":[{"type":"count","alias":"total"}],"limit":null}""",
             """{"kind":"aggregate","metrics":[{"type":"count","alias":"total"}],"limit":0}""",
             """{"kind":"aggregate","metrics":[{"type":"count","alias":"total"}],"limit":${AggregationQuery.MAX_LIMIT + 1}}""",
             """{"kind":"list","limit":0}""",

@@ -166,7 +166,7 @@ internal object QueryRequestSchemas {
                 "maxItems" to AggregationQuery.MAX_METRICS,
             ),
             "sort" to sortArray(),
-            "limit" to NULLABLE_POSITIVE_INT + obj("maximum" to AggregationQuery.MAX_LIMIT),
+            "limit" to obj("type" to "integer", "minimum" to 1, "maximum" to AggregationQuery.MAX_LIMIT),
             "having" to nullable(schemaRef(AggregationSchemas.HAVING_EXPRESSION)),
         ),
         listOf("kind", "metrics"),

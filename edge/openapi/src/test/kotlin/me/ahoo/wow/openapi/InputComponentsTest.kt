@@ -250,9 +250,10 @@ class InputComponentsTest {
                 "viaNullable" to mapOf("anyOf" to listOf(mapOf("type" to "null"), Manifest.refSchema("t.Token"))),
             ),
         )
-        // Cyclic ref must not infinite-loop.
+        // Direct allOf and property self-cycles must not infinite-loop through SchemaProperties.layersOf.
         val cyclic = mapOf(
             "type" to "object",
+            "allOf" to listOf(Manifest.refSchema("t.Cyclic")),
             "required" to listOf("self"),
             "properties" to mapOf("self" to Manifest.refSchema("t.Cyclic")),
         )

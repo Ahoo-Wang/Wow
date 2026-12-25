@@ -13,11 +13,14 @@
 
 package me.ahoo.wow.api.wire
 
+import me.ahoo.wow.api.annotation.InternalWowApi
+
 /**
  * The server-sent event names, `end` event data members, and end reasons of Wow's event streams (command streams and
  * resumable list query streams): the single source of truth shared by the edge, the HTTP client, and OpenAPI, and
  * locked against `@ahoo-wang/wow-client` via `wire-names.json`.
  */
+@InternalWowApi
 object WowStreamEvents {
     /** The event of each record of a streamed query list. */
     const val ROW: String = "row"

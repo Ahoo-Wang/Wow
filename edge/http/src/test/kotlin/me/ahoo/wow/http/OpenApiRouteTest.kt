@@ -27,7 +27,6 @@ import me.ahoo.wow.http.query.QueryHandler
 import me.ahoo.wow.http.query.QueryStreams
 import me.ahoo.wow.http.read.StateHandler
 import me.ahoo.wow.kernel.schedule.ScheduleJob
-import me.ahoo.wow.manifest.PublicRoutes
 import me.ahoo.wow.manifest.QueryManifest
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.manifest.copyWith
@@ -267,7 +266,7 @@ class OpenApiRouteTest {
         WowHttpContract.FROM_PARAMETER.assert().isEqualTo(WowPaths.FROM)
         WowHttpContract.TO_PARAMETER.assert().isEqualTo(WowPaths.TO)
         WowHttpContract.LIMIT_PARAMETER.assert().isEqualTo(WowPaths.LIMIT)
-        WowHttpContract.TAG_PARAMETER.assert().isEqualTo(PublicRoutes.TAG_PARAM)
+        WowHttpContract.TAG_PARAMETER.assert().isEqualTo("tag")
         WowHttpContract.REQUEST_ID_HEADER.assert().isEqualTo(WowHeaders.REQUEST_ID)
         WowHttpContract.WAIT_HEADER.assert().isEqualTo(WowHeaders.WAIT)
         WowHttpContract.WAIT_TIMEOUT_HEADER.assert().isEqualTo(WowHeaders.WAIT_TIMEOUT)

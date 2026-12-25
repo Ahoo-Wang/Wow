@@ -2301,17 +2301,3 @@ public final class me/ahoo/wow/api/wire/WowHeaders {
 	public static final field WAIT_TIMEOUT Ljava/lang/String;
 }
 
-public final class me/ahoo/wow/api/wire/WowStreamEvents {
-	public static final field COMPLETE Ljava/lang/String;
-	public static final field END Ljava/lang/String;
-	public static final field ERROR Ljava/lang/String;
-	public static final field HOLD_EXPIRED Ljava/lang/String;
-	public static final field INSTANCE Lme/ahoo/wow/api/wire/WowStreamEvents;
-	public static final field NODE_STOPPING Ljava/lang/String;
-	public static final field PERMIT_RECLAIMED Ljava/lang/String;
-	public static final field REASON Ljava/lang/String;
-	public static final field RESUMABLE Ljava/lang/String;
-	public static final field ROW Ljava/lang/String;
-	public final fun getEND_REASONS ()Ljava/util/List;
-}
-
