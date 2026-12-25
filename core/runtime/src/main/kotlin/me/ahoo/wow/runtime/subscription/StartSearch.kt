@@ -30,7 +30,7 @@ import me.ahoo.wow.spi.subscription.Checkpoint
 internal class StartSearch(
     val start: SubscriptionStart.At,
     val workers: List<SubscriptionWorker>,
-    /** Finds the checkpoint before the start, calling `began` as it starts to read. */
+    /** Finds the checkpoint before the start, calling `began` when an attempt starts (before any permit wait). */
     private val find: suspend (began: () -> Unit) -> Long,
     /** Saves a checkpoint as the first of the workers given, unless one stands already, and moves them to it. */
     private val place: suspend (List<SubscriptionWorker>, Long) -> Unit,

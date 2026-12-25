@@ -201,6 +201,7 @@ internal class PartitionRunner(
 
     /** Adds the workers of [search] to a running partition: each catches up once it found where they start. */
     fun attach(search: StartSearch) {
+        searches.addIfAbsent(search)
         workers += search.workers
         search(search)
     }
@@ -210,7 +211,7 @@ internal class PartitionRunner(
      * are saved (#10764), again from the first entry after a failure, then lets its workers catch up.
      */
     private fun search(search: StartSearch) {
-        searches += search
+        searches.addIfAbsent(search)
         search.workers.forEach { catchUpFailures[it] = search.failures }
         val names = search.workers.joinToString { it.subscription.name }
         readers.launchWorker("search of partition $partition for ${search.start}") {

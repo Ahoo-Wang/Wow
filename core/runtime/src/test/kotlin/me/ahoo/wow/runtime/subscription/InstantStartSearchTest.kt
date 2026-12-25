@@ -61,8 +61,11 @@ class InstantStartSearchTest {
     /** What the next searches fail with. */
     private val searchFailures = ConcurrentLinkedQueue<Exception>()
 
-    /** What the next head reads fail with. */
+    /** What the next head reads fail with, and an optional gate held after failures clear. */
     private val headFailures = ConcurrentLinkedQueue<Exception>()
+
+    @Volatile
+    private var headGate: CompletableDeferred<Unit>? = null
 
     /** Whether a first save fails, and how many have. */
     @Volatile
@@ -102,6 +105,7 @@ class InstantStartSearchTest {
 
         override suspend fun headOf(partition: Int): Long {
             headFailures.poll()?.let { throw it }
+            headGate?.await()
             return whole.headOf(partition)
         }
 
@@ -413,8 +417,6 @@ class InstantStartSearchTest {
     fun `a transient head failure clears failing while waiting for a catch-up permit`(): Unit = runBlocking {
         append(SMALL_BACKLOG + 2)
         val permits = Semaphore(1).also { it.acquire() }
-        headFailures += StorageUnavailableException("Transient head read failure.")
-        searchable.complete(Unit)
         val runtime = runtime(
             subscription(LIVE),
             subscription(AUDIT),
@@ -422,9 +424,18 @@ class InstantStartSearchTest {
             catchUps = permits,
         )
         runtime.start(setOf(0))
-        eventually { saved(AUDIT) == 1L }
-        // Even while the catch-up permit is held, recovering from the transient head failure clears failing().
-        eventually { headFailures.isEmpty() && runtime.progressOf.failing().isEmpty() }
+        // Wait until open() finishes and the instant search begins so the failure hits catchUp(search)'s headOf.
+        eventually { searches.size == 1 }
+        val allowHead = CompletableDeferred<Unit>()
+        headGate = allowHead
+        headFailures += StorageUnavailableException("Transient head read failure.")
+        searchable.complete(Unit)
+        eventually { saved(AUDIT) == 1L && headFailures.isEmpty() }
+        eventually { runtime.progressOf.failing().map { it.subscription } == listOf(AUDIT) }
+
+        // Let the retry of headOf succeed while the catch-up permit stays held: failing() must clear at once.
+        allowHead.complete(Unit)
+        eventually { runtime.progressOf.failing().isEmpty() }
         sequencesOf(AUDIT).assert().isEmpty()
 
         permits.release()
@@ -495,6 +506,34 @@ class InstantStartSearchTest {
             written.sorted().assert().isEqualTo((7L..10L).toList())
             searches.assert().hasSize(1)
         }
+
+    @Test
+    fun `an external sink far behind does not block opening a partition while a store-bound subscription searches`():
+        Unit = runBlocking {
+        append(SMALL_BACKLOG + 2)
+        val permits = Semaphore(1).also { it.acquire() }
+        val written = CopyOnWriteArrayList<Long>()
+        val sinkSub = Subscription.sink(
+            name = LIVE,
+            filter = SubscriptionFilter("shop"),
+            startFrom = StartFrom.BEGINNING,
+            decoder = EntryDecoder.RECORDS,
+            takesEventless = false,
+            externalSink = ExternalSink(),
+        ) { written += checkNotNull(it.position).sequence }
+        val runtime = runtime(
+            sinkSub,
+            subscription(AUDIT),
+            instants = mapOf(AUDIT to 2L),
+            catchUps = permits,
+        )
+        runtime.start(setOf(0))
+        // Without filtering after storeBoundOrAll, the external sink's backlog would block open() on permits.
+        eventually { searches.size == 1 && written.size == SMALL_BACKLOG + 2 }
+        permits.availablePermits.assert().isZero()
+        searchable.complete(Unit)
+        eventually { saved(AUDIT) == 1L }
+    }
 
     private companion object {
         const val PARTITIONS = 2

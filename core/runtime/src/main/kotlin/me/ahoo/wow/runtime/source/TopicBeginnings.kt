@@ -69,10 +69,10 @@ internal class TopicBeginnings(
     }
 
     /**
-     * Tells that the search of [partition] for the first record at or after [instant] ended at [start], the first
-     * offset it still retains, when that is above 0: any record written since the instant and deleted before the search
-     * is missing, and nothing else would say so. One that ended later passed a record written before the instant, so
-     * the start is whole.
+     * Tells that the search of [partition] for the first record at or after [instant] saw no decodable record before
+     * that instant past [start], the first offset it still retains, when that is above 0: any record written since the
+     * instant and deleted before the search is missing, and nothing else would say so. A search that passed a decodable
+     * record written before the instant knows the start is whole.
      */
     fun instantAt(partition: Int, instant: Instant, start: Long) {
         if (start > 0L) {
