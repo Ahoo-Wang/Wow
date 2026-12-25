@@ -313,7 +313,7 @@ class DatasetRollupUnnestAndPreUnnestTest {
         val sql = compiled.artifact.select
         sql.assert()
             .contains(
-                "LEFT JOIN (SELECT `cr`.`tenant_id` AS `tenant_id`, `cr`.`access` AS `access`, " +
+                "\nGLOBAL LEFT JOIN (SELECT `cr`.`tenant_id` AS `tenant_id`, `cr`.`access` AS `access`, " +
                     "`cr`.`access_region` AS `access_region`, `bline` AS `__unnest_bline` " +
                     "FROM (SELECT `tenant_id`, `state`, `access`, `access_region` FROM `analytics`.`billing__credit__state` FINAL) AS `cr` " +
                     "ARRAY JOIN JSONExtractArrayRaw(`cr`.`state`, 'batches') AS `batch` " +

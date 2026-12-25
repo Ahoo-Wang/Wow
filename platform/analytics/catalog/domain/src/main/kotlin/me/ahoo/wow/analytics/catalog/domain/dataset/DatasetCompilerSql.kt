@@ -22,6 +22,12 @@ import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
  * subqueries, pre-aggregated `rollup` subqueries, and the values an expression computes with.
  */
 internal object DatasetCompilerSql {
+    /** The keyword of a table join: its right side is read once, by the node that runs the view, whatever the tables are. */
+    fun joinKeyword(kind: DatasetJoinKind): String = when (kind) {
+        DatasetJoinKind.INNER -> "GLOBAL INNER JOIN "
+        DatasetJoinKind.LEFT -> "GLOBAL LEFT JOIN "
+    }
+
     /**
      * Renders an `ARRAY JOIN` clause for [unnest]: outer `LEFT ARRAY JOIN` when [inner] is false, inner `ARRAY JOIN`
      * inside rollups and right-hand pre-unnest subqueries. Wraps nullable parent expressions (such as a `LEFT JOIN`

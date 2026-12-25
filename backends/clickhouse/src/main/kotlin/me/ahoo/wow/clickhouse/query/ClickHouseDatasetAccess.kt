@@ -50,7 +50,7 @@ import java.util.concurrent.ConcurrentHashMap
  * column of each declared attribute from it, `access_<name>` (`Nullable(T)`, or `Array(T)` for a multiple one):
  *
  * ```sql
- * (<tenant column>, <id column>) IN (
+ * (<tenant column>, <id column>) GLOBAL IN (
  *   SELECT tenant_id, aggregate_id FROM <database>.<ctx>__<agg>__state FINAL
  *   WHERE tenant_id IN (<the query's tenants>) AND access != '' AND <predicate>)
  * ```
@@ -61,6 +61,13 @@ import java.util.concurrent.ConcurrentHashMap
  *   orders by; a query restricted to none reads every tenant's.
  * - The predicate is read on the newest record only: `FINAL` applies the `WHERE` after it merges the rows, so an
  *   older record never grants. An aggregate without a record, or with one of no attributes, is never read.
+ * - `GLOBAL IN` is always emitted together with `allow_push_predicate_ast_for_distributed_subqueries = 0` so queries
+ *   against `Distributed` tables and views over `Distributed` tables never fail with 288 and never resolve `_state`
+ *   against a remote shard's local table. On a view over a `Distributed` table, disabling AST pushdown keeps outer
+ *   filters on the initiator (reading all shard rows before filtering); direct `Distributed` tables and local tables
+ *   are unaffected. This workaround is needed through at least ClickHouse 26.8 LTS (where lazily connected shards
+ *   still call `addFilters(nullptr, ...)` so pushed `GLOBAL IN` behaves as local `IN`) and may go only once the lazy
+ *   shard path also ships the initiator's external table and `ClickHouseShardedAccessTest` B5 passes without it.
  * - Each comparison reads its attribute's column ([state], `_state`'s columns): `EQ` and `IN` hold of a value, or of
  *   an element of a multiple one, `CONTAINS_ALL` of all of them, `STARTS_WITH` of a string, each only of an operand of
  *   the column's type; `IS_NULL` of an attribute holding no value. The built-in `owner` and `space` have their
@@ -189,6 +196,7 @@ internal class ClickHouseDatasetAccess(
         // A String column, as the adapter checks: compared with `aggregate_id` as it is.
         val key = quoteIdentifier(table.column(bound.id.path).name)
         val tenant = dataset.scope.tenant
+        val stateTable = state.current()
         val conditions = buildList {
             if (tenant == null) {
                 add("tenant_id = ${parameters.bind(Caller.DEFAULT_TENANT, STRING)}")
@@ -201,20 +209,30 @@ internal class ClickHouseDatasetAccess(
                 }
             }
             add("access != ''")
-            add(AccessPredicates(parameters, state.current(), AccessColumns.PREFIX, RAW_COLUMN).compile(predicate))
+            add(AccessPredicates(parameters, stateTable, AccessColumns.PREFIX, RAW_COLUMN).compile(predicate))
         }
+        // ClickHouse through at least 26.8 LTS pushes outer filters over a View-on-Distributed into ReadFromRemote as
+        // raw SQL text (`HAVING ... GLOBAL IN (SELECT ...)` — even after 26.1's `arguments[1]` rewrite, lazily
+        // connected shards still call `addFilters(nullptr, ...)` where `GLOBAL IN` evaluates as local `IN`), resolving
+        // `_state` on each remote shard and losing rows whenever a shard holds a local table of the same name.
+        // Disabling AST pushdown keeps `_state` on the initiator without affecting direct `Distributed` or local-table
+        // pruning; views over `Distributed` stream unfiltered shard rows to the initiator (measured 1 -> 100 shard
+        // `read_rows` on a 100-row filtered shard). Retire only once lazy shards also ship the initiator's set and B5
+        // passes without this setting.
+        parameters.setting(PUSH_PREDICATE_AST_SETTING, "0")
         val where = conditions.joinToString(" AND ")
         return if (tenant == null) {
-            "$key IN (SELECT aggregate_id FROM $source WHERE $where)"
+            "$key GLOBAL IN (SELECT aggregate_id FROM $source WHERE $where)"
         } else {
             val tenantColumn = quoteIdentifier(table.column(tenant.path).name)
-            "($tenantColumn, $key) IN (SELECT tenant_id, aggregate_id FROM $source WHERE $where)"
+            "($tenantColumn, $key) GLOBAL IN (SELECT tenant_id, aggregate_id FROM $source WHERE $where)"
         }
     }
 
     internal companion object {
         private const val STRING = "String"
         private const val RAW_COLUMN = "access"
+        internal const val PUSH_PREDICATE_AST_SETTING = "allow_push_predicate_ast_for_distributed_subqueries"
         private val log = KotlinLogging.logger { }
         private val deferredFinalLogged: MutableSet<Pair<String, String>> = ConcurrentHashMap.newKeySet()
 

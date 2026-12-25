@@ -74,3 +74,11 @@ ClickHouse 的 `FINAL` 在每个分片内按本地表的排序键合并。因此
 
 - 没取：对任意 `Distributed` 表照常拼 `FINAL` 或跳过本地表核对，分片键与排序键不一致时合并结果不完整
 - 守住：`ClickHouseTableSupportsFinalTest` `ClickHouseSinkEngineTest` `DistributedSourceDatasetIntegrationTest`
+
+### 数据集半连接与分析目录表连接一律带 `GLOBAL`
+
+`ClickHouseDatasetAccess` 半连接输出 `GLOBAL IN` 与 `allow_push_predicate_ast_for_distributed_subqueries = 0`，目录表连接输出 `GLOBAL INNER/LEFT JOIN`（`ARRAY JOIN` 除外）。`deny` 仅拦多片 `Distributed` 右表（288），本地右表或同名本地 `_state` 会静默按分片重查；单机下 `GLOBAL` 为空操作并保剪枝。代价：发起节点物化分发右表（含裸 `Distributed` `describe` `LIMIT 0`）；套在 `Distributed` 上的视图外层过滤不下推（100 行过滤分片 `read_rows` 1→100，至 26.8 LTS 仍需保留）。
+
+- 没取：按引擎判断（漏视图且冻结 SQL 不随拓扑变）；`distributed_product_mode = 'global'`（不改本地右表）；改写 `_local`（须共分片证明）
+- 守住：`ClickHouseDatasetAccessSqlTest` `ClickHouseShardedAccessTest` `DatasetCompilerTest` `DatasetShardedJoinTest`
+- 来历：#11260

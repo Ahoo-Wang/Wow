@@ -87,6 +87,9 @@ object WowContainers {
 
     val clickHouse: ClickHouseContainer by lazy { newClickHouse().also { it.start() } }
 
+    /** A shared two-node ClickHouse cluster (`two_shards` across `ch1` + `ch2`, `one_shard` on `ch2` alone). */
+    val clickHouseCluster: ClickHouseCluster by lazy { ClickHouseCluster.start() }
+
     /** A single node without security: connect over plain HTTP to its `httpHostAddress`. */
     val elasticsearch: ElasticsearchContainer by lazy { newElasticsearch().also { it.start() } }
 

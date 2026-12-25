@@ -35,6 +35,8 @@ internal class ClickHouseStatement(
     val parameters: Map<String, Any> = emptyMap(),
     /** The result's columns of a float type: a text one of them holds is a `NaN` or an infinity. */
     val floats: Set<String> = emptySet(),
+    /** Per-statement ClickHouse server settings required for correctness. */
+    val settings: Map<String, String> = emptyMap(),
 ) {
     override fun toString(): String = sql
 }
@@ -55,14 +57,19 @@ internal fun AggregationQuery.floats(family: (QueryField<*>) -> ClickHouseTypeFa
     }
 }
 
-/** The parameters of one statement, named `p0`, `p1`, … in binding order. */
+/** The bound parameters (`p0`, `p1`, … in binding order) and statement-level server settings of one statement. */
 internal class SqlParameters {
     private val values = linkedMapOf<String, Any>()
+    private val settings = linkedMapOf<String, String>()
 
     fun bind(value: Any, type: String): String {
         val name = "p${values.size}"
         values[name] = value
         return "{$name:$type}"
+    }
+
+    fun setting(name: String, value: String) {
+        settings[name] = value
     }
 
     /**
@@ -83,7 +90,7 @@ internal class SqlParameters {
             ).rejection()
         }
         requireParametersFit()
-        return ClickHouseStatement(sql, values.toMap(), floats)
+        return ClickHouseStatement(sql, values.toMap(), floats, settings.toMap())
     }
 
     private fun requireParametersFit() {

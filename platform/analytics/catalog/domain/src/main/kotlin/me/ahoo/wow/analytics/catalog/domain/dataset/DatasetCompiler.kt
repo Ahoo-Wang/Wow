@@ -222,7 +222,7 @@ object DatasetCompiler {
         read: Map<String, List<String>>,
         emittedUnnests: MutableSet<String>,
     ) {
-        append('\n').append(if (join.kind == DatasetJoinKind.LEFT) "LEFT JOIN " else "INNER JOIN ")
+        append('\n').append(DatasetCompilerSql.joinKeyword(join.kind))
         val rollup = rollupsByAlias[join.source.alias]
         when {
             rollup != null -> append(
