@@ -372,7 +372,7 @@ class StateShapePolymorphicTest {
     fun `a polymorphic value met again is its number`() = shapes(
         Node::class.java to
             "oneOf(PROPERTY kind;labeled:{label:java.lang.String,parent:#1},node:{parent:#1})",
-        Plan::class.java to "{step:oneOf(PROPERTY kind;sub:{next:^1,plan:^3})}",
+        Plan::class.java to "{step:oneOf(PROPERTY kind;sub:{next:oneOf(PROPERTY kind;sub:^2),plan:^3})}",
         // Each family once, however they hold each other.
         Forest::class.java to "{left:oneOf(PROPERTY k;" +
             "a:{rights:java.util.List<oneOf(PROPERTY k;" +
@@ -491,12 +491,20 @@ class StateShapePolymorphicTest {
     class Lines : ArrayList<Animal>()
 
     @Test
+    fun `a concrete class with a type id of its own or from a supertype carries that id`() = shapes(
+        // A final class, its type id inherited from its supertype (#11249).
+        Animal.Dog::class.java to "oneOf(PROPERTY type;dog:{name:java.lang.String})",
+        // An open class with a type id of its own, unlisted: Jackson still writes its default id.
+        OpenUnlisted::class.java to
+            "oneOf(PROPERTY kind;${OpenUnlisted::class.java.name.substringAfterLast('.')}:{amount:int})",
+        // An enum subtype of a polymorphic supertype.
+        JavaTransport.Bike::class.java to "oneOf(PROPERTY type;bike:enum(CARGO,CITY))",
+    )
+
+    @Test
     fun `a value written as its declared type alone is described as that type`() = shapes(
-        // A final class, its type id and siblings found through its supertype.
-        Animal.Dog::class.java to "{name:java.lang.String}",
         // Nothing lists what a value is written as: the build refuses such a type.
         Unlisted::class.java to "{amount:int}",
-        OpenUnlisted::class.java to "{amount:int}",
         // Without a type id a value is read back as its declared class.
         Listing::class.java to "{amount:int}",
         // Written as a scalar.
@@ -507,7 +515,6 @@ class StateShapePolymorphicTest {
         Valued::class.java to "{text:java.lang.String}",
         // Sealed, and the platform's.
         ZoneId::class.java to "java.time.ZoneId",
-        JavaTransport.Bike::class.java to "enum(CARGO,CITY)",
         // A container without type arguments still describes its element type (#11050).
         Lines::class.java to "${Lines::class.java.name}<oneOf(PROPERTY type;" +
             "dog:{name:java.lang.String},none:{},sparrow:{wingspan:int},tag:${Animal.Tag::class.java.name})>",

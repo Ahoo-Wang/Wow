@@ -184,8 +184,8 @@ class StateShapeValueClassTest {
             OfList::class.java to "{held:$ofList}",
             OfLists::class.java to "{held:java.util.List<$ofList>}",
             OfInt::class.java to "{held:oneOf(PROPERTY kind;err:{why:java.lang.String},ok:java.lang.Integer)}",
-            // Declared as itself, a class says nothing of its own type id, as any other does.
-            OksAlone::class.java to "{held:java.util.List<java.util.List<$TYPED>>}",
+            // Boxed in a list, a value-class subtype still carries its own type id (#11249).
+            OksAlone::class.java to "{held:java.util.List<oneOf(PROPERTY kind;ok:java.util.List<$TYPED>)>}",
             Drawing::class.java to "{held:oneOf(PROPERTY kind;dot:{size:int},framed:#1,group:java.util.List<#1>)}",
             Loose::class.java to "oneOf(java.util.List<#1>,{size:int})",
         )
