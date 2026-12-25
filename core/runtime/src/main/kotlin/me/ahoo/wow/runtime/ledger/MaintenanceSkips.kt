@@ -20,6 +20,8 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.snapshot.LruMap
+import me.ahoo.wow.runtime.subscription.ParkTries
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.ledger.FailureLedger
@@ -56,9 +58,11 @@ class SkipLedger(val ledger: FailureLedger, val partitions: Int)
  *   resumes where its cursor is on its next run: a store's outage never becomes a run of skips.
  *
  * An aggregate is parked once: the warning, the observer's [ObservedEvent.MaintenanceSkipped] and its count come with
- * the ledger's change alone. A later success on the same aggregate, a rebuild at a new revision or a walk of a new
- * schema, resolves its entry ([attempt]). Without a ledger for the aggregate's type, nothing is skipped: the failure
- * stops the work, as it would with no ledger at all.
+ * the ledger's change alone, told by the run that made it or a later one of this node if the write went unanswered
+ * (#10959); if the node stops or loses the walk during a ledger outage before the write is confirmed, the entry stands
+ * untold. A later success on the same aggregate, a rebuild at a new revision or a walk of a new schema, resolves its
+ * entry ([attempt]). Without a ledger for the aggregate's type, nothing is skipped: the failure stops the work, as it
+ * would with no ledger at all.
  */
 @InternalWowApi
 class MaintenanceSkips(
@@ -76,14 +80,21 @@ class MaintenanceSkips(
     /** The aggregates parked under [subscription] in each ledger, as last listed; read again after [refresh]. */
     private val parked = ConcurrentHashMap<FailureLedger, Parked>()
 
-    /** Forgets which aggregates are parked, so the next success lists them anew: a run of the work calls it first. */
+    /** Tries whose park write went unanswered, per aggregate: kept across [refresh] so a later run recognises its own entry (#10959). */
+    private val unanswered = LruMap<AggregateRef, ParkTries>(MAX_UNANSWERED)
+
+    /**
+     * Forgets which aggregates are parked, so the next success lists them anew: a run of the work calls it first.
+     * Unanswered park tries stay remembered so the next run still recognises its own entry (#10959).
+     */
     fun refresh() = parked.clear()
 
     /**
      * Runs [work] on [ref]: true when it succeeded, after which an entry that parked [ref] before it began is resolved;
      * false when it failed in a way that skips the aggregate ([skippable]), which is then parked; any other failure is
-     * thrown, and the work stops there. A failure is not skipped without its entry: one the ledger does not take stops
-     * the work. An entry made while it ran stays: it is of another part of what this work does ([attemptPart]).
+     * thrown, and the work stops there. A failure is not skipped without its entry: a park that throws is asked once
+     * more; one the ledger still does not answer stops the work. An entry made while it ran stays: it is of another
+     * part of what this work does ([attemptPart]).
      *
      * Work that ended without a failure, but left the aggregate to another node, [resolves] nothing: the entry that
      * node parked stays.
@@ -231,8 +242,10 @@ class MaintenanceSkips(
 
     private suspend fun park(target: SkipLedger, ref: AggregateRef, reason: String, failure: Exception?) {
         val partition = Partitioner.partitionOf(ref, target.partitions)
-        val entry = ParkedAggregate(subscription, ref, partition, 1, reason, clock.millis())
-        val parkedHere = ParkedAggregates(target.ledger).park(entry).changed
+        val entries = ParkedAggregates(target.ledger)
+        val parkedHere = parkedHere(entries, ref) { at ->
+            ParkedAggregate(subscription, ref, partition, 1, reason, at)
+        }
         // Parked here or by another node since the listing: listed either way, so [parked] answers as the ledger does.
         parked[target.ledger]?.add(ref)
         if (!parkedHere) {
@@ -243,6 +256,41 @@ class MaintenanceSkips(
                 "for an operator to retry or skip."
         }
         observer.observed(ObservedEvent.MaintenanceSkipped(ref.type, work))
+    }
+
+    /**
+     * Parks [ref] via [entries], asking once more when the write throws in case the ledger applied it and lost its
+     * answer (#10959). Tries that still end without an answer are kept in [unanswered] so the next run recognises its
+     * own entry (or re-parks at a strictly later failure time if resolved meanwhile, #10958).
+     */
+    private suspend fun parkedHere(
+        entries: ParkedAggregates,
+        ref: AggregateRef,
+        entryAt: (Long) -> ParkedAggregate,
+    ): Boolean {
+        val tries = unanswered.remove(ref) ?: ParkTries(clock)
+        var answered = false
+        try {
+            val parking = try {
+                tries.park(entries, entryAt)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // Whatever the write threw, it may have been applied.
+                lost: Exception,
+            ) {
+                logger.debug(lost) {
+                    "The park of $ref under ${subscription.name} went unanswered; asking once more."
+                }
+                tries.park(entries, entryAt)
+            }
+            answered = true
+            return parking.changed
+        } finally {
+            if (!answered) {
+                unanswered[ref] = tries
+            }
+        }
     }
 
     /** The aggregates [ledger] parks under [subscription], listed once a run and kept as this node parks more. */
@@ -305,6 +353,9 @@ class MaintenanceSkips(
 
         /** The longest reason an entry keeps. */
         private const val MAX_REASON = 1_000
+
+        /** The most aggregates whose unanswered park tries are remembered across runs (#10959). */
+        private const val MAX_UNANSWERED = 1_024
 
         fun subscriptionOf(work: Work): String = when (work) {
             Work.ACCESS_WALK -> ACCESS_WALK

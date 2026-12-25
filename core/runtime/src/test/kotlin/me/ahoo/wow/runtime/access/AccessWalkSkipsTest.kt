@@ -37,6 +37,8 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalks
+import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
@@ -339,6 +341,57 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
         taken.assert().containsExactly(poisoned)
         runBlocking { ledger.parked(parked, poisoned) != null }.assert().isTrue()
         skipped().assert().hasSize(1)
+    }
+
+    @Test
+    fun `a walk whose park applies and loses its answer across a ledger outage tells once on the next run`() {
+        val log = InMemoryEventLog()
+        unstamped(log, listOf("a"), "finance")
+        unstamped(log, listOf("b"), "finance", POISON)
+        unstamped(log, listOf("c"), "legal")
+        var step = 0
+        val unanswering = object : FailureLedger by ledger {
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                if (before == null && after != null) {
+                    when (step++) {
+                        0 -> {
+                            ledger.replace(null, after)
+                            throw StorageUnavailableException("connection lost after park")
+                        }
+                        1 -> throw StorageUnavailableException("ledger still down")
+                    }
+                }
+                return ledger.replace(before, after)
+            }
+        }
+        val walking = AccessWalking(
+            "office",
+            LeaseGroup.of("service", "office"),
+            "n-1",
+            listOf(reader),
+            Kernel(log),
+            { log },
+            InMemoryLeaseStore(),
+            options,
+            observer = observer,
+            skips = MaintenanceSkips(
+                "office",
+                Work.ACCESS_WALK,
+                { SkipLedger(unanswering, 4) },
+                classification,
+                observer,
+            ),
+            time = walkTime,
+        )
+
+        assertThrows<StorageUnavailableException> { runBlocking { walking.maintain() } }
+        skipped().assert().isEmpty()
+
+        val walk = completed(walking)
+        walk.completed.assert().isTrue()
+        walk.walked.assert().isEqualTo(2L)
+        runBlocking { ledger.parked(parked, poisoned) != null }.assert().isTrue()
+        skipped().map { it.type to it.work }.assert().containsExactly(type to Work.ACCESS_WALK)
     }
 
     private companion object {
