@@ -73,9 +73,11 @@ object StateJson {
      * - a bean is `{name:shape,...}` over its serialized properties, sorted by name, each property's declared type
      *   described in turn (type arguments resolved);
      * - an enum is `enum(A,B,...)` over its serialized constants, sorted;
-     * - a primitive, a container or a `java.*`, `javax.*` or `kotlin.*` type is its class name with its type arguments
-     *   described, `java.util.List<{...}>`, a map's key as its declared type; an array is its element's shape followed
-     *   by `[]`;
+     * - a primitive or a `java.*`, `javax.*` or `kotlin.*` type is its class name with its type arguments described,
+     *   `java.util.List<{...}>`, a map's key as its declared type; a domain container written as a container is its
+     *   class name with its key and element types described whatever its type arguments (one written otherwise by a
+     *   serializer, converter, `@JsonValue` or POJO format is described like any other class); a domain reference
+     *   class is what it refers to, and no level of its own; an array is its element's shape followed by `[]`;
      * - a type Jackson writes as a scalar (a custom serializer, `@JsonValue`) is its class name, as is a value class
      *   over a non-enum scalar where the JVM boxes it (`List<Code>`); a boxed value class over an enum is `enum(...)`;
      * - any other value class written as the value it holds ([ValueClasses]) is that value, wherever the JVM keeps its
@@ -96,16 +98,17 @@ object StateJson {
      * An object, an enum, a subtype or a value class that is what it holds is not named by its class, except where that
      * name is the type id in the JSON, and every list is sorted. So the description does not depend on the JVM run, the
      * order of declarations or of listed subtypes, or map ordering, and moving or renaming such a class keeps it, since
-     * the state's JSON does not carry its name; a type written as a scalar is known by its class name alone, and
-     * renaming it does not. Adding, removing, renaming or retyping a serialized property, of the state or of any type
-     * or subtype it holds, changes it, as does adding or removing an enum constant or a subtype. `Int` and `Int?`
-     * differ, as the JVM's `int` and `java.lang.Integer` do; no other nullability, nor required-ness, is part of it.
+     * the state's JSON does not carry its name; a type written as a scalar or a domain container class is named by its
+     * class, so renaming it changes the fingerprint. Adding, removing, renaming or retyping a serialized property, of
+     * the state or of any type or subtype it holds, changes it, as does adding or removing an enum constant or a
+     * subtype. `Int` and `Int?` differ, as the JVM's `int` and `java.lang.Integer` do; no other nullability, nor
+     * required-ness, is part of it.
      *
      * Some of what a state holds is told only in part:
      * - a type whose subtypes nothing lists is its base type;
+     * - a container or reference type with subtypes of its own is described by its declared type, not as a union;
      * - a value its property writes by a serializer or converter of its own is its declared type, and so is a
      *   polymorphic value that a class writes for itself by a `@JsonValue` or a converter;
-     * - a class that extends a container and has no type arguments is its name;
      * - the type ids of a resolver of the domain's own are left out, so one that changes is not seen.
      *
      * A state whose JSON changes there raises its `stateRevision`, as one whose evolution changes does: the fingerprint

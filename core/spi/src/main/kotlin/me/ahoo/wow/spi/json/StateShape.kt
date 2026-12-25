@@ -28,6 +28,7 @@ import tools.jackson.databind.jsontype.TypeSerializer
 import tools.jackson.databind.jsontype.impl.ClassNameIdResolver
 import tools.jackson.databind.jsontype.impl.SimpleNameIdResolver
 import tools.jackson.databind.jsontype.impl.TypeNameIdResolver
+import tools.jackson.databind.type.ResolvedRecursiveType
 import java.lang.reflect.Modifier
 import java.util.TreeMap
 import java.util.TreeSet
@@ -45,25 +46,25 @@ internal class StateShape(private val mapper: JsonMapper) {
     private val introspector = context.annotationIntrospector
 
     /** The number of each polymorphic value met so far, in the order the text begins them. */
-    private var numbers = emptyMap<Place, Int>()
+    private var numbers = emptyMap<PlaceKey, Int>()
 
     fun of(type: Class<*>): String = describe(placeOf(mapper.constructType(type), Position.PLAIN), emptyList())
 
     /** The shape of the value at [place], met within [path]. */
-    private fun describe(place: Place, path: List<Place>): String = when {
+    private fun describe(place: Place, path: List<PlaceKey>): String = when {
         place.levelsUp > 0 -> "^${place.levelsUp}"
         place.union == null -> describeType(place, path)
         else -> describeUnion(place, place.union, path)
     }
 
     /** The shape of a value written as the type of [place] itself. */
-    private fun describeType(place: Place, path: List<Place>): String {
-        val level = path.lastIndexOf(place)
+    private fun describeType(place: Place, path: List<PlaceKey>): String {
+        val level = path.lastIndexOf(place.key)
         if (level >= 0) {
             return "^${path.size - level}"
         }
         val type = place.type
-        val within = path + place
+        val within = path + place.key
         val parts = place.parts.map { describe(it, within) }
         return when {
             type.isArrayType -> parts.single() + "[]"
@@ -72,7 +73,10 @@ internal class StateShape(private val mapper: JsonMapper) {
         }
     }
 
-    private fun describeClass(type: JavaType, within: List<Place>): String {
+    private fun describeClass(type: JavaType, within: List<PlaceKey>): String {
+        if (referentOf(type) != null) {
+            return type.rawClass.name
+        }
         val visitor = visit(type)
         return when {
             visitor.isObject -> visitor.properties.entries.joinToString(",", "{", "}") { (name, property) ->
@@ -84,45 +88,69 @@ internal class StateShape(private val mapper: JsonMapper) {
         }
     }
 
-    /** Whether [type] is known by its class name and its arguments, not by what the class holds. */
-    private fun isNamed(type: JavaType): Boolean =
-        type.isPrimitive || type.isContainerType || StateJson.isPlatform(type.rawClass)
+    /**
+     * Whether [type] is known by its class name and its parts, not by what the class holds: primitives, platform
+     * classes, and domain container classes that Jackson writes as containers (not by a serializer, converter,
+     * `@JsonValue`, or POJO format of their own).
+     */
+    private fun isNamed(type: JavaType): Boolean = type.isPrimitive ||
+        StateJson.isPlatform(type.rawClass) ||
+        type.isContainerType && !isWrittenByItself(type) && !visit(type).isObject
+
+    /** What [type] unwraps to when it is a domain reference subclass written as its referent. */
+    private fun referentOf(type: JavaType): JavaType? = type.contentType?.takeIf {
+        type.isReferenceType && !StateJson.isPlatform(type.rawClass) && !hasOwnSerializer(type)
+    }
 
     /**
-     * The place of a value of [type] at [position], a part of values of the types [around] it, outermost first.
+     * The place of a value of [declared] at [position], a part of values of the types [around] it, outermost first.
      *
-     * A value class is what it is written as ([ValueClasses.writtenAs]), and no level of its own. One may so hold itself,
-     * in a container, or through a generic value class ([unwrapping]): the same type is then the place around it, or its
-     * class name where no container stood between. Their positions tell nothing apart, since what a property's
-     * annotations speak of is held by no value class that comes back to itself.
+     * A value class is what it is written as ([ValueClasses.writtenAs]), and no level of its own; a domain reference
+     * subclass is likewise what it refers to. One may so hold itself, in a container, or through a generic value class
+     * ([unwrapping]): the same type is then the place around it, or its class name where no container stood between.
+     * Their positions tell nothing apart, since what a property's annotations speak of is held by no value class that
+     * comes back to itself.
      */
     private fun placeOf(
-        type: JavaType,
+        declared: JavaType,
         position: Position,
-        around: List<JavaType> = emptyList(),
-        unwrapping: Set<JavaType> = emptySet(),
+        around: List<TypeKey> = emptyList(),
+        unwrapping: Set<TypeKey> = emptySet(),
     ): Place {
-        if (position.isWhole) {
-            return Place(type, union = null, partsOf(type, position))
-        }
-        if (type !in unwrapping) {
-            ValueClasses.writtenAs(type, context)?.let {
-                return placeOf(it, position.held, around, unwrapping + type)
+        val type = unwrapRecursive(declared)
+        val key = typeKey(type)
+        if (key !in unwrapping) {
+            if (!position.isWhole) {
+                ValueClasses.writtenAs(type, context)?.let {
+                    return placeOf(it, position.held, around, unwrapping + key)
+                }
+            }
+            referentOf(type)?.let {
+                return placeOf(it, position.content, around, unwrapping + key)
             }
         }
-        val level = around.lastIndexOf(type)
+        val level = around.lastIndexOf(key)
         return if (level >= 0) {
-            Place(type, union = null, parts = emptyList(), levelsUp = around.size - level)
+            place(type, key, union = null, parts = emptyList(), levelsUp = around.size - level)
         } else {
-            Place(type, unionOf(type, position.holder), partsOf(type, position, around + type))
+            val union = if (position.isWhole) null else unionOf(type, position.holder)
+            place(type, key, union, partsOf(type, position, around + key))
         }
     }
 
-    /** What a value of [type] at [position] holds: an array's elements, or a value of each type argument. */
-    private fun partsOf(type: JavaType, position: Position, around: List<JavaType> = emptyList()): List<Place> = when {
+    /**
+     * What a value of [type] at [position] holds: an array's elements, a platform class's type arguments, or a domain
+     * container's key and element types regardless of whether the subclass declares type parameters of its own
+     * (#11050).
+     */
+    private fun partsOf(type: JavaType, position: Position, around: List<TypeKey> = emptyList()): List<Place> = when {
         type.isArrayType -> listOf(placeOf(type.contentType, position.content, around))
         isNamed(type) -> {
-            val arguments = type.bindings.typeParameters
+            val arguments = if (StateJson.isPlatform(type.rawClass)) {
+                type.bindings.typeParameters
+            } else {
+                listOfNotNull(type.keyType, type.contentType)
+            }
             val content = arguments.lastIndexOf(type.contentType)
             arguments.mapIndexed { index, argument ->
                 val part = when {
@@ -142,10 +170,10 @@ internal class StateShape(private val mapper: JsonMapper) {
      * A polymorphic value met before is its number: families that hold each other would otherwise be described within
      * each other time and again.
      */
-    private fun describeUnion(place: Place, union: Union, path: List<Place>): String {
-        numbers[place]?.let { return "#$it" }
-        numbers += place to numbers.size + 1
-        val within = path + place
+    private fun describeUnion(place: Place, union: Union, path: List<PlaceKey>): String {
+        numbers[place.key]?.let { return "#$it" }
+        numbers += place.key to numbers.size + 1
+        val within = path + place.key
         val alternatives = union.alternatives
         val texts = if (alternatives.mapNotNullTo(HashSet()) { it.id }.size == alternatives.size) {
             alternatives.sortedBy { it.id }.map { describeAlternative(it, place.type, within) }
@@ -161,16 +189,17 @@ internal class StateShape(private val mapper: JsonMapper) {
         return texts.joinToString(",", "oneOf(${union.where}", ")")
     }
 
-    private fun describeAlternative(alternative: Alternative, base: JavaType, within: List<Place>): String {
+    private fun describeAlternative(alternative: Alternative, base: JavaType, within: List<PlaceKey>): String {
         val type = context.constructSpecializedType(base, alternative.type)
+        val key = typeKey(type)
         val mark = if (alternative.isDefault) "*" else ""
         val id = alternative.id?.let { escaped(it) + ":" }.orEmpty()
-        val held = ValueClasses.writtenAs(type, context)
+        val held = ValueClasses.writtenAs(type, context) ?: referentOf(type)
         val shape = if (held == null) {
-            describeType(Place(type, union = null, partsOf(type, Position.PLAIN)), within)
+            describeType(place(type, key, union = null, partsOf(type, Position.PLAIN, listOf(key))), within)
         } else {
-            // The type id is the value class's: no annotation of a property speaks of what it holds.
-            describe(placeOf(held, Position.PLAIN), within)
+            // The type id is the value or reference class's: no annotation of a property speaks of what it holds.
+            describe(placeOf(held, Position.PLAIN, unwrapping = setOf(key)), within)
         }
         return mark + id + shape
     }
@@ -208,16 +237,27 @@ internal class StateShape(private val mapper: JsonMapper) {
         return Union(if (ids == null) "" else whereOf(serializer, typeInfo), alternatives)
     }
 
+    /** Whether [type] declares a serializer or converter of its own (which precedes reference serializers). */
+    private fun hasOwnSerializer(
+        type: JavaType,
+        annotated: AnnotatedClass = context.introspectClassAnnotations(type),
+    ): Boolean = introspector.findSerializer(config, annotated) != null ||
+        introspector.findSerializationConverter(config, annotated) != null
+
+    /** Whether [type] writes itself by a serializer, converter or `@JsonValue` of its own. */
+    private fun isWrittenByItself(
+        type: JavaType,
+        annotated: AnnotatedClass = context.introspectClassAnnotations(type),
+    ): Boolean = hasOwnSerializer(type, annotated) ||
+        context.introspectBeanDescription(type, annotated).findJsonValueAccessor() != null
+
     /**
      * Whether a value declared as [type] and written without a type id is an object of its own class's properties. A
      * concrete [type] is read back as itself. An abstract one may say itself what each of its values is written as, by
      * a serializer, a converter or a `@JsonValue` of its own: a scalar, or an object that no subtype tells.
      */
-    private fun isWrittenAsSubtype(type: JavaType, annotated: AnnotatedClass): Boolean = type.isAbstract &&
-        introspector.findSerializer(config, annotated) == null &&
-        introspector.findSerializationConverter(config, annotated) == null &&
-        context.introspectBeanDescription(type, annotated).findJsonValueAccessor() == null &&
-        visit(type).isObject
+    private fun isWrittenAsSubtype(type: JavaType, annotated: AnnotatedClass): Boolean =
+        type.isAbstract && !isWrittenByItself(type, annotated) && visit(type).isObject
 
     /** [type] and the subtypes [mapper] knows of it: by its class unless that is a platform one, and by [holder]. */
     private fun subtypesOf(type: JavaType, annotated: AnnotatedClass, holder: AnnotatedMember?): List<Class<*>> {
@@ -282,14 +322,63 @@ internal class StateShape(private val mapper: JsonMapper) {
         return if (isWhole) Position.WHOLE else Position(member, isContentWhole = isContentWhole)
     }
 
-    private fun visit(type: JavaType): Visitor = Visitor().also { mapper.acceptJsonFormatVisitor(type, it) }
+    private fun unwrapRecursive(declared: JavaType): JavaType {
+        var current = declared
+        while (current is ResolvedRecursiveType) {
+            current = current.selfReferencedType ?: break
+        }
+        return current
+    }
 
     /**
-     * A value met: its declared [type], with its [union] where it is polymorphic and with the [parts] its text is made
-     * of. Two places of one type are one unless a property's annotations make a value in them another union. One that
-     * stands for a place it is a part of tells only how many [levelsUp] that is.
+     * Structural identity of [declared]: its raw class and recursively normalized type arguments (or array component
+     * type), independent of Jackson's `TypeFactory` cache state and `ResolvedRecursiveType` object identity.
      */
-    private data class Place(val type: JavaType, val union: Union?, val parts: List<Place>, val levelsUp: Int = 0)
+    private fun typeKey(declared: JavaType, seen: List<JavaType> = emptyList()): TypeKey {
+        val type = unwrapRecursive(declared)
+        val idx = seen.indexOfFirst { it === type }
+        if (idx >= 0) {
+            return TypeKey(type.rawClass, emptyList(), backRef = seen.size - idx)
+        }
+        val nextSeen = seen + type
+        val args = when {
+            type.isArrayType -> listOf(typeKey(type.contentType, nextSeen))
+            type.rawClass.typeParameters.isEmpty() -> emptyList()
+            else -> type.bindings.typeParameters.map { typeKey(it, nextSeen) }
+        }
+        return TypeKey(type.rawClass, args)
+    }
+
+    private fun visit(type: JavaType): Visitor = Visitor().also { mapper.acceptJsonFormatVisitor(type, it) }
+
+    private fun place(
+        type: JavaType,
+        key: TypeKey,
+        union: Union?,
+        parts: List<Place>,
+        levelsUp: Int = 0,
+    ): Place = Place(type, union, parts, PlaceKey(key, union, parts.map { it.key }, levelsUp), levelsUp)
+
+    /** Structural key for a [JavaType] used for cycle detection and [PlaceKey] equality. */
+    private data class TypeKey(val rawClass: Class<*>, val args: List<TypeKey>, val backRef: Int = 0)
+
+    /**
+     * Structural identity of a [Place] (independent of Jackson's `TypeFactory` cache): two places of one type are one
+     * unless a property's annotations make a value in them another union.
+     */
+    private data class PlaceKey(val type: TypeKey, val union: Union?, val parts: List<PlaceKey>, val levelsUp: Int = 0)
+
+    /**
+     * A value met: its declared [type], its [union] where polymorphic, the [parts] its text is made of, its structural
+     * [key], and how many [levelsUp] it stands for when cyclic.
+     */
+    private class Place(
+        val type: JavaType,
+        val union: Union?,
+        val parts: List<Place>,
+        val key: PlaceKey,
+        val levelsUp: Int = 0,
+    )
 
     /** What a polymorphic value is written as, and [where] its type id is; a set, since Jackson keeps no order. */
     private data class Union(val where: String, val alternatives: Set<Alternative>)
