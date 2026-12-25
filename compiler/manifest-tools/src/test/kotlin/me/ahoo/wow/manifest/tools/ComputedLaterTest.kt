@@ -137,16 +137,18 @@ class ComputedLaterTest {
         SchemaIntrospector(javaClass.classLoader).complete(eventFragment(type))
 
     /** A service whose last record is [type]'s, by a Wow of generator [revision], with the fields [lost] recorded. */
-    private inner class Service(directory: File, type: Class<*>, revision: Int, vararg lost: String) {
+    private inner class Service(directory: File, type: Class<*>, revision: Int, lost: Map<String, Any?>) {
         private val baseline = File(directory, "manifest/baseline.json")
         private val current = File(directory, "build/manifest.json")
         private val report = File(directory, "build/report.txt")
 
         init {
-            val recorded = mapOf("shop.plan.Noted" to EventTombstone(1, lost.associateWith { INT32 }))
-                .filterValues { lost.isNotEmpty() }
+            val recorded = mapOf("shop.plan.Noted" to EventTombstone(1, lost)).filterValues { lost.isNotEmpty() }
             Baseline.of(completed(type), 10, generatorRevision = revision, eventTombstones = recorded).write(baseline)
         }
+
+        constructor(directory: File, type: Class<*>, revision: Int, vararg lost: String) :
+            this(directory, type, revision, lost.associateWith { INT32 })
 
         fun record(type: Class<*>) {
             val built = completed(type).copyWith(service = ServiceInfo("shop-service", "10.0.0-rc.1"))
@@ -197,6 +199,26 @@ class ComputedLaterTest {
         dynamicTest(type.simpleName) {
             Service(File(directory, type.simpleName), Bare::class.java, 1, lost).refused(type).assert()
                 .contains("shop refuses to record 1 change(s)", "events[Noted].schema$refusal")
+        }
+    }
+
+    @TestFactory
+    fun `an object of one that was removed whole should be asked for once, for a field it lost since`(
+        @TempDir directory: File,
+    ): List<DynamicTest> {
+        fun body(vararg properties: Pair<String, Any?>) =
+            mapOf("type" to "object", "properties" to mapOf(*properties), "required" to properties.map { it.first })
+        val line = body("sku" to mapOf("type" to "string"), "qty" to INT32)
+        val part = body("id" to mapOf("type" to "string"), "line" to line)
+        return listOf(
+            mapOf("part" to part),
+            mapOf("part" to part, "part.line" to line),
+        ).map { lost ->
+            dynamicTest("${lost.keys}") {
+                val service = Service(File(directory, "${lost.size}"), Bare::class.java, 1, lost)
+                service.refused(PartKept::class.java).assert()
+                    .contains("refuses to record 1 change(s)", "events[Noted].schema.part.line: records hold 'line'")
+            }
         }
     }
 

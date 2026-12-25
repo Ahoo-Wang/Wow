@@ -198,8 +198,8 @@ internal object BaselineGate {
 
     /**
      * Refuses what the next build, unchanged, is refused for: a field held again whose value lost one of its own. Over
-     * one that does not say how a class is read ([carried]), also what it recorded below a property computed now, which
-     * the next build passes, as the record says that the property always was.
+     * one that does not say how a class is read ([carried]), also what it recorded below a property computed now, or
+     * below one that was removed with it, which the next build passes, as the record says that the property always was.
      */
     private fun requirePassing(
         recorded: Baseline,
@@ -215,9 +215,9 @@ internal object BaselineGate {
         val had = carried?.takeIf { it.generatorRevision < JsonReading.SINCE }
             ?.eventTombstones?.values?.flatMap { it.fields.keys }.orEmpty().toSet()
         val asked = recorded.eventTombstones
-            .mapValues { (_, event) -> event.copy(fields = event.fields.filterKeys(had::contains)) }
+            .mapValues { (_, event) -> event.copy(fields = event.fields.filterKeys { had.any(it::isUnder) }) }
             .filterValues { it.fields.isNotEmpty() }
-        val lost = (lost(recorded.eventTombstones, untold = false) + lost(asked, untold = true)).distinct()
+        val lost = (lost(recorded.eventTombstones, untold = false) + lost(asked, untold = true)).distinctBy { it.path }
         check(lost.isEmpty()) { unreadableText("$owner refuses to record", lost, null) }
     }
 
