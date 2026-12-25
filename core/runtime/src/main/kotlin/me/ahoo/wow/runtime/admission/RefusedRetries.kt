@@ -59,8 +59,9 @@ import me.ahoo.wow.spi.log.RequestLookup
  * Admission asks here for its validators' refusals alone; what a transformer makes of a request, a refusal too, is
  * [TransformedRetries]' to look up, which finds a request here that a transformer sent elsewhere before. What admission
  * refuses a caller for before that (its authorizer, a call permit, a platform role, a tenant) is looked up by neither,
- * and says nothing of what a caller who may no longer reach the aggregate once committed. Malformed, unreadable,
- * too-long or unaddressed commands are not looked up either, even where a release tightened a schema or limit.
+ * and says nothing of what a caller who may no longer reach the aggregate once committed. What it refuses for its form
+ * (a body it does not read, a type it does not have, an id too long, no aggregate) it looks up for the server's own
+ * commands alone, which nobody else is told of ([ofForm], [UnreadRetry], #11059); a caller's is refused unread.
  */
 internal class RefusedRetries(private val creations: CreationIds) {
     /**
@@ -79,13 +80,38 @@ internal class RefusedRetries(private val creations: CreationIds) {
         val sent = (if (owned) AdmissionIdentity.toItsOwners(command) else command) ?: return null
         // Before the log is read: an attempt that settles between the two is in the log by then.
         val unsettled = coordinator.unsettled.admitted(sent)
-        return when (val held = findOrUnknown { creations.find(sent.ref, sent.requestId) }) {
-            null -> unsettled?.let { RefusedRetry.Admitted(it) }
-            RequestLookup.Voided -> RefusedRetry.Voided(CreationIds.voided(sent.requestId))
-            is EventStreamRecord -> {
-                val retry = if (sent.ref.isAssigned) sent else sent.copyWith(ref = held.ref, assigned = true)
-                if (coordinator.executor.retries(model, retry, held)) RefusedRetry.Admitted(retry) else null
-            }
+        return committed(model, sent, coordinator) { unsettled }
+    }
+
+    /**
+     * What [command], of [model], refused for its form (its tenant, an id admission refuses, or no aggregate it can be
+     * given), is a retry of, when the server itself made it ([isTheServersOwn], #11059); null when the refusal stands.
+     * In-flight attempts are not looked up: form refusals check committed requests alone.
+     */
+    suspend fun <C : Any> ofForm(
+        model: AggregateModel<*>,
+        command: Command<C>,
+        coordinator: WaitCoordinator,
+    ): RefusedRetry<C>? {
+        val ref = model.keyRefOf(command.ref, command.scope)
+        if (!command.isTheServersOwn || !findable(ref, command.requestId)) {
+            return null
+        }
+        return committed(model, command.copyWith(ref = ref), coordinator) { null }
+    }
+
+    /** What [sent]'s request committed or was voided as, or [inFlight], the attempt of it still running, if any. */
+    private suspend inline fun <C : Any> committed(
+        model: AggregateModel<*>,
+        sent: Command<C>,
+        coordinator: WaitCoordinator,
+        inFlight: () -> Command<C>?,
+    ): RefusedRetry<C>? = when (val held = findOrUnknown { creations.find(sent.ref, sent.requestId) }) {
+        null -> inFlight()?.let { RefusedRetry.Admitted(it) }
+        RequestLookup.Voided -> RefusedRetry.Voided(CreationIds.voided(sent.requestId))
+        is EventStreamRecord -> {
+            val retry = if (sent.ref.isAssigned) sent else sent.copyWith(ref = held.ref, assigned = true)
+            if (coordinator.executor.retries(model, retry, held)) RefusedRetry.Admitted(retry) else null
         }
     }
 }

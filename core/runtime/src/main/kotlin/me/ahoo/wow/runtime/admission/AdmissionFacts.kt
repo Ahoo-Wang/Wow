@@ -100,7 +100,19 @@ internal class Facts(
         if (ref.isAssigned) "$ref does not exist." else "No ${ref.type} is found for ${function.name}.",
     )
 
+    /** The aggregate the authorizer allowed the request on (step 3); null before it was asked. */
+    var authorized: AggregateRef? = null
+
     fun refuse(denied: Authorization.Denied): Admission.Refused = refuse(denied.code, denied.message)
+
+    /**
+     * [refusal], of the request's form: its body, ids or command type, never whom it comes from. A service's own call
+     * whose request committed is not refused with it ([CallRetries], #11059); any other request is, looked up nowhere.
+     */
+    fun form(refusal: Admission.Refused): Admission.Refused = Admission.Refused(refusal.result, form = true)
+
+    /** The request refused for its form ([form]) as [FrameworkCodes.COMMAND_MALFORMED], with [message]. */
+    fun malformed(message: String): Admission.Refused = form(refuse(FrameworkCodes.COMMAND_MALFORMED, message))
 
     fun refuse(
         code: String,
@@ -135,7 +147,11 @@ internal sealed interface Admission {
         val known: KnownAnswer? = null,
     ) : Admission, Transformed
 
-    class Refused(val result: CommandResult) : Admission, Transformed
+    class Refused(
+        val result: CommandResult,
+        /** Whether it refuses the request's form ([Facts.form]). */
+        val form: Boolean = false,
+    ) : Admission, Transformed
 
     /** A peer context's command, sent to its command topic through [relay]. */
     data class Relayed(

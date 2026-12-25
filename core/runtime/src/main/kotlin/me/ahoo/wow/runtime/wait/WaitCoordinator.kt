@@ -561,25 +561,26 @@ class WaitCoordinator(
         return settlement
     }
 
-    /**
-     * Executes [command] on [model]'s aggregate on this node, with the [wait] context it arrived with, and settles what
-     * it reaches at once ([LocalExecution.execute]).
-     */
+    /** Executes [command] here, with the [wait] it arrived with, and settles it ([LocalExecution.execute]). */
     suspend fun executeHere(model: AggregateModel<*>, command: Command<*>, wait: WaitContext?): Settlement =
         local.execute(model, command, wait)
 
     /**
-     * Executes [command], derived on the way of a wait (by a saga, or later sent from another context), or sent by a
-     * timer, with the [wait] context it inherited, and signals its results to the waiting node
-     * ([InheritedWaits.forward]).
+     * Executes [command], derived on the way of a wait, or sent by a timer, with the [wait] context it inherited, and
+     * signals its results to the waiting node ([InheritedWaits.forward]).
      */
     suspend fun forward(model: AggregateModel<*>, command: Command<*>, wait: WaitContext?): Settlement =
         inherited.forward(model, command, wait)
 
-    /**
-     * Executes [command], a synchronous call another context's saga made, unless its answer is [known], and answers it
-     * ([InheritedWaits.call]).
-     */
+    /** Settles [command], which does not run, by its [known] answer, signalled as [forward] signals one. */
+    internal suspend fun answered(
+        model: AggregateModel<*>,
+        command: Command<*>,
+        wait: WaitContext?,
+        known: KnownAnswer,
+    ): Settlement = inherited.forward(model, command, wait, known)
+
+    /** Executes [command], another context's synchronous call, or answers it as [known] ([InheritedWaits.call]). */
     internal suspend fun call(
         model: AggregateModel<*>,
         command: Command<*>,

@@ -103,7 +103,7 @@ ClickHouse 展平视图遵循同样的单调规则：写入者只会用更新的
 - **与契约成员重名的聚合（`NAME`、`Errors`、`Wait`）：** 帕斯卡命名撞名的聚合在 Kotlin 与 TypeScript 生成契约中统一命名为 `<Name>Aggregate`（例如 `errors` → `ErrorsAggregate`，`wait` → `WaitAggregate`）。重新生成客户端或重建 `api` 模块后按编译器提示更新引用即可。
 - **为命令新增属性时的发布顺序：** 任何外部入口传入未知命令属性都会被服务拒绝（返回 `wow.command.malformed` 及 `unknown-property` 违规项），包括 HTTP 端口、对端调用、命令主题与节点间转发。
   - 始终先升级**接收方**节点，再升级发送新属性的调用方、对端服务或命令主题生产者。
-  - 同一服务内部亦如此：旧节点会拒绝新节点转发或从主题读到的含新属性命令（并将 `wow.command.malformed` 返回给等待方及 Saga 的 `@OnRejected` 处理器）。若同服务内 Saga 需要派生该命令，请在版本 1 新增属性，待全量上线后在版本 2 再填充发送。
+  - 同一服务内部亦如此：旧节点会拒绝新节点转发或从主题读到的含新属性命令（并将 `wow.command.malformed` 返回给等待方及 Saga 的 `@OnRejected` 处理器，除非该命令在命令主题重试时已经提交）。若同服务内 Saga 需要派生该命令，请在版本 1 新增属性，待全量上线后在版本 2 再填充发送。
   - 本上下文的定时命令按存储事件方式宽松读取（之后的发布放弃的属性会被略去）；而发布若不声明就去掉属性，`checkWowManifest` 会拒绝：由命令的类在 `@JsonIgnoreProperties` 里点名它，或由唯一一个同类型的新属性接管它（`@JsonAlias`），或者为新的结构使用一个新命令（[Manifest 与兼容](../guide/manifest#the-compatibility-check)）；跨上下文定时命令到期时发送到目标入口，若目标已移除某属性则会被目标拒绝为 `wow.command.malformed`。
 - **新节点预约、旧节点设定或触发的定时命令：** 本上下文定时命令因宽松反序列化且不带修订号，混跑期间旧节点设定或触发新节点带新字段的定时命令时，会丢弃自己的类不认识的属性并静默提交（不停放、不记日志；由定时器直接发往另一上下文旧节点时会被目标入口拒绝，而跨上下文 Saga 发往目标的 `SetSchedule` 仍由目标按宽松模式解码并丢弃该字段）。当本服务 Manifest 调度的命令体新增字段时，`updateWowManifestBaseline` 会在 `manifest-baseline.txt` 与控制台打印一条滚动升级提醒且不因增量更新失败，`checkWowManifest` 也会在 `manifest-compatibility.txt` 与控制台的基线差异或破坏性报错旁打印该提醒，直到更新基线。仅由其他服务 Saga 调度的命令，目标服务构建时不会打印该提醒。请等滚动完成后再定时带新属性的命令，或提前一个版本新增属性。反之，新节点触发旧节点存下的定时命令时，可空或带默认值的属性取默认值，而必填属性或 Java 创建者基本类型会读取失败、重试并停放（[Java 创建者接收的基本类型](#a-primitive-a-java-creator-takes)）。
 
