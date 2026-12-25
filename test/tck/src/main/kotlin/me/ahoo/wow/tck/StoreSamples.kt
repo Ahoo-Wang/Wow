@@ -291,6 +291,7 @@ private class CheckpointSample(type: AggregateType) : StoreSample(StorePort.CHEC
         load(store)
         list(store)
         listByIncarnation(store)
+        services(store)
         begin(store)
     }
 
@@ -311,6 +312,10 @@ private class CheckpointSample(type: AggregateType) : StoreSample(StorePort.CHEC
         byIncarnation["first"].orEmpty().assert().containsExactly(incarnated)
     }
 
+    private suspend fun services(store: Store) {
+        store.checkpoints.services(base.name).assert().contains(base.service)
+    }
+
     /** Both checkpoints stand, so beginning them elsewhere moves neither and answers where they are. */
     private suspend fun begin(store: Store) {
         val elsewhere = listOf(saved, begun).map { Checkpoint.of(it.subscription, it.partition, it.position + 1) }
@@ -322,6 +327,7 @@ private class CheckpointSample(type: AggregateType) : StoreSample(StorePort.CHEC
         StoreUse("loadCheckpoint", call = ::load),
         StoreUse("list", call = ::list),
         StoreUse("listByIncarnation", call = ::listByIncarnation),
+        StoreUse("services", call = ::services),
         StoreUse("begin", call = ::begin),
     )
 }

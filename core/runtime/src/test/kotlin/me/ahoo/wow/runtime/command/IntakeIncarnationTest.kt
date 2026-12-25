@@ -230,6 +230,13 @@ class IntakeIncarnationTest {
             intake.guarded.offsets(TOPIC, 0).assert().isEqualTo(PartitionOffsets.of(0L, 0L))
             intake.guarded.offsets(TOPIC, listOf(0)).assert().isEqualTo(mapOf(0 to PartitionOffsets.of(0L, 0L)))
             withTimeoutOrNull(20.milliseconds) { intake.guarded.read(TOPIC, 0, 0L).first() }.assert().isNull()
+            // services() maps the log group name to the intake group without touching the broker, forwarding others.
+            store.saveAll(
+                CheckpointGroup.of(LeaseGroup.of("other-svc", "other-group")),
+                listOf(Checkpoint.of("s", 0, 1)),
+            )
+            intake.checkpoints.services(GROUP.name).assert().containsExactly(INTAKE.service)
+            intake.checkpoints.services("other-group").assert().containsExactly("other-svc")
         }
 
     private companion object {

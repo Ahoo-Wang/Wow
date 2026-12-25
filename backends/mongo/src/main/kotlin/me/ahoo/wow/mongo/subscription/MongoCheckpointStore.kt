@@ -133,6 +133,10 @@ class MongoCheckpointStore(
             .groupBy({ (incarnation, _) -> incarnation }, { (_, checkpoint) -> checkpoint })
     }
 
+    override suspend fun services(group: String): Set<String> = dispatcher.mongo {
+        checkpoints.distinct(SERVICE, Filters.eq(GROUP, group), String::class.java).mapClosing { it }.toSet()
+    }
+
     /**
      * One unordered bulk write of a conditional upsert a checkpoint: one round trip. An upsert the key index refuses
      * (the guard failed on a stored checkpoint, or a concurrent insert won) is written again without upsert, as

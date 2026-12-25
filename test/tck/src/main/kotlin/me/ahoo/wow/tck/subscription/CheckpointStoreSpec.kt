@@ -30,8 +30,8 @@ import java.util.UUID
 
 /**
  * The [CheckpointStore] contract (documentation/designs/04-subscriptions.md §1) every backend
- * passes. A backend's test extends it and supplies the store from [createStore]; each test uses its own service, so
- * the tests may share one store.
+ * passes. A backend's test extends it and supplies the store from [createStore]; each test uses its own service (and
+ * the tests of [CheckpointStore.services] use their own group name), so the tests may share one store.
  */
 @WowSpi
 abstract class CheckpointStoreSpec {
@@ -530,6 +530,47 @@ abstract class CheckpointStoreSpec {
             }.awaitAll()
         }
         store.position(group, "saga", 0).assert().isEqualTo(CONCURRENT_BEGINS)
+    }
+
+    @Test
+    fun `the services of a group name are those with a checkpoint under it, each once`(): Unit = runBlocking {
+        val store = createStore()
+        val name = "services_$service"
+        val first = LeaseGroup.of(service, name)
+        store.saveAll(CheckpointGroup.of(first), emptyList())
+        store.services(name).assert().isEmpty()
+        store.begin(CheckpointGroup.of(first), listOf(Checkpoint.of("saga", 0, 0)))
+        store.services(name).assert().containsExactly(service)
+        store.saveAll(CheckpointGroup.of(first), listOf(Checkpoint.of("saga", 1, 3), Checkpoint.of("reactor", 0, 5)))
+        listOf("i-1", "i-2").forEach { store.save(CheckpointGroup.of(first, it), Checkpoint.of("saga", 0, 1)) }
+        store.services(name).assert().containsExactly(service)
+        store.save(CheckpointGroup.of(LeaseGroup.of("${service}_2", name), "i-1"), Checkpoint.of("saga", 0, 1))
+        store.save(CheckpointGroup.of(LeaseGroup.of("", name)), Checkpoint.of("saga", 0, 1))
+        store.services(name).assert().containsExactlyInAnyOrder(service, "${service}_2", "")
+    }
+
+    @Test
+    fun `the services of a group name are never those of another name`(): Unit = runBlocking {
+        // Names a pattern, a prefix, a case fold or a key joined with '/' would take for one another.
+        val store = createStore()
+        val last = "services_$service"
+        val name = "a/$last"
+        val near = listOf(
+            "${name}_2",
+            "$name#i",
+            "$name/i",
+            "topic:$name",
+            "intake:$name",
+            name.dropLast(1),
+            name.uppercase(),
+            name.replace('_', '%'),
+        )
+        val holders = mapOf(name to service, last to "$service/a") +
+            near.mapIndexed { index, each -> each to "${service}_$index" }
+        holders.forEach { (groupName, holder) ->
+            store.save(CheckpointGroup.of(LeaseGroup.of(holder, groupName)), Checkpoint.of("saga", 0, 1))
+        }
+        holders.forEach { (groupName, holder) -> store.services(groupName).assert().containsExactly(holder) }
     }
 
     protected companion object {

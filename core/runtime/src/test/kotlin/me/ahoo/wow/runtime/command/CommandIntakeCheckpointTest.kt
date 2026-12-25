@@ -143,6 +143,8 @@ class CommandIntakeCheckpointTest : CommandIntakeFixtures() {
 
         override suspend fun listByIncarnation(group: LeaseGroup): Map<String, List<Checkpoint>> = emptyMap()
 
+        override suspend fun services(group: String): Set<String> = emptySet()
+
         override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) = Unit
 
         override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> =

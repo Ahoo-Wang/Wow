@@ -125,6 +125,19 @@ class PostgresCheckpointStore(
         }
     }
 
+    override suspend fun services(group: String): Set<String> = dispatcher.jdbc {
+        dataSource.autoCommitted { connection ->
+            connection.prepareStatement(SERVICES).use { query ->
+                query.setString(1, group)
+                query.executeQuery().use { rows ->
+                    buildSet {
+                        while (rows.next()) add(rows.getString(1))
+                    }
+                }
+            }
+        }
+    }
+
     /**
      * One transaction and one commit, one WAL flush, whatever the rows. A key saved twice keeps its furthest position,
      * as one statement may touch a row once.
@@ -305,6 +318,9 @@ class PostgresCheckpointStore(
         /** Every checkpoint of a lease group, with the incarnation it is kept under ([listByIncarnation]). */
         const val LIST_BY_INCARNATION = "SELECT subscription, partition, position, leader_epoch, incarnation " +
             "FROM $TABLE WHERE service = ? AND lease_group = ?"
+
+        /** Every service holding at least one checkpoint under a lease group's name ([services], #10697). */
+        const val SERVICES = "SELECT DISTINCT service FROM $TABLE WHERE lease_group = ?"
 
         /** Binds [group]'s three columns, in key order, from parameter [first] on. */
         fun bind(statement: PreparedStatement, first: Int, group: CheckpointGroup) {

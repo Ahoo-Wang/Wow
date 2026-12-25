@@ -528,6 +528,8 @@ public abstract class me/ahoo/wow/tck/subscription/CheckpointStoreSpec {
 	public final fun the checkpoints of a subscription list each of its partitions, and no other subscription's nor group's ()V
 	public final fun the checkpoints saved concurrently in several incarnations are all told, each at its highest ()V
 	public final fun the first checkpoints of many subscriptions over many partitions are stored at once ()V
+	public final fun the services of a group name are never those of another name ()V
+	public final fun the services of a group name are those with a checkpoint under it, each once ()V
 }
 
 protected final class me/ahoo/wow/tck/subscription/CheckpointStoreSpec$Companion {

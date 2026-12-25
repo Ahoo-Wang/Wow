@@ -16,6 +16,7 @@ outline: deep
 | --- | --- | --- |
 | 没有持久后端 | 没有 `DataSource` 或 `MongoClient` Bean，又不在开发 profile 中 | 设置 `spring.datasource.url`（类路径上要有 HikariCP）或 `spring.mongodb.uri`，给应用提供它的存储 Bean，或者有意设置 `wow.backend: memory` |
 | 服务名不是节点能在内部端口上声明的名字 | `wow.service`（没有时为 `spring.application.name`）含有字母、数字、`.`、`_` 和 `-` 之外的字符，不以字母或数字开头，或者超过 253 个字符 | 重命名服务，每个节点以及对端的 `wow.callers` 里都一致 |
+| Subscription group … has no checkpoint, while this store holds those of group … under another service's name | 服务曾以另一个名字在这个存储上运行，检查点和停放的聚合都存在那个名字下 | 以旧名字启动：`wow.service`（没有时为 `spring.application.name`）和构建里的 `wow { service }` 都用它；新服务使用自己的存储（[配置服务](./configuration#what-must-match-across-nodes)） |
 | 未知的 Wow 配置键 | `wow` 之下拼错的键（无论根或变量怎样书写：`Wow.…`、`wow_…`）、更早版本的键，或不在类路径上的模块的键 | 修正这个键、按消息链接的迁移指南配置页改用现在的键，或加上那个模块（[配置服务](./configuration#keys-are-checked)） |
 | 无法读取的 Wow 配置值 | 键接受不了、配置键检查之前也没有任何绑定遇到的值，例如在该写映射或嵌套设置的位置写的单个值，或只有应用的转换器才读得懂的值 | 按说明、按 Spring Boot 的读法写成该键接受的值：应用的转换器到不了 Wow 的设置；说明里指出设置这个值的属性源（[配置服务](./configuration#keys-are-checked)） |
 | 被读错的 Wow 配置键 | 给映射添加了 Spring 视为同名的第二项的键或变量（与 `wow.stores.main-store` 并存的 `WOW_STORES_MAINSTORE_TYPE`），或 Kubernetes 为某个 Service 给出、被 Spring 读作键的变量 | 改写成说明里指出的变量或项；若是 Service 的变量，在 pod 上设置 `enableServiceLinks: false` 或给 Service 换个名字（[Kubernetes](./kubernetes#service-links)） |

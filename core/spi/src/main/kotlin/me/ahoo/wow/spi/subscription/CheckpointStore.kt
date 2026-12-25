@@ -72,6 +72,16 @@ interface CheckpointStore {
     suspend fun listByIncarnation(group: LeaseGroup): Map<String, List<Checkpoint>>
 
     /**
+     * The services that hold a checkpoint in a lease group named [group], whatever the incarnation, each once and in
+     * no order; empty when none does. The name is compared for equality only ([LeaseGroup.name]), a checkpoint at 0
+     * counts, and `''`, the service of a group a tool owns, is answered as any other. A node whose own group has no
+     * checkpoint asks it before it starts: a service started under another name finds none of its own (#10697). Only
+     * such a start asks, so a backend needs no index for it. A wrapper forwards it: one that answered none would let
+     * that start through.
+     */
+    suspend fun services(group: String): Set<String>
+
+    /**
      * Moves each of [checkpoints] in [group] to its position and [Checkpoint.leaderEpoch] when that moves it forward
      * and does not regress below the stored epoch ([Checkpoint.advance]), and leaves it otherwise: what a subscription
      * runtime's periodic save stores at once, one per subscription and partition whose checkpoint moved. An empty

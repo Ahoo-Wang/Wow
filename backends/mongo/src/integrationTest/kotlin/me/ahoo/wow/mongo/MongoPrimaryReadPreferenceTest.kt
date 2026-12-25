@@ -181,12 +181,13 @@ class MongoPrimaryReadPreferenceTest {
         log.read(ref).toList().size.assert().isEqualTo(1)
         snapshots.load(ref).assert().isNotNull()
         checkpoints.loadCheckpoint(group, "sub", 0)?.position.assert().isEqualTo(1L)
+        checkpoints.services(context).assert().contains("svc")
         leases.members("svc").size.assert().isGreaterThanOrEqualTo(1)
         reservations.find(scope, scope.digestOf("SKU-1")).assert().isNotNull()
         timers.due(setOf(0), 100L, 10).assert().isEmpty()
         ledger.count(SubscriptionId.of(context, "sub"), max = 10).assert().isZero()
 
-        val storeReads = sent.filter { it.name in setOf("find", "aggregate", "count") }
+        val storeReads = sent.filter { it.name in setOf("find", "aggregate", "count", "distinct") }
         storeReads.isNotEmpty().assert().isTrue()
         storeReads.forEach { record ->
             record.readPreferenceMode.assert()
@@ -256,6 +257,7 @@ class MongoPrimaryReadPreferenceTest {
             val group = CheckpointGroup.of(LeaseGroup.of("svc", context))
             checkpoints.saveAll(group, listOf(Checkpoint.of("sub", 0, 1L)))
             checkpoints.loadCheckpoint(group, "sub", 0)?.position.assert().isEqualTo(1L)
+            checkpoints.services(context).assert().contains("svc")
             val scope = ReservationScope(type, "t1", "code")
             reservations.reserve(
                 scope,

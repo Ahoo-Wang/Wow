@@ -137,10 +137,10 @@
 
 ### 没写起点的：投影从头；Saga 与反应器从服务接入那条流的地方
 
-投影补齐历史；Saga 与反应器读自己的日志从末尾开始，不重做旧事。读别的上下文：分区无人读过就从头，已有则从末尾（Manifest 写作 `JOIN`）。首检通过 `CheckpointStore.begin` 全有或全无，避免存一半重启把其余 `JOIN` 误判为后加。`@OnEvent(start)` 与 `wow.subscriptions.[…].start` 可另定。
+投影补齐历史；Saga 与反应器读本日志从末尾，不重做旧事。读别的上下文：分区无人读过就从头，已有则从末尾（Manifest 写 `JOIN`）。首批由 `CheckpointStore.begin` 一次存齐，免得误判后加。检查点只在别的服务名下（改了名），拒启。`@OnEvent(start)` 与 `wow.subscriptions.[…].start` 可另定。
 
 - 没取：读别的上下文一律从头：给已接入的服务加一个处理函数，就把整段历史再做一遍
-- 守住：`:manifest QueryRoutesTest` `JoinEarlierIncarnationTest` `PaymentJoinsLaterTest` `:runtime FirstCheckpointAtomicityTest`
+- 守住：`:manifest QueryRoutesTest` `JoinEarlierIncarnationTest` `PaymentJoinsLaterTest` `:runtime FirstCheckpointAtomicityTest` `RenamedServiceTest`
 - 来历：D154、D194、D347
 
 ## 4. 抄到别处：Sink

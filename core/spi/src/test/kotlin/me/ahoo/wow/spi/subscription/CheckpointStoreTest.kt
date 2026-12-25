@@ -34,6 +34,9 @@ class CheckpointStoreTest {
         override suspend fun listByIncarnation(group: LeaseGroup): Map<String, List<Checkpoint>> =
             saved.filter { it.first.group == group }.groupBy({ it.first.incarnation }, { it.second })
 
+        override suspend fun services(group: String): Set<String> =
+            saved.filter { it.first.group.name == group }.mapTo(HashSet()) { it.first.group.service }
+
         override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
             saved += checkpoints.map { group to it }
         }

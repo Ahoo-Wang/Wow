@@ -62,10 +62,26 @@ internal class WorkerStarts(
 
     /**
      * Checks all saved checkpoints of [registered] subscriptions against [source], remembering the heads read so the
-     * following [SubscriptionRuntime.start] does not issue a second batch read.
+     * following [SubscriptionRuntime.start] does not issue a second batch read. When the group has no checkpoint yet,
+     * refuses with [RenamedServiceException] if another service holds checkpoints under the same group name (#10697).
      */
     suspend fun checkAll(registered: Set<String>) {
-        checkedHeads = requireWithinHead(checkpoints.list(group), registered)
+        val saved = checkpoints.list(group)
+        if (saved.isEmpty()) {
+            requireNotRenamed()
+        }
+        checkedHeads = requireWithinHead(saved, registered)
+    }
+
+    private suspend fun requireNotRenamed() {
+        val holders = checkpoints.services(group.group.name)
+        // Its own among them: another node of the service stored its first checkpoints since the group was listed.
+        if (holders.isEmpty() || group.group.service in holders) {
+            return
+        }
+        val failure = RenamedServiceException(shown(), holders)
+        logger.error { failure.message }
+        throw failure
     }
 
     /**

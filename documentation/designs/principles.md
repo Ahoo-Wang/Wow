@@ -85,7 +85,7 @@
   解：读别的上下文的，日志就是主题里还留着的那些；要追得更久，由发布方把保留期设长。
 - 〔必须能重建〕重建时命令照常提交，默认的等待照常返回。守 `SnapshotRebuildSpec`。缺▲ 新存储当副本填的过程中，用默认的等待发命令。
   解：把一个类型自己的快照换到从没用过的存储，分两步：先当副本填完，再切过去；默认的等待照常返回，说的是这样换。
-- 〔读模型〕重建、恢复、升级与再次导入 9.x 历史，都不让 Saga 与反应器重做旧事；认不出它们读到哪里，就拒绝启动。守 `ImportedHistoryTest` `UnadoptedCheckpointsTest` `ProcessorBindingTest`。缺▲ `SnapshotRebuildSpec` 里加一个计数的 Saga。
+- 〔读模型〕重建、恢复、升级与再次导入 9.x 历史，都不让 Saga 与反应器重做旧事；认不出它们读到哪里，就拒绝启动。守 `ImportedHistoryTest` `UnadoptedCheckpointsTest` `ProcessorBindingTest` `RenamedServiceTest`。缺▲ `SnapshotRebuildSpec` 里加一个计数的 Saga。
   解：新加的默认不读以前的历史（服务第一次接入别的上下文除外）；用户写明从头，就从头。
 
 ## 第七条　失败
