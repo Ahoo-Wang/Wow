@@ -182,9 +182,7 @@ export function validateFilterExpression(
         // non-comparable or masked field in the descriptor rules it out.
         const hasIncomparable =
           descriptor.fields.some(
-            entry =>
-              !isSensitivityComparable(entry.sensitivity) ||
-              lookup.isMasked(entry.path, entry.scope),
+            entry => !isSensitivityComparable(entry.sensitivity),
           ) || (descriptor.access?.maskedColumns?.length ?? 0) > 0;
         if (hasIncomparable) {
           issues.push(

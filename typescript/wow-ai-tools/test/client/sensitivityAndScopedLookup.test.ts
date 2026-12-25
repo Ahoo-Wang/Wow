@@ -40,6 +40,11 @@ import {
 } from '../../src/client/descriptorValidation.js';
 import { enrichClientError } from '../../src/client/errorHints.js';
 import {
+  isConfidentialSensitivity,
+  isSensitivityAggregatable,
+  isSensitivityComparable,
+} from '../../src/client/fieldLookup.js';
+import {
   confidentialPathsOf,
   readableMetrics,
 } from '../../src/client/redact.js';
@@ -181,12 +186,26 @@ describe('fail-closed sensitivity rule (TB-2)', () => {
     );
 
     // Unnamed model-wide search (omitted or empty fields) is refused when the
-    // model has any non-comparable, unknown-level, or masked field.
+    // model has a sealed/unknown-level field alone (without maskedColumns).
+    const sealedOnlyDescriptor = descriptorWith({
+      fields: [
+        field('state.name'),
+        field('state.sealedCode', {
+          sensitivity: {
+            level: 'sealed',
+            comparable: true,
+            aggregatable: true,
+          },
+        }),
+      ],
+      access: undefined,
+    });
+    const sealedOnlyLookup = buildFieldLookup(sealedOnlyDescriptor);
     expect(
       validateFilterExpression(
         { op: FilterOperator.SEARCH, query: 'Ada' },
-        descriptor,
-        lookup,
+        sealedOnlyDescriptor,
+        sealedOnlyLookup,
       ),
     ).toEqual([
       'Model-wide search is unavailable because the model contains protected or masked fields; name searchable fields explicitly.',
@@ -194,22 +213,51 @@ describe('fail-closed sensitivity rule (TB-2)', () => {
     expect(
       validateFilterExpression(
         { op: FilterOperator.SEARCH, query: 'Ada', fields: [] },
-        descriptor,
-        lookup,
+        sealedOnlyDescriptor,
+        sealedOnlyLookup,
+      ),
+    ).toEqual([
+      'Model-wide search is unavailable because the model contains protected or masked fields; name searchable fields explicitly.',
+    ]);
+
+    // Unnamed model-wide search is also refused when access.maskedColumns is
+    // non-empty alone (with no sensitive fields at all).
+    const maskedOnlyDescriptor = descriptorWith({
+      fields: [field('state.name')],
+      access: { scoped: true, maskedColumns: ['state.taxId'] },
+    });
+    const maskedOnlyLookup = buildFieldLookup(maskedOnlyDescriptor);
+    expect(
+      validateFilterExpression(
+        { op: FilterOperator.SEARCH, query: 'Ada' },
+        maskedOnlyDescriptor,
+        maskedOnlyLookup,
+      ),
+    ).toEqual([
+      'Model-wide search is unavailable because the model contains protected or masked fields; name searchable fields explicitly.',
+    ]);
+    expect(
+      validateFilterExpression(
+        { op: FilterOperator.SEARCH, query: 'Ada', fields: [] },
+        maskedOnlyDescriptor,
+        maskedOnlyLookup,
       ),
     ).toEqual([
       'Model-wide search is unavailable because the model contains protected or masked fields; name searchable fields explicitly.',
     ]);
 
     // A descriptor with an omitted sensitivity.level on { comparable: true, aggregatable: true }
-    // also fails closed on filter, search, and aggregation.
+    // also fails closed on predicates, filter, unnamed search, and aggregation (access: undefined).
+    const omittedLevel = { comparable: true, aggregatable: true } as never;
+    expect(isConfidentialSensitivity(omittedLevel)).toBe(true);
+    expect(isSensitivityComparable(omittedLevel)).toBe(false);
+    expect(isSensitivityAggregatable(omittedLevel)).toBe(false);
     const missingLevelDescriptor = descriptorWith({
       fields: [
         field('state.name'),
-        field('state.opaque', {
-          sensitivity: { comparable: true, aggregatable: true } as never,
-        }),
+        field('state.opaque', { sensitivity: omittedLevel }),
       ],
+      access: undefined,
     });
     const missingLevelLookup = buildFieldLookup(missingLevelDescriptor);
     expect(
