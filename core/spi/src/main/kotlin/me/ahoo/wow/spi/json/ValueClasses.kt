@@ -167,13 +167,14 @@ internal object ValueClasses {
     private class Named(val member: AnnotatedMember, val held: JavaType)
 
     /**
-     * [property] as Jackson is given it for a value within a value class of that property, which holds a [held]: from
-     * there on it is told what the property's `@JsonTypeInfo` is of ([namedBy]), since the property's own type tells no
-     * value class within from another of the same class around it.
+     * [property] as Jackson is given it for a value within a value class of that property, which holds a [held] when
+     * the property's `@JsonTypeInfo` names that value class (null otherwise): from there on it is told what the
+     * property's `@JsonTypeInfo` is of ([namedBy]), since the property's own type tells no value class within from
+     * another of the same class around it.
      */
-    private class Within(property: BeanProperty, val held: JavaType) : BeanProperty by property
+    private class Within(property: BeanProperty, val held: JavaType?) : BeanProperty by property
 
-    private fun BeanProperty?.within(held: JavaType): BeanProperty? = this?.let { Within(it, held) }
+    private fun BeanProperty?.within(held: JavaType?): BeanProperty? = this?.let { Within(it, held) }
 
     /**
      * The member of [property] whose `@JsonTypeInfo` is of the [held] value of the value class [type]: of a property
@@ -185,8 +186,9 @@ internal object ValueClasses {
         val member = property?.member ?: return null
         return when {
             isSubtypeAt(property, type) -> null
-            ((property as? Within)?.held ?: property.type).reaches(type, ctxt.typeFactory) -> Named(member, held)
-            property is Within -> null
+            property is Within ->
+                if (property.held?.reaches(type, ctxt.typeFactory) == true) Named(member, held) else null
+            property.type.reaches(type, ctxt.typeFactory) -> Named(member, held)
             ctxt.annotationIntrospector.findPolymorphicTypeInfo(ctxt.config, member) == null -> null
             // Its getter keeps the type arguments, which the Kotlin module leaves out of the value class.
             valueClassOf(member) == type.rawClass -> Named(member, property.type)
@@ -230,8 +232,11 @@ internal object ValueClasses {
         return (declared?.classifier as? KClass<*>)?.java?.takeIf { it.isValueClass() }
     }
 
-    /** The type that a `@JsonTypeInfo` of this property is of. */
-    private fun BeanProperty.named(): JavaType = if (type.holdsOthers()) type.contentType else type
+    /** The type that a `@JsonTypeInfo` of this property is of; null inside a value class it does not name. */
+    private fun BeanProperty.named(): JavaType? {
+        val declared = if (this is Within) held ?: return null else type
+        return if (declared.holdsOthers()) declared.contentType else declared
+    }
 
     /** Whether a `@JsonTypeInfo` of a property of this type is of what it contains, not of itself. */
     private fun JavaType.holdsOthers(): Boolean = isContainerType || isReferenceType
@@ -314,7 +319,7 @@ internal object ValueClasses {
                     ?.forProperty(ctxt, property),
                 contentTypeId = contentTypeId?.forProperty(ctxt, property),
                 isSubtype = isSubtypeAt(property, type) || ctxt.findTypeSerializer(type) != null,
-                property = property.within(held),
+                property = property.within(held.takeIf { named != null }),
             )
         }
 
@@ -541,7 +546,7 @@ internal object ValueClasses {
                 typeId = (named?.let { ctxt.findPropertyTypeDeserializer(held, it.member) } ?: ctxt.findTypeDeserializer(held))
                     ?.forProperty(property),
                 isSubtype = isSubtypeAt(property, type) || ctxt.findTypeDeserializer(type) != null,
-                property = property.within(held),
+                property = property.within(held.takeIf { named != null }),
             )
         }
 

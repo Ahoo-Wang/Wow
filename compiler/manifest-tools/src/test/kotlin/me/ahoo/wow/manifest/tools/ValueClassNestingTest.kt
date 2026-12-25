@@ -801,6 +801,23 @@ class ValueClassNestingTest {
     annotation class Named
 
     /** The same, which lists the subtypes, as a schema of them asks. */
+    @JvmInline
+    value class Codes(val all: List<Long>)
+
+    @JvmInline
+    value class Groups(val all: List<Codes>)
+
+    @JvmInline
+    value class Tags(val all: List<Any>)
+
+    @JvmInline
+    value class TagGroups(val all: List<Tags>)
+
+    sealed interface Shape
+
+    @JvmInline
+    value class GroupShape(val all: List<Codes>) : Shape
+
     @Target(AnnotationTarget.FIELD)
     @JacksonAnnotationsInside
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "t")
@@ -810,7 +827,27 @@ class ValueClassNestingTest {
     )
     annotation class Listed
 
+    @Target(AnnotationTarget.FIELD)
+    @JacksonAnnotationsInside
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "t")
+    @JsonSubTypes(JsonSubTypes.Type(GroupShape::class, name = "groups"))
+    annotation class ShapeListed
+
+    @Target(AnnotationTarget.FIELD)
+    @JacksonAnnotationsInside
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "t")
+    @JsonSubTypes(JsonSubTypes.Type(Given::class, name = "given"))
+    annotation class GivenListed
+
     data class OfBareBox(@field:Listed val v: Bare, @field:Listed val a: List<Bare>, @field:Listed val n: Bare?)
+    data class OfGivenGroups(
+        @field:GivenListed val v: Given<Groups>,
+        @field:GivenListed val all: List<Given<Groups>>,
+    )
+
+    data class OfGivenTagGroups(@field:GivenListed val v: Given<TagGroups>)
+    data class OfGroupShape(@field:ShapeListed val v: Shape)
+    data class OfGivenBoxItems(@field:GivenListed val v: Given<Box<Items>>)
     data class OfBareText(@field:Named val v: BareOfText)
     data class OfBareTexts(@field:Named val v: List<BareOfText>)
     data class OfBareTextByKey(@field:Named val v: Map<String, BareOfText>)
@@ -845,6 +882,17 @@ class ValueClassNestingTest {
             BareBox::class.java,
             places = listOf("${OfBareBox::class.java.name}#a"),
         ),
+        kept(
+            OfGivenGroups(Given(Groups(listOf(Codes(listOf(7L))))), listOf(Given(Groups(listOf(Codes(listOf(7L))))))),
+            Given::class.java,
+            places = listOf("${OfGivenGroups::class.java.name}#all"),
+        ),
+        kept(
+            OfGivenTagGroups(Given(TagGroups(listOf(Tags(listOf(5000000000L, "x")))))),
+            Given::class.java,
+        ),
+        kept(OfGroupShape(GroupShape(listOf(Codes(listOf(7L))))), GroupShape::class.java),
+        kept(OfGivenBoxItems(Given(Box(Items(listOf(Item("s")))))), Given::class.java),
         refused(OfBareText(BareText("a")), BareText::class.java, NOT_READ),
         refused(OfBareTexts(listOf(BareText("a"))), BareText::class.java, NOT_READ),
         refused(OfBareTextByKey(mapOf("a" to BareText("a"))), BareText::class.java, NOT_READ),

@@ -293,12 +293,28 @@ class ValueClassNestingTest {
     @JvmInline
     value class BareLines(val all: List<Bare>) : List<Bare> by all
 
+    @JvmInline
+    value class Codes(val all: List<Long>)
+
+    @JvmInline
+    value class Groups(val all: List<Codes>)
+
+    @JvmInline
+    value class Tags(val all: List<Any>)
+
+    @JvmInline
+    value class TagGroups(val all: List<Tags>)
+
+    @JvmInline
+    value class GroupShape(val all: List<Codes>) : Bare
+
     @Target(AnnotationTarget.FIELD, AnnotationTarget.FUNCTION)
     @JacksonAnnotationsInside
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "t")
     @JsonSubTypes(
         JsonSubTypes.Type(Given::class, name = "given"),
         JsonSubTypes.Type(BareOne::class, name = "one"),
+        JsonSubTypes.Type(GroupShape::class, name = "groups"),
         JsonSubTypes.Type(Lister::class, name = "lister"),
         JsonSubTypes.Type(AnyLister::class, name = "any"),
     )
@@ -315,6 +331,12 @@ class ValueClassNestingTest {
     class OfGivenAnyLists(@field:ByClass val v: Map<String, ArrayList<Given<ByKey<Any>>>>) : ValueClassesTest.Holder()
     class OfBoxedGivenAny(@field:Named val v: List<Box<Given<Values<Any>>>>) : ValueClassesTest.Holder()
     class OfValuesGivenAny(@field:Named val v: List<Values<Given<Values<Any>>>>) : ValueClassesTest.Holder()
+    class OfGivenGroups(@field:Named val v: Given<Groups>, @field:Named val all: List<Given<Groups>>) :
+        ValueClassesTest.Holder()
+
+    class OfGivenTagGroups(@field:Named val v: Given<TagGroups>) : ValueClassesTest.Holder()
+    class OfGroupShape(@field:Named val v: Bare) : ValueClassesTest.Holder()
+    class OfGivenBoxItems(@field:Named val v: Given<Box<Items>>) : ValueClassesTest.Holder()
 
     /** The JVM holds it as a list, of which the setter keeps the argument. */
     class OfBodyGivenAny : ValueClassesTest.Holder() {
@@ -440,6 +462,35 @@ class ValueClassNestingTest {
                 "one that is a list",
                 OfBareLines(BareLines(bares), listOf(BareLines(bares))),
                 """{"v":[{"t":"one","n":"x"}],"all":[[{"t":"one","n":"x"}]]}""",
+            ),
+        ).map { it.test() }
+    }
+
+    @TestFactory
+    fun `a type id that a property gives names no nested value class inside a @JsonValue member or subtype`():
+        List<DynamicTest> {
+        val groups = Groups(listOf(Codes(listOf(7L))))
+        val tagGroups = TagGroups(listOf(Tags(listOf(5000000000L, "x"))))
+        return listOf(
+            trip(
+                "nested value classes in a @JsonValue member",
+                OfGivenGroups(Given(groups), listOf(Given(groups))),
+                """{"v":["given",[[7]]],"all":[["given",[[7]]]]}""",
+            ),
+            trip(
+                "nested value classes of any value in a @JsonValue member",
+                OfGivenTagGroups(Given(tagGroups)),
+                """{"v":["given",[[5000000000,"x"]]]}""",
+            ),
+            trip(
+                "nested value classes in a value-class subtype",
+                OfGroupShape(GroupShape(listOf(Codes(listOf(7L))))),
+                """{"v":["groups",[[7]]]}""",
+            ),
+            trip(
+                "boxed value class of items in a @JsonValue member",
+                OfGivenBoxItems(Given(Box(Items(listOf(item))))),
+                """{"v":["given",[{"sku":"s"}]]}""",
             ),
         ).map { it.test() }
     }
