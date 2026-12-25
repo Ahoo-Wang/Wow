@@ -166,6 +166,29 @@ class FailureMessageValuesTest {
         }
     }
 
+    @Test
+    fun `a 200 Manifest that does not read names its failure class, never body values (#11022)`() {
+        val peer = FakePeer()
+        try {
+            peer.reply(
+                Reply(200, mapOf("Content-Type" to "application/json"), """{"format":"$SECRET"}""".toByteArray()),
+            )
+            val client = WowClient.openService(
+                "basket-service",
+                EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+                WowClientOptions(manifestPeers = setOf("mail")),
+            )
+            val problem = runCatching {
+                runBlocking { client.manifestOf("mail", Caller.of(tenantId = "t")) }
+            }.exceptionOrNull() as WowProblemException
+            problem.message.assert().contains("The Manifest of mail").contains("IllegalArgumentException")
+                .doesNotContain(SECRET)
+            FailureReasons.DEFAULT.reasonOf(problem).assert().doesNotContain(SECRET)
+        } finally {
+            peer.close()
+        }
+    }
+
     private companion object {
         const val SECRET = "password=hunter2"
     }

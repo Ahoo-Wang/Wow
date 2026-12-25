@@ -72,6 +72,7 @@ class PeerProblem(
      * service passed on a peer's status alone (`http.404`) (#10541).
      */
     val serviceCode: String? = code,
+    private val suppressedFailures: List<Throwable> = emptyList(),
 ) {
     /**
      * Whether the client sends a command answered so again itself, with its request id: never a 504, nor a gateway's
@@ -137,6 +138,24 @@ class PeerProblem(
     val retriesQuery: Boolean
         get() = retry != RetryAdvice.NONE && code != FrameworkCodes.QUERY_MIN_VERSION_NOT_REACHED && !fromGateway
 
+    /** This problem with [failure] attached as a suppressed failure on the exception [exception] creates (#11022). */
+    internal fun suppressing(failure: Throwable): PeerProblem = PeerProblem(
+        status = status,
+        code = code,
+        detail = detail,
+        result = result,
+        retry = retry,
+        retryAfter = retryAfter,
+        version = version,
+        cause = cause,
+        title = title,
+        violations = violations,
+        extensions = extensions,
+        challenges = challenges,
+        serviceCode = serviceCode,
+        suppressedFailures = suppressedFailures + failure,
+    )
+
     /**
      * The exception of this problem for [what] was asked: a [CommandRejectedException] for a command's rejection,
      * else a [WowProblemException] with its [violations], its code the service's ([serviceCode]), else the status alone
@@ -163,7 +182,7 @@ class PeerProblem(
             relayed = true,
             challenges = challenges,
             requestId = requestId,
-        )
+        ).apply { suppressedFailures.forEach(::addSuppressed) }
     }
 
     @InternalWowApi

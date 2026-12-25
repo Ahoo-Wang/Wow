@@ -13,7 +13,12 @@
 
 package me.ahoo.wow.client
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.caller.Caller
@@ -22,6 +27,7 @@ import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.ListQuery
@@ -35,7 +41,10 @@ import me.ahoo.wow.spi.call.OutgoingCall
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import java.io.IOException
+import java.net.ConnectException
 import java.net.URI
+import java.net.http.HttpTimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -435,4 +444,170 @@ class UnansweredRequestsTest {
                 newer.close()
             }
         }
+
+    @Test
+    fun `a credential or resolver throwing after an open attempt keeps the open outcome with its request id and suppressed failure (#11022)`() {
+        val failures: List<() -> Throwable> = listOf(
+            { IllegalStateException("token renewal failed") },
+            { IOException("token endpoint reset") },
+            { HttpTimeoutException("token endpoint timed out") },
+            { CancellationException("foreign renewal cancelled") },
+            { NotImplementedError("unimplemented credential") },
+        )
+        leavesOpen.forEach { (firstReply, expectedCode) ->
+            failures.forEach { makeFailure ->
+                listOf("credential", "resolver").forEach { source ->
+                    listOf("wait", "send", "stream").forEach { call ->
+                        val thrown = makeFailure()
+                        val credCalls = AtomicInteger()
+                        val resolverCalls = AtomicInteger()
+                        val credential = UserCredential {
+                            if (source == "credential" && credCalls.getAndIncrement() >= 1) throw thrown
+                            emptyMap()
+                        }
+                        val resolver = object : EndpointResolver {
+                            override suspend fun resolve(context: String, port: Port): URI? = null
+
+                            override suspend fun resolveAll(context: String, port: Port): List<URI> {
+                                if (source == "resolver" && resolverCalls.getAndIncrement() >= 1) throw thrown
+                                return listOf(peer.base)
+                            }
+
+                            override suspend fun reaches(context: String, port: Port): Boolean = true
+                        }
+                        peer.taken.clear()
+                        peer.reply(firstReply)
+                        val commands = client(
+                            attempts = 2,
+                            endpoints = resolver,
+                            mode = ClientMode.User(credential),
+                        ).commands
+                        val failure = caught<WowProblemException> {
+                            runBlocking {
+                                when (call) {
+                                    "wait" -> commands.wait(deliver())
+                                    "send" -> commands.send(deliver())
+                                    else -> commands.stream(deliver()).toList()
+                                }
+                            }
+                        }
+                        val label = "$expectedCode/$source/$call/${thrown.javaClass.simpleName}"
+                        val sentId = peer.taken.single().headers["Wow-Request-Id"]
+                        failure.code.assert().describedAs(label).isEqualTo(expectedCode)
+                        failure.retry.assert().describedAs(label).isEqualTo(RetryAdvice.SAME_REQUEST)
+                        failure.requestId.assert().describedAs(label).isEqualTo(sentId)
+                        failure.suppressed.single().assert().describedAs(label).isSameAs(thrown)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a credential or resolver throwing on the first attempt leaves as the same exception with nothing sent (#11022)`() {
+        val failures: List<() -> Throwable> = listOf(
+            { IllegalStateException("token renewal failed") },
+            { IOException("token endpoint reset") },
+            { HttpTimeoutException("token endpoint timed out") },
+            { ConnectException("token endpoint refused") },
+            { NotImplementedError("unimplemented") },
+        )
+        failures.forEach { makeFailure ->
+            listOf("credential", "resolver").forEach { source ->
+                val thrown = makeFailure()
+                var shouldThrow = true
+                val credential = UserCredential {
+                    if (source == "credential" && shouldThrow) throw thrown
+                    emptyMap()
+                }
+                val resolver = object : EndpointResolver {
+                    override suspend fun resolve(context: String, port: Port): URI? = null
+
+                    override suspend fun resolveAll(context: String, port: Port): List<URI> {
+                        if (source == "resolver" && shouldThrow) throw thrown
+                        return listOf(peer.base)
+                    }
+
+                    override suspend fun reaches(context: String, port: Port): Boolean = true
+                }
+                peer.taken.clear()
+                val commands = client(attempts = 2, endpoints = resolver, mode = ClientMode.User(credential)).commands
+                val actual = runCatching { runBlocking { commands.wait(deliver()) } }.exceptionOrNull()
+                actual.assert().describedAs("$source/${thrown.javaClass.simpleName}").isSameAs(thrown)
+                peer.taken.assert().isEmpty()
+
+                // A credential HttpTimeoutException on the first attempt must not silence the healthy peer node.
+                if (source == "credential" && thrown is HttpTimeoutException) {
+                    shouldThrow = false
+                    peer.reply(Reply.json(resultOf(ref)))
+                    runBlocking { commands.wait(deliver()) }.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+                    peer.taken.assert().hasSize(1)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `caller cancellation, fatal errors, query retries, and resolver misuse still propagate after an open attempt (#11022)`():
+        Unit = runBlocking {
+        // 1. Caller cancellation while second credential call is suspended propagates as cancellation.
+        val secondAttempt = CompletableDeferred<Unit>()
+        val credCalls = AtomicInteger()
+        val suspendingCred = UserCredential {
+            if (credCalls.getAndIncrement() >= 1) {
+                secondAttempt.complete(Unit)
+                awaitCancellation()
+            }
+            emptyMap()
+        }
+        peer.taken.clear()
+        peer.reply(cut)
+        val commands = client(attempts = 2, mode = ClientMode.User(suspendingCred)).commands
+        var caughtProblem: Throwable? = null
+        val job = launch {
+            try {
+                commands.wait(deliver())
+            } catch (problem: WowProblemException) {
+                caughtProblem = problem
+            }
+        }
+        secondAttempt.await()
+        job.cancelAndJoin()
+        job.isCancelled.assert().isTrue()
+        caughtProblem.assert().isNull()
+
+        // 2. Fatal error on retry after an open attempt propagates raw.
+        val fatal = OutOfMemoryError("heap")
+        val fatalCalls = AtomicInteger()
+        val fatalCred = UserCredential {
+            if (fatalCalls.getAndIncrement() >= 1) throw fatal
+            emptyMap()
+        }
+        peer.taken.clear()
+        peer.reply(cut)
+        runCatching { client(attempts = 2, mode = ClientMode.User(fatalCred)).commands.wait(deliver()) }
+            .exceptionOrNull().assert().isSameAs(fatal)
+
+        // 3. Query retry where credential throws after a cut attempt still throws the credential failure raw.
+        val queryFailure = IllegalStateException("query token failed")
+        val queryCalls = AtomicInteger()
+        val queryCred = UserCredential {
+            if (queryCalls.getAndIncrement() >= 1) throw queryFailure
+            emptyMap()
+        }
+        peer.taken.clear()
+        peer.reply(cut)
+        val boxes = client(attempts = 2, mode = ClientMode.User(queryCred)).queries
+            .of(Caller.of(tenantId = "t1")).snapshots(BOX)
+        runCatching { boxes.list(ListQuery(MatchAllFilter)).toList() }
+            .exceptionOrNull().assert().isSameAs(queryFailure)
+
+        // 4. Resolver returning null (reaches == false) on a later lookup still ends as Misuse.State.
+        val lookupCalls = AtomicInteger()
+        val nullLater = EndpointResolver { _, _ -> if (lookupCalls.getAndIncrement() == 0) peer.base else null }
+        peer.taken.clear()
+        peer.reply(cut)
+        runCatching { client(attempts = 2, endpoints = nullLater).commands.wait(deliver()) }
+            .exceptionOrNull().assert().isInstanceOf(Misuse.State::class.java)
+    }
 }

@@ -182,8 +182,8 @@ internal class HttpTransport(
      * bounded by the request's timeout ([boundOf]): the JDK's own ends once the response's head is in (#6807).
      */
     suspend fun exchange(request: PeerRequest, kind: Exchange): Answer<ByteArray> =
-        withRetries(request, kind) { base ->
-            val http = build(request, base, JSON_ACCEPT)
+        withRetries(request, kind) { base, credentials ->
+            val http = build(request, base, JSON_ACCEPT, credentials)
             val head = HeadMark(HttpResponse.BodyHandlers.ofPublisher())
             within(request, boundOf(request), head, { client.sendAsync(http, head) }) { response, body ->
                 val status = response.statusCode()
@@ -232,10 +232,10 @@ internal class HttpTransport(
         onLines: (Flow<String>) -> T,
         onNonEventStream: suspend (Int, HttpHeaders, Publisher<List<ByteBuffer>>) -> Answer<T>,
     ): Answer<T> =
-        withRetries(request, kind) { base ->
+        withRetries(request, kind) { base, credentials ->
             val sent = TimeSource.Monotonic.markNow()
             val bound = boundOf(request)
-            val http = build(request, base, EVENT_STREAM)
+            val http = build(request, base, EVENT_STREAM, credentials)
             val head = HeadMark(HttpResponse.BodyHandlers.ofPublisher())
             within(request, bound, head, { client.sendAsync(http, head) }) { response, body ->
                 val status = response.statusCode()
@@ -376,10 +376,11 @@ internal class HttpTransport(
      * the command's outcome is settled as a duplicate or a commit; what that attempt meets is the request's end, as
      * [endOf] says. With no other live node it fails once, as the problem its [kind] gives it (#6809).
      */
+    @Suppress("TooGenericExceptionCaught") // Any non-fatal, non-misuse failure after an open attempt keeps it open.
     private suspend fun <T> withRetries(
         request: PeerRequest,
         kind: Exchange,
-        attempt: suspend (base: String) -> Answer<T>,
+        attempt: suspend (base: String, credentials: Map<String, String>) -> Answer<T>,
     ): Answer<T> {
         var attempts = 1
         // The problem of an attempt that left the outcome open, kept over attempts after it that say nothing of it: the
@@ -387,57 +388,53 @@ internal class HttpTransport(
         var open: Answer.Problem? = null
         // The nodes that took the request and went silent on it: the attempt after the first is the request's last.
         val silentOnIt = HashSet<String>()
-        while (true) {
-            val last = silentOnIt.isNotEmpty()
-            val targets = targetsOf(request.context, except = silentOnIt)
-            // No other live node: the request is not sent again to the silent one.
-            if (last && targets.isEmpty()) return checkNotNull(open)
-            val answer = try {
-                failover(request, targets, silentOnIt, attempt)
-            } catch (failure: IOException) {
-                if (failure.unsent()) {
-                    // A connection that was not made sent nothing: refused, or not answered in time.
-                    val wait = waitAfter(attempts, last, null)
-                        ?: return open ?: unreached(request, failure)
+        try {
+            while (true) {
+                val last = silentOnIt.isNotEmpty()
+                val targets = targetsOf(request.context, except = silentOnIt)
+                // No other live node: the request is not sent again to the silent one.
+                if (last && targets.isEmpty()) return checkNotNull(open)
+                // Asked once per attempt, outside failover's IOException catch, so a failing credential is never
+                // mistaken for a peer's transport failure (#11022).
+                val credentials = credentialHeadersOf(request, targets)
+                val answer = try {
+                    failover(request, targets, silentOnIt) { base -> attempt(base, credentials) }
+                } catch (failure: IOException) {
+                    if (failure.unsent()) {
+                        // A connection that was not made sent nothing: refused, or not answered in time.
+                        val wait = waitAfter(attempts, last, null)
+                            ?: return open ?: unreached(request, failure)
+                        delay(wait)
+                        attempts++
+                        continue
+                    }
+                    // Sent and not answered: the problem its kind says, retried as an answered one is.
+                    Answer.Problem(kind.unanswered(request, failure)).also { open = it }
+                }
+                val retryable = retryableOf(answer, kind)
+                if (retryable != null) {
+                    open = OpenOutcome.openAfter(open, retryable, kind)
+                    val wait = waitAfter(attempts, last, retryable.problem.retryAfter)
+                        ?: return OpenOutcome.endOf(answer, open)
                     delay(wait)
                     attempts++
                     continue
                 }
-                // Sent and not answered: the problem its kind says, retried as an answered one is.
-                Answer.Problem(kind.unanswered(request, failure)).also { open = it }
+                return OpenOutcome.endOf(answer, open)
             }
-            if (answer is Answer.Problem && kind.retries(answer.problem)) {
-                open = openAfter(open, answer, kind)
-                val wait = waitAfter(attempts, last, answer.problem.retryAfter) ?: return endOf(answer, open)
-                delay(wait)
-                attempts++
-                continue
-            }
-            return endOf(answer, open)
+        } catch (failure: Throwable) {
+            return OpenOutcome.endedBy(open, failure)
         }
     }
 
-    /** The first problem that leaves a command's outcome open: [open], else [answer] where that attempt may be done. */
-    private fun openAfter(open: Answer.Problem?, answer: Answer.Problem, kind: Exchange): Answer.Problem? =
-        open ?: answer.takeIf { kind == Exchange.COMMAND && it.problem.mayHaveCommitted }
+    /** [answer] when it is a problem [kind] retries; null otherwise. */
+    private fun retryableOf(answer: Answer<*>, kind: Exchange): Answer.Problem? =
+        (answer as? Answer.Problem)?.takeIf { kind.retries(it.problem) }
 
-    /**
-     * What a request whose last attempt [answer]ed ends as: that answer, unless an attempt before it left the outcome
-     * [open], one a retry with the same request id settles. Then it is open until an answer says what came of it
-     * ([PeerProblem.tellsOutcome]): that attempt's problem, still unknown (#6806), also where this one says that it
-     * committed nothing itself. One that leaves the outcome unknown itself ([PeerProblem.mayHaveCommitted]), to be
-     * asked for again with the same id, ends it as it is. A stream is handed on with what is [open], as its last result
-     * is yet to come ([Answer.Ok.open]).
-     */
-    private fun <T> endOf(answer: Answer<T>, open: Answer.Problem?): Answer<T> {
-        if (open?.problem?.retry != RetryAdvice.SAME_REQUEST) return answer
-        return when (answer) {
-            is Answer.Ok -> Answer.Ok(answer.value, open.problem)
-            is Answer.Problem -> {
-                val unknown = answer.problem.mayHaveCommitted && answer.problem.retry == RetryAdvice.SAME_REQUEST
-                if (answer.problem.tellsOutcome || unknown) answer else open
-            }
-        }
+    /** Credential headers forwarded in user mode when there is a target to call; empty otherwise. */
+    private suspend fun credentialHeadersOf(request: PeerRequest, targets: List<String>): Map<String, String> {
+        if (targets.isEmpty()) return emptyMap()
+        return (mode as? ClientMode.User)?.credential?.headers(request.caller).orEmpty()
     }
 
     /**
@@ -542,7 +539,12 @@ internal class HttpTransport(
     /** The next target of each context, so the requests rotate through its targets. */
     private val turns = ConcurrentHashMap<String, AtomicInteger>()
 
-    private suspend fun build(request: PeerRequest, base: String, accept: String): HttpRequest {
+    private suspend fun build(
+        request: PeerRequest,
+        base: String,
+        accept: String,
+        credentials: Map<String, String>,
+    ): HttpRequest {
         val builder = HttpRequest.newBuilder(URI.create(base + request.path))
             .timeout(boundOf(request).toJavaDuration())
             .header(ACCEPT, accept)
@@ -551,9 +553,7 @@ internal class HttpTransport(
                 mode.service?.let { builder.header(WowHeaders.SERVICE, it) }
                 request.call?.let { builder.header(WowHeaders.CALL, CallWires.encode(it)) }
             }
-            is ClientMode.User -> mode.credential.headers(
-                request.caller
-            ).forEach { (name, value) -> builder.header(name, value) }
+            is ClientMode.User -> credentials.forEach { (name, value) -> builder.header(name, value) }
         }
         // What the request says itself goes out once, over what the credential forwards: of two request ids the service
         // takes the first, and an exception names the request's own (#10682).
