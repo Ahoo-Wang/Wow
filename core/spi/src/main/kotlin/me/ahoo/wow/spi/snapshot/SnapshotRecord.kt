@@ -22,6 +22,41 @@ import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.schedule.ScheduleRule
 
 /**
+ * The compare-and-set tag of a stored snapshot row ([SnapshotRebuildStore.rewrite]): its [version], its claim [epoch],
+ * its [schemaFingerprint], and its [staleVersion] (so a stale mark made after the read refuses the write).
+ *
+ * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+ */
+@WowSpi
+@Poko
+class SnapshotTag @InternalWowApi constructor(
+    val version: Int,
+    val epoch: Int,
+    val schemaFingerprint: String,
+    /** In the tag, so that a mark made after the read refuses the write. */
+    val staleVersion: Int? = null,
+) {
+    init {
+        require(version >= 1) { "A snapshot's version starts at 1." }
+        require(epoch >= 0) { "A snapshot's claim epoch is never negative." }
+        require(schemaFingerprint.isNotBlank()) { "A snapshot tag needs its state's schema fingerprint." }
+        require(staleVersion == null || staleVersion >= 1) { "A stale version starts at 1." }
+    }
+
+    companion object {
+        /** A SnapshotTag of the given fields; parameters added later come last, with a default. */
+        @JvmStatic
+        @JvmOverloads
+        fun of(
+            version: Int,
+            epoch: Int,
+            schemaFingerprint: String,
+            staleVersion: Int? = null,
+        ): SnapshotTag = SnapshotTag(version, epoch, schemaFingerprint, staleVersion)
+    }
+}
+
+/**
  * An aggregate's latest committed state as the snapshot store keeps it: a cache derived from the log, never a fact.
  *
  * - [version] is the version of the last event stream folded into [state];
@@ -44,6 +79,8 @@ import me.ahoo.wow.api.schedule.ScheduleRule
  *   that created it; each null when that stream's caller was anonymous. Both are queryable system fields.
  * - [schedules] are the schedules the aggregate keeps, each rule by its key: those its streams set
  *   (`wow.schedule.ScheduleSet`) and did not cancel (`wow.schedule.ScheduleCancelled`), fired or not; a deleted aggregate keeps none.
+ * - [epoch] is the table's claim epoch under which the snapshot was written (0 when unclaimed or imported);
+ * - [staleVersion] is the read-only stale mark version stored on the row, populated on load and ignored on write.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -63,10 +100,15 @@ class SnapshotRecord @InternalWowApi constructor(
     val firstOperator: Operator? = null,
     val schedules: Map<String, ScheduleRule> = emptyMap(),
     val stateRevision: Int = 1,
+    val epoch: Int = 0,
+    /** Read-only stale mark version populated on load; ignored by writes. */
+    val staleVersion: Int? = null,
 ) {
     init {
         require(version >= 1) { "A snapshot's version starts at 1: it folds at least one event stream." }
         require(stateRevision >= 1) { "A snapshot's state revision starts at 1." }
+        require(epoch >= 0) { "A snapshot's claim epoch is never negative." }
+        require(staleVersion == null || staleVersion >= 1) { "A stale version starts at 1." }
         require(schemaFingerprint.isNotBlank()) { "A snapshot needs its state's schema fingerprint." }
         require(state.isNotBlank()) { "A snapshot needs a state." }
         require(firstEventTime <= lastEventTime) { "The first event is not committed after the last one." }
@@ -78,6 +120,9 @@ class SnapshotRecord @InternalWowApi constructor(
      * a snapshot stale as it writes it ([SnapshotStore.save]), so a node that knows the fields rebuilds it from the log.
      */
     val incomplete: Boolean get() = WITHOUT in schemaFingerprint
+
+    /** The compare-and-set tag of this snapshot row ([SnapshotRebuildStore.rewrite]). */
+    val tag: SnapshotTag get() = SnapshotTag(version, epoch, schemaFingerprint, staleVersion)
 
     /** This SnapshotRecord with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
@@ -95,6 +140,8 @@ class SnapshotRecord @InternalWowApi constructor(
         firstOperator: Operator? = this.firstOperator,
         schedules: Map<String, ScheduleRule> = this.schedules,
         stateRevision: Int = this.stateRevision,
+        epoch: Int = this.epoch,
+        staleVersion: Int? = this.staleVersion,
     ): SnapshotRecord =
         SnapshotRecord(
             ref,
@@ -110,6 +157,8 @@ class SnapshotRecord @InternalWowApi constructor(
             firstOperator,
             schedules,
             stateRevision,
+            epoch,
+            staleVersion,
         )
 
     /**
@@ -121,7 +170,7 @@ class SnapshotRecord @InternalWowApi constructor(
         "SnapshotRecord(ref=$ref, version=$version, schemaFingerprint=$schemaFingerprint, " +
             "scope=$scope, deleted=$deleted, firstEventTime=$firstEventTime, lastEventTime=$lastEventTime, " +
             "access=${access.keys}, operator=$operator, firstOperator=$firstOperator, schedules=$schedules, " +
-            "stateRevision=$stateRevision)"
+            "stateRevision=$stateRevision, epoch=$epoch, staleVersion=$staleVersion)"
 
     companion object {
         /** What stands between the fingerprint of an [incomplete] snapshot's state and the names of its missing fields. */
@@ -145,6 +194,8 @@ class SnapshotRecord @InternalWowApi constructor(
             firstOperator: Operator? = null,
             schedules: Map<String, ScheduleRule> = emptyMap(),
             stateRevision: Int = 1,
+            epoch: Int = 0,
+            staleVersion: Int? = null,
         ): SnapshotRecord =
             SnapshotRecord(
                 ref,
@@ -160,6 +211,8 @@ class SnapshotRecord @InternalWowApi constructor(
                 firstOperator,
                 schedules,
                 stateRevision,
+                epoch,
+                staleVersion,
             )
     }
 }

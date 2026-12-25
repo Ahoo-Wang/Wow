@@ -148,7 +148,7 @@ abstract class SnapshotSubscriptionFixtures {
         @Volatile
         var afterSave: (suspend () -> Unit)? = null
 
-        override suspend fun save(snapshot: SnapshotRecord): Boolean {
+        override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
             saves += snapshot.version
             gate?.await()
             return delegate.save(snapshot).also { afterSave?.invoke() }

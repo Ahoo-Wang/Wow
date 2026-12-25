@@ -33,6 +33,7 @@ import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionStops
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -121,6 +122,10 @@ class SnapshotSubscription(
     private val writesInFlight: Int? = null,
     /** How the rebuilds of its own [views], when none are given, replay the log ([SharedStates.rebuild]). */
     gate: ReplayGate = ReplayGate.OPEN,
+    /** When given, stamps each saved snapshot with this node's current claim epoch for this store and aggregate type. */
+    private val epochOf: ((AggregateType) -> Int)? = null,
+    /** Whether this node's model membership is still live; false refuses saves and passing without retry. */
+    private val membershipHeld: () -> Boolean = { true },
 ) {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
     private val written = LruMap<AggregateRef, Written>(capacity)
@@ -133,6 +138,8 @@ class SnapshotSubscription(
         writeBatch,
         committers = writesInFlight ?: store.writesInFlight,
         catchUp = writesInFlight ?: maxOf(store.writesInFlight, store.catchUpWritesInFlight),
+        epochOf = epochOf,
+        membershipHeld = membershipHeld,
     )
 
     /**
@@ -219,16 +226,31 @@ class SnapshotSubscription(
         val stored = loads.load(ref)
         // A retried entry is saved even then: the row it reads may not be durable, and nothing covers it.
         if (stored != null && stored.version >= version && !entry.retried) {
-            // The node that wrote it may have ended before it marked the table: marked before the entry is passed.
-            writes.tableMarks.passing(stored)
-            // Save is version-guarded (no-op while stored.version >= version); remember stored.version to skip
-            // reloading on later entries up to it.
-            remember(ref, firstOf(stored, stream) ?: known, stored.version, generation)
+            passStored(ref, stream, stored, known, generation)
             return
         }
         val state = entry.state(stored)
         val first = known ?: state.first ?: firstOf(ref)
         save(snapshotOf(model, stream, state, first), partition, entry.retried, generation)
+    }
+
+    private suspend fun passStored(
+        ref: AggregateRef,
+        stream: EventStreamRecord,
+        stored: SnapshotRecord,
+        known: FirstCommit?,
+        generation: Long,
+    ) {
+        if (!membershipHeld()) {
+            throw StorageUnavailableException(
+                "Model membership is not held; deferring snapshot pass until a heartbeat succeeds.",
+            )
+        }
+        // The node that wrote it may have ended before it marked the table, or wrote at a lower epoch.
+        writes.tableMarks.passing(stored, epochOf?.invoke(ref.type) ?: 0)
+        // Save is version-guarded (no-op while stored.version >= version); remember stored.version to skip
+        // reloading on later entries up to it.
+        remember(ref, firstOf(stored, stream) ?: known, stored.version, generation)
     }
 
     /**

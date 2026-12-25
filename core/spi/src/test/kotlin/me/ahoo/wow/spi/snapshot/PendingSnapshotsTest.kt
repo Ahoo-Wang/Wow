@@ -34,6 +34,8 @@ class PendingSnapshotsTest {
 
     private fun ref(index: Int): AggregateRef = type.ref("tenant", "%06d".format(index))
 
+    private fun tag(index: Int): SnapshotTag = SnapshotTag(1, 0, "fp-$index")
+
     /** Scans a table of [size] keys, those [pending] says pending, recording the [steps]. */
     private suspend fun scan(
         size: Int,
@@ -44,8 +46,8 @@ class PendingSnapshotsTest {
         val from = last?.id?.toInt()
         steps += from to keys
         val next = (0 until size).drop(from?.plus(1) ?: 0).take(keys)
-        next.map { PendingSnapshots.Key(ref(it), pending(it)) }
-    }.map { it.id.toInt() }
+        next.map { PendingSnapshots.Key(ref(it), if (pending(it)) tag(it) else null) }
+    }.map { it.ref.id.toInt() }
 
     @Test
     fun `a table whose every snapshot is pending takes one step of the page's size`(): Unit = runBlocking {
@@ -91,7 +93,7 @@ class PendingSnapshotsTest {
         PendingSnapshots.scan(null, 2) { last, keys ->
             steps += last?.id?.toInt() to keys
             if (last == null) {
-                listOf(PendingSnapshots.Key(ref(0), pending = true), PendingSnapshots.Key(ref(1), pending = false))
+                listOf(PendingSnapshots.Key(ref(0), tag(0)), PendingSnapshots.Key(ref(1), null))
             } else {
                 null
             }
@@ -117,7 +119,7 @@ class PendingSnapshotsTest {
                     taken++
                     reading.complete(Unit)
                     runBlocking { release.await() }
-                    List(keys) { PendingSnapshots.Key(ref(it), pending = false) }
+                    List(keys) { PendingSnapshots.Key(ref(it), null) }
                 }
             }
         }

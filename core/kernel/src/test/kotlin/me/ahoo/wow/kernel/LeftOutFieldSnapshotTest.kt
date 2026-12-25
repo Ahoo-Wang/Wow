@@ -108,7 +108,7 @@ class LeftOutFieldSnapshotTest {
                     access = emptyMap(),
                     leftOut = committed.leftOut,
                 ),
-            ).assert().isTrue()
+            ).written.assert().isTrue()
         }
 
         /** Decides on the state and saves its snapshot: the total it saw, and the streams it read for it. */
@@ -162,7 +162,7 @@ class LeftOutFieldSnapshotTest {
         val row = snapshots.load(ref)!!
         val marked = row.schemaFingerprint.replace(Placed::class.java.name, type.name)
         marked.assert().isNotEqualTo(row.schemaFingerprint)
-        snapshots.rewrite(row.copyWith(schemaFingerprint = marked)).assert().isTrue()
+        snapshots.rewrite(row.copyWith(schemaFingerprint = marked), row.tag).assert().isTrue()
     }
 
     /** One discount is lost to the older node, not three hundred: it goes on from the snapshots it wrote itself. */
@@ -231,7 +231,8 @@ class LeftOutFieldSnapshotTest {
         nameInstead(GivingUp::class.java)
         val others = "OrderPlaced:com.old.Placed.discount, OrderPlaced:${GivingUp::class.java.name}.legacy"
         val row = snapshots.load(ref)!!
-        snapshots.rewrite(row.copyWith(schemaFingerprint = "${row.schemaFingerprint}, $others")).assert().isTrue()
+        snapshots.rewrite(row.copyWith(schemaFingerprint = "${row.schemaFingerprint}, $others"), row.tag)
+            .assert().isTrue()
         givingUp().look().assert().isEqualTo(10 to 1)
         fingerprint().assert().endsWith(" without $others")
     }

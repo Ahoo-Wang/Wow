@@ -277,7 +277,7 @@ class UnstartedNodeTest : ServiceNodeFixtures() {
                 groups: Set<String>,
                 membership: String,
             ): Member {
-                if (membership.endsWith("#access")) {
+                if (membership.endsWith("#model")) {
                     entering.complete(Unit)
                     enter.await()
                 }

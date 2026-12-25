@@ -29,41 +29,58 @@ import kotlin.coroutines.cancellation.CancellationException
  *   race or arrive out of order always leave the highest version;
  * - a snapshot never replaces one of a higher state revision ([SnapshotRecord.stateRevision]): a node
  *   of the older code, during a rolling upgrade or after a rollback began, does not overwrite what the newer code
- *   wrote. A store with [rebuilds] marks the stored snapshot stale instead, so the rebuild brings it up to the version
- *   the log holds;
- * - an incomplete snapshot ([SnapshotRecord.incomplete]) is stale from its write on: a store with [rebuilds] writes the
- *   snapshot and its stale mark, at the snapshot's version or a higher one it already carried, as one, so no reader and
- *   no crash finds the one without the other;
+ *   wrote. The store marks the stored snapshot stale and answers [SnapshotSaveOutcome.RefusedPending];
+ * - a snapshot that replaces a stored one with a lower claim epoch ([SnapshotRecord.epoch]) marks the row stale and
+ *   answers [SnapshotSaveOutcome.WrittenPending];
+ * - a refused snapshot at the same or lower version whose stored row is already stale, or has a strictly lower claim
+ *   epoch than a positive incoming epoch, marks the row stale and answers [SnapshotSaveOutcome.RefusedPending];
+ * - an incomplete snapshot ([SnapshotRecord.incomplete]) is stale from its write on: the store writes the snapshot and
+ *   its stale mark, at the snapshot's version or a higher one it already carried, as one, so no reader and no crash
+ *   finds the one without the other;
  * - [saveAll] saves several, each as [save] would, and says how each ended;
  * - [loadAll] loads several, each as [load] would;
  * - there is no delete: a deleted aggregate keeps its snapshot with [SnapshotRecord.deleted] set.
  *
- * What a backend must implement are the abstract members; [saveAll] and [loadAll] are optional optimizations whose
- * defaults are correct, and the rebuild control plane is an optional capability of its own port, [rebuilds].
+ * What a backend must implement are the abstract members ([save], [load], [rebuilds]); [saveAll] and [loadAll] are
+ * optional optimizations whose defaults are correct.
  */
 @WowSpi
 interface SnapshotStore {
     /**
-     * Stores [snapshot] if the store holds none for its ref, or holds a lower version of the same or a lower state
-     * revision; returns whether it was written. A snapshot of the same or a lower version is not written and is not an
-     * error. One of a higher version refused because the stored one is of a higher state revision marks the stored
-     * one stale ([SnapshotRebuildStore.markStale]) when the store has [rebuilds]; an [SnapshotRecord.incomplete] one
-     * that is written is marked stale by that very write.
+     * The store's snapshot rebuild control plane: every snapshot store provides it.
      */
-    suspend fun save(snapshot: SnapshotRecord): Boolean
+    val rebuilds: SnapshotRebuildStore
 
     /**
-     * Saves [snapshots], each exactly as [save] would (the version guard, a stale mark for a higher state revision and
-     * for an incomplete snapshot), and returns their outcomes in the same order: the snapshot subscription writes what
-     * it coalesced from a batch of entries with one call, so a backend may write them together to share the round trips.
-     * A batch that holds a ref more than once is applied as saving its snapshots in that order
-     * ([SnapshotSaveOutcome.rounds]). A snapshot the backend fails to save alone is [SnapshotSaveOutcome.Failed]; a
-     * failure of the whole call, the database unreachable say, is thrown. By default they are saved one by one.
+     * Stores [snapshot] if the store holds none for its ref, or holds a lower version of the same or a lower state
+     * revision, and returns its [SnapshotSaveOutcome] (never [SnapshotSaveOutcome.Failed]: failures are thrown).
+     *
+     * - Inserting over no row writes [snapshot] (stale at its version if incomplete) and answers
+     *   [SnapshotSaveOutcome.Written].
+     * - Updating a lower version with a same or higher state revision writes [snapshot]: when [snapshot]'s claim epoch
+     *   is lower than the stored row's, it marks the row stale at `max(stored.staleVersion, snapshot.version)` and
+     *   answers [SnapshotSaveOutcome.WrittenPending]; otherwise it clears any stale mark up to [snapshot]'s version
+     *   (or marks it at [snapshot]'s version if incomplete) and answers [SnapshotSaveOutcome.Written].
+     * - A higher version refused by a higher stored state revision marks the stored row stale at
+     *   `max(stored.staleVersion, stored.version, snapshot.version)` and answers [SnapshotSaveOutcome.RefusedPending].
+     * - A same or lower version is refused: if the stored row is already stale, or [snapshot]'s claim epoch is positive
+     *   and strictly higher than the stored row's claim epoch, the stored row is marked stale at
+     *   `max(stored.staleVersion, stored.version)` and the call answers [SnapshotSaveOutcome.RefusedPending];
+     *   otherwise the stored row is untouched and the call answers [SnapshotSaveOutcome.Refused].
+     */
+    suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome
+
+    /**
+     * Saves [snapshots], each exactly as [save] would, and returns their outcomes in the same order: the snapshot
+     * subscription writes what it coalesced from a batch of entries with one call, so a backend may write them together
+     * to share the round trips. A batch that holds a ref more than once is applied as saving its snapshots in that
+     * order ([SnapshotSaveOutcome.rounds]). A snapshot the backend fails to save alone is [SnapshotSaveOutcome.Failed];
+     * a failure of the whole call, the database unreachable say, is thrown. By default they are saved one by one.
      */
     @Suppress("TooGenericExceptionCaught") // Whatever one save throws is that snapshot's failure.
     suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> = snapshots.map { snapshot ->
         try {
-            SnapshotSaveOutcome.of(save(snapshot))
+            save(snapshot)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -107,14 +124,6 @@ interface SnapshotStore {
         refs: Collection<AggregateRef>,
         consistency: ReadConsistency,
     ): Map<AggregateRef, SnapshotRecord> = loadAll(refs)
-
-    /**
-     * The store's snapshot rebuild control plane: an optional capability, null by default, for a store
-     * that cannot rewrite its snapshots in place. The node then leaves the snapshots of another state revision as they
-     * are, which the kernel reads past (it replays the log), until a commit replaces them; it warns once and counts the
-     * fallback.
-     */
-    val rebuilds: SnapshotRebuildStore? get() = null
 
     /**
      * How many of this store's [saveAll] calls one snapshot subscription may have in flight at once:

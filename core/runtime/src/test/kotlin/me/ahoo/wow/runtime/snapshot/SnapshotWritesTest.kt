@@ -67,12 +67,12 @@ class SnapshotWritesTest {
                 if (it.ref.id in failing) {
                     SnapshotSaveOutcome.Failed(IllegalArgumentException(it.ref.id))
                 } else {
-                    SnapshotSaveOutcome.of(delegate.save(it))
+                    delegate.save(it)
                 }
             }
         }
 
-        override suspend fun save(snapshot: SnapshotRecord): Boolean {
+        override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
             saves += snapshot.ref.id
             if (snapshot.ref.id in failing) throw IllegalArgumentException(snapshot.ref.id)
             return delegate.save(snapshot)
@@ -356,7 +356,7 @@ class SnapshotWritesTest {
                     override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> =
                         if (snapshots.size > 1) throw IllegalStateException("One by one.") else store.saveAll(snapshots)
 
-                    override suspend fun save(snapshot: SnapshotRecord): Boolean {
+                    override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
                         alone += snapshot.ref.id
                         return if (snapshot.ref.id == "bad") throw error else store.save(snapshot)
                     }

@@ -70,6 +70,7 @@ The event stream is the fact: the events one command produced, committed by one 
 | `scope` | The aggregate's owner and space after this commit. |
 | `access` | The aggregate's access attributes, `owner` and `space` among them: those after this commit, then kept current as they change; null for a stream not stamped. |
 | `accessVersion` | The version `access` is of: this commit's own when it was committed with them, a later commit's once that one changed them. Every copy of the attributes, in the log, an index of the streams or a sink's table, keeps the one of the later version; null with `access`. |
+| `accessEpoch` | The claim epoch of the access walk under which `access` was written (`0` before any claim). Among two stamps of the same `accessVersion`, the higher epoch stands. |
 | `causation` | The chain the command belongs to, if a saga sent it. |
 | `headers` | The request facts admission recorded, such as `app_id`. |
 | `operator` | Whose name the commit is recorded under; null for an anonymous caller. |
@@ -161,6 +162,7 @@ A published state event:
     "deleted": false,
     "access": null,
     "accessVersion": null,
+    "accessEpoch": 0,
     "causation": null,
     "headers": {
       "app_id": "teller-app"
@@ -476,12 +478,14 @@ A snapshot is the latest state of one aggregate with its metadata, as the snapsh
 | `state` | The serialized state. |
 | `schemaFingerprint` | The fingerprint of the shape of the state's JSON, 16 hexadecimal characters, the same as a state view's. When the node that computed the state left out fields of the events, which its classes do not know, their names follow: `7c1f0a9be2d45386 without OrderPlaced:com.shop.OrderPlaced.discount`, that is the event, the class that lacks the field and the field, sorted and separated by a comma and a space; `without *` for more than 128. In each of the three parts `%`, `:`, `,`, `*`, a space, a tab and a line break stand as `%` and two upper-case hexadecimal digits (`%2C` for a comma), and so does a `.` in the field, so the last `.` ends the class. Only a node that leaves out every one of them itself goes on from such a state ([What an older node does with a new field](../guide/event-evolution#what-an-older-node-does-with-a-new-field)). |
 | `stateRevision` | The aggregate's state revision when the snapshot was written. A snapshot of a lower revision never replaces one of a higher revision. |
+| `epoch` | The table claim epoch under which the snapshot was written (`0` before any claim). Rebuilds sweep rows whose `epoch` differs from the table's claim epoch. |
+| `staleVersion` | Read-only mark set by the store when a save could not replace the row or left it incomplete; null when clean. A rebuild clears it when rewriting at or above that version. |
 | `scope`, `access`, `deleted` | The aggregate's owner and space, its declared access attributes and its deletion mark, as of the last commit. |
 | `firstEventTime`, `lastEventTime` | The commit times of its first and last commits. |
 | `operator`, `firstOperator` | The operators of its last and first commits. |
 | `schedules` | The schedules it keeps, each rule by its key. |
 
-The `snapshot` query model reads them as its system fields, flattened: `tenantId`, `aggregateId`, `version`, `ownerId`, `spaceId`, `deleted`, `access`, `firstEventTime`, `lastEventTime`, `operator`, `firstOperator`, `schedules` and `state`; `schemaFingerprint` and `stateRevision` are not among them.
+The `snapshot` query model reads them as its system fields, flattened: `tenantId`, `aggregateId`, `version`, `ownerId`, `spaceId`, `deleted`, `access`, `firstEventTime`, `lastEventTime`, `operator`, `firstOperator`, `schedules` and `state`; `schemaFingerprint`, `stateRevision`, `epoch` and `staleVersion` are not among them.
 
 ## Partitioning
 

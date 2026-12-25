@@ -21,7 +21,41 @@ import me.ahoo.wow.kernel.ReplayedHistory
 import me.ahoo.wow.kernel.replay
 import me.ahoo.wow.runtime.ledger.replaying
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+
+/** Result of attempting to derive a pending snapshot's new record from its stored state without replaying the log. */
+internal sealed interface Rederivation {
+    /** Derived in O(1) from the stored snapshot's decoded state under the target claim epoch. */
+    class Derived(val record: SnapshotRecord) : Rederivation
+
+    /** Only a full log replay can rebuild this snapshot. */
+    data object Replay : Rederivation
+
+    /** The row was deleted or its tag moved between scan and load; skip without replaying. */
+    data object Skip : Rederivation
+}
+
+/**
+ * Attempts to derive what [stored] becomes under claim [epoch] without reading its log:
+ * - [Rederivation.Skip] when [stored] is absent or its tag already moved from [pending]'s;
+ * - [Rederivation.Replay] when [pending] carries a stale mark, [stored] is incomplete or of another state revision,
+ *   or [Kernel.snapshotState] rejects or fails to decode its state;
+ * - [Rederivation.Derived] with refreshed access attributes and [epoch] otherwise.
+ */
+internal fun <S : Any> rederived(
+    kernel: Kernel,
+    model: AggregateModel<S>,
+    pending: PendingSnapshot,
+    stored: SnapshotRecord?,
+    epoch: Int,
+): Rederivation {
+    if (stored == null || stored.tag != pending.tag) return Rederivation.Skip
+    if (pending.tag.staleVersion != null || stored.incomplete) return Rederivation.Replay
+    if (stored.stateRevision != model.stateRevision) return Rederivation.Replay
+    val state = kernel.snapshotState(model, stored) ?: return Rederivation.Replay
+    return Rederivation.Derived(stored.copyWith(access = kernel.accessOf(model, state.state), epoch = epoch))
+}
 
 /**
  * The snapshots [SnapshotMaintenance]'s rebuilds write, each from an aggregate's whole log in [log], replayed by

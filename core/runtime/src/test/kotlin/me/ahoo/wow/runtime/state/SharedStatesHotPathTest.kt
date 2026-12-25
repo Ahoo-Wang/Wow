@@ -190,11 +190,11 @@ class SharedStatesHotPathTest {
     @Test
     fun `snapshot writes should handle single, multi-distinct, and coalesced batches identically`(): Unit = runBlocking {
         val batches = mutableListOf<List<SnapshotRecord>>()
-        val store = object : SnapshotStore {
+        val store = object : SnapshotStore by me.ahoo.wow.kernel.memory.InMemorySnapshotStore() {
             override suspend fun load(ref: me.ahoo.wow.api.aggregate.AggregateRef): SnapshotRecord? = null
-            override suspend fun save(snapshot: SnapshotRecord): Boolean {
+            override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
                 batches += listOf(snapshot)
-                return true
+                return SnapshotSaveOutcome.Written
             }
 
             override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> {
@@ -230,9 +230,9 @@ class SharedStatesHotPathTest {
         val gate = CompletableDeferred<Unit>()
         val firstEntered = CompletableDeferred<Unit>()
         val coalescedBatches = mutableListOf<List<SnapshotRecord>>()
-        val coalescedStore = object : SnapshotStore {
+        val coalescedStore = object : SnapshotStore by me.ahoo.wow.kernel.memory.InMemorySnapshotStore() {
             override suspend fun load(ref: me.ahoo.wow.api.aggregate.AggregateRef): SnapshotRecord? = null
-            override suspend fun save(snapshot: SnapshotRecord): Boolean = true
+            override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome = SnapshotSaveOutcome.Written
             override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> {
                 coalescedBatches += snapshots
                 if (coalescedBatches.size == 1) {

@@ -131,7 +131,7 @@ class DiscardedSnapshotTest {
                     first.eventTime,
                     committed.stream.commitTime,
                 )
-                snapshots.save(stored.of(fitting)).assert().isTrue()
+                snapshots.save(stored.of(fitting)).written.assert().isTrue()
             }
         }
     }

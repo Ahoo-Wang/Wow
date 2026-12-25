@@ -30,15 +30,15 @@ object PendingSnapshots {
      */
     const val STEP: Int = 2_000
 
-    /** A key a step read, and whether its snapshot is [pending]. */
+    /** A key a step read, and its [tag] when its snapshot is pending; null when not pending. */
     @InternalWowApi
-    class Key(val ref: AggregateRef, val pending: Boolean)
+    class Key(val ref: AggregateRef, val tag: SnapshotTag?)
 
     /**
-     * At most [limit] pending refs after [after], in key order: [step] reads the next keys after the one given (null:
-     * from the first), at most as many as it is told to, whether pending or not, and the next step goes on after the
-     * last it read. The scan ends with [limit] refs, or with a step that read fewer keys than asked. The first step
-     * asks for [limit] keys, all it takes while every snapshot is pending, each further one for [STEP].
+     * At most [limit] pending snapshots after [after], in key order: [step] reads the next keys after the one given
+     * (null: from the first), at most as many as it is told to, whether pending or not, and the next step goes on after
+     * the last it read. The scan ends with [limit] pending snapshots, or with a step that read fewer keys than asked.
+     * The first step asks for [limit] keys, all it takes while every snapshot is pending, each further one for [STEP].
      *
      * A step that answers null found the table removed: it holds nothing, so what earlier steps found is dropped.
      */
@@ -46,14 +46,17 @@ object PendingSnapshots {
         after: AggregateRef?,
         limit: Int,
         step: suspend (after: AggregateRef?, keys: Int) -> List<Key>?,
-    ): List<AggregateRef> {
+    ): List<PendingSnapshot> {
         require(limit >= 1) { "A page holds at least one ref." }
-        val found = ArrayList<AggregateRef>()
+        val found = ArrayList<PendingSnapshot>()
         var last = after
         var keys = limit
         while (true) {
             val read = step(last, keys) ?: return emptyList()
-            read.asSequence().filter { it.pending }.take(limit - found.size).mapTo(found) { it.ref }
+            read.asSequence()
+                .mapNotNull { key -> key.tag?.let { PendingSnapshot(key.ref, it) } }
+                .take(limit - found.size)
+                .toCollection(found)
             if (found.size == limit || read.size < keys) return found
             last = read.last().ref
             keys = STEP

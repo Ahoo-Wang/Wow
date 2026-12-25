@@ -15,9 +15,14 @@ package me.ahoo.wow.tck
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.spi.snapshot.PendingSnapshot
+import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import me.ahoo.wow.tck.snapshot.SnapshotStoreSpec
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -38,38 +43,47 @@ class SnapshotRefusedTypeTest {
     ) : SnapshotStore {
         private val stored = mutableMapOf<AggregateRef, SnapshotRecord>()
 
+        override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore {
+            override suspend fun prepare(type: AggregateType) = Unit
+            override suspend fun table(type: AggregateType): SnapshotTable? = null
+            override suspend fun replace(type: AggregateType, before: SnapshotTable?, after: SnapshotTable) = false
+            override suspend fun pending(
+                type: AggregateType,
+                epoch: Int,
+                after: AggregateRef?,
+                limit: Int,
+            ): List<PendingSnapshot> = emptyList()
+
+            override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag) = false
+            override suspend fun markStale(ref: AggregateRef) = false
+        }
+
         private fun refusal(aggregateName: String) = IllegalStateException("Table for [$aggregateName] is missing.")
 
-        override suspend fun save(snapshot: SnapshotRecord): Boolean {
+        override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
             if (snapshot.ref.type.name != made) throw refusal(snapshot.ref.type.name)
             val current = stored[snapshot.ref]
-            if (current != null && snapshot.version <= current.version) return false
+            if (current != null && snapshot.version <= current.version) return SnapshotSaveOutcome.Refused
             stored[snapshot.ref] = snapshot
-            return true
+            return SnapshotSaveOutcome.Written
         }
 
         override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> = when (mode) {
-            Mode.THROWS_ALL -> snapshots.map { snapshot ->
-                if (save(snapshot)) SnapshotSaveOutcome.Written else SnapshotSaveOutcome.Refused
-            }
+            Mode.THROWS_ALL -> snapshots.map { snapshot -> save(snapshot) }
 
             Mode.WRONG_OUTCOME -> snapshots.map { snapshot ->
                 if (snapshot.ref.type.name != made) {
                     SnapshotSaveOutcome.Refused
-                } else if (save(snapshot)) {
-                    SnapshotSaveOutcome.Written
                 } else {
-                    SnapshotSaveOutcome.Refused
+                    save(snapshot)
                 }
             }
 
             Mode.CONTRACT -> snapshots.map { snapshot ->
                 if (snapshot.ref.type.name != made) {
                     SnapshotSaveOutcome.Failed(refusal(snapshot.ref.type.name))
-                } else if (save(snapshot)) {
-                    SnapshotSaveOutcome.Written
                 } else {
-                    SnapshotSaveOutcome.Refused
+                    save(snapshot)
                 }
             }
         }

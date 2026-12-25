@@ -152,6 +152,8 @@ internal class StateEventEnvelopeEncoder(private val partitions: Int) {
         gen.writeName(FIELD_ACCESS_VERSION)
         val accessVersion = record.accessVersion
         if (accessVersion == null) gen.writeNull() else gen.writeNumber(accessVersion)
+        gen.writeName(FIELD_ACCESS_EPOCH)
+        gen.writeNumber(record.accessEpoch)
         gen.writeName(FIELD_CAUSATION)
         writeCausation(gen, record.causation)
         gen.writeName(FIELD_HEADERS)
@@ -357,6 +359,7 @@ internal class StateEventEnvelopeEncoder(private val partitions: Int) {
         val FIELD_DELETED = SerializedString("deleted")
         val FIELD_ACCESS = SerializedString("access")
         val FIELD_ACCESS_VERSION = SerializedString("accessVersion")
+        val FIELD_ACCESS_EPOCH = SerializedString("accessEpoch")
         val FIELD_CAUSATION = SerializedString("causation")
         val FIELD_CORRELATION_ID = SerializedString("correlationId")
         val FIELD_CAUSATION_ID = SerializedString("causationId")

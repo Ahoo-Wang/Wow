@@ -44,6 +44,7 @@ internal object RetiredOnly {
             operator = record.operator,
             access = record.access,
             accessVersion = record.accessVersion,
+            accessEpoch = record.accessEpoch,
         )
     }
 

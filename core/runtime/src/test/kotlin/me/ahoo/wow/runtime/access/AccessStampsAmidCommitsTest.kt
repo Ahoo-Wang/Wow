@@ -109,7 +109,7 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
      * of the earlier ones, and a stamp passes over a stream of a later version's.
      */
     private class Index : Sink, AccessStamps {
-        private class Held(var access: Map<String, Any?>?, var asOf: Int?)
+        private class Held(var access: Map<String, Any?>?, var asOf: Int?, var epoch: Int = 0)
 
         private val streams = HashMap<AggregateRef, TreeMap<Int, Held>>()
 
@@ -121,18 +121,17 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
 
         override suspend fun write(records: List<StateEventRecord>) = records.forEach { record ->
             val held = streams.getOrPut(record.ref) { TreeMap() }
-            held.putIfAbsent(record.version, Held(record.access, record.accessVersion))
+            held.putIfAbsent(record.version, Held(record.access, record.accessVersion, record.accessEpoch))
             val access = checkNotNull(record.access)
             val asOf = checkNotNull(record.accessVersion)
             val before = held[record.version - 1]
             val owes = asOf > record.version && (before?.asOf ?: 0) < asOf
             if (record.version > 1 && (owes || before?.access != access)) {
-                write(AccessStamp(record.ref, access, asOf, 1, record.version))
+                write(AccessStamp(record.ref, access, asOf, record.accessEpoch, 1, record.version))
             }
         }
 
-        override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int): Int =
-            stampAll(listOf(AccessStamp(ref, access, asOf, from, until)))
+        override suspend fun stamp(stamp: AccessStamp): Int = stampAll(listOf(stamp))
 
         override suspend fun stampAll(stamps: List<AccessStamp>): Int {
             before.comes()
@@ -141,10 +140,15 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
         }
 
         private fun write(stamp: AccessStamp): Int = streams[stamp.ref].orEmpty()
-            .filter { (version, held) -> version in stamp.from until stamp.until && (held.asOf ?: 0) <= stamp.asOf }
+            .filter { (version, held) ->
+                val heldAsOf = held.asOf ?: 0
+                version in stamp.from until stamp.until &&
+                    (heldAsOf < stamp.asOf || (heldAsOf == stamp.asOf && held.epoch <= stamp.epoch))
+            }
             .onEach { (_, held) ->
                 held.access = stamp.access
                 held.asOf = stamp.asOf
+                held.epoch = stamp.epoch
             }.size
 
         fun history(ref: AggregateRef) = streams[ref].orEmpty().values.map { it.access }
@@ -169,7 +173,7 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
     }
 
     /** A service of [serves] over one [log] and one [index], its subscriptions driven by hand. */
-    private inner class Service(serves: AggregateModel<Document> = raised) {
+    private inner class Service(private val serves: AggregateModel<Document> = raised) {
         val log = InMemoryEventLog()
         val snapshots = InMemorySnapshotStore()
         val index = Index()
@@ -188,16 +192,10 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
         val beforeLook = Meanwhile()
 
         private val walked = object : EventLog by log, AccessWalks by log {
-            override suspend fun stamp(
-                ref: AggregateRef,
-                access: Map<String, Any?>,
-                asOf: Int,
-                from: Int,
-                until: Int,
-            ): Int {
+            override suspend fun stamp(stamp: AccessStamp): Int {
                 beforeLog.comes()
-                logStamps += "${ref.id}@$asOf"
-                return log.stamp(ref, access, asOf, from, until)
+                logStamps += "${stamp.ref.id}@${stamp.asOf}"
+                return log.stamp(stamp)
             }
 
             override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? {
@@ -251,7 +249,8 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             val written = InMemoryEventLog()
             log.read(ref).toList().forEach { written.append(it) }
             val command = Command("c-${++commands}", "r-$commands", ref, Move(department), scope = Scope("alice"))
-            Kernel(written).execute(model, command)
+            val epoch = if (model === serves) log.walk(ref.type)?.epoch ?: 0 else 0
+            Kernel(written, snapshots = snapshots, accessEpochs = { epoch }).execute(model, command)
             val stream = written.read(ref).toList().last()
             log.append(if (bare) stream.copyWith(access = null) else stream)
             return log.readEntries(ref).toList().last()
@@ -261,8 +260,10 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
         suspend fun entry(id: String, version: Int): LogEntry = log.readEntries(ref(id), version).first()
 
         /** `wow.access` handles [entry] as it read it. */
-        suspend fun follow(entry: LogEntry) =
-            stamping.handle(stamping.decoder.decode(entry.stream, entry.position, null))
+        suspend fun follow(entry: LogEntry, retried: Boolean = false) {
+            val decoded = stamping.decoder.decode(entry.stream, entry.position, null)
+            stamping.handle(if (retried) decoded.copy(retried = true) else decoded)
+        }
 
         /** The Sink's subscription handles [entry] as it read it. */
         suspend fun index(entry: LogEntry) = sink.handle(sink.decoder.decode(entry.stream, entry.position, null))
@@ -370,8 +371,8 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
 
         /** The walk of [model]'s access schema is completed, before the first stream. */
         suspend fun walkedAs(model: AggregateModel<*>) {
-            val walk = AccessWalk(AccessSchema.of(model), mapOf(0 to 0L), completed = true)
-            log.claim(type, walk, expected = null).assert().isTrue()
+            val walk = AccessWalk.first(AccessSchema.of(model), mapOf(0 to 0L), completed = true)
+            log.replace(type, null, walk).assert().isTrue()
         }
 
         /** Both copies of [id]'s history hold [departments], the attributes of its streams in turn. */
@@ -609,12 +610,12 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
                 service.wroteBefore("d-1", "closed", "finance")
                 service.walkedAs(unreadable)
                 service.keepsSnapshot("d-1", 2, "finance")
-                val third = service.commit("d-1", "finance", model)
+                val third = service.commit("d-1", "finance", unreadable)
                 if (behindSink) service.follow(third) else service.index(third)
                 service.retries(if (behindSink) service.sink else service.stamping, "d-1", from = 3)
                 service.walkSkips("d-1").assert().isTrue()
                 // Nothing holds the next commit back.
-                service.followed("d-1", "legal", model)
+                service.followed("d-1", "legal", unreadable)
                 service.holds("d-1", "legal", "legal", "legal", "legal")
             }
         }
@@ -642,19 +643,17 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
         runBlocking {
             val service = Service()
             service.walkedBefore("d-1")
-            // A retry of wow.access that read the entry before the walk, and whose stamp the log then refuses.
-            val read = service.entry("d-1", 2)
+            // A retry of the Sink while the walk stamps the page, whose stamp the index then refuses.
             service.index.before += {
-                service.follow(read)
-                service.beforeLog += { throw StorageRefusedException("The stamp is refused.") }
-                service.walking.stampRetried(ref("d-1"))
+                service.index.before += { throw StorageRefusedException("The stamp is refused.") }
+                service.walking.stampRetried(ref("d-1"), service.index)
                 service.walkSkips("d-1").assert().isTrue()
             }
             service.walking.maintain().assert().isFalse()
             service.log.walk(type)!!.completed.assert().isTrue()
-            history(service.log, "d-1").assert().containsExactly(access("sales"), access("eng"))
             service.walkSkips("d-1").assert().isTrue()
             service.walking.retry(ref("d-1")).assert().isTrue()
+            service.walkSkips("d-1").assert().isFalse()
             service.holds("d-1", "eng", "eng")
         }
 
@@ -681,7 +680,8 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             service.retries(service.stamping, "d-1")
             service.logStamps.assert().isEmpty()
 
-            service.followed("d-1", "sales", model)
+            val fourth = service.commit("d-1", "sales", model)
+            service.index(fourth)
             service.retries(service.stamping, "d-1")
             service.logStamps.assert().containsExactly("d-1@4")
             history(service.log, "d-1").assert().isEqualTo(List(4) { access("eng") })

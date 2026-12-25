@@ -20,7 +20,6 @@ import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.Kernel
-import me.ahoo.wow.kernel.ReplayedHistory
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
@@ -32,7 +31,6 @@ import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.AccessStamped.Cause
-import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
 
@@ -54,7 +52,7 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             walking.maintain().assert().isFalse()
             ids.forEach { history(log, it).assert().containsExactly(access("legal"), access("legal")) }
             // One aggregate to learn the pace from, then a page of two, then the empty page after a full one.
-            val walk = AccessWalk(AccessSchema.of(model), heads(log), log.aggregates(type, null, 3).next, 3, true)
+            val walk = AccessWalk(AccessSchema.of(model), 1, heads(log), log.aggregates(type, null, 3).next, 3, true)
             log.walk(type).assert().isEqualTo(walk)
             walking.walks().assert().isEqualTo(mapOf(type to walk))
             observed.filterIsInstance<ObservedEvent.AccessWalked>().map { it.aggregates }.assert().containsExactly(
@@ -70,44 +68,16 @@ class AccessWalkingTest : AccessWalkingFixtures() {
         }
 
     @Test
-    fun `a walk should rewrite each page's snapshots through one page of its snapshots`(): Unit = runBlocking {
-        val log = InMemoryEventLog()
-        unstamped(log, listOf("d-1", "d-2", "d-3"), "sales")
-        val pages = ArrayList<List<String>>()
-        val snapshots = object : AccessSnapshots {
-            override suspend fun rewrite(ref: AggregateRef, history: ReplayedHistory) =
-                error("A walk rewrites the snapshot of ${ref.id} through its page")
-
-            override suspend fun page(type: AggregateType, walk: suspend (AccessSnapshots) -> Unit) {
-                val page = ArrayList<String>()
-                walk(AccessSnapshots { ref, _ -> page += ref.id })
-                pages += page
-            }
-        }
-        val walking = AccessWalking(
-            "office",
-            LeaseGroup.of("service", "office"),
-            "n-1",
-            listOf(model),
-            Kernel(log),
-            { log },
-            InMemoryLeaseStore(),
-            options,
-            snapshots,
-            time = walkTime,
-        )
-        walking.maintain().assert().isFalse()
-        // The page of one to learn the pace from, the page of two, then the empty page after a full one.
-        pages.assert().containsExactly(listOf("d-1"), listOf("d-2", "d-3"), emptyList())
-    }
-
-    @Test
     fun `a walk resumes after the page its log records`(): Unit = runBlocking {
         val log = InMemoryEventLog()
         unstamped(log, listOf("d-1", "d-2", "d-3", "d-4"), "sales")
         // Another node walked the first page, then stopped.
         val first = log.aggregates(type, null, 2)
-        log.claim(type, AccessWalk(AccessSchema.of(model), heads(log), first.next, walked = 2), expected = null)
+        log.replace(
+            type,
+            null,
+            AccessWalk(AccessSchema.of(model), 1, heads(log), first.next, walked = 2),
+        )
         walking(log).maintain()
         val (walked, left) = listOf("d-1", "d-2", "d-3", "d-4").partition { id -> first.refs.any { it.id == id } }
         walked.forEach { history(log, it).assert().containsExactly(null) }
@@ -122,9 +92,9 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             val leases = InMemoryLeaseStore()
             unstamped(log, listOf("d-1"), "sales")
             val older = "department:integer"
-            log.claim(type, AccessWalk(older, heads(log), completed = true), expected = null)
-            val members = "office#access"
-            val served = setOf("document@${AccessSchema.hashOf(older)}")
+            log.replace(type, null, AccessWalk.first(older, heads(log), completed = true))
+            val members = "office#model"
+            val served = setOf(ModelMembership.groupOf(type, 1, older))
             leases.heartbeat("service", "n-0", "n-0", 30.seconds, served, members)
             val walking = walking(log, leases)
             walking.maintain()
@@ -152,7 +122,7 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             val log = InMemoryEventLog()
             unstamped(log, listOf("d-1"), "sales")
             // Claimed up to the heads, not walked yet.
-            log.claim(type, AccessWalk(AccessSchema.of(model), heads(log)), expected = null)
+            log.replace(type, null, AccessWalk.first(AccessSchema.of(model), heads(log)))
             val walking = walking(log)
             // A node of an earlier version, still running, writes after them.
             unstamped(log, listOf("d-2"), "hr", "legal")
@@ -231,7 +201,7 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             // A stream beyond the read head when no walk is claimed is not covered yet.
             walking.covers(type, position.copy(sequence = position.sequence + 1)).assert().isFalse()
             // Claimed by another node before this stream: the follower's to stamp.
-            log.claim(type, AccessWalk(AccessSchema.of(model), mapOf(position.partition to 0L)), expected = null)
+            log.replace(type, null, AccessWalk.first(AccessSchema.of(model), mapOf(position.partition to 0L)))
             walking(log).covers(type, position).assert().isFalse()
             // An aggregate without a stream has nothing to stamp.
             walking.stampCurrent(model, type.ref("tenant", "none"), Cause.CATCH_UP).assert().isNull()
@@ -286,9 +256,9 @@ class AccessWalkingTest : AccessWalkingFixtures() {
 
             override suspend fun walk(type: AggregateType): AccessWalk? = recorded
 
-            override suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean {
-                if (recorded?.schema != expected) return false
-                recorded = walk
+            override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
+                if (recorded != before) return false
+                recorded = after
                 return true
             }
         }
@@ -332,15 +302,9 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             unstamped(log, listOf("d-1"), "sales", "legal")
             val stamped = ArrayList<Triple<AggregateRef, Map<String, Any?>, Int>>()
             val index = object : AccessStamps {
-                override suspend fun stamp(
-                    ref: AggregateRef,
-                    access: Map<String, Any?>,
-                    asOf: Int,
-                    from: Int,
-                    until: Int,
-                ): Int {
-                    stamped += Triple(ref, access, asOf)
-                    return until - from
+                override suspend fun stamp(stamp: AccessStamp): Int {
+                    stamped += Triple(stamp.ref, stamp.access, stamp.asOf)
+                    return stamp.until - stamp.from
                 }
             }
             val walking = walking(log)
@@ -358,15 +322,9 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             val batches = ArrayList<List<AccessStamp>>()
             var singleCalls = 0
             val index = object : AccessStamps {
-                override suspend fun stamp(
-                    ref: AggregateRef,
-                    access: Map<String, Any?>,
-                    asOf: Int,
-                    from: Int,
-                    until: Int,
-                ): Int {
+                override suspend fun stamp(stamp: AccessStamp): Int {
                     singleCalls++
-                    return until - from
+                    return stamp.until - stamp.from
                 }
 
                 override suspend fun stampAll(stamps: List<AccessStamp>): Int {
@@ -411,13 +369,7 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             val log = InMemoryEventLog()
             unstamped(log, listOf("d-1", "d-2"), "sales")
             val index = object : AccessStamps {
-                override suspend fun stamp(
-                    ref: AggregateRef,
-                    access: Map<String, Any?>,
-                    asOf: Int,
-                    from: Int,
-                    until: Int,
-                ): Int = 0
+                override suspend fun stamp(stamp: AccessStamp): Int = 0
 
                 override suspend fun stampAll(stamps: List<AccessStamp>): Int {
                     throw StorageUnavailableException("search cluster down")

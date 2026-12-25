@@ -31,7 +31,6 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
-import me.ahoo.wow.runtime.access.AccessSnapshots
 import me.ahoo.wow.runtime.access.AccessStampOptions
 import me.ahoo.wow.runtime.access.AccessWalking
 import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
@@ -136,7 +135,7 @@ class StreamingHistoryCallersTest {
     }
 
     @Test
-    fun `AccessWalking streams history incrementally and rewrites snapshots without buffering`(): Unit = runBlocking {
+    fun `AccessWalking streams history incrementally without buffering`(): Unit = runBlocking {
         val backing = InMemoryEventLog()
         seed(backing, 4)
 
@@ -152,12 +151,6 @@ class StreamingHistoryCallersTest {
         }
 
         val m = model { atEvolve += emitted.get() }
-        var rewrittenFirstVersion = 0
-        var rewrittenLastVersion = 0
-        val snapshots = AccessSnapshots { _, history ->
-            rewrittenFirstVersion = history.first.version
-            rewrittenLastVersion = history.last.version
-        }
         val walking = AccessWalking(
             context = "office",
             group = LeaseGroup.of("service", "office"),
@@ -167,14 +160,11 @@ class StreamingHistoryCallersTest {
             logOf = { streamingLog },
             leases = InMemoryLeaseStore(),
             options = AccessStampOptions(),
-            snapshots = snapshots,
         )
 
         val stamped = checkNotNull(walking.stampCurrent(m, ref, Cause.CATCH_UP))
         atEvolve.assert().containsExactly(1, 2, 3, 4)
         stamped.version.assert().isEqualTo(4)
-        rewrittenFirstVersion.assert().isEqualTo(1)
-        rewrittenLastVersion.assert().isEqualTo(4)
 
         // Walk path also streams and keeps store failures raw rather than wrapping in UnreplayableHistoryException.
         val offlineLog = object : EventLog by backing, AccessStamps by backing {

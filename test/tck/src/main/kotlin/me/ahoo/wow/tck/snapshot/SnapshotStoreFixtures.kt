@@ -48,9 +48,9 @@ abstract class SnapshotStoreFixtures internal constructor() {
 
     internal fun createStore(): SnapshotStore = createStore(context)
 
-    /** The store's rebuild control plane: a store without one skips the tests of it. */
+    /** The store's rebuild control plane. */
     internal val SnapshotStore.rebuild: SnapshotRebuildStore
-        get() = rebuilds.also { assumeTrue(it != null, "The store has no rebuild control plane.") }!!
+        get() = rebuilds
 
     protected fun snapshot(
         id: String,
@@ -138,15 +138,6 @@ abstract class SnapshotStoreFixtures internal constructor() {
         createGatedStore(context, gate::pass).also {
             assumeTrue(it != null, "The store's record writes cannot be held.")
         }!!
-
-    /**
-     * Skips the case unless this store renews a table ([SnapshotRebuildStore.renew]), asked of the store itself once
-     * [type] is claimed: a renewal at the generation a first claim records answers the record and leaves it as it is,
-     * while the SPI's default cannot and answers null. A store that renews is so checked without its spec saying so; one
-     * that tells a table removed renews it, or keeps it removed for good.
-     */
-    internal suspend fun SnapshotStore.assumeRenews() =
-        assumeTrue(rebuild.renew(type, 1) != null, "The store does not renew a table.")
 
     internal companion object {
         private const val CONTEXT_SUFFIX = 12

@@ -157,7 +157,7 @@ class NodeLifecycleTest {
             }
             val node = node({ context -> inMemory.backends(context).copyWith(leases = recording) })
             node.start()
-            val entered = calls.indexOfFirst { it.startsWith("member ") && it.endsWith("#access") }
+            val entered = calls.indexOfFirst { it.startsWith("member ") && it.endsWith("#model") }
             val acquired = calls.indexOfFirst { it.startsWith("acquire ") }
             entered.assert().isNotNegative()
             acquired.assert().isGreaterThan(entered)

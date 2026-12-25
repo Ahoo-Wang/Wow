@@ -43,15 +43,16 @@ internal class SnapshotBackfills(
     private val options: SnapshotOptions,
     /** How a backfill's rebuilds replay the log, as the subscriptions' do. */
     private val gate: ReplayGate,
+    /** Claim epochs per `(store, type)` for backfill writes. */
+    private val epochOf: (String, AggregateType) -> Int = { _, _ -> 0 },
+    /** Whether this node's model membership is held. */
+    private val membershipHeld: () -> Boolean = { true },
 ) {
     /** The subscription that fills each table not caught up when this node met it. */
     private val tracked = ConcurrentHashMap<Pair<String, AggregateType>, String>()
 
     /** The tables this node read as marked backfilled: their backfill here writes no more. */
     private val caughtUp: MutableSet<Pair<String, AggregateType>> = ConcurrentHashMap.newKeySet()
-
-    /** The tables, at a generation, whose store marked nothing once their backfill caught up, told once. */
-    private val refusals: MutableSet<Triple<String, AggregateType, Int>> = ConcurrentHashMap.newKeySet()
 
     /** The tables a check found caught up but for aggregates their backfill parked, told once. */
     private val heldBack: MutableSet<Pair<String, AggregateType>> = ConcurrentHashMap.newKeySet()
@@ -134,26 +135,6 @@ internal class SnapshotBackfills(
         if (mark() != null) {
             caughtUp += store to type
             logger.info { "The snapshots of $type in $store caught up with the log." }
-        } else {
-            refused(store, type, table)
-        }
-    }
-
-    /**
-     * Tells once a table and generation that [type]'s backfill in [store] caught up but the store marked nothing while
-     * its record is still at the revision and generation checked: not a renewal or another claim, which move them, but
-     * a store that renews and keeps `SnapshotRebuildStore.markBackfilled`'s default, which marks nothing above
-     * generation 1. Its table stays rebuilding for good.
-     */
-    private suspend fun refused(store: String, type: AggregateType, table: SnapshotTable) {
-        val recorded = targets.stores.getValue(store).rebuilds?.table(type)
-        if (recorded?.revision != table.revision || recorded.generation != table.generation) return
-        if (!refusals.add(Triple(store, type, table.generation))) return
-        logger.warn {
-            "The snapshots of $type in $store caught up with the log at generation ${table.generation}, but the store " +
-                "marked nothing (SnapshotRebuildStore.markBackfilled answered no record): the table stays rebuilding " +
-                "and its queries answer rebuilding. A store that renews overrides markBackfilled, whose default marks " +
-                "nothing above generation 1."
         }
     }
 
@@ -216,6 +197,8 @@ internal class SnapshotBackfills(
             writeBatch = options.writeBatch,
             writesInFlight = options.writesInFlight,
             gate = gate,
+            epochOf = { type -> epochOf(store, type) },
+            membershipHeld = membershipHeld,
         )
 
     private companion object {

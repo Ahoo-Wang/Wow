@@ -93,7 +93,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
         val release: CompletableDeferred<Unit> = CompletableDeferred(),
     ) : Sink,
         AccessStamps {
-        private data class Doc(val access: Map<String, Any?>?, val accessVersion: Int)
+        private data class Doc(val access: Map<String, Any?>?, val accessVersion: Int, val accessEpoch: Int = 0)
 
         private val docs = ConcurrentHashMap<Pair<AggregateRef, Int>, Doc>()
         val stampCalls = AtomicInteger()
@@ -108,26 +108,37 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
                 }
                 docs.putIfAbsent(
                     record.ref to record.version,
-                    Doc(record.access, record.accessVersion ?: record.version)
+                    Doc(record.access, record.accessVersion ?: record.version, record.accessEpoch)
                 )
                 val access = record.access
                 if (access != null && record.version > 1) {
                     val before = docs[record.ref to (record.version - 1)]?.access
                     if (before != access) {
-                        stamp(record.ref, access, record.accessVersion ?: record.version, 1, record.version)
+                        stamp(
+                            AccessStamp(
+                                record.ref,
+                                access,
+                                record.accessVersion ?: record.version,
+                                record.accessEpoch,
+                                1,
+                                record.version,
+                            ),
+                        )
                     }
                 }
             }
         }
 
-        override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int): Int {
+        override suspend fun stamp(stamp: AccessStamp): Int {
             stampCalls.incrementAndGet()
             var written = 0
-            for (version in from until until) {
-                docs.computeIfPresent(ref to version) { _, current ->
-                    if (current.accessVersion <= asOf) {
+            for (version in stamp.from until stamp.until) {
+                docs.computeIfPresent(stamp.ref to version) { _, current ->
+                    val advances = current.accessVersion < stamp.asOf ||
+                        (current.accessVersion == stamp.asOf && current.accessEpoch <= stamp.epoch)
+                    if (advances) {
                         written++
-                        Doc(access, asOf)
+                        Doc(stamp.access, stamp.asOf, stamp.epoch)
                     } else {
                         current
                     }
@@ -136,8 +147,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             return written
         }
 
-        override suspend fun stampAll(stamps: List<AccessStamp>): Int =
-            stamps.sumOf { stamp(it.ref, it.access, it.asOf, it.from, it.until) }
+        override suspend fun stampAll(stamps: List<AccessStamp>): Int = stamps.sumOf { stamp(it) }
     }
 
     /** Counts [list] calls against [delegate] to verify cached ready heads avoid repeated checkpoint reads. */
@@ -153,13 +163,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
     }
 
     private object NoOpStamps : AccessStamps {
-        override suspend fun stamp(
-            ref: AggregateRef,
-            access: Map<String, Any?>,
-            asOf: Int,
-            from: Int,
-            until: Int
-        ): Int = 0
+        override suspend fun stamp(stamp: AccessStamp): Int = 0
     }
 
     private fun withCapturedLogs(block: (ListAppender<ILoggingEvent>) -> Unit) {
@@ -302,9 +306,9 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             appendStamped(log, ref, 1, "sales")
             // The walk waits for a node of the revision before.
             val before = AccessSchema.of(model)
-            (log as AccessWalks).claim(type, AccessWalk(before, mapOf(0 to 1L), completed = true), expected = null)
-            val served = setOf("document@${AccessSchema.hashOf(before)}")
-            leases.heartbeat("office-service", "node-0", "node-0", 1.hours, served, "office#access")
+            (log as AccessWalks).replace(type, null, AccessWalk.first(before, mapOf(0 to 1L), completed = true))
+            val served = setOf(ModelMembership.groupOf(type, 1, before))
+            leases.heartbeat("office-service", "node-0", "node-0", 1.hours, served, "office#model")
 
             val written = GatedStampingSink(gateVersion = 0)
             val failing = AtomicBoolean(true)
@@ -348,7 +352,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
                 val retry = async { node.context("office").subscriptions.retry(name, ref) }
                 retried.await()
 
-                leases.leave("office-service", "node-0", "office#access")
+                leases.leave("office-service", "node-0", "office#model")
                 val walking = checkNotNull(node.context("office").accessWalking)
                 eventually { walking.ownWalk(type)?.completed == true }
                 writes.complete(Unit)
@@ -518,7 +522,8 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             meanwhile = {
                 appendStamped(log, ref, 2, "legal")
                 read = log.readEntries(ref, 2).toList().single()
-                log.claim(raised.type, AccessWalk(schema, mapOf(0 to 2L)), expected = schema).assert().isTrue()
+                val current = checkNotNull(log.walk(raised.type))
+                log.replace(raised.type, current, current.claimed(schema, mapOf(0 to 2L))).assert().isTrue()
             }
             walking.maintain().assert().isFalse()
             // `wow.access` handles the commit it had read by then; the walk is left for any node.
@@ -539,13 +544,13 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             val writers = AccessWalkWriters { progress }
 
             // All-zero / empty heads are immediately ready without querying checkpoints.
-            writers.ready(type, AccessWalk("s", mapOf(0 to 0L))).assert().isTrue()
-            writers.ready(type, AccessWalk("s", emptyMap())).assert().isTrue()
+            writers.ready(type, AccessWalk.first("s", mapOf(0 to 0L))).assert().isTrue()
+            writers.ready(type, AccessWalk.first("s", emptyMap())).assert().isTrue()
             checkpoints.listCalls.get().assert().isEqualTo(0)
 
-            // Once passed, repeated checks for the same heads hit cache.
+            // Once passed, repeated checks for the same claim epoch hit cache.
             checkpoints.saveAll(CheckpointGroup.of(OFFICE), listOf(Checkpoint.of(AccessStamping.NAME, 0, 5L)))
-            val walk = AccessWalk("s", mapOf(0 to 5L))
+            val walk = AccessWalk.first("s", mapOf(0 to 5L))
             writers.ready(type, walk).assert().isTrue()
             val callsAfterPass = checkpoints.listCalls.get()
             callsAfterPass.assert().isEqualTo(1)
@@ -574,24 +579,24 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             }
             // Claimed at a frontier below the head (MongoDB, #8429): the streams between them committed before the
             // claim, and a writer that has not written them yet must not write them after the walk stamps.
-            val walk = AccessWalk("s", mapOf(0 to head - 2))
+            val walk = AccessWalk.first("s", mapOf(0 to head - 2))
             checkpoints.saveAll(CheckpointGroup.of(OFFICE), listOf(Checkpoint.of(AccessStamping.NAME, 0, head - 2)))
             writers.ready(type, walk).assert().isFalse()
             // The barrier is read once for the walk: a later commit does not move it on.
             unstamped(log, listOf("d-2"), "f")
             checkpoints.saveAll(CheckpointGroup.of(OFFICE), listOf(Checkpoint.of(AccessStamping.NAME, 0, head)))
             writers.ready(type, walk).assert().isTrue()
-            // Claimed again at the same frontiers: the log moved on above them, and the barrier is read anew.
-            writers.forget(type)
-            writers.ready(type, walk).assert().isFalse()
+            // Claimed again at the same frontiers (new epoch): the log moved on above them, and the barrier is read anew.
+            val reclaimed = walk.claimed("s", walk.heads)
+            writers.ready(type, reclaimed).assert().isFalse()
             checkpoints.saveAll(
                 CheckpointGroup.of(OFFICE),
                 listOf(Checkpoint.of(AccessStamping.NAME, 0, checkNotNull(log.head(0)))),
             )
-            writers.ready(type, walk).assert().isTrue()
+            writers.ready(type, reclaimed).assert().isTrue()
             // Another walk's barrier is read for it, not taken from the one before.
             unstamped(log, listOf("d-3"), "g")
-            writers.ready(type, AccessWalk("s", mapOf(0 to head - 1))).assert().isFalse()
+            writers.ready(type, reclaimed.claimed("s", mapOf(0 to head - 1))).assert().isFalse()
         }
 
     @Test
@@ -606,7 +611,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             }
             // The first sequence still in flight with streams committed above it (MongoDB, #8429): not completed, and
             // its history reads hold those streams.
-            val walk = AccessWalk("s", mapOf(0 to 0L))
+            val walk = AccessWalk.first("s", mapOf(0 to 0L))
             writers.ready(type, walk).assert().isFalse()
             checkpoints.saveAll(CheckpointGroup.of(OFFICE), listOf(Checkpoint.of(AccessStamping.NAME, 0, head)))
             writers.ready(type, walk).assert().isTrue()
@@ -632,14 +637,25 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             )
             walking.maintain()
             val claimed = log.walk(type)!!
-            leases.heartbeat("service", "n-0", "n-0", 1.hours, setOf("document@other"), "office#access")
+            leases.heartbeat(
+                "service",
+                "n-0",
+                "n-0",
+                1.hours,
+                setOf(ModelMembership.groupOf(type, 1, "other")),
+                "office#model",
+            )
             unstamped(log, listOf("d-2"), "c")
             walking.maintain()
-            leases.leave("service", "n-0", "office#access")
+            leases.leave("service", "n-0", "office#model")
 
             passes(2)
             repeat(2) { walking.maintain() }
-            log.walk(type).assert().isEqualTo(claimed)
+            log.walk(type)!!.let {
+                it.epoch.assert().isEqualTo(claimed.epoch + 1)
+                it.walked.assert().isEqualTo(0)
+                it.completed.assert().isFalse()
+            }
             passes(3)
             walking.maintain()
             log.walk(type)!!.walked.assert().isEqualTo(2)

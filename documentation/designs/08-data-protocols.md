@@ -52,6 +52,7 @@
 - **`operator` 是在谁名下提交的**，审计以它为准：主体的 ID、他自己的租户、是不是到别处行事（`actedElsewhere`）。派生、补偿与定时的命令继承根命令的操作人；没有人发起的，写 `system:<组件>`。
 - **`causation` 是因何提交**：`correlationId` 是整条链的根命令，`causationId` 是直接的上游，对 Saga 派生的命令就是它处理的那次提交。调用方直接发来的没有这一栏，它自己就是根。等待链按根命令关联。
 - **定时、删除与转移也是事件**：与领域事件同一次提交；定时器的存储、`deleted` 标记与快照里的定时都由它们推出，可以重建（[01](01-events-and-schedules.md)）。
+- **`access`、`access_as_of` 与 `access_as_of_epoch`**：事件流上的当前访问属性，连同它对应的版本与认领纪元（普通 `Int`，`0` 表示无认领，认领从 `1` 起单调递增）。快照行对应保存 `claim_epoch` 与 `stale_version`。
 - **框架自己要记的少数几样写在 `headers` 里**，以 `wow.` 开头，不另开栏：随拒绝一起提交的拒绝、声明了发生时间的提交实际写入的时间、转换之前的命令，以及转换出的创建的 ID 是不是准入取的（`wow.transformed-assigned`，没有就是转换器指明的）。调用方不能写这些名字。
 - **预留不在日志里**，是 `wow_reservation__…` 的 `reservation` 一栏里的一段文本，只有 `:spi` 读写（`ReservationRow`）：`conf` 是按哪次提交归谁（`tenantId` `id` `version`），`holds` 是还没确认的占用（`id` `tenantId` `aggregateId` `requestId` `drawn` `version` `expiresAt`）。空的不写，不认识的成员原样留着；存储只比文本，所以 PostgreSQL 用 `text`，不用会改写它的 `jsonb`。
 
@@ -65,7 +66,7 @@
 
 ## 5. 状态事件
 
-`StateEventRecord` 是一次提交加上提交之后的状态，订阅与发布都以它为单位。它放在 `wow-spi`，因为写它读它的后端不能依赖运行时。状态在提交时序列化一次，Kafka 与 ClickHouse 照那段文本写出，用得着树的才解析。
+`StateEventRecord` 是一次提交加上提交之后的状态，订阅与发布都以它为单位。线上 JSON 中 `accessEpoch` 紧跟在 `accessVersion` 之后（旧样本缺省读作 `0`）。它放在 `wow-spi`，因为写它读它的后端不能依赖运行时。状态在提交时序列化一次，Kafka 与 ClickHouse 照那段文本写出，用得着树的才解析。
 
 ### 发布的是提交连同提交后的状态
 

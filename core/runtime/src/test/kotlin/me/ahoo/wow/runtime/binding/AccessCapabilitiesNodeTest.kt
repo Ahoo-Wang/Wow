@@ -29,6 +29,7 @@ import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SubscriptionFactory
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -146,13 +147,13 @@ class AccessCapabilitiesNodeTest {
 
     /** A Sink's stamps that write nothing: what the check asks is that a Sink of the type stamps. */
     private object NoStamps : AccessStamps {
-        override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int) = 0
+        override suspend fun stamp(stamp: AccessStamp) = 0
     }
 
     /** A current-state-only Sink (such as ClickHouseSink) that does not stamp events history. */
     private object StateOnlyStamps : AccessStamps {
         override val stampsHistory: Boolean get() = false
 
-        override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int) = 0
+        override suspend fun stamp(stamp: AccessStamp) = 0
     }
 }

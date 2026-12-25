@@ -32,6 +32,7 @@ import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.store.HeldLogs
 import me.ahoo.wow.spi.store.Opened
@@ -255,9 +256,9 @@ internal class FakeStore(
 
     override fun openSnapshots(context: String): Opened<SnapshotStore> = Opened.of(
         object : SnapshotStore by unused() {
-            override suspend fun save(snapshot: SnapshotRecord): Boolean {
+            override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
                 made(structureOf(StorePort.SNAPSHOTS, snapshot.ref.type))
-                return storage.snapshots.put(snapshot.ref, snapshot) == null
+                return SnapshotSaveOutcome.of(storage.snapshots.put(snapshot.ref, snapshot) == null)
             }
 
             override suspend fun load(ref: AggregateRef): SnapshotRecord? {

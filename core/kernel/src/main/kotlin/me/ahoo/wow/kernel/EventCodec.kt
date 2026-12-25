@@ -282,6 +282,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         operator: Operator? = null,
         firstOperator: Operator? = null,
         schedules: Map<String, ScheduleRule> = emptyMap(),
+        epoch: Int = 0,
     ): SnapshotRecord = snapshotOf(
         model,
         ref,
@@ -296,6 +297,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         schedules,
         accessOf(model, state),
         leftOut = emptySet(),
+        epoch = epoch,
     )
 
     /**
@@ -318,6 +320,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         schedules: Map<String, ScheduleRule> = emptyMap(),
         access: Map<String, Any?>,
         leftOut: Set<String>,
+        epoch: Int = 0,
     ): SnapshotRecord {
         require(ref.type == model.type) { "$ref is not a ${model.type}." }
         return SnapshotRecord(
@@ -334,6 +337,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
             firstOperator = firstOperator,
             schedules = schedules,
             access = access,
+            epoch = epoch,
         )
     }
 

@@ -358,14 +358,11 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         ledgerPublisher?.start()
     }
 
-    /**
-     * Makes the node a member of each context's access walks before its gateway admits commands and before it joins
-     * the lease groups: a node of another schema reads it among them before it appends. And of each context's snapshot state revisions.
-     * Both are kept in [background] from now until it stops, the join included (a node on standby is not, until then).
-     */
+    /** Joins model membership and bumps foreign claims before admitting commands or joining lease groups. */
     private suspend fun enterWalks() = contexts.values.forEach {
-        it.accessWalking?.enter(background)
-        it.snapshotMaintenance?.enter(background)
+        it.modelMembership?.enter(background)
+        it.snapshotMaintenance?.bumpForeign()
+        it.accessWalking?.bumpForeign()
     }
 
     /**
@@ -460,6 +457,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                             context.snapshotMaintenance?.stop()
                         }
                         quietly("leave the access walks of ${context.context}") { context.accessWalking?.stop() }
+                        quietly("leave the model membership of ${context.context}") { context.modelMembership?.leave() }
                     }
                 }
             }
@@ -629,6 +627,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                     { context.ownership.stop() },
                     { context.snapshotMaintenance?.stop() },
                     { context.accessWalking?.stop() },
+                    { context.modelMembership?.leave() },
                 )
             }
         }

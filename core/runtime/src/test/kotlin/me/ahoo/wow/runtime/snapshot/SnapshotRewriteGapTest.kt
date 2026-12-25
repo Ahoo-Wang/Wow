@@ -182,14 +182,15 @@ class SnapshotRewriteGapTest {
             val log = BrokenEventLog(backing, b, override = transform(full))
             val maintenance = maintenance(log, model(2), store, skipsLedger = runLedger)
             maintenance.prepare()
-            store.mark(type, 2, backfilled = true)
+            store.table(type)!!.let { store.replace(type, it, it.filled()).assert().isTrue() }
 
             maintenance.maintain()
 
             store.load(a)!!.stateRevision.assert().describedAs(label).isEqualTo(2)
             store.load(c)!!.stateRevision.assert().describedAs(label).isEqualTo(2)
             store.load(b)!!.stateRevision.assert().describedAs(label).isEqualTo(1)
-            store.pending(type, 2, limit = 10).assert().describedAs(label).containsExactly(b)
+            val epoch = checkNotNull(store.table(type)).epoch
+            store.pending(type, epoch, limit = 10).map { it.ref }.assert().describedAs(label).containsExactly(b)
             store.table(type)!!.rebuilding.assert().describedAs(label).isFalse()
             val reason = runLedger.parked(parked, b)!!.reason
             reason.assert().describedAs(label)
@@ -211,8 +212,9 @@ class SnapshotRewriteGapTest {
             val full = backing.read(broken).toList()
             val log = BrokenEventLog(backing, broken, override = listOf(full[0], full[2]))
             val maintenance = maintenance(log, model(2), store)
+            maintenance.membership.heartbeat()
             maintenance.prepare()
-            store.mark(type, 2, backfilled = true)
+            store.table(type)!!.let { store.replace(type, it, it.filled()).assert().isTrue() }
             maintenance.maintain()
 
             (ledger.parked(parked, broken) != null).assert().isTrue()
@@ -239,6 +241,7 @@ class SnapshotRewriteGapTest {
             val full = backing.read(b).toList()
             val log = BrokenEventLog(backing, b, override = listOf(full[0], full[2]))
             val maintenance = maintenance(log, model(2), store)
+            maintenance.membership.heartbeat()
             maintenance.prepare()
 
             maintenance.rebuildSubscription.handle(SubscribedEntry(rebuildRequest("b", "c"), null, emptyList()))

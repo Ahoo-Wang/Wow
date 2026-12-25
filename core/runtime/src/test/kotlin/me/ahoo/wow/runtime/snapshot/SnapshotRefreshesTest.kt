@@ -22,8 +22,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
@@ -54,11 +52,11 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
-import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -345,7 +343,7 @@ class SnapshotRefreshesTest {
                     committed.first!!.eventTime,
                     committed.stream.commitTime,
                 )
-                memory.save(stored(snapshot)).assert().isTrue()
+                memory.save(stored(snapshot)).written.assert().isTrue()
             }
         }
         return ref
@@ -415,9 +413,15 @@ class SnapshotRefreshesTest {
             fitting.copyWith(stateRevision = 2),
             fitting.copyWith(schemaFingerprint = "${fitting.schemaFingerprint} without *"),
         ).forEach { stored ->
-            memory.rewrite(stored).assert().isTrue()
+            val current = checkNotNull(memory.load(ref))
+            memory.rewrite(stored.copyWith(epoch = current.epoch), current.tag).assert().isTrue()
             maintenance.refresh(ref)
-            memory.load(ref).assert().isEqualTo(stored)
+            val expected = if (stored.incomplete) {
+                stored.copyWith(epoch = current.epoch, staleVersion = stored.version)
+            } else {
+                stored.copyWith(epoch = current.epoch)
+            }
+            memory.load(ref).assert().isEqualTo(expected)
         }
         replays.assert().isEmpty()
     }
@@ -435,14 +439,9 @@ class SnapshotRefreshesTest {
                 return memory.markStale(ref)
             }
 
-            override suspend fun mark(
-                type: AggregateType,
-                revision: Int,
-                rebuilding: Boolean?,
-                backfilled: Boolean?,
-            ): SnapshotTable? {
-                marks.incrementAndGet()
-                return memory.mark(type, revision, rebuilding, backfilled)
+            override suspend fun replace(type: AggregateType, before: SnapshotTable?, after: SnapshotTable): Boolean {
+                if (before != null && after.marks > before.marks) marks.incrementAndGet()
+                return memory.replace(type, before, after)
             }
         }
         maintenance(revision = 2, node = "newer").prepare()
@@ -455,31 +454,18 @@ class SnapshotRefreshesTest {
     }
 
     @Test
-    fun `a removed table, an unknown one and a store without a rebuild control plane take no rewrite`(): Unit =
+    fun `a removed table or an unknown one takes no rewrite`(): Unit =
         runBlocking {
             val ref = ofAnotherSchema()
             val removed = object : SnapshotStore by memory, SnapshotRebuildStore by memory {
                 override val rebuilds: SnapshotRebuildStore get() = this
 
-                override suspend fun claim(
-                    type: AggregateType,
-                    revision: Int,
-                    fill: SnapshotFill,
-                    lower: Boolean,
-                ): SnapshotTable = memory.claim(type, revision, fill, lower)
-                    .let { SnapshotTable.of(it.revision, it.rebuilding, it.backfilled, it.fill, removed = true) }
+                override suspend fun table(type: AggregateType): SnapshotTable? =
+                    memory.table(type)?.copyWith(removed = true)
             }
-            val plain = object : SnapshotStore by memory {
-                override val rebuilds: SnapshotRebuildStore? = null
-            }
-            // Not prepared: this node has not read the table's record yet.
+            // Not prepared: this node has not entered membership or claimed the table yet.
             maintenance().refresh(ref)
             maintenance(store = removed).apply { prepare() }.refresh(ref)
-            val withoutControlPlane = maintenance(store = plain).apply { prepare() }
-            val counted = fallbacks.get()
-            withoutControlPlane.refresh(ref)
-            // Told once when the node prepares, not for each load.
-            fallbacks.get().assert().isEqualTo(counted)
             memory.load(ref)!!.schemaFingerprint.assert().isEqualTo(OTHER)
             replays.assert().isEmpty()
         }
@@ -530,9 +516,9 @@ class SnapshotRefreshesTest {
         val store = object : SnapshotStore by memory, SnapshotRebuildStore by memory {
             override val rebuilds: SnapshotRebuildStore get() = this
 
-            override suspend fun rewrite(snapshot: SnapshotRecord): Boolean {
+            override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean {
                 writes += replaying
-                return memory.rewrite(snapshot)
+                return memory.rewrite(snapshot, before)
             }
         }
         maintenance(store = store).apply { prepare() }.refresh(model(1), ref, codec, gate).assert().isTrue()
@@ -556,9 +542,9 @@ class SnapshotRefreshesTest {
             val copy = object : SnapshotStore by copied, SnapshotRebuildStore by copied {
                 override val rebuilds: SnapshotRebuildStore get() = this
 
-                override suspend fun rewrite(snapshot: SnapshotRecord): Boolean {
+                override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean {
                     if (down) throw StorageUnavailableException("The copy's store is down.")
-                    return copied.rewrite(snapshot)
+                    return copied.rewrite(snapshot, before)
                 }
             }
             val maintenance = maintenance(targets = copiedTo(copy)).apply { prepare() }
@@ -576,29 +562,13 @@ class SnapshotRefreshesTest {
         }
 
     @Test
-    fun `a copy that cannot be rewritten in place is passed over, and counted no more than once`(): Unit = runBlocking {
-        val ref = ofAnotherSchema()
-        val copied = InMemorySnapshotStore().apply { save(memory.load(ref)!!) }
-        val copy = object : SnapshotStore by copied {
-            override val rebuilds: SnapshotRebuildStore? = null
-        }
-        val maintenance = maintenance(targets = copiedTo(copy)).apply { prepare() }
-        // The node says so as it prepares.
-        fallbacks.get().assert().isEqualTo(1)
-        maintenance.refresh(ref).assert().isTrue()
-        fallbacks.get().assert().isEqualTo(1)
-        memory.load(ref)!!.version.assert().isEqualTo(3)
-        copied.load(ref)!!.schemaFingerprint.assert().isEqualTo(OTHER)
-    }
-
-    @Test
     fun `a snapshot of a later commit, written while the log was replayed, stays`(): Unit = runBlocking {
         val ref = ofAnotherSchema()
         val maintenance = maintenance().apply { prepare() }
         val later = memory.load(ref)!!.copyWith(version = 4, state = """{"total":4}""")
         val gate = object : ReplayGate {
             override suspend fun <T> replay(ref: AggregateRef, read: suspend () -> T): T =
-                read().also { memory.save(later).assert().isTrue() }
+                read().also { memory.save(later).written.assert().isTrue() }
         }
         maintenance.refresh(model(1), ref, codec, gate)
         memory.load(ref).assert().isEqualTo(later)
@@ -629,17 +599,19 @@ class SnapshotRefreshesTest {
     /** What this node's replay of the same log is marked with, by the names its own classes have. */
     private val ownMark = "${codec.stateSchemaFingerprint(model(1))} without Added:${Added::class.java.name}.bonus"
 
-    private suspend fun InMemorySnapshotStore.leftPending(ref: AggregateRef): Boolean =
-        table(TYPE)!!.rebuilding && ref in pending(TYPE, revision = 1, limit = 10)
+    private suspend fun InMemorySnapshotStore.leftPending(ref: AggregateRef): Boolean {
+        val table = table(TYPE)!!
+        return table.rebuilding && ref in pending(TYPE, epoch = table.epoch, limit = 10).map { it.ref }
+    }
 
     /** Its queries would lose what the newer node wrote, after each load here, until that node corrects it again. */
     @Test
     fun `an older node that leaves a field of the events out writes over no complete snapshot of the version`(): Unit =
         runBlocking {
             val complete = ofNewer()
-            memory.save(complete).assert().isTrue()
+            memory.save(complete).written.assert().isTrue()
             val maintenance = maintenance().apply { prepare() }
-            memory.mark(TYPE, revision = 1, rebuilding = false).assert().isNotNull()
+            memory.table(TYPE)!!.let { if (it.rebuilding) memory.replace(TYPE, it, it.finished()) }
 
             maintenance.refresh(complete.ref).assert().isFalse()
 
@@ -652,11 +624,13 @@ class SnapshotRefreshesTest {
     @Test
     fun `a complete snapshot a newer node writes while an older one replays the log stays`(): Unit = runBlocking {
         val complete = ofNewer()
-        memory.save(complete.copyWith(schemaFingerprint = LACKING)).assert().isTrue()
+        memory.save(complete.copyWith(schemaFingerprint = LACKING)).written.assert().isTrue()
         val maintenance = maintenance().apply { prepare() }
         val gate = object : ReplayGate {
-            override suspend fun <T> replay(ref: AggregateRef, read: suspend () -> T): T =
-                read().also { memory.rewrite(complete).assert().isTrue() }
+            override suspend fun <T> replay(ref: AggregateRef, read: suspend () -> T): T = read().also {
+                val cur = checkNotNull(memory.load(complete.ref))
+                memory.rewrite(complete.copyWith(epoch = cur.epoch), cur.tag).assert().isTrue()
+            }
         }
         maintenance.refresh(model(1), complete.ref, codec, gate).assert().isFalse()
         memory.load(complete.ref).assert().isEqualTo(complete)
@@ -666,7 +640,7 @@ class SnapshotRefreshesTest {
     fun `an older node that leaves a field out writes over a complete snapshot behind the log, and leaves it pending`() {
         runBlocking {
             val behind = ofNewer()
-            memory.save(behind).assert().isTrue()
+            memory.save(behind).written.assert().isTrue()
             ofNewer()
             maintenance().apply { prepare() }.refresh(behind.ref).assert().isTrue()
             val rewritten = memory.load(behind.ref)!!
@@ -682,8 +656,8 @@ class SnapshotRefreshesTest {
         runBlocking {
             val complete = ofNewer()
             val ref = complete.ref
-            memory.save(complete.copyWith(schemaFingerprint = LACKING)).assert().isTrue()
-            val copied = InMemorySnapshotStore().apply { save(complete).assert().isTrue() }
+            memory.save(complete.copyWith(schemaFingerprint = LACKING)).written.assert().isTrue()
+            val copied = InMemorySnapshotStore().apply { save(complete).written.assert().isTrue() }
             val maintenance = maintenance(targets = copiedTo(copied)).apply { prepare() }
 
             maintenance.refresh(ref).assert().isTrue()
@@ -721,23 +695,27 @@ class SnapshotRefreshesTest {
     fun `a snapshot that lacks fewer fields than an older node's replay stays, in the copy too`(): Unit = runBlocking {
         // Written by the newer release: the class it reads the event into is the one this node has, with more fields.
         val better = ofLatest().lacking(Added::class.java, "tip")
-        memory.save(better).assert().isTrue()
+        memory.save(better).written.assert().isTrue()
         maintenance().apply { prepare() }.refresh(better.ref).assert().isFalse()
-        memory.load(better.ref).assert().isEqualTo(better)
+        memory.load(better.ref).assert().isEqualTo(better.copyWith(staleVersion = better.version))
 
-        val copied = InMemorySnapshotStore().apply { save(better).assert().isTrue() }
-        memory.rewrite(better.copyWith(schemaFingerprint = "$LACKING, Added:com.old.pkg.Added.tip")).assert().isTrue()
+        val copied = InMemorySnapshotStore().apply { save(better).written.assert().isTrue() }
+        val cur = checkNotNull(memory.load(better.ref))
+        memory.rewrite(
+            better.copyWith(schemaFingerprint = "$LACKING, Added:com.old.pkg.Added.tip"),
+            cur.tag,
+        ).assert().isTrue()
         maintenance(targets = copiedTo(copied)).apply { prepare() }.refresh(better.ref).assert().isTrue()
         memory.load(better.ref)!!.schemaFingerprint.assert()
             .isEqualTo("$ownMark, Added:${Added::class.java.name}.tip")
-        copied.load(better.ref).assert().isEqualTo(better)
+        copied.load(better.ref).assert().isEqualTo(better.copyWith(staleVersion = better.version))
     }
 
     @Test
     fun `a snapshot that lacks more fields than a node's replay is written again, and stays pending`(): Unit =
         runBlocking {
             val worse = ofLatest().lacking(AddedWithBonus::class.java, "bonus", "tip")
-            memory.save(worse).assert().isTrue()
+            memory.save(worse).written.assert().isTrue()
             val maintenance = maintenance(model = newer).apply { prepare() }
             maintenance.refresh(newer, worse.ref, codec, gate).assert().isTrue()
             val schema = codec.stateSchemaFingerprint(newer)
@@ -750,8 +728,8 @@ class SnapshotRefreshesTest {
     @Test
     fun `a copy an older node reads none of is not written without the field`(): Unit = runBlocking {
         val complete = ofNewer()
-        memory.save(complete.copyWith(schemaFingerprint = LACKING)).assert().isTrue()
-        val copied = InMemorySnapshotStore().apply { save(complete).assert().isTrue() }
+        memory.save(complete.copyWith(schemaFingerprint = LACKING)).written.assert().isTrue()
+        val copied = InMemorySnapshotStore().apply { save(complete).written.assert().isTrue() }
         val copy = object : SnapshotStore by copied {
             override suspend fun load(ref: AggregateRef): SnapshotRecord? = null
         }
@@ -775,38 +753,22 @@ class SnapshotRefreshesTest {
         memory.load(none).assert().isEqualTo(ofNoLog)
     }
 
-    /**
-     * The newer revision's rebuild found nothing pending before this write, and marked the table rebuilt: the mark
-     * after the write has it look again, also when this node is stopped before the store answered the write.
-     */
     @Test
-    fun `a stop between a rewrite and its answer still marks a table claimed meanwhile`(): Unit = runBlocking {
+    fun `a refresh whose table moved to a higher revision during replay does not overwrite the higher-epoch row`():
+        Unit = runBlocking {
         val ref = ofAnotherSchema()
-        val stored = CompletableDeferred<Unit>()
-        val store = object : SnapshotStore by memory, SnapshotRebuildStore by memory {
-            override val rebuilds: SnapshotRebuildStore get() = this
-
-            override suspend fun rewrite(snapshot: SnapshotRecord): Boolean {
-                memory.claim(TYPE, 2, SnapshotFill.SUBSCRIPTION)
-                memory.mark(TYPE, 2, rebuilding = false)
-                memory.rewrite(snapshot).assert().isTrue()
-                stored.complete(Unit)
-                awaitCancellation()
-            }
-
-            override suspend fun table(type: AggregateType): SnapshotTable? {
-                // A store's call ends where its coroutine is cancelled.
-                yield()
-                return memory.table(type)
+        val maintenance = maintenance().apply { prepare() }
+        val gate = object : ReplayGate {
+            override suspend fun <T> replay(ref: AggregateRef, read: suspend () -> T): T = read().also {
+                val cur = checkNotNull(memory.table(TYPE))
+                val higher = cur.claimed(2, "")
+                memory.replace(TYPE, cur, higher).assert().isTrue()
+                val row = checkNotNull(memory.load(ref))
+                memory.rewrite(row.copyWith(stateRevision = 2, epoch = higher.epoch), row.tag).assert().isTrue()
             }
         }
-        val maintenance = maintenance(store = store).apply { prepare() }
-        val refresh = launch { maintenance.refresh(ref) }
-        stored.await()
-        refresh.cancelAndJoin()
-        val table = memory.table(TYPE)!!
-        table.revision.assert().isEqualTo(2)
-        table.rebuilding.assert().isTrue()
+        maintenance.refresh(model(1), ref, codec, gate).assert().isFalse()
+        memory.load(ref)!!.stateRevision.assert().isEqualTo(2)
     }
 
     private companion object {

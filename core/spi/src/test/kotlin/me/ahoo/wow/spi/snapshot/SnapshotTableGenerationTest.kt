@@ -13,69 +13,61 @@
 
 package me.ahoo.wow.spi.snapshot
 
-import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.api.aggregate.AggregateType
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
-/** A snapshot table's generation (#7251): 1 or more, and a store that does not renew answers that it cannot. */
+/** [SnapshotTable] transitions: claims, marks, finish, fill, and generation renewals. */
 class SnapshotTableGenerationTest {
-    /** A control plane that implements what it must and nothing more; its marks are kept, one each test. */
-    private class Minimal : SnapshotRebuildStore {
-        val marks = mutableListOf<List<Any?>>()
-
-        override suspend fun rewrite(snapshot: SnapshotRecord): Boolean = error("not asked")
-
-        override suspend fun markStale(ref: AggregateRef): Boolean = error("not asked")
-
-        override suspend fun pending(
-            type: AggregateType,
-            revision: Int,
-            after: AggregateRef?,
-            limit: Int,
-        ): List<AggregateRef> = error("not asked")
-
-        override suspend fun table(type: AggregateType): SnapshotTable? = error("not asked")
-
-        override suspend fun claim(type: AggregateType, revision: Int, fill: SnapshotFill, lower: Boolean): SnapshotTable =
-            error("not asked")
-
-        override suspend fun mark(
-            type: AggregateType,
-            revision: Int,
-            rebuilding: Boolean?,
-            backfilled: Boolean?,
-        ): SnapshotTable? = SnapshotTable.of(revision, fill = SnapshotFill.BACKFILL).also {
-            marks += listOf(type, revision, rebuilding, backfilled)
-        }
-    }
-
     @Test
-    fun `a store that does not renew should answer that it cannot`(): Unit = runBlocking {
-        Minimal().renew(AggregateType("shop", "order"), 2).assert().isNull()
-    }
-
-    @Test
-    fun `a store that does not renew should mark a backfill at its revision alone`(): Unit = runBlocking {
-        val order = AggregateType("shop", "order")
-        val minimal = Minimal()
-        minimal.markBackfilled(order, 2, 1).assert().isEqualTo(SnapshotTable.of(2, fill = SnapshotFill.BACKFILL))
-        minimal.marks.assert().containsExactly(listOf(order, 2, null, true))
-    }
-
-    @Test
-    fun `a store that does not override the mark should mark nothing above generation 1`(): Unit = runBlocking {
-        // A store that renews and forgets the mark: a renewed table stays not caught up, marked at no generation.
-        val minimal = Minimal()
-        minimal.markBackfilled(AggregateType("shop", "order"), 2, 2).assert().isNull()
-        minimal.marks.assert().isEmpty()
-    }
-
-    @Test
-    fun `a table's generation should start at 1`() {
-        SnapshotTable.of(1, fill = SnapshotFill.BACKFILL).generation.assert().isEqualTo(1)
+    fun `a table's generation, epoch, revision and marks are validated`() {
+        val initial = SnapshotTable.of(1, fill = SnapshotFill.BACKFILL)
+        initial.generation.assert().isEqualTo(1)
+        initial.epoch.assert().isEqualTo(1)
+        initial.marks.assert().isEqualTo(0L)
         assertThrows<IllegalArgumentException> { SnapshotTable.of(1, fill = SnapshotFill.BACKFILL, generation = 0) }
+        assertThrows<IllegalArgumentException> { SnapshotTable.of(1, epoch = 0, fill = SnapshotFill.BACKFILL) }
+        assertThrows<IllegalArgumentException> { SnapshotTable.of(1, fill = SnapshotFill.BACKFILL, marks = -1) }
+    }
+
+    @Test
+    fun `pure transitions advance epoch, marks, rebuilding, backfilled and generation`() {
+        val first = SnapshotTable.of(
+            revision = 1,
+            accessSchema = "a:string",
+            epoch = 1,
+            rebuilding = true,
+            backfilled = false,
+            fill = SnapshotFill.SUBSCRIPTION,
+        )
+        val marked = first.marked()
+        marked.rebuilding.assert().isTrue()
+        marked.marks.assert().isEqualTo(1L)
+        marked.epoch.assert().isEqualTo(1)
+
+        val finished = marked.finished()
+        finished.rebuilding.assert().isFalse()
+        finished.marks.assert().isEqualTo(1L)
+
+        val filled = finished.filled()
+        filled.backfilled.assert().isTrue()
+        filled.catchingUp.assert().isFalse()
+
+        val claimed = filled.claimed(2, "a:string,b:integer")
+        claimed.revision.assert().isEqualTo(2)
+        claimed.accessSchema.assert().isEqualTo("a:string,b:integer")
+        claimed.epoch.assert().isEqualTo(2)
+        claimed.rebuilding.assert().isTrue()
+        claimed.marks.assert().isEqualTo(1L)
+
+        val renewed = claimed.copyWith(removed = true).renewed(2)
+        renewed.generation.assert().isEqualTo(2)
+        renewed.epoch.assert().isEqualTo(3)
+        renewed.rebuilding.assert().isTrue()
+        renewed.backfilled.assert().isFalse()
+        renewed.fill.assert().isEqualTo(SnapshotFill.BACKFILL)
+        renewed.removed.assert().isFalse()
+        assertThrows<IllegalArgumentException> { renewed.renewed(2) }
+        assertThrows<IllegalArgumentException> { renewed.renewed(1) }
     }
 }

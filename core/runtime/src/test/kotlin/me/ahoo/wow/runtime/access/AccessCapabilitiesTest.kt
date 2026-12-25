@@ -14,9 +14,9 @@
 package me.ahoo.wow.runtime.access
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.log.EventLog
 import org.junit.jupiter.api.Test
@@ -33,7 +33,7 @@ class AccessCapabilitiesTest {
 
     /** A log that stamps but does not walk. */
     private val stampsOnly: EventLog = object : EventLog by InMemoryEventLog(1), AccessStamps {
-        override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int) = 0
+        override suspend fun stamp(stamp: AccessStamp) = 0
     }
 
     /** Wow's own log: it stamps and walks. */

@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.emptyFlow
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
@@ -97,13 +98,7 @@ class EventLogAccessPagingTest {
 
         override suspend fun handedOff(partition: Int) = Unit
 
-        override suspend fun stamp(
-            ref: AggregateRef,
-            access: Map<String, Any?>,
-            asOf: Int,
-            from: Int,
-            until: Int,
-        ): Int = 0
+        override suspend fun stamp(stamp: AccessStamp): Int = 0
 
         override suspend fun holds(type: AggregateType): Boolean = entries.any { it.stream.ref.type == type }
 
@@ -178,15 +173,7 @@ class EventLogAccessPagingTest {
 
         override suspend fun walk(type: AggregateType): AccessWalk? = null
 
-        override suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean = false
-
-        override suspend fun advance(
-            type: AggregateType,
-            expected: AccessWalk,
-            cursor: String?,
-            walked: Long,
-            completed: Boolean,
-        ): Boolean = false
+        override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean = false
 
         override fun serve(schemas: Map<AggregateType, String>) = Unit
     }

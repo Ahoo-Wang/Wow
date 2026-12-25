@@ -114,6 +114,8 @@ internal class SinkSubscription(
     private val history: SinkHistory? = null,
     /** What it does once a retry handled what a parking held back ([Subscription.afterRetry]): a Sink that stamps. */
     afterRetry: (suspend (AggregateRef) -> Unit)? = null,
+    /** This node's current access claim epoch for [type], used when this sink derives access itself. */
+    private val accessEpochOf: (AggregateType) -> Int = { 0 },
 ) {
     private val model: AggregateModel<*> = reader.modelOf(type)
     private val codec = reader.codec
@@ -245,6 +247,7 @@ internal class SinkSubscription(
             AccessValues.ofStream(codec.accessAfter(model, stream, view.state), stream.scope)
         }
         val accessVersion = if (hasCurrentAccess) stream.accessVersion else stream.version
+        val accessEpoch = if (hasCurrentAccess) stream.accessEpoch else accessEpochOf(type)
         return StateEventRecord(
             ref = stream.ref,
             version = stream.version,
@@ -263,6 +266,7 @@ internal class SinkSubscription(
             transport = transportOf(entry.transport, currentCoroutineContext().trace),
             imported = entry.imported,
             accessVersion = accessVersion,
+            accessEpoch = accessEpoch,
         )
     }
 

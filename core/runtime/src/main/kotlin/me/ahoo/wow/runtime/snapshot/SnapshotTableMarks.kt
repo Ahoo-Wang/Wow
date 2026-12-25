@@ -16,54 +16,60 @@ package me.ahoo.wow.runtime.snapshot
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 
 /**
- * The marks that set a table of [store] rebuilding for the snapshots a snapshot subscription leaves to a rebuild: the
- * store marked them stale as it wrote or refused them, and a rebuild looks for them only while their table is marked.
- * Two of its writes leave one: a snapshot refused for a higher state revision, and an incomplete one
- * ([SnapshotRecord.incomplete]), which a node that knows the missing fields rewrites.
+ * The marks that bump [SnapshotTable.marks] and set a table rebuilding for snapshots a snapshot subscription leaves to
+ * a rebuild:
+ * - [SnapshotSaveOutcome.WrittenPending] (a lower-epoch write over a higher-epoch row);
+ * - [SnapshotSaveOutcome.RefusedPending] (a refused write that left a stale or older-epoch row);
+ * - a written incomplete snapshot ([SnapshotRecord.incomplete]);
+ * - any written snapshot with an unclaimed epoch (`epoch == 0`).
  *
  * A mark is made before the entry's checkpoint passes: before its save ends ([after]), and, for an entry whose snapshot
- * the store holds already, before the subscription passes it ([passing]). So a node that ends between a write and
- * its mark leaves the entry to the next owner, which finds the snapshot stored and marks the table for it.
+ * the store holds already, before the subscription passes it ([passing]).
  */
 internal class SnapshotTableMarks(private val store: SnapshotStore) {
-    /** Marks the table of [stored], a snapshot [store] holds, rebuilding when it is incomplete. */
-    suspend fun passing(stored: SnapshotRecord) {
-        if (stored.incomplete) {
-            store.rebuilds?.markFor(stored.ref.type) { true }
+    /**
+     * Marks the table of [stored], a snapshot [store] already holds, rebuilding when [stored] is incomplete, carries a
+     * stale mark, or has a claim epoch below the table's current claim epoch.
+     */
+    suspend fun passing(stored: SnapshotRecord, ownEpoch: Int = 0) {
+        if (isCleanOwnRow(stored, ownEpoch)) {
+            return
+        }
+        val rebuilds = store.rebuilds
+        val table = rebuilds.table(stored.ref.type)?.takeUnless { it.removed } ?: return
+        if (stored.incomplete || stored.staleVersion != null || stored.epoch < table.epoch) {
+            markTable(rebuilds, stored.ref.type, table)
         }
     }
 
+    private fun isCleanOwnRow(stored: SnapshotRecord, ownEpoch: Int): Boolean =
+        !stored.incomplete && stored.staleVersion == null && ownEpoch > 0 && stored.epoch == ownEpoch
+
     /**
      * Marks the tables of what [writes] left to a rebuild, as their [outcomes] tell, and answers the outcomes: a table
-     * that could not be read or marked fails its type's writes that were refused or are incomplete, so their entries
-     * are taken again, and no others.
-     *
-     * Of a table at a higher state revision than a refused snapshot's, the store marked the stored one stale (#8938).
-     * Otherwise a version at least as high refused it, which is read: a table is marked for one that is incomplete,
-     * whichever node wrote it and whatever the refused one is, and not for a complete one.
+     * that could not be read or marked fails its type's concerned writes so their entries are taken again, and no
+     * others.
      */
     @Suppress("TooGenericExceptionCaught") // Any store failure reading or marking a table fails the writes it concerns.
     suspend fun after(
         writes: List<SnapshotWrites.Write>,
         outcomes: List<SnapshotSaveOutcome>,
     ): List<SnapshotSaveOutcome> {
-        val rebuilds = store.rebuilds ?: return outcomes
-        if (writes.indices.none { concerns(writes[it].snapshot, outcomes[it]) }) return outcomes
         val concerned = writes.indices.filter { concerns(writes[it].snapshot, outcomes[it]) }
+        if (concerned.isEmpty()) return outcomes
+        val rebuilds = store.rebuilds
         val failures = HashMap<AggregateType, Throwable>()
-        concerned.groupBy { writes[it].snapshot.ref.type }.forEach { (type, indexes) ->
-            val (refused, written) = indexes.partition { outcomes[it] === SnapshotSaveOutcome.Refused }
+        concerned.mapTo(LinkedHashSet()) { writes[it].snapshot.ref.type }.forEach { type ->
             try {
-                rebuilds.markFor(type, refused.minOfOrNull { writes[it].snapshot.stateRevision }) {
-                    written.isNotEmpty() ||
-                        store.loadAll(refused.map { writes[it].snapshot.ref }).values.any { it.incomplete }
-                }
+                markTable(rebuilds, type)
             } catch (failure: Throwable) {
                 currentCoroutineContext().ensureActive()
                 failures[type] = failure
@@ -77,26 +83,38 @@ internal class SnapshotTableMarks(private val store: SnapshotStore) {
         }
     }
 
-    /** Whether the write of [snapshot] that ended as [outcome] may have left a snapshot to a rebuild. */
+    /** Whether the write of [snapshot] that ended as [outcome] left a row for a rebuild. */
     private fun concerns(snapshot: SnapshotRecord, outcome: SnapshotSaveOutcome): Boolean =
-        outcome === SnapshotSaveOutcome.Refused || outcome === SnapshotSaveOutcome.Written && snapshot.incomplete
+        outcome === SnapshotSaveOutcome.RefusedPending ||
+            outcome === SnapshotSaveOutcome.WrittenPending ||
+            outcome.written && (snapshot.incomplete || snapshot.epoch == 0)
 
-    /**
-     * Marks [type]'s table rebuilding when it is claimed at a higher state revision than [refused], or when
-     * [holdsIncomplete] answers that the store holds an incomplete snapshot of it. That is asked, and marked, only of
-     * a table that is not rebuilding: the snapshot was stored before the table is read here, so a rebuild that marks the
-     * table rebuilt later still finds it, in its scan after that mark ([SnapshotRebuildLoop]). A removed table holds
-     * nothing to rebuild, and one no node claimed yet has no record to mark.
-     */
-    private suspend fun SnapshotRebuildStore.markFor(
-        type: AggregateType,
-        refused: Int? = null,
-        holdsIncomplete: suspend () -> Boolean,
-    ) {
-        val table = table(type)?.takeUnless { it.removed } ?: return
-        val refusedByNewer = refused != null && refused < table.revision
-        if (refusedByNewer || !table.rebuilding && holdsIncomplete()) {
-            mark(type, table.revision, rebuilding = true)
+    internal companion object {
+        private const val MAX_CAS_ATTEMPTS = 64
+
+        /**
+         * Atomically bumps [SnapshotTable.marks] and sets `rebuilding = true` on [type]'s table record via
+         * [SnapshotRebuildStore.replace] while [predicate] holds and the table is neither absent nor removed.
+         */
+        suspend fun markTable(
+            rebuilds: SnapshotRebuildStore,
+            type: AggregateType,
+            initial: SnapshotTable? = null,
+            predicate: (SnapshotTable) -> Boolean = { true },
+        ): SnapshotTable? {
+            var current = initial ?: rebuilds.table(type)
+            repeat(MAX_CAS_ATTEMPTS) {
+                val table = current?.takeUnless { it.removed } ?: return null
+                if (!predicate(table)) return table
+                val marked = table.marked()
+                if (rebuilds.replace(type, table, marked)) {
+                    return marked
+                }
+                current = rebuilds.table(type)
+            }
+            throw StorageBusyException(
+                "Could not mark snapshot table of $type rebuilding after $MAX_CAS_ATTEMPTS attempts.",
+            )
         }
     }
 }

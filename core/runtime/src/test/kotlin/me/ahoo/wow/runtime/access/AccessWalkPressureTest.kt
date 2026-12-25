@@ -227,15 +227,11 @@ class AccessWalkPressureTest : AccessWalkingFixtures() {
                 return log.positionOf(ref, version)
             }
 
-            override suspend fun advance(
-                type: AggregateType,
-                expected: AccessWalk,
-                cursor: String?,
-                walked: Long,
-                completed: Boolean,
-            ): Boolean {
-                waited = checkNotNull(looked).elapsedNow()
-                return log.advance(type, expected, cursor, walked, completed)
+            override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
+                if (before != null && after.epoch == before.epoch && after.crossings == before.crossings) {
+                    waited = checkNotNull(looked).elapsedNow()
+                }
+                return log.replace(type, before, after)
             }
         }
         // An aggregate stamped would wait out its second; a look waits its share alone.

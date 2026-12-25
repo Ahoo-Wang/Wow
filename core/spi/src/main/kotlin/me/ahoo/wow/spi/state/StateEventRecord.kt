@@ -132,11 +132,13 @@ class StateEventRecord @InternalWowApi constructor(
     val transport: Transport? = null,
     val imported: Boolean = false,
     val accessVersion: Int? = if (access == null) null else version,
+    val accessEpoch: Int = 0,
 ) {
     init {
         require(version >= 1) { "A committed version starts at 1." }
         require(commandId.isNotBlank()) { "A state event names its command." }
         require(commandType.isNotBlank()) { "A state event names the type of its command." }
+        require(accessEpoch >= 0) { "An access epoch is never negative." }
         require(state == null || state.version == version) {
             "The state of $ref@$version is of version ${state?.version}."
         }
@@ -172,6 +174,7 @@ class StateEventRecord @InternalWowApi constructor(
         transport: Transport? = this.transport,
         imported: Boolean = this.imported,
         accessVersion: Int? = this.accessVersion,
+        accessEpoch: Int = this.accessEpoch,
     ): StateEventRecord =
         StateEventRecord(
             ref,
@@ -191,6 +194,7 @@ class StateEventRecord @InternalWowApi constructor(
             transport,
             imported,
             accessVersion,
+            accessEpoch,
         )
 
     /**
@@ -202,7 +206,7 @@ class StateEventRecord @InternalWowApi constructor(
         "StateEventRecord(ref=$ref, version=$version, commandId=$commandId, requestId=$requestId, " +
             "commandType=$commandType, commitTime=$commitTime, events=$events, state=$state, scope=$scope, " +
             "deleted=$deleted, access=${access?.keys}, causation=$causation, headers=$headers, operator=$operator, " +
-            "transport=$transport, imported=$imported, accessVersion=$accessVersion)"
+            "transport=$transport, imported=$imported, accessVersion=$accessVersion, accessEpoch=$accessEpoch)"
 
     companion object {
         /** The identity of [ref]'s commit at [version]: `ref@version`. */
@@ -229,6 +233,7 @@ class StateEventRecord @InternalWowApi constructor(
             transport: Transport? = null,
             imported: Boolean = false,
             accessVersion: Int? = if (access == null) null else version,
+            accessEpoch: Int = 0,
         ): StateEventRecord =
             StateEventRecord(
                 ref,
@@ -248,6 +253,7 @@ class StateEventRecord @InternalWowApi constructor(
                 transport,
                 imported,
                 accessVersion,
+                accessEpoch,
             )
     }
 }

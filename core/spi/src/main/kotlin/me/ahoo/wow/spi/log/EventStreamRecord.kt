@@ -101,11 +101,13 @@ class EventStreamRecord @InternalWowApi constructor(
     val access: Map<String, Any?>? = null,
     val accessVersion: Int? = if (access == null) null else version,
     val keyChanges: KeyChanges? = null,
+    val accessEpoch: Int = 0,
 ) : RequestLookup {
     init {
         require(version >= 1) { "An event stream's version starts at 1." }
         require(commandType.isNotBlank()) { "An event stream names the type of its command." }
         require(events.isNotEmpty()) { "An event stream holds at least one event." }
+        require(accessEpoch >= 0) { "An access epoch is never negative." }
         require(access == null || AccessValues.OWNER in access && AccessValues.SPACE in access) {
             "A stamped stream's access attributes hold the built-in owner and space, null when it has none."
         }
@@ -128,6 +130,7 @@ class EventStreamRecord @InternalWowApi constructor(
         access: Map<String, Any?>? = this.access,
         accessVersion: Int? = this.accessVersion,
         keyChanges: KeyChanges? = this.keyChanges,
+        accessEpoch: Int = this.accessEpoch,
     ): EventStreamRecord =
         EventStreamRecord(
             ref,
@@ -144,6 +147,7 @@ class EventStreamRecord @InternalWowApi constructor(
             access,
             accessVersion,
             keyChanges,
+            accessEpoch,
         )
 
     // The access attributes by name: their values are the domain's.
@@ -151,7 +155,7 @@ class EventStreamRecord @InternalWowApi constructor(
         "EventStreamRecord(ref=$ref, version=$version, commandId=$commandId, requestId=$requestId, " +
             "commandType=$commandType, commitTime=$commitTime, events=$events, scope=$scope, causation=$causation, " +
             "headers=$headers, operator=$operator, access=${access?.keys}, accessVersion=$accessVersion, " +
-            "keyChanges=$keyChanges)"
+            "keyChanges=$keyChanges, accessEpoch=$accessEpoch)"
 
     /**
      * When this stream was actually written (epoch milliseconds): [commitTime], unless its creation command declared
@@ -246,6 +250,7 @@ class EventStreamRecord @InternalWowApi constructor(
             access: Map<String, Any?>? = null,
             accessVersion: Int? = if (access == null) null else version,
             keyChanges: KeyChanges? = null,
+            accessEpoch: Int = 0,
         ): EventStreamRecord =
             EventStreamRecord(
                 ref,
@@ -262,6 +267,7 @@ class EventStreamRecord @InternalWowApi constructor(
                 access,
                 accessVersion,
                 keyChanges,
+                accessEpoch,
             )
     }
 }

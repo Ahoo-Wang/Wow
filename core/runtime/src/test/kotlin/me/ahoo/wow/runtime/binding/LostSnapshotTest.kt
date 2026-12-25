@@ -120,12 +120,13 @@ class LostSnapshotTest {
                 backingLog.appendAll(appends).also { flushWal() }
         }
 
-        val snapshots: SnapshotStore = object : SnapshotStore {
-            override suspend fun save(snapshot: SnapshotRecord): Boolean = synchronized(this@CoveredDatabase) {
-                val written = writeTo(durableSnapshots, snapshot)
-                flushWal()
-                written
-            }
+        val snapshots: SnapshotStore = object : SnapshotStore by me.ahoo.wow.kernel.memory.InMemorySnapshotStore() {
+            override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome =
+                synchronized(this@CoveredDatabase) {
+                    val written = writeTo(durableSnapshots, snapshot)
+                    flushWal()
+                    SnapshotSaveOutcome.of(written)
+                }
 
             override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> =
                 synchronized(this@CoveredDatabase) {

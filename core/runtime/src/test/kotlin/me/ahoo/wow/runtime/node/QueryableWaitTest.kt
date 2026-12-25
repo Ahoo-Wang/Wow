@@ -46,7 +46,7 @@ class QueryableWaitTest : ServiceNodeFixtures() {
     private val own = InMemorySnapshotStore()
     private val copied = InMemorySnapshotStore()
     private val copy = object : SnapshotStore by copied {
-        override suspend fun save(snapshot: SnapshotRecord): Boolean {
+        override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
             writing.await()
             return copied.save(snapshot)
         }

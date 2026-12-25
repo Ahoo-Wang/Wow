@@ -237,7 +237,6 @@ me.ahoo.wow.spi.observation.ObservedEvent$StateCache$Outcome.STALE=stale
 me.ahoo.wow.spi.observation.ObservedEvent$StateRebuilt$Outcome.RAN=ran
 me.ahoo.wow.spi.observation.ObservedEvent$StateRebuilt$Outcome.REFUSED=refused
 me.ahoo.wow.spi.observation.ObservedEvent$StoreFellBack$Capability.SNAPSHOT_TAIL_READ=snapshot-tail-read
-me.ahoo.wow.spi.observation.ObservedEvent$StoreFellBack$Capability.SNAPSHOT_REBUILD=snapshot-rebuild
 me.ahoo.wow.spi.observation.ObservedEvent$StoreFellBack$Capability.SNAPSHOT_LOAD=snapshot-load
 me.ahoo.wow.spi.observation.ObservedEvent$StoreFellBack$Reason.FAILED=failed
 me.ahoo.wow.spi.observation.ObservedEvent$StoreFellBack$Reason.UNSUPPORTED=unsupported

@@ -13,10 +13,12 @@
 
 package me.ahoo.wow.runtime.node
 
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.runtime.access.ClaimEpochs
 import me.ahoo.wow.runtime.snapshot.SnapshotAssembly
 import me.ahoo.wow.runtime.snapshot.SnapshotRebuildModel
 import me.ahoo.wow.runtime.snapshot.SnapshotRefreshes
@@ -67,9 +69,23 @@ internal class NodeSnapshots(
         log: EventLog,
         codec: EventCodec,
         refreshes: SnapshotRefreshes,
+        epochs: ClaimEpochs<Pair<String, AggregateType>> = ClaimEpochs(),
+        membershipHeld: () -> Boolean = { true },
     ): SnapshotAssembly {
         val targets = backends.snapshots
         val snapshotted = if (targets == null) emptyList() else models.filter { enabled(it) }
-        return SnapshotAssembly(context, targets, snapshotted, kernel, log, codec, observer, gate, refreshes)
+        return SnapshotAssembly(
+            context,
+            targets,
+            snapshotted,
+            kernel,
+            log,
+            codec,
+            observer,
+            gate,
+            refreshes,
+            epochs,
+            membershipHeld,
+        )
     }
 }

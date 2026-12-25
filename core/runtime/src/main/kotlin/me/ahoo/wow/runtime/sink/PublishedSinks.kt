@@ -98,6 +98,7 @@ class PublishedSinks @InternalWowApi constructor(
                         SinkHistory(name, marking, context.logGroups.first { type in it.types }.log)
                     },
                     afterRetry = walking?.let { walks -> { ref -> walks.stampRetried(ref, stamps) } },
+                    accessEpochOf = context.accessEpochs::get,
                 ).subscription
             }
 

@@ -93,7 +93,7 @@ class EnvelopeCodecTest {
         val payload = value["payload"]
         payload.properties().map { it.key }.assert().containsExactly(
             "ref", "version", "commandId", "requestId", "commandType", "commitTime", "events", "state", "scope",
-            "deleted", "access", "accessVersion", "causation", "headers", "operator",
+            "deleted", "access", "accessVersion", "accessEpoch", "causation", "headers", "operator",
         )
         payload["operator"].properties().map { it.key }.assert().containsExactly("id", "tenantId", "actedElsewhere")
         payload["events"][0]["body"]["amount"].isNumber.assert().isTrue()
@@ -145,18 +145,24 @@ class EnvelopeCodecTest {
 
     @Test
     fun `the version of the attributes should travel with them, an earlier envelope's reading as none`() {
-        // Stamped by the commit at 7, which changed them.
-        val stamped = record().copyWith(transport = null, accessVersion = 7)
+        // Stamped by the commit at 7, claim epoch 3.
+        val stamped = record().copyWith(transport = null, accessVersion = 7, accessEpoch = 3)
         val written = EnvelopeCodec.stateEvent(stamped)
         written.payload["accessVersion"].intValue().assert().isEqualTo(7)
+        written.payload["accessEpoch"].intValue().assert().isEqualTo(3)
         EnvelopeCodec.stateEventOf(EnvelopeCodec.encode(written)).assert().isEqualTo(stamped)
-        // A commit carries its attributes as of its own version.
+        // A commit carries its attributes as of its own version, default epoch 0.
         record().accessVersion.assert().isEqualTo(2)
-        // An envelope of a version before the field reads with the attributes and no version.
-        val earlier = (written.payload as ObjectNode).deepCopy().apply { remove("accessVersion") }
+        record().accessEpoch.assert().isEqualTo(0)
+        // An envelope of a version before the fields reads with the attributes, no version, and epoch 0.
+        val earlier = (written.payload as ObjectNode).deepCopy().apply {
+            remove("accessVersion")
+            remove("accessEpoch")
+        }
         EnvelopeCodec.stateEventOf(Envelope(written.kind, written.id, written.type, earlier)).let {
             it.access.assert().isEqualTo(record().access)
             it.accessVersion.assert().isNull()
+            it.accessEpoch.assert().isEqualTo(0)
         }
         // A reader of that version reads this one's payload into the fields it knows, the version passed over.
         WowJson.mapper.treeToValue(written.payload, EarlierStateEvent::class.java).let {

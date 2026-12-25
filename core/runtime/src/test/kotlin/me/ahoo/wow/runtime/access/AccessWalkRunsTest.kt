@@ -55,21 +55,18 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         val advances: Boolean = false,
     ) : EventLog by log,
         AccessWalks by log {
-        override suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean {
-            if (claims) log.claim(type, AccessWalk("other", walk.heads), expected)
-            return log.claim(type, walk, expected)
+        override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
+            if (claims && before == null) {
+                log.replace(type, null, AccessWalk.first("other", after.heads))
+            }
+            if (advances && isAdvance(before, after)) {
+                log.replace(type, before, before!!.claimed("other", emptyMap()))
+            }
+            return log.replace(type, before, after)
         }
 
-        override suspend fun advance(
-            type: AggregateType,
-            expected: AccessWalk,
-            cursor: String?,
-            walked: Long,
-            completed: Boolean,
-        ): Boolean {
-            if (advances) log.claim(type, AccessWalk("other", emptyMap()), expected.schema)
-            return log.advance(type, expected, cursor, walked, completed)
-        }
+        private fun isAdvance(before: AccessWalk?, after: AccessWalk): Boolean =
+            before != null && after.epoch == before.epoch && after.crossings == before.crossings
     }
 
     @Test
@@ -169,9 +166,9 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         log.walk(type).assert().isNull()
         broken = false
         eventually(5.seconds) { log.walk(type)?.completed == true }
-        leases.members("service", "office#access").map { it.node }.assert().containsExactly("n-1")
+        leases.members("service", "office#model").map { it.node }.assert().containsExactly("n-1")
         walking.stop()
-        leases.members("service", "office#access").assert().isEmpty()
+        leases.members("service", "office#model").assert().isEmpty()
         scope.cancel()
         walking.toString().assert().isEqualTo("AccessWalking(office)")
     }
@@ -186,7 +183,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
             var failure: Exception = IllegalStateException(refusal)
             val claims = AtomicInteger()
             val refusing = object : EventLog by log, AccessWalks by log {
-                override suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean {
+                override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
                     claims.incrementAndGet()
                     throw failure
                 }

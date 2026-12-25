@@ -348,7 +348,8 @@ class ScheduledCommandsTest {
             result.status.assert().isEqualTo(CommandResult.Status.REJECTED)
             result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
             result.error!!.message.assert().contains("shop.order.CancelOrdr")
-            node.streams("o-1").assert().isEqualTo(placed)
+            node.streams("o-1").map { it.copyWith(accessEpoch = 0) }
+                .assert().isEqualTo(placed.map { it.copyWith(accessEpoch = 0) })
             node.timer(order("o-1"), "nightly").assert().isNull()
         }
 
@@ -368,7 +369,8 @@ class ScheduledCommandsTest {
                 result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
                 result.error!!.message.assert().startsWith("The schedule nightly cannot run by its rule: ")
             }
-            node.streams("o-1").assert().isEqualTo(placed)
+            node.streams("o-1").map { it.copyWith(accessEpoch = 0) }
+                .assert().isEqualTo(placed.map { it.copyWith(accessEpoch = 0) })
             node.timer(order("o-1"), "nightly").assert().isNull()
         }
 

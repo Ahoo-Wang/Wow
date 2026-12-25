@@ -64,27 +64,19 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
         private val recorded: () -> Unit = {},
     ) : EventLog by log,
         AccessWalks by log {
-        override suspend fun stamp(
-            ref: AggregateRef,
-            access: Map<String, Any?>,
-            asOf: Int,
-            from: Int,
-            until: Int,
-        ): Int = log.stamp(ref, access, asOf, from, until).also { calls += "$node stamped ${ref.id}" }
+        override suspend fun stamp(stamp: AccessStamp): Int =
+            log.stamp(stamp).also { calls += "$node stamped ${stamp.ref.id}" }
 
         override suspend fun stampAll(stamps: List<AccessStamp>): Int =
             log.stampAll(stamps).also { stamps.forEach { calls += "$node stamped ${it.ref.id}" } }
 
-        override suspend fun advance(
-            type: AggregateType,
-            expected: AccessWalk,
-            cursor: String?,
-            walked: Long,
-            completed: Boolean,
-        ): Boolean = log.advance(type, expected, cursor, walked, completed).also {
-            calls += "$node recorded $walked"
-            recorded()
-        }
+        override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean =
+            log.replace(type, before, after).also {
+                if (before != null && after.epoch == before.epoch && after.crossings == before.crossings) {
+                    calls += "$node recorded ${after.walked}"
+                    recorded()
+                }
+            }
     }
 
     /** [Recorded], whose history reads the log store refuses (`StorageBusyException`), as its bulkhead does. */
@@ -280,7 +272,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             walking.enter(backgroundScope)
             // At 250 ms (past the initial 240 ms expiry), the member must still be live.
             delay(50.milliseconds)
-            slowHeartbeat.members("service", "office#access").map { it.node }.assert().containsExactly("n-1")
+            slowHeartbeat.members("service", "office#model").map { it.node }.assert().containsExactly("n-1")
             walking.stop()
         }
 
@@ -295,16 +287,12 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             val releaseAdvance = CompletableDeferred<Unit>()
 
             val stalled = object : EventLog by log, AccessWalks by log {
-                override suspend fun advance(
-                    type: AggregateType,
-                    expected: AccessWalk,
-                    cursor: String?,
-                    walked: Long,
-                    completed: Boolean,
-                ): Boolean {
-                    reachedAdvance.complete(Unit)
-                    releaseAdvance.await()
-                    return log.advance(type, expected, cursor, walked, completed)
+                override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
+                    if (before != null && after.epoch == before.epoch && after.crossings == before.crossings) {
+                        reachedAdvance.complete(Unit)
+                        releaseAdvance.await()
+                    }
+                    return log.replace(type, before, after)
                 }
             }
             val stalledNode = AccessWalking(
@@ -369,16 +357,12 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             val releaseAdvance = CompletableDeferred<Unit>()
 
             val stalled = object : EventLog by log, AccessWalks by log {
-                override suspend fun advance(
-                    type: AggregateType,
-                    expected: AccessWalk,
-                    cursor: String?,
-                    walked: Long,
-                    completed: Boolean,
-                ): Boolean {
-                    reachedAdvance.complete(Unit)
-                    releaseAdvance.await()
-                    return log.advance(type, expected, cursor, walked, completed)
+                override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
+                    if (before != null && after.epoch == before.epoch && after.crossings == before.crossings) {
+                        reachedAdvance.complete(Unit)
+                        releaseAdvance.await()
+                    }
+                    return log.replace(type, before, after)
                 }
             }
             val stalledNode = AccessWalking(
@@ -405,7 +389,8 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             clock.advance(options.leaseTtl + 1.milliseconds)
             val current = log.walk(type)!!
             val page2 = log.aggregates(type, null, limit = 3)
-            log.advance(type, current, page2.next, walked = 3, completed = false).assert().isTrue()
+            log.replace(type, current, current.copy(cursor = page2.next, walked = 3, completed = false))
+                .assert().isTrue()
             val partway = log.walk(type)!!
 
             releaseAdvance.complete(Unit)
@@ -426,7 +411,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             val completingOnAcquire = object : LeaseStore by backing1 {
                 override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
                     val existing = log1.walk(type)!!
-                    log1.advance(type, existing, null, walked = 2, completed = true)
+                    log1.replace(type, existing, existing.copy(cursor = null, walked = 2, completed = true))
                     return backing1.acquire(group, partition, owner, ttl)
                 }
             }
@@ -444,7 +429,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             val changingSchemaOnAcquire = object : LeaseStore by backing2 {
                 override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
                     val existing = log2.walk(type)!!
-                    log2.claim(type, AccessWalk("other", existing.heads), existing.schema)
+                    log2.replace(type, existing, existing.claimed("other", existing.heads))
                     return backing2.acquire(group, partition, owner, ttl)
                 }
             }

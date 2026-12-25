@@ -28,9 +28,7 @@ import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.runtime.LruStateCache
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.LogPosition
-import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
-import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.hours
@@ -41,10 +39,10 @@ import kotlin.time.Duration.Companion.hours
  * or met the one of a node that ended before it marked the table. A node that knows the field then rewrites it.
  */
 class IncompleteSnapshotMarkTest : IncompleteSnapshotFixtures() {
-    private val writes = SnapshotWrites(store, maxBatch = 8)
+    private val writes = SnapshotWrites(store, maxBatch = 8, epochOf = { 1 })
 
     private fun subscription(model: AggregateModel<Order>) =
-        SnapshotSubscription(TYPE.context, listOf(model), store, Kernel(log, codec), log, codec)
+        SnapshotSubscription(TYPE.context, listOf(model), store, Kernel(log, codec), log, codec, epochOf = { 1 })
 
     /** Handles the entry of [ref]'s [version], as the runtime does before its checkpoint passes it. */
     private suspend fun SnapshotSubscription.handle(ref: AggregateRef, version: Int = 1) {
@@ -52,9 +50,14 @@ class IncompleteSnapshotMarkTest : IncompleteSnapshotFixtures() {
         subscription.handle(subscription.decoder.decode(stream, LogPosition(0, version.toLong()), null))
     }
 
+    private suspend fun clearRebuilding() {
+        val table = checkNotNull(store.memory.table(TYPE))
+        store.memory.replace(TYPE, table, table.finished()).assert().isTrue()
+    }
+
     /** Node N wrote the snapshot of [ref] and ended before it marked the table: nothing tells the table of it. */
     private suspend fun crashedAfterSave(ref: AggregateRef) {
-        store.save(incompleteOf(ref)).assert().isTrue()
+        store.save(incompleteOf(ref).copyWith(epoch = 1)).written.assert().isTrue()
         rebuilding().assert().isFalse()
         store.marks.assert().isEmpty()
     }
@@ -69,7 +72,7 @@ class IncompleteSnapshotMarkTest : IncompleteSnapshotFixtures() {
                 rebuilding().assert().describedAs("rebuilding after a save, alone: $alone").isTrue()
                 store.marks.assert().containsExactly(1)
                 // Rebuilt since: the next one marks it again.
-                store.memory.mark(TYPE, 1, rebuilding = false)
+                clearRebuilding()
                 store.marks.clear()
             }
         }
@@ -78,12 +81,12 @@ class IncompleteSnapshotMarkTest : IncompleteSnapshotFixtures() {
     fun `a write whose mark failed fails, and its retry, refused by the snapshot it wrote, marks the table`(): Unit =
         runBlocking {
             claimed()
-            val written = incompleteOf(placed("a"))
+            val written = incompleteOf(placed("a")).copyWith(epoch = 1)
             store.failing = 1
 
             assertThrows<StorageUnavailableException> { writes.save(written) }.message.assert()
                 .isEqualTo("The mark failed.")
-            store.load(written.ref).assert().isEqualTo(written)
+            store.load(written.ref).assert().isEqualTo(written.copyWith(staleVersion = written.version))
             rebuilding().assert().isFalse()
 
             writes.save(written).assert().isFalse()
@@ -94,7 +97,10 @@ class IncompleteSnapshotMarkTest : IncompleteSnapshotFixtures() {
     fun `a mark that failed fails the write of the incomplete snapshot alone, not the complete ones written with it`():
         Unit = runBlocking {
         claimed()
-        val written = listOf(snapshotBy(newer, placed("complete", 0)), incompleteOf(placed("incomplete")))
+        val written = listOf(
+            snapshotBy(newer, placed("complete", 0)).copyWith(epoch = 1),
+            incompleteOf(placed("incomplete")).copyWith(epoch = 1),
+        )
         store.failing = 1
         val outcomes = SnapshotTableMarks(store).after(
             written.map { SnapshotWrites.Write(it, partition = 0) },
@@ -116,22 +122,19 @@ class IncompleteSnapshotMarkTest : IncompleteSnapshotFixtures() {
         }
 
     @Test
-    fun `a table that is rebuilding already or was removed, and a store without rebuilds, get no mark`(): Unit =
+    fun `a table that was removed gets no mark, while a rebuilding table still bumps marks`(): Unit =
         runBlocking {
             claimed()
-            store.memory.mark(TYPE, 1, rebuilding = true)
+            SnapshotTableMarks.markTable(store.memory, TYPE)
+            val beforeMarks = checkNotNull(store.memory.table(TYPE)).marks
             writes.save(incompleteOf(placed("a"))).assert().isTrue()
-            store.marks.assert().isEmpty()
+            checkNotNull(store.memory.table(TYPE)).marks.assert().isEqualTo(beforeMarks + 1)
 
-            store.memory.mark(TYPE, 1, rebuilding = false)
+            clearRebuilding()
+            store.marks.clear()
             store.removed = true
             writes.save(incompleteOf(placed("b")))
             store.marks.assert().isEmpty()
-
-            val plain = object : SnapshotStore by store {
-                override val rebuilds: SnapshotRebuildStore? = null
-            }
-            SnapshotWrites(plain, maxBatch = 8).save(incompleteOf(placed("c"))).assert().isTrue()
         }
 
     @Test
@@ -146,8 +149,9 @@ class IncompleteSnapshotMarkTest : IncompleteSnapshotFixtures() {
 
             rebuilding().assert().describedAs("rebuilding once $name took the entry again").isTrue()
             // Left to the rebuild, which reads the whole log.
-            store.load(ref).assert().isEqualTo(incompleteOf(ref))
-            store.memory.mark(TYPE, 1, rebuilding = false)
+            val expected = incompleteOf(ref).let { it.copyWith(epoch = 1, staleVersion = it.version) }
+            store.load(ref).assert().isEqualTo(expected)
+            clearRebuilding()
             store.marks.clear()
         }
     }
@@ -164,7 +168,8 @@ class IncompleteSnapshotMarkTest : IncompleteSnapshotFixtures() {
 
         taking.handle(ref)
 
-        store.load(ref).assert().isEqualTo(incompleteOf(ref))
+        val expected = incompleteOf(ref).let { it.copyWith(epoch = 1, staleVersion = it.version) }
+        store.load(ref).assert().isEqualTo(expected)
         rebuilding().assert().isTrue()
     }
 
@@ -201,7 +206,7 @@ class IncompleteSnapshotMarkTest : IncompleteSnapshotFixtures() {
     private suspend fun rebuildingAfterCommits(model: AggregateModel<Order>, ref: AggregateRef): List<Boolean> {
         val states = LruStateCache(capacity = 16)
         val kernel = Kernel(log, codec, states = states, snapshots = store)
-        val written = SnapshotSubscription(TYPE.context, listOf(model), store, kernel, log, codec)
+        val written = SnapshotSubscription(TYPE.context, listOf(model), store, kernel, log, codec, epochOf = { 1 })
         val node = Node("node", model)
         return (2..3).map { version ->
             node.rounds(1.hours)
@@ -219,14 +224,14 @@ class IncompleteSnapshotMarkTest : IncompleteSnapshotFixtures() {
         runBlocking {
             claimed()
             val ref = placed("a")
-            val lacking = incompleteOf(ref)
+            val lacking = incompleteOf(ref).copyWith(epoch = 1)
             // One class of two releases, which are two classes here.
             store.save(
                 lacking.copyWith(
                     schemaFingerprint = lacking.schemaFingerprint
                         .replace(Placed::class.java.name, PlacedGivingUp::class.java.name),
                 ),
-            ).assert().isTrue()
+            ).written.assert().isTrue()
             Kernel(log, codec, snapshots = store).snapshotState(givingUp, store.load(ref)!!).assert().isNotNull()
             rebuildingAfterCommits(givingUp, ref).assert().containsExactly(false, false)
             store.marks.assert().isEmpty()
@@ -237,7 +242,7 @@ class IncompleteSnapshotMarkTest : IncompleteSnapshotFixtures() {
         runBlocking {
             claimed()
             val ref = placed("a")
-            store.save(incompleteOf(ref)).assert().isTrue()
+            store.save(incompleteOf(ref).copyWith(epoch = 1)).written.assert().isTrue()
             rebuildingAfterCommits(older, ref).assert().containsExactly(true, true)
             store.load(ref)!!.schemaFingerprint.assert().isEqualTo(incompleteOf(ref).schemaFingerprint)
         }
@@ -246,7 +251,7 @@ class IncompleteSnapshotMarkTest : IncompleteSnapshotFixtures() {
     fun `an entry whose snapshot is stored complete marks nothing`(): Unit = runBlocking {
         claimed()
         val ref = placed("a")
-        store.save(snapshotBy(newer, ref)).assert().isTrue()
+        store.save(snapshotBy(newer, ref).copyWith(epoch = 1)).written.assert().isTrue()
         listOf(older, newer).forEach { subscription(it).handle(ref) }
         store.marks.assert().isEmpty()
         rebuilding().assert().isFalse()

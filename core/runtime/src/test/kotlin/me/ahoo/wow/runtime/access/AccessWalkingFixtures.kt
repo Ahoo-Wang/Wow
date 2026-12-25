@@ -144,9 +144,9 @@ abstract class AccessWalkingFixtures {
             return log.read(ref, fromVersion, toVersion)
         }
 
-        override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int): Int {
-            calls += "stamp ${ref.id}"
-            return log.stamp(ref, access, asOf, from, until)
+        override suspend fun stamp(stamp: AccessStamp): Int {
+            calls += "stamp ${stamp.ref.id}"
+            return log.stamp(stamp)
         }
 
         override suspend fun stampAll(stamps: List<AccessStamp>): Int {

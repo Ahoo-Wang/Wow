@@ -73,22 +73,25 @@ internal class SnapshotGenerations(private val targets: SnapshotTargets) {
         if (configured <= table.generation) {
             return table
         }
-        val renewed = rebuilds.renew(type, configured)
-        if (renewed == null) {
-            tell(Unrenewable(store, type, configured)) {
-                "The store $store cannot fill the snapshot table of $type again ($SNAPSHOT_REBUILD_STORE.renew): " +
-                    "${keyOf(store, type)} = $configured is not applied, and the table stays as its record says."
+        rebuilds.prepare(type)
+        var current: SnapshotTable? = table
+        repeat(MAX_CAS_ATTEMPTS) {
+            val existing = current ?: return table
+            if (existing.generation >= configured) {
+                return existing
             }
-            return table
-        }
-        if (renewed.generation == configured) {
-            tell(Renewed(store, type, configured)) {
-                "The snapshot table of $type in the store $store is at generation $configured " +
-                    "(${keyOf(store, type)}): it is filled again from the log's beginning by a backfill of that " +
-                    "generation, and answers rebuilding until it caught up."
+            val renewed = existing.renewed(configured)
+            if (rebuilds.replace(type, existing, renewed)) {
+                tell(Renewed(store, type, configured)) {
+                    "The snapshot table of $type in the store $store is at generation $configured " +
+                        "(${keyOf(store, type)}): it is filled again from the log's beginning by a backfill of that " +
+                        "generation, and answers rebuilding until it caught up."
+                }
+                return renewed
             }
+            current = rebuilds.table(type)
         }
-        return renewed
+        return current ?: table
     }
 
     /** Tells once a node that [type]'s [table] in [store] was removed under its record, and what fills it again. */
@@ -115,8 +118,6 @@ internal class SnapshotGenerations(private val targets: SnapshotTargets) {
 
     private data class Lowered(val store: String, val type: AggregateType, val configured: Int, val recorded: Int)
 
-    private data class Unrenewable(val store: String, val type: AggregateType, val configured: Int)
-
     private data class Renewed(val store: String, val type: AggregateType, val generation: Int)
 
     private data class Removed(val store: String, val type: AggregateType, val generation: Int)
@@ -126,6 +127,6 @@ internal class SnapshotGenerations(private val targets: SnapshotTargets) {
         val logger = KotlinLogging.logger(SnapshotMaintenance::class.java.name)
         const val OWN_KEY = "snapshot.generation"
         const val QUERY_KEY = "query.snapshot.generation"
-        const val SNAPSHOT_REBUILD_STORE = "SnapshotRebuildStore"
+        const val MAX_CAS_ATTEMPTS = 64
     }
 }

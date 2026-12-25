@@ -44,8 +44,9 @@ import tools.jackson.databind.JsonNode
  * - **State events**: [stateEvent] and [stateEventOf] turn a [StateEventRecord] into the envelope of kind
  *   [EnvelopeKind.STATE_EVENT] and back: `id` is `ref@version`, `type` the aggregate type, `payload`
  *   `{ref, version, commandId, requestId, commandType, commitTime, events, state, scope, deleted, access,
- *   accessVersion, causation, headers, operator, imported}` (`imported` only when true; `access` in its stored form,
- *   [AccessValues], or null when not stamped; `accessVersion` the version it is of, null with it) with each event
+ *   accessVersion, accessEpoch, causation, headers, operator, imported}` (`imported` only when true; `access` in its stored form,
+ *   [AccessValues], or null when not stamped; `accessVersion` the version it is of, null with it; `accessEpoch` the
+ *   claim epoch it is of, 0 when unclaimed) with each event
  *   `{name, revision, body}` and the state `{version, schemaFingerprint, state}` or null.
  * - **Adjacent-minor topic writer rules**:
  *   - Every Kafka record produced by Wow must carry the `wow-format` and `wow-kind` headers ([EnvelopeHeaders]) and a
@@ -208,6 +209,7 @@ object EnvelopeCodec {
         deleted = record.deleted,
         access = record.access?.let(AccessValues::json),
         accessVersion = record.accessVersion,
+        accessEpoch = record.accessEpoch,
         causation = record.causation,
         headers = record.headers,
         operator = record.operator,
@@ -236,6 +238,7 @@ object EnvelopeCodec {
             transport = envelope.transport,
             imported = wire.imported,
             accessVersion = wire.accessVersion,
+            accessEpoch = wire.accessEpoch,
         )
     }
 
@@ -277,6 +280,7 @@ object EnvelopeCodec {
         val deleted: Boolean = false,
         val access: JsonNode? = null,
         val accessVersion: Int? = null,
+        val accessEpoch: Int = 0,
         val causation: Causation? = null,
         val headers: Map<String, String> = emptyMap(),
         val operator: Operator? = null,

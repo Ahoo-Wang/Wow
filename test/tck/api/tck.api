@@ -206,9 +206,10 @@ public abstract class me/ahoo/wow/tck/log/EventLogAccessCases : me/ahoo/wow/tck/
 	public final fun a stamp writes the attributes over its range but the streams stamped later, however often it runs ()V
 	public final fun a type the log holds no history of has no walk and claims none, and its first append creates its store ()V
 	public final fun a type's aggregates are paged once each, in the log's order, whatever their tenants ()V
-	public final fun a walk is claimed by its schema, once among concurrent claims, and advances while recorded ()V
-	public final fun an advance refuses a stale expected walk and never rewinds progress or completion ()V
+	public final fun a walk is replaced atomically across all fields, once among concurrent first claims ()V
 	public final fun an aggregate whose first append conflicted is none of its type's aggregates ()V
+	public final fun of two stamps of one version, the later claim's stays ()V
+	public final fun replace refuses any stale field of the expected walk ()V
 }
 
 public abstract class me/ahoo/wow/tck/log/EventLogBatchCases : me/ahoo/wow/tck/log/EventLogReadCases {
@@ -413,46 +414,42 @@ public abstract class me/ahoo/wow/tck/snapshot/SnapshotStoreSpec : me/ahoo/wow/t
 	public final fun a batch holding a ref more than once saves its snapshots in order ()V
 	public final fun a batch leaves its incomplete snapshots pending, and only those ()V
 	public final fun a batch saves each snapshot as save would ()V
-	public final fun a lower state revision never replaces a higher one but marks it stale ()V
+	public final fun a lower state revision never replaces a higher one and answers RefusedPending ()V
+	public final fun a lower-epoch save that replaces a higher-epoch row answers WrittenPending and marks it stale ()V
 	public final fun a ref without a snapshot loads null ()V
-	public final fun a rewrite replaces the same version or a lower one whatever the revision ()V
+	public final fun a rewrite lands only on the row it read ()V
 	public final fun a scan from the first lists every rewrite, refused save and batch that returned before it, at once ()V
 	public final fun a snapshot a batch fails to save fails alone ()V
 	public final fun a snapshot loaded together is the highest version saved ()V
 	public final fun a snapshot loads back as saved ()V
-	public final fun a snapshot rewritten at one state revision is pending for another, though nothing marked it stale ()V
-	public final fun a stale mark keeps a snapshot pending until a rewrite reaches its version ()V
 	public final fun a state with a NUL character loads back as saved, or is refused as a value ()V
 	public final fun absent access facts and the deleted mark load back as saved ()V
 	public final fun an empty batch saves nothing ()V
-	public final fun an incomplete rewrite leaves its snapshot pending, and a complete one of its version clears it ()V
 	public final fun an incomplete save marks its version stale, over a lower mark and never below a higher one ()V
-	public final fun an incomplete snapshot is pending from its save on, at its own state revision, until a complete one follows ()V
 	public final fun concurrent batches and saves leave the highest version of each ref ()V
 	public final fun concurrent saves of different versions leave the highest ()V
 	public final fun no refs load nothing together ()V
-	public final fun of two rewrites of a version at once, the stored one alone says whether the snapshot is pending ()V
+	public final fun old-node replay never marks a newer-epoch row stale ()V
 	public final fun only a higher version replaces a snapshot ()V
 	public final fun pending snapshots come in key order, page by page, of one type ()V
 	public final fun several snapshots load back together as each loads alone, a key twice once, an absent one left out ()V
 	public final fun state numbers in exponent form load back with their value ()V
 	public final fun state numbers load back exactly as saved ()V
-	public final fun the state revision loads back as saved ()V
+	public final fun the state revision and claim epoch load back as saved ()V
 	public final fun two tenants and two aggregates may use the same id ()V
 }
 
 public abstract class me/ahoo/wow/tck/snapshot/SnapshotTableCases : me/ahoo/wow/tck/snapshot/SnapshotStoreFixtures {
-	public final fun a backfill's mark should hold only at the generation it was checked at ()V
-	public final fun a claim raises the revision, and lowers it only for a rollback, keeping who fills the table ()V
 	public final fun a removal found before a renewal should mark only the record it checked, the renewed table served ()V
-	public final fun a renewal should reset a table's record while its generation is lower, a removed table served again ()V
+	public final fun a renewal via prepare and replace should restore a removed table ()V
+	public final fun a stale mark keeps a snapshot pending until a rewrite reaches its version ()V
 	public final fun a table removed under its record should be served no more, its record saying removed from then on ()V
-	public final fun a table's first claim records it at the revision, not yet backfilled, with who fills it ()V
+	public final fun a table's first replace records it, and whole-record replace checks every field ()V
 	public final fun a table's record should keep a field a later version added through every write of it ()V
-	public final fun concurrent claims leave one revision ()V
-	public final fun concurrent first claims of two fills leave one, which every later claim reads ()V
+	public final fun an incomplete snapshot is pending from its save on until a complete one follows ()V
+	public final fun concurrent first replaces leave one record, which every reader sees ()V
 	public final fun two nodes that find a table removed at once should both serve it no more, a node after them writing nothing ()V
-	public final fun two renewals at once should reset the record once, the later write changing nothing ()V
+	public final fun two renewals at once should reset the record once, the later replace refused ()V
 }
 
 public abstract class me/ahoo/wow/tck/subscription/CheckpointStoreSpec {

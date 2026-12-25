@@ -14,6 +14,10 @@
 package me.ahoo.wow.runtime.access
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -22,16 +26,18 @@ import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.runtime.snapshot.LruMap
+import me.ahoo.wow.runtime.subscription.RunEntry
+import me.ahoo.wow.runtime.subscription.RunHandled
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
-import me.ahoo.wow.spi.access.AccessValues
+import me.ahoo.wow.spi.access.AccessWalk
+import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.AccessStamped.Cause
 import me.ahoo.wow.spi.observation.Observer
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -41,11 +47,8 @@ import kotlin.time.TimeSource
  * one long history is written in statements of a bounded size, each by the version key; the last stamped attributes of
  * at most [capacity] aggregates, which spare the follower a read of the previous stream; and the walks, [walkBatch]
  * aggregates a page at most, at most [walkRate] a second and at most [walkShare] of the time, run every [interval]
- * under a lease of [leaseTtl], each node a member of its access schema of each type for [memberTtl] after its last
- * heartbeat, heartbeated every third of it from when it is ready to join until it stops. The host configures them
- * (`wow.access.*`).
- *
- * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal to Wow.
+ * under a lease of [leaseTtl], each node a member of its model for [memberTtl] after its last heartbeat, heartbeated
+ * every third of it from when it is ready to join until it stops. The host configures them (`wow.access.*`).
  */
 @Poko
 class AccessStampOptions @InternalWowApi constructor(
@@ -53,11 +56,6 @@ class AccessStampOptions @InternalWowApi constructor(
     val capacity: Int = DEFAULT_CAPACITY,
     val walkBatch: Int = DEFAULT_WALK_BATCH,
     val walkRate: Int = DEFAULT_WALK_RATE,
-    /**
-     * The most of the time a walk takes, as a share of one connection of the log store's: after an aggregate whose
-     * stamping took `t`, the walk waits `t * (1 - walkShare) / walkShare`. While the store's writes are pressed it
-     * halves, down to an eighth of it, and comes back once they are not.
-     */
     val walkShare: Double = DEFAULT_WALK_SHARE,
     val interval: Duration = DEFAULT_INTERVAL,
     val leaseTtl: Duration = DEFAULT_TTL,
@@ -75,59 +73,20 @@ class AccessStampOptions @InternalWowApi constructor(
     }
 
     companion object {
-        /** The most streams one stamp writes by default. */
         const val DEFAULT_STAMP_BATCH: Int = 1_000
-
-        /** The aggregates whose last attributes the stamping remembers by default. */
         const val DEFAULT_CAPACITY: Int = 100_000
-
-        /** The aggregates a page of a walk stamps by default. */
         const val DEFAULT_WALK_BATCH: Int = 100
-
-        /** The most aggregates a walk stamps a second by default. */
         const val DEFAULT_WALK_RATE: Int = 500
-
-        /**
-         * The most of the time a walk takes by default: the largest measured share whose walk left the commands' p99
-         * latency near a run without a walk, on MongoDB, whose commands an unbounded walk does slow down.
-         */
         const val DEFAULT_WALK_SHARE: Double = 0.25
-
         val DEFAULT_INTERVAL: Duration = 5.seconds
         val DEFAULT_TTL: Duration = 30.seconds
     }
 }
 
 /**
- * The built-in subscription [NAME] of one bounded context: it keeps the access attributes of each aggregate's history
- * its current ones. The kernel stamps each commit with the attributes after it ([AccessValues.ofStream]); when a
- * commit changed them (its attributes differ from those of the stream before it), this subscription stamps them over
- * every earlier stream of the aggregate ([AccessStamps.stamp]), as of the commit's version, in stamps of at most
- * [AccessStampOptions.stampBatch] streams. So an events query authorizes an aggregate's whole history by what it is
- * now, within the subscription's lag.
- *
- * - **Every type**: the built-in owner and space are among the attributes, and any aggregate's scope can be
- *   transferred, so it follows every type of the context, from the beginning of the log.
- * - **The stream before**: the attributes this subscription last saw of the aggregate, when that was the stream right
- *   before ([AccessStampOptions.capacity] aggregates remembered) and no access walk of its type may be stamping
- *   ([AccessWalking.unsettled]), else the stream before as the log holds it. The memory is evicted when a walk changes
- *   state or re-stamps an aggregate's history, so a commit after a walk always compares against what the log holds
- *   rather than stale pre-walk attributes.
- * - **Idempotent**: a stamp writes only the streams not stamped as of a later version, so a replay, a retry or two
- *   owners of a partition at once leave each stream with its aggregate's latest attributes. A stream before that
- *   carries none (appended by a node of an earlier version, or imported) is stamped with the rest.
- * - **Whatever the schema**: the attributes are compared as stored, so a commit of a node of another access schema
- *   (a rolling deployment) is followed as any: history follows the aggregate's latest stream, and the walk of the new
- *   schema ([AccessWalking]) derives them anew once its claim moves.
- * - **A stream without attributes**: one not stamped is the walk's when the walk's heads reach it ([walking]'s
- *   [AccessWalking.covers]); after them (a node of an earlier version still running, an import), the follower stamps
- *   its aggregate's whole history with the attributes of its current state ([AccessWalking.stampCurrent]), once, and
- *   passes over its streams up to that version.
- * - **A retry**: once one handled what a parking held back, the aggregate's whole history is read, and stamped with the
- *   attributes of its current state where a stream holds others ([AccessWalking.stampRetried]): the retry read those
- *   streams before a walk may have stamped them. It stamps the log alone, as this subscription does: a Sink's index is
- *   its own retry's.
- * - **Run as [FunctionKind.SYSTEM]**, as every built-in subscription is: its name, `wow.access`, says which one.
+ * The built-in subscription [NAME] of one bounded context: keeps the access attributes of each aggregate's history its
+ * current ones, fenced by the claim epoch cached in [epochs] and confirmed against [AccessWalking.readWalk] at most
+ * once per delivered batch when an entry's epoch does not match this node's own claim.
  */
 @InternalWowApi
 class AccessStamping(
@@ -137,28 +96,18 @@ class AccessStamping(
     /** Where each type's history is stamped: its log; none, for a type whose log keeps no stamps. */
     private val stampsOf: (AggregateType) -> AccessStamps?,
     private val options: AccessStampOptions = AccessStampOptions(),
-    /** The context's walks, which stamp the streams without attributes; none: such a stream stays as it is. */
+    /** The context's walks; none when the context runs without access walks. */
     val walking: AccessWalking? = null,
     private val observer: Observer = Observer.NONE,
     private val time: TimeSource = TimeSource.Monotonic,
+    /** Shared claim epoch cache per aggregate type; defaults to [walking]'s cache when present. */
+    private val epochs: ClaimEpochs<AggregateType> = walking?.epochs ?: ClaimEpochs(),
 ) {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
     private val last = LruMap<AggregateRef, Stamped>(options.capacity)
-    private val epoch = AtomicLong(0L)
 
     init {
         require(this.models.keys.all { it.context == context }) { "Every stamped aggregate type is of $context." }
-        walking?.onInvalidated(::forgetType, ::forgetRef)
-    }
-
-    private fun forgetType(type: AggregateType) {
-        epoch.incrementAndGet()
-        last.removeAll { it.type == type }
-    }
-
-    private fun forgetRef(ref: AggregateRef) {
-        epoch.incrementAndGet()
-        last.remove(ref)
     }
 
     /** The subscription to register: of every aggregate type of the context, from the beginning of the log. */
@@ -166,44 +115,213 @@ class AccessStamping(
         NAME,
         SubscriptionFilter(context, this.models.keys.mapTo(LinkedHashSet()) { it.name }),
         FunctionKind.SYSTEM,
-        ::stamp,
+        handler = ::stampOne,
         afterRetry = { walking?.stampRetried(it) },
+        maxRun = options.stampBatch,
+        runHandler = ::stampRun,
     )
 
-    private suspend fun stamp(entry: SubscribedEntry) {
+    private suspend fun stampOne(entry: SubscribedEntry) {
+        stamp(entry, batchWalk = null)
+    }
+
+    @Suppress("TooGenericExceptionCaught") // RunHandler reports entry failures back to LaneRuns.
+    private suspend fun stampRun(entries: List<RunEntry>): RunHandled {
+        val batchWalk = HashMap<AggregateType, AccessWalk?>()
+        for ((index, item) in entries.withIndex()) {
+            try {
+                withContext(item.context) { stamp(item.entry, batchWalk) }
+            } catch (cancelled: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                return RunHandled(done = index, failure = cancelled)
+            } catch (failure: Exception) {
+                return RunHandled(done = index, failure = failure)
+            }
+        }
+        return RunHandled(done = entries.size, failure = null)
+    }
+
+    private suspend fun stamp(entry: SubscribedEntry, batchWalk: MutableMap<AggregateType, AccessWalk?>?) {
         val stream = entry.stream
         val ref = stream.ref
-        val model = models[ref.type] ?: return
-        val stamps = stampsOf(ref.type) ?: return
-        val version = stream.version
-        val access = stream.access
-        if (access == null) {
-            val caughtUp = last[ref]?.let { it.version >= version } == true
-            if (!caughtUp && walking?.covers(ref.type, entry.position) != true) {
-                // Its whole history, the streams after it that are already in the log too.
-                walking?.stampCurrent(model, ref, Cause.CATCH_UP)?.let { last[ref] = it }
-            }
+        val type = ref.type
+        val model = models[type] ?: return
+        val stamps = stampsOf(type) ?: return
+        val walking = this.walking
+        if (walking == null) {
+            stampWithoutWalking(entry, stamps)
             return
         }
-        val startedEpoch = epoch.get()
-        val unsettled = walking?.unsettled(ref.type) == true
+        val access = stream.access
+        val entryEpoch = stream.accessEpoch
+        val ownEpoch = epochs.get(type)
+        if (access != null && ownEpoch > 0 && entryEpoch == ownEpoch) {
+            stampOwn(ref, stream.version, access, ownEpoch, stamps)
+            return
+        }
+        val walk = readWalkOnce(walking, type, batchWalk)
+        val ownSchema = walking.schemaOf(type)
+        when {
+            walk == null -> stampUnclaimed(entry, model, stamps, walking)
+            walk.schema == ownSchema -> stampUnderOwnWalk(entry, model, stamps, walking, walk)
+            else -> stampUnderForeignWalk(entry, stamps, walking, walk)
+        }
+    }
+
+    private suspend fun stampWithoutWalking(entry: SubscribedEntry, stamps: AccessStamps) {
+        val stream = entry.stream
+        val access = stream.access ?: return
+        val ref = stream.ref
+        val version = stream.version
+        val entryEpoch = stream.accessEpoch
         if (version > 1) {
-            val before = last[ref]?.takeIf { !unsettled && it.version == version - 1 }?.access
+            val before = last[ref]?.takeIf { it.version == version - 1 && it.epoch == entryEpoch }?.access
                 ?: kernel.streamAt(ref, version - 1)?.access
             if (before != access) {
-                val started = time.markNow()
-                val written = stamps.stampIn(AccessStamp(ref, access, version, 1, version), options.stampBatch)
-                val millis = started.elapsedNow().inWholeMilliseconds
-                observer.observed(ObservedEvent.AccessStamped(ref.type, Cause.CHANGE, written, millis))
-                logger.debug { "Stamped the access attributes of $ref@$version over $written streams before it." }
+                writeChange(stamps, ref, access, stream.accessVersion ?: version, entryEpoch, version)
             }
         }
-        if (walking?.unsettled(ref.type) != true && epoch.get() == startedEpoch) {
-            last[ref] = Stamped(version, access)
+        last[ref] = Stamped(version, access, entryEpoch)
+    }
+
+    private suspend fun stampOwn(
+        ref: AggregateRef,
+        version: Int,
+        access: Map<String, Any?>,
+        epoch: Int,
+        stamps: AccessStamps,
+    ) {
+        if (version > 1) {
+            val before = last[ref]?.takeIf { it.version == version - 1 && it.epoch == epoch }?.access
+                ?: kernel.streamAt(ref, version - 1)?.access
+            if (before != access) {
+                writeChange(stamps, ref, access, version, epoch, version)
+            }
+        }
+        val current = epochs.get(ref.type)
+        if (current == 0 || current == epoch) {
+            last[ref] = Stamped(version, access, epoch)
         } else {
             last.remove(ref)
         }
     }
+
+    private suspend fun stampUnclaimed(
+        entry: SubscribedEntry,
+        model: AggregateModel<*>,
+        stamps: AccessStamps,
+        walking: AccessWalking,
+    ) {
+        val stream = entry.stream
+        val ref = stream.ref
+        val access = stream.access
+        last.remove(ref)
+        if (access == null) {
+            if (!walking.covers(ref.type, entry.position)) {
+                walking.stampCurrent(model, ref, Cause.CATCH_UP, epoch = 0)
+            }
+            return
+        }
+        if (stream.version > 1) {
+            val before = kernel.streamAt(ref, stream.version - 1)?.access
+            if (before != access) {
+                writeChange(
+                    stamps,
+                    ref,
+                    access,
+                    stream.accessVersion ?: stream.version,
+                    stream.accessEpoch,
+                    stream.version,
+                )
+            }
+        }
+    }
+
+    private suspend fun stampUnderOwnWalk(
+        entry: SubscribedEntry,
+        model: AggregateModel<*>,
+        stamps: AccessStamps,
+        walking: AccessWalking,
+        walk: AccessWalk,
+    ) {
+        val stream = entry.stream
+        val ref = stream.ref
+        val access = stream.access
+        if (access != null && (entry.retried || stream.accessEpoch == walk.epoch)) {
+            stampOwn(ref, stream.version, access, stream.accessEpoch, stamps)
+            return
+        }
+        if (coveredBy(walk, entry.position)) {
+            last.remove(ref)
+            return
+        }
+        val caughtUp = last[ref]?.let { it.version >= stream.version && it.epoch == walk.epoch } == true
+        if (!caughtUp) {
+            val stamped = walking.stampCurrent(model, ref, Cause.CATCH_UP, walk.epoch)
+            val current = epochs.get(ref.type)
+            if (stamped != null && (current == 0 || current == walk.epoch)) {
+                last[ref] = stamped
+            } else {
+                last.remove(ref)
+            }
+        }
+    }
+
+    private suspend fun stampUnderForeignWalk(
+        entry: SubscribedEntry,
+        stamps: AccessStamps,
+        walking: AccessWalking,
+        walk: AccessWalk,
+    ) {
+        val stream = entry.stream
+        val ref = stream.ref
+        if (walk.crossings == 0) {
+            walking.markCrossed(ref.type, walk)
+        }
+        last.remove(ref)
+        val access = stream.access ?: return
+        if (stream.version > 1) {
+            val before = kernel.streamAt(ref, stream.version - 1)?.access
+            if (before != access) {
+                writeChange(
+                    stamps,
+                    ref,
+                    access,
+                    stream.accessVersion ?: stream.version,
+                    stream.accessEpoch,
+                    stream.version,
+                )
+            }
+        }
+    }
+
+    private suspend fun writeChange(
+        stamps: AccessStamps,
+        ref: AggregateRef,
+        access: Map<String, Any?>,
+        asOf: Int,
+        epoch: Int,
+        until: Int,
+    ) {
+        val started = time.markNow()
+        val written = stamps.stampIn(AccessStamp(ref, access, asOf, epoch, 1, until), options.stampBatch)
+        val millis = started.elapsedNow().inWholeMilliseconds
+        observer.observed(ObservedEvent.AccessStamped(ref.type, Cause.CHANGE, written, millis))
+        logger.debug { "Stamped the access attributes of $ref@$until over $written streams before it." }
+    }
+
+    private suspend fun readWalkOnce(
+        walking: AccessWalking,
+        type: AggregateType,
+        batchWalk: MutableMap<AggregateType, AccessWalk?>?,
+    ): AccessWalk? {
+        if (batchWalk == null) return walking.readWalk(type)
+        if (type in batchWalk) return batchWalk[type]
+        return walking.readWalk(type).also { batchWalk[type] = it }
+    }
+
+    private fun coveredBy(walk: AccessWalk, position: LogPosition?): Boolean =
+        position != null && position.sequence <= (walk.heads[position.partition] ?: 0L)
 
     override fun toString(): String = "AccessStamping($NAME)"
 

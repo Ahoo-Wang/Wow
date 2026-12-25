@@ -13,10 +13,14 @@
 
 package me.ahoo.wow.runtime.access
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -68,6 +72,19 @@ internal class WalkLease(
             left -= step
         }
         return keep()
+    }
+
+    /** Runs [call], renewing the lease every third of its TTL while it waits; null when the lease is lost. */
+    suspend fun <T : Any> during(call: suspend () -> T): T? = coroutineScope {
+        val running = async { call() }
+        val interval = (ttl / RENEWALS).coerceAtLeast(1.milliseconds)
+        while (withTimeoutOrNull(interval) { running.join() } == null) {
+            if (!renew()) {
+                running.cancel()
+                return@coroutineScope null
+            }
+        }
+        running.await()
     }
 
     private companion object {
