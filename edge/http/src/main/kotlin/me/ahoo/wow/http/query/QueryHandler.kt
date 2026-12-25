@@ -35,7 +35,6 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.result.FrameworkCodes
-import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.wire.ScopeHeader
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.EntityTags
@@ -53,6 +52,7 @@ import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
+import me.ahoo.wow.http.problem.storageBusyRetryAfter
 import me.ahoo.wow.http.receiveFirst
 import me.ahoo.wow.http.requestContext
 import me.ahoo.wow.http.revealedFor
@@ -75,7 +75,6 @@ import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.StorageUnavailableException
-import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.codec.ServerSentEvent
@@ -183,7 +182,7 @@ internal class QueryHandler(
      */
     suspend fun listDatasets(request: ServerRequest): ServerResponse = answering(null) {
         val caller = authenticator.authenticate(request)
-        val tagFilter = datasetTagParameter(request)
+        val tagFilter = DatasetListingSupport.tagParameter(request, statuses)
         val named = named(request)
         targets.admit(caller, named?.targetScope, named?.crossTenant)
         val listed = queries.datasets.all.sortedBy { it.dataset.name.toString() }.mapNotNull { gateway ->
@@ -212,28 +211,6 @@ internal class QueryHandler(
         val bytes = QueryJson.mapper.writeValueAsBytes(DatasetList(listed))
         val version = "sha256:" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
         tagged(request, version, bytes)
-    }
-
-    /** Validates query parameters of `GET /wow/dataset`: only an optional single non-blank `tag` is permitted. */
-    private fun datasetTagParameter(request: ServerRequest): String? {
-        val params = request.queryParams()
-        val unknown = params.keys.firstOrNull { it != TAG_PARAMETER }
-        if (unknown != null) {
-            val detail = "'$unknown' is a query parameter, which this route does not take: only '$TAG_PARAMETER' is accepted."
-            throw ProblemException(
-                statuses.problemOf(QueryErrors.INVALID, detail)
-                    .copyWith(violations = listOf(Violation(unknown, QueryErrors.INVALID, detail))),
-            )
-        }
-        val values = params[TAG_PARAMETER] ?: return null
-        if (values.size != 1 || values.single().isBlank()) {
-            val detail = "Query parameter '$TAG_PARAMETER' must be a single non-blank value."
-            throw ProblemException(
-                statuses.problemOf(QueryErrors.INVALID, detail)
-                    .copyWith(violations = listOf(Violation(TAG_PARAMETER, QueryErrors.INVALID, detail))),
-            )
-        }
-        return values.single().trim()
     }
 
     /** The gateway of the dataset [name] when [caller] sees it; 404 `wow.query.dataset-not-found` otherwise. */
@@ -274,7 +251,7 @@ internal class QueryHandler(
         rebuilding: Boolean = false,
     ): ServerResponse {
         val tag = "\"$version\""
-        if (request.headers().header(HttpHeaders.IF_NONE_MATCH).any { matches(it, tag) }) {
+        if (DatasetListingSupport.matchesIfNoneMatch(request, tag)) {
             return ServerResponse.status(NOT_MODIFIED).entityTag(tag).rebuilding(rebuilding).buildAndAwait()
         }
         return ServerResponse.ok().entityTag(tag).rebuilding(rebuilding).contentType(MediaType.APPLICATION_JSON)
@@ -513,7 +490,8 @@ internal class QueryHandler(
         // From a backend primitive through the core, or from a read of the log (the events model).
         if (failure is QueryStorageUnavailableException || failure is StorageUnavailableException) {
             logger.warn(failure.redacted()) { "A query failed: its storage is unavailable." }
-            return statuses.problemOf(QueryErrors.STORAGE_UNAVAILABLE, QUERY_STORAGE_UNAVAILABLE, context)
+            val problem = statuses.problemOf(QueryErrors.STORAGE_UNAVAILABLE, QUERY_STORAGE_UNAVAILABLE, context)
+            return storageBusyRetryAfter(failure)?.let { problem.copyWith(retryAfter = it) } ?: problem
         }
         if (failure !is QueryError) {
             return problems.problemOf(failure, context) {
@@ -568,7 +546,6 @@ internal class QueryHandler(
         const val RESUMABLE: String = "resumable"
 
         private const val NOT_MODIFIED = 304
-        private const val TAG_PARAMETER = "tag"
         private const val MAX_REDACTED_CAUSES = 16
         private const val QUERY_STORAGE_UNAVAILABLE = "Query storage is unavailable; retry later."
         private const val NODE_STOPPING = "The node is stopping; stream from another node."
@@ -590,8 +567,5 @@ internal class QueryHandler(
         /** The path of the query route of the dataset [name]: `/wow/dataset/{context}/{dataset}/query`. */
         fun datasetPath(name: AggregateType): String =
             "${WowPaths.DATASETS}/${name.context}/${name.name}/${QueryRoutes.SEGMENT}"
-
-        private fun matches(ifNoneMatch: String, tag: String): Boolean =
-            ifNoneMatch.split(',').map { it.trim().removePrefix("W/") }.any { it == "*" || it == tag }
     }
 }

@@ -15,6 +15,7 @@ package me.ahoo.wow.platform.console
 
 import com.sun.net.httpserver.HttpServer
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.http.HttpHeaders
@@ -278,17 +279,21 @@ class ConsoleViewStoreRoutesTest {
             ).use { server ->
                 val client = HttpClient.newHttpClient()
                 mapOf(
-                    "Wow-Service" to (FORBIDDEN to "wow.auth.forbidden"),
-                    "wow-call" to (FORBIDDEN to "wow.auth.forbidden"),
-                    "Wow-Reveal" to (FORBIDDEN to "wow.auth.forbidden"),
-                    "Wow-Wiat" to (BAD_REQUEST to "wow.request.malformed"),
-                ).forEach { (header, answer) ->
+                    "Wow-Service" to Triple(FORBIDDEN, "wow.auth.forbidden", "Forbidden"),
+                    "wow-call" to Triple(FORBIDDEN, "wow.auth.forbidden", "Forbidden"),
+                    "Wow-Reveal" to Triple(FORBIDDEN, "wow.auth.forbidden", "Forbidden"),
+                    "Wow-Wiat" to Triple(BAD_REQUEST, "wow.request.malformed", "Malformed request"),
+                ).forEach { (header, expected) ->
+                    val (status, code, title) = expected
                     val request = HttpRequest.newBuilder(URI.create("${server.http.base}/view-store/view/v-2"))
                         .GET().header(header, "x").build()
                     val refused = client.send(request, HttpResponse.BodyHandlers.ofString())
-                    refused.statusCode().assert().describedAs(header).isEqualTo(answer.first)
-                    refused.body().assert().contains(answer.second)
-                    refused.body().lowercase().assert().contains(header.lowercase())
+                    refused.statusCode().assert().describedAs(header).isEqualTo(status)
+                    val json = WowJson.mapper.readTree(refused.body())
+                    json["type"].asString().assert().describedAs(header).isEqualTo("urn:wow:error:$code")
+                    json["code"].asString().assert().describedAs(header).isEqualTo(code)
+                    json["title"].asString().assert().describedAs(header).isEqualTo(title)
+                    json["detail"].asString().lowercase().assert().contains(header.lowercase())
                     captured.get().assert().describedAs(header).isNull()
                 }
             }

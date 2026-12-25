@@ -114,8 +114,10 @@ class DatasetPublicationsServerTest {
     fun `publications feed should enforce authentication, reader role, and parameter validation`() {
         node.get("/analytics-catalog/publications", Who(emptyMap()))
             .assertProblem(UNAUTHORIZED, "wow.auth.unauthenticated")
-        node.get("/analytics-catalog/publications", Who.NOBODY_IN_PARTICULAR)
+        val forbidden = node.get("/analytics-catalog/publications", Who.NOBODY_IN_PARTICULAR)
             .assertProblem(FORBIDDEN, "wow.auth.forbidden")
+        forbidden.json["type"].asString().assert().isEqualTo("urn:wow:error:wow.auth.forbidden")
+        forbidden.json["title"].asString().assert().isEqualTo("Forbidden")
         node.get(
             "/analytics-catalog/publications",
             Who(
@@ -126,8 +128,10 @@ class DatasetPublicationsServerTest {
                 ),
             ),
         ).assertProblem(FORBIDDEN, "wow.auth.forbidden")
-        node.get("/analytics-catalog/publications?since=not-a-number", Who.VIEWER)
+        val badSince = node.get("/analytics-catalog/publications?since=not-a-number", Who.VIEWER)
             .assertProblem(BAD_REQUEST, "wow.request.malformed")
+        badSince.json["type"].asString().assert().isEqualTo("urn:wow:error:wow.request.malformed")
+        badSince.json["title"].asString().assert().isEqualTo("Malformed request")
         node.get("/analytics-catalog/publications?since=-5", Who.VIEWER)
             .assertProblem(BAD_REQUEST, "wow.request.malformed")
         node.get("/analytics-catalog/publications?channel=bad+channel", Who.VIEWER)

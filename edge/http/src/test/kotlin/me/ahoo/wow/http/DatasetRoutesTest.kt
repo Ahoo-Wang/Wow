@@ -276,6 +276,10 @@ class DatasetRoutesTest {
         val unchanged = node.get(SALES, "alice", mapOf(HttpHeaders.IF_NONE_MATCH to "W/$tag"))
         unchanged.status.assert().isEqualTo(304)
         unchanged.headers.cacheControl.assert().isEqualTo("private, no-cache")
+        node.get(SALES, "alice", mapOf(HttpHeaders.IF_NONE_MATCH to "*")).status.assert().isEqualTo(304)
+        // Malformed If-None-Match (W/*) must not produce a false 304 (RFC 9110 §13.1.2).
+        node.get(SALES, "alice", mapOf(HttpHeaders.IF_NONE_MATCH to "W/*")).status.assert().isEqualTo(200)
+        node.get("/wow/dataset", "alice", mapOf(HttpHeaders.IF_NONE_MATCH to "W/*")).status.assert().isEqualTo(200)
         node.get(SALES, "alice", mapOf(HttpHeaders.ACCEPT to MediaType.TEXT_EVENT_STREAM_VALUE)).status.assert()
             .isEqualTo(406)
     }

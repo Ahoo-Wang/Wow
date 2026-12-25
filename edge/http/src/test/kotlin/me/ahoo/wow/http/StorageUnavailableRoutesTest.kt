@@ -34,11 +34,16 @@ import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
+import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpHeaders
 import org.springframework.test.web.reactive.server.WebTestClient
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.microseconds
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A store that is unavailable (C.1 finding F2) is answered on every route as the retryable `wow.storage.unavailable`:
@@ -195,6 +200,55 @@ class StorageUnavailableRoutesTest {
             ThrowableProxyUtil.asString(appender.list[1].throwableProxy).assert()
                 .contains(RuntimeException::class.java.name)
             appender.list[2].throwableProxy.assert().isNull()
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
+    }
+
+    @Test
+    fun `a query failing with StorageBusyException preserves retryAfter on 503 while keeping logs redacted`() {
+        val secret = "busy.secret@example.com"
+        val logger = LoggerFactory.getLogger(QueryHandler::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            fun queryWith(failure: Throwable): Answer = QueryNode(
+                snapshots = { gateway ->
+                    object : QueryGateway by gateway {
+                        override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult =
+                            throw failure
+                    }
+                },
+            ).query("""{"kind":"count","filter":{"op":"match-all"}}""")
+
+            val wrapped = queryWith(
+                QueryStorageUnavailableException(
+                    StorageBusyException("overloaded for $secret", retryAfter = 7.seconds),
+                ),
+            )
+            wrapped.status.assert().isEqualTo(503)
+            wrapped.headers.getFirst(HttpHeaders.RETRY_AFTER).assert().isEqualTo("7")
+            wrapped.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
+
+            val direct = queryWith(StorageBusyException("busy for $secret", retryAfter = 50.milliseconds))
+            direct.status.assert().isEqualTo(503)
+            direct.headers.getFirst(HttpHeaders.RETRY_AFTER).assert().isEqualTo("1")
+
+            listOf(
+                StorageBusyException("zero", retryAfter = Duration.ZERO),
+                StorageBusyException("sub-ms", retryAfter = 500.microseconds),
+                StorageBusyException("none"),
+            ).forEach { fallback ->
+                queryWith(QueryStorageUnavailableException(fallback)).assertUnavailable()
+            }
+
+            appender.list.assert().hasSize(5)
+            appender.list.forEach { event ->
+                val rendered = event.formattedMessage + "\n" +
+                    (event.throwableProxy?.let(ThrowableProxyUtil::asString).orEmpty())
+                rendered.assert().doesNotContain(secret)
+            }
         } finally {
             logger.detachAppender(appender)
             appender.stop()

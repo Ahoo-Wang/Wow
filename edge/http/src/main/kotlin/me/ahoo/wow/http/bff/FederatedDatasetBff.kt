@@ -33,9 +33,9 @@ import kotlinx.coroutines.reactor.awaitSingleOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.FrameworkCodes
-import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.http.EntityTags
 import me.ahoo.wow.http.HttpJson
+import me.ahoo.wow.http.RelayHeaders
 import me.ahoo.wow.http.RelayedRequests
 import me.ahoo.wow.http.WowPaths
 import me.ahoo.wow.http.command.Negotiation
@@ -44,6 +44,7 @@ import me.ahoo.wow.http.handingOver
 import me.ahoo.wow.http.inRequestContext
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.ProblemException
+import me.ahoo.wow.http.query.DatasetListingSupport
 import me.ahoo.wow.http.query.PeerDatasetListing
 import me.ahoo.wow.http.requestContext
 import me.ahoo.wow.manifest.Manifest
@@ -200,8 +201,9 @@ fun federatedDatasetBffRoutes(
 )
 
 /**
- * Internal overload allowing the Spring Boot host to supply a `WowClient`-backed [DatasetDirectoryFetcher], and to name
- * the [withheldHeaders] its proxy leaves out of what it forwards; what the directory forwards is the [fetcher]'s.
+ * Internal overload allowing the Spring Boot host to supply a `WowClient`-backed [DatasetDirectoryFetcher], to name
+ * the [withheldHeaders] its proxy leaves out of what it forwards (what the directory forwards is the [fetcher]'s), and
+ * to apply the host's configured [statuses].
  */
 @InternalWowApi
 fun federatedDatasetBffRoutes(
@@ -210,13 +212,14 @@ fun federatedDatasetBffRoutes(
     webClient: WebClient = defaultBffWebClient(options),
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     withheldHeaders: Set<String> = emptySet(),
+    statuses: ErrorStatuses = ErrorStatuses(Manifest()),
 ): RouterFunction<ServerResponse> {
-    val handler = FederatedDatasetBffHandler(options, fetcher, webClient, scope, withheldHeaders)
+    val handler = FederatedDatasetBffHandler(options, fetcher, webClient, scope, withheldHeaders, statuses)
     val proxyPredicate = RequestPredicate { request -> parseProxyPath(options.prefix, request.uri().rawPath) != null }
     return coRouter {
         GET(WowPaths.DATASETS) { request -> handler.list(request) }
         proxyPredicate.invoke { request -> handler.proxy(request) }
-    }.filter(RelayedRequests())
+    }.filter(RelayedRequests(statuses))
 }
 
 internal fun defaultBffWebClient(options: FederatedDatasetBffOptions): WebClient {
@@ -233,12 +236,11 @@ private class FederatedDatasetBffHandler(
     private val webClient: WebClient,
     private val scope: CoroutineScope,
     private val withheldHeaders: Set<String>,
+    private val statuses: ErrorStatuses,
 ) {
-    private val statuses = ErrorStatuses(Manifest())
-
     @Suppress("TooGenericExceptionCaught")
     suspend fun list(request: ServerRequest): ServerResponse = try {
-        val tag = validateTagParam(request)
+        val tag = DatasetListingSupport.tagParameter(request, statuses)
         Negotiation.checkAcceptable(request, alsoEventStream = false)
         val perUpstream = coroutineScope {
             options.upstreams.entries.map { (name, baseUri) ->
@@ -390,28 +392,6 @@ private class FederatedDatasetBffHandler(
         return "${options.prefix}/$upstream$normalized"
     }
 
-    private fun validateTagParam(request: ServerRequest): String? {
-        val params = request.queryParams()
-        val unexpected = params.keys.firstOrNull { it != PeerDatasetListing.TAG_PARAM }
-        if (unexpected != null) {
-            val detail = "'$unexpected' is a query parameter, which this route does not take: " +
-                "only '${PeerDatasetListing.TAG_PARAM}' is supported."
-            throw ProblemException(
-                statuses.problemOf(FrameworkCodes.QUERY_INVALID, detail)
-                    .copyWith(violations = listOf(Violation(unexpected, FrameworkCodes.QUERY_INVALID, detail))),
-            )
-        }
-        val values = params[PeerDatasetListing.TAG_PARAM] ?: return null
-        if (values.size != 1 || values.single().isBlank()) {
-            val detail = "Query parameter '${PeerDatasetListing.TAG_PARAM}' must be a single non-blank value."
-            val violation = Violation(PeerDatasetListing.TAG_PARAM, FrameworkCodes.QUERY_INVALID, detail)
-            throw ProblemException(
-                statuses.problemOf(FrameworkCodes.QUERY_INVALID, detail).copyWith(violations = listOf(violation)),
-            )
-        }
-        return values.single().trim()
-    }
-
     /** The listing of [datasets]. One [missing] an upstream says so, and has no tag, so that no `304` confirms it. */
     private suspend fun listing(request: ServerRequest, datasets: List<Any>, missing: List<String>): ServerResponse {
         if (missing.isNotEmpty()) {
@@ -421,10 +401,7 @@ private class FederatedDatasetBffHandler(
         }
         val body = HttpJson.write(mapOf("datasets" to datasets))
         val etag = PeerDatasetListing.etagOf(body)
-        val matched = request.headers().header(HttpHeaders.IF_NONE_MATCH).any { line ->
-            EntityTags.parse(line)?.let { EntityTags.matchesWeakly(it, etag) } == true
-        }
-        if (matched) {
+        if (DatasetListingSupport.matchesIfNoneMatch(request, etag)) {
             return ServerResponse.status(HttpStatus.NOT_MODIFIED).entityTag(etag).buildAndAwait()
         }
         return ServerResponse.ok().entityTag(etag).contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait(body)
@@ -571,21 +548,28 @@ private class WebClientDatasetDirectoryFetcher(private val webClient: WebClient)
 
     private fun encodeTagQuery(tag: String): String {
         val encoded = URLEncoder.encode(tag, Charsets.UTF_8).replace("+", "%20")
-        return "?${PeerDatasetListing.TAG_PARAM}=$encoded"
+        return "?${DatasetListingSupport.TAG_PARAM}=$encoded"
     }
 }
 
+@OptIn(InternalWowApi::class)
 internal fun copyRequestHeaders(source: HttpHeaders, target: HttpHeaders, withheld: Set<String> = emptySet()) {
+    val connectionTokens = RelayHeaders.connectionTokens(source)
     source.forEach { name, values ->
-        if (name.lowercase() !in HOP_BY_HOP_REQUEST && withheld.none { it.equals(name, ignoreCase = true) }) {
+        if (
+            !RelayHeaders.isHopByHop(name, connectionTokens, RelayHeaders.REQUEST_STRIP_HEADERS) &&
+            withheld.none { it.equals(name, ignoreCase = true) }
+        ) {
             target.addAll(name, values)
         }
     }
 }
 
+@OptIn(InternalWowApi::class)
 private fun copyResponseHeaders(source: HttpHeaders, target: HttpHeaders) {
+    val connectionTokens = RelayHeaders.connectionTokens(source)
     source.forEach { name, values ->
-        if (name.lowercase() !in HOP_BY_HOP_RESPONSE) {
+        if (!RelayHeaders.isHopByHop(name, connectionTokens, RelayHeaders.HOP_BY_HOP_HEADERS)) {
             target.addAll(name, values)
         }
     }
@@ -655,15 +639,4 @@ private val ENCODED_SEPARATORS = listOf("%2f", "%5c", "%3b")
 /** The statuses of an upstream that refused the caller: the caller's, not the upstream's failure (#9800). */
 private val REFUSALS = setOf(401, 403)
 private const val STREAM_BUFFER_CHUNKS = 16
-private val HOP_BY_HOP_RESPONSE = setOf(
-    "connection",
-    "keep-alive",
-    "proxy-authenticate",
-    "proxy-authorization",
-    "te",
-    "trailer",
-    "transfer-encoding",
-    "upgrade",
-)
-private val HOP_BY_HOP_REQUEST = HOP_BY_HOP_RESPONSE + setOf("host", "content-length")
 private val logger = KotlinLogging.logger {}

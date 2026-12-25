@@ -227,12 +227,7 @@ internal class CommandHandler(
         if (internal) {
             permits?.refusal(caller, target.context, target.aggregate, target.command)?.let { refusal ->
                 throw ProblemException(
-                    Problem(
-                        HttpStatus.FORBIDDEN.value(),
-                        "The service may not call this command.",
-                        refusal,
-                        CallPermits.COMMAND_FORBIDDEN
-                    ),
+                    statuses.problemOf(CallPermits.COMMAND_FORBIDDEN, refusal, target.context),
                 )
             }
         }

@@ -555,6 +555,8 @@ class ServiceCallRoutesTest {
     private fun Answer.assertCommandForbidden() {
         status.assert().isEqualTo(403)
         body!!["code"].asString().assert().isEqualTo(CallPermits.COMMAND_FORBIDDEN)
+        body!!["type"].asString().assert().isEqualTo("urn:wow:error:${CallPermits.COMMAND_FORBIDDEN}")
+        body!!["title"].asString().assert().isEqualTo("Call forbidden")
     }
 
     @Test
@@ -600,6 +602,22 @@ class ServiceCallRoutesTest {
         answer.body!!["detail"].asString().assert()
             .contains("Service basket-service may not call shop.cart.AddItem", "Basket_Service", "wow.callers")
         node.commands.assert().isEmpty()
+    }
+
+    @Test
+    fun `command permit refusal should respect configured errorStatuses overrides`() {
+        val routes = callRoutes(
+            cartManifest(),
+            node.gateway,
+            services,
+            options = WowHttpOptions(errorStatuses = mapOf(CallPermits.COMMAND_FORBIDDEN to 451)),
+            permits = CallPermits(mapOf("basket-service" to listOf("Checkout"))),
+        )
+        val answer = WebTestClient.bindToRouterFunction(routes).build()
+            .call("POST", "/shop/cart/cart-1/add-item")
+        answer.status.assert().isEqualTo(451)
+        answer.body!!["code"].asString().assert().isEqualTo(CallPermits.COMMAND_FORBIDDEN)
+        answer.body!!["title"].asString().assert().isEqualTo("Call forbidden")
     }
 
     @Test

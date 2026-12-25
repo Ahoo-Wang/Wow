@@ -221,14 +221,16 @@ class PeerDatasetListingTest {
         WowJson.mapper.readTree(badParam.responseBody!!)["code"].asString()
             .assert().isEqualTo(FrameworkCodes.QUERY_INVALID)
 
-        // Blank tag treated as unfiltered; non-matching If-None-Match returns 200.
-        client.get().uri("/wow/dataset?tag=%20")
-            .header(WowHeaders.SERVICE, "bff")
-            .header(WowHeaders.CALL, callHeader(tenantId = "acme"))
-            .header(HttpHeaders.IF_NONE_MATCH, "\"stale-etag\"")
-            .accept(MediaType.APPLICATION_JSON)
-            .exchange()
-            .expectStatus().isOk
+        // Non-matching or malformed If-None-Match (such as W/*) returns 200.
+        listOf("\"stale-etag\"", "W/*").forEach { header ->
+            client.get().uri("/wow/dataset")
+                .header(WowHeaders.SERVICE, "bff")
+                .header(WowHeaders.CALL, callHeader(tenantId = "acme"))
+                .header(HttpHeaders.IF_NONE_MATCH, header)
+                .accept(MediaType.APPLICATION_JSON)
+                .exchange()
+                .expectStatus().isOk
+        }
 
         // Unacceptable media type -> 406.
         client.get().uri("/wow/dataset")
@@ -246,6 +248,35 @@ class PeerDatasetListingTest {
             .accept(MediaType.APPLICATION_JSON)
             .exchange()
             .expectStatus().isBadRequest
+    }
+
+    @Test
+    fun `peerReadRoutes GET wow dataset should trim tag and refuse blank or duplicate tag fail-closed`() {
+        val client = listingClient()
+
+        val trimmedTag = client.get().uri(URI.create("/wow/dataset?tag=%20retail%20"))
+            .header(WowHeaders.SERVICE, "bff")
+            .header(WowHeaders.CALL, callHeader(tenantId = "acme"))
+            .accept(MediaType.APPLICATION_JSON)
+            .exchange()
+            .expectStatus().isOk
+            .expectBody()
+            .returnResult()
+        WowJson.mapper.readTree(trimmedTag.responseBody!!)["datasets"].toList()
+            .map { it["name"].asString() }.assert().containsExactly("shop.sales")
+
+        listOf("/wow/dataset?tag=%20", "/wow/dataset?tag=", "/wow/dataset?tag=retail&tag=daily").forEach { badUri ->
+            val rejected = client.get().uri(URI.create(badUri))
+                .header(WowHeaders.SERVICE, "bff")
+                .header(WowHeaders.CALL, callHeader(tenantId = "acme"))
+                .accept(MediaType.APPLICATION_JSON)
+                .exchange()
+                .expectStatus().isBadRequest
+                .expectBody()
+                .returnResult()
+            WowJson.mapper.readTree(rejected.responseBody!!)["code"].asString()
+                .assert().describedAs(badUri).isEqualTo(FrameworkCodes.QUERY_INVALID)
+        }
     }
 
     @Test
