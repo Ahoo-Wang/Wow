@@ -11,16 +11,18 @@
  * limitations under the License.
  */
 
-import type {
-  DynamicFieldDescriptor,
-  EnumValueDescriptor,
-  FieldAggregateDescriptor,
-  FieldDescriptor,
-  FieldSortDescriptor,
-  QueryFieldRole,
-  QueryModelDescriptor,
-  QuerySemanticType,
-  SensitivityDescriptor,
+import {
+  SensitivityLevel,
+  sensitivityLevelOf,
+  type DynamicFieldDescriptor,
+  type EnumValueDescriptor,
+  type FieldAggregateDescriptor,
+  type FieldDescriptor,
+  type FieldSortDescriptor,
+  type QueryFieldRole,
+  type QueryModelDescriptor,
+  type QuerySemanticType,
+  type SensitivityDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
 import { canonicalFieldPath } from '../model/index.js';
 
@@ -110,21 +112,28 @@ export function describedField(
         entry => entry.path === resolved && entry.scope === scope,
       );
   }
-  if (field)
+  if (field) {
+    const sensitivity = field.sensitivity;
+    const confidential =
+      sensitivity !== undefined &&
+      sensitivityLevelOf(sensitivity.level) !== SensitivityLevel.DISPLAY;
+    const held =
+      sensitivity !== undefined &&
+      (confidential || sensitivity.comparable !== true);
     return {
       ...(field.path === path ? {} : { canonical: field.path }),
       ...(field.kind === undefined ? {} : { kind: field.kind }),
       types: field.types ?? [],
-      operators: new Set(field.filter.operators),
-      sort: field.sort,
+      operators: held ? new Set() : new Set(field.filter.operators),
+      sort: held ? { paged: false, cursor: false } : field.sort,
       project: field.project,
-      ...(field.sensitivity
+      ...(sensitivity
         ? {
-            comparable: field.sensitivity.comparable,
-            ...(field.sensitivity.aggregatable === true
+            comparable: !held,
+            ...(!confidential && sensitivity.aggregatable === true
               ? {}
               : { sensitive: true as const }),
-            sensitivity: field.sensitivity,
+            sensitivity,
           }
         : {}),
       ...(field.exactNumber === undefined
@@ -147,6 +156,7 @@ export function describedField(
       ...(field.semantic ? { semantic: field.semantic } : {}),
       ...(field.enum ? { enum: field.enum } : {}),
     };
+  }
   if (scope !== undefined) return null;
 
   const matched = dynamicFieldsOf(descriptor, resolved);

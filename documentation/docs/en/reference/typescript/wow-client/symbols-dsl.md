@@ -179,6 +179,7 @@ Every name `@ahoo-wang/wow-client/dsl` exports, with its kind and the first sent
 | `pagedQuery` | function | Builds the body of a `paged` query. | — |
 | `pagination` | function | Creates a Pagination object with the provided parameters. | — |
 | `projection` | function | Creates a `Projection` whose literal `include` paths stay narrow, so query factories and query clients narrow the returned records (`Projected`). | — |
+| `sensitivityLevelOf` | function | Reads a wire sensitivity level name fail-closed: `'display'` and `'confidential'` (case-insensitive, trimmed) map to their `SensitivityLevel` values, and a sensitivity level a reader does not know is read as `SensitivityLevel.CONFIDENTIAL`. | — |
 | `singleQuery` | function | Builds the body of a `single` query. | — |
 
 :::

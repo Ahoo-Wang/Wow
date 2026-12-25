@@ -22,6 +22,7 @@ import {
   AggregationGroupType,
   AggregationMetricType,
   FilterOperator,
+  SensitivityLevel,
 } from '@ahoo-wang/wow-client/dsl';
 import {
   MemoryViewStore,
@@ -605,16 +606,23 @@ describe('a question carried onto data that names its field otherwise', () => {
     },
   );
 
-  const pii = { level: 'pii', comparable: true };
+  const withheldComparable = {
+    level: SensitivityLevel.DISPLAY,
+    comparable: true,
+  };
 
   it('takes along what is withheld here and, by its source alone, there', async () => {
-    const { beside, drill } = await sales(pii, pii);
+    const { beside, drill } = await sales(
+      withheldComparable,
+      withheldComparable,
+    );
     expect(await drill()).toMatchObject({ ok: true });
     expect(await beside()).toMatchObject({ ok: true });
   });
 
   it('carries no value withheld here to where it would be shown', async () => {
-    const { beside, drill, navigate, runtime } = await sales(pii);
+    const { beside, drill, navigate, runtime } =
+      await sales(withheldComparable);
     expect(await drill()).toMatchObject({ ok: false });
     expect(await beside()).toMatchObject({
       code: 'forbidden',

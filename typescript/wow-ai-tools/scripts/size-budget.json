@@ -6,8 +6,8 @@
       "reason": "Tightened 2026-12-20 to 10,600 B (~20% over measured) after core confirmation and text-utility consolidation."
     },
     "./client": {
-      "gzip": 65000,
-      "reason": "Tightened 2026-12-20 to 65,000 B (~20% over measured) after client validation and defineConfirmedTool consolidation."
+      "gzip": 75500,
+      "reason": "Raised to 75,500 B (~15% over measured) after adding ~1.1 kB gzipped for dynamic pattern/prefix-alias field lookup, ancestor sensitivity and masked-column checks, and cumulative element scope resolution over a ceiling that was already near full."
     },
     "./registry": {
       "gzip": 10200,

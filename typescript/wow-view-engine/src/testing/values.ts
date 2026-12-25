@@ -42,6 +42,18 @@ export function instantOf(at: unknown): number | null {
 }
 
 /**
+ * The ordering instant for `FIRST` / `LAST`: the named `orderBy` field, or a
+ * snapshot's `lastEventTime` / event stream's `commitTime` when omitted.
+ */
+export function orderInstantOf(unit: unknown, orderBy?: string): number | null {
+  return instantOf(
+    orderBy !== undefined
+      ? valueAt(unit, orderBy)
+      : (valueAt(unit, 'lastEventTime') ?? valueAt(unit, 'commitTime')),
+  );
+}
+
+/**
  * The number a metric reads off one value, as `wow-mongo` reads it: a finite
  * number, a number's exact text parsed as a finite double, or the one number
  * of an array that holds exactly one — an array of several is no number; null

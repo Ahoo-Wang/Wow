@@ -142,13 +142,13 @@ export {
   type FieldKindId,
   type FieldOption,
   type FieldReference,
-  type FieldSensitivity,
   type FieldTone,
   type MetadataFieldKindId,
   type SearchModeName,
   type StringComparisonName,
   type SummaryFunction,
 } from './model/field.js';
+export { type FieldSensitivity } from './model/fieldSensitivity.js';
 export {
   type DecimalNumeric,
   type FieldNumeric,

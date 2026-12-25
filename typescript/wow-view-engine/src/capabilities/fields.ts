@@ -19,7 +19,7 @@ import {
   DEFAULT_SEARCH_MODE,
   includesValue,
   isFieldlessKind,
-  isWithheldField,
+  tightenSensitivity,
   without,
   AggregationGroupTypes,
   AggregationMetricTypes,
@@ -211,40 +211,12 @@ function narrowField(
   if (duration && next.duration === undefined) next = { ...next, duration };
   const reference = referenceOf(described.semantic);
   if (reference && next.reference === undefined) next = { ...next, reference };
-  if (described.sensitivity && next.sensitivity === undefined)
+  // What either side masks or withholds stays at least as strict: the
+  // definition may be older than the live sensitivity rule.
+  if (described.sensitivity)
     next = {
       ...next,
-      sensitivity: {
-        level: described.sensitivity.level,
-        comparable: described.sensitivity.comparable,
-        ...(described.sensitivity.aggregatable === undefined
-          ? {}
-          : { aggregatable: described.sensitivity.aggregatable }),
-        ...(described.sensitivity.mask === undefined
-          ? {}
-          : { mask: described.sensitivity.mask }),
-      },
-    };
-  // What either side masks or withholds is masked or withheld: the definition
-  // may be older than the rule.
-  else if (
-    described.sensitivity?.mask &&
-    next.sensitivity &&
-    !next.sensitivity.mask
-  )
-    next = {
-      ...next,
-      sensitivity: { ...next.sensitivity, mask: described.sensitivity.mask },
-    };
-  else if (
-    described.sensitivity &&
-    next.sensitivity &&
-    isWithheldField(described) &&
-    !isWithheldField(next)
-  )
-    next = {
-      ...next,
-      sensitivity: { ...next.sensitivity, level: described.sensitivity.level },
+      sensitivity: tightenSensitivity(next.sensitivity, described.sensitivity),
     };
   if (described.project === false) {
     context.findings.push(
@@ -509,13 +481,29 @@ function narrowSearch(
       scope,
     ),
   );
+  const searchable = (name: string): boolean =>
+    describedField(context.descriptor, name, scope)?.comparable !== false;
   // An element's search always names its fields (admission holds it to
   // that); a record's without any looks wherever the model indexes. An
   // empty list names none, as admission, the compiler and the wire read it:
   // only a list that named something can be narrowed to nothing (#5890).
-  if (!declared || declared.length === 0)
-    return scope === undefined ? next : unavailable();
-  const kept = declared.filter(name => search.fields.includes(name));
+  // A model-wide search covers every indexed field on the store (including
+  // MongoDB's text index where `search.fields` is empty and element fields),
+  // so any non-comparable described field (including unknown sensitivity
+  // levels read as confidential) makes it unavailable, matching server
+  // `hasIncomparableFields`.
+  if (!declared || declared.length === 0) {
+    if (scope !== undefined) return unavailable();
+    const hasIncomparable = context.descriptor.fields.some(
+      entry =>
+        describedField(context.descriptor, entry.path, entry.scope)
+          ?.comparable === false,
+    );
+    return hasIncomparable ? unavailable() : next;
+  }
+  const kept = declared.filter(
+    name => search.fields.includes(name) && searchable(name),
+  );
   if (kept.length === 0) return unavailable();
   const relative = (path: string) =>
     scope === undefined ? path : path.slice(scope.length + 1);

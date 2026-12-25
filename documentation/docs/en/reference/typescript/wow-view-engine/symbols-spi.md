@@ -111,7 +111,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports, with its kind and the first
 | `isSafeContentUrl` | function | Whether a content panel's URL may be rendered. | — |
 | `isSimpleTree` | function | `simple` mode shows one AND group of conditions, each on its own or negated. | — |
 | `isViewPanel` | function | A panel backed by a referenced instance, and so by a child runtime. | — |
-| `isWithheldField` | function | Whether a field's values are withheld from the assistant by its declared sensitivity: a confidential level, or a mask. | — |
+| `isWithheldField` | function | Whether a field's values are withheld from the assistant by its declared sensitivity: a non-empty mask, `comparable !== true`, or any level other than `'public'` (a sensitivity level a reader does not know is read as confidential). | — |
 | `ledgerOf` | function | The ledger an engine keeps, for the UI to subscribe to what it holds (`usePendingWrites`) without a member on the engine's public face. | — |
 | `limitBounds` | function | Computes effective analysis row/group limit bounds for `definition`. | — |
 | `mapFilterAcross` | function | `filter` carried onto another dataset's fields. | — |

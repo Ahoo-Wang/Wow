@@ -14,6 +14,7 @@
 import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
 import { useState } from 'react';
 import {
+  maskedColumnsOf,
   textKeyOf,
   type DataViewDefinition,
   type FieldDefinition,
@@ -160,10 +161,7 @@ export function DatasetFieldGuide({
       fieldGroupByName.set(fieldName, label);
     }
   }
-  const maskedFields = new Set<string>([
-    ...(definition?.access?.maskedColumns ?? []),
-    ...(definition?.access?.joinMasks?.flatMap(entry => entry.columns) ?? []),
-  ]);
+  const maskedFields = maskedColumnsOf(definition?.access);
 
   return (
     <Dialog open onOpenChange={onOpenChange}>

@@ -30,6 +30,7 @@ export * from './definition.js';
 export * from './deletionScope.js';
 export * from './field.js';
 export * from './fieldNumeric.js';
+export * from './fieldSensitivity.js';
 export * from './fieldTemporal.js';
 export * from './filter.js';
 export * from './instance.js';

@@ -21,7 +21,11 @@ import {
   XIcon,
 } from 'lucide-react';
 import { useId, useMemo, useState, type KeyboardEvent } from 'react';
-import type { DataViewDefinition, ViewDefinition } from '../../model/index.js';
+import {
+  maskedColumnsOf,
+  type DataViewDefinition,
+  type ViewDefinition,
+} from '../../model/index.js';
 import type { DatasetResource } from '../../runtime/datasetResources.js';
 import type { ViewEngine } from '../../runtime/index.js';
 import { Badge } from '../components/badge.js';
@@ -68,15 +72,7 @@ export function datasetDisplayTitle(
 export function datasetMaskedCount(
   definition: DataViewDefinition | undefined,
 ): number {
-  const access = definition?.access;
-  if (!access) return 0;
-  const columns = new Set<string>(access.maskedColumns ?? []);
-  for (const joinMask of access.joinMasks ?? []) {
-    for (const column of joinMask.columns) {
-      columns.add(column);
-    }
-  }
-  return columns.size;
+  return maskedColumnsOf(definition?.access).size;
 }
 
 /** Search haystack combining human title, description, tags (localized when mapped), and metric labels. */

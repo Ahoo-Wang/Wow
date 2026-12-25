@@ -19,14 +19,15 @@ import {
   type FilterExpression,
   FilterOperator,
   type QueryModelDescriptor,
-  SensitivityLevel,
   type SortDirection,
 } from '@ahoo-wang/wow-client/dsl';
 import {
   collectExpressionFields,
   type FieldLookup,
+  isConfidentialSensitivity,
   isNonBlankString,
   isPlainObject,
+  isSensitivityComparable,
 } from './fieldLookup.js';
 
 export {
@@ -75,22 +76,16 @@ function checkFilterableField(
   const desc = lookup.resolve(fieldPath, scope);
   if (!desc) return;
   if (mode === 'search') {
-    if (
-      desc.sensitivity?.level === SensitivityLevel.CONFIDENTIAL ||
-      desc.sensitivity?.comparable === false
-    ) {
+    if (!isSensitivityComparable(desc.sensitivity)) {
       issues.push(
-        `Field "${fieldPath}" is protected (${desc.sensitivity.level}) and cannot be searched.`,
+        `Field "${fieldPath}" is protected (${desc.sensitivity!.level}) and cannot be searched.`,
       );
     }
     return;
   }
-  if (
-    desc.sensitivity?.level === SensitivityLevel.CONFIDENTIAL ||
-    desc.sensitivity?.comparable === false
-  ) {
+  if (!isSensitivityComparable(desc.sensitivity)) {
     issues.push(
-      `Field "${fieldPath}" is protected (${desc.sensitivity.level}) and cannot be filtered.`,
+      `Field "${fieldPath}" is protected (${desc.sensitivity!.level}) and cannot be filtered.`,
     );
     return;
   }
@@ -173,16 +168,31 @@ export function validateFilterExpression(
       return;
     }
     if (op === FilterOperator.SEARCH) {
-      if (node.fields !== undefined) {
-        if (!Array.isArray(node.fields)) {
-          issues.push('Filter "search" "fields" must be an array of strings.');
-          return;
+      if (node.fields !== undefined && !Array.isArray(node.fields)) {
+        issues.push('Filter "search" "fields" must be an array of strings.');
+        return;
+      }
+      const named = Array.isArray(node.fields)
+        ? node.fields.filter(
+            (f): f is string => typeof f === 'string' && f.trim() !== '',
+          )
+        : [];
+      if (named.length === 0) {
+        // Model-wide search covers every field indexed on the store, so any
+        // non-comparable or masked field in the descriptor rules it out.
+        const hasIncomparable =
+          descriptor.fields.some(
+            entry => !isSensitivityComparable(entry.sensitivity),
+          ) || (descriptor.access?.maskedColumns?.length ?? 0) > 0;
+        if (hasIncomparable) {
+          issues.push(
+            'Model-wide search is unavailable because the model contains protected or masked fields; name searchable fields explicitly.',
+          );
         }
-        for (const f of node.fields) {
-          if (typeof f === 'string' && f.trim() !== '') {
-            checkFilterableField(f, lookup, scope, issues, 'search');
-          }
-        }
+        return;
+      }
+      for (const f of named) {
+        checkFilterableField(f, lookup, scope, issues, 'search');
       }
       return;
     }
@@ -238,11 +248,10 @@ export function validateSortList(
     const fieldDesc = lookup.resolve(field);
     if (
       fieldDesc !== undefined &&
-      (fieldDesc.sensitivity?.level === SensitivityLevel.CONFIDENTIAL ||
-        fieldDesc.sensitivity?.comparable === false)
+      !isSensitivityComparable(fieldDesc.sensitivity)
     ) {
       issues.push(
-        `Field "${field}" is protected (${fieldDesc.sensitivity.level}) and cannot be sorted.`,
+        `Field "${field}" is protected (${fieldDesc.sensitivity!.level}) and cannot be sorted.`,
       );
       continue;
     }
@@ -294,7 +303,7 @@ export function validateProjection(
         const desc = lookup.resolve(path);
         if (
           lookup.isMasked(path) ||
-          desc?.sensitivity?.level === SensitivityLevel.CONFIDENTIAL
+          isConfidentialSensitivity(desc?.sensitivity)
         ) {
           strippedConfidential = true;
           continue;
@@ -331,10 +340,7 @@ export function validateProjection(
 }
 
 function isAccessibleField(field: FieldDescriptor): boolean {
-  return (
-    field.sensitivity?.level !== SensitivityLevel.CONFIDENTIAL &&
-    field.sensitivity?.comparable !== false
-  );
+  return isSensitivityComparable(field.sensitivity);
 }
 
 /** Returns up to `max` declared filterable, non-confidential field paths. */
@@ -368,9 +374,7 @@ export function sampleProjectableFields(
   max = 10,
 ): readonly string[] {
   return descriptor.fields
-    .filter(
-      f => f.sensitivity?.level !== SensitivityLevel.CONFIDENTIAL && f.project,
-    )
+    .filter(f => !isConfidentialSensitivity(f.sensitivity) && f.project)
     .map(f => f.path)
     .slice(0, max);
 }

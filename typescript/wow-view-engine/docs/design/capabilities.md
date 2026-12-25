@@ -74,7 +74,7 @@ export interface ViewSource {
 - **每个 `{key}` 模式在 `dynamic` 里只有一条**（#3489）：服务端按解析具体键的方式描述模式，值为数组的模式（如 `tags.{key}`）就是一条 `ARRAY`，数组项隐含其中。一个键因此至多匹配一条。万一匹配到两条，算子取并集（每条各自收得下自己的算子），排序与聚合只取每条都给的（`paged`／`cursor` 各自全为真才为真，分组与函数取交集，开关全为真才为真，有一条不能聚合就整个不能）：具体键的排序与聚合由服务端解析出的那一条决定，引擎不知道是哪条，只能保守。
 - **模式也说排序与聚合**：`dynamic[]` 像 `fields[]` 一样带 `sort` 与 `aggregate`（服务端按解析具体键的方式给出），所以动态键下的字段在模式准许处可排序、可分组，`defineView` 也照它给出 `sortable` 与分析字段；模式不给的，与从前一样不排序、不分析。
 - **模式也说值的含义**：`dynamic[]` 像 `fields[]` 一样带 `semantic`（与 `nullable`），所以动态键下的 epoch 时间与字段一样是 `datetime`，带上它的时间单位，得到日期筛选与显示；匹配到两条时，只取每条都给且相同的含义，否则当作没有含义。`nullable` 引擎不读，字段的也不读。
-- **`sensitivity`**：受保护字段的描述不列 `enum`，也没有 `aggregate`，这两处自然去掉；算子为空时它不出现在筛选里。显示照旧，值本来就由服务端遮盖。
+- **`sensitivity`**：采用统一的失败关闭敏感级别规则（`@ahoo-wang/wow-client/dsl` 的 `sensitivityLevelOf`）：读者不认识的敏感级别一律按 `confidential` 读取。服务端描述符给出的任何 `sensitivity` 都视作值已遮盖（即使省略 `mask`），并在条件、取值查询和看板泳道中隐藏（仅手写定义中无 `mask` 且 `comparable: true` 的 `'public'` 例外）；收窄合并定义与实时描述符的 `sensitivity` 时，`level`、`comparable`、`aggregatable`（未显式为 `true` 即拒绝聚合）与 `mask` 一并单调收紧。受保护字段的描述不列 `enum`，也没有 `aggregate`，这两处自然去掉；算子为空时它不出现在筛选里。显示照旧，值本来就由服务端遮盖。
 
 ### 4.2 筛选
 
@@ -314,9 +314,9 @@ wow-client 已镜像这些描述字段，引擎尚未采用；各记一行线索
 
 第 13 节的线索按条落地；别名与变体各起一个 PR（第 18、19 节）。
 
-- **不可比较的字段**（`sensitivity.comparable: false`）：描述本来就不列算子、不给分页排序，收窄随之去掉；另报一条 warning `capability.field.protected`，代替逐条的「不能筛选」「不能排序」。`PROTECTED_COMPARISON` 已在 C5 的表里，拒绝时重新验证描述。
+- **不可比较的字段**（`sensitivity.comparable: false`，以及读者不认识的敏感级别，无论其 `comparable` 为何一律按 `confidential` 收紧）：`comparable: false` 的字段描述本来就不列算子、不给分页排序；对于读者不认识的敏感级别，即使描述仍列出了算子、排序或检索，收窄也一并去掉（不指明字段的整模型检索在模型含任一不可比较字段时亦不可用），并报 warning `capability.field.protected` 代替逐条的「不能筛选」「不能排序」。`PROTECTED_COMPARISON` 已在 C5 的表里，拒绝时重新验证描述。
 - **隐去的字段还有哪些名字**：要隐去的字段，定义没有照着隐去的名字记进 `narrowing.withheld`，助手的工具据此隐去。定义的字段或合并后的 `access` 已经隐去它的，记它的别名；只有描述把它标为隐去（`isWithheldField`）的，连路径一起记。这样的名字可能没被点名，就在定义点了名的字段里（定义写 `place`，描述标 `place.phone`，或给 `phone` 别名 `place.tel`）；也可能点在描述没有它的地方（列表条目里的字段写成了根字段）。工具按页面读到的描述判：视图或看板打开以后描述才读到，或者换了字段的名字或标记，重新载入页面以后才保证按新的判。
-- **两边都标了敏感**：取严的一边。定义没写时照描述；描述带 `mask` 而定义没有时补上；描述的级别该隐去、定义的不该时，级别照描述。定义可能写在规则之前。
+- **两边都标了敏感**：取严的一边（`tightenSensitivity`）。定义没写时照描述；两边都有时一并单调收紧：`level` 取更严的一侧（读者不认识的级别按 `confidential` 读）、`comparable` 取与（任一侧为 `false` 即为 `false`）、`aggregatable` 仅在两侧都显式为 `true` 时保留 `true`、任一侧带非空 `mask` 时保留。定义可能写在规则之前。
 - **弃用**（`deprecated.message`；wow-client 的 `QueryDeprecation.message` 按 #3522 收窄为 `message?: string`）：收窄把它写进 `FieldDefinition.deprecated`（定义也可以自己写），报 warning `capability.field.deprecated`／`deprecated-because`；已保存视图的查询用到它时，准入报 warning `view.field.deprecated`／`deprecated-because`，不挡查询；条件拾取在字段旁标「已弃用」，原因放在徽标的 `title`。
 - **`NULL_OR_EMPTY_AS_MISSING`**（#3515）：约束里的字段收窄为 `FieldDefinition.emptyIsMissing`；在这些字段上写判空（`IS_NULL`、`IS_NOT_NULL`、`EXISTS`、`NOT_EXISTS`、`IS_EMPTY`）时，筛选准入报 note `filter.presence.empty-is-missing`——判空问的是「有没有非空的值」，说出来免得读成「有没有这个键」。
 - **列表路径（`kind: 'array'`）**（#10510）：`describedField` 带出描述符的 `kind`（含动态模式），`narrowField` 与 `defineView` 把 `kind === 'array'` 的路径写进 `FieldDefinition.list`，供分析追问区分列表与标量。

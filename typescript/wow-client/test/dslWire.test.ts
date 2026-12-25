@@ -403,12 +403,20 @@ const CASES: Record<string, () => unknown> = {
   'pagination (partial)': () => pagination({ index: 3 }),
 };
 
+/** Descriptor reader helpers exported from `/dsl`, not wire query builders. */
+const DESCRIPTOR_HELPERS = new Set(['sensitivityLevelOf']);
+
 /** Every builder name the `/dsl` entry offers, as `CASES` spells it. */
 function builderNames(): string[] {
   const names: string[] = [];
   for (const [name, value] of Object.entries(dsl)) {
     // Capitalized functions are the static name tables, not builders.
-    if (typeof value === 'function' && /^[a-z]/.test(name)) names.push(name);
+    if (
+      typeof value === 'function' &&
+      /^[a-z]/.test(name) &&
+      !DESCRIPTOR_HELPERS.has(name)
+    )
+      names.push(name);
     else if (name === 'filter' || name === 'aggregation')
       members(name, value as object);
   }

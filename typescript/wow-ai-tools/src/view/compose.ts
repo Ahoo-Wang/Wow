@@ -43,6 +43,7 @@ import type { ViewEngine, ViewRuntime } from '@ahoo-wang/wow-view-engine';
 import { definitionOnceDescribed } from '@ahoo-wang/wow-view-engine/spi';
 import type { CreateViewEngineToolsOptions } from './types.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
+import { innerElementScope } from '../core/elementScope.js';
 import { collectDefinitionFields, currentPath } from './definitionFields.js';
 import { findLookupEngine } from './lookupOptions.js';
 import {
@@ -219,13 +220,9 @@ function extractAggregateTermsGroups(
   const allFields = new Map<string, FieldDefinition>();
   collectDefinitionFields(definition.fields, '', allFields);
 
-  let innerScope: string | undefined;
-  if (Array.isArray(rawArgs.elements) && rawArgs.elements.length > 0) {
-    const lastElem = rawArgs.elements[rawArgs.elements.length - 1];
-    if (isRecordObject(lastElem) && typeof lastElem.path === 'string') {
-      innerScope = lastElem.path;
-    }
-  }
+  const innerScope = Array.isArray(rawArgs.elements)
+    ? innerElementScope(rawArgs.elements)
+    : undefined;
 
   const groups: AnalysisGroup[] = [];
   for (const entry of rawArgs.groupBy) {

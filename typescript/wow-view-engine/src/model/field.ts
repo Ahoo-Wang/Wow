@@ -20,6 +20,7 @@ import type {
 } from '@ahoo-wang/wow-client/dsl';
 import type { FilterOperatorName } from './filter.js';
 import type { FieldNumeric, NumberFormat } from './fieldNumeric.js';
+import { isMaskedField, type FieldSensitivity } from './fieldSensitivity.js';
 import type {
   EpochTimeUnit,
   FieldTemporal,
@@ -310,32 +311,6 @@ export function summaryFunctionsOf(
 }
 
 /**
- * Whether a field's values come masked: by its sensitivity, or by what the
- * dataset's `access` masks of its own columns or of a joined dataset's. A
- * masked value is no id and no name: nothing is looked up by it.
- */
-export function isMaskedField(
-  field: Pick<FieldDefinition, 'name' | 'sensitivity'>,
-  access: DatasetAccessDescriptor | undefined,
-): boolean {
-  return Boolean(field.sensitivity?.mask) || isMaskedColumn(field.name, access);
-}
-
-/**
- * Whether the dataset's `access` masks the column `name`, a joined one included.
- * @experimental
- */
-export function isMaskedColumn(
-  name: string,
-  access: DatasetAccessDescriptor | undefined,
-): boolean {
-  return (
-    access?.maskedColumns?.includes(name) === true ||
-    access?.joinMasks?.some(mask => mask.columns.includes(name)) === true
-  );
-}
-
-/**
  * The remote a field's values are read as names from: a `reference`
  * field's `remote`, as a projection part; nothing for any other field, nor
  * for one whose values come masked (`isMaskedField`).
@@ -409,40 +384,6 @@ export interface FieldReference {
  */
 export interface FieldDuration {
   readonly timeUnit: EpochTimeUnit;
-}
-
-/** The confidentiality levels whose values are withheld from the assistant. */
-export const WITHHELD_LEVELS: ReadonlySet<string> = new Set([
-  'confidential',
-  'secret',
-  'restricted',
-  'pii',
-]);
-
-/**
- * Whether a field's values are withheld from the assistant by its declared
- * sensitivity: a confidential level, or a mask.
- * @experimental
- */
-export function isWithheldField(
-  field: Pick<FieldDefinition, 'sensitivity'> | undefined,
-): boolean {
-  const level = field?.sensitivity?.level?.toLowerCase();
-  if (level !== undefined && WITHHELD_LEVELS.has(level)) return true;
-  return (
-    field?.sensitivity?.mask !== undefined && field.sensitivity.mask !== ''
-  );
-}
-
-/**
- * Sensitivity metadata carried from a descriptor's `SensitivityDescriptor`,
- * preserving masking and aggregation boundaries.
- */
-export interface FieldSensitivity {
-  readonly level: string;
-  readonly comparable: boolean;
-  readonly aggregatable?: boolean;
-  readonly mask?: string;
 }
 
 /**

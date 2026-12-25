@@ -19,6 +19,7 @@ import {
   type AggregationQuery,
   type QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
+import { elementScopesOf, innerElementScope } from '../core/elementScope.js';
 import { isSensitiveKey } from '../core/sensitiveKey.js';
 import {
   checkAggregatableField,
@@ -206,10 +207,7 @@ export function buildEffectiveConfidentialPaths(
   lookup: FieldLookup,
 ): ReadonlySet<string> {
   const effective = new Set<string>(confidential);
-  const innerScope =
-    admitted.elements && admitted.elements.length > 0
-      ? admitted.elements[admitted.elements.length - 1].path
-      : undefined;
+  const innerScope = innerElementScope(admitted.elements);
 
   const hasProtectedSource = (
     paths: readonly string[],
@@ -272,15 +270,19 @@ export function validateAggregationAgainstDescriptor(
   lookup: FieldLookup,
 ): string[] {
   const issues: string[] = [];
-  const innerScope =
-    query.elements && query.elements.length > 0
-      ? query.elements[query.elements.length - 1].path
-      : undefined;
+  const elementScopes = elementScopesOf(query.elements);
+  const innerScope = innerElementScope(query.elements);
 
-  for (const elem of query.elements ?? []) {
+  for (let i = 0; i < (query.elements?.length ?? 0); i += 1) {
+    const elem = query.elements![i];
     if (elem.filter !== undefined) {
       issues.push(
-        ...validateFilterExpression(elem.filter, descriptor, lookup, elem.path),
+        ...validateFilterExpression(
+          elem.filter,
+          descriptor,
+          lookup,
+          elementScopes[i],
+        ),
       );
     }
   }

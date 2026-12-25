@@ -255,21 +255,21 @@ export function createWowServiceRouteTool(
     }
 
     const declared = found.route.parameters ?? [];
-    if (declared.length > 0) {
-      const undeclared = [
-        ...undeclaredKeys(pathParams, declared, 'path', 'pathParams'),
-        ...undeclaredKeys(query, declared, 'query', 'query'),
-      ];
-      if (undeclared.length > 0) {
-        return failRoute(
-          'validation_failed',
-          `Route "${routeKey}" declares no parameter ${undeclared.join(', ')}.`,
-          `Pass only the parameters the route declares: ${declared
-            .map(param => `${param.name} (${param.in})`)
-            .join(', ')}.`,
-          { undeclared },
-        );
-      }
+    const undeclared = [
+      ...undeclaredKeys(pathParams, declared, 'path', 'pathParams'),
+      ...undeclaredKeys(query, declared, 'query', 'query'),
+    ];
+    if (undeclared.length > 0) {
+      return failRoute(
+        'validation_failed',
+        `Route "${routeKey}" declares no parameter ${undeclared.join(', ')}.`,
+        declared.length > 0
+          ? `Pass only the parameters the route declares: ${declared
+              .map(param => `${param.name} (${param.in})`)
+              .join(', ')}.`
+          : 'This route declares no path or query parameters; omit pathParams and query.',
+        { undeclared },
+      );
     }
 
     for (const param of declared) {

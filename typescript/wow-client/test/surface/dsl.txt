@@ -165,4 +165,5 @@ value listQuery
 value pagedQuery
 value pagination
 value projection
+value sensitivityLevelOf
 value singleQuery

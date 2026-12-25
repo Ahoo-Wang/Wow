@@ -1468,6 +1468,12 @@ export const SensitivityLevel: {
 export type SensitivityLevel = (typeof SensitivityLevel)[keyof typeof SensitivityLevel];
 
 // @public
+export function sensitivityLevelOf(level: string): SensitivityLevel;
+
+// @public
+export function sensitivityLevelOf(level: string | null | undefined): SensitivityLevel | undefined;
+
+// @public
 export interface SingleQuery<FIELDS extends string = string> extends Queryable<FIELDS> {
 }
 

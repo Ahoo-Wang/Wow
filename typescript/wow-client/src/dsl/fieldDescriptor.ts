@@ -79,13 +79,13 @@ export const QueryFieldRoles = Object.freeze({
   DELETED: 'deleted',
   /**
    * When the record's events happened: a snapshot's last event
-   * (`eventTime`), an event stream's events (`createTime`). `FIRST` and
-   * `LAST` order by it when they name no `orderBy`. Wow 9.2 and later.
+   * (`lastEventTime`), an event stream's commit (`commitTime`). `FIRST` and
+   * `LAST` order by it when they name no `orderBy`.
    */
   EVENT_TIME: 'event-time',
   /**
    * When a snapshot's aggregate got its first event, i.e. was created
-   * (`firstEventTime`). Wow 9.2 and later.
+   * (`firstEventTime`).
    */
   FIRST_EVENT_TIME: 'first-event-time',
 } as const);
@@ -127,6 +127,31 @@ export const SensitivityLevel = {
 /** A {@link SensitivityLevel} value. */
 export type SensitivityLevel =
   (typeof SensitivityLevel)[keyof typeof SensitivityLevel];
+
+/**
+ * Reads a wire sensitivity level name fail-closed: `'display'` and
+ * `'confidential'` (case-insensitive, trimmed) map to their
+ * {@link SensitivityLevel} values, and a sensitivity level a reader does not
+ * know is read as {@link SensitivityLevel.CONFIDENTIAL}.
+ */
+export function sensitivityLevelOf(level: string): SensitivityLevel;
+/**
+ * Reads an optional wire sensitivity level name fail-closed, returning
+ * `undefined` when `level` is `undefined` or `null`, and reading any unknown
+ * sensitivity level as {@link SensitivityLevel.CONFIDENTIAL}.
+ */
+export function sensitivityLevelOf(
+  level: string | null | undefined,
+): SensitivityLevel | undefined;
+export function sensitivityLevelOf(
+  level: string | null | undefined,
+): SensitivityLevel | undefined {
+  if (level === undefined || level === null) return undefined;
+  if (typeof level !== 'string') return SensitivityLevel.CONFIDENTIAL;
+  return level.trim().toLowerCase() === SensitivityLevel.DISPLAY
+    ? SensitivityLevel.DISPLAY
+    : SensitivityLevel.CONFIDENTIAL;
+}
 
 /**
  * Why a field is deprecated. The field can still be queried, but new

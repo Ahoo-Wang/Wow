@@ -308,7 +308,6 @@ describe('tools/descriptorValidation', () => {
               predicate: { op: 'eq', field: 'sku', value: 'A1' },
             },
             { op: 'search', query: 'alice', fields: ['state.name'] },
-            { op: 'search', query: 'global' },
             { op: 'match-all' },
             { op: 'eq', field: 'state.dynamicExtra', value: 'ok' },
           ],
@@ -317,6 +316,15 @@ describe('tools/descriptorValidation', () => {
         lookup,
       ),
     ).toEqual([]);
+    // Model-wide search without explicit fields is refused when the descriptor
+    // carries protected or masked fields.
+    expect(
+      validateFilterExpression(
+        { op: 'search', query: 'global' },
+        TEST_DESCRIPTOR,
+        lookup,
+      ),
+    ).toHaveLength(1);
     expect(lookup.resolve('state.name', 'state.items')?.path).toBe(
       'state.name',
     );

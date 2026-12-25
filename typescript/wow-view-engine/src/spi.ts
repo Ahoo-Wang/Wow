@@ -120,7 +120,7 @@ export {
   boardWidth,
   filterTypeOf,
 } from './model/dashboard.js';
-export { isMaskedColumn, isWithheldField } from './model/field.js';
+export { isMaskedColumn, isWithheldField } from './model/fieldSensitivity.js';
 export { currencyPathOf } from './model/fieldNumeric.js';
 export { epochUnitOf, temporalOf } from './model/fieldTemporal.js';
 export { CODE_REVISION } from './model/instance.js';

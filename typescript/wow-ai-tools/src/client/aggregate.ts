@@ -55,7 +55,8 @@ import {
   enrichClientError,
   formatBoundedList,
 } from './errorHints.js';
-import { isNonBlankString } from './fieldLookup.js';
+import { elementScopesOf, innerElementScope } from '../core/elementScope.js';
+import { isNonBlankString, isSensitivityAggregatable } from './fieldLookup.js';
 import { unreadAggregateArguments } from './readArguments.js';
 import { readOptions } from './readOptions.js';
 import {
@@ -313,6 +314,7 @@ export function createWowAggregateTool(
         const normalizedMetrics = inputValidation.metrics;
         const normalizationWarnings = inputValidation.warnings;
 
+        const elementScopes = elementScopesOf(sanitizedElements);
         for (let i = 0; i < (sanitizedElements?.length ?? 0); i += 1) {
           const elem = sanitizedElements![i];
           if (elem.filter !== undefined) {
@@ -320,7 +322,7 @@ export function createWowAggregateTool(
               elem.filter,
               descriptor,
               lookup,
-              elem.path,
+              elementScopes[i],
             );
             if (elemFilterIssues.length > 0) {
               const feedback = buildFilterValidationFeedback(descriptor);
@@ -343,10 +345,7 @@ export function createWowAggregateTool(
           }
         }
 
-        const innerScope =
-          sanitizedElements && sanitizedElements.length > 0
-            ? sanitizedElements[sanitizedElements.length - 1].path
-            : undefined;
+        const innerScope = innerElementScope(sanitizedElements);
         for (let i = 0; i < normalizedMetrics.length; i += 1) {
           const metricObj = normalizedMetrics[i] as Record<string, unknown>;
           if (metricObj.filter !== undefined) {
@@ -437,7 +436,7 @@ export function createWowAggregateTool(
           const aggregatableFields = descriptor.fields
             .filter(
               f =>
-                f.sensitivity?.aggregatable !== false &&
+                isSensitivityAggregatable(f.sensitivity) &&
                 ((f.aggregate?.groups.length ?? 0) > 0 ||
                   (f.aggregate?.functions.length ?? 0) > 0),
             )
