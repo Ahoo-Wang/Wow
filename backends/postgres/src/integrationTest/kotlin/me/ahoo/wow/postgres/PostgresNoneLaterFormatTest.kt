@@ -305,19 +305,66 @@ class PostgresNoneLaterFormatTest {
 
     @TestFactory
     fun `a table whose record is gone, as one made by hand has none, is asked for its format once`(): List<DynamicTest> =
-        ports().map { port ->
-            dynamicTest(port.name) {
-                runBlocking {
-                    port.uses.values.forEach { runCatching { it() } }
-                    port.make()
-                    execute("DELETE FROM ${PostgresFormat.TABLE} WHERE structure = '${port.table}'")
-                    port.uses.forEach { (use, call) ->
-                        call()
-                        formatReads(use = call).assert().describedAs("$use of a table without a record").isEmpty()
+        listOf("current schema" to counted, "later schema" to frontCounted).flatMap { (where, counter) ->
+            ports(counter.dataSource).map { port ->
+                dynamicTest("${port.name} ($where)") {
+                    runBlocking {
+                        port.uses.values.forEach { runCatching { it() } }
+                        port.make()
+                        execute("DELETE FROM ${PostgresFormat.TABLE} WHERE structure = '${port.table}'")
+                        port.uses.forEach { (use, call) ->
+                            call()
+                            formatReads(counter, call).assert()
+                                .describedAs("$use of a table without a record ($where)")
+                                .isEmpty()
+                        }
                     }
                 }
             }
         }
+
+    @Test
+    fun `under none two wow_format tables on one search_path are refused rather than shadowing a later format`() {
+        val back = PostgresFixture.isolated("mixback")
+        val backSchema = back.connection.use { it.schema }
+        val ahead = PostgresFixture.isolated("mixfront", behind = backSchema)
+        val aheadSchema = ahead.connection.use { it.schema }
+        try {
+            val ctx = PostgresFixture.newContext("mixformat")
+            val table = PostgresEventLogTables(ctx).aggregate("order").base
+            PostgresEventLog(back, ctx, 1).also {
+                it.createSchema()
+                it.createTable("order")
+            }
+            record(table, LATER, on = back)
+            // Create an independent wow_format in the earlier schema (no row for back's table).
+            execute(
+                """
+                CREATE TABLE "$aheadSchema".${PostgresFormat.TABLE} (
+                    structure text COLLATE "C" PRIMARY KEY,
+                    version integer NOT NULL
+                )
+                """.trimIndent(),
+                on = ahead,
+            )
+
+            assertThrows<IllegalStateException> {
+                ahead.connection.use { c -> PostgresFormat.validateRegistered(c, Ddl.NONE, listOf(table to 1)) }
+            }.message.assert().contains("Multiple ${PostgresFormat.TABLE}", aheadSchema, backSchema)
+
+            // Even if the earlier schema's wow_format holds a stale matching record, the ambiguity is still refused.
+            execute(
+                """INSERT INTO "$aheadSchema".${PostgresFormat.TABLE} (structure, version) VALUES ('$table', 1)""",
+                on = ahead,
+            )
+            assertThrows<IllegalStateException> {
+                ahead.connection.use { c -> PostgresFormat.validateRegistered(c, Ddl.NONE, listOf(table to 1)) }
+            }.message.assert().contains("Multiple ${PostgresFormat.TABLE}", aheadSchema, backSchema)
+        } finally {
+            ahead.close()
+            back.close()
+        }
+    }
 
     private companion object {
         /** A format this version of Wow does not read. */
