@@ -88,7 +88,10 @@ internal class ClickHouseQuerySchemaAdapter(
         val stateTable = try {
             loader.table()
         } catch (_: ClickHouseTableMissingException) {
-            if (isBackingStateDenied(stateName)) return
+            if (isBackingStateDenied(stateName)) {
+                ClickHouseDatasetAccess.warnDeferredFinalCheck(storage.database, stateName)
+                return
+            }
             throw invalid("reads view [${view.name}] whose backing table [$stateName] does not exist")
         }
         stateTable.finalProblem()?.let { problem ->

@@ -52,6 +52,17 @@ internal class ClickHouseTableMissingException(database: String, table: String) 
     fun unavailable(): QuerySchemaUnavailableException = QuerySchemaUnavailableException(checkNotNull(message))
 }
 
+/** Thrown when `system.tables` hides [database].[table] and `EXISTS TABLE` refuses it with `ACCESS_DENIED` (497). */
+internal class ClickHouseTableAccessDeniedException(val database: String, val table: String) :
+    RuntimeException("ClickHouse table [$database.$table] is not readable by this account.")
+
+/** The outcome of `EXISTS TABLE` on a ClickHouse object. */
+internal enum class TableExistence {
+    PRESENT,
+    ABSENT,
+    ACCESS_DENIED,
+}
+
 /**
  * Runs statements over the client-v2 HTTP [client] and decodes `JSONEachRow`, one record per line, with the Wow
  * mapper, so a `Decimal` is read as its exact [java.math.BigDecimal].
@@ -144,44 +155,47 @@ internal class ClickHouseExecutor(
         metadataAll(ClickHouseServerVersion.VERSION_QUERY, emptyMap()).firstOrNull()?.get("version")?.stringValue()
 
     /**
-     * Whether [database].[name] exists according to `EXISTS TABLE`. Unlike `system.tables` (which silently omits
-     * objects the account lacks grants on), ClickHouse refuses `EXISTS TABLE` with `ACCESS_DENIED` (497) when the
-     * account has no privilege on that object; such an account treats the object as present so restricted readers (for
-     * example, granted only `_state_flat`) still receive answers.
+     * Checks `EXISTS TABLE` on [database].[name], distinguishing a present object, an absent object (`result = 0`),
+     * and `ACCESS_DENIED` (497) when the account has no privilege to inspect it.
      */
-    suspend fun tableExists(database: String, name: String): Boolean {
+    internal suspend fun tableExistence(database: String, name: String): TableExistence {
         val sql = "EXISTS TABLE ${quoteIdentifier(database)}.${quoteIdentifier(name)}"
         return try {
             val row = all(ClickHouseStatement(sql)).firstOrNull()
-            row?.get("result")?.longValue()?.let { it != 0L } ?: false
+            if (row?.get("result")?.longValue()?.let { it != 0L } == true) {
+                TableExistence.PRESENT
+            } else {
+                TableExistence.ABSENT
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (
             @Suppress("TooGenericExceptionCaught") // ACCESS_DENIED (497) means the account lacks visibility.
             error: Exception,
         ) {
-            if (ClickHouseFailures.codeOf(error) == ClickHouseFailures.ACCESS_DENIED_CODE) true else throw error
+            if (ClickHouseFailures.codeOf(error) == ClickHouseFailures.ACCESS_DENIED_CODE) {
+                TableExistence.ACCESS_DENIED
+            } else {
+                throw error
+            }
         }
     }
+
+    /**
+     * Whether [database].[name] exists according to `EXISTS TABLE`. Unlike `system.tables` (which silently omits
+     * objects the account lacks grants on), ClickHouse refuses `EXISTS TABLE` with `ACCESS_DENIED` (497) when the
+     * account has no privilege on that object; such an account treats the object as present so restricted readers (for
+     * example, granted only `_state_flat`) still receive answers.
+     */
+    suspend fun tableExists(database: String, name: String): Boolean =
+        tableExistence(database, name) != TableExistence.ABSENT
 
     /**
      * Whether `EXISTS TABLE` on [database].[name] is refused with `ACCESS_DENIED` (497), indicating a restricted reader
      * account that has no metadata visibility on that backing table (for example, granted only a `DEFINER` flat view).
      */
-    suspend fun isAccessDenied(database: String, name: String): Boolean {
-        val sql = "EXISTS TABLE ${quoteIdentifier(database)}.${quoteIdentifier(name)}"
-        return try {
-            all(ClickHouseStatement(sql))
-            false
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // Only ACCESS_DENIED (497) indicates restricted table visibility.
-            error: Exception,
-        ) {
-            if (ClickHouseFailures.codeOf(error) == ClickHouseFailures.ACCESS_DENIED_CODE) true else throw error
-        }
-    }
+    suspend fun isAccessDenied(database: String, name: String): Boolean =
+        tableExistence(database, name) == TableExistence.ACCESS_DENIED
 
     /** Reads the engine, full engine definition, and columns of a table or view; one that does not exist is unavailable. */
     suspend fun table(database: String, name: String): ClickHouseTable {

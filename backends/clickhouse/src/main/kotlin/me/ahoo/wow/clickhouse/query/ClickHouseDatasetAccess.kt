@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.clickhouse.query
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ContainsAllFilter
@@ -35,8 +36,10 @@ import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.dataset.DatasetAccess
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.SourceGrant
+import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The access restriction of a dataset bound to an aggregate ([DatasetAccess]) on ClickHouse: one semi-join of the
@@ -75,12 +78,52 @@ internal class ClickHouseDatasetAccess(
     private val storage: ClickHouseDatasetStorage? = null,
 ) {
     private val bound = requireNotNull(dataset.scope.access) { "Dataset [${dataset.name}] is bound to no aggregate." }
-    private val source =
-        "${quoteIdentifier(database)}.${quoteIdentifier(ClickHouseSinkSchema.stateOf(bound.aggregate))} FINAL"
+    internal val stateDatabase: String get() = database
+    internal val stateTableName: String = ClickHouseSinkSchema.stateOf(bound.aggregate)
+    private val source = "${quoteIdentifier(database)}.${quoteIdentifier(stateTableName)} FINAL"
 
-    /** Reads `_state`'s metadata and requires it to support `FINAL` before a query uses it. */
-    suspend fun load() {
-        requireFinalSupport(state.table())
+    /**
+     * Whether the last [load] saw `ACCESS_DENIED` (497) on `_state` while the dataset's own view carries inlined
+     * access columns: queries whose predicates inline onto the view still execute, while any fallback to a
+     * `_state FINAL` semi-join refuses cleanly in [compile] with 409 ([QueryDatasetUnavailableException.sinkTableUnreadable]).
+     */
+    @Volatile
+    private var stateDenied: Boolean = false
+
+    internal val isStateDenied: Boolean get() = stateDenied
+
+    /**
+     * Reads `_state`'s metadata and requires it to support `FINAL` before a query uses it.
+     *
+     * When [resolved] carries inlined access columns ([hasInlinedAccess]) and `_state` is hidden by `ACCESS_DENIED`
+     * (497) — for example, a restricted account granted only `SELECT` on a `SQL SECURITY DEFINER` `_state_flat` view —
+     * defers refusal to [compile] so queries whose access predicates inline onto [resolved] still succeed.
+     */
+    suspend fun load(
+        resolved: ClickHouseTable? = null,
+        isStateAccessDenied: suspend (database: String, table: String) -> Boolean = { _, _ -> false },
+    ) {
+        try {
+            requireFinalSupport(state.table())
+            stateDenied = false
+        } catch (_: ClickHouseTableAccessDeniedException) {
+            handleStateAccessDenied(resolved)
+        } catch (missing: ClickHouseTableMissingException) {
+            if (isStateAccessDenied(database, stateTableName)) {
+                handleStateAccessDenied(resolved)
+            } else {
+                throw missing
+            }
+        }
+    }
+
+    private fun handleStateAccessDenied(resolved: ClickHouseTable?) {
+        stateDenied = true
+        if (resolved != null && hasInlinedAccess(resolved)) {
+            warnDeferredFinalCheck(database, stateTableName)
+            return
+        }
+        throw QueryDatasetUnavailableException.sinkTableUnreadable(dataset.name, database, stateTableName)
     }
 
     private fun requireFinalSupport(stateTable: ClickHouseTable) {
@@ -96,6 +139,10 @@ internal class ClickHouseDatasetAccess(
         state.invalidate()
     }
 
+    /** Whether this access binding already loads and validates [database].[table] in [load]. */
+    fun targetsState(database: String, table: String): Boolean =
+        this.database == database && stateTableName == table
+
     /**
      * Whether [table] is the bound aggregate's own current `_state` (`FINAL`) or `_state_flat` view carrying an
      * inlined `access` column and `access_*` columns directly (allowing direct pushdown without a semi-join).
@@ -105,7 +152,7 @@ internal class ClickHouseDatasetAccess(
         if (binding.database != database) return false
         val isCurrentState = binding.table == ClickHouseSinkSchema.stateFlatOf(bound.aggregate) ||
             (
-                binding.table == ClickHouseSinkSchema.stateOf(bound.aggregate) &&
+                binding.table == stateTableName &&
                     binding.deduplicate == ClickHouseDatasetStorage.Deduplicate.FINAL
                 )
         return isCurrentState &&
@@ -136,6 +183,9 @@ internal class ClickHouseDatasetAccess(
             val compiled = AccessPredicates(parameters, table, AccessColumns.PREFIX, RAW_COLUMN).compile(predicate)
             return "(`${RAW_COLUMN}` != '' AND ($compiled))"
         }
+        if (stateDenied) {
+            throw QueryDatasetUnavailableException.sinkTableUnreadable(dataset.name, database, stateTableName)
+        }
         // A String column, as the adapter checks: compared with `aggregate_id` as it is.
         val key = quoteIdentifier(table.column(bound.id.path).name)
         val tenant = dataset.scope.tenant
@@ -162,9 +212,24 @@ internal class ClickHouseDatasetAccess(
         }
     }
 
-    private companion object {
-        const val STRING = "String"
-        const val RAW_COLUMN = "access"
+    internal companion object {
+        private const val STRING = "String"
+        private const val RAW_COLUMN = "access"
+        private val log = KotlinLogging.logger { }
+        private val deferredFinalLogged: MutableSet<Pair<String, String>> = ConcurrentHashMap.newKeySet()
+
+        /**
+         * Logs a one-time warning when backing `_state` `FINAL` verification is skipped because the account lacks
+         * metadata grants (`ACCESS_DENIED` 497) on [database].[stateTable].
+         */
+        fun warnDeferredFinalCheck(database: String, stateTable: String) {
+            if (deferredFinalLogged.add(database to stateTable)) {
+                log.warn {
+                    "ClickHouse account lacks metadata grants on [$database.$stateTable] (ACCESS_DENIED 497); " +
+                        "skipping backing _state FINAL verification and relying on Sink DDL validation or operator DDL."
+                }
+            }
+        }
     }
 }
 

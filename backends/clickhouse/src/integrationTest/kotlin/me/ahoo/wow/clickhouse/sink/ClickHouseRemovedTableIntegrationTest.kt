@@ -14,23 +14,47 @@
 package me.ahoo.wow.clickhouse.sink
 
 import com.clickhouse.client.api.Client
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.clickhouse.query.ClickHouseDatasetBindings
 import me.ahoo.wow.clickhouse.query.ClickHouseDatasetOptions
 import me.ahoo.wow.clickhouse.query.ClickHouseDatasetSources
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.ORDER
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.recordOf
+import me.ahoo.wow.manifest.AccessAttributeManifest
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.backend.countBounded
+import me.ahoo.wow.query.dataset.DatasetQueryGateway
+import me.ahoo.wow.query.dataset.DatasetQueryGateways
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
+import me.ahoo.wow.query.policy.AccessPolicies
+import me.ahoo.wow.query.policy.AccessQueryPolicy
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
@@ -362,6 +386,247 @@ class ClickHouseRemovedTableIntegrationTest {
                 }
         }
     }
+
+    private data class OrderAccessState(val id: String)
+
+    private fun departmentAccessManifest(): Manifest = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                name = ORDER.context,
+                aggregates = listOf(
+                    AggregateManifest(
+                        name = ORDER.name,
+                        state = StateManifest("#/\$defs/OrderState"),
+                        ownership = Ownership.OWNER,
+                        access = listOf(
+                            AccessAttributeManifest("department", AccessAttributeManifest.Type.STRING),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        defs = SinkFixtures.MANIFEST.defs,
+    )
+
+    private fun boundOrdersFlatDataset(): QueryDataset = QueryDataset.of(AggregateType("shop", "orders_bound_flat")) {
+        tenant("tenant_id")
+        identity("aggregate_id")
+        access("shop.order", "aggregate_id")
+        storage(WowJson.mapper.createObjectNode().put("table", "shop__order__state_flat"))
+        listOf("tenant_id", "aggregate_id").forEach {
+            field(it) {
+                types(QueryValueType.STRING)
+                nullable(false)
+            }
+        }
+        field("quantity") {
+            types(QueryValueType.INTEGER)
+            nullable(false)
+        }
+    }
+
+    private suspend fun seedDepartmentOrders(
+        admin: Client,
+        manifest: Manifest,
+        db: String,
+        checkpoints: FakeCheckpoints,
+    ) {
+        val processor = ClickHouseSinks.processorOf(2)
+        val sink = ClickHouseSinks(
+            ClientStatements(admin),
+            manifest,
+            ClickHouseSinkOptions(database = db),
+            processor = processor,
+            sinkCheckpoints = checkpoints,
+        ).sinkOf("shop", "order")
+        sink.write(
+            listOf(
+                recordOf(
+                    id = "order-1",
+                    version = 1,
+                    state = SinkFixtures.stateOf(10),
+                    access = mapOf("owner" to "owner-1", "department" to "sales"),
+                ),
+                recordOf(
+                    id = "order-2",
+                    version = 1,
+                    state = SinkFixtures.stateOf(20),
+                    access = mapOf("owner" to "owner-2", "department" to "finance"),
+                ),
+                recordOf(
+                    id = "order-3",
+                    version = 1,
+                    state = SinkFixtures.stateOf(30),
+                    access = mapOf("owner" to "owner-3", "department" to "sales"),
+                ),
+            ),
+        )
+        checkpoints.advancedProcessors += processor
+    }
+
+    private fun restrictedBoundGateway(
+        flatOnlyClient: Client,
+        manifest: Manifest,
+        db: String,
+        checkpoints: FakeCheckpoints,
+    ) = run {
+        val deptAttr: AccessAttribute.Single<OrderAccessState, String> =
+            AccessAttribute.single("department", String::class.java)
+        val orderPolicy = accessPolicy<OrderAccessState> {
+            read(deptAttr eq callerClaim("dept"))
+            write(denyAll())
+        }
+        val accessPolicies = AccessPolicies.of(
+            manifest = manifest,
+            contexts = setOf(ORDER.context),
+            policies = listOf(orderPolicy),
+            aggregatesOf = { listOf(ORDER) },
+        )
+        val boundDataset = boundOrdersFlatDataset()
+        val datasets = QueryDatasets(listOf(boundDataset))
+        val bindings = ClickHouseDatasetBindings(
+            flatOnlyClient,
+            ClickHouseDatasetOptions(database = db, metadataTtl = Duration.ZERO),
+            ClickHouseDatasetSources(manifest, db),
+            sinkCheckpoints = checkpoints,
+        )
+        val catalog = QuerySchemaCatalog(
+            storages = QueryBackendStorages(datasetBindings = bindings, datasets = datasets),
+            compiler = QueryModelCompiler.of(datasets = datasets),
+            datasets = datasets,
+        )
+        checkNotNull(
+            DatasetQueryGateways.of(
+                datasets = datasets,
+                catalog = catalog,
+                bindings = bindings,
+                policies = listOf(AccessQueryPolicy(accessPolicies)),
+            )[boundDataset.name],
+        )
+    }
+
+    private suspend fun verifyRestrictedBoundFlatQueries(
+        flatOnlyClient: Client,
+        manifest: Manifest,
+        db: String,
+        checkpoints: FakeCheckpoints,
+        exec: (String) -> Unit,
+        definer: String,
+    ) {
+        val gateway = restrictedBoundGateway(flatOnlyClient, manifest, db, checkpoints)
+        val salesCaller = QueryCaller.of(
+            Caller.of(subject = "alice", tenantId = "tenant-1", attributes = mapOf("dept" to listOf("sales"))),
+        )
+        val financeCaller = QueryCaller.of(
+            Caller.of(subject = "bob", tenantId = "tenant-1", attributes = mapOf("dept" to listOf("finance"))),
+        )
+        val sortById = listOf(Sort(QueryField("aggregate_id"), Sort.Direction.ASC))
+
+        gateway.list(ListQuery(MatchAllFilter, sort = sortById), salesCaller)
+            .toList()
+            .map { it["aggregate_id"].asString() }
+            .assert()
+            .containsExactly("order-1", "order-3")
+        gateway.count(CountQuery(MatchAllFilter), salesCaller).count.assert().isEqualTo(2L)
+        val sumQty = AggregationMetric.Numeric(
+            AggregationFunction.SUM,
+            AggregationExpression.Field(QueryField("quantity")),
+            "total_qty",
+        )
+        gateway.aggregate(AggregationQuery(metrics = listOf(sumQty)), salesCaller)
+            .toList().single()["total_qty"].asLong().assert().isEqualTo(40L)
+
+        gateway.list(ListQuery(MatchAllFilter, sort = sortById), financeCaller)
+            .toList()
+            .map { it["aggregate_id"].asString() }
+            .assert()
+            .containsExactly("order-2")
+        gateway.count(CountQuery(MatchAllFilter), financeCaller).count.assert().isEqualTo(1L)
+
+        verifyRestrictedBoundFlatRefusals(gateway, salesCaller, sortById, db, definer, exec)
+    }
+
+    private suspend fun verifyRestrictedBoundFlatRefusals(
+        gateway: DatasetQueryGateway,
+        caller: QueryCaller,
+        sortById: List<Sort>,
+        db: String,
+        definer: String,
+        exec: (String) -> Unit,
+    ) {
+        // 1. INVOKER view fails at query execution with 497 ACCESS_DENIED -> 409 not readable (NOT 500).
+        exec("ALTER TABLE $db.shop__order__state_flat MODIFY SQL SECURITY INVOKER")
+        assertThrows<QueryDatasetUnavailableException> {
+            gateway.list(ListQuery(MatchAllFilter, sort = sortById), caller).toList()
+        }.message.assert().contains("not readable")
+
+        // 2. DEFINER view lacking the policy's access_department column -> 409 not readable (NOT 500).
+        exec(
+            "CREATE OR REPLACE VIEW $db.shop__order__state_flat " +
+                "SQL SECURITY DEFINER DEFINER = $definer AS " +
+                "SELECT `id`, `tenant_id`, `aggregate_id`, `access`, `access_owner`, " +
+                "`access_space`, `quantity` FROM $db.shop__order__state FINAL",
+        )
+        assertThrows<QueryDatasetUnavailableException> {
+            gateway.list(ListQuery(MatchAllFilter, sort = sortById), caller).toList()
+        }.message.assert().contains("not readable")
+
+        // 3. Dropping backing _state under a DEFINER view (code 60 at execution, 497 on EXISTS TABLE) -> 409 removed.
+        exec(
+            "CREATE OR REPLACE VIEW $db.shop__order__state_flat " +
+                "SQL SECURITY DEFINER DEFINER = $definer AS " +
+                "SELECT `id`, `tenant_id`, `aggregate_id`, `access`, `access_owner`, " +
+                "`access_space`, `access_department`, `quantity` FROM $db.shop__order__state FINAL",
+        )
+        exec("DROP TABLE $db.shop__order__state SYNC")
+        assertThrows<QueryDatasetUnavailableException> {
+            gateway.list(ListQuery(MatchAllFilter, sort = sortById), caller).toList()
+        }.message.assert().contains("were removed")
+    }
+
+    @Test
+    fun `restricted ClickHouse account granted only _state_flat serves bound dataset with declarative access policy (#11215)`(): Unit =
+        runBlocking {
+            val manifest = departmentAccessManifest()
+            WowContainers.newClickHouse().withEnv("CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT", "1").use { container ->
+                container.start()
+                val db = "wow_rm_${run}_bound_restricted"
+                val flatOnlyUser = "wow_bound_flat_only_$run"
+                Client.Builder()
+                    .addEndpoint(container.httpUrl)
+                    .setUsername(container.username)
+                    .setPassword(container.password)
+                    .build()
+                    .use { admin ->
+                        fun exec(sql: String) = admin.execute(sql).get(30, TimeUnit.SECONDS).close()
+                        exec("CREATE DATABASE IF NOT EXISTS $db")
+                        val checkpoints = FakeCheckpoints()
+                        seedDepartmentOrders(admin, manifest, db, checkpoints)
+                        exec(
+                            "ALTER TABLE $db.shop__order__state_flat MODIFY SQL SECURITY DEFINER " +
+                                "DEFINER = ${container.username}",
+                        )
+                        exec("CREATE USER $flatOnlyUser IDENTIFIED BY 'reader_pw'")
+                        exec("GRANT SELECT ON $db.shop__order__state_flat TO $flatOnlyUser")
+
+                        Client.Builder()
+                            .addEndpoint(container.httpUrl)
+                            .setUsername(flatOnlyUser)
+                            .setPassword("reader_pw")
+                            .build()
+                            .use { flatOnlyClient ->
+                                verifyRestrictedBoundFlatQueries(
+                                    flatOnlyClient,
+                                    manifest,
+                                    db,
+                                    checkpoints,
+                                    ::exec,
+                                    container.username,
+                                )
+                            }
+                    }
+            }
+        }
 
     private fun exists(database: String, table: String): Boolean = client.queryAll(
         "SELECT count() AS n FROM system.tables WHERE database = {db:String} AND name = {name:String}",

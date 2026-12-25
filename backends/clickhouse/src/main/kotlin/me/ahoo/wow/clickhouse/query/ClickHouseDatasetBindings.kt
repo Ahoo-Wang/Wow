@@ -94,9 +94,14 @@ class ClickHouseDatasetBindings @InternalWowApi constructor(
         val chSources = sources as? ClickHouseDatasetSources
         val coldStart = chSources?.provisionalTable(storage)
             ?.let { ColdStartStatus(it.table, it.aggregate, logs) }
-        val metadata = tableMetadataOf(key, storage, chSources?.lineage(storage))
+        val lineage = chSources?.lineage(storage)
+        val metadata = tableMetadataOf(key, storage, lineage)
         val access = accessOf(key, storage)
         val backingState = backingStateOf(storage)
+        val backingAggregate = lineage?.type ?: key.scope.access?.aggregate
+        val isBackingStateRemoved: (suspend () -> Boolean)? = backingAggregate?.let { type ->
+            suspend { guard.isSinkRemoved(type) }
+        }
         return QueryBackendBinding(
             ClickHouseDatasetQueryBackend(
                 key,
@@ -107,6 +112,7 @@ class ClickHouseDatasetBindings @InternalWowApi constructor(
                 options.maxOffsetWindow,
                 coldStart,
                 backingState,
+                isBackingStateRemoved,
             ),
             ClickHouseQuerySchemaAdapter(
                 key,
@@ -153,7 +159,13 @@ class ClickHouseDatasetBindings @InternalWowApi constructor(
                 val table = try {
                     executor.table(options.database, state)
                 } catch (missing: ClickHouseTableMissingException) {
-                    guard.checkMissingSinkTable(key.name, options.database, state, bound.aggregate)
+                    guard.checkMissingSinkTable(
+                        key.name,
+                        options.database,
+                        state,
+                        bound.aggregate,
+                        deferAccessDenied = true,
+                    )
                     throw missing
                 }
                 val historyBacking = listOf(
