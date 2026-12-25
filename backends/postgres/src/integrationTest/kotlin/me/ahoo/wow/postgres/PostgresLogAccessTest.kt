@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.log.AppendOutcome
 import org.junit.jupiter.api.Test
@@ -30,8 +31,10 @@ class PostgresLogAccessTest : PostgresLogFixtures() {
             val log = PostgresFixture.log(1, context)
             val type = AggregateType(context, "order")
             val ref = type.ref("tenant", "a")
-            log.stamp(ref, mapOf("owner" to "x"), 1, 2, 2).assert().isZero()
-            log.stamp(ref, mapOf("owner" to "x"), 1, 3, 2).assert().isZero()
+            log.stamp(AccessStamp(ref, mapOf("owner" to "x"), asOf = 1, epoch = 1, from = 2, until = 2))
+                .assert().isZero()
+            log.stamp(AccessStamp(ref, mapOf("owner" to "x"), asOf = 1, epoch = 1, from = 3, until = 2))
+                .assert().isZero()
             log.holds(type).assert().isFalse()
             assertThrownBy<IllegalArgumentException> { runBlocking { log.aggregates(type, null, 0) } }
                 .hasMessage("A page holds at least one aggregate.")
@@ -46,11 +49,11 @@ class PostgresLogAccessTest : PostgresLogFixtures() {
             val snapshot = AggregateType(context, "snapshot")
             log.append(stream("o-1", 1, aggregate = order))
             // What a walk's run reads and writes of a type, all of it, before the type's first stream.
-            val walk = AccessWalk("", mapOf(0 to (log.head(0) ?: 0L)))
+            val walk = AccessWalk.first("", mapOf(0 to (log.head(0) ?: 0L)))
             log.holds(snapshot).assert().isFalse()
             log.walk(snapshot).assert().isNull()
-            log.claim(snapshot, walk, expected = null).assert().isFalse()
-            log.advance(snapshot, walk, null, walked = 0, completed = true).assert().isFalse()
+            log.replace(snapshot, before = null, after = walk).assert().isFalse()
+            log.replace(snapshot, before = walk, after = walk.copy(completed = true)).assert().isFalse()
             log.aggregates(snapshot, null, limit = 10).refs.assert().isEmpty()
             exists(table(context, "snapshot")).assert().isFalse()
             // The tail reads across the registered tables: the type's is not among them.
@@ -63,10 +66,51 @@ class PostgresLogAccessTest : PostgresLogFixtures() {
             // Another node finds it through the registry, and claims its walk beside it.
             val other = PostgresFixture.log(1, context)
             other.holds(snapshot).assert().isTrue()
-            other.claim(snapshot, walk, expected = null).assert().isTrue()
+            other.replace(snapshot, before = null, after = walk).assert().isTrue()
             log.walk(snapshot).assert().isEqualTo(walk)
             log.aggregates(snapshot, null, limit = 10).refs.assert().containsExactly(snapshot.ref("tenant", "s-1"))
         }
+
+    @Test
+    fun `stamps compare (asOf, epoch) lexicographically in single and batch writes`(): Unit = runBlocking {
+        val context = PostgresFixture.newContext("lex-stamp")
+        val log = PostgresFixture.log(1, context)
+        val type = AggregateType(context, "order")
+        val a = type.ref("tenant", "a")
+        val b = type.ref("tenant", "b")
+        for (version in 1..4) {
+            log.append(stream("a", version, aggregate = type))
+            log.append(stream("b", version, aggregate = type))
+        }
+        val east = linkedMapOf<String, Any?>("owner" to "u", "space" to null, "region" to "east")
+        val west = linkedMapOf<String, Any?>("owner" to "u", "space" to null, "region" to "west")
+
+        // Stamp (3, 2), then a higher version with lower epoch (4, 1) must replace it.
+        log.stamp(AccessStamp(a, east, asOf = 3, epoch = 2, from = 1, until = 4)).assert().isEqualTo(3)
+        log.stamp(AccessStamp(a, west, asOf = 4, epoch = 1, from = 1, until = 5)).assert().isEqualTo(4)
+        log.stamp(AccessStamp(a, east, asOf = 4, epoch = 0, from = 1, until = 5)).assert().isEqualTo(0)
+
+        log.stampAll(listOf(AccessStamp(b, east, asOf = 3, epoch = 2, from = 1, until = 4))).assert().isEqualTo(3)
+        log.stampAll(listOf(AccessStamp(b, west, asOf = 4, epoch = 1, from = 1, until = 5))).assert().isEqualTo(4)
+        log.stampAll(listOf(AccessStamp(b, east, asOf = 4, epoch = 0, from = 1, until = 5))).assert().isEqualTo(0)
+        // Equal attributes at a higher epoch still advance access_as_of_epoch.
+        log.stampAll(listOf(AccessStamp(b, west, asOf = 4, epoch = 3, from = 1, until = 5))).assert().isEqualTo(4)
+
+        val storedA = mutableListOf<me.ahoo.wow.spi.log.EventStreamRecord>()
+        log.read(a).collect { storedA += it }
+        storedA.forEach {
+            it.access.assert().isEqualTo(west)
+            it.accessVersion.assert().isEqualTo(4)
+            it.accessEpoch.assert().isEqualTo(1)
+        }
+        val storedB = mutableListOf<me.ahoo.wow.spi.log.EventStreamRecord>()
+        log.read(b).collect { storedB += it }
+        storedB.forEach {
+            it.access.assert().isEqualTo(west)
+            it.accessVersion.assert().isEqualTo(4)
+            it.accessEpoch.assert().isEqualTo(3)
+        }
+    }
 
     private fun exists(table: String): Boolean = query("SELECT to_regclass('\"$table\"') IS NOT NULL").single() == "t"
 

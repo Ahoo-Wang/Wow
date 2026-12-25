@@ -18,23 +18,22 @@ import me.ahoo.wow.spi.json.WowJson
 
 /**
  * The registry's `access_walk` column ([PostgresEventLogTables.REGISTRY]): a walk as one JSON object, so an operator
- * reads how far it is in place: `{"schema": …, "heads": {"0": 41, …}, "cursor": …, "walked": 12000,
- * "completed": false}`.
+ * reads how far it is in place: `{"schema": …, "epoch": 1, "heads": {"0": 41, …}, "cursor": …, "walked": 12000,
+ * "completed": false, "crossings": 0}`.
  */
 internal object PostgresAccessWalks {
     private val json = WowJson.mapper
 
     fun textOf(walk: AccessWalk): String {
-        val node = json.createObjectNode().put(SCHEMA, walk.schema)
+        val node = json.createObjectNode()
+            .put(SCHEMA, walk.schema)
+            .put(EPOCH, walk.epoch)
         val heads = node.putObject(HEADS)
         walk.heads.toSortedMap().forEach { (partition, head) -> heads.put(partition.toString(), head) }
-        node.put(CURSOR, walk.cursor).put(WALKED, walk.walked).put(COMPLETED, walk.completed)
-        return json.writeValueAsString(node)
-    }
-
-    /** The progress [PostgresEventLogTables.advanceWalk] merges into a walk. */
-    fun progressOf(cursor: String?, walked: Long, completed: Boolean): String {
-        val node = json.createObjectNode().put(CURSOR, cursor).put(WALKED, walked).put(COMPLETED, completed)
+        node.put(CURSOR, walk.cursor)
+            .put(WALKED, walk.walked)
+            .put(COMPLETED, walk.completed)
+            .put(CROSSINGS, walk.crossings)
         return json.writeValueAsString(node)
     }
 
@@ -42,16 +41,20 @@ internal object PostgresAccessWalks {
         val node = json.readTree(text)
         return AccessWalk(
             schema = node.get(SCHEMA).asString(),
+            epoch = node.get(EPOCH)?.asInt() ?: 1,
             heads = node.get(HEADS).properties().associate { (partition, head) -> partition.toInt() to head.asLong() },
             cursor = node.get(CURSOR).takeUnless { it.isNull }?.asString(),
             walked = node.get(WALKED).asLong(),
             completed = node.get(COMPLETED).asBoolean(),
+            crossings = node.get(CROSSINGS)?.asInt() ?: 0,
         )
     }
 
     private const val SCHEMA = "schema"
+    private const val EPOCH = "epoch"
     private const val HEADS = "heads"
     private const val CURSOR = "cursor"
     private const val WALKED = "walked"
     private const val COMPLETED = "completed"
+    private const val CROSSINGS = "crossings"
 }

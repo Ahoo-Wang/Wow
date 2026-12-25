@@ -31,6 +31,7 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.store.CoveredSnapshots
 import me.ahoo.wow.spi.store.StoreCallMarks
 import me.ahoo.wow.spi.store.StoreConfig
@@ -118,22 +119,28 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
             snapshot(id, version).copyWith(ref = aggregate.ref("tenant", id))
         listOf("save", "batch", "load", "rewrite", "stale", "pending").forEach { first ->
             val store = PostgresFixture.snapshotStore(context)
-            listOf(type, other).forEach { store.claim(it, 1, SnapshotFill.SUBSCRIPTION, lower = false) }
-            store.save(of(type, "a", 1))
+            listOf(type, other).forEach {
+                store.prepare(it)
+                if (store.table(it) == null) {
+                    store.replace(it, null, SnapshotTable.of(1, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
+                }
+            }
+            val savedA = of(type, "a", 1).copyWith(epoch = 1)
+            store.save(savedA).written.assert().isTrue()
             removeTable(type)
             // Whichever statement misses the table first finds it removed, and answers as of a removed table.
             when (first) {
-                "save" -> store.save(of(type, "a", 2)).assert().isFalse()
+                "save" -> store.save(of(type, "a", 2).copyWith(epoch = 1)).written.assert().isFalse()
                 "batch" -> store.saveAll(listOf(of(type, "a", 2), of(other, first, 1))).map { it.written }
                     .assert().containsExactly(false, true)
                 "load" -> store.load(type.ref("tenant", "a")).assert().isNull()
-                "rewrite" -> store.rewrite(of(type, "a", 2)).assert().isFalse()
+                "rewrite" -> store.rewrite(of(type, "a", 2).copyWith(epoch = 1), savedA.tag).assert().isFalse()
                 "stale" -> store.markStale(type.ref("tenant", "a")).assert().isFalse()
                 else -> store.pending(type, 2, limit = 10).assert().isEmpty()
             }
             checkNotNull(store.table(type)).removed.assert().isTrue()
             checkNotNull(store.table(other)).removed.assert().isFalse()
-            store.save(of(type, "a", 3)).assert().isFalse()
+            store.save(of(type, "a", 3).copyWith(epoch = 1)).written.assert().isFalse()
             // The next case starts from a table recorded and there: the record and what is left of it go.
             PostgresFixture.dataSource.connection.use { connection ->
                 connection.prepareStatement(
@@ -183,7 +190,9 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
         val context = PostgresFixture.newContext()
         val store = PostgresFixture.snapshotStore(context)
         val type = AggregateType(context, "aggregate")
-        store.claim(type, 1, SnapshotFill.BACKFILL, lower = false).fill.assert().isEqualTo(SnapshotFill.BACKFILL)
+        store.prepare(type)
+        store.replace(type, null, SnapshotTable.of(1, fill = SnapshotFill.BACKFILL)).assert().isTrue()
+        checkNotNull(store.table(type)).fill.assert().isEqualTo(SnapshotFill.BACKFILL)
         val stored = PostgresFixture.dataSource.connection.use { connection ->
             connection.prepareStatement("SELECT fill FROM ${PostgresSnapshotTables.TABLES} WHERE structure = ?").use {
                 it.setString(1, PostgresSnapshotTables(context, type.name).base)
@@ -205,7 +214,7 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
     fun `creating the schema twice keeps the snapshots`(): Unit = runBlocking {
         val context = PostgresFixture.newContext()
         val saved = snapshot("a", 1).copyWith(ref = AggregateType(context, "aggregate").ref("tenant", "a"))
-        PostgresFixture.snapshotStore(context).save(saved).assert().isTrue()
+        PostgresFixture.snapshotStore(context).save(saved).written.assert().isTrue()
         PostgresFixture.snapshotStore(context).load(saved.ref)?.version.assert().isEqualTo(1)
     }
 
@@ -252,8 +261,8 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
         val store = PostgresFixture.snapshotStore(context)
         val order = snapshot("a", 1).copyWith(ref = AggregateType(context, "Order-Item").ref("tenant", "a"))
         val cart = snapshot("a", 2).copyWith(ref = AggregateType(context, "cart").ref("tenant", "a"))
-        store.save(order).assert().isTrue()
-        store.save(cart).assert().isTrue()
+        store.save(order).written.assert().isTrue()
+        store.save(cart).written.assert().isTrue()
         store.load(order.ref)?.version.assert().isEqualTo(1)
         store.load(cart.ref)?.version.assert().isEqualTo(2)
         PostgresSnapshotTables(context, "Order-Item").base.assert().isEqualTo(table(context, "order_item"))
@@ -282,8 +291,8 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
             id,
             version
         ).copyWith(ref = type.ref("tenant", id))
-        store.save(of(order, "warm", 1)).assert().isTrue()
-        store.save(of(cart, "warm", 1)).assert().isTrue()
+        store.save(of(order, "warm", 1)).written.assert().isTrue()
+        store.save(of(cart, "warm", 1)).written.assert().isTrue()
         val batch = (1..BATCH).map { of(order, "o$it", 1) }
         val mark = counted.begin()
         store.saveAll(batch).forEach { it.assert().isEqualTo(SnapshotSaveOutcome.Written) }
@@ -299,16 +308,18 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
             .forEach { it.assert().isEqualTo(SnapshotSaveOutcome.Written) }
         (counted.commits - commits).assert().isEqualTo(1)
         // Refused ones (a replay) add one statement, which marks those of a higher state revision stale.
-        store.save(of(order, "newer", 3).copyWith(stateRevision = 2)).assert().isTrue()
+        store.save(of(order, "newer", 3).copyWith(stateRevision = 2, epoch = 2)).written.assert().isTrue()
         val replay = counted.begin()
-        val outcomes = store.saveAll(listOf(of(order, "o1", 1), of(order, "o2", 4), of(order, "newer", 4)))
+        val outcomes = store.saveAll(
+            listOf(of(order, "o1", 1), of(order, "o2", 4), of(order, "newer", 4).copyWith(epoch = 1)),
+        )
         outcomes.assert().containsExactly(
             SnapshotSaveOutcome.Refused,
             SnapshotSaveOutcome.Written,
-            SnapshotSaveOutcome.Refused,
+            SnapshotSaveOutcome.RefusedPending,
         )
         counted.since(replay).size.assert().isEqualTo(2)
-        store.pending(order, 2, limit = 10).assert().contains(order.ref("tenant", "newer"))
+        store.pending(order, 2, limit = 10).map { it.ref }.assert().contains(order.ref("tenant", "newer"))
     }
 
     @Test
@@ -318,7 +329,7 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
         val store = PostgresSnapshotStore(counted.dataSource, context)
         val type = AggregateType(context, "aggregate")
         fun batch(version: Int) = (1..3).map { snapshot("s$it", version).copyWith(ref = type.ref("tenant", "s$it")) }
-        store.save(snapshot("warm", 1).copyWith(ref = type.ref("tenant", "warm"))).assert().isTrue()
+        store.save(snapshot("warm", 1).copyWith(ref = type.ref("tenant", "warm"))).written.assert().isTrue()
         // Opened on its own, or for a context split over stores (its log or checkpoints elsewhere, its snapshots
         // routed): every batch waits for its flush.
         val uncovered = counted.begin()
@@ -391,6 +402,87 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
         fresh.load(ref).assert().isNull()
         counted.since(second).count { it.startsWith("SELECT pg_advisory_xact_lock") }.assert().isEqualTo(0)
     }
+
+    @Test
+    fun `a marked-stale row met by an equal-version save answers RefusedPending, never WrittenPending`(): Unit =
+        runBlocking {
+            listOf(Int.MAX_VALUE, 0).forEach { arraysAbove ->
+                val context = PostgresFixture.newContext("stale-dup")
+                val type = AggregateType(context, "order")
+                val store = PostgresSnapshotStore(PostgresFixture.dataSource, context, arraysAbove = arraysAbove)
+                val first = snapshot("a", 2).copyWith(ref = type.ref("tenant", "a"), epoch = 2)
+                store.save(first).assert().isEqualTo(SnapshotSaveOutcome.Written)
+                store.markStale(first.ref).assert().isTrue()
+                store.save(first).assert().isEqualTo(SnapshotSaveOutcome.RefusedPending)
+                store.saveAll(listOf(first)).assert().containsExactly(SnapshotSaveOutcome.RefusedPending)
+                checkNotNull(store.load(first.ref)).let {
+                    it.version.assert().isEqualTo(2)
+                    it.epoch.assert().isEqualTo(2)
+                    it.staleVersion.assert().isEqualTo(2)
+                }
+            }
+        }
+
+    @Test
+    fun `writes that leave a stale mark answer WrittenPending across single, values, and array batches`(): Unit =
+        runBlocking {
+            listOf(Int.MAX_VALUE, 0).forEach { arraysAbove ->
+                val context = PostgresFixture.newContext("wp")
+                val type = AggregateType(context, "order")
+                val store = PostgresSnapshotStore(PostgresFixture.dataSource, context, arraysAbove = arraysAbove)
+                fun of(id: String, version: Int, rev: Int = 1, epoch: Int = 1, incomplete: Boolean = false) =
+                    snapshot(id, version).copyWith(
+                        ref = type.ref("tenant", id),
+                        stateRevision = rev,
+                        epoch = epoch,
+                        schemaFingerprint = if (incomplete) "fp without Order.field" else "fp",
+                    )
+
+                // Incomplete insert -> WrittenPending.
+                store.save(of("inc", 1, epoch = 2, incomplete = true))
+                    .assert().isEqualTo(SnapshotSaveOutcome.WrittenPending)
+                // Higher-epoch row overwritten by lower-epoch higher version -> WrittenPending.
+                store.save(of("low", 2, epoch = 3)).assert().isEqualTo(SnapshotSaveOutcome.Written)
+                store.save(of("low", 3, epoch = 2)).assert().isEqualTo(SnapshotSaveOutcome.WrittenPending)
+                checkNotNull(store.load(type.ref("tenant", "low"))).let {
+                    it.version.assert().isEqualTo(3)
+                    it.epoch.assert().isEqualTo(2)
+                    it.staleVersion.assert().isEqualTo(3)
+                }
+                // Same-epoch write under a higher existing stale_version -> WrittenPending.
+                store.save(of("high-stale", 2, rev = 2, epoch = 2)).assert().isEqualTo(SnapshotSaveOutcome.Written)
+                store.save(of("high-stale", 6, rev = 1, epoch = 1))
+                    .assert().isEqualTo(SnapshotSaveOutcome.RefusedPending)
+                store.saveAll(
+                    listOf(
+                        of("high-stale", 4, rev = 2, epoch = 2),
+                        of("batch-low", 1, epoch = 3),
+                        of("batch-inc", 1, epoch = 2, incomplete = true),
+                    ),
+                ).assert().containsExactly(
+                    SnapshotSaveOutcome.WrittenPending,
+                    SnapshotSaveOutcome.Written,
+                    SnapshotSaveOutcome.WrittenPending,
+                )
+                store.saveAll(
+                    listOf(
+                        of("batch-low", 2, epoch = 1),
+                        of("batch-clean", 1, epoch = 2),
+                    ),
+                ).assert().containsExactly(
+                    SnapshotSaveOutcome.WrittenPending,
+                    SnapshotSaveOutcome.Written,
+                )
+                // Old-node replay never marks a newer-epoch row stale.
+                store.saveAll(listOf(of("batch-clean", 1, epoch = 1)))
+                    .assert().containsExactly(SnapshotSaveOutcome.Refused)
+                checkNotNull(store.load(type.ref("tenant", "batch-clean"))).let {
+                    it.version.assert().isEqualTo(1)
+                    it.epoch.assert().isEqualTo(2)
+                    it.staleVersion.assert().isNull()
+                }
+            }
+        }
 
     private companion object {
         const val BATCH = 20

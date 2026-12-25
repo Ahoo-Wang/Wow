@@ -56,7 +56,7 @@ class PostgresSnapshotDurabilityTest {
                     }
                     val checkpoints = PostgresCheckpointStore(dataSource).also { it.createSchema() }
                     // The aggregate's table first, by a save that waits for its flush.
-                    runBlocking { snapshots.save(snapshot(type, "table")).assert().isTrue() }
+                    runBlocking { snapshots.save(snapshot(type, "table")).written.assert().isTrue() }
                     // A batch whose WAL is not even written out of PostgreSQL's buffers, which a kill loses, so that
                     // only the checkpoint's flush can make it durable: should the WAL writer write one first, the next.
                     var coveredEnd = ""

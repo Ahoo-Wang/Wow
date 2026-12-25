@@ -256,8 +256,7 @@ class PostgresEventLog(
         aggregateReads.read(ref, fromVersion, toVersion)
 
     @InternalWowApi
-    override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int): Int =
-        logAccess.stamp(ref, access, asOf, from, until)
+    override suspend fun stamp(stamp: AccessStamp): Int = logAccess.stamp(stamp)
 
     override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
         logAccess.aggregates(type, after, limit)
@@ -281,16 +280,8 @@ class PostgresEventLog(
 
     override suspend fun walk(type: AggregateType): AccessWalk? = logAccess.walk(type)
 
-    override suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean =
-        logAccess.claim(type, walk, expected)
-
-    override suspend fun advance(
-        type: AggregateType,
-        expected: AccessWalk,
-        cursor: String?,
-        walked: Long,
-        completed: Boolean,
-    ): Boolean = logAccess.advance(type, expected, cursor, walked, completed)
+    override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean =
+        logAccess.replace(type, before, after)
 
     override fun serve(schemas: Map<AggregateType, String>) {
         catalog.served = schemas.filterKeys { it.context == context }.mapKeys { (type, _) -> type.name }

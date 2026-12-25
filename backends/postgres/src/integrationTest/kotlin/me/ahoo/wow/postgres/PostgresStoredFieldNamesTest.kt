@@ -192,7 +192,7 @@ class PostgresStoredFieldNamesTest {
                 firstOperator = firstOperator,
                 schedules = mapOf("remind" to ScheduleRule.At.of(3_000L)),
             ),
-        ).assert().isTrue()
+        ).written.assert().isTrue()
         snapshots.markStale(ref).assert().isTrue()
 
         val timers = PostgresTimerStore(PostgresFixture.dataSource, context).also { it.createSchema() }

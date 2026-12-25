@@ -31,6 +31,7 @@ import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.tck.RemovedSnapshotTableSpec
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.StoreConfig
 import org.junit.jupiter.api.AfterEach
@@ -115,8 +116,9 @@ class PostgresRemovedSnapshotTableTest : RemovedSnapshotTableSpec() {
     private suspend fun behind(): Pair<PostgresStore, DataSource> {
         val made = isolated("made")
         val snapshots = open(Ddl.AUTO, made).snapshots(type.context)
-        checkNotNull(snapshots.rebuilds).claim(type, 1, SnapshotFill.SUBSCRIPTION)
-        orders().forEach { snapshots.save(it).assert().isTrue() }
+        snapshots.rebuilds.prepare(type)
+        snapshots.rebuilds.replace(type, null, SnapshotTable.of(1, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
+        orders().forEach { snapshots.save(it).written.assert().isTrue() }
         val schema = made.connection.use { it.schema }
         return open(Ddl.NONE, isolated("first", behind = schema)) as PostgresStore to made
     }
@@ -150,14 +152,17 @@ class PostgresRemovedSnapshotTableTest : RemovedSnapshotTableSpec() {
     fun `a table put back under a record that says removed should be read as removed until it is renewed`() {
         runBlocking {
             store(orders())
-            val rebuilds = checkNotNull(open(Ddl.AUTO).snapshots(type.context).rebuilds)
+            val rebuilds = open(Ddl.AUTO).snapshots(type.context).rebuilds
             missingUnder().assert().isFalse()
             remove(type)
             // A node that manages its tables finds it, and records it; then an operator puts an empty one back.
-            checkNotNull(rebuilds.table(type)).removed.assert().isTrue()
+            val removedRecord = checkNotNull(rebuilds.table(type))
+            removedRecord.removed.assert().isTrue()
             execute(PostgresFixture.dataSource, *tables(type).ddl().toTypedArray())
             missingUnder().assert().isTrue()
-            checkNotNull(rebuilds.renew(type, 2)).removed.assert().isFalse()
+            rebuilds.prepare(type)
+            rebuilds.replace(type, removedRecord, removedRecord.renewed(2)).assert().isTrue()
+            checkNotNull(rebuilds.table(type)).removed.assert().isFalse()
             missingUnder().assert().isFalse()
         }
     }

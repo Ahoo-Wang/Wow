@@ -135,7 +135,7 @@ class PostgresIndexReplacementTest {
                         firstEventTime = 1_000L,
                         lastEventTime = 1_000L,
                     ),
-                ).assert().isTrue()
+                ).written.assert().isTrue()
             }
         } finally {
             holder.close()

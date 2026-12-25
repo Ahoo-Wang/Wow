@@ -163,27 +163,36 @@ class PostgresTablesAndMappingTest {
 
         val row = mockk<ResultSet> {
             every { getInt("revision") } returns 2
+            every { getString("access_schema") } returns "region:string"
+            every { getInt("epoch") } returns 3
             every { getBoolean("rebuilding") } returns true
             every { getBoolean("backfilled") } returns false
             every { getString("fill") } returns "backfill"
             every { getBoolean("removed") } returns false
             every { getInt("generation") } returns 4
+            every { getLong("marks") } returns 5L
         }
         val parsed = PostgresSnapshotTables.tableOf(row)
         parsed.revision.assert().isEqualTo(2)
+        parsed.accessSchema.assert().isEqualTo("region:string")
+        parsed.epoch.assert().isEqualTo(3)
         parsed.rebuilding.assert().isTrue()
         parsed.backfilled.assert().isFalse()
         parsed.fill.assert().isEqualTo(SnapshotFill.BACKFILL)
         parsed.removed.assert().isFalse()
         parsed.generation.assert().isEqualTo(4)
+        parsed.marks.assert().isEqualTo(5L)
 
         val badRow = mockk<ResultSet> {
             every { getInt("revision") } returns 1
+            every { getString("access_schema") } returns ""
+            every { getInt("epoch") } returns 1
             every { getBoolean("rebuilding") } returns false
             every { getBoolean("backfilled") } returns true
             every { getString("fill") } returns "future-fill"
             every { getBoolean("removed") } returns false
             every { getInt("generation") } returns 1
+            every { getLong("marks") } returns 0L
         }
         assertThrows<IllegalStateException> { PostgresSnapshotTables.tableOf(badRow) }
             .message.assert().contains("future-fill")

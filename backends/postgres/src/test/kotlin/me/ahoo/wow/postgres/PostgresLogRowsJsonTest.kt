@@ -152,6 +152,7 @@ class PostgresLogRowsJsonTest {
             every { getBoolean("operator_acted_elsewhere") } returns false
             every { getString("access") } returns null
             every { getInt("access_version") } returns 0
+            every { getInt("access_as_of_epoch") } returns 0
             every { wasNull() } returns true
         }
 

@@ -34,23 +34,21 @@
       "tags" : [ "vip", "gold" ],
       "empty" : null
     },
-    "access_version" : 2
+    "access_version" : 2,
+    "access_as_of_epoch" : 1
   },
   "access_walk_write" : {
     "full" : {
       "schema" : "v2-schema",
+      "epoch" : 2,
       "heads" : {
         "0" : 41,
         "2" : 19
       },
       "cursor" : "t1/ord-5",
       "walked" : 1200,
-      "completed" : false
-    },
-    "progress" : {
-      "cursor" : "t1/ord-9",
-      "walked" : 2400,
-      "completed" : true
+      "completed" : false,
+      "crossings" : 1
     }
   },
   "reservation_write" : {

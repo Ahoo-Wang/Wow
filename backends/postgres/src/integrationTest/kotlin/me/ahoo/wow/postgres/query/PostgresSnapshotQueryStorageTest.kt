@@ -72,6 +72,7 @@ import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.facet
 import org.junit.jupiter.api.Test
@@ -225,7 +226,8 @@ class PostgresSnapshotQueryStorageTest {
             val queries = checkNotNull(checkNotNull(store.facet<StoreQueries>()).snapshots(StoreQueryOptions.DEFAULT))
             val backend = checkNotNull(queries.binding(type)).backend
             val snapshots = store.snapshots(type.context) as PostgresSnapshotStore
-            snapshots.claim(type, 1, SnapshotFill.SUBSCRIPTION, false)
+            snapshots.prepare(type)
+            snapshots.replace(type, null, SnapshotTable.of(1, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
             val counted = QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), schema(type))
             backend.count(counted).assert().isZero()
             val table = PostgresSnapshotTables(type.context, type.name)
@@ -253,7 +255,10 @@ class PostgresSnapshotQueryStorageTest {
         val type = newType()
         val declared = listOf(QueryIndexDeclaration("ix_removed_state_status", listOf("state.status")))
         val plan = QueryIndexPlan.of(schema(type), declared)
-        PostgresSnapshotStore(PostgresFixture.dataSource, type.context).claim(type, 1, SnapshotFill.SUBSCRIPTION, false)
+        PostgresSnapshotStore(PostgresFixture.dataSource, type.context).let { snapshots ->
+            snapshots.prepare(type)
+            snapshots.replace(type, null, SnapshotTable.of(1, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
+        }
         val table = PostgresSnapshotTables(type.context, type.name)
         PostgresFixture.dataSource.connection.use { connection ->
             connection.createStatement().use { it.execute("DROP TABLE ${table.snapshot}") }

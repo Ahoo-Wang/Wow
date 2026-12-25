@@ -25,6 +25,7 @@ import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import javax.sql.DataSource
@@ -282,7 +283,12 @@ class PostgresFormatChecksTest : PostgresLogFixtures() {
         isolated().use { dataSource ->
             val context = PostgresFixture.newContext("formats")
             val type = AggregateType(context, "order")
-            runBlocking { PostgresSnapshotStore(dataSource, context).claim(type, 1, SnapshotFill.SUBSCRIPTION, false) }
+            runBlocking {
+                PostgresSnapshotStore(dataSource, context).let { store ->
+                    store.prepare(type)
+                    store.replace(type, null, SnapshotTable.of(1, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
+                }
+            }
             // The type's table dropped under its record.
             dataSource.connection.use { connection ->
                 connection.createStatement().use {

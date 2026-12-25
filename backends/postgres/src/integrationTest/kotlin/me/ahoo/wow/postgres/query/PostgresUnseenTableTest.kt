@@ -50,6 +50,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.facet
 import org.junit.jupiter.api.AfterEach
@@ -197,8 +198,9 @@ class PostgresUnseenTableTest {
         val log = PostgresFixture.log(1, type.context, listOf(type.name))
         log.append(stream).assert().isInstanceOf(AppendOutcome.Committed::class.java)
         val snapshots = store(Ddl.AUTO).snapshots(type.context)
-        checkNotNull(snapshots.rebuilds).claim(type, 1, SnapshotFill.SUBSCRIPTION)
-        snapshots.save(QueryFixtures.snapshot(type, "a", """{"status":"NEW"}""")).assert().isTrue()
+        snapshots.rebuilds.prepare(type)
+        snapshots.rebuilds.replace(type, null, SnapshotTable.of(1, fill = SnapshotFill.SUBSCRIPTION)).assert().isTrue()
+        snapshots.save(QueryFixtures.snapshot(type, "a", """{"status":"NEW"}""")).written.assert().isTrue()
     }
 
     /** The list, the count and the groups of [model] in [store], each as how many records it answers. */
