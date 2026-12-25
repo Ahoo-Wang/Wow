@@ -112,7 +112,8 @@ abstract class DatasetQueryFixtures internal constructor() {
 
     /**
      * Whether a date column can hold infinite times (`infinity` and `-infinity`): when `true`, [createTable] stores
-     * [Instant.MAX] and [Instant.MIN] as them, and the infinite-time cursor and stream case runs.
+     * [Instant.MAX] and [Instant.MIN] as them, and the infinite-time cursor, stream, read, and date-computation cases
+     * run.
      */
     protected open val storesInfiniteTimes: Boolean = false
 
