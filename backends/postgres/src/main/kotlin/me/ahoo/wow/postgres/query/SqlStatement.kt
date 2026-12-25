@@ -19,7 +19,10 @@ import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.Types
+import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 
 /**
  * One value bound to a `?` of a compiled statement. Every value of a query is bound, never written into the SQL
@@ -54,17 +57,33 @@ internal sealed interface SqlParameter {
             if (value == null) statement.setNull(index, Types.BOOLEAN) else statement.setBoolean(index, value)
     }
 
-    /** A UTC timestamp with time zone (`timestamptz`), preserving microsecond precision. */
-    data class TimestampTz(val value: OffsetDateTime?) : SqlParameter {
-        override fun bind(statement: PreparedStatement, index: Int) =
-            if (value == null) {
-                statement.setNull(
-                    index,
-                    Types.TIMESTAMP_WITH_TIMEZONE
-                )
-            } else {
-                statement.setObject(index, value)
-            }
+    /**
+     * A UTC timestamp with time zone (`timestamptz`) that pgjdbc binds accurately: either a finite instant in
+     * [EARLIEST]..[LATEST] at PostgreSQL's microsecond resolution, or PostgreSQL's [INFINITY] / [NEGATIVE_INFINITY].
+     */
+    @ConsistentCopyVisibility
+    data class TimestampTz private constructor(val value: OffsetDateTime) : SqlParameter {
+        override fun bind(statement: PreparedStatement, index: Int) = statement.setObject(index, value)
+
+        companion object {
+            /** 4713-01-01 BC UTC: pgjdbc binds any earlier finite [OffsetDateTime] as `-infinity`. */
+            val EARLIEST: Instant = Instant.parse("-4712-01-01T00:00:00Z")
+
+            /** 294276-12-31 23:59:59.999999 UTC: PostgreSQL's last finite `timestamptz`. */
+            val LATEST: Instant = Instant.parse("+294276-12-31T23:59:59.999999Z")
+
+            val INFINITY = TimestampTz(OffsetDateTime.MAX)
+            val NEGATIVE_INFINITY = TimestampTz(OffsetDateTime.MIN)
+
+            /**
+             * [instant] truncated down to PostgreSQL's microsecond resolution, or `null` when it falls outside
+             * [EARLIEST]..[LATEST]. Truncating first prevents pgjdbc from rounding a sub-microsecond fraction half up
+             * into the next microsecond (or past [LATEST]), and avoids `DateTimeException` on extreme instants.
+             */
+            fun ofOrNull(instant: Instant): TimestampTz? =
+                instant.truncatedTo(ChronoUnit.MICROS).takeIf { it in EARLIEST..LATEST }
+                    ?.let { TimestampTz(OffsetDateTime.ofInstant(it, ZoneOffset.UTC)) }
+        }
     }
 
     /** A JSON text; the statement casts it (`?::jsonb`). */
