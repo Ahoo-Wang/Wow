@@ -18,6 +18,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.Checkpoint
@@ -49,11 +50,13 @@ internal class WorkerStarts(
     private val cutover: CheckpointGroup?,
     /** Subscriptions with checkpoints in an earlier named incarnation of this topic (#8086); empty otherwise. */
     private val earlierReaders: Set<String> = emptySet(),
+    /** Node-wide instant-start search permits shared across runtimes; null falls back to [options]. */
+    startSearches: Semaphore? = null,
 ) {
     /** Per partition, the sequence up to which the log holds imported history ([cutover]); 0 for none. */
     private val importedThrough = ConcurrentHashMap<Int, Long>()
 
-    private val searches = StartSearches(source, options) { run, partition, workers, starts ->
+    private val searches = StartSearches(source, options, startSearches) { run, partition, workers, starts ->
         placeWorkers(run, partition, workers, starts)
     }
 

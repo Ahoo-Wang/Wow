@@ -103,12 +103,21 @@ internal class TopicEntries(
         SubscriptionStart.End -> source.offsets(topic, partition).end
         is SubscriptionStart.At -> {
             val offsets = source.offsets(topic, partition)
+            val millis = start.instant.toEpochMilli()
+            var passedBeforeInstant = false
             // A record this version cannot decode is passed over: a partition of nothing else starts at its end.
             val commits = source.read(topic, partition, offsets.start, offsets.end)
-                .map { TimedEntry(it.offset + 1, decodedOrNull(it)?.writtenAt) }
-            start.firstAt(commits, offsets.end, "partition $partition of $topic").also { checkpoint ->
-                if (checkpoint == offsets.start) {
-                    beginnings.instantAt(partition, start.instant, checkpoint)
+                .map { message ->
+                    val writtenAt = decodedOrNull(message)?.writtenAt
+                    if (writtenAt != null && writtenAt < millis) {
+                        passedBeforeInstant = true
+                    }
+                    TimedEntry(message.offset + 1, writtenAt)
+                }
+            start.firstAt(commits, offsets.end, "partition $partition of $topic").also {
+                // Warn whenever retention already dropped earlier offsets and no retained record before the instant was seen.
+                if (!passedBeforeInstant && offsets.start > 0L) {
+                    beginnings.instantAt(partition, start.instant, offsets.start)
                 }
             }
         }

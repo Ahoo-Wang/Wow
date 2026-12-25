@@ -201,8 +201,8 @@ internal class PartitionRunner(
 
     /** Adds the workers of [search] to a running partition: each catches up once it found where they start. */
     fun attach(search: StartSearch) {
-        search(search)
         workers += search.workers
+        search(search)
     }
 
     /**
@@ -238,6 +238,7 @@ internal class PartitionRunner(
                 { "read the head of partition $partition" },
                 search.failures::failed,
             ) { source.headOf(partition) }
+            search.failures.succeeded()
             if (tracked.any { target - search.checkpointOf(it) > SMALL_BACKLOG }) {
                 permits.withPermit {
                     beginReading(search)
@@ -368,9 +369,11 @@ internal class PartitionRunner(
 
     /**
      * Workers that hold this partition's catch-up permit, those whose start is searched for apart: they stand at 0
-     * meanwhile, and take a permit of their own ([catchUp]).
+     * meanwhile, and take a permit of their own ([catchUp]). Filtering after [storeBoundOrAll] keeps an external sink
+     * from holding the partition's catch-up permit while store-bound subscriptions are still searching (#7953).
      */
-    private fun trackedWorkers(): List<SubscriptionWorker> = storeBoundOrAll(knownStarts())
+    private fun trackedWorkers(): List<SubscriptionWorker> =
+        storeBoundOrAll(workers).filter { worker -> searches.none { worker in it.workers } }
 
     /** The partition's workers but those whose start is searched for, or was. */
     private fun knownStarts(): List<SubscriptionWorker> =

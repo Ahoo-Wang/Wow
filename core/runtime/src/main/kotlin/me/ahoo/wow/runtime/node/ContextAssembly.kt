@@ -140,6 +140,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
                 tellsOrphans = false, // The log group's runtime has the group's name and tells its orphans.
                 shown = { incarnation.shown },
                 catchUps = catchUps,
+                startSearches = wiring.startSearches,
                 fatals = fatals,
             ).also { runtime -> incarnation.reads = { runtime.subscriptionIds.isNotEmpty() } }
         }
@@ -351,6 +352,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             clock = clock,
             cutover = CheckpointGroup.of(ImportCutover.groupOf(context)),
             catchUps = catchUps,
+            startSearches = wiring.startSearches,
             fatals = fatals,
             covering = part.covering,
         )

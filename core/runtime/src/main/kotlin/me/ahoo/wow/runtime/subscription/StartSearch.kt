@@ -73,9 +73,11 @@ internal class StartSearch(
 internal class StartSearches(
     private val source: EntrySource,
     options: SubscriptionOptions,
+    /** Node-wide search permits shared across runtimes; falls back to a per-runtime bound for standalone runtimes. */
+    permits: Semaphore? = null,
     private val place: suspend (Running, Int, List<SubscriptionWorker>, Map<String, Checkpoint>) -> Unit,
 ) {
-    private val permits: Semaphore? = options.maxCatchUps.takeIf { it > 0 }?.let { Semaphore(it) }
+    private val permits: Semaphore? = permits ?: options.maxCatchUps.takeIf { it > 0 }?.let { Semaphore(it) }
 
     /** The search of [partition] of [run] for where its [workers] start [at] an instant. */
     fun of(run: Running, partition: Int, at: SubscriptionStart.At, workers: List<SubscriptionWorker>): StartSearch =
@@ -83,12 +85,12 @@ internal class StartSearches(
             at,
             workers,
             find = { began ->
-                permits?.acquire()
+                began()
+                this.permits?.acquire()
                 try {
-                    began()
                     source.checkpointOf(at, partition)
                 } finally {
-                    permits?.release()
+                    this.permits?.release()
                 }
             },
             place = { placed, checkpoint ->

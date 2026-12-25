@@ -36,6 +36,7 @@ import me.ahoo.wow.spi.observation.TrimmedStart
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.time.Instant
@@ -144,6 +145,43 @@ class TopicInstantStartTest {
         }
         observed.assert().containsExactly(TrimmedStart(ORDER_TOPIC, 0, 3))
     }
+
+    @Test
+    fun `an empty trimmed partition warns when an instant search lands on its first retained offset`(): Unit =
+        runBlocking {
+            searchable.complete(Unit)
+            publish(3)
+            topics.retain(ORDER_TOPIC, 0, 3)
+            val entries = TopicEntries(ORDER_TOPIC, source, 1, observer)
+
+            LoggedEvents.of<TopicBeginnings>().use { logged ->
+                entries.checkpointOf(second(2), 0).assert().isEqualTo(3L)
+                logged.messages.single().assert()
+                    .startsWith("Partition 0 of $ORDER_TOPIC is read from offset 3, ")
+                    .contains("1970-01-01T00:00:02Z")
+            }
+            observed.assert().containsExactly(TrimmedStart(ORDER_TOPIC, 0, 3))
+        }
+
+    @Test
+    fun `an undecodable first retained record still warns when no retained record before the instant was seen`(): Unit =
+        runBlocking {
+            searchable.complete(Unit)
+            publish(3)
+            topics.send(ORDER_TOPIC, listOf(TopicMessage.of("k-bad", "not-json".toByteArray())))
+            publish(1)
+            topics.retain(ORDER_TOPIC, 0, 3)
+            val entries = TopicEntries(ORDER_TOPIC, source, 1, observer)
+
+            LoggedEvents.of<TopicBeginnings>().use { logged ->
+                // Offset 3 is undecodable (passed over), offset 4 is written at 4s >= 2s -> checkpoint 4, still trimmed at 3.
+                entries.checkpointOf(second(2), 0).assert().isEqualTo(4L)
+                logged.messages.single().assert()
+                    .startsWith("Partition 0 of $ORDER_TOPIC is read from offset 3, ")
+                    .contains("1970-01-01T00:00:02Z")
+            }
+            observed.assert().containsExactly(TrimmedStart(ORDER_TOPIC, 0, 3))
+        }
 
     private companion object {
         const val LIVE = "Board.onOrder"

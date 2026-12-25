@@ -145,6 +145,7 @@ private fun topicPartitions(runtime: SubscriptionRuntime, subscription: String):
                 paused = paused[it.partition],
                 throttled = throttled[it.partition],
                 stalledFor = stalled[it.partition]?.stalledFor,
+                locating = it.locating,
             )
         }
 }

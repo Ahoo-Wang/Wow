@@ -61,6 +61,9 @@ class InstantStartSearchTest {
     /** What the next searches fail with. */
     private val searchFailures = ConcurrentLinkedQueue<Exception>()
 
+    /** What the next head reads fail with. */
+    private val headFailures = ConcurrentLinkedQueue<Exception>()
+
     /** Whether a first save fails, and how many have. */
     @Volatile
     private var savesFail = false
@@ -95,6 +98,11 @@ class InstantStartSearchTest {
             } finally {
                 searching.decrementAndGet()
             }
+        }
+
+        override suspend fun headOf(partition: Int): Long {
+            headFailures.poll()?.let { throw it }
+            return whole.headOf(partition)
         }
 
         override fun tail(partition: Int, after: Long?): Flow<SourcedEntry> {
@@ -137,8 +145,10 @@ class InstantStartSearchTest {
         instants: Map<String, Long> = mapOf(AUDIT to 7L),
         maxCatchUps: Int = 2,
         catchUps: Semaphore? = null,
+        startSearches: Semaphore? = null,
+        runtimeGroup: CheckpointGroup = group,
     ) = SubscriptionRuntime(
-        group,
+        runtimeGroup,
         source,
         checkpoints,
         InMemoryFailureLedger(),
@@ -150,6 +160,7 @@ class InstantStartSearchTest {
             maxCatchUps = maxCatchUps,
         ),
         catchUps = catchUps,
+        startSearches = startSearches,
     ).also { started += it }
 
     private fun sequencesOf(name: String): List<Long> = handled.filter { it.first == name }.map { it.second }.sorted()
@@ -396,6 +407,93 @@ class InstantStartSearchTest {
             eventually { sequencesOf(AUDIT).size == 5 }
             sequencesOf(AUDIT).assert().isEqualTo((7L..11L).toList())
             eventually { runtime.positions().none { it.locating } }
+        }
+
+    @Test
+    fun `a transient head failure clears failing while waiting for a catch-up permit`(): Unit = runBlocking {
+        append(SMALL_BACKLOG + 2)
+        val permits = Semaphore(1).also { it.acquire() }
+        headFailures += StorageUnavailableException("Transient head read failure.")
+        searchable.complete(Unit)
+        val runtime = runtime(
+            subscription(LIVE),
+            subscription(AUDIT),
+            instants = mapOf(AUDIT to 2L),
+            catchUps = permits,
+        )
+        runtime.start(setOf(0))
+        eventually { saved(AUDIT) == 1L }
+        // Even while the catch-up permit is held, recovering from the transient head failure clears failing().
+        eventually { headFailures.isEmpty() && runtime.progressOf.failing().isEmpty() }
+        sequencesOf(AUDIT).assert().isEmpty()
+
+        permits.release()
+        eventually { sequencesOf(AUDIT).size == SMALL_BACKLOG + 1 }
+    }
+
+    @Test
+    fun `runtimes sharing node-wide search permits bound concurrent searches across runtimes`(): Unit = runBlocking {
+        append(3)
+        val shared = Semaphore(1)
+        val first = runtime(
+            subscription(AUDIT),
+            instants = mapOf(AUDIT to 2L),
+            maxCatchUps = 1,
+            startSearches = shared,
+            runtimeGroup = testGroup("first"),
+        )
+        val second = runtime(
+            subscription("other"),
+            instants = mapOf("other" to 3L),
+            maxCatchUps = 1,
+            startSearches = shared,
+            runtimeGroup = testGroup("second"),
+        )
+        first.start(setOf(0))
+        second.start(setOf(0))
+        eventually { searches.size == 1 }
+        delay(UNPERMITTED)
+        searches.assert().hasSize(1)
+
+        searchable.complete(Unit)
+        eventually { sequencesOf(AUDIT).size == 2 && sequencesOf("other").size == 1 }
+        most.get().assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `an unprepared sink and a normal subscription sharing one instant scan once and save independently`(): Unit =
+        runBlocking {
+            append(10)
+            val prepared = CompletableDeferred<Unit>()
+            val sink = object : PreparableSink {
+                override suspend fun prepare() = prepared.await()
+            }
+            val written = CopyOnWriteArrayList<Long>()
+            val sinkSub = Subscription.sink(
+                name = AUDIT,
+                filter = SubscriptionFilter("shop"),
+                startFrom = StartFrom.BEGINNING,
+                decoder = EntryDecoder.RECORDS,
+                takesEventless = false,
+                externalSink = ExternalSink(preparation = SinkPreparation(sink)),
+            ) { written += checkNotNull(it.position).sequence }
+            searchable.complete(Unit)
+            val runtime = runtime(
+                subscription(LIVE),
+                sinkSub,
+                instants = mapOf(LIVE to 7L, AUDIT to 7L),
+            )
+            runtime.start(setOf(0))
+            eventually { sequencesOf(LIVE).size == 4 && saved(LIVE) == 6L }
+            delay(UNPERMITTED)
+            saved(AUDIT).assert().isNull()
+            runtime.positionOf(AUDIT).locating.assert().isTrue()
+            runtime.positionOf(LIVE).locating.assert().isFalse()
+
+            prepared.complete(Unit)
+            eventually { written.size == 4 }
+            written.sorted().assert().isEqualTo((7L..10L).toList())
+            searches.assert().hasSize(1)
         }
 
     private companion object {

@@ -97,6 +97,9 @@ internal class NodeWiring(
      */
     val catchUps: Semaphore? = options.subscription.maxCatchUps.takeIf { it > 0 }?.let { Semaphore(it) }
 
+    /** Node-wide permits for background instant-start searches, separate from [catchUps] so searches never starve them. */
+    val startSearches: Semaphore? = options.subscription.maxCatchUps.takeIf { it > 0 }?.let { Semaphore(it) }
+
     /** The contexts of the types the topic router takes: each takes the commands of its topic. */
     private val topicRoutedContexts: Set<String> = options.topicRouted.mapTo(LinkedHashSet()) { it.context }
 
