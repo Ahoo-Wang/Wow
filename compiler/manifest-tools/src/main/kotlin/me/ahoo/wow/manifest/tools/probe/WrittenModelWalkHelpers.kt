@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools.probe
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.manifest.ContractShapes.Shape
+import me.ahoo.wow.manifest.tools.schema.ValueClassTypes
 import me.ahoo.wow.manifest.tools.schema.WireTypes
 import tools.jackson.databind.AnnotationIntrospector
 import tools.jackson.databind.JavaType
@@ -30,12 +31,22 @@ import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.ser.BeanPropertyWriter
 import tools.jackson.databind.ser.bean.BeanAsArraySerializer
 import tools.jackson.databind.ser.bean.BeanSerializerBase
+import tools.jackson.databind.ser.jackson.JsonValueSerializer
 import tools.jackson.databind.ser.std.StdConvertingSerializer
 import java.io.StringWriter
 import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
 
 /** Stateless inspection and shape-classification helpers for [WrittenModelWalk]. */
 internal object WrittenModelWalkHelpers {
+    /** Wow's own serializer of a value class, which no module but its own sees. */
+    private const val VALUE_CLASS_WRITER = "me.ahoo.wow.spi.json.ValueClasses\$Writer"
+
+    /** The Kotlin module's serializers of a value class with a `@JsonValue` function, one for each kind. */
+    private const val VALUE_CLASS_FUNCTION = "tools.jackson.module.kotlin.ValueClassStaticJsonValueSerializer"
+
+    /** The Kotlin module's converters of a property that the JVM holds as what a value class holds, one for each kind. */
+    private val VALUE_CLASS_BOXED = Regex("""tools\.jackson\.module\.kotlin\.\w*ValueClassBoxConverter""")
+
     /** A class that writes itself: Jackson's tree, or any other value of its own. */
     fun selfWrittenOf(type: JavaType): Node = if (JsonNode::class.java.isAssignableFrom(type.rawClass)) {
         Node.Tree(type)
@@ -51,15 +62,40 @@ internal object WrittenModelWalkHelpers {
     fun convertedOf(writing: SerializationContext, type: JavaType, serializer: StdConvertingSerializer): Node {
         val source = attempt { serializer.converter.getInputType(writing.typeFactory) }
         val target = attempt { serializer.converter.getOutputType(writing.typeFactory) }
+        val converter = serializer.converter.javaClass.name
         return if (source?.rawClass in WireTypes.SCALARS && target?.rawClass in WireTypes.SCALARS) {
             Node.Scalar(type, serializer.javaClass.name)
         } else {
-            Node.Declared(
-                type,
-                "its converter ${serializer.converter.javaClass.name}"
-            )
+            // The JVM holds a property of a value class as what that holds: its type is the one held.
+            Node.Declared(type, "its converter $converter", held = type.takeIf { VALUE_CLASS_BOXED.matches(converter) })
         }
     }
+
+    /** A value written by a serializer of an application's or a module's own, Wow's of a value class among them. */
+    fun declaredOf(writing: SerializationContext, type: JavaType, serializer: ValueSerializer<*>): Node =
+        Node.Declared(type, "its own serializer ${serializer.javaClass.name}", heldBy(writing, type, serializer))
+
+    /**
+     * What [serializer] writes in place of a [type]: of a value class what that holds, by Wow's own, or what its
+     * `@JsonValue` function gives, by the Kotlin module's; of any other class what its `@JsonValue` member gives. Null
+     * for any other serializer.
+     */
+    fun heldBy(writing: SerializationContext, type: JavaType, serializer: ValueSerializer<*>): JavaType? = when {
+        serializer.javaClass.name == VALUE_CLASS_WRITER -> ValueClassTypes(writing.typeFactory).heldBy(type)
+        writesMember(serializer) -> ValueClassTypes(writing.typeFactory).memberOf(type)
+        else -> null
+    }
+
+    /**
+     * Whether the writer goes on to the types that a value holds as it writes it by [serializer], null for one it has
+     * yet to find: a bean's by its properties, a value class's by what it holds, any by its `@JsonValue` member.
+     */
+    fun goesOn(serializer: ValueSerializer<*>?): Boolean = serializer == null || serializer is BeanSerializerBase ||
+        serializer.javaClass.name == VALUE_CLASS_WRITER || writesMember(serializer)
+
+    /** Whether [serializer] writes what the `@JsonValue` member of a class gives. */
+    private fun writesMember(serializer: ValueSerializer<*>): Boolean =
+        serializer is JsonValueSerializer || serializer.javaClass.name.startsWith(VALUE_CLASS_FUNCTION)
 
     /**
      * What the enumeration's own [serializer] at this position writes of each constant, in declaration order: its

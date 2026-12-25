@@ -78,11 +78,13 @@ outline: deep
 
 - 任意类、接口、抽象类或枚举上（自身或超类型）标注了 `@JsonSerialize(using = …)` 或 `converter`；
 - 属性上标注了 `@JsonSerialize(using / converter / contentUsing / contentConverter)` 或 `@JsonRawValue`（典型场景：用 `ToStringSerializer` 将 `Long` 序列化为字符串）；
-- **值类型**：带 `@JsonValue` 成员的类（自身、父类、接口 getter 或值类函数；`@JsonValue(false)` 可恢复为普通 bean）、`@JsonValue` 返回非标量的枚举，或出现在集合/数组元素、Map 值、类型参数（`Page<Holder>`）、`Optional` 或 any-getter 值中的 Kotlin `value class`。
+- **值类型**：带 `@JsonValue` 成员的类（自身、父类、接口 getter 或值类函数；`@JsonValue(false)` 可恢复为普通 bean）、`@JsonValue` 返回非标量的枚举，或出现在集合/数组元素、Map 值、类型参数（`Page<Holder>`）、`Optional` 或 any-getter 值中的 Kotlin `value class`。本身就是集合的值类（`value class Lines(val all: List<Line>) : List<Line> by all`）在这些位置按它所持有的列表描述。
 
 直接作为属性持有的 Kotlin `value class`（可空或计算属性皆然）默认按其成员类型描述，但以下两种形态会被拒绝：
 1. `@JsonValue` 函数返回类型与属性成员类型不同的值类；
-2. 持有无上界类型参数的泛型值类（`value class Box<T>(val value: T)`），且类型实参可能包含应用对象（`Box<Card>`、`Box<List<Card>>`），因为敏感字段可能隐藏在任意值之下。平台/标量实参（`Box<String>`、`Box<JsonNode>`）与星投影（`Box<*>`）描述为任意值；有上界参数（`Box<T : Card>`）按上界描述。
+2. 持有无上界类型参数的泛型值类（`value class Box<T>(val value: T)`），且类型实参可能包含应用对象（`Box<Card>`、`Box<List<Card>>`），因为敏感字段可能隐藏在任意值之下。JSON 自己分得清的标量（`Box<String>`）与星投影（`Box<*>`）描述为任意值；有上界参数（`Box<T : Card>`）按上界描述。
+
+声明的 schema 只能说明写出的内容，即计算属性的值：读不回原值的值类，无论声明了什么都会被拒绝（[见下文](#a-value-class-that-does-not-read-back)）。
 
 标注 `@JsonUnwrapped` 的值类型同样会被拒绝——请移除 `@JsonUnwrapped` 或直接展开其底层类。
 
@@ -117,6 +119,51 @@ wow {
 - **Jackson 树**：Jackson 3 `tools.jackson.databind` 的 `ObjectNode`（`{"type":"object"}`）、`ArrayNode` 与 `JsonNode`（`{}`）无需声明。Jackson 2 `com.fasterxml.jackson.databind.JsonNode` 一律拒绝（即使声明了 `schemaOverrides`），因为 Jackson 3 会按其 getter 把它写成普通 bean。
 - **无符号数值的值类**：包装 `UInt`、`ULong`、`UShort`、`UByte` 的 Kotlin `value class` **一律拒绝**（即使声明了 `schemaOverrides`），因为 Jackson 会将其写出为有符号底层值（如 `UInt.MAX_VALUE` 写成 `-1`）且可空形式无法往返。请直接使用无符号类型，或改用包装 `Long`/`String` 的值类。
 - **含连字符的 Kotlin 属性名**（`` val `card-id` ``）：在状态、事件、命令及服务路由响应中，除非标注 `@get:JsonProperty("card-id")`（或改用无连字符属性名配 `@JsonProperty("card-id")`，或 `@JvmField`），否则构建失败——`jackson-module-kotlin` 会在第一个 `-` 处截断 getter 名称。
+
+### 读不回原值的值类 {#a-value-class-that-does-not-read-back}
+
+Wow 的 JSON 按 Kotlin 值类所持有的值写出和读取它，多态的值带着它的类型 ID 和全部字段（见[JSON 值](./json-values#kotlin-value-classes)）。下列形状中，运行时没有任何东西说明那个值的类型，或者它的类型 ID 无处可放，于是它会读回成另一个值，或者根本读不回来。只要状态、事件、命令、服务路由的请求或响应能到达这样的值类，`generateWowManifestFragment` 就拒绝它。`schemaOverrides` 也不能放行：schema 说明写出的内容，改变不了读取的内容。
+
+**JVM 不保留的类型实参：**
+
+- **作为属性持有的泛型值类**：`value class Box<T>(val value: T)` 的属性在 JVM 上是 `Object`，所以 `Box<Item>` 读回为映射，`Box<Long>` 读回为 `Int`，`Box<UUID>` 读回为 `String`。构造函数接收的 `Values<Item>`（`value class Values<T>(val values: List<T>)`）读回为映射的列表。
+  - _可以构建_：JSON 自己分得清的实参（`String`、`Int`、`Boolean`、`Any`、`*`，以及由它们组成的 `List` 和以 `String` 为键的 `Map`）；实参就是类型参数的上界，或是由类型 ID 指明的上界的子类型（`value class Bounded<T : Payment>(val value: T)` 的 `Bounded<Card>`）；作为列表元素、映射的值或 `Optional` 的值持有的值类，它保留自己的实参（`List<Box<Long>>`）；以及类体中的属性持有的、包装容器的值类（`var lines: Values<Line>`），除非它的实参带类型 ID。
+- **实参带类型 ID、或持有带类型 ID 的值的计算属性**：`val tender: Box<Payment> get() = …` 写出时会缺少类型 ID。
+- **逐层增长的类型实参**：`value class Nest<T>(val all: List<Nest<List<T>>>)` 会让 Jackson 不断构建更深的类型，其他类也一样。实参保持不变的可以构建（`value class Tree<T>(val children: List<Tree<T>>)`）。
+
+**无处可放的类型 ID：**
+
+- **自身带类型 ID 的值类**：自己声明了 `@JsonTypeInfo` 的值类；直接声明为某个子类型值类的属性，它应当声明为那个多态类型；以及作为多态类型的子类型，并且
+  - 持有标量、自带类型 ID 的值，或可能写作 `null` 的值（`Item?`、`Optional`，或包装它们的值类）；
+  - 类型 ID 由自己的属性说明（`DEDUCTION`、`EXISTING_PROPERTY`）；
+  - 按 `@JsonValue` 函数写出，函数是它自己的，或属于作为类型实参由它持有的值类。
+
+  由属性自己给出类型 ID 时（属性上的 `@JsonTypeInfo`），作为该属性声明类型的子类型的值类受同样的约束。持有 `Optional` 的值类在那里由 Wow 读取时也被拒绝，无论是列表的元素，还是构造函数接收的 `Maybe`（`value class Maybe(val payment: Optional<Payment>)`）：空的 `Optional` 写成 `null`，而持有 `Optional` 的值类不能从 `null` 读出。
+- **带类型 ID 的类由 `@JsonValue` 成员给出的值类**：该类按这个值写出，只带它自己的类型 ID。`Res` 和 `Settled` 声明了类型 ID 时，`data class Done<T>(@get:JsonValue val value: T) : Res<T>` 和 `data class Paid(@get:JsonValue val tender: Tender) : Settled` 就是这样的类。下列值类被拒绝：
+  - 自己是子类型，或持有自带类型 ID 的值（`Paid`、`Res<Tender>`）；
+  - 可能写作 `null`，外面包着的 `Optional` 为空也算（`Res<Optional<Lines>>`）；
+  - 作为类型实参，持有 `String`、`Int`、`Double`、`Boolean`，或它们的超类型，例如 `Any`、`Number`、`CharSequence`（`Res<Box<Number>>`），Jackson 写出它们时不带这个类型 ID；或者带有 `@JsonValue` 函数。值类自己声明的 `Number` 或 `CharSequence`（`value class Amount(val number: Number)` 的 `Res<Amount>`）写出时带着它，可以构建。
+
+  其余的可以构建（`Res<Lines>`）。成员给出的值会穿过 `Optional`、另一个值类和另一个带 `@JsonValue` 成员的类，一直查到真正写出的值；作为子类型的值类所持有的值也一样。请给出一个以该值类为属性的类。
+- **漏掉类型 ID 的 `@JsonValue` 函数**：Jackson 只按函数给出的值的类写出它，所以给出多态类型的列表、映射、`Optional` 或其他泛型类的函数（`fun json(): List<Payment>`）被拒绝。给出该类型本身、它的数组，或以该列表为属性的类时，可以构建。带有任何 `@JsonValue` 函数的值类作为属性持有、而它所持有的值自带类型 ID 时（`value class Tender(val payment: Payment)`），也被拒绝，因为它在写出时就会失败。
+
+**不按所持有的值写出的集合或映射**：值类本身就是集合或映射时，Jackson 把它写成它所包含的内容。它持有同类的集合或映射、且从不为 `null` 时可以构建，委托给所持有的值的写法就是这样。它持有别的东西（`value class Words(val text: String) : Collection<String>`），或者带有 `@JsonValue` 函数时被拒绝，因为那个函数不会被用到。
+
+**写出与读取形式不同**，在 Wow 会读取的负载中（响应以外的全部）被拒绝：
+
+- **带 `@JsonValue` 函数、却没有 `@JsonCreator` 或 `@JsonDeserialize`**：按函数的结果写出，却按值类所持有的值读取。
+- **读不了所写内容的 `@JsonCreator`**：有两个；接收的不是一个值，或接收它自己的类型参数（`<U> of(values: List<U>)`）；以及没有 `@JsonValue` 函数时，读不了值类所持有的每一个值（以 `String` 或 `Int` 接收 `Long`）。
+- **带 `@JsonValue` 成员的类，其 `@JsonCreator(mode = DELEGATING)` 接收值类**（`constructor(@get:JsonValue val lines: Lines)`）：JVM 让它接收值类所持有的值，Jackson 却把值类交给它，调用因此失败。请改由工厂函数接收值类所持有的值，即 `List<Line>`。包装 `String`、`Int` 或 `Long` 的值类可以构建，类型参数也可以（`Done<Lines>`）。参数带默认值（`val lines: Lines = Lines(emptyList())`），或者标注在主构造函数之外的构造函数上时，接收任何值类的 `@JsonCreator` 都被拒绝，Kotlin 自己的值类（例如 `Duration`）也不例外，除非另有一个工厂函数带有该标注：Kotlin 把构造函数的标注放在了 Jackson 不查看的地方。
+- **放在值旁边的类型 ID**（构造函数接收的属性上的 `EXTERNAL_PROPERTY`）：读取该值类的一切都得不到它，你自己写在值类或属性上的 `@JsonDeserialize` 也不例外；命令和请求的消息体不接受未知属性，所以读不进来。
+- **类体中的属性**（`var dept: Dept`），其值类带有 `@JsonValue` 函数、`@JsonCreator` 或 `@JsonDeserialize`：setter 或字段按它所持有的值读取它，这些都不会被用到。请由构造函数接收该属性。主构造函数上的 `@JsonCreator` 在那里可以构建，因为它读取的就是值类所持有的值。
+
+请直接持有被包装的类型，或者使用指明了类型的值类：用 `value class Boxed(val value: Item)`，而不是 `Box<Item>`。值类上你自己的 `@JsonSerialize` 和 `@JsonDeserialize` 代替 Wow 的读写，照常有效，旁边有 `EXTERNAL_PROPERTY` 时除外。直接由另一个值类持有的值类，按它所持有的值看待，因为在那里它对自己的 JSON 的说明都不会被用到。
+
+```text
+Value classes that Wow's JSON writes and does not read back as the same value, or writes without the type id of what they hold: com.example.ledger.Ledger#line, a com.example.ledger.Box<com.example.ledger.Line>, of whose com.example.ledger.Line in com.example.ledger.Box the JVM keeps a java.lang.Object. Hold the wrapped type itself instead of the value class, or a value class that names the type (value class Boxed(val value: Item), not Box<Item>); no schema override lets it through.
+```
+
+有些值类可以构建，却仍会丢失它持有的 `null` 或空 `Optional`，因为 JSON 只有一个 `null`。这些值不受支持，构建也看不出来：[JSON 值](./json-values#a-null-within-a-value-class)逐一列出它们，以及应当怎样持有。
 
 ### `@JsonUnwrapped` 规则 {#jsonunwrapped-rules}
 

@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.JsonValue
@@ -80,6 +81,12 @@ value class VsOut<out T>(val value: T)
 value class VsRawValued(val raw: String) {
     @JsonValue
     fun card(): ExtraCard = ExtraCard(raw, SENSITIVE)
+
+    companion object {
+        @JvmStatic
+        @JsonCreator
+        fun of(card: ExtraCard): VsRawValued = VsRawValued(card.holder)
+    }
 }
 
 /** An enumeration whose `@JsonValue` returns a card. */
@@ -103,7 +110,11 @@ class VsValuedT<T>(@get:JsonValue val value: T)
 /** Value types unwrapped: Jackson writes each under the property's name. */
 class VsUnwrappedHolder(val sku: String, @field:JsonUnwrapped val v: VsHolder)
 
-class VsUnwrappedBox(val sku: String, @field:JsonUnwrapped val v: VsBox<ExtraCard>)
+/** Only written: a property that is read is refused for the argument the JVM does not keep (#11049). */
+class VsUnwrappedBox(val sku: String) {
+    @get:JsonUnwrapped
+    val v: VsBox<ExtraCard> get() = VsBox(vsCard())
+}
 
 class VsUnwrappedValued(val sku: String, @field:JsonUnwrapped val v: VsValued)
 
@@ -465,6 +476,12 @@ enum class VsKindKind(@get:JsonValue val kind: VsWordKind) { ONE(VsWordKind.ONE)
 value class VsTextValued(val raw: String) {
     @JsonValue
     fun text(): String = raw.uppercase()
+
+    companion object {
+        @JvmStatic
+        @JsonCreator
+        fun of(text: String): VsTextValued = VsTextValued(text.lowercase())
+    }
 }
 
 /** A class whose `@JsonValue` field is disabled, and one disabling the `@JsonValue` getter of an interface: beans. */

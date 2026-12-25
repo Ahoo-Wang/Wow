@@ -78,11 +78,13 @@ The plugin does not guess what a custom serializer writes. `generateWowManifestF
 
 - any class, interface, abstract class, or enum with `@JsonSerialize(using = …)` or `converter` (own or inherited);
 - any property with `@JsonSerialize(using / converter / contentUsing / contentConverter)` or `@JsonRawValue` (e.g. a `Long` written as a string with `ToStringSerializer`);
-- any **value type**: a class with a `@JsonValue` member (own, superclass, interface getter, or value-class function; `@JsonValue(false)` restores bean handling), an enum whose `@JsonValue` returns a non-scalar, or a Kotlin `value class` used as a collection/array element, map value, type argument (`Page<Holder>`), `Optional` referent, or any-getter value.
+- any **value type**: a class with a `@JsonValue` member (own, superclass, interface getter, or value-class function; `@JsonValue(false)` restores bean handling), an enum whose `@JsonValue` returns a non-scalar, or a Kotlin `value class` used as a collection/array element, map value, type argument (`Page<Holder>`), `Optional` referent, or any-getter value. A value class that is itself a collection (`value class Lines(val all: List<Line>) : List<Line> by all`) is described as the list it holds there.
 
 A Kotlin `value class` held directly as a property (nullable or computed) is described as its underlying member type, except in two refused shapes:
 1. a value class written by a `@JsonValue` function of a different type than its property;
-2. an unbounded generic value class (`value class Box<T>(val value: T)`) whose type argument can hold an application object (`Box<Card>`, `Box<List<Card>>`), where sensitive fields could hide below any-value. Platform/scalar arguments (`Box<String>`, `Box<JsonNode>`) and star projections (`Box<*>`) become any-value; bounded parameters (`Box<T : Card>`) are described by their bound.
+2. an unbounded generic value class (`value class Box<T>(val value: T)`) whose type argument can hold an application object (`Box<Card>`, `Box<List<Card>>`), where sensitive fields could hide below any-value. A scalar that JSON tells apart (`Box<String>`) and a star projection (`Box<*>`) become any-value; bounded parameters (`Box<T : Card>`) are described by their bound.
+
+A declared schema answers for what is written alone, a computed property's value: a value class that does not read back as itself is refused whatever is declared ([below](#a-value-class-that-does-not-read-back)).
 
 An unwrapped (`@JsonUnwrapped`) value type is also refused — drop `@JsonUnwrapped` or unwrap the underlying class directly.
 
@@ -117,6 +119,51 @@ wow {
 - **Jackson trees:** Jackson 3 `tools.jackson.databind` `ObjectNode` (`{"type":"object"}`), `ArrayNode`, and `JsonNode` (`{}`) need no declaration. Jackson 2 `com.fasterxml.jackson.databind.JsonNode` is refused (even with an override) because Jackson 3 serializes it as a bean of its getters.
 - **Unsigned value classes:** a Kotlin `value class` over `UInt`, `ULong`, `UShort`, or `UByte` is **always refused** (even with `schemaOverrides`), because Jackson writes it as its signed carrier (`UInt.MAX_VALUE` as `-1`) and nullable forms do not round-trip. Use the unsigned type directly or wrap `Long`/`String`.
 - **Dashed Kotlin property names** (`` val `card-id` ``): refused in states, events, commands, and service route responses unless annotated `@get:JsonProperty("card-id")` (or renamed without a dash using `@JsonProperty("card-id")`, or `@JvmField`), because `jackson-module-kotlin` cuts getter names at the first dash.
+
+### A value class that does not read back
+
+Wow's JSON writes and reads a Kotlin value class as the value it holds, with the type id and the fields of a polymorphic one ([JSON Values](./json-values#kotlin-value-classes)). In the shapes below nothing at run time tells the type of that value, or its type id has no place to stand, so the value would read back as another one or not at all. `generateWowManifestFragment` refuses each on every state, event, command, and service route request or response that reaches it. `schemaOverrides` does not let it through: a schema says what is written and changes nothing of what is read.
+
+**A type argument the JVM does not keep:**
+
+- **Generic value class held as a property:** a property of `value class Box<T>(val value: T)` is held as an `Object`, so a `Box<Item>` reads back as a map, a `Box<Long>` as an `Int`, and a `Box<UUID>` as a `String`. A constructor's `Values<Item>` of `value class Values<T>(val values: List<T>)` reads back as a list of maps.
+  - _Builds:_ an argument JSON itself tells apart (`String`, `Int`, `Boolean`, `Any`, `*`, and a `List` or a `Map` with `String` keys of these); an argument that is the parameter's bound, or a subtype of it that a type id names (`Bounded<Card>` of `value class Bounded<T : Payment>(val value: T)`); a value class held as a list's element, a map's value or an `Optional`'s, which keeps its argument (`List<Box<Long>>`); and one over a container that a property of the class body holds (`var lines: Values<Line>`), unless its argument has a type id.
+- **Computed property whose argument has a type id, or holds a value that has one:** `val tender: Box<Payment> get() = …` would be written without it.
+- **Type arguments that grow at each level:** `value class Nest<T>(val all: List<Nest<List<T>>>)` would have Jackson build ever deeper types, and so would any other class. One whose arguments stay the same builds (`value class Tree<T>(val children: List<Tree<T>>)`).
+
+**A type id with no place to stand:**
+
+- **Value class with a type id of its own:** one that declares `@JsonTypeInfo` itself; a property declared as a value class that is a subtype, where it should be declared as the polymorphic type; and a subtype of a polymorphic type that
+  - holds a scalar, a value with a type id of its own, or one that may be written as `null` (an `Item?`, an `Optional`, or a value class over either);
+  - has a type id told by its properties (`DEDUCTION`, `EXISTING_PROPERTY`);
+  - is written as a `@JsonValue` function says, its own or that of a value class it holds as its type argument.
+
+  A property that gives the type id itself (`@JsonTypeInfo` on the property) holds to the same a value class that is a subtype of the type it is declared as. One that holds an `Optional` is refused there as well where Wow reads it, a list's element or a constructor's `Maybe` of `value class Maybe(val payment: Optional<Payment>)`: an empty one is written as `null`, which no value class over an `Optional` is read from.
+- **Value class that the `@JsonValue` member of a class with a type id gives:** the class is written as that value, under its own type id alone. Such are `data class Done<T>(@get:JsonValue val value: T) : Res<T>` and `data class Paid(@get:JsonValue val tender: Tender) : Settled`, where `Res` and `Settled` declare a type id. Refused is a value class that
+  - is a subtype itself, or holds a value with a type id of its own (`Paid`, `Res<Tender>`);
+  - may be written as `null`, an empty `Optional` around it included (`Res<Optional<Lines>>`);
+  - as a type argument, holds a `String`, an `Int`, a `Double`, a `Boolean`, or a supertype of one such as `Any`, `Number` or `CharSequence` (`Res<Box<Number>>`), which Jackson writes without the type id, or has a `@JsonValue` function. A `Number` or a `CharSequence` that the value class itself declares (`Res<Amount>` of `value class Amount(val number: Number)`) is written with it, and builds.
+
+  Any other builds (`Res<Lines>`). What the member gives is followed through an `Optional`, another value class, and another class with a `@JsonValue` member, to the value that is written; the same holds for what a value class that is a subtype holds. Give a class that has the value class as a property.
+- **`@JsonValue` function that leaves out a type id:** Jackson writes what a function gives by its class alone, so one that gives a list, a map, an `Optional` or another generic class of a polymorphic type (`fun json(): List<Payment>`) is refused. One that gives the type itself, an array of it, or a class that has the list as a property builds. A value class with any `@JsonValue` function is refused as a property too where what it holds has a type id of its own (`value class Tender(val payment: Payment)`), since that fails as it is written.
+
+**A collection or a map that is not written as what it holds:** Jackson writes a value class that is itself one as what it contains. It builds where it holds another of its kind, never `null`, as one that delegates to it does. It is refused where it holds anything else (`value class Words(val text: String) : Collection<String>`), or has a `@JsonValue` function, which would not be asked.
+
+**Written in one form and read in another,** which is refused in what Wow reads, every payload but a response:
+
+- **`@JsonValue` function with no `@JsonCreator` or `@JsonDeserialize`:** written as the function says and read as what the value class holds.
+- **`@JsonCreator` that does not read what is written:** two of them; one that takes other than one value, or a type parameter of its own (`<U> of(values: List<U>)`); and, with no `@JsonValue` function, one that does not read every value the value class holds (a `Long` taken as a `String` or an `Int`).
+- **`@JsonCreator(mode = DELEGATING)` of a class with a `@JsonValue` member that takes a value class** (`constructor(@get:JsonValue val lines: Lines)`): the JVM has it take what the value class holds and Jackson gives it the value class, so the call fails. Let a factory function take what that holds, a `List<Line>`. One over a `String`, an `Int` or a `Long` builds, and so does a type parameter (`Done<Lines>`). With a default value (`val lines: Lines = Lines(emptyList())`), or on a constructor beside the primary one, a `@JsonCreator` that takes any value class, one of Kotlin's own such as a `Duration` included, is refused unless a factory function is marked as well: Kotlin puts the constructor's mark where Jackson does not look.
+- **Type id beside the value** (`EXTERNAL_PROPERTY` on a property that a constructor takes): nothing that reads the value class is told of it, a `@JsonDeserialize` of your own on the value class or on the property included, and the body of a command or of a request, which takes no unknown property, does not read.
+- **Property of the class body** (`var dept: Dept`) whose value class has a `@JsonValue` function, a `@JsonCreator` or a `@JsonDeserialize`: a setter or a field reads it as what it holds and asks none of them. Take that property by the constructor. A `@JsonCreator` on the primary constructor builds there, since it reads what the value class holds.
+
+Hold the wrapped type itself, or a value class that names the type: `value class Boxed(val value: Item)`, not `Box<Item>`. A `@JsonSerialize` and a `@JsonDeserialize` of your own on the value class stand in place of Wow's, but beside an `EXTERNAL_PROPERTY`. A value class held directly by another one is taken for what it holds, since nothing it says of its own JSON is asked there.
+
+```text
+Value classes that Wow's JSON writes and does not read back as the same value, or writes without the type id of what they hold: com.example.ledger.Ledger#line, a com.example.ledger.Box<com.example.ledger.Line>, of whose com.example.ledger.Line in com.example.ledger.Box the JVM keeps a java.lang.Object. Hold the wrapped type itself instead of the value class, or a value class that names the type (value class Boxed(val value: Item), not Box<Item>); no schema override lets it through.
+```
+
+Some value classes build and still lose a `null` or an empty `Optional` they hold, since JSON has one `null`. Those values are not supported, and the build does not see them: [JSON Values](./json-values#a-null-within-a-value-class) lists each, and how to hold it instead.
 
 ### `@JsonUnwrapped` rules {#jsonunwrapped-rules}
 

@@ -41,7 +41,8 @@ import kotlin.reflect.jvm.kotlinFunction
 internal class ValueMember private constructor(
     /** The value type the member writes. */
     private val type: Class<*>,
-    private val owner: Class<*>,
+    /** The class that declares the member, the type itself or a supertype. */
+    val owner: Class<*>,
     private val name: String,
     private val elements: List<AnnotatedElement>,
     /** The members of supertypes the member's getter overrides. */

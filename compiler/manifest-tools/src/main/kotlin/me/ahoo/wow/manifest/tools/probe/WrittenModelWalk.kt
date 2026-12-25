@@ -92,8 +92,8 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         val open = hierarchies.isOpen(type) && (serializer == null || isPlain(serializer, type))
         if (open) openUnionOf(type, property, holder, static, readProperty)?.let { return it }
         // Stop before Jackson builds infinitely deep generic types (unless the property uses its own serializer).
-        if (growing.isGrowing(type.rawClass) && (serializer == null || serializer is BeanSerializerBase)) {
-            return Node.Unknown(type, "", "a type whose arguments grow at each level")
+        if (growing.isGrowing(type.rawClass) && WrittenModelWalkHelpers.goesOn(serializer)) {
+            return Node.Unknown(type, "", Node.Unknown.GROWING)
         }
         // Contextual, as the writer writes a value: a class's own format (an array's shape) applies.
         val found = serializer ?: lookups.found(type, property, content = true)
@@ -173,7 +173,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             null -> if (name.startsWith(JACKSON)) {
                 Node.Unknown(type, name, "no row classes its serializer")
             } else {
-                Node.Declared(type, "its own serializer $name")
+                WrittenModelWalkHelpers.declaredOf(writing, type, serializer)
             }
             // The unknown row (a class the writer finds no property of), and a row of no value's place.
             else -> Node.Unknown(type, name, "its serializer's row is $shapeOf")

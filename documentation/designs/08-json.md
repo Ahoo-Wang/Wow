@@ -41,3 +41,11 @@ Jackson 默认把 `1.5` 读成整数 `1`，丢掉 `LocalDate` 后面的时间，
 - 没取：只认 Spring Boot 带来的那个，接了 springdoc 就起不来；不检查，可能悄悄读错存下的数据
 - 守住：`testOnSpringdocJackson` `checkWowJackson` `:spring-boot JacksonVersionsTest`
 - 来历：D463、#6657
+
+### 值类按所持值的声明类型读写，读不回的在构建时拒绝
+
+`@JvmInline value class` 写成它持有的值。Kotlin 模块只看值的运行时类和 JVM 擦除后的类，会丢多态子类型的字段，写进日志就找不回。所以 `ValueClasses` 按声明类型读写，自己就是集合或映射的也写成所持的那个，标量仍归 Kotlin 模块。运行时补不回的（JVM 没留的类型实参，类体属性绕过的读法，无处可放的类型 ID，读不了所写内容的 `@JsonCreator`），由 `UnreadValueClasses` 在生成 Manifest 时拒绝，声明 schema 也不放行。
+
+- 没取：一律拒绝包着多态类型或自己就是集合的值类，合乎惯例的也起不来；只等 Kotlin 模块修，照样丢字段
+- 守住：`ValueClassesTest` `ValueClassContainersTest` `ValueClassNestingTest` `UnreadValueClassesTest` `UnreadValueClassShapesTest` `ValueClassCreatorsTest` `ErasedValueClassesTest` `ValueClassReplaySpecTest`
+- 来历：#11049

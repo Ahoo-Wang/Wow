@@ -221,10 +221,11 @@ class ClusterCodecTest {
     }
 
     @Test
-    fun `the codec registers the Kotlin module and Wow's time, transport, state event, strict read and enum modules only, whatever else is on the class path`() {
+    fun `the codec registers the Kotlin module and Wow's value class, time, transport, state event, strict read and enum modules only, whatever else is on the class path`() {
         ClusterCodec.mapper.registeredModules().map { it.moduleName }
             .assert().containsExactly(
                 KotlinModule.Builder().build().moduleName,
+                "wow-value-classes",
                 "wow-month-names",
                 "wow-whole-decimals",
                 "wow-kotlin-durations",

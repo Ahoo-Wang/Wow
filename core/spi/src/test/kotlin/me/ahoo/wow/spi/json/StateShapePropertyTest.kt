@@ -177,7 +177,8 @@ class StateShapePropertyTest {
             HoldsPerhaps::class.java to "{held:$typed}",
             HoldsWrapped::class.java to "{held:$typed}",
             HoldsSeveral::class.java to "{held:java.util.List<$typed>}",
-            // Boxed in a container, it is written with neither a type id nor a field of its subtype.
+            // Boxed in a container, it is written with its type id and its subtype's fields, as below, but described
+            // as the type it is declared as, whose subtypes the shape does not tell.
             HoldsMany::class.java to "{list:java.util.List<{}>,map:java.util.Map<java.lang.String,{}>}",
             SerializedTender::class.java to "{held:{}}",
             // Jackson takes the Kotlin module's converter before the one a property names: the type id is written.
@@ -187,7 +188,7 @@ class StateShapePropertyTest {
         StateJson.mapper.writeValueAsString(ConvertedTender(Tender(Typed.One(1)))).assert()
             .contains(""""type":"one"""")
         StateJson.mapper.writeValueAsString(HoldsMany(listOf(Tender(Typed.One(1))), emptyMap())).assert()
-            .isEqualTo("""{"list":[{}],"map":{}}""")
+            .isEqualTo("""{"list":[{"type":"one","x":1}],"map":{}}""")
     }
 
     class Point(val x: Int)

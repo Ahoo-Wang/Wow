@@ -25,6 +25,7 @@ import me.ahoo.wow.manifest.tools.probe.WrittenShapes
 import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.AnnotatedElement
 import kotlin.reflect.KType
+import kotlin.reflect.full.primaryConstructor
 
 /**
  * The nullability of a type's arguments where the type is used, which the JVM erases and Kotlin's type keeps: a
@@ -154,7 +155,9 @@ internal object TypeArguments {
      * nullable property does. A collection's or a map's arguments are [Nullable]s where they accept null ([declared]);
      * an object array's element is nullable as its Kotlin type argument is, which an array type cannot carry. A Java
      * or platform type argument is not nullable; a primitive array is left to the generator. A value declared as an
-     * `Iterable` or a `Sequence` ([isIterated]) is an array too.
+     * `Iterable` or a `Sequence` ([isIterated]) is an array too. A value class that is itself a collection or a map is
+     * the one it holds, which Wow's JSON writes: the interface it implements may name its elements by a wider type
+     * (`value class Contacts(val all: List<Contact>) : Collection<Any> by all`), whose schema would say less of them.
      */
     object Containers {
         /**
@@ -217,6 +220,9 @@ internal object TypeArguments {
             held: ReferenceTypes.Held,
             authored: Boolean = false,
         ): ObjectNode? {
+            heldBy(type, context)?.let { (value, valueKotlinType) ->
+                return container(value, valueKotlinType, context, held, authored)
+            }
             val erased = type.erasedType
             val (keyword, element) = when {
                 erased.isArray && !erased.componentType.isPrimitive -> ITEMS to type.arrayElementType
@@ -241,6 +247,16 @@ internal object TypeArguments {
                 if (Set::class.java.isAssignableFrom(erased)) put(WireTypes.UNIQUE_ITEMS, true)
                 putKey(this, type, context, authored)
             }
+        }
+
+        /** What [type] holds when it is a value class that is itself a collection or a map, with its Kotlin type. */
+        private fun heldBy(type: ResolvedType, context: SchemaGenerationContext): Pair<ResolvedType, KType>? {
+            val erased = type.erasedType
+            val isContainer = Collection::class.java.isAssignableFrom(erased) || Map::class.java.isAssignableFrom(erased)
+            if (!isContainer || !erased.isValueClass()) return null
+            // A value class has one field, and one parameter of its primary constructor.
+            val value = context.typeContext.resolveWithMembers(type).memberFields.single().type
+            return value to checkNotNull(erased.kotlin.primaryConstructor).parameters.single().type
         }
 
         /** What the key of [type] is, in its [schema], when it is a map ([MapKeys.schemaOf]). */

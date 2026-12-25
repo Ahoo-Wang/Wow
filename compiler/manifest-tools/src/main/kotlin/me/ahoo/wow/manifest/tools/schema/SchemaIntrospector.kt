@@ -378,6 +378,7 @@ internal class SchemaIntrospector(
         val unread = ParameterMarks.problems(payloads)
         check(unread.isEmpty()) { ParameterMarks.problem(unread) }
         UnsignedValueClasses.refuse(payloads)
+        UnreadValueClasses.refuse(states + events, commands + requests, responses, models)
         val uncarried = CommandBodyProperties.problems(fragment, types)
         check(uncarried.isEmpty()) { CommandBodyProperties.problem(uncarried) }
         val unwritten = UnwrittenReads.problems(fragment, types, models)

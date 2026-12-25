@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonValue
@@ -68,6 +69,12 @@ class JsonValueSchemaDerivationTest {
     value class FormattedInt(val raw: Int) {
         @JsonValue
         fun text(): String = "N-$raw"
+
+        companion object {
+            @JvmStatic
+            @JsonCreator
+            fun of(text: String): FormattedInt = FormattedInt(text.removePrefix("N-").toInt())
+        }
     }
 
     enum class StatusCode(@get:JsonValue val wire: String) {
@@ -266,6 +273,12 @@ class JsonValueSchemaDerivationTest {
     value class SensitiveFormattedInt(val raw: Int) {
         @JsonValue
         fun text(): String = "S-$raw"
+
+        companion object {
+            @JvmStatic
+            @JsonCreator
+            fun of(text: String): SensitiveFormattedInt = SensitiveFormattedInt(text.removePrefix("S-").toInt())
+        }
     }
 
     data class NestedDelivery(

@@ -31,9 +31,14 @@ import kotlin.reflect.full.starProjectedType
  *   argument can hold an object of the application's ([holdsObject]), which may hold a sensitive value no read masks
  *   below any value. A bounded parameter is held as its bound, which the generator describes.
  * - [jsonValueOf]: a value class with a `@JsonValue` function, which the Kotlin module writes in place of its property,
- *   where that function's type is not the class the JVM holds.
+ *   where that function's type is not the class the JVM holds. It is the property's own, or one the JVM holds boxed.
  *
  * Each walks the property's Kotlin type through value classes over value classes, which the JVM holds as the innermost.
+ *
+ * These are stops for want of a schema, of a value that is written well. One that does not read back as itself, or is
+ * written without its type id, is refused before them, whatever is declared ([UnreadValueClasses], #11049): so what
+ * [erasedOf] still finds is only written, a computed property's, or is read by the value class's own `@JsonCreator` or
+ * `@JsonDeserialize`, and what [jsonValueOf] finds has a reader of its own or is a response's.
  */
 internal object ValueClassProperties {
     /** A generic value class held as a property, [wrapper], whose value is of its type argument [argument]. */
@@ -69,15 +74,18 @@ internal object ValueClassProperties {
     /**
      * The value class [type] is, itself or through value classes, that Jackson writes by a `@JsonValue` function in place
      * of its property ([ValueMember]), when that function's type is not [held], the class the JVM holds the property as.
-     * Null for any other.
+     * Null for any other, and for one with such a function that another value class holds unboxed: the JVM holds what
+     * that one holds, and Jackson asks no function of it.
      */
     fun jsonValueOf(type: KType?, held: Class<*>): Valued? {
         var current: KType = type ?: return null
         while (true) {
             val wrapper = current.classifier as? KClass<*> ?: return null
             val value = valueOf(wrapper) ?: return null
-            val member = ValueMember.of(wrapper.java)
-            if (member != null && member.byJsonValue) return Valued(wrapper, member).takeIf { member.rawType != held }
+            val member = ValueMember.of(wrapper.java)?.takeIf { it.byJsonValue }
+            if (member != null && (current === type || wrapper.java == held)) {
+                return Valued(wrapper, member).takeIf { member.rawType != held }
+            }
             current = value
         }
     }
@@ -91,25 +99,37 @@ internal object ValueClassProperties {
      * a container's, an array's or a map's element, or what a value type writes ([ValueMember]), its type parameters
      * bound by [bindings]; a type parameter bound by none, of a class that holds the value class, may be one. Not a
      * scalar, an enumeration written as a scalar, a Jackson tree (written as the JSON it holds), any value or one of the
-     * platform's classes over none of these.
+     * platform's classes over none of these, nor a value type written as itself (a list of itself), which holds no more
+     * than it does around.
      */
-    fun holdsObject(type: KType, bindings: Map<KTypeParameter, KType?> = emptyMap()): Boolean {
+    fun holdsObject(type: KType): Boolean = holdsObject(type, emptyMap(), HashSet())
+
+    private fun holdsObject(
+        type: KType,
+        bindings: Map<KTypeParameter, KType?>,
+        within: MutableSet<Pair<KType, Map<KTypeParameter, KType?>>>,
+    ): Boolean {
         val classifier = type.classifier
         if (classifier is KTypeParameter) {
-            return if (classifier in bindings) bindings.getValue(classifier)?.let { holdsObject(it) } == true else true
+            return if (classifier in bindings) {
+                bindings.getValue(classifier)?.let { holdsObject(it, emptyMap(), within) } == true
+            } else {
+                true
+            }
         }
+        if (!within.add(type to bindings)) return false
         // A classifier is a class, or a type parameter, above.
         val kotlinClass = classifier as KClass<*>
         val raw = kotlinClass.java
         return when {
             JsonNode::class.java.isAssignableFrom(raw) -> false
             raw.isArray || WireTypes.isPlatform(raw) ->
-                type.arguments.any { argument -> argument.type?.let { holdsObject(it, bindings) } == true }
+                type.arguments.any { argument -> argument.type?.let { holdsObject(it, bindings, within) } == true }
             else -> {
                 val member = ValueMember.of(raw) ?: return !raw.isEnum
                 // A Java member has no Kotlin type: its class, as declared.
                 val written = member.kotlinType ?: member.rawType.kotlin.starProjectedType
-                holdsObject(written, kotlinClass.typeParameters.zip(type.arguments.map { it.type }).toMap())
+                holdsObject(written, kotlinClass.typeParameters.zip(type.arguments.map { it.type }).toMap(), within)
             }
         }
     }
