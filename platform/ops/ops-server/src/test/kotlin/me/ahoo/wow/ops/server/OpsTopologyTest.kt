@@ -13,22 +13,27 @@
 
 package me.ahoo.wow.ops.server
 
+import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.wait
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.wire.CallHeader
 import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.api.wire.RequestWire
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.ManifestTree
 import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.StateManifest
@@ -41,14 +46,58 @@ import me.ahoo.wow.ops.api.topology.TopologyPublished
 import me.ahoo.wow.ops.api.topology.TopologySource
 import me.ahoo.wow.ops.api.topology.TopologyStatus
 import me.ahoo.wow.ops.api.topology.TopologySubscription
+import me.ahoo.wow.ops.server.topology.TopologyReadFailure
+import me.ahoo.wow.ops.server.topology.TopologyReader
+import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spi.json.WowJson
-import me.ahoo.wow.spring.boot.node.TopologySyncer
 import org.junit.jupiter.api.Test
-import java.net.http.HttpClient
-import java.time.Duration
+import org.springframework.beans.factory.ObjectProvider
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Primary
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration.Companion.milliseconds
 
-/** Static topology sync over the internal port, snapshot query by viewers/operators, and removal by operators. */
+/**
+ * Static topology pull from peer Manifests over internal HTTP, in-memory freshness on `GET /ops/topology-reads`,
+ * `opsTopology` health transitions, snapshot query authorization, and removal by operators.
+ */
 class OpsTopologyTest {
+    @Configuration(proxyBeanMethods = false)
+    class FastTopologyPolling {
+        @Bean
+        @Primary
+        @OptIn(InternalWowApi::class)
+        fun fastOpsTopologyReader(
+            manifest: Manifest,
+            client: ObjectProvider<WowClient>,
+            commands: ObjectProvider<CommandClient>,
+            node: ObjectProvider<ServiceNode>,
+        ): TopologyReader {
+            val caller = Caller.ofService("ops-service", Caller.PLATFORM_TENANT)
+            return TopologyReader(
+                ownManifest = { manifest },
+                peerContexts = { client.getObject().manifestPeers },
+                readPeer = { context -> client.getObject().manifestOf(context, caller) },
+                sync = { context, command ->
+                    val result = commands.getObject().of(caller).wait(command, context) {
+                        wait(WaitPlan.SNAPSHOT)
+                    }
+                    check(result.status == CommandResult.Status.SUCCEEDED) {
+                        "SyncTopology for '$context' failed: ${result.status}"
+                    }
+                },
+                launch = { loop, round -> node.getObject().launchWorker(loop, round) },
+                interval = 50.milliseconds,
+                retryInterval = 50.milliseconds,
+            )
+        }
+    }
+
     @Test
     fun `a service syncs its context topology over the internal port, unauthorized callers are refused, and operators remove it`() {
         startOps().use { ops ->
@@ -81,7 +130,7 @@ class OpsTopologyTest {
                 relayedCallerHeaders(operatorCaller),
             ).status.assert().isEqualTo(NOT_FOUND)
 
-            // Both viewer and operator read the synced topology snapshot.
+            // Both viewer and operator read the synced topology snapshot and freshness route.
             val listed = ops.post(QUERY_PATH, LIST_ALL, Who.VIEWER).assertOk().json
             val ordering = listed["list"].values().single { it["aggregateId"].asString() == "eshop-ordering" }
             ordering["state"]["service"].asString().assert().isEqualTo("eshop-ordering-service")
@@ -89,6 +138,8 @@ class OpsTopologyTest {
             ordering["state"]["context"]["aggregates"].values().map { it["name"].asString() }
                 .assert().containsExactly("order")
             ops.post(QUERY_PATH, LIST_ALL, Who.OPERATOR).assertOk()
+            ops.get(READS_PATH, Who.VIEWER).assertOk()
+            ops.get(READS_PATH, Who.OPERATOR).assertOk()
 
             // Roleless, stranger and outsider callers are denied read access; unauthenticated gets 401.
             listOf(Who.ROLELESS, Who.STRANGER).forEach { reader ->
@@ -97,10 +148,13 @@ class OpsTopologyTest {
                 val stateDenied = ops.get("/ops/topology/eshop-ordering/state", reader)
                     .assertProblem(FORBIDDEN, "wow.auth.forbidden")
                 stateDenied.json["detail"].asString().assert().contains("ops.topology").doesNotContain("parked entry")
+                ops.get(READS_PATH, reader).assertProblem(FORBIDDEN, "wow.auth.forbidden")
             }
             ops.post(QUERY_PATH, LIST_ALL, Who.OUTSIDER).assertProblem(FORBIDDEN, "wow.auth.forbidden")
             ops.get("/ops/topology/eshop-ordering/state", Who.OUTSIDER).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+            ops.get(READS_PATH, Who.OUTSIDER).assertProblem(FORBIDDEN, "wow.auth.forbidden")
             ops.post(QUERY_PATH, LIST_ALL, Who.NOBODY).assertProblem(UNAUTHORIZED, "wow.auth.unauthenticated")
+            ops.get(READS_PATH, Who.NOBODY).assertProblem(UNAUTHORIZED, "wow.auth.unauthenticated")
 
             // Viewer may not remove a topology; operator may.
             ops.post("/ops/topology/eshop-ordering/remove-topology", """{"reason":"retired"}""", Who.VIEWER)
@@ -114,54 +168,155 @@ class OpsTopologyTest {
         }
     }
 
+    private fun startManifestPeer(
+        peerUp: AtomicBoolean,
+        seenServices: MutableList<String>,
+        manifestBytes: ByteArray,
+    ): HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+        createContext("/wow/manifest") { exchange ->
+            exchange.requestHeaders.getFirst(WowHeaders.SERVICE)?.let { seenServices += it }
+            if (!peerUp.get()) {
+                exchange.sendResponseHeaders(503, -1)
+                exchange.close()
+            } else {
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(OK, manifestBytes.size.toLong())
+                exchange.responseBody.use { it.write(manifestBytes) }
+            }
+        }
+        start()
+    }
+
     @Test
-    @OptIn(InternalWowApi::class, WowSpi::class)
-    fun `restarting a service restores a removed topology and version rollback updates back to v1 over HTTP`() {
+    @OptIn(InternalWowApi::class)
+    fun `ops starts while a listed peer is down, reports DEGRADED, and pulls its Manifest once it answers over HTTP`() {
+        val peerUp = AtomicBoolean(false)
+        val seenServices = CopyOnWriteArrayList<String>()
+        val manifestBytes = WowJson.mapper.writeValueAsBytes(ManifestTree.write(orderingManifest("1.0.0")))
+        val peer = startManifestPeer(peerUp, seenServices, manifestBytes)
+        try {
+            startOps(
+                "wow.peers.eshop-ordering.contract" to "manifest",
+                "wow.peers.eshop-ordering.url" to "http://127.0.0.1:${peer.address.port}",
+                "management.endpoint.health.show-details" to "always",
+                sources = listOf(FastTopologyPolling::class.java),
+            ).use { ops ->
+                // Ops started cleanly while the peer was down: readiness stays UP, opsTopology reports DEGRADED.
+                eventually("peer failure reported in topology-reads and health") {
+                    val reads = ops.get(READS_PATH, Who.VIEWER).assertOk().json["contexts"].values()
+                    val ordering = reads.firstOrNull { it["context"].asString() == "eshop-ordering" }
+                    val own = reads.firstOrNull { it["context"].asString() == "ops" }
+                    ordering != null &&
+                        ordering["failure"].asString() == TopologyReadFailure.UNREACHABLE &&
+                        ordering["lastReadAt"].isNull &&
+                        own != null &&
+                        !own["lastReadAt"].isNull
+                }
+                val degradedHealth = ops.server.http.get("/actuator/health").json
+                degradedHealth["components"]["opsTopology"]["status"].asString().assert().isEqualTo("DEGRADED")
+                degradedHealth["components"]["opsTopology"]["details"]["failing"].values().map { it.asString() }
+                    .assert().containsExactly("eshop-ordering")
+                ops.server.http.get("/actuator/health/readiness").assertOk()
+                    .json["status"].asString().assert().isEqualTo("UP")
+
+                // Bring the peer up: ops pulls GET /wow/manifest as ops-service and records eshop-ordering with zero push.
+                peerUp.set(true)
+                eventually("peer topology pulled over HTTP and health recovered") {
+                    val stateResp = ops.get("/ops/topology/eshop-ordering/state", Who.VIEWER)
+                    val reads = ops.get(READS_PATH, Who.VIEWER).assertOk().json["contexts"].values()
+                    val ordering = reads.firstOrNull { it["context"].asString() == "eshop-ordering" }
+                    stateResp.status == OK &&
+                        stateResp.json["state"]["version"].asString() == "1.0.0" &&
+                        ordering != null &&
+                        ordering["failure"].isNull &&
+                        !ordering["lastReadAt"].isNull
+                }
+                seenServices.assert().contains("ops-service")
+                val recoveredHealth = ops.server.http.get("/actuator/health").json
+                recoveredHealth["components"]["opsTopology"]["status"].asString().assert().isEqualTo("UP")
+            }
+        } finally {
+            peer.stop(0)
+        }
+    }
+
+    @Test
+    @OptIn(InternalWowApi::class)
+    fun `two readers produce one event, a failing peer keeps its last topology, and version rollback restores v1`() {
         startOps().use { ops ->
             val v1Manifest = orderingManifest("1.0.0")
             val v2Manifest = orderingManifest("2.0.0")
+            val current = AtomicReference<() -> Manifest> { v1Manifest }
+            val caller = Caller.ofService("ops-service", Caller.PLATFORM_TENANT)
+            val commands = ops.context.getBean(CommandClient::class.java)
+            val node = ops.context.getBean(ServiceNode::class.java)
 
-            fun runSyncerOnce(manifest: Manifest, expectedStatus: String, expectedVersion: String) {
-                val syncer = TopologySyncer(
-                    service = "eshop-ordering-service",
-                    manifest = manifest,
-                    enabled = true,
-                    automatic = false,
-                    resolveTargets = { listOf(ops.server.internal.base) },
-                    opsContext = "ops",
-                    httpClient = HttpClient.newHttpClient(),
-                    timeout = Duration.ofSeconds(5),
-                    initialBackoff = Duration.ofMillis(50),
-                    maxBackoff = Duration.ofMillis(200),
-                )
-                syncer.start()
-                try {
-                    eventually("topology $expectedStatus $expectedVersion") {
-                        val answer = ops.get("/ops/topology/eshop-ordering/state", Who.VIEWER)
-                        answer.status == OK &&
-                            answer.json["state"]["status"].asString() == expectedStatus &&
-                            answer.json["state"]["version"].asString() == expectedVersion
-                    }
-                } finally {
-                    syncer.stop()
+            fun newReader(): TopologyReader = TopologyReader(
+                ownManifest = { Manifest(contexts = emptyList()) },
+                peerContexts = { setOf("eshop-ordering") },
+                readPeer = { current.get().invoke() },
+                sync = { context, command ->
+                    val result = commands.of(caller).wait(command, context) { wait(WaitPlan.SNAPSHOT) }
+                    check(result.status == CommandResult.Status.SUCCEEDED)
+                },
+                launch = { loop, round -> node.launchWorker(loop, round) },
+                interval = 0.milliseconds,
+                retryInterval = 0.milliseconds,
+            )
+
+            val readerA = newReader()
+            val readerB = newReader()
+            readerA.start()
+            readerB.start()
+            try {
+                // 1. Two ops readers read the same v1 Manifest twice -> single event (version == 1).
+                runBlocking {
+                    readerA.runRound()
+                    readerB.runRound()
+                    readerA.runRound()
                 }
+                val afterDup = ops.get("/ops/topology/eshop-ordering/state", Who.VIEWER).assertOk().json
+                afterDup["version"].asInt().assert().isEqualTo(1)
+                afterDup["state"]["version"].asString().assert().isEqualTo("1.0.0")
+                val firstReadAt = checkNotNull(readerA.reads().contexts.single().lastReadAt)
+
+                // 2. Peer stops answering: topology stays ACTIVE, health reports DEGRADED, lastReadAt is preserved.
+                current.set { throw IOException("peer unreachable") }
+                runBlocking { readerA.runRound() }
+                ops.get("/ops/topology/eshop-ordering/state", Who.VIEWER).assertOk()
+                    .json["state"]["status"].asString().assert().isEqualTo(TopologyStatus.ACTIVE)
+                readerA.health().status.assert().isEqualTo(TopologyReader.DEGRADED)
+                readerA.health().details["failing"].assert().isEqualTo(listOf("eshop-ordering"))
+                readerA.reads().contexts.single().let {
+                    it.lastReadAt.assert().isEqualTo(firstReadAt)
+                    it.failure.assert().isEqualTo(TopologyReadFailure.UNREACHABLE)
+                }
+
+                // 3. Operator removes the topology; peer comes back at v1 -> restores ACTIVE and clears failure.
+                ops.post("/ops/topology/eshop-ordering/remove-topology", """{"reason":"maintenance"}""", Who.OPERATOR)
+                    .assertOk()
+                ops.get("/ops/topology/eshop-ordering/state", Who.VIEWER).assertOk()
+                    .json["state"]["status"].asString().assert().isEqualTo(TopologyStatus.REMOVED)
+                current.set { v1Manifest }
+                runBlocking { readerA.runRound() }
+                ops.get("/ops/topology/eshop-ordering/state", Who.VIEWER).assertOk()
+                    .json["state"]["status"].asString().assert().isEqualTo(TopologyStatus.ACTIVE)
+                readerA.health().status.assert().isEqualTo(org.springframework.boot.health.contributor.Status.UP)
+                readerA.reads().contexts.single().failure.assert().isNull()
+
+                // 4. Peer upgrades to v2, then rolls back to v1.
+                current.set { v2Manifest }
+                runBlocking { readerA.runRound() }
+                ops.get("/ops/topology/eshop-ordering/state", Who.VIEWER).assertOk()
+                    .json["state"]["version"].asString().assert().isEqualTo("2.0.0")
+                current.set { v1Manifest }
+                runBlocking { readerA.runRound() }
+                ops.get("/ops/topology/eshop-ordering/state", Who.VIEWER).assertOk()
+                    .json["state"]["version"].asString().assert().isEqualTo("1.0.0")
+            } finally {
+                readerA.stop()
+                readerB.stop()
             }
-
-            // 1. Initial sync at v1.
-            runSyncerOnce(v1Manifest, TopologyStatus.ACTIVE, "1.0.0")
-
-            // 2. Operator removes the topology.
-            ops.post("/ops/topology/eshop-ordering/remove-topology", """{"reason":"maintenance"}""", Who.OPERATOR)
-                .assertOk()
-            ops.get("/ops/topology/eshop-ordering/state", Who.VIEWER).assertOk().json["state"]["status"].asString()
-                .assert().isEqualTo(TopologyStatus.REMOVED)
-
-            // 3. Service restarts with the exact same v1 manifest: fresh requestId restores it to ACTIVE.
-            runSyncerOnce(v1Manifest, TopologyStatus.ACTIVE, "1.0.0")
-
-            // 4. Service upgrades to v2, then rolls back to the exact original v1 manifest.
-            runSyncerOnce(v2Manifest, TopologyStatus.ACTIVE, "2.0.0")
-            runSyncerOnce(v1Manifest, TopologyStatus.ACTIVE, "1.0.0")
         }
     }
 
@@ -176,6 +331,10 @@ class OpsTopologyTest {
             opsState["service"].asString().assert().isEqualTo("ops-service")
             opsState["context"]["aggregates"].values().map { it["name"].asString() }
                 .assert().containsExactly("parked", "topology")
+            eventually("ops freshness recorded") {
+                val reads = ops.get(READS_PATH, Who.VIEWER).assertOk().json["contexts"].values()
+                reads.any { it["context"].asString() == "ops" && !it["lastReadAt"].isNull && it["failure"].isNull }
+            }
         }
     }
 
@@ -229,6 +388,7 @@ class OpsTopologyTest {
         const val FORBIDDEN = 403
         const val NOT_FOUND = 404
         const val QUERY_PATH = "/ops/topology/snapshot/query"
+        const val READS_PATH = "/ops/topology-reads"
         const val LIST_ALL = """{"kind":"list","filter":{"op":"match-all"}}"""
         val ORDERING_CONTEXT = TopologyContext(
             name = "eshop-ordering",

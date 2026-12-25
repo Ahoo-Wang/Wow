@@ -14,8 +14,11 @@
 package me.ahoo.wow.ops.server
 
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.ops.api.OpsContext
 import me.ahoo.wow.query.policy.ReadAction
 import me.ahoo.wow.query.policy.ReadAuthorizer
+import me.ahoo.wow.runtime.admission.RouteAction
+import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
 import me.ahoo.wow.spi.auth.Authorization
 
 /**
@@ -41,4 +44,20 @@ class ReaderRole : ReadAuthorizer {
                     "or ${OpsRoles.OPERATOR}.",
             )
         }
+}
+
+/**
+ * Who reads the ops context's own service routes (such as `GET /ops/topology-reads`): the same [OpsRoles.READERS] as
+ * [ReaderRole], decided whether or not CoSec decides the requests. Routes of other contexts (such as `/wow/ops/...`,
+ * whose context is `wow`) are left to their own authorizers.
+ */
+class OpsRouteAuthorizer : ServiceRouteAuthorizer {
+    override suspend fun authorize(caller: Caller, action: RouteAction): Authorization = when {
+        action.context != OpsContext.NAME -> Authorization.Allowed
+        caller.roles.any { it in OpsRoles.READERS } -> Authorization.Allowed
+        else -> Authorization.Denied.of(
+            "${caller.subject ?: "An anonymous caller"} may not call ${action.context}.${action.name}: it needs " +
+                "${OpsRoles.VIEWER} or ${OpsRoles.OPERATOR}.",
+        )
+    }
 }

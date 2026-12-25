@@ -14,23 +14,37 @@
 package me.ahoo.wow.ops.server
 
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
+import me.ahoo.wow.api.client.CommandClient
+import me.ahoo.wow.api.client.wait
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.cosec.CoSecCommandAuthorizer
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.ops.server.topology.TopologyReader
+import me.ahoo.wow.ops.server.topology.TopologyReadsRoute
 import me.ahoo.wow.platform.console.ConsoleProperties
 import me.ahoo.wow.platform.console.ConsoleViewStoreRoutes
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
+import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
 import me.ahoo.wow.spring.boot.security.SignedInCallerResolver
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.context.properties.EnableConfigurationProperties
+import org.springframework.boot.health.contributor.HealthIndicator
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
 import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerResponse
+import java.time.Clock
 
 /**
  * The ops service's beans: who calls it, and what each caller may send.
@@ -83,9 +97,57 @@ class OpsConfiguration {
     @Bean
     fun opsReaderRole(): ReadAuthorizer = ReaderRole()
 
+    /** Who reads the ops context's own service routes (such as `GET /ops/topology-reads`): [OpsRoles.READERS]. */
+    @Bean
+    fun opsRouteAuthorizer(): ServiceRouteAuthorizer = OpsRouteAuthorizer()
+
     /** The service's roles, declared platform roles: the edge refuses a caller of another tenant that holds one. */
     @Bean
     fun opsPlatformRoles(): PlatformRoles = OpsRoles.PLATFORM
+
+    /**
+     * Periodically pulls each listed peer's Manifest (`wow.peers.<context>` with `contract: manifest`), together with
+     * this ops service's own [manifest], and records them in `ops.topology`.
+     */
+    @Bean
+    @OptIn(InternalWowApi::class)
+    fun opsTopologyReader(
+        manifest: ObjectProvider<Manifest>,
+        client: ObjectProvider<WowClient>,
+        commands: ObjectProvider<CommandClient>,
+        node: ObjectProvider<ServiceNode>,
+        clock: ObjectProvider<Clock>,
+        environment: Environment,
+    ): TopologyReader {
+        val service = manifest.ifAvailable?.service?.name?.takeIf { it.isNotBlank() }
+            ?: environment.getProperty("spring.application.name")?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_SERVICE
+        val caller = Caller.ofService(service, Caller.PLATFORM_TENANT)
+        return TopologyReader(
+            ownManifest = { manifest.ifAvailable },
+            peerContexts = { client.ifAvailable?.manifestPeers.orEmpty() },
+            readPeer = { context -> client.getObject().manifestOf(context, caller) },
+            sync = { context, command ->
+                val result = commands.getObject().of(caller).wait(command, context) {
+                    wait(WaitPlan.SNAPSHOT)
+                }
+                check(result.status == CommandResult.Status.SUCCEEDED) {
+                    "SyncTopology for context '$context' ended as ${result.status}" +
+                        result.error?.message?.let { ": $it" }.orEmpty()
+                }
+            },
+            launch = { loop, round -> node.getObject().launchWorker(loop, round) },
+            clock = clock.ifAvailable ?: Clock.systemUTC(),
+        )
+    }
+
+    /** `GET /ops/topology-reads`: in-memory freshness of each context's last good Manifest read on this ops node. */
+    @Bean
+    fun opsTopologyReadsRoute(reader: TopologyReader): TopologyReadsRoute = TopologyReadsRoute(reader::reads)
+
+    /** `opsTopology`: `UNKNOWN` before first read, `UP` when all contexts read cleanly, `DEGRADED` naming failing ones. */
+    @Bean
+    fun opsTopologyHealthIndicator(reader: TopologyReader): HealthIndicator = HealthIndicator { reader.health() }
 
     /**
      * Runtime console configuration (`GET /console-config.json`) and, when enabled with an upstream URL, the
@@ -103,6 +165,8 @@ class OpsConfiguration {
     )
 
     companion object {
+        private const val DEFAULT_SERVICE = "ops-service"
+
         /**
          * Requires a signed-in caller: in development, a request without a user is no caller here
          * ([DevelopmentCallerResolver] gives the anonymous one), so the edge answers it 401 on every route, as CoSec's

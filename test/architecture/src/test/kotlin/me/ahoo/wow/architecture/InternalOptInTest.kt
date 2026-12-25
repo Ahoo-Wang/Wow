@@ -160,6 +160,19 @@ class InternalOptInTest {
             "$CATALOG_ACTIONS#inputsOf" to "lists a command body's properties through wow-manifest's SchemaProperties",
         )
 
-        val ALLOWED: Map<String, String> = BENCHMARK_INSTRUMENTS + CATALOG_PROTOCOL_READERS + CATALOG_SCHEMA_READERS
+        private const val OPS_CONFIGURATION =
+            "platform/ops/ops-server/src/main/kotlin/me/ahoo/wow/ops/server/OpsConfiguration.kt"
+
+        /**
+         * The ops topology reader launches its background polling loop through `ServiceNode.launchWorker` so a fatal
+         * error marks node liveness DOWN, following #10347.
+         */
+        val OPS_TOPOLOGY_LOOP: Map<String, String> = mapOf(
+            "$OPS_CONFIGURATION#opsTopologyReader" to
+                "runs the ops topology polling loop through ServiceNode.launchWorker (#10347)",
+        )
+
+        val ALLOWED: Map<String, String> =
+            BENCHMARK_INSTRUMENTS + CATALOG_PROTOCOL_READERS + CATALOG_SCHEMA_READERS + OPS_TOPOLOGY_LOOP
     }
 }

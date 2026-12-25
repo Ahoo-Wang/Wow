@@ -321,6 +321,17 @@
       "code" : "ops.topology.mismatched",
       "status" : 409,
       "description" : "The topology's context name does not match the aggregate id it is synced under."
+    } ],
+    "routes" : [ {
+      "name" : "topologyReads",
+      "route" : {
+        "method" : "GET",
+        "path" : "/ops/topology-reads"
+      },
+      "response" : {
+        "$ref" : "#/$defs/ops.TopologyReads"
+      },
+      "description" : "Returns when each configured context was last read well on this ops node, and any active failure code."
     } ]
   } ],
   "errors" : [ {
@@ -893,6 +904,33 @@
       },
       "required" : [ "name" ],
       "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyContext"
+    },
+    "ops.TopologyReads" : {
+      "type" : "object",
+      "properties" : {
+        "contexts" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "properties" : {
+              "context" : {
+                "type" : "string"
+              },
+              "failure" : {
+                "type" : [ "string", "null" ]
+              },
+              "lastReadAt" : {
+                "type" : [ "integer", "null" ],
+                "format" : "int64"
+              }
+            },
+            "required" : [ "context" ],
+            "x-wow-class" : "me.ahoo.wow.ops.server.topology.TopologyRead"
+          }
+        }
+      },
+      "required" : [ "contexts" ],
+      "x-wow-class" : "me.ahoo.wow.ops.server.topology.TopologyReads"
     },
     "ops.parked" : {
       "type" : "object",
