@@ -15,7 +15,7 @@ Wow keeps those two roles in separate services so business tenants never sit ins
 | **Wow Insights** | `platform/analytics/insights` | Business tenants' analysts, operators and product teams | **Zero database, zero metadata, zero permissions of its own.** A thin consumption portal combining a federated dataset BFF, the Insights SPA and the view-store relay |
 
 ```mermaid
-flowchart LR
+flowchart TB
     SvcA["Ordering Service<br>/wow/dataset"] --> BFF["Federated Dataset BFF<br>wow.bff.datasets.*"]
     SvcB["Catalog Service<br>/wow/dataset"] --> BFF
     Cat["Analytics Catalog<br>/wow/dataset"] --> BFF

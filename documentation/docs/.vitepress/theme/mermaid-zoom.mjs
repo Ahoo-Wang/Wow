@@ -16,3 +16,16 @@ export const cycleFocus = (index, size, reverse) => {
     if (index < 0) return reverse ? size - 1 : 0
     return (index + (reverse ? -1 : 1) + size) % size
 }
+
+export const hasPositiveFiniteBox = (box) =>
+    Boolean(box) &&
+    Number.isFinite(box.width) &&
+    Number.isFinite(box.height) &&
+    box.width > 0 &&
+    box.height > 0
+
+export const canInitializePanZoom = (rect, bbox) =>
+    hasPositiveFiniteBox(rect) && hasPositiveFiniteBox(bbox)
+
+export const isCurrentRender = (generation, currentGeneration, unmounted) =>
+    !unmounted && generation === currentGeneration

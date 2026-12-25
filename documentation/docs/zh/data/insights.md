@@ -15,7 +15,7 @@ Wow 将这两类职责拆成两个独立服务，避免业务租户接触持有�
 | **数据洞察（Wow Insights）** | `platform/analytics/insights` | 业务租户的分析师、运营与产品团队 | **无独立数据库、无自有元数据、无自有权限表。** 仅组合联邦数据集 BFF、Insights 前端门户与视图存储中继 |
 
 ```mermaid
-flowchart LR
+flowchart TB
     SvcA["订单服务<br>/wow/dataset"] --> BFF["联邦数据集 BFF<br>wow.bff.datasets.*"]
     SvcB["商品服务<br>/wow/dataset"] --> BFF
     Cat["分析目录<br>/wow/dataset"] --> BFF

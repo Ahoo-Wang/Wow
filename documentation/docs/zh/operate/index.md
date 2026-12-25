@@ -19,12 +19,16 @@ Wow 直接消除了传统事件驱动架构中最沉重的几类基础设施负�
 ## 从零到生产上线
 
 ```mermaid
-flowchart LR
-    S1["1. 选择存储<br/>PG / Mongo · +ES · +CH"] --> S2["2. 配置服务<br/>wow.* 与 DDL validate"]
-    S2 --> S3["3. 部署上线<br/>Helm / Kustomize / K8s"]
-    S3 --> S4["4. 安全加固<br/>CoSec 网关与网络策略"]
-    S4 --> S5["5. 观测与定容<br/>OTel · 探针 · 容量规划"]
-    S5 --> S6["6. 上线后运维<br/>滚动升级 · 备份 · Ops 控制台"]
+flowchart TB
+    subgraph Provision["搭建与部署"]
+        direction LR
+        S1["1. 选择存储<br/>PG / Mongo · +ES · +CH"] --> S2["2. 配置服务<br/>wow.* 与 DDL validate"] --> S3["3. 部署上线<br/>Helm / Kustomize / K8s"]
+    end
+    subgraph Operate["加固与运维"]
+        direction LR
+        S4["4. 安全加固<br/>CoSec 网关与网络策略"] --> S5["5. 观测与定容<br/>OTel · 探针 · 容量规划"] --> S6["6. 上线后运维<br/>滚动升级 · 备份 · Ops 控制台"]
+    end
+    Provision --> Operate
 ```
 
 ## 运维导航 {#the-pages}

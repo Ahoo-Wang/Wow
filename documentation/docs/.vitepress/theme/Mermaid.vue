@@ -14,7 +14,7 @@
 <script setup lang="ts">
 import {nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {useData} from 'vitepress'
-import {cycleFocus} from './mermaid-zoom.mjs'
+import {canInitializePanZoom, cycleFocus, isCurrentRender} from './mermaid-zoom.mjs'
 
 interface PanZoomInstance {
     destroy(): void
@@ -41,8 +41,19 @@ const isExpanded = ref(false)
 let panZoom: PanZoomInstance | undefined
 let resizeObserver: ResizeObserver | undefined
 let previousBodyOverflow = ''
+let renderGeneration = 0
+let unmounted = false
+let pendingPanZoomInit = false
 
 const getSvg = () => viewer.value?.querySelector<SVGSVGElement>('.mermaid-content > svg')
+
+const readSvgBBox = (svgElement: SVGSVGElement) => {
+    try {
+        return svgElement.getBBox()
+    } catch {
+        return null
+    }
+}
 
 const destroyPanZoom = () => {
     panZoom?.destroy()
@@ -54,46 +65,83 @@ const fitPanZoom = () => {
 }
 
 const handleResize = () => {
-    if (!panZoom) return
-    if (isExpanded.value) fitPanZoom()
-    else panZoom.resize()
+    if (unmounted) return
+    if (!panZoom) {
+        if (pendingPanZoomInit) void initializePanZoom(renderGeneration)
+        return
+    }
+    const svgElement = getSvg()
+    if (!svgElement || !svgElement.isConnected) return
+    if (!canInitializePanZoom(svgElement.getBoundingClientRect(), readSvgBBox(svgElement))) return
+    try {
+        if (isExpanded.value) fitPanZoom()
+        else panZoom.resize()
+    } catch {
+        destroyPanZoom()
+        pendingPanZoomInit = true
+    }
 }
 
-const initializePanZoom = async () => {
+const initializePanZoom = async (generation: number) => {
     await nextTick()
+    if (!isCurrentRender(generation, renderGeneration, unmounted)) return
     const svgElement = getSvg()
-    if (!svgElement) return
+    if (!svgElement || !svgElement.isConnected) return
     const viewBox = svgElement.getAttribute('viewBox')?.trim().split(/[\s,]+/).map(Number)
     if (viewBox?.length === 4 && viewBox.every(Number.isFinite)) {
         const [, , width, height] = viewBox
         if (width > 0 && height > 0) svgElement.style.aspectRatio = `${width} / ${height}`
     }
 
+    if (!canInitializePanZoom(svgElement.getBoundingClientRect(), readSvgBBox(svgElement))) {
+        pendingPanZoomInit = true
+        return
+    }
+
+    pendingPanZoomInit = false
     const {default: createPanZoom} = await import('svg-pan-zoom')
-    panZoom = createPanZoom(svgElement, {
-        controlIconsEnabled: false,
-        dblClickZoomEnabled: false,
-        fit: true,
-        maxZoom: 10,
-        minZoom: 0.1,
-        mouseWheelZoomEnabled: false,
-        panEnabled: true,
-        preventMouseEventsDefault: false,
-        zoomEnabled: true,
-    })
-    if (isExpanded.value) fitPanZoom()
+    if (!isCurrentRender(generation, renderGeneration, unmounted)) return
+    const currentSvg = getSvg()
+    if (!currentSvg || currentSvg !== svgElement || !currentSvg.isConnected) return
+    if (!canInitializePanZoom(currentSvg.getBoundingClientRect(), readSvgBBox(currentSvg))) {
+        pendingPanZoomInit = true
+        return
+    }
+
+    destroyPanZoom()
+    try {
+        panZoom = createPanZoom(currentSvg, {
+            controlIconsEnabled: false,
+            dblClickZoomEnabled: false,
+            fit: true,
+            maxZoom: 10,
+            minZoom: 0.1,
+            mouseWheelZoomEnabled: false,
+            panEnabled: true,
+            preventMouseEventsDefault: false,
+            zoomEnabled: true,
+        })
+        if (isExpanded.value) fitPanZoom()
+    } catch {
+        destroyPanZoom()
+    }
 }
 
 const renderChart = async () => {
+    const generation = ++renderGeneration
+    pendingPanZoomInit = false
     destroyPanZoom()
     const {default: mermaid} = await import('mermaid')
+    if (!isCurrentRender(generation, renderGeneration, unmounted)) return
     mermaid.initialize({
         securityLevel: 'loose',
         startOnLoad: false,
         theme: isDark.value ? 'dark' : 'default',
     })
-    svg.value = (await mermaid.render(props.id, decodeURIComponent(props.graph))).svg
-    await initializePanZoom()
+    const rendered = await mermaid.render(`${props.id}-${generation}`, decodeURIComponent(props.graph))
+    if (!isCurrentRender(generation, renderGeneration, unmounted)) return
+    svg.value = rendered.svg
+    await initializePanZoom(generation)
 }
 
 const resetZoom = () => {
@@ -172,6 +220,7 @@ watch(isExpanded, async (expanded) => {
 })
 
 onMounted(() => {
+    unmounted = false
     if (typeof ResizeObserver !== 'undefined' && viewer.value) {
         resizeObserver = new ResizeObserver(handleResize)
         resizeObserver.observe(viewer.value)
@@ -179,7 +228,11 @@ onMounted(() => {
     void renderChart()
 })
 watch(isDark, () => void renderChart())
+watch(() => props.graph, () => void renderChart())
 onBeforeUnmount(() => {
+    unmounted = true
+    renderGeneration++
+    pendingPanZoomInit = false
     destroyPanZoom()
     resizeObserver?.disconnect()
     resizeObserver = undefined
@@ -254,6 +307,19 @@ onBeforeUnmount(() => {
     height: auto;
     max-width: 100%;
     flex: 0 0 auto;
+}
+
+.mermaid-content foreignObject {
+    overflow: visible;
+}
+
+.mermaid-content p,
+.mermaid-content .nodeLabel p,
+.mermaid-content .edgeLabel p,
+.mermaid-content foreignObject p {
+    margin: 0 !important;
+    padding: 0;
+    line-height: 1.45 !important;
 }
 
 .mermaid-toolbar {
