@@ -158,7 +158,10 @@ class SinkOutageTest {
                         .assert().isEmpty()
 
                     destination.away = emptySet()
-                    eventually { node.failing().isEmpty() }
+                    eventually {
+                        node.failing().isEmpty() &&
+                            sinkLogs.events.any { it.level == Level.INFO && "answers again" in it.formattedMessage }
+                    }
                     sinkLogs.events.filter { it.level == Level.INFO && "answers again" in it.formattedMessage }
                         .assert().hasSize(1)
                     sinkLogs.events.filter { it.level == Level.WARN }.assert().hasSize(1)
@@ -167,9 +170,7 @@ class SinkOutageTest {
             }
         }
 
-    @Test
-    fun `one lost partition and one unreadable partition log no repeated lines across rounds`(): Unit = runBlocking {
-        val destination = ProbedDestination()
+    private suspend fun restoredTwoPartitions(destination: ProbedDestination): InMemoryBackends {
         val orders = (0 until 2).map { partition ->
             generateSequence(1) { it + 1 }.map { "o-$it" }
                 .filter { Partitioner.partitionOf(ORDER.ref(TENANT, it), 2) == partition }.take(2).toList()
@@ -180,7 +181,6 @@ class SinkOutageTest {
         orders.flatten().forEach { initial.place(it) }
         eventually { destination.written.size == 4 }
         initial.stop()
-
         val log: EventLog = first.backends(SHOP).log
         val restored = InMemoryBackends(2)
         listOf(2, 1).forEachIndexed { partition, kept ->
@@ -190,6 +190,13 @@ class SinkOutageTest {
             restored.backends(SHOP).checkpoints.saveAll(GROUP, listOf(Checkpoint.of(SINK, partition, at)))
         }
         destination.written.clear()
+        return restored
+    }
+
+    @Test
+    fun `one lost partition and one unreadable partition log no repeated lines across rounds`(): Unit = runBlocking {
+        val destination = ProbedDestination()
+        val restored = restoredTwoPartitions(destination)
         destination.away = setOf(0, 1)
 
         LoggedEvents.of<SinkSubscription>().use { sinkLogs ->
@@ -223,7 +230,11 @@ class SinkOutageTest {
 
                 destination.clear()
                 destination.away = emptySet()
-                eventually { node.failing().isEmpty() }
+                eventually {
+                    node.failing().isEmpty() &&
+                        sinkLogs.events.any { it.level == Level.INFO && "answers again" in it.formattedMessage } &&
+                        sinkLogs.events.any { it.level == Level.INFO && "partition 1" in it.formattedMessage }
+                }
                 sinkLogs.events.filter { it.level == Level.INFO && "answers again" in it.formattedMessage }
                     .assert().hasSize(1)
                 sinkLogs.events.filter { it.level == Level.INFO && "partition 1" in it.formattedMessage }
@@ -446,6 +457,75 @@ class SinkOutageTest {
             history.failing(0, System.nanoTime()).assert().isNull()
             sinkLogs.events.filter { it.level.isGreaterOrEqual(Level.INFO) }.assert().isEmpty()
         }
+    }
+
+    @Test
+    fun `clearing all waiters during an outage resets state so a later outage logs WARN and healthy return logs no INFO`():
+        Unit = runBlocking {
+        val log = InMemoryBackends(2).backends(SHOP).log
+
+        // 1) Outage -> all waiters cancelled -> second outage logs a fresh WARN (and starts from fresh backoff).
+        run {
+            val destination = ProbedDestination(away = setOf(0, 1))
+            destination.resetPeak()
+            val history = SinkHistory(SINK, destination, log)
+            val paced = RetryPolicy(maxAttempts = 5, initialBackoff = 60.milliseconds, maxBackoff = 1.seconds)
+            LoggedEvents.of<SinkSubscription>().use { logs ->
+                val j0 = launch(Dispatchers.Default) { history.awaitChecked(0, paced) }
+                eventually { logs.events.any { it.level == Level.WARN } }
+                j0.cancelAndJoin()
+                logs.events.filter { it.level == Level.WARN }.assert().hasSize(1)
+                logs.events.filter { it.level == Level.INFO }.assert().isEmpty()
+
+                // Second outage after every waiter left: logs a fresh WARN and probes again at initialBackoff (not 1s).
+                val beforeSecond = destination.postStartAttempts.get()
+                val j1 = launch(Dispatchers.Default) { history.awaitChecked(1, paced) }
+                eventually {
+                    destination.postStartAttempts.get() >= beforeSecond + 2 &&
+                        logs.events.count { it.level == Level.WARN } >= 2
+                }
+                j1.cancelAndJoin()
+                logs.events.filter { it.level == Level.WARN }.assert().hasSize(2)
+                logs.events.filter { it.level == Level.INFO }.assert().isEmpty()
+                logs.events.filter { it.level == Level.WARN }.forEach {
+                    it.formattedMessage.assert().doesNotContain("..")
+                }
+            }
+        }
+
+        // 2) Outage -> all waiters cancelled -> destination recovers before next waiter -> no spurious INFO.
+        run {
+            val destination = ProbedDestination(away = setOf(0))
+            destination.resetPeak()
+            val history = SinkHistory(SINK, destination, log)
+            LoggedEvents.of<SinkSubscription>().use { logs ->
+                val j0 = launch(Dispatchers.Default) { history.awaitChecked(0, FAST_RETRY) }
+                eventually { history.failing(0, System.nanoTime()) != null }
+                j0.cancelAndJoin()
+                logs.events.filter { it.level == Level.INFO }.assert().isEmpty()
+
+                destination.away = emptySet()
+                history.awaitChecked(0, FAST_RETRY)
+                history.isChecked(0).assert().isTrue()
+                logs.events.filter { it.level == Level.INFO }.assert().isEmpty()
+            }
+        }
+    }
+
+    @Test
+    fun `probing paces retries by readBackoff instead of spinning`(): Unit = runBlocking {
+        val log = InMemoryBackends(2).backends(SHOP).log
+        val destination = ProbedDestination(away = setOf(0))
+        destination.resetPeak()
+        val history = SinkHistory(SINK, destination, log)
+        val paced = RetryPolicy(maxAttempts = 5, initialBackoff = 80.milliseconds, maxBackoff = 80.milliseconds)
+        val job = launch(Dispatchers.Default) { history.awaitChecked(0, paced) }
+        eventually { destination.postStartAttempts.get() >= 1 }
+        delay(200.milliseconds)
+        job.cancelAndJoin()
+        val attempts = destination.postStartAttempts.get()
+        // At 80ms backoff, 200ms allows ~3 attempts; removing delay(wait) spins into hundreds/thousands.
+        attempts.assert().isGreaterThanOrEqualTo(2).isLessThanOrEqualTo(6)
     }
 
     @Test

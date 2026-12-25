@@ -33,8 +33,8 @@ import kotlin.time.Duration.Companion.nanoseconds
  * backoff ([readBackoff]), logging the outage once when it starts and once when it ends. Every waiting partition is
  * listed under `failing` ([failing]) with the outage's latest failure class without making a call of its own.
  *
- * Any answer lifts the pace so healthy partitions proceed at once; if one partition stays unreadable for a reason of
- * its own after another answered, its cause is logged once at WARN.
+ * Any answer lifts the backoff so the next partition in turn probes without waiting; if one partition stays
+ * unreadable for a reason of its own after another answered, its cause is logged once at WARN.
  */
 internal class SinkMarks(
     private val name: String,
@@ -128,16 +128,16 @@ internal class SinkMarks(
             current.askAt = now + readBackoff(retry, ++current.failures).inWholeNanoseconds
             (current.failures == 1 && !waiter.said).also { if (it) waiter.said = true }
         }
+        val detail = failure.message?.trimEnd('.') ?: failure.javaClass.name
         if (say) {
             logger.warn(failure) {
-                "The destination of the sink $name cannot be read (partition ${waiter.partition}): " +
-                    "${failure.message}. It asks for one partition at a time until the destination answers, and " +
-                    "the subscriptions health lists every unread partition."
+                "The destination of the sink $name cannot be read (partition ${waiter.partition}): $detail. " +
+                    "It asks for one partition at a time until the destination answers, and the subscriptions health " +
+                    "lists every unread partition."
             }
         } else {
             logger.debug(failure) {
-                "The destination of the sink $name still cannot be read (partition ${waiter.partition}): " +
-                    "${failure.message}."
+                "The destination of the sink $name still cannot be read (partition ${waiter.partition}): $detail."
             }
         }
     }
@@ -152,10 +152,13 @@ internal class SinkMarks(
                 current.failures = 0
                 current.askAt = nanos()
             }
-            if (waiting.isNotEmpty() || current.failures > 0) {
+            if (waiting.isNotEmpty()) {
                 return
             }
             outage = null
+            if (current.failures > 0) {
+                return
+            }
             current
         }
         val outageMillis = (nanos() - ended.since).coerceAtLeast(0L).nanoseconds.inWholeMilliseconds
