@@ -38,8 +38,11 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -445,7 +448,9 @@ class SubscriptionPauseTest {
             val releaseEarly = CompletableDeferred<Unit>()
             val probeEntered = CompletableDeferred<Unit>()
             val releaseProbe = CompletableDeferred<Unit>()
+            val waiterEnteredHandling = CompletableDeferred<Unit>()
             val probeFailedOnce = AtomicBoolean(false)
+            pauses.onHandling = { id -> if (id == "waiter") waiterEnteredHandling.complete(Unit) }
             val handled = Handled()
             val projection = Subscription("projection", SubscriptionFilter("shop")) { entry ->
                 when (entry.ref.id) {
@@ -481,6 +486,7 @@ class SubscriptionPauseTest {
 
             // `waiter` arrives while paused and queues behind `probe` in PartitionPause.admit.
             appender.append("waiter")
+            withTimeout(10.seconds) { waiterEnteredHandling.await() }
             delay(50.milliseconds)
             handled.versionsOf("waiter").assert().isEmpty()
 
@@ -502,6 +508,21 @@ class SubscriptionPauseTest {
     /** Hears the pauses and resumes. */
     private class RecordingPauses : Observer {
         val events = CopyOnWriteArrayList<String>()
+
+        @Volatile
+        var onHandling: (String) -> Unit = {}
+
+        override fun handling(
+            group: CheckpointGroup,
+            subscription: String,
+            context: String,
+            stream: EventStreamRecord,
+            trace: Map<String, String>,
+            topic: String?,
+        ): Observation {
+            onHandling(stream.ref.id)
+            return Observation.NONE
+        }
 
         override fun observed(event: ObservedEvent) {
             when (event) {

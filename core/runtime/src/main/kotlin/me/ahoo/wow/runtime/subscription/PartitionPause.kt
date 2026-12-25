@@ -77,7 +77,10 @@ internal class PartitionPause(
     /** Whether a caller holds the probe while paused; guarded by the monitor. */
     private var probeHeld = false
 
-    /** The callers waiting for the probe, first come first served, so the lanes take turns; guarded by the monitor. */
+    /**
+     * The callers waiting for the probe, first come first served within a pause, so the lanes take turns; guarded by
+     * the monitor.
+     */
     private val probeTurns = ArrayDeque<CompletableDeferred<Unit>>()
 
     /** Guarded by the monitor; volatile so the unpaused hot path reads without acquiring the monitor. */
@@ -115,8 +118,9 @@ internal class PartitionPause(
     /**
      * Passes the gate before an attempt: at once while the partition runs (false); while it is paused, once it is
      * this caller's turn to probe and the probe backoff has passed (true: the caller holds the probe and [release]s
-     * it after the attempt), or as soon as the partition resumes meanwhile (false); null once [stop] completes first,
-     * holding nothing: the attempt is given up.
+     * it after the attempt), or as soon as the partition resumes meanwhile (false, re-queuing behind callers already
+     * waiting if a new pause begins before it proceeds); null once [stop] completes first, holding nothing: the
+     * attempt is given up.
      */
     suspend fun admit(stop: Deferred<Unit>): Boolean? {
         while (isPaused) {
@@ -161,9 +165,6 @@ internal class PartitionPause(
     private suspend fun takeProbe(stop: Deferred<Unit>): ProbeWait {
         val (current, turn) = synchronized(this) {
             val current = pause ?: return ProbeWait.RESUMED
-            if (stop.isCompleted) {
-                return ProbeWait.STOPPED
-            }
             if (!probeHeld) {
                 probeHeld = true
                 return ProbeWait.TAKEN
