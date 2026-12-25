@@ -309,6 +309,7 @@ class AccessResolveRoutesTest {
             """{}""",
             """{"requests":[]}""",
             """{"requests":[123]}""",
+            """{"requests":[1e2147483648]}""",
             """{"requests":[{"aggregate":"bad-name","queryType":"list"}]}""",
             """{"requests":[{"aggregate":"docs. ","queryType":"list"}]}""",
             """{"requests":[{"aggregate":"docs.document","queryType":"unknown-op"}]}""",

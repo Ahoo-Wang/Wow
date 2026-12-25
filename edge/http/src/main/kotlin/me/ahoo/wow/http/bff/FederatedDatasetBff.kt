@@ -70,7 +70,6 @@ import org.springframework.web.reactive.function.server.coRouter
 import reactor.core.publisher.BaseSubscriber
 import reactor.core.publisher.Flux
 import reactor.netty.http.client.HttpClient
-import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
@@ -471,12 +470,7 @@ private class FederatedDatasetBffHandler(
         else -> null
     }
 
-    @Suppress("SwallowedException")
-    private fun isJsonObject(body: ByteArray): Boolean = try {
-        WowJson.mapper.readTree(body)?.isObject == true
-    } catch (_: JacksonException) {
-        false
-    }
+    private fun isJsonObject(body: ByteArray): Boolean = HttpJson.failures.readRequestTree(body)?.isObject == true
 
     /**
      * The answer of a directory every upstream that answered refused (#9800): 403 when one forbade the caller, else 401;

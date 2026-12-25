@@ -138,21 +138,27 @@ object WowJson {
 
     /**
      * A copy of [mapper] whose number-length limit is capped at Jackson's default
-     * ([StreamReadConstraints.DEFAULT_MAX_NUM_LEN], 1,000 digits) for reading untrusted request bodies
-     * ([JsonReadFailures.requestReader]), keeping every other constraint, module, mix-in and feature of [mapper].
+     * ([StreamReadConstraints.DEFAULT_MAX_NUM_LEN], 1,000 digits) and whose factory wraps parsers in
+     * [SafeNumberJsonFactory] for reading untrusted request bodies ([JsonReadFailures.requestReader]), keeping every
+     * other constraint, module, mix-in and feature of [mapper].
      */
     internal fun withRequestReadConstraints(mapper: JsonMapper): JsonMapper {
         val factory = mapper.tokenStreamFactory()
         val constraints = factory.streamReadConstraints()
-        if (constraints.maxNumberLength <= StreamReadConstraints.DEFAULT_MAX_NUM_LEN) {
+        val capped = constraints.maxNumberLength <= StreamReadConstraints.DEFAULT_MAX_NUM_LEN
+        if (capped && factory is SafeNumberJsonFactory) {
             return mapper
         }
-        val constrained = factory.rebuild()
-            .streamReadConstraints(
-                constraints.rebuild().maxNumberLength(StreamReadConstraints.DEFAULT_MAX_NUM_LEN).build(),
-            )
-            .build()
-        return ConstrainedBuilder(mapper, constrained).build()
+        val base = if (capped) {
+            factory
+        } else {
+            factory.rebuild()
+                .streamReadConstraints(
+                    constraints.rebuild().maxNumberLength(StreamReadConstraints.DEFAULT_MAX_NUM_LEN).build(),
+                )
+                .build()
+        }
+        return ConstrainedBuilder(mapper, SafeNumberJsonFactory(base)).build()
     }
 
     private class ConstrainedBuilder private constructor(

@@ -216,8 +216,8 @@ class FederatedDatasetBffRefusalTest {
     @Test
     fun `a refusal relays only a problem object and every challenge, and a redirect or a lost upstream is no listing (#9800)`() {
         val problem = MediaType.APPLICATION_PROBLEM_JSON
-        // An empty or non-JSON problem body: the BFF's own problem.
-        listOf("", "no", "[1]").forEach { body ->
+        // An empty, non-JSON, or unparseable problem body: the BFF's own problem (#11117).
+        listOf("", "no", "[1]", """{"status":401,"code":"up.401","extra":1e2147483648}""").forEach { body ->
             listed(answer(401, problem, body)).let { (status, _, answered) ->
                 status.assert().describedAs(body).isEqualTo(401)
                 answered["code"].stringValue().assert().describedAs(body).isEqualTo(FrameworkCodes.AUTH_UNAUTHENTICATED)

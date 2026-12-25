@@ -34,10 +34,15 @@ import tools.jackson.core.JacksonException
 import tools.jackson.core.JsonParser
 import tools.jackson.core.JsonToken
 import tools.jackson.core.exc.StreamConstraintsException
+import tools.jackson.core.exc.StreamReadException
+import tools.jackson.core.util.JsonParserDelegate
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.json.JsonMapper
+import java.io.DataInput
+import java.io.DataInputStream
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.time.Instant
@@ -345,6 +350,14 @@ class JsonReadFailuresTest {
 
     data class Amount(val value: BigDecimal)
 
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed interface QuotedAmount {
+        @JsonTypeName("amount")
+        data class Fixed(val value: BigDecimal) : QuotedAmount
+    }
+
+    data class UnwrappedAmount(val sku: String, @get:JsonUnwrapped val amount: Amount)
+
     @Test
     fun `internal mappers should read stored wide numbers while the request reader keeps the 1000-digit limit`() {
         val digits1000 = "1" + "0".repeat(999)
@@ -386,5 +399,115 @@ class JsonReadFailuresTest {
         assertThrows<StreamConstraintsException> {
             JsonReadFailures(alreadyCapped).requestReader.readTree("""{"value":$digits1001}""")
         }
+    }
+
+    @Test
+    fun `exponent exceeding Int MAX_VALUE fails as StreamReadException rather than leaking NumberFormatException`() {
+        val plainFailures = JsonReadFailures(
+            JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build(),
+        )
+        listOf(
+            """{"value":1e2147483648}""",
+            """{"value":-1e2147483648}""",
+            """{"value":1e-2147483648}""",
+            """{"value":1e999999999999}""",
+        ).forEach { json ->
+            val bytes = json.toByteArray()
+            assertThrows<StreamReadException>(json) { failures.requestReader.readTree(bytes) }
+            assertThrows<StreamReadException>(json) {
+                failures.requestReader.forType(Amount::class.java).readValue<Amount>(bytes)
+            }
+            assertThrows<StreamReadException>(json) {
+                failures.requestReader.forType(Map::class.java).readValue<Map<*, *>>(bytes)
+            }
+            assertThrows<StreamReadException>(json) { plainFailures.requestReader.readTree(bytes) }
+            failures.readRequestTree(bytes).assert().describedAs(json).isNull()
+            failures.duplicateIn(bytes).assert().describedAs(json).isNull()
+        }
+        // Buffered replay (@JsonTypeInfo with type property after the number, and @JsonUnwrapped) must also fail as
+        // JacksonException rather than leaking raw NumberFormatException from TokenBuffer.Parser.
+        assertThrows<JacksonException> {
+            failures.requestReader.forType(QuotedAmount::class.java)
+                .readValue<QuotedAmount>("""{"value":1e2147483648,"kind":"amount"}""")
+        }
+        assertThrows<JacksonException> {
+            failures.requestReader.forType(UnwrappedAmount::class.java)
+                .readValue<UnwrappedAmount>("""{"sku":"a","value":1e2147483648}""")
+        }
+    }
+
+    @Test
+    fun `SafeNumberJsonFactory and SafeNumberParser wrap every parser source and number read`() {
+        val factory = WowJson.withRequestReadConstraints(WowJson.mapper).tokenStreamFactory() as SafeNumberJsonFactory
+        factory.copy().assert().isInstanceOf(SafeNumberJsonFactory::class.java)
+        factory.snapshot().assert().isSameAs(factory)
+        val payload = """{"value":1}"""
+        val bytes = payload.toByteArray()
+        val reader = failures.requestReader
+        reader.createParser(bytes).use { it.assert().isInstanceOf(SafeNumberParser::class.java) }
+        reader.createParser(bytes.inputStream()).use { it.assert().isInstanceOf(SafeNumberParser::class.java) }
+        reader.createParser(payload.reader()).use { it.assert().isInstanceOf(SafeNumberParser::class.java) }
+        reader.createParser(payload.toCharArray()).use { it.assert().isInstanceOf(SafeNumberParser::class.java) }
+        reader.createParser(DataInputStream(bytes.inputStream()) as DataInput)
+            .use { it.assert().isInstanceOf(SafeNumberParser::class.java) }
+
+        reader.createParser("1").use { parser ->
+            parser.nextToken()
+            numberReads(parser).forEach { read -> read().assert().isNotNull() }
+        }
+
+        val boom = NumberFormatException("exponent overflow")
+        val backing = WowJson.mapper.createParser(bytes)
+        backing.use { raw ->
+            val wrapped = SafeNumberParser(FailingNumberParser(raw, boom))
+            numberReads(wrapped).forEach { call ->
+                val error = assertThrows<StreamReadException> { call() }
+                error.cause.assert().isSameAs(boom)
+                error.originalMessage.assert().isEqualTo("Malformed numeric value")
+            }
+        }
+    }
+
+    private fun numberReads(parser: JsonParser): List<() -> Any?> = listOf(
+        { parser.decimalValue },
+        { parser.numberValue },
+        { parser.numberValueExact },
+        { parser.numberValueDeferred },
+        { parser.numberType },
+        { parser.bigIntegerValue },
+        { parser.doubleValue },
+        { parser.floatValue },
+        { parser.intValue },
+        { parser.longValue },
+        { parser.shortValue },
+        { parser.byteValue },
+        { parser.valueAsInt },
+        { parser.getValueAsInt(0) },
+        { parser.valueAsLong },
+        { parser.getValueAsLong(0L) },
+        { parser.valueAsDouble },
+        { parser.getValueAsDouble(0.0) },
+    )
+
+    private class FailingNumberParser(delegate: JsonParser, private val failure: NumberFormatException) :
+        JsonParserDelegate(delegate) {
+        override fun getDecimalValue(): BigDecimal = throw failure
+        override fun getNumberValue(): Number = throw failure
+        override fun getNumberValueExact(): Number = throw failure
+        override fun getNumberValueDeferred(): Any = throw failure
+        override fun getNumberType(): NumberType = throw failure
+        override fun getBigIntegerValue(): BigInteger = throw failure
+        override fun getDoubleValue(): Double = throw failure
+        override fun getFloatValue(): Float = throw failure
+        override fun getIntValue(): Int = throw failure
+        override fun getLongValue(): Long = throw failure
+        override fun getShortValue(): Short = throw failure
+        override fun getByteValue(): Byte = throw failure
+        override fun getValueAsInt(): Int = throw failure
+        override fun getValueAsInt(defaultValue: Int): Int = throw failure
+        override fun getValueAsLong(): Long = throw failure
+        override fun getValueAsLong(defaultValue: Long): Long = throw failure
+        override fun getValueAsDouble(): Double = throw failure
+        override fun getValueAsDouble(defaultValue: Double): Double = throw failure
     }
 }
