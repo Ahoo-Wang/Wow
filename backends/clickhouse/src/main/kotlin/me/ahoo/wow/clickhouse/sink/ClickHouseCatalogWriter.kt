@@ -16,6 +16,7 @@ package me.ahoo.wow.clickhouse.sink
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.clickhouse.ClickHouseFailures
+import me.ahoo.wow.spi.StorageUnavailableException
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 
@@ -59,11 +60,14 @@ internal class ClickHouseCatalogWriter(
     private val catalog by lazy(catalogProvider)
     private val catalogSeq = AtomicLong(0L)
 
-    /** The `wow_catalog` rows appended last; null before the first successful write. */
+    /** The `wow_catalog` rows last confirmed present (appended or seeded on startup); null before first settled. */
     @Volatile
     private var described: String? = null
 
-    /** When [described] was last appended to `wow_catalog`, by [clock]; null before the first insert. */
+    /**
+     * When [described] was last written to `wow_catalog`, by [clock] (or `clock() - maxAge` when seeded on startup);
+     * null before first settled.
+     */
     @Volatile
     private var describedAt: Long? = null
 
@@ -97,7 +101,10 @@ internal class ClickHouseCatalogWriter(
     /**
      * Appends the [catalog] entries of the tables, with their uuids, when they differ from the ones appended last (a
      * view replaced has another uuid) or once [catalogRefreshEvery] has passed since the last append so running nodes
-     * refresh their `written_at`. A failure is logged and recorded in [issue] without failing the Sink's writes.
+     * refresh their `written_at`. On first description, probes `wow_catalog` for fresh matching rows already written by
+     * `currentUser()` and skips the startup insert when every table is already up to date, scheduling the next refresh
+     * for when the oldest row reaches [catalogRefreshEvery]. A failure is logged and recorded in [issue] without
+     * failing the Sink's writes.
      *
      * Returns `true` when every table is described (or `wow_catalog` does not exist in the database), `false` when at
      * least one table's row could not be written and background retries should continue.
@@ -108,8 +115,8 @@ internal class ClickHouseCatalogWriter(
             return true
         }
         return try {
-            val (rows, missingUuids) = collectRows(snapshot)
-            insertIfNeeded(rows, retryRefresh)
+            val (entries, missingUuids) = collectEntries(snapshot)
+            insertIfNeeded(entries, missingUuids.isEmpty(), retryRefresh)
             if (missingUuids.isNotEmpty()) {
                 recordMissingUuids(missingUuids)
                 return false
@@ -133,8 +140,10 @@ internal class ClickHouseCatalogWriter(
         loggedAlters.clear()
     }
 
-    private suspend fun collectRows(snapshot: TableMetadataSnapshot?): Pair<List<String>, List<String>> {
-        val rows = ArrayList<String>(catalog.size)
+    private suspend fun collectEntries(
+        snapshot: TableMetadataSnapshot?,
+    ): Pair<List<Pair<CatalogEntry, String>>, List<String>> {
+        val entries = ArrayList<Pair<CatalogEntry, String>>(catalog.size)
         val missingUuids = ArrayList<String>()
         for (entry in catalog) {
             val uuid = if (snapshot != null && entry.table in snapshot.queried) {
@@ -145,17 +154,26 @@ internal class ClickHouseCatalogWriter(
             if (uuid == null) {
                 missingUuids += entry.table
             } else {
-                rows += ClickHouseCatalog.rowOf(schema.database, entry, uuid)
+                entries += entry to uuid
             }
         }
-        return rows to missingUuids
+        return entries to missingUuids
     }
 
-    private suspend fun insertIfNeeded(rows: List<String>, retryRefresh: Boolean) {
-        if (rows.isEmpty()) {
+    private suspend fun insertIfNeeded(
+        entries: List<Pair<CatalogEntry, String>>,
+        complete: Boolean,
+        retryRefresh: Boolean,
+    ) {
+        if (entries.isEmpty()) {
             return
         }
-        val text = rows.joinToString(separator = "\n", postfix = "\n")
+        val text = entries.joinToString(separator = "\n", postfix = "\n") { (entry, uuid) ->
+            ClickHouseCatalog.rowOf(schema.database, entry, uuid)
+        }
+        if (described == null && complete && seedIfFresh(entries, text)) {
+            return
+        }
         val shouldInsert = text != described || refreshDue() || (retryRefresh && refreshPending)
         if (!shouldInsert) {
             return
@@ -171,6 +189,60 @@ internal class ClickHouseCatalogWriter(
         describedAt = clock()
         catalogAttemptedAt = describedAt
         refreshPending = false
+    }
+
+    private suspend fun seedIfFresh(entries: List<Pair<CatalogEntry, String>>, text: String): Boolean {
+        val existing = probeFreshness(entries.map { it.first.table }) ?: return false
+        val byTable = existing.groupBy { it.table }
+        val refreshMs = catalogRefreshEvery.inWholeMilliseconds
+        var maxAge = 0L
+        for ((entry, uuid) in entries) {
+            val tableRows = byTable[entry.table] ?: return false
+            val minAge = tableRows.minOf { it.ageMs }
+            if (minAge !in 0L until refreshMs) {
+                return false
+            }
+            val latest = tableRows.filter { it.ageMs == minAge }
+            val unambiguousMatch = latest.all { row ->
+                row.format == ClickHouseCatalog.FORMAT.toLong() &&
+                    row.tableUuid == uuid &&
+                    row.fingerprint == entry.fingerprint
+            }
+            if (!unambiguousMatch) {
+                return false
+            }
+            if (minAge > maxAge) {
+                maxAge = minAge
+            }
+        }
+        val seededAt = clock() - maxAge
+        described = text
+        describedAt = seededAt
+        catalogAttemptedAt = seededAt
+        refreshPending = false
+        return true
+    }
+
+    private suspend fun probeFreshness(tables: List<String>): List<CatalogRowFreshness>? = try {
+        statements.catalogFreshness(schema.database, tables)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (unavailable: StorageUnavailableException) {
+        throw unavailable
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // Probe failures fall back to insert unless the table is absent.
+        failure: Exception,
+    ) {
+        if (ClickHouseFailures.codeOf(failure) == ClickHouseFailures.UNKNOWN_TABLE_CODE ||
+            ClickHouseFailures.isUnavailable(failure)
+        ) {
+            throw failure
+        }
+        logger.debug(failure) {
+            "Freshness probe of ${schema.database}.${ClickHouseCatalog.TABLE} failed for ${schema.type}; " +
+                "falling back to insert."
+        }
+        null
     }
 
     private suspend fun handleDescribeFailure(failure: Exception): Boolean {

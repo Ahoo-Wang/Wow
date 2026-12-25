@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.clickhouse.query.ClickHouseExecutor
+import me.ahoo.wow.clickhouse.sink.CatalogRowFreshness
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
 import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import me.ahoo.wow.clickhouse.sink.ClientStatements
@@ -208,6 +209,42 @@ class ClickHouseMetadataTest {
                 .doesNotContainKey("additional_table_filters")
         }
     }
+
+    @Test
+    fun `ClientStatements catalogFreshness applies catalog READ_SETTINGS and decodes freshness rows`(): Unit =
+        runBlocking {
+            val capturedSql = mutableListOf<String>()
+            val capturedSettings = mutableListOf<QuerySettings>()
+            val sinkClient = mockk<Client>()
+            val freshnessRow = mockk<GenericRecord> {
+                every { getString("table") } returns "orders_dist"
+                every { getLong("format") } returns 1L
+                every { getString("table_uuid") } returns "00000000-0000-0000-0000-000000000001"
+                every { getString("fingerprint") } returns "fp-1"
+                every { getLong("age_ms") } returns 12_345L
+            }
+            val freshnessSql = ClickHouseCatalogProtocol.catalogFreshnessSql("analytics")
+            every {
+                sinkClient.queryAll(capture(capturedSql), any<Map<String, Any>>(), capture(capturedSettings))
+            } returns listOf(freshnessRow)
+
+            val statements = ClientStatements(sinkClient, dispatcher = Dispatchers.Unconfined)
+            statements.catalogFreshness("analytics", emptyList()).assert().isEmpty()
+            capturedSql.assert().isEmpty()
+
+            statements.catalogFreshness("analytics", listOf("orders_dist")).assert().containsExactly(
+                CatalogRowFreshness(
+                    table = "orders_dist",
+                    format = 1L,
+                    tableUuid = "00000000-0000-0000-0000-000000000001",
+                    fingerprint = "fp-1",
+                    ageMs = 12_345L,
+                ),
+            )
+            capturedSql.assert().containsExactly(freshnessSql)
+            serverSettingsOf(capturedSettings.single()).assert()
+                .containsAllEntriesOf(ClickHouseCatalogProtocol.READ_SETTINGS)
+        }
 
     @Test
     fun `ClickHouseExecutor applies READ_SETTINGS on serverVersion and table metadata queries`(): Unit = runBlocking {

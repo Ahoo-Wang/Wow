@@ -31,6 +31,18 @@ import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.node.ObjectNode
 import java.io.OutputStream
 
+/**
+ * Summary of the latest `wow_catalog` row written by `currentUser()` for one [table]: its [format], [tableUuid],
+ * [fingerprint], and server-computed [ageMs] since `written_at`.
+ */
+internal data class CatalogRowFreshness(
+    val table: String,
+    val format: Long,
+    val tableUuid: String,
+    val fingerprint: String,
+    val ageMs: Long,
+)
+
 /** The few statements the Sink runs, so that its logic is tested without a server. */
 internal interface ClickHouseStatements {
     /** Runs the DDL statement [sql]. */
@@ -77,6 +89,13 @@ internal interface ClickHouseStatements {
      * [ClickHouseSinkSchema.STATE_COLUMNS] as `JSONEachRow` objects; refs absent from the table are omitted.
      */
     suspend fun stateRows(database: String, name: String, refs: Collection<AggregateRef>): List<ObjectNode> =
+        emptyList()
+
+    /**
+     * Reads the most recent `wow_catalog` row per table written by `currentUser()` in [database] for [tables], used
+     * on startup to skip redundant `wow_catalog` inserts when matching rows are already fresh.
+     */
+    suspend fun catalogFreshness(database: String, tables: Collection<String>): List<CatalogRowFreshness> =
         emptyList()
 }
 
@@ -140,6 +159,30 @@ internal class ClientStatements(
     override suspend fun serverVersion(): String? = dispatcher.clickhouse {
         client.queryAll(ClickHouseServerVersion.VERSION_QUERY, METADATA_QUERY_SETTINGS)
             .firstOrNull()?.getString("version")
+    }
+
+    override suspend fun catalogFreshness(
+        database: String,
+        tables: Collection<String>,
+    ): List<CatalogRowFreshness> {
+        if (tables.isEmpty()) {
+            return emptyList()
+        }
+        return dispatcher.clickhouse {
+            client.queryAll(
+                ClickHouseCatalogProtocol.catalogFreshnessSql(database),
+                ClickHouseMetadata.tablesParams(database, tables),
+                CATALOG_QUERY_SETTINGS,
+            ).map {
+                CatalogRowFreshness(
+                    table = it.getString("table"),
+                    format = it.getLong("format"),
+                    tableUuid = it.getString("table_uuid"),
+                    fingerprint = it.getString("fingerprint"),
+                    ageMs = it.getLong("age_ms"),
+                )
+            }
+        }
     }
 
     override suspend fun stateRows(database: String, name: String, refs: Collection<AggregateRef>): List<ObjectNode> {
@@ -332,6 +375,9 @@ internal class ClientStatements(
 
         /** Profile-hardening settings applied to every `system.*` metadata query run by [ClientStatements]. */
         internal val METADATA_QUERY_SETTINGS: QuerySettings = ClickHouseMetadata.querySettings()
+
+        /** Profile-hardening settings applied to `wow_catalog` freshness probes, including empty `additional_table_filters`. */
+        internal val CATALOG_QUERY_SETTINGS: QuerySettings = ClickHouseCatalogProtocol.querySettings()
 
         /** Maximum `(tenant_id, aggregate_id)` pairs queried per `SELECT ... FINAL` round-trip. */
         internal const val STATE_READ_BATCH: Int = 64

@@ -154,6 +154,22 @@ object ClickHouseCatalogProtocol {
     }
 
     /**
+     * Query returning the most recent `wow_catalog` row per `(table, fingerprint, table_uuid, format)` written by
+     * `currentUser()` in [database] for `{names}`, with server-computed `age_ms` so a restarting Sink can skip
+     * redundant startup inserts without clock skew. Keeping one latest row per `(table, fingerprint, table_uuid,
+     * format)` lets the caller detect both rollbacks (a newer different fingerprint) and same-millisecond
+     * `written_at` ties between distinct rows and force a fresh insert.
+     */
+    internal fun catalogFreshnessSql(database: String): String =
+        "SELECT `table`, format, toString(table_uuid) AS table_uuid, fingerprint, " +
+            "toInt64(toUnixTimestamp64Milli(now64(3)) - toUnixTimestamp64Milli(written_at)) AS age_ms " +
+            "FROM ${identifier(database)}.${ClickHouseCatalog.TABLE} " +
+            "WHERE `database` = {database:String} AND ${ClickHouseCatalog.WRITER} = $WRITER_EXPRESSION " +
+            "AND `table` IN {names:Array(String)} " +
+            "ORDER BY written_at DESC " +
+            "LIMIT 1 BY `table`, fingerprint, table_uuid, format"
+
+    /**
      * Verifies that [database]'s `wow_catalog` uses a `ReplacingMergeTree` family engine and declares
      * `writer String MATERIALIZED currentUser()`; throws [IllegalStateException] otherwise.
      */
