@@ -23,12 +23,13 @@ import type { ApplyRetrySpec } from "@/generated/index.ts";
 import { PARKED_WORDS } from "./parked.ts";
 import { isDuration } from "./kotlinDuration.ts";
 import type { ParkedCommands } from "./parkedCommands.ts";
+import { EarlierPressTakenError, refusedInput } from "./parkedCommands.ts";
 import {
   isUnknownOutcome,
   problemText,
-  refusedInput,
-} from "./parkedCommands.ts";
-import { textKeys, type Words } from "@ahoo-wang/wow-console-kit";
+  textKeys,
+  type Words,
+} from "@ahoo-wang/wow-console-kit";
 
 /** The words of the actions, per language; a `-one` form where English counts one apart. */
 export const PARKED_ACTION_WORDS = {
@@ -66,6 +67,8 @@ export const PARKED_ACTION_WORDS = {
     alreadyMarked: "Already marked so.",
     sent: "{count} sent to the owning service",
     "sent-one": "{record} sent to the owning service",
+    alreadySent:
+      "The earlier request had already been taken, so this one added nothing. Press again to ask anew.",
     wholeNumber: "A whole number from 0 to 2147483647.",
     duration: "A duration such as PT3M, 3m or 1h 30m, not negative.",
   },
@@ -101,6 +104,7 @@ export const PARKED_ACTION_WORDS = {
     alreadyMarked: "已经是这个标记。",
     sent: "{count} 项已发送给所属服务",
     "sent-one": "{record} 已发送给所属服务",
+    alreadySent: "之前的请求已被接受，这次没有新增请求。再按一次即可重新提交。",
     wholeNumber: "填 0 到 2147483647 之间的整数。",
     duration: "填一个不为负的时长，例如 PT3M、3m 或 1h 30m。",
   },
@@ -249,6 +253,8 @@ async function said<T>(command: Promise<T>): Promise<T> {
   try {
     return await command;
   } catch (error) {
+    if (error instanceof EarlierPressTakenError)
+      throw new Error(t.alreadySent, { cause: error });
     if (isUnknownOutcome(error)) throw error;
     const fields = refusedInput(error);
     if (fields) throw new ActionInputError(problemText(error), fields);

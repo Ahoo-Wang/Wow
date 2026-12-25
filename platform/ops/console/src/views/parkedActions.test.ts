@@ -11,15 +11,21 @@
  * limitations under the License.
  */
 
-import { WowProblemError } from "@ahoo-wang/wow-client";
+import { Fetcher } from "@ahoo-wang/fetcher";
+import { WowHeaders, WowProblemError } from "@ahoo-wang/wow-client";
+import { commandResultOf } from "@ahoo-wang/wow-client/testing";
 import {
   ActionInputError,
   text,
   textKeyOf,
+  type ActionInput,
+  type RecordActions,
   type RecordRow,
 } from "@ahoo-wang/wow-view-engine";
+import { useRecordActions } from "@ahoo-wang/wow-view-engine/react";
 import { actionHarness } from "@ahoo-wang/wow-view-engine/testing";
-import { describe, expect, it, vi } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parked } from "./parked.ts";
 import {
   PARKED_ACTION_WORDS,
@@ -27,7 +33,7 @@ import {
   retrySpecOf,
 } from "./parkedActions.ts";
 import { RETRY_SPEC_INPUTS } from "./fixtures/retrySpecInputs.ts";
-import type { ParkedCommands } from "./parkedCommands.ts";
+import { parkedCommands, type ParkedCommands } from "./parkedCommands.ts";
 
 function row(key: string, status: string, recoverable = "unknown"): RecordRow {
   return {
@@ -336,5 +342,156 @@ describe("what the console checks before the service would refuse it", () => {
   it("says an action was sent to the owning service, not done: the service runs it", () => {
     for (const action of parkedActions(commands(), () => true))
       expect(action.done).toBe(text("parkedActions.sent"));
+  });
+
+  describe("a retry after a lost answer whose earlier press was already taken (#10658)", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    const lost = () =>
+      new Response("{", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+
+    const ok = (duplicate?: boolean) => () =>
+      new Response(
+        JSON.stringify({
+          ...commandResultOf({
+            type: { context: "ops", name: "parked" },
+            tenantId: "(0)",
+            id: "exhausted",
+          }),
+          ...(duplicate === undefined ? {} : { duplicate }),
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+
+    const busy429 = () =>
+      new Response(
+        JSON.stringify({
+          type: "urn:wow:error:wow.command.busy",
+          title: "Too Many Requests",
+          status: 429,
+          detail: "Node is busy.",
+          code: "wow.command.busy",
+          retry: "same-request",
+        }),
+        {
+          status: 429,
+          headers: { "Content-Type": "application/problem+json" },
+        },
+      );
+
+    async function runOnce(
+      declared: RecordActions,
+      actionId: string,
+      input: ActionInput = {},
+    ) {
+      const { result, unmount } = renderHook(() =>
+        useRecordActions({
+          actions: declared,
+          table: {
+            rows: ROWS,
+            selection: ["exhausted"],
+            selectedRows: [ROWS[0]],
+            select: vi.fn(),
+            refresh: vi.fn(),
+          },
+        }),
+      );
+      try {
+        act(() =>
+          result.current.start(
+            actionId,
+            "bulk",
+            undefined,
+            actionId === "markRecoverable" ? input : undefined,
+          ),
+        );
+        if (actionId !== "markRecoverable") {
+          for (const [name, value] of Object.entries(input))
+            act(() => result.current.setInput(name, value));
+        }
+        act(() => result.current.confirm());
+        await waitFor(() => expect(result.current.outcome).not.toBeNull());
+        return result.current.outcome!;
+      } finally {
+        unmount();
+      }
+    }
+
+    it.each([
+      ["retry", {}],
+      ["skip", { reason: "done" }],
+      ["markRecoverable", { recoverable: "recoverable" }],
+      ["applyRetrySpec", { maxRetries: 5 }],
+    ] as const)(
+      "is not told as sent for %s when the service answers duplicate: true, and the next press uses a new request id",
+      async (actionId, input) => {
+        const sentIds: (string | null)[] = [];
+        const answers = [lost, ok(true), ok()];
+        vi.stubGlobal(
+          "fetch",
+          vi.fn(async (inputArg: RequestInfo | URL, init?: RequestInit) => {
+            const request = new Request(inputArg, init);
+            sentIds.push(request.headers.get(WowHeaders.REQUEST_ID));
+            return answers.shift()!();
+          }),
+        );
+        const declared = parkedActions(
+          parkedCommands(new Fetcher({ baseURL: "http://ops.test" })),
+          () => true,
+        );
+
+        const first = await runOnce(declared, actionId, input);
+        expect(first.unknown).toHaveLength(1);
+        expect(first.kept).toEqual([]);
+
+        const second = await runOnce(declared, actionId, input);
+        expect(second.succeeded).toEqual([]);
+        expect(second.unknown).toEqual([]);
+        expect(second.failed).toEqual([
+          { key: "exhausted", reason: text("parkedActions.alreadySent") },
+        ]);
+        expect(second.kept).toEqual(["exhausted"]);
+
+        const third = await runOnce(declared, actionId, input);
+        expect(third.succeeded).toEqual(["exhausted"]);
+        expect(sentIds[1]).toBe(sentIds[0]);
+        expect(sentIds[2]).not.toBe(sentIds[0]);
+      },
+    );
+
+    it("still settles as done on duplicate: true from a first press or after busy 429, and keeps busy 429 code", async () => {
+      const answers = [ok(true), busy429, ok(true)];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => answers.shift()!()),
+      );
+      const declared = parkedActions(
+        parkedCommands(new Fetcher({ baseURL: "http://ops.test" })),
+        () => true,
+      );
+
+      // Service-mesh retry of a first press legitimately answers duplicate: true.
+      const first = await runOnce(declared, "retry");
+      expect(first.succeeded).toEqual(["exhausted"]);
+
+      // Busy 429 did nothing, fails with its code, and its kept id is not open.
+      const second = await runOnce(declared, "retry");
+      expect(second.unknown).toEqual([]);
+      expect(second.failed).toEqual([
+        { key: "exhausted", reason: "Node is busy. (wow.command.busy)" },
+      ]);
+
+      const third = await runOnce(declared, "retry");
+      expect(third.succeeded).toEqual(["exhausted"]);
+    });
+
+    it("has matching EN and ZH keys for PARKED_ACTION_WORDS", () => {
+      expect(Object.keys(PARKED_ACTION_WORDS["zh-CN"]).sort()).toEqual(
+        Object.keys(PARKED_ACTION_WORDS.en).sort(),
+      );
+    });
   });
 });

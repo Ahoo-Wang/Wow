@@ -23,6 +23,11 @@ export {
 } from "./services/config.js";
 export { REQUEST_TIMEOUT } from "./services/requestTimeout.js";
 export {
+  isUnknownOutcome,
+  problemText,
+  unknownOutcome,
+} from "./services/commandOutcome.js";
+export {
   noRefresh,
   SignOutOnUnauthorized,
   withCoSec,

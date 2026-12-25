@@ -95,6 +95,7 @@ export interface TopologyWords {
   /** What the inspector's counts and search hold when the read was cut. */
   ofFirst: string;
   removeFailed: string;
+  removeUnknown: string;
   importFailed: string;
   importNoContexts: string;
   removeContext: string;
@@ -247,6 +248,7 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
       "The map shows the first {count} active contexts by name: the estate holds more than one read takes, and the rest are not shown.",
     ofFirst: "Of the first {count} contexts by name",
     removeFailed: "Could not remove context from topology",
+    removeUnknown: "Removal of {context}: outcome unknown",
     importFailed: "Could not import manifest",
     importNoContexts: "No bounded contexts found in the selected JSON file(s).",
     removeContext: "Remove from topology",
@@ -403,6 +405,7 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
       "地图只显示按名称排序的前 {count} 个活跃上下文：上下文多于一次读取所能读到的数量，其余的未显示。",
     ofFirst: "仅含按名称排序的前 {count} 个上下文",
     removeFailed: "无法从拓扑中移除上下文",
+    removeUnknown: "移除 {context}：结果未知",
     importFailed: "无法导入 Manifest",
     importNoContexts: "所选 JSON 文件中未找到限界上下文。",
     removeContext: "从拓扑中移除",

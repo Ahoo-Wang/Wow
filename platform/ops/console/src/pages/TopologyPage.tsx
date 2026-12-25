@@ -61,12 +61,11 @@ import {
 import { TOPOLOGY_WORDS } from "@/topology/topologyWords.ts";
 import { useTopologyRead } from "@/topology/useTopologyRead.ts";
 import type { TopologySelection } from "@/topology/types.ts";
-import { problemText } from "@/views/parkedCommands.ts";
+import { isUnknownOutcome, problemText } from "@ahoo-wang/wow-console-kit";
 
-interface TopologyError {
-  kind: "load" | "remove" | "import";
-  detail: string | null;
-}
+type TopologyError =
+  | { kind: "remove" | "import"; detail: string | null }
+  | { kind: "removeUnknown"; context: string; detail: string };
 
 function isSelectionVisible(
   sel: TopologySelection | null,
@@ -103,12 +102,8 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
   const [importedRecords, setImportedRecords] = useState<TopologyRecord[] | null>(
     null,
   );
+  const [readError, setReadError] = useState<string | null>(null);
   const [error, setError] = useState<TopologyError | null>(null);
-  const loadFailed = useCallback(
-    (detail: string | null) =>
-      setError(detail === null ? null : { kind: "load", detail }),
-    [],
-  );
   const {
     records: serverRecords,
     reads: serverReads,
@@ -118,7 +113,7 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
     loading,
     load,
     mountedRef,
-  } = useTopologyRead(topology, loadFailed);
+  } = useTopologyRead(topology, setReadError);
   const freshness = useMemo(
     () => topologyFreshnessOf(importedRecords !== null, serverReads, readsUnavailable),
     [importedRecords, serverReads, readsUnavailable],
@@ -648,23 +643,35 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
     async (ctxName: string, reason?: string) => {
       setRemoving(true);
       setError(null);
+      let failed: { cause: unknown } | null = null;
       try {
         const trimmed = reason?.trim();
-        if (trimmed) {
-          await topology.remove(ctxName, trimmed);
-        } else {
-          await topology.remove(ctxName);
-        }
-        if (!mountedRef.current) return;
-        setSelection(null);
-        await load();
+        await (trimmed
+          ? topology.remove(ctxName, trimmed)
+          : topology.remove(ctxName));
       } catch (failure) {
+        failed = { cause: failure };
+      }
+      try {
         if (!mountedRef.current) return;
-        setError({ kind: "remove", detail: problemText(failure) });
-      } finally {
-        if (mountedRef.current) {
-          setRemoving(false);
+        const unknown = failed !== null && isUnknownOutcome(failed.cause);
+        if (failed) {
+          setError(
+            unknown
+              ? {
+                  kind: "removeUnknown",
+                  context: ctxName,
+                  detail: problemText(failed.cause),
+                }
+              : { kind: "remove", detail: problemText(failed.cause) },
+          );
         }
+        if (!failed || unknown) {
+          setSelection(null);
+          await load();
+        }
+      } finally {
+        if (mountedRef.current) setRemoving(false);
       }
     },
     [topology, load, mountedRef],
@@ -687,6 +694,7 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
           setImportedRecords(Array.from(byName.values()));
           setSelection(null);
           setError(null);
+          setReadError(null);
         } else {
           setError({ kind: "import", detail: null });
         }
@@ -722,14 +730,22 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
     }
   };
 
-  const errorTitle =
-    error?.kind === "remove"
-      ? words.removeFailed
-      : error?.kind === "import"
-        ? words.importFailed
-        : words.loadFailed;
-  const errorDetail =
-    error?.detail ?? (error?.kind === "import" ? words.importNoContexts : "");
+  const errors: { title: string; detail: string }[] = [];
+  if (error) {
+    errors.push({
+      title:
+        error.kind === "removeUnknown"
+          ? words.removeUnknown.replace("{context}", error.context)
+          : error.kind === "remove"
+            ? words.removeFailed
+            : words.importFailed,
+      detail:
+        error.detail ?? (error.kind === "import" ? words.importNoContexts : ""),
+    });
+  }
+  if (readError !== null) {
+    errors.push({ title: words.loadFailed, detail: readError });
+  }
 
   return (
     <div
@@ -969,7 +985,10 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
             size="sm"
             disabled={loading}
             aria-label={words.refresh}
-            onClick={() => void load()}
+            onClick={() => {
+              setError(null);
+              void load();
+            }}
           >
             <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
           </Button>
@@ -1104,9 +1123,7 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
       ) : null}
 
       <TopologyStatusBanners
-        hasError={error !== null}
-        errorTitle={errorTitle}
-        errorDetail={errorDetail}
+        errors={errors}
         cutAt={cutAt}
         freshness={freshness}
         words={words}

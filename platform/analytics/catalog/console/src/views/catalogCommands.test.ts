@@ -19,8 +19,9 @@ import {
   WowProblemError,
 } from "@ahoo-wang/wow-client";
 import { commandResultOf } from "@ahoo-wang/wow-client/testing";
+import { problemText } from "@ahoo-wang/wow-console-kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { catalogCommands, problemText } from "./catalogCommands.ts";
+import { catalogCommands } from "./catalogCommands.ts";
 
 interface Sent {
   url: string;
