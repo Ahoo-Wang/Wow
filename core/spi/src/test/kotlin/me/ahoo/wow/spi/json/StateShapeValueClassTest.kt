@@ -283,7 +283,7 @@ class StateShapeValueClassTest {
             Row(OnLines(listOf(BareLines(listOf(small)))), "java.util.List<java.util.List<$sized>>", "[[$json]]"),
             Row(OnPerhaps(BarePerhaps(listOf(small))), "java.util.List<$sized>", "[$json]"),
         )
-        // As an array of the interface itself is: Jackson leaves the type id out of this one alone, a defect.
+        // As an array of the interface itself is: Jackson leaves the type id out of this one alone (#11200).
         shapes(OnArray::class.java to "{held:$sized[]}")
     }
 
@@ -540,6 +540,17 @@ class StateShapeValueClassTest {
 
     class Renamed(val held: List<Offer>)
     class Unwrapped(val held: List<Typed>)
+
+    @JvmInline
+    value class SelfBox(val next: Box<SelfBox>?)
+
+    class OfSelfBox(val held: List<SelfBox>)
+
+    @Test
+    fun `a value class cycling through a generic value class terminates without stack overflow`() {
+        StateJson.shape(OfSelfBox::class.java).assert().isEqualTo("{held:java.util.List<${SelfBox::class.java.name}>}")
+        StateJson.fingerprint(OfSelfBox::class.java).assert().hasSize(16)
+    }
 
     @Test
     fun `a field added behind one changes the fingerprint, and neither its name nor itself does`() {

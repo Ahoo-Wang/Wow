@@ -92,14 +92,24 @@ internal class StateShape(private val mapper: JsonMapper) {
      * The place of a value of [type] at [position], a part of values of the types [around] it, outermost first.
      *
      * A value class is what it is written as ([ValueClasses.writtenAs]), and no level of its own. One may so hold itself,
-     * in a container, since Kotlin compiles no other: the same type is then the place around it. Their positions tell
-     * nothing apart, since what a property's annotations speak of is held by no value class that comes back to itself.
+     * in a container, or through a generic value class ([unwrapping]): the same type is then the place around it, or its
+     * class name where no container stood between. Their positions tell nothing apart, since what a property's
+     * annotations speak of is held by no value class that comes back to itself.
      */
-    private fun placeOf(type: JavaType, position: Position, around: List<JavaType> = emptyList()): Place {
+    private fun placeOf(
+        type: JavaType,
+        position: Position,
+        around: List<JavaType> = emptyList(),
+        unwrapping: Set<JavaType> = emptySet(),
+    ): Place {
         if (position.isWhole) {
             return Place(type, union = null, partsOf(type, position))
         }
-        ValueClasses.writtenAs(type, context)?.let { return placeOf(it, position.held, around) }
+        if (type !in unwrapping) {
+            ValueClasses.writtenAs(type, context)?.let {
+                return placeOf(it, position.held, around, unwrapping + type)
+            }
+        }
         val level = around.lastIndexOf(type)
         return if (level >= 0) {
             Place(type, union = null, parts = emptyList(), levelsUp = around.size - level)

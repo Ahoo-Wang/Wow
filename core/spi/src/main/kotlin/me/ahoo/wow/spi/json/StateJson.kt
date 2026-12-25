@@ -77,9 +77,10 @@ object StateJson {
      *   described, `java.util.List<{...}>`, a map's key as its declared type; an array is its element's shape followed
      *   by `[]`;
      * - a type Jackson writes as a scalar (a custom serializer, `@JsonValue`) is its class name, as is a value class
-     *   over a scalar where the JVM boxes it (`List<Code>`);
-     * - any other value class written as the value it holds ([ValueClasses]) is that value, wherever it is held, and no
-     *   level of its own: `List<Tender>` of `value class Tender(val payment: Payment)` is a list of payments;
+     *   over a non-enum scalar where the JVM boxes it (`List<Code>`); a boxed value class over an enum is `enum(...)`;
+     * - any other value class written as the value it holds ([ValueClasses]) is that value, wherever the JVM keeps its
+     *   type (including when boxed in a container), and no level of its own: `List<Tender>` of
+     *   `value class Tender(val payment: Payment)` is a list of payments;
      * - a type met again inside itself is a back-reference `^n`, `n` levels up, so recursive states terminate. An
      *   object, a container, an array and a polymorphic value are one level each;
      * - a polymorphic value, one that may be written as another class than its declared one, is
