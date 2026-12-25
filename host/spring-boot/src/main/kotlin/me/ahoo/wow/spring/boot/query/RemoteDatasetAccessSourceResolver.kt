@@ -33,12 +33,13 @@ import java.util.Locale
  *
  * Strictly fail-closed, and it says which of two it was:
  *
- * - **Denied**: the owning service denied the source in its answer, or refused the question for who asks it, a
- *   `wow.auth.*` code other than `wow.auth.unavailable`, as this node does for a caller without an identity to send.
- *   `PRIMARY`/`INNER`/`RESTRICT` refuse the query with that code; `LEFT + MASK_COLUMNS` masks the right-side columns
- *   to `NULL`, an array column to an empty array.
- * - **[Undecided][SourceAccessDecision.undecided]**: `wow.auth.unavailable` or any other failure to get an answer (no
- *   node reached, a timeout, an answer that cannot be read). The whole query is refused with its code, whatever the join.
+ * - **Denied**: the owning service denied the source in its answer, or refused the question with a Wow `wow.auth.*`
+ *   code other than `wow.auth.unavailable`, or this node had no caller identity to send. `PRIMARY`/`INNER`/`RESTRICT`
+ *   refuse the query with that code; `LEFT + MASK_COLUMNS` masks the right-side columns to `NULL`, an array column to
+ *   an empty array.
+ * - **[Undecided][SourceAccessDecision.undecided]**: `wow.auth.unavailable`, a codeless proxy/mesh 401/403, or any
+ *   other failure to get an answer (no node reached, a timeout, an answer that cannot be read). The whole query is
+ *   refused with its code, whatever the join.
  */
 @InternalWowApi
 class RemoteDatasetAccessSourceResolver(
@@ -61,10 +62,10 @@ class RemoteDatasetAccessSourceResolver(
                 "Layer 2 access resolve failed closed for ${source.aggregate} (${operation.name}): " +
                     "[${ex.code}] ${ex.message}"
             }
-            return denied(
-                ex.code,
-                undecided = ex.code == FrameworkCodes.AUTH_UNAVAILABLE || !ex.code.startsWith(AUTH_PREFIX),
-            )
+            val undecided = !ex.peerDecided ||
+                ex.code == FrameworkCodes.AUTH_UNAVAILABLE ||
+                !ex.code.startsWith(AUTH_PREFIX)
+            return denied(ex.code, undecided = undecided)
         }
         if (resolved == null) return denied(FrameworkCodes.PEER_UNAVAILABLE, undecided = true)
         return if (resolved.authorized) {

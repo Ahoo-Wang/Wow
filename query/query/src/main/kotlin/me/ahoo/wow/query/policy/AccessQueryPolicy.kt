@@ -357,6 +357,10 @@ fun interface DatasetAccessSourceResolver {
 
     @InternalWowApi
     companion object {
+        /**
+         * Fails closed as a denial ([SourceAccessDecision.undecided] is `false`), so direct engine builds without a
+         * remote resolver still mask `LEFT + MASK_COLUMNS` sources.
+         */
         @JvmField
         val FAIL_CLOSED: DatasetAccessSourceResolver = DatasetAccessSourceResolver { _, _, _ ->
             SourceAccessDecision(authorized = false, predicate = AccessPredicate.Denied)

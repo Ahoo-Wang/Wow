@@ -95,7 +95,7 @@ flowchart LR
   - 作为 `LEFT` 关联时，无权查看的行保留主表记录并将右表列置空（确保主表统计不失真），如需隐藏整行可显式指定 `accessMode: RESTRICT`；
   - 受策略管控来源的 **rollup（汇总）** 仍保持每组一行，仅当调用方有权读取该组内**全部**记录时才显示汇总值（否则 `LEFT` 置空，`INNER`/`RESTRICT` 过滤该行）；
   - `REFERENCE_ONLY` 免去右表访问策略（必须经审批人批准，且禁止输出或引用该来源的任何敏感列）；
-  - 声明式策略随 `wow_catalog` 携带，代码策略在查询时向拥有聚合的服务的任一节点实时询问。没有节点答复时，整个查询被拒绝，通常是 `wow.peer.unavailable`，`LEFT` 关联也一样：只有服务拒绝了调用方，才把它的列置空。缺少访问属性列或由关闭查询引擎节点（`wow.query.enabled: false`）写入的受控表会被目录拒绝，此时请改由拥有服务通过绑定聚合的本地数据集文件提供（[受访问策略约束聚合的行](../guide/datasets#rows-of-an-aggregate-with-an-access-policy)）。
+  - 声明式策略随 `wow_catalog` 携带，代码策略在查询时向拥有聚合的服务的任一节点实时询问。没有节点答复时，整个查询被拒绝，通常是 `wow.peer.unavailable`，`LEFT` 关联也一样：只有服务拒绝了调用方，或本节点没有调用方身份可送，才把它的列置空。缺少访问属性列或由关闭查询引擎节点（`wow.query.enabled: false`）写入的受控表会被目录拒绝，此时请改由拥有服务通过绑定聚合的本地数据集文件提供（[受访问策略约束聚合的行](../guide/datasets#rows-of-an-aggregate-with-an-access-policy)）。
 
 <details>
 <summary>ClickHouse 表达式精度、强类型 JSON 子路径、空值语义、大小写折叠与写入者活跃窗口细节</summary>

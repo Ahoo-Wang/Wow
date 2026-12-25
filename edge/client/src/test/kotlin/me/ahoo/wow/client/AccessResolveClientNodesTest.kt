@@ -187,4 +187,56 @@ class AccessResolveClientNodesTest {
                 .assert().isEqualTo("insights-service")
         }
     }
+
+    @Test
+    fun `a codeless proxy 401 or 403 should keep its auth code while marking peerDecided false (#10683)`() = runTest {
+        listOf(
+            401 to FrameworkCodes.AUTH_UNAUTHENTICATED,
+            403 to FrameworkCodes.AUTH_FORBIDDEN,
+        ).forEach { (status, expectedCode) ->
+            FakePeer().reply(Reply(status, mapOf("Content-Type" to "text/plain"), "proxy".toByteArray())).use { proxy ->
+                assertThrows<AccessResolveException> { clientOf(ListedNodes(listOf(proxy.base))).ask() }.also {
+                    it.status.assert().isEqualTo(status)
+                    it.code.assert().isEqualTo(expectedCode)
+                    it.peerDecided.assert().isFalse()
+                }
+            }
+            FakePeer().reply(refusal(status, expectedCode)).use { peer ->
+                assertThrows<AccessResolveException> { clientOf(ListedNodes(listOf(peer.base))).ask() }.also {
+                    it.status.assert().isEqualTo(status)
+                    it.code.assert().isEqualTo(expectedCode)
+                    it.peerDecided.assert().isTrue()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `an undecided wow_auth_unavailable result should never be cached and should evict prior entries (#10683)`() =
+        runTest {
+            val cachedAllowed = Reply(
+                200,
+                mapOf("Content-Type" to "application/json"),
+                """{"results":[{"aggregate":"docs.document","authorized":true,"predicate":{"type":"allowed"},"policyVersion":"v1","ttlSeconds":20}]}"""
+                    .toByteArray(),
+            )
+            val authUnavailable = Reply(
+                200,
+                mapOf("Content-Type" to "application/json"),
+                """{"results":[{"aggregate":"docs.document","authorized":false,"denyCode":"${FrameworkCodes.AUTH_UNAVAILABLE}","policyVersion":"v1","ttlSeconds":20}]}"""
+                    .toByteArray(),
+            )
+            FakePeer().reply(authUnavailable, cachedAllowed).use { node ->
+                val client = clientOf(ListedNodes(listOf(node.base)))
+                val first = client.ask()
+                first.authorized.assert().isFalse()
+                first.denyCode.assert().isEqualTo(FrameworkCodes.AUTH_UNAVAILABLE)
+                client.cacheSize().assert().isEqualTo(0)
+
+                // Second call hits the peer instead of reusing the transient AUTH_UNAVAILABLE blip.
+                client.ask().authorized.assert().isTrue()
+                node.taken.assert().hasSize(2)
+                client.cacheSize().assert().isEqualTo(1)
+            }
+        }
 }

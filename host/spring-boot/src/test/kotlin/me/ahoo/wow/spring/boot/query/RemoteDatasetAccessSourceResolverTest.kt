@@ -108,6 +108,16 @@ class RemoteDatasetAccessSourceResolverTest {
                 resolver.resolve(alice, source, QueryType.LIST).assert().describedAs(code)
                     .isEqualTo(SourceAccessDecision(false, AccessPredicate.Denied, code, undecided))
             }
+            // Codeless proxy/mesh 401/403 (peerDecided = false) must stay undecided so LEFT sources are never masked.
+            listOf(
+                401 to FrameworkCodes.AUTH_UNAUTHENTICATED,
+                403 to FrameworkCodes.AUTH_FORBIDDEN,
+            ).forEach { (status, code) ->
+                coEvery { client.resolve(alice, any()) } throws
+                    AccessResolveException(status, code, "proxy", peerDecided = false)
+                resolver.resolve(alice, source, QueryType.LIST).assert().describedAs("proxy $status")
+                    .isEqualTo(SourceAccessDecision(false, AccessPredicate.Denied, code, undecided = true))
+            }
         }
 
     @Test

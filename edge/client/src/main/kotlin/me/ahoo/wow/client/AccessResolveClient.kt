@@ -151,7 +151,26 @@ class AccessResolveException(
     val code: String,
     message: String,
     cause: Throwable? = null,
-) : RuntimeException(message, cause)
+) : RuntimeException(message, cause) {
+    /**
+     * Whether [code] came from an owning peer's Wow problem response or this client's own identity check, rather than
+     * a transport failure, a missing or malformed answer, or a codeless proxy/mesh 401/403 (`serviceCode == null`).
+     */
+    @property:InternalWowApi
+    var peerDecided: Boolean = true
+        private set
+
+    @InternalWowApi
+    constructor(
+        status: Int?,
+        code: String,
+        message: String,
+        cause: Throwable? = null,
+        peerDecided: Boolean,
+    ) : this(status, code, message, cause) {
+        this.peerDecided = peerDecided
+    }
+}
 
 /**
  * Layer 2 internal client for `POST /wow/internal/access/resolve` with a bounded short-TTL fail-closed cache keyed by
@@ -268,21 +287,29 @@ class AccessResolveClient(
                         status = null,
                         code = FrameworkCodes.PEER_UNAVAILABLE,
                         message = "Upstream response omitted aggregate ${req.aggregate}.",
+                        peerDecided = false,
                     )
                 val key = CacheKey(digest, req.aggregate, req.queryType, req.policyVersion)
-                if (resolved.ttlSeconds > 0 && maxCacheTtl.isPositive()) {
-                    val effectiveTtl = minOf(resolved.ttlSeconds.seconds, maxCacheTtl)
-                    if (cache.size >= maxCacheEntries) {
-                        evictExpiredOrOldest(afterFetch)
-                    }
-                    cache[key] = CacheEntry(resolved, afterFetch + effectiveTtl)
-                } else {
-                    cache.remove(key)
-                }
+                cacheResult(key, resolved, afterFetch)
                 results[req.aggregate] = resolved
             }
         }
         return results
+    }
+
+    private fun cacheResult(key: CacheKey, resolved: AccessResolveResult, now: ComparableTimeMark) {
+        val cacheable = (resolved.authorized || resolved.denyCode != FrameworkCodes.AUTH_UNAVAILABLE) &&
+            resolved.ttlSeconds > 0 &&
+            maxCacheTtl.isPositive()
+        if (cacheable) {
+            val effectiveTtl = minOf(resolved.ttlSeconds.seconds, maxCacheTtl)
+            if (cache.size >= maxCacheEntries) {
+                evictExpiredOrOldest(now)
+            }
+            cache[key] = CacheEntry(resolved, now + effectiveTtl)
+        } else {
+            cache.remove(key)
+        }
     }
 
     /** Removes all cached entries. */
@@ -380,6 +407,7 @@ class AccessResolveClient(
                 status = problem.status,
                 code = code,
                 message = "Upstream ${nodes.name} refused access resolve with HTTP ${problem.status} ($code).",
+                peerDecided = problem.serviceCode != null,
             )
         }
         val unanswered = cause is HttpTimeoutException && cause !is HttpConnectTimeoutException
@@ -393,8 +421,13 @@ class AccessResolveClient(
         return unavailable(message, cause)
     }
 
-    private fun unavailable(message: String, cause: Throwable? = null) =
-        AccessResolveException(status = null, code = FrameworkCodes.PEER_UNAVAILABLE, message = message, cause = cause)
+    private fun unavailable(message: String, cause: Throwable? = null) = AccessResolveException(
+        status = null,
+        code = FrameworkCodes.PEER_UNAVAILABLE,
+        message = message,
+        cause = cause,
+        peerDecided = false,
+    )
 
     /** The nodes of [target]: those listed for its context, else for its service; refused when neither lists one. */
     @Suppress("ThrowsCount") // Each way a target has no node to ask is its own refusal.
@@ -432,6 +465,7 @@ class AccessResolveClient(
                 code = FrameworkCodes.PEER_UNAVAILABLE,
                 message = "Invalid JSON response from $from: ${ex.message}",
                 cause = ex,
+                peerDecided = false,
             )
         }
         val array = root.get("results")?.takeIf { it.isArray }
@@ -439,6 +473,7 @@ class AccessResolveClient(
                 status = HTTP_OK,
                 code = FrameworkCodes.PEER_UNAVAILABLE,
                 message = "Response from $from is missing 'results' array.",
+                peerDecided = false,
             )
         val out = LinkedHashMap<AggregateType, AccessResolveResult>(array.size())
         for (node in array) {
@@ -466,6 +501,7 @@ class AccessResolveClient(
                     code = FrameworkCodes.PEER_UNAVAILABLE,
                     message = "Invalid AccessResolveResult from $from: ${ex.message}",
                     cause = ex,
+                    peerDecided = false,
                 )
             }
             out[item.aggregate] = item
