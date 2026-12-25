@@ -32,7 +32,8 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ownOrObjectTypes
 /**
  * Who holds the values a class reads, as a refusal says it: [who] and the verb ([hold]), when a name is read as it was
  * ([rule]), and what to do for any other shape ([wayOut]). Whether a field [added][judgesAdded] to a class Jackson does not
- * read plainly is refused is asked of an event alone: of a command it is #10339.
+ * read plainly is refused is asked of an event alone: a field added to a scheduled command carries a rollout notice
+ * instead ([TIMERS_LEAVE_OUT], #10339).
  */
 internal data class HeldBy(
     val who: String,
@@ -334,9 +335,10 @@ private fun readsApart(schema: Any?, defs: Map<String, Any?>): Boolean =
 /** The mark of a stored name that a baseline does not say is a former one ([isWarned]). */
 private const val ASSUMED_FORMER = "taken for a name that"
 
-/** Whether [BaselineGate] warns of this change when it records it, whatever kind it is. */
+/** Whether [BaselineGate] warns of this change when it records it or fails a stale baseline, whatever kind it is. */
 internal val ManifestChange.isWarned: Boolean
-    get() = SNAPSHOTS_STAY in description || ASSUMED_FORMER in description || DERIVED_NAME_CHANGED in description
+    get() = SNAPSHOTS_STAY in description || ASSUMED_FORMER in description ||
+        DERIVED_NAME_CHANGED in description || TIMERS_LEAVE_OUT in description
 
 private const val LOST = "neither reads nor names as given up, so its value is lost without a word"
 private const val AMONG_OTHERS = "reads among any other names now (an any-setter), no longer as the property it was"

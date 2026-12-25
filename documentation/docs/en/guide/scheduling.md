@@ -74,7 +74,7 @@ Any saga handler can schedule or cancel timers on a target aggregate via `contex
 - **At-least-once, never early, decided once:** Polled within `wow.timers.poll-interval` (`1 s` default) and stamped with deterministic request ID `wow:timer#slot` (accessible on `command.schedule`), inheriting the scheduling commit's caller scope and causation.
 - **State-guarded rejections:** If the target rejects a fired command (e.g., an already-paid order rejecting `CancelOrder`), the timer settles cleanly with no retry and no `@OnRejected`.
 - **Retries & parking:** Technical send failures retry up to `wow.timers.max-attempts` (`10` default, exponential backoff) before parking under `wow.timers.sends` for operator action ([Parked aggregates](./failures#parked-aggregates); busy targets retry after `1 s` without spending attempts). Deleting an aggregate cancels its pending schedules automatically.
-- **Rolling upgrades:** Stored scheduled commands read leniently (unknown properties dropped). Avoid scheduling commands with brand-new fields until older nodes finish rolling out ([Upgrades](../operate/upgrades#your-code-the-contract)).
+- **Rolling upgrades:** Stored scheduled commands read leniently (unknown properties dropped) both when an older node sets a timer and when it fires one (and a timer firing into another context's older node is rejected at intake); when a command scheduled by this service's Manifest gains a field, `checkWowManifest` and `updateWowManifestBaseline` print a rollout notice. Avoid scheduling commands with brand-new fields until older nodes finish rolling out ([Upgrades](../operate/upgrades#your-code-the-contract)).
 
 ## Run a recurring job {#run-a-recurring-job}
 

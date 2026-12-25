@@ -69,19 +69,22 @@ internal object BaselineGate {
             result.render() + lineOf(recorded.line, version, allowed) + driftText(differences, text, baseline.name, update),
         )
         val within = result.breaking.takeUnless { allowed }.orEmpty()
-        // The unreadable changes last, so that what the update records them with is the failure's last word.
+        // Blocking failures first (unreadable after breaking), followed by any non-blocking warnings.
         check(result.unreadable.isEmpty() && within.isEmpty()) {
             within.takeIf { it.isNotEmpty() }?.let {
                 breaks("The Manifest of $owner has", it, recorded.line, version) +
                     "Keep the contract (keep the field optional, keep a renamed command's old name as an alias and " +
                     "an event's name, add a new event beside the old one); a break needs the service's next major " +
                     "version, then run $update.\n"
-            }.orEmpty() + unreadableText("The Manifest of $owner has", result.unreadable, update)
+            }.orEmpty() +
+                unreadableText("The Manifest of $owner has", result.unreadable, update) +
+                warnedText(result.changes, shown = within + result.unreadable)
         }
         if (differences != null) {
             error(
                 stale(owner, result, recorded.line, built.line, report.name, update) +
-                    BaselineDifferences.message(differences, baseline.name, report.name, update),
+                    BaselineDifferences.message(differences, baseline.name, report.name, update) +
+                    warnedText(result.changes, leadingNewline = differences.isEmpty()),
             )
         }
         return result.additive.size
@@ -112,6 +115,18 @@ internal object BaselineGate {
         update: String,
     ): String = differences?.let { BaselineDifferences.report(it, baseline, update) }.orEmpty() +
         text.takeIf { it.isNotEmpty() }?.let { FrameworkText.report(it, baseline, update) }.orEmpty()
+
+    /** The lines of the [changes] the gate warns of not already in [shown], under a heading, empty when none. */
+    private fun warnedText(
+        changes: List<ManifestChange>,
+        shown: List<ManifestChange> = emptyList(),
+        leadingNewline: Boolean = false,
+    ): String {
+        val warned = changes.filter { it.isWarned && it !in shown }
+        if (warned.isEmpty()) return ""
+        val lead = if (leadingNewline) "\nWarnings:\n" else "Warnings:\n"
+        return lead + warned.joinToString("") { "  - ${it.path}: ${it.description}\n" }
+    }
 
     /** The lead of the failure of a baseline that does not record what the build would: what the comparison found. */
     private fun stale(

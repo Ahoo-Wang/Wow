@@ -307,7 +307,7 @@ class ScheduledCommandCompatibilityTest {
         }
     }
 
-    /** #10339's question, not this rule's: a node of the release before may drop the field of a timer it reads. */
+    /** Adding a field is not UNREADABLE; its rollout notice is tested in [ScheduledFieldAddedTest] (#10339). */
     @Test
     fun `adding an optional field or tightening a constraint on a scheduled command should not be UNREADABLE`() {
         val optionalNonNull = scheduledBaseline.def(

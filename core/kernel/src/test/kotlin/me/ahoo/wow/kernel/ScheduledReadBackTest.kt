@@ -185,4 +185,17 @@ class ScheduledReadBackTest {
             failure.assert().isInstanceOf(Misuse.Argument::class.java)
             failure!!.message.assert().contains("test.order.Fragile", "at shown").doesNotContain("not shown")
         }
+
+    @Test
+    fun `a SetSchedule carrying a property the command class does not know commits without it (#10339)`() = runTest {
+        kernel.execute(model, Command("c-0", "r-0", ref, Place(Note("placed"))))
+        val newer = JsonNodeFactory.instance.objectNode().put("text", "hi").put("extra", "newer-node-value")
+
+        val committed = setSchedule("r-1", "test.order.Note", newer) as CommandOutcome.Committed
+
+        committed.stream.events.single { it.name == Schedules.SCHEDULE_SET }.body.assert()
+            .contains(""""command":{"text":"hi"}""")
+            .doesNotContain("extra")
+            .doesNotContain("newer-node-value")
+    }
 }

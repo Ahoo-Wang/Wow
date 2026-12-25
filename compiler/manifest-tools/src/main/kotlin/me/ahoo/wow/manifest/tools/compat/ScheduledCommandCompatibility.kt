@@ -26,26 +26,35 @@ import me.ahoo.wow.spi.SystemCommandGroups
 // (`wow_timer__<context>__<aggregate>`) and later decoded by `ContextTimers` via `ClusterCodec.storedCommand` (#8482).
 
 /**
- * The commands the baseline Manifest may have persisted in pending timers: every command referenced by any aggregate's
+ * The notice a field added to a scheduled command's body carries (#10339): [BaselineGate] prints it in the report and
+ * on the console without failing an otherwise additive change.
+ */
+internal const val TIMERS_LEAVE_OUT =
+    "until every node runs this release, an earlier one that sets or fires a timer of this command drops the value " +
+        "(or rejects it when a timer fires into another context) instead of applying it: finish the rollout before " +
+        "anything schedules it with the new value"
+
+/**
+ * The commands [manifest] may have persisted in pending timers: every command referenced by any aggregate's
  * `schedules` (`@OnCommand(schedules)`) or any subscription's `schedules` (`@Sends(schedules)`, including `@OnSchedule`
  * jobs), resolved to its wire name where known, and by its class where it has no one name: a command class several
  * aggregates take is a definition of each, and the reference names the class's own.
  */
-internal class ScheduledCommands(private val baseline: Manifest, peers: List<Manifest>) {
+internal class ScheduledCommands(private val manifest: Manifest, peers: List<Manifest>) {
     private val names: Set<String>
     private val classes: Set<String>
 
     init {
         val systemCommands = SystemCommandGroups.SENT_BY_A_SAGA.namesByClass
-        val recorded = CommandReferences(listOf(baseline), systemCommands)
+        val recorded = CommandReferences(listOf(manifest), systemCommands)
         val peerNames = CommandReferences(peers, systemCommands)
         val resolvedNames = hashSetOf<String>()
         val unnamedClasses = hashSetOf<String>()
-        baseline.contexts.forEach { context ->
+        manifest.contexts.forEach { context ->
             val refs = context.aggregates.flatMap { it.schedules.orEmpty() } +
                 context.subscriptions.flatMap { it.schedules.orEmpty() }
             refs.forEach { ref ->
-                val name = recorded.wireNameOf(ref, baseline.defs) ?: peerNames.wireNameOf(ref, baseline.defs)
+                val name = recorded.wireNameOf(ref, manifest.defs) ?: peerNames.wireNameOf(ref, manifest.defs)
                 if (name != null) {
                     resolvedNames += name
                 } else if (Manifest.isSchemaRef(ref)) {
@@ -58,7 +67,7 @@ internal class ScheduledCommands(private val baseline: Manifest, peers: List<Man
     }
 
     /** The class of the definition [ref] refers to; the reference itself when the definition names none. */
-    private fun classOf(ref: String): String = schemaClassName(ref, baseline.defs) ?: ref
+    private fun classOf(ref: String): String = schemaClassName(ref, manifest.defs) ?: ref
 
     /** Whether pending timers may hold a stored body of [command] of the aggregate [scope] (`context.aggregate`). */
     fun isScheduled(scope: String, command: CommandManifest): Boolean {
@@ -75,6 +84,10 @@ internal class ScheduledCommands(private val baseline: Manifest, peers: List<Man
  */
 internal fun Changes.isStored(scope: String, command: CommandManifest): Boolean =
     scheduled.isScheduled(scope, command) || "$scope.${command.name}" in storedCommands
+
+/** Whether the current build schedules [command] of aggregate [scope], null for context-own commands (#10339). */
+internal fun Changes.isScheduledNow(scope: String?, command: CommandManifest): Boolean =
+    scope != null && scheduledNow.isScheduled(scope, command)
 
 /** How a refusal names a command whose body timers store, and the timers that hold it under a name. */
 private class TimerWords(val command: String, val timers: String)
@@ -135,8 +148,8 @@ internal fun Changes.compareScheduledCommandAliases(
  * `@Upgrade`, so what it reads is fixed for good, by the rule that fixes an event's at its revision ([EventRead], #10338):
  * a stored name, one the baseline records as lost among them ([StoredCommand]), is read as it was, given up by its class,
  * or taken over by one new property. A narrowing and a new required field leave those timers unreadable as well (#8482,
- * #8943). What breaks clients alone, the comparison of the body as an input reports. Whether a field may be added is not
- * asked here (#10339).
+ * #8943). What breaks clients alone, and the rollout notice when a currently scheduled command's body gains a field
+ * (#10339), are reported by the comparison of the body as an input.
  */
 internal fun Changes.compareScheduledCommandSchema(
     path: String,

@@ -161,14 +161,16 @@ class ManifestCompatibilityFunctionalTest {
         runner("check").buildAndFail().output.assert().contains(
             "The Manifest baseline of project ':' does not record the Manifest this build produces",
             "run updateWowManifestBaseline of project ':', review the diff and commit it",
-        )
+        ).doesNotContain("finish the rollout")
         report.readText().assert().contains(
             "Manifest against its baseline: 0 unreadable, 0 breaking, 2 additive",
             "ADDITIVE contexts[shop].aggregates[cart].commands[AddItem].schema.note: optional field added",
             "ADDITIVE contexts[shop].aggregates[cart].events[ItemAdded].schema.at: optional field added",
-        )
-        runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
-            .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        ).doesNotContain("finish the rollout")
+        val addedUnscheduled = runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
+        addedUnscheduled.task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        addedUnscheduled.output.assert().doesNotContain("finish the rollout")
+        File(projectDir, "build/wow/manifest-baseline.txt").readText().assert().doesNotContain("finish the rollout")
 
         // A property with a default that is not null: a node of the release before refuses the command a newer node
         // admitted during a rollout, so within the line it is added only as nullable (#7534).
@@ -445,14 +447,23 @@ class ManifestCompatibilityFunctionalTest {
             "pending timers holding shop.order.CancelOrder",
         )
 
-        // #8837: a field removed from the scheduled CancelOrder keeps its name in the baseline (storedCommands)...
+        // #8837, #10339: a field added to the scheduled CancelOrder prints one rollout notice in the report and on the
+        // console without failing the update, and removing it later keeps its name in the baseline (storedCommands)...
         val event = "val orderId: String, val count: String? = null"
         val revised = { cancelFields: String, reading: String ->
             writeOrder(cancelFields, event, revision = 2, includeUpgrade = true, line = named, cancelReading = reading)
         }
+        val notice = "contexts[shop].aggregates[order].commands[CancelOrder].schema.note: optional field added; " +
+            "until every node runs this release, an earlier one that sets or fires a timer of this command drops the " +
+            "value (or rejects it when a timer fires into another context) instead of applying it: finish the rollout " +
+            "before anything schedules it with the new value"
         revised("val reason: String, val note: String? = null", "")
-        runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
-            .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        runner("check").buildAndFail().output.assert().contains("Warnings:\n  - $notice")
+        File(projectDir, "build/wow/manifest-compatibility.txt").readText().assert().contains("ADDITIVE $notice")
+        val addedScheduled = runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
+        addedScheduled.task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        addedScheduled.output.assert().contains(notice)
+        File(projectDir, "build/wow/manifest-baseline.txt").readText().assert().contains("ADDITIVE $notice")
         build.writeText(build.readText().replace("""version = "4.0.0"""", """version = "5.0.0""""))
         // (#10338) ...once its class names it: the timers stored before hold a value no flag lets it drop unsaid.
         revised("val reason: String", "")

@@ -349,7 +349,9 @@ object ManifestTools {
      * [Baseline.allowsBreaking]), listing each; and when the baseline is not the Manifest this build produces, its
      * version aside, or not of the service's major: every change is recorded, so the baseline's diff in review shows
      * what the clients will see. That last failure names the paths of the baseline its record would rewrite, whether or
-     * not a classified change explains them ([BaselineDifferences], #9029), and [report] lists every one of them. The
+     * not a classified change explains them ([BaselineDifferences], #9029), and [report] lists every one of them. Any
+     * failing check also prints warned notices ([ManifestChange.isWarned], such as snapshot rewrites, earlier-generator
+     * aliases, and scheduled commands gaining a field, #10339) under `Warnings:` when not already listed as blocking. The
      * framework's own text ([FrameworkText]: its error codes' descriptions and retry advice, the words of its `wow.*`
      * schemas) is left out of that equality: a baseline that differs in it alone passes, and [report]
      * lists those paths, which the next record rewrites. Each failure names `updateWowManifestBaseline`: an unreadable change's names first
@@ -383,8 +385,10 @@ object ManifestTools {
      * the person's word that that history is given up (#8431): each one it records is told to [warn], by its path, and
      * to [report]. Neither flag stands for the other, and neither records a change to what a stored event reads at its
      * revision, or a command that timers hold (#10338). [warn] is also told of each field added to a state that the stored
-     * snapshots stay without and a query then misses, with the state revision that has them written again (#10332), and
-     * of each stored name that an earlier generator's baseline does not say was read by `@JsonAlias` already (#10338).
+     * snapshots stay without and a query then misses, with the state revision that has them written again (#10332), of
+     * each field added to a command the current build schedules that an earlier node leaves out until the rollout
+     * finishes (#10339), and of each stored name that an earlier generator's baseline does not say was read by
+     * `@JsonAlias` already (#10338).
      * [classpath] is the class path the Manifest was merged from, read as [checkCompatibility] reads it.
      * [BaselineGate] runs it.
      */
