@@ -52,6 +52,8 @@ import me.ahoo.wow.spi.auth.Authorization
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
+import java.math.BigDecimal
+import java.math.BigInteger
 import java.util.UUID
 import kotlin.reflect.typeOf
 import ch.qos.logback.classic.Level as LogLevel
@@ -64,6 +66,8 @@ import ch.qos.logback.classic.Level as LogLevel
  */
 class ServiceRoutesTest {
     data class Note(val text: String)
+
+    data class Offer(val price: BigDecimal, val anything: Any? = null)
 
     enum class Level { LOW, HIGH }
 
@@ -127,6 +131,11 @@ class ServiceRoutesTest {
                             route = RouteManifest("POST", "/$CONTEXT/notes"),
                             request = Manifest.refSchema("Note"),
                         ),
+                        ServiceRouteManifest(
+                            name = "offer",
+                            route = RouteManifest("POST", "/$CONTEXT/offers"),
+                            request = Manifest.refSchema("Offer"),
+                        ),
                     ),
                 ),
             ),
@@ -135,6 +144,7 @@ class ServiceRoutesTest {
 
     /** What the compiler generates for the two routes, by hand. */
     private val notes = mutableListOf<String>()
+    private val offers = mutableListOf<Offer>()
     private val handlers = listOf(
         handler("summary") { call, request ->
             val day = request.path("day", String::class)
@@ -175,6 +185,10 @@ class ServiceRoutesTest {
         },
         handler("addNote") { _, request ->
             notes += request.body<Note>(typeOf<Note>()).text
+            Unit
+        },
+        handler("offer") { _, request ->
+            offers += request.body<Offer>(typeOf<Offer>())
             Unit
         },
     )
@@ -547,6 +561,23 @@ class ServiceRoutesTest {
         val body = checkNotNull(refused.body)
         body["code"].asString().assert().isEqualTo(FrameworkCodes.ROUTE_MALFORMED)
         body["detail"].asString().assert().isEqualTo("The body does not read as the route's request")
+    }
+
+    @Test
+    fun `a decimal's exponent in a route body should count as the digits it stands for`() {
+        node.post("/$CONTEXT/offers", """{"price":1e3,"anything":1e999}""").status.assert().isEqualTo(204)
+        offers.single().assert().isEqualTo(Offer(BigDecimal("1000"), BigInteger.TEN.pow(999)))
+        for (offer in listOf(""""price":1e1000""", """"price":1,"anything":[1e1000]""", """"price":1e2147483647""")) {
+            val body = "{$offer}"
+            val refused = node.post("/$CONTEXT/offers", body)
+            refused.status.assert().describedAs(body).isEqualTo(400)
+            val problem = checkNotNull(refused.body)
+            problem["code"].asString().assert().isEqualTo(FrameworkCodes.ROUTE_MALFORMED)
+            problem["violations"].toList().map { it["path"].asString() to it["code"].asString() }.assert()
+                .containsExactly("body" to FrameworkCodes.ROUTE_MALFORMED)
+            problem["detail"].asString().assert().isEqualTo("The body does not read as the route's request")
+        }
+        offers.assert().hasSize(1)
     }
 
     private companion object {

@@ -27,10 +27,16 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertTimeoutPreemptively
 import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.util.StdConverter
 import java.math.BigDecimal
+import java.time.Duration
 import java.time.Instant
+
+private typealias FiveLevels<T> = NegativeScalesTest.Level<
+    NegativeScalesTest.Level<NegativeScalesTest.Level<NegativeScalesTest.Level<NegativeScalesTest.Level<T>>>>,
+    >
 
 /** Wherever Wow's JSON writes a decimal of negative scale that it reads back, [NegativeScales] finds it (#10418). */
 class NegativeScalesTest {
@@ -61,6 +67,18 @@ class NegativeScalesTest {
     data class Renamed(@get:JsonProperty("p") @param:JsonProperty("p") val price: BigDecimal)
     data class Unwrapped(@get:JsonUnwrapped val plain: Plain)
     data class Tree(val price: BigDecimal?, val children: List<Tree> = emptyList())
+    data class NetAndGross(val net: Plain, val gross: Plain)
+    data class TwoLists(val a: List<BigDecimal>, val b: List<BigDecimal>)
+    data class LinesAndTotal(val lines: List<Plain>, val total: Plain)
+    data class Node(val left: Node? = null, val right: Node? = null, val value: BigDecimal? = null)
+
+    /** Two classes that hold each other: whichever is looked at first, the other is met within it. */
+    data class Folder(val parent: Folder? = null, val files: List<File> = emptyList(), val last: File? = null)
+    data class File(val folder: Folder? = null, val copyOf: File? = null, val size: BigDecimal? = null)
+
+    /** Each level holds the next one eight times: 2^30 ways lead to the last. */
+    data class Level<T>(val a: T, val b: T, val c: T, val d: T, val e: T, val f: T, val g: T, val h: T)
+    data class Deep(val top: FiveLevels<FiveLevels<Name>>?)
 
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
     @JsonSubTypes(JsonSubTypes.Type(Card::class, name = "card"), JsonSubTypes.Type(Cash::class, name = "cash"))
@@ -137,6 +155,48 @@ class NegativeScalesTest {
             found(whole).assert().describedAs("$index: ${whole.javaClass.simpleName} of 1000").isFalse()
             found(of(BigDecimal("2.50"))).assert().isFalse()
         }
+    }
+
+    @Test
+    fun `a decimal should be found in each member of a type its class holds more than once`() {
+        val clean = Plain(BigDecimal.ONE)
+        val held = listOf<(BigDecimal) -> Any>(
+            { NetAndGross(clean, Plain(it)) },
+            { NetAndGross(Plain(it), clean) },
+            { TwoLists(emptyList(), listOf(it)) },
+            { TwoLists(listOf(it), emptyList()) },
+            { LinesAndTotal(emptyList(), Plain(it)) },
+            { LinesAndTotal(listOf(clean, Plain(it)), clean) },
+        )
+        held.forEachIndexed { index, of ->
+            found(of(E3)).assert().describedAs("$index: ${of(E3)}").isTrue()
+            found(of(BigDecimal("1000"))).assert().describedAs("$index").isFalse()
+        }
+    }
+
+    @Test
+    fun `a decimal should be found wherever a type that holds itself has it`() {
+        val held = listOf<(BigDecimal) -> Any>(
+            { Node(value = it) },
+            { Node(left = Node(value = it)) },
+            { Node(right = Node(value = it)) },
+            { Node(left = Node(right = Node(left = Node(value = it)))) },
+            { Node(left = Node(value = BigDecimal.ONE), right = Node(left = Node(right = Node(value = it)))) },
+            { Folder(last = File(size = it)) },
+            { Folder(files = listOf(File(), File(copyOf = File(size = it)))) },
+            { Folder(parent = Folder(last = File(folder = Folder(files = listOf(File(size = it)))))) },
+            { File(copyOf = File(folder = Folder(parent = Folder(last = File(size = it))))) },
+        )
+        held.forEachIndexed { index, of ->
+            // Each by a probe of its own: what is told of a class does not rest on the one asked before it.
+            NegativeScales(StateJson.mapper).isIn(of(E3)).assert().describedAs("$index: ${of(E3)}").isTrue()
+            NegativeScales(StateJson.mapper).isIn(of(BigDecimal("1000"))).assert().describedAs("$index").isFalse()
+        }
+    }
+
+    @Test
+    fun `a type reached in many ways should be looked at once for each member`() {
+        assertTimeoutPreemptively(Duration.ofSeconds(20)) { found(Deep(null)).assert().isFalse() }
     }
 
     @Test

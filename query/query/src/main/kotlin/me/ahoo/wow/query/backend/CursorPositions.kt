@@ -21,8 +21,8 @@ import me.ahoo.wow.query.resolve.withinStoredDigits
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.json.query.QueryProtocolJson
 import tools.jackson.databind.JsonNode
-import tools.jackson.databind.node.JsonNodeFactory
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.nio.ByteBuffer
@@ -76,14 +76,14 @@ private object ExactCursorPositionCodec : CursorPositionCodec {
         val values = position.values.map { value ->
             when (value) {
                 null, is String, is Boolean -> value
-                // A node keeps its exponent, where WowJson would write its every digit into the token (#10418).
-                is BigDecimal -> JsonNodeFactory.instance.numberNode(value.requireStoredDigits())
+                is BigDecimal -> value.requireStoredDigits()
                 is Int, is Long -> BigDecimal.valueOf((value as Number).toLong())
                 is BigInteger -> BigDecimal(value).requireStoredDigits()
                 else -> throw IllegalArgumentException("Cursor values must be JSON scalars.")
             }
         }
-        return WowJson.mapper.writeValueAsBytes(values)
+        // A decimal's exponent kept, where WowJson would write its every digit into the token (#10418).
+        return QueryProtocolJson.mapper.writeValueAsBytes(values)
     }
 
     override fun decode(payload: ByteArray, size: Int): CursorPosition {

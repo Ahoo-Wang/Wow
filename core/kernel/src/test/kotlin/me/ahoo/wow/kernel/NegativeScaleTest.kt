@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.kernel
 
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonProperty
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
@@ -65,6 +67,50 @@ class NegativeScaleTest {
     class Judge
     data class Judged(val seen: List<String>)
 
+    data class Side(val left: Side? = null, val right: Side? = null, val price: BigDecimal? = null)
+
+    /** Members of one type each, the first of which holds no decimal of negative scale. */
+    data class Twice(
+        val net: Line,
+        val gross: Line,
+        val first: List<BigDecimal>,
+        val second: List<BigDecimal>,
+        val lines: List<Line>,
+        val total: Line,
+        val tree: Side,
+    )
+
+    data class Record(val price: BigDecimal)
+    data class Recorded(val price: BigDecimal)
+
+    /** What a sourcing function computes of [Recorded], each decimal of negative scale in a later member of its type. */
+    class Ledger {
+        var held: Twice? = null
+    }
+
+    /** A command as code builds it in process: what a request's body never holds, or its JSON does not give back. */
+    class SetPrice(
+        val price: BigDecimal,
+        @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String? = null,
+        @get:JsonIgnore val source: String? = null,
+    ) {
+        val label: String get() = "price $price"
+    }
+
+    /** Its secret is a decimal, which Wow's JSON writes nowhere but in a command's body. */
+    data class SetLimit(@param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val limit: BigDecimal)
+
+    /** Nothing reads it back: its class gives no value for [by]. */
+    class SetPriceBy(val price: BigDecimal, private val by: String) {
+        fun told(): String = "$by $price"
+    }
+
+    data class PriceSet(val price: BigDecimal, val note: String)
+
+    class Product {
+        var price: BigDecimal = BigDecimal.ZERO
+    }
+
     class Account {
         var amounts: Amounts? = null
         var total: BigDecimal = BigDecimal.ZERO
@@ -86,6 +132,43 @@ class NegativeScaleTest {
         // Computed, not read: a sum that strips its zeros has a negative scale, whatever form its event came in.
         evolve<Added> { total = total.add(it.amount).stripTrailingZeros() }
         evolve<Judged> { }
+    }
+
+    private val ledger = aggregate<Ledger>("bank", "ledger") {
+        initial { Ledger() }
+        decide<Record>(Creation.ALLOWED) { _, command -> Decision.events(Recorded(command.price)) }
+        decide<Judge> { state, _ -> Decision.events(Judged(listOf(state.held.toString()))) }
+        evolve<Recorded> {
+            val clean = Line(it.price)
+            val stripped = Line(it.price.stripTrailingZeros())
+            held = Twice(
+                net = clean,
+                gross = stripped,
+                first = emptyList(),
+                second = listOf(stripped.price),
+                lines = listOf(clean),
+                total = stripped,
+                tree = Side(left = Side(price = it.price), right = Side(right = Side(price = stripped.price))),
+            )
+        }
+        evolve<Judged> { }
+    }
+
+    private val product = aggregate<Product>("bank", "product") {
+        initial { Product() }
+        // As a command function says "nothing changes": by `equals`, which tells `1E+3` from `1000`.
+        decide<SetPrice>(Creation.ALLOWED) { state, command ->
+            if (command.price == state.price) {
+                Decision.NoOp
+            } else {
+                Decision.events(PriceSet(command.price, "${command.pin} ${command.source} ${command.label}"))
+            }
+        }
+        decide<SetPriceBy>(Creation.ALLOWED) { _, command -> Decision.events(PriceSet(command.price, command.told())) }
+        decide<SetLimit>(Creation.ALLOWED) { _, command ->
+            Decision.events(PriceSet(command.limit, command.limit.toString()))
+        }
+        evolve<PriceSet> { price = it.price }
     }
 
     private fun Account.told(): List<String> = buildList {
@@ -244,6 +327,92 @@ class NegativeScaleTest {
             val judged = node.execute(power, Command("j-$index", "j-$index", at, Judge())) as CommandOutcome.Committed
             (codec.decode(power, judged.stream.events.single()) as Judged).seen.single().assert()
                 .isEqualTo("-1000000000")
+        }
+    }
+
+    @Test
+    fun `a decimal in a later member of a type its state holds more than once should be decided on alike`() = runTest {
+        val at = ledger.type.ref("t", "l-1")
+        val committed = caching.execute(ledger, Command("l-1", "l-1", at, Record(BigDecimal("1000"))))
+        val held = checkNotNull(((committed as CommandOutcome.Committed).state as Ledger).held)
+        val thousand = Line(BigDecimal("1000"))
+        held.gross.assert().isEqualTo(thousand)
+        held.second.assert().containsExactly(thousand.price)
+        held.total.assert().isEqualTo(thousand)
+        held.tree.right?.right?.price.assert().isEqualTo(thousand.price)
+        val seen = listOf(caching, replaying).mapIndexed { index, node ->
+            val judged = node.execute(ledger, Command("j-$index", "j-$index", at, Judge())) as CommandOutcome.Committed
+            (codec.decode(ledger, judged.stream.events.single()) as Judged).seen.single()
+        }
+        seen.distinct().assert().hasSize(1)
+        seen.first().assert().doesNotContain("E+")
+    }
+
+    private suspend fun price(kernel: Kernel, body: Any): CommandOutcome =
+        kernel.execute(product, Command("c-${++sequence}", "r-$sequence", product.type.ref("t", "p-1"), body))
+
+    /** The one event [body] commits on a product of its own. */
+    private suspend fun priced(body: Any): PriceSet {
+        val at = product.type.ref("t", "p-${++sequence}")
+        val committed = caching.execute(product, Command("c-$sequence", "r-$sequence", at, body))
+        return codec.decode(product, (committed as CommandOutcome.Committed).stream.events.single()) as PriceSet
+    }
+
+    @Test
+    fun `the same decimal of negative scale sent again should change nothing, cached, replayed and loaded`() = runTest {
+        val first = price(caching, SetPrice(BigDecimal("1E+3"))) as CommandOutcome.Committed
+        val stream = first.stream
+        val snapshot = codec.snapshotOf(
+            product,
+            stream.ref,
+            first.state as Product,
+            stream.version,
+            stream.scope,
+            stream.commitTime,
+            stream.commitTime,
+        )
+        snapshots.save(snapshot.copyWith(state = jsonb(snapshot.state)))
+        for (node in listOf(caching, replaying, loading)) {
+            for (same in listOf("1E+3", "10E+2", "1000")) {
+                price(node, SetPrice(BigDecimal(same))).assert().isEqualTo(CommandOutcome.Unchanged(1))
+            }
+        }
+        log.read(stream.ref).toList().assert().hasSize(1)
+    }
+
+    @Test
+    fun `a batch should decide a command's decimal of negative scale as its integer too`() = runTest {
+        val batch = listOf("1E+3", "2E+3", "2000", "1E+3").map {
+            QueuedCommand(
+                Command("c-${++sequence}", "r-$sequence", product.type.ref("t", "p-1"), SetPrice(BigDecimal(it))),
+            )
+        }
+        val outcomes = caching.executeBatch(product, batch).map { (it as? BatchOutcome.Done)?.outcome }
+        // The third changes nothing, which ends the batch: its lane runs it again, and the one after it.
+        outcomes.map { (it as? CommandOutcome.Committed)?.stream?.version }.assert().containsExactly(1, 2, null, null)
+        price(caching, batch[2].command.body).assert().isEqualTo(CommandOutcome.Unchanged(2))
+    }
+
+    @Test
+    fun `a command read back should keep its write-only value, and its computed ones be computed again`() = runTest {
+        priced(SetPrice(BigDecimal("1E+3"), pin = "1234")).note.assert().isEqualTo("1234 null price 1000")
+        priced(SetLimit(BigDecimal("1E+3"))).note.assert().isEqualTo("1000")
+    }
+
+    @Test
+    fun `a command its JSON does not give back whole should be decided as it was built`() = runTest {
+        // What its class ignores stays with the command where it was built (reference/json-values.md).
+        priced(SetPrice(BigDecimal("1E+3"), source = "import")).note.assert().isEqualTo("null import price 1E+3")
+        priced(SetPriceBy(BigDecimal("1E+3"), "alice")).note.assert().isEqualTo("alice 1E+3")
+        // Its events are settled all the same: the state and the log hold the integer.
+        priced(SetPriceBy(BigDecimal("1E+3"), "alice")).price.assert().isEqualTo(BigDecimal("1000"))
+    }
+
+    @Test
+    fun `a command that holds no decimal of negative scale should be decided as the object it is`() {
+        for (body in listOf(SetPrice(BigDecimal("1000"), source = "import"), SetPrice(BigDecimal("2.50")), Judge())) {
+            val command = Command("c", "r", ref, body)
+            codec.settledCommand(command).assert().isSameAs(command)
         }
     }
 

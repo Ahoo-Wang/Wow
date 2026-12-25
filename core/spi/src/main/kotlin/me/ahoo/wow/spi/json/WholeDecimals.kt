@@ -23,6 +23,7 @@ import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.deser.ValueDeserializerModifier
 import tools.jackson.databind.deser.std.DelegatingDeserializer
 import tools.jackson.databind.module.SimpleModule
+import tools.jackson.databind.node.TreeTraversingParser
 import tools.jackson.databind.ser.jdk.NumberSerializer
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -31,19 +32,35 @@ import java.math.BigInteger
  * A decimal of negative scale is the integer it is, written and read (#10418): `1E+3` is written `1000`, and `1e3` reads
  * as a `BigDecimal` of scale 0, or, where nothing says a decimal is meant (`Number`, `Any`), as the integer that `1000`
  * reads as. PostgreSQL's `jsonb` keeps no exponent, so a value kept with one would not be the value read back, and
- * `BigDecimal.equals` tells the two apart. Every other scale is kept.
+ * `BigDecimal.equals` tells the two apart. So is, where nothing says a decimal is meant, one an exponent leaves with no
+ * digit after its point: `1.5e1`, and a `Double`'s `1.2345678901234568E16`, whose text comes back as an integer's.
+ * Every other scale is kept: `1.0` has a digit there, and stays the decimal it is. So does a tree's decimal of scale 0,
+ * a store's average of `2`: its node says a decimal is meant, where a text has its digits alone.
  *
  * An exponent writes many digits in a few characters, so they are counted before they are made: a write refuses more
  * than PostgreSQL's `numeric` holds before the point ([WowJson.MAX_STORED_INTEGER_DIGITS]), and a read more than its
  * reader takes written out (`maxNumberLength`: 1,000 in a request's body, [JsonReadFailures.requestReader]).
  *
  * A tree keeps the exponent it was read with, since its number may be a `Double`'s (`1.0E300`), and so does what a
- * serializer of the domain's own writes.
+ * serializer of the domain's own writes. A query's operand keeps its own ([keepAsWritten]): no store keeps it.
  */
 internal object WholeDecimals {
     val module: SimpleModule = SimpleModule("wow-whole-decimals")
         .addSerializer(BigDecimal::class.java, Writer)
         .setDeserializerModifier(Reads)
+
+    /**
+     * Has [later], a module registered after this one, write and read a decimal as its text has it, no digit made that
+     * its exponent stands for. It holds for a type, not for a place: the mapper [later] is registered into reads all
+     * its decimals so.
+     */
+    fun keepAsWritten(later: SimpleModule) {
+        later.addSerializer(BigDecimal::class.java, NumberSerializer(BigDecimal::class.java))
+        later.setDeserializerModifier(KeepsAsWritten)
+    }
+
+    /** Whether [type]'s reader reads decimals: `Number`'s reads those of an untyped value too, as Jackson has it. */
+    private fun readsDecimals(type: Class<*>): Boolean = type == BigDecimal::class.java || type == Number::class.java
 
     /** The digits of [decimal], one of negative scale, written out: a `Long`, as a scale takes the whole of an `Int`. */
     private fun digitsOf(decimal: BigDecimal): Long =
@@ -73,11 +90,22 @@ internal object WholeDecimals {
             config: DeserializationConfig,
             beanDesc: BeanDescription.Supplier,
             deserializer: ValueDeserializer<*>,
-        ): ValueDeserializer<*> = when (beanDesc.beanClass) {
-            // Jackson's reader of an untyped value reads its numbers by the reader of `Number`.
-            BigDecimal::class.java, Number::class.java -> Reader(deserializer)
-            else -> deserializer
-        }
+        ): ValueDeserializer<*> =
+            if (readsDecimals(beanDesc.beanClass) && deserializer !is AsWritten) Reader(deserializer) else deserializer
+    }
+
+    /** Jackson asks the modifier of the module registered last first, so [Reads] finds the reader this one marked. */
+    private object KeepsAsWritten : ValueDeserializerModifier() {
+        override fun modifyDeserializer(
+            config: DeserializationConfig,
+            beanDesc: BeanDescription.Supplier,
+            deserializer: ValueDeserializer<*>,
+        ): ValueDeserializer<*> = if (readsDecimals(beanDesc.beanClass)) AsWritten(deserializer) else deserializer
+    }
+
+    private class AsWritten(delegate: ValueDeserializer<*>) : DelegatingDeserializer(delegate) {
+        override fun newDelegatingInstance(newDelegatee: ValueDeserializer<*>): ValueDeserializer<*> =
+            AsWritten(newDelegatee)
     }
 
     private class Reader(delegate: ValueDeserializer<*>) : DelegatingDeserializer(delegate) {
@@ -86,13 +114,16 @@ internal object WholeDecimals {
 
         override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Any? {
             val value = super.deserialize(p, ctxt)
-            if (value !is BigDecimal || value.scale() >= 0) {
+            if (value !is BigDecimal || value.scale() > 0) {
                 return value
             }
-            // The mapper's own limit: a tree's parser has none to give.
-            ctxt.streamReadConstraints().validateIntegerLength(digitsOf(value).coerceAtMost(MOST_DIGITS).toInt())
+            if (value.scale() < 0) {
+                // The mapper's own limit: a tree's parser has none to give.
+                ctxt.streamReadConstraints().validateIntegerLength(digitsOf(value).coerceAtMost(MOST_DIGITS).toInt())
+            }
             val whole = value.setScale(0)
-            return if (handledType() == BigDecimal::class.java) whole else narrowest(whole.unscaledValue())
+            val meant = handledType() == BigDecimal::class.java || value.scale() == 0 && p is TreeTraversingParser
+            return if (meant) whole else narrowest(whole.unscaledValue())
         }
     }
 

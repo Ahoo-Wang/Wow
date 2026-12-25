@@ -46,5 +46,8 @@ class PostgresOperandDigitsTest {
     fun `a decimal operand a column holds is bound as the number it is`() {
         compiled("""{"filter":{"op":"eq","field":"state.amount","value":1e-20},"limit":10}""").parameters.assert()
             .contains(SqlParameter.Numeric(java.math.BigDecimal("1e-20")))
+        // Its exponent kept, not the 131,072 digits it stands for (#10418).
+        compiled("""{"filter":{"op":"eq","field":"state.amount","value":1e131071},"limit":10}""").parameters.assert()
+            .contains(SqlParameter.Numeric(java.math.BigDecimal("1e131071")))
     }
 }

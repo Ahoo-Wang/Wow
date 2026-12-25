@@ -102,7 +102,7 @@ internal class NegativeScales(private val mapper: JsonMapper) {
             }
             val computed = description.findProperties().filter { it.isComputed() }.mapTo(HashSet()) { it.name }
             val reach = Reach()
-            return beanProperties.filter { it.name !in computed && reach.isAt(it.member) }
+            return beanProperties.filter { it.name !in computed && reach.canHold(it.member) }
         }
     }
 
@@ -114,7 +114,18 @@ internal class NegativeScales(private val mapper: JsonMapper) {
         private val context = mapper._serializationContext()
         private val config = context.config
         private val introspector = context.annotationIntrospector
+
+        /** The types looked at to answer one question: of one class ([isWithin]), or of one of its properties. */
         private val met = HashSet<JavaType>()
+
+        /**
+         * Whether the property of a class read by [member] can, asked of each property apart: a type met for the one
+         * before is looked at again, since this one's value is another.
+         */
+        fun canHold(member: AnnotatedMember): Boolean {
+            met.clear()
+            return isAt(member)
+        }
 
         /** Whether a value declared as [type] can. */
         fun isAt(type: JavaType): Boolean {
@@ -125,7 +136,8 @@ internal class NegativeScales(private val mapper: JsonMapper) {
                 // A tree keeps the numbers it was read with ([me.ahoo.wow.spi.json.WowJson]).
                 raw.isPrimitive || raw.isEnum || JsonNode::class.java.isAssignableFrom(raw) -> false
                 raw == AggregateRef::class.java -> false
-                // A type met again is answered where it was met first.
+                // Met again on the way to one answer, it is answered where it was met first: any decimal is enough,
+                // so each type is looked at once, however many ways lead to it.
                 !met.add(type) -> false
                 type.isContainerType || type.isReferenceType -> isAt(type.contentType)
                 StateJson.isPlatform(raw) -> type.bindings.typeParameters.any { isAt(it) }

@@ -236,11 +236,11 @@ internal class ProcessorHandling(
      * (`SubscriptionBindings.stateEventOf` / `SubscriptionBindings.publishedStateEventOf`), and its events decoded from
      * their JSON (#9863), so each handler reads a copy of its own, without what the JSON does not keep (`@JsonIgnore`,
      * a computed field, a number's own class in a map), its maps in the order a store gives them ([StoredForm]). A given
-     * aggregate's model decodes a commit of [handler]'s own context, even for `StateEvent<*>`, as a node decodes the log's records; otherwise the state is written to its
-     * JSON text and decoded into [handler]'s state type, or left as the JSON tree for a foreign `StateEvent<*>`
-     * handler (#10046) (an own-context `StateEvent<*>` without a given model still decodes as the state's class). A
-     * commit without a state keeps none, its events still copied. A state or an event that cannot be written, or an
-     * event that cannot be read back, fails the specification ([survived]).
+     * aggregate's model decodes a commit of [handler]'s own context, even for `StateEvent<*>`, as a node decodes the
+     * log's records; otherwise the state is written to its JSON text and decoded into [handler]'s state type, or left
+     * as the JSON tree for a foreign `StateEvent<*>` handler (#10046) (an own-context `StateEvent<*>` without a given
+     * model still decodes as the state's class). A commit without a state keeps none, its events still copied. A state
+     * or an event that cannot be written, or an event that cannot be read back, fails the specification ([survived]).
      */
     private fun ownCopy(handler: ProcessorBinding<*>, commit: StateEvent<*>): StateEvent<*> {
         val state = commit.state

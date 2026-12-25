@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.core.JacksonException
 import tools.jackson.core.exc.StreamConstraintsException
+import tools.jackson.databind.node.JsonNodeFactory
 import java.math.BigDecimal
 import java.math.BigInteger
 
@@ -87,6 +88,47 @@ class WholeDecimalsTest {
         WowJson.mapper.writeValueAsString(BigDecimal("0E+2147483647")).assert().isEqualTo("0")
         WowJson.mapper.readValue("0e2147483647", BigDecimal::class.java).assert().isEqualTo(BigDecimal("0"))
         WowJson.mapper.readValue("0e2147483647", Any::class.java).assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `where no decimal is meant, a number without digits after its point should be read as its integer`() {
+        // Written `15`, `0`, `10` and `12345678901234568`, each of which reads as an integer.
+        val whole = mapOf<String, Any>(
+            "1.5e1" to 15,
+            "-1.5e1" to -15,
+            "1.0e1" to 10,
+            "0e0" to 0,
+            "0.0e1" to 0,
+            "1.2345678901234568e+16" to 12_345_678_901_234_568L,
+            "1.2345678901234567890123e22" to BigInteger("12345678901234567890123"),
+        )
+        for ((text, integer) in whole) {
+            for (mapper in listOf(WowJson.mapper, WowJson.reader, StateJson.mapper)) {
+                mapper.readValue(text, Number::class.java).assert().describedAs(text).isEqualTo(integer)
+                mapper.readValue("""{"a":[$text]}""", Any::class.java).assert().describedAs(text)
+                    .isEqualTo(mapOf("a" to listOf(integer)))
+                // What it writes back reads as the same value.
+                mapper.readValue(mapper.writeValueAsString(integer), Any::class.java).assert().isEqualTo(integer)
+            }
+            // A decimal of scale 0 is what it was.
+            WowJson.mapper.readValue(text, BigDecimal::class.java).assert().describedAs(text)
+                .isEqualTo(BigDecimal(text)).isEqualTo(BigDecimal(integer.toString()))
+        }
+        // One digit after the point, a zero too, is a decimal's.
+        for (text in listOf("1.0", "2.50", "0.0", "1.50e1", "1e-1")) {
+            WowJson.mapper.readValue(text, Number::class.java).assert().isEqualTo(BigDecimal(text))
+            WowJson.mapper.readValue(text, Any::class.java).assert().isEqualTo(BigDecimal(text))
+        }
+    }
+
+    /** A store gives an average as a decimal, a whole one too: its class does not go by its value. */
+    @Test
+    fun `a tree's decimal without digits after its point should stay a decimal, its integer an integer`() {
+        val row = JsonNodeFactory.instance.objectNode()
+            .put("mean", BigDecimal("2")).put("other", BigDecimal("2.5")).put("count", 2).put("sum", BigDecimal("2E+3"))
+        WowJson.mapper.treeToValue(row, Map::class.java).assert().isEqualTo(
+            mapOf("mean" to BigDecimal("2"), "other" to BigDecimal("2.5"), "count" to 2, "sum" to 2000),
+        )
     }
 
     @Test

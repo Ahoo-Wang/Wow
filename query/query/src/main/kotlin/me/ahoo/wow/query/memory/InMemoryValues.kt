@@ -21,7 +21,7 @@ import me.ahoo.wow.query.backend.valueKey
 import me.ahoo.wow.query.schema.EPOCH_MILLIS
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.instantOf
-import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.json.query.QueryProtocolJson
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
 import java.math.BigDecimal
@@ -35,11 +35,11 @@ import java.time.Instant
 
 internal val nodes: JsonNodeFactory = JsonNodeFactory.instance
 
-/** A filter operand as the tree a record stores it as. */
+/** A filter operand as the tree a record stores it as, its exponent kept (#10418): numbers compare by value. */
 internal fun Any?.operandNode(): JsonNode = when (this) {
     null -> nodes.nullNode()
     is JsonNode -> this
-    else -> WowJson.mapper.valueToTree(this)
+    else -> QueryProtocolJson.mapper.valueToTree(this)
 }
 
 /**

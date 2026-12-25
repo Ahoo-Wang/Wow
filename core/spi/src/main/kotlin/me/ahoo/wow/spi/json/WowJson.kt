@@ -66,12 +66,13 @@ import java.util.concurrent.atomic.AtomicReferenceArray
  *   message embeds one.
  * - JSON numbers keep their exact value. A decimal read into an untyped value (`Any`, `Map<String, Any?>`) or a tree
  *   is a [java.math.BigDecimal] with all its digits and its scale, never a `Double`, so `2.50` stays `2.50`; trees keep
- *   trailing zeros. A negative scale alone is not kept: `1E+3` is written and read as `1000` ([WholeDecimals]). An
- *   integer is an `Int`, a `Long` or, beyond `Long`, a [java.math.BigInteger], whichever holds it, which is exact
- *   already. Typed properties (`Double`, `BigDecimal`, ...) are read as their type says. Stored and
- *   internal JSON reads accept numbers up to the widest stored exact decimal (131,072 digits before the point and
- *   16,383 after it); external request bodies stay bound by Jackson's default 1,000-digit limit
- *   ([JsonReadFailures.requestReader]).
+ *   trailing zeros. A negative scale alone is not kept: `1E+3` is written and read as `1000` ([WholeDecimals]), but in
+ *   a query's operand ([me.ahoo.wow.spi.json.query.QueryProtocolJson]). An integer is an `Int`, a `Long` or, beyond
+ *   `Long`, a [java.math.BigInteger], whichever holds it, which is exact already, and so is, untyped, a number an
+ *   exponent leaves with no digit after its point (`1.5e1` is `15`). Typed properties (`Double`, `BigDecimal`, ...) are
+ *   read as their type says. Stored and internal JSON reads accept numbers up to the widest stored exact decimal
+ *   (131,072 digits before the point and 16,383 after it); external request bodies stay bound by Jackson's default
+ *   1,000-digit limit ([JsonReadFailures.requestReader]).
  *
  * - An [AggregateRef] is written as `{type: {context, name}, tenantId, id}`, its derived [AggregateRef.isAssigned]
  *   left out, and an id not chosen yet ([AggregateRef.UNASSIGNED]) written `null`: `(none)` is never an id on the wire,

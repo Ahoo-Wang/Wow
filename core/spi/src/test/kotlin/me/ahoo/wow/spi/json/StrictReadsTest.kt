@@ -205,7 +205,10 @@ internal object StrictReadsTable {
         reads(Number::class.java, "9007199254740993")
         reads(Number::class.java, "12345678901234567890123")
         reads(Number::class.java, "1.5")
+        // One whose exponent leaves no digit after the point is an integer, as its digits are (#10418).
         reads(Number::class.java, "1e3", "1000")
+        reads(Number::class.java, "1.5e1", "15")
+        reads(Number::class.java, "1e400", "1" + "0".repeat(400))
         wrongKind(Number::class.java, "\"1.5\"", "a number", "a string")
         wrongKind(Number::class.java, "\"NaN\"", "a number", "a string")
         // Floats: no string but the three Wow writes; a number beyond the range reads as IEEE 754 rounds it.

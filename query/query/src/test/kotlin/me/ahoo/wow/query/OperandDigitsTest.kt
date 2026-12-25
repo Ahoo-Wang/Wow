@@ -22,8 +22,10 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.json.QueryJson
+import me.ahoo.wow.query.memory.operandNode
 import me.ahoo.wow.query.resolve.MAX_OPERAND_INTEGER_DIGITS
 import me.ahoo.wow.query.resolve.MAX_OPERAND_SCALE
+import me.ahoo.wow.query.resolve.jsonValue
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
@@ -77,4 +79,19 @@ class OperandDigitsTest {
         admit(EqualFilter(amount, BigInteger.TEN.pow(MAX_OPERAND_INTEGER_DIGITS - 1)))
         admit(EqualFilter(amount, read("9007199254740993")))
     }
+
+    @Test
+    fun `an operand as a tree should keep its exponent, on its own, in a list and in a value object`() {
+        // Its digits are bounded by the rule above, which reads the tree: none is written out for it to read (#10418).
+        for (text in listOf("1E+2", "1E+131071", "1E+200000", "1E+2147483647", "1E-500000000")) {
+            val decimal = BigDecimal(text)
+            decimal.jsonValue().decimalValue().assert().isEqualTo(decimal)
+            listOf(1, decimal).jsonValue()[1].decimalValue().assert().isEqualTo(decimal)
+            Price(decimal).jsonValue()["amount"].decimalValue().assert().isEqualTo(decimal)
+            decimal.operandNode().decimalValue().assert().isEqualTo(decimal)
+            listOf(decimal).operandNode().single().decimalValue().assert().isEqualTo(decimal)
+        }
+    }
+
+    private data class Price(val amount: BigDecimal)
 }
