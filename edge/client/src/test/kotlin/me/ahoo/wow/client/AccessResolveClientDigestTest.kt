@@ -22,6 +22,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import org.junit.jupiter.api.Test
+import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.time.TestTimeSource
@@ -33,6 +34,23 @@ import kotlin.time.TestTimeSource
 class AccessResolveClientDigestTest {
     private val document = AggregateType("docs", "document")
     private val sha256Hex = Regex("^[0-9a-f]{64}$")
+
+    @Test
+    fun `callerDigestOf covers every declared stored field of Caller and Scope`() {
+        val callerFields = Caller::class.java.declaredFields
+            .filter { !Modifier.isStatic(it.modifiers) && !it.isSynthetic }
+            .map { it.name }
+            .toSet()
+        callerFields.assert().isEqualTo(
+            setOf("tenantId", "scope", "subject", "crossScope", "attributes", "service"),
+        )
+
+        val scopeFields = Scope::class.java.declaredFields
+            .filter { !Modifier.isStatic(it.modifiers) && !it.isSynthetic }
+            .map { it.name }
+            .toSet()
+        scopeFields.assert().isEqualTo(setOf("ownerId", "spaceId"))
+    }
 
     @Test
     fun `distinct caller identities produce distinct SHA-256 digests across field and attribute boundaries`() {
@@ -290,8 +308,11 @@ class AccessResolveClientDigestTest {
                 Caller.of(tenantId = "t-1", subject = "u-1", attributes = mapOf("k" to listOf("a", "b")))
             ),
         "attr-entry-control-char" to (
-            Caller.of(tenantId = "t-1", subject = "u-1", attributes = mapOf("a" to listOf("1\u0001b=2"))) to
-                Caller.of(tenantId = "t-1", subject = "u-1", attributes = mapOf("a" to listOf("1"), "b" to listOf("2")))
+            Caller.of(
+                tenantId = "t-1",
+                subject = "u-1",
+                attributes = linkedMapOf("a" to listOf("1"), "b" to listOf("2")),
+            ) to Caller.of(tenantId = "t-1", subject = "u-1", attributes = mapOf("a" to listOf("1\u0001b=2")))
             ),
         "field-nul-shift" to (
             Caller.of(tenantId = "t\u0000", scope = Scope(ownerId = "b"), subject = "u-1") to
