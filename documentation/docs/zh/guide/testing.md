@@ -85,11 +85,12 @@ class AccountSpec {
 - **拒绝与异常：** `expectRejected(code) { … }`、`expectError<T> { … }`、`expectNoError()`、`expectCompensated(times) { … }`、`expectContended(attempts)`。
 - **范围、返回值与定时：** `expectResult(key, value)`、`expectScope(scope)`、`expectAccess(attributes)`、`expectScheduled(key, command, rule)`、`expectScheduleCancelled(key)`。
 
-::: tip 每次提交自动执行的三项架构不变量校验
+::: tip 每次提交自动执行的四项架构不变量校验
 即使不写额外断言，`aggregateSpec` 也会在每次提交后自动拦截以下缺陷：
 1. 命令函数直接修改了 `state`，而非通过返回事件演化状态。
 2. 从已提交事件重算出的状态 JSON 与当前不一致（立即揪出非确定性的 `Instant.now()` 或随机数）。
 3. 提交的事件或状态不符合编译期 Manifest Schema，或在未标注路径泄露了 `@Sensitive` 值。
+4. 演化逻辑依赖映射的键序，或在两个状态成员间共享同一个可变对象：事件按 PostgreSQL `jsonb` 的键序保存（[JSON 中的值](../reference/json-values)），每条命令也基于按该顺序读回的状态做决定（因此针对结果的断言会捕获假定写入顺序的命令逻辑）。
 :::
 
 ### 直接从给定状态开始 {#start-from-a-state}
@@ -260,7 +261,7 @@ fun `an order awaiting validation should reserve each product's stock in the inv
 }
 ```
 
-每个处理函数都会拿到经 JSON 往返解码的独立状态与事件副本，与真实节点隔离一致。完整的步骤与断言表（`whenEvent`、`whenRedelivered`、`whenDeliveredLate`、`expectCommands`、`expectHandledBy` 等）见[测试 DSL 参考](../reference/test-dsl)。
+每个处理函数都会拿到经 JSON 往返解码、映射键按 PostgreSQL `jsonb` 顺序排列的独立状态与事件副本，与真实节点隔离一致。完整的步骤与断言表（`whenEvent`、`whenRedelivered`、`whenDeliveredLate`、`expectCommands`、`expectHandledBy` 等）见[测试 DSL 参考](../reference/test-dsl)。
 
 ### 业务拒绝与提交回执 {#rejections-and-receipts}
 

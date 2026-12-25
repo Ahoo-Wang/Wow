@@ -32,6 +32,7 @@ import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.SortCapable
+import me.ahoo.wow.spi.json.WholeDecimals
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.core.JsonParser
 import tools.jackson.core.JsonToken
@@ -48,7 +49,9 @@ import tools.jackson.databind.module.SimpleModule
  *
  * - A filter is an object whose `op` names its operator; one without `op` (a 9.x `Condition`) is rejected, and EQ
  *   and NE read only a scalar value. Filter values read as plain JSON values: a scalar, a `List` or a `Map`, numbers as
- *   [WowJson] reads them.
+ *   [WowJson] reads them, but for a decimal's exponent, which an operand keeps, read and written (#10418): `1e2` is the
+ *   decimal `1E+2`, no integer, and `1e131071` costs its eight characters, not the digits it stands for. No store keeps
+ *   an operand; admission bounds its digits by its field (`storage-unsupported`).
  * - The aggregation hierarchies are discriminated by `type`; an expression without one is a FIELD.
  * - Defaults are written by omission where 9.x omitted them: empty `sort`, projection lists, `elements`, `groupBy`
  *   and window `within`; null `having`, `cursor`, group inputs and scopes, a time group's `timeZone`, `orderBy`,
@@ -71,6 +74,7 @@ private const val MODULE_NAME = "wow-query-protocol-json"
 
 private class QueryJsonModule : SimpleModule(MODULE_NAME) {
     init {
+        WholeDecimals.keepAsWritten(this)
         setMixInAnnotation(QueryField::class.java, QueryFieldMixin::class.java)
         addDeserializer(QueryField::class.java, QueryFieldReader())
         setMixInAnnotation(FilterExpression::class.java, FilterExpressionMixin::class.java)

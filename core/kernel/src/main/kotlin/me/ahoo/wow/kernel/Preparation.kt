@@ -161,14 +161,15 @@ internal class Preparation(
     }
 
     /**
-     * The stream [command] appends with [events] (a rejection's when [rejection] is not null) on [loaded], as its
+     * The stream [command] appends with [decided] (a rejection's when [rejection] is not null) on [loaded], as its
      * attempt [scope] decided it, and the state after it; refused ([Prepared.Done.evolved]) when it leaves the
      * aggregate out of its caller's reach ([leaves]), checked once the events evolved the state, on the attributes the
      * stream records.
      *
      * The events are encoded as the decision returned them, before they evolve the state: an evolve function may keep
      * a mutable value of its event in the state, which the next event changes, and the log records the decision, so
-     * that a replay rebuilds the state the command left.
+     * that a replay rebuilds the state the command left. They evolve it as their records give them back, and it is
+     * cached as its snapshot would ([EventCodec.settledEvents], [EventCodec.settledState]).
      */
     private fun <S : Any> appended(
         model: AggregateModel<S>,
@@ -176,11 +177,12 @@ internal class Preparation(
         loaded: CachedState,
         command: Command<*>,
         commandType: String,
-        events: List<Any>,
+        decided: List<Any>,
         rejection: Rejection?,
         reach: CommandReach,
     ): Prepared {
         val version = loaded.version
+        val events = codec.settledEvents(model, decided)
         // The decision's own time: what it read as `now` is the time its events are committed at.
         val commitTime = scope.now
 
@@ -193,7 +195,10 @@ internal class Preparation(
             1 -> listOf(codec.encode(model, events[0]))
             else -> events.map { codec.encode(model, it) }
         }
-        val evolved = evolveDecided(model, state, events, command, commandType, version + 1, commitTime, metadata.scope)
+        val evolved = codec.settledState(
+            model,
+            evolveDecided(model, state, events, command, commandType, version + 1, commitTime, metadata.scope),
+        )
         val declared = model.accessOf(evolved)
         leaves(command, reach, version, metadata.scope, before, declared)?.let {
             return Prepared.Done(it, evolved = true)

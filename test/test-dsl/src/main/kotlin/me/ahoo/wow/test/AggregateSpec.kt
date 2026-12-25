@@ -49,6 +49,7 @@ import me.ahoo.wow.spi.reservation.KeyReservations
 import me.ahoo.wow.spi.reservation.ReservationRows
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.tenant.TenantPolicy
+import tools.jackson.core.JacksonException
 import java.time.Instant
 import kotlin.time.Duration
 
@@ -76,7 +77,8 @@ class AggregateSpec<S : Any> private constructor(
         this(model, ref, start, null, tree)
 
     private val codec = EventCodec()
-    private val log = GivenStateLog(InMemoryEventLog(partitions = 1))
+    private val stored = StoredForm(codec)
+    private val log = GivenStateLog(InMemoryEventLog(partitions = 1), stored)
     private var millis = origin?.millis ?: start.toEpochMilli()
     private var given: GivenState? = origin?.given
     private val reservations = InMemoryReservationStore(origin?.reservations.orEmpty())
@@ -90,16 +92,17 @@ class AggregateSpec<S : Any> private constructor(
         codec,
         clock = { millis },
         reservations = reservations,
-        states = GivenStates(),
+        states = StatesReadBack(),
         // As a node's context names a schedule's command: its own model's by the model, a peer's by its contract.
         commandTypes = ClassPathCommandTypes.of().withModels { listOf(model) },
         ids = ids,
         observer = tracker,
-        options = KernelOptions(verifyDecidePurity = true),
+        // A state read back has no recent requests: every request id is looked up, so a duplicate is never decided.
+        options = KernelOptions(verifyDecidePurity = true, recentRequests = 0),
         policies = WritePolicies { writePolicies.of(it) },
     )
     private val timers = AggregateTimers(model, ref, codec, origin?.timers.orEmpty())
-    private val replays = ReplayCheck(codec, ::currentState)
+    private val replays = ReplayCheck(codec, stored, ::currentState)
     internal var schemas: ClassPathSchemas = ClassPathSchemas.of()
         set(value) {
             field = value
@@ -730,7 +733,10 @@ class AggregateSpec<S : Any> private constructor(
     private fun currentVersion(): Int =
         runBlocking { log.read(ref).toList().lastOrNull()?.version } ?: given?.version ?: 0
 
-    /** The aggregate's committed state: its initial state before the first commit. */
+    /**
+     * The aggregate's committed state: its initial state before the first commit. It is evolved from the events alone,
+     * never through its JSON, which is what tells [ReplayCheck] of a state [StatesReadBack] gave back otherwise.
+     */
     private fun currentState(version: Int): S {
         @Suppress("UNCHECKED_CAST")
         return (committedAt(version)?.state ?: model.initialState(ref)) as S
@@ -753,16 +759,37 @@ class AggregateSpec<S : Any> private constructor(
     private fun GivenState.fresh(): CachedState = CachedState(codec.decodeState(model, text), version, scope)
 
     /**
-     * The kernel's states after a [givenState]: the given state evolved by the streams after it, read anew for each
-     * command, since the log does not hold the streams before it. Before one, the kernel replays the log.
+     * The states the kernel decides on: the aggregate's committed state read back from its JSON, anew for each command,
+     * as a node reads it from a snapshot its store gave back ([StoredForm]). A command function that goes by the order
+     * a map was filled in decides on another one here. A state its JSON does not hold whole is the one its events
+     * evolve, which a node replays then. Before the first commit, the kernel makes the initial state.
      */
-    private inner class GivenStates : StateCache {
+    private inner class StatesReadBack : StateCache {
         override fun take(ref: AggregateRef): CachedState? {
-            val base = given?.takeIf { ref == this@AggregateSpec.ref } ?: return null
-            return runBlocking { kernel.stateAt(model, ref, currentVersion(), base.fresh()) }
+            if (ref != this@AggregateSpec.ref) return null
+            return committedAt(currentVersion())?.let(::readBack)
         }
 
         override fun put(ref: AggregateRef, state: CachedState) = Unit
+    }
+
+    private fun readBack(committed: CachedState): CachedState {
+        val state = try {
+            @Suppress("UNCHECKED_CAST") // The state is this model's.
+            codec.decodeState(model, stored.of(codec.stateText(committed.state as S)))
+        } catch (_: JacksonException) {
+            return committed
+        } catch (_: IllegalArgumentException) {
+            return committed
+        }
+        return CachedState(
+            state,
+            committed.version,
+            committed.scope,
+            committed.deleted,
+            committed.schedules,
+            committed.leftOut,
+        )
     }
 
     /**

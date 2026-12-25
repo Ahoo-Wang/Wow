@@ -13,7 +13,7 @@
 
 package me.ahoo.wow.query.resolve
 
-import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.json.query.QueryProtocolJson
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
@@ -23,8 +23,8 @@ import java.math.BigInteger
 /*
  * The query protocol carries filter values as plain values (wow-query-api): a scalar, a list of
  * scalars for EQ / NE, or a runtime value built in process (an enum, a value object). Records are JSON trees as
- * WowJson writes them, so the core compares a value as the tree WowJson writes for it, as 9.x compared a POJO node
- * by the tree its serializer wrote.
+ * WowJson writes them, so the core compares a value as the tree WowJson writes for it, but for a decimal's exponent,
+ * which the operand keeps, as 9.x compared a POJO node by the tree its serializer wrote.
  */
 
 /** The shared factory of the trees the core builds itself. */
@@ -37,7 +37,8 @@ internal fun newRecord(): ObjectNode = jsonNodes.objectNode()
 internal fun Any?.jsonValue(): JsonNode = when (this) {
     null -> jsonNodes.nullNode()
     is JsonNode -> this
-    else -> WowJson.mapper.valueToTree(this)
+    // The protocol's mapper keeps an operand's exponent, in a list too, where WowJson writes its every digit (#10418).
+    else -> QueryProtocolJson.mapper.valueToTree(this)
 }
 
 /** [jsonValue], or `null` when the value has no JSON form, such as a runtime value Jackson cannot write. */

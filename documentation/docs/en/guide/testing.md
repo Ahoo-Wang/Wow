@@ -90,6 +90,7 @@ Even without explicit assertions, `aggregateSpec` automatically fails your test 
 1. A command function mutates `state` directly instead of returning events.
 2. Rebuilding state from the committed events produces different JSON (catches non-deterministic `Instant.now()` or random reads).
 3. Any committed event or state disagrees with the compiled Manifest schema or leaks a `@Sensitive` value outside marked paths.
+4. Sourcing depends on a map's key order or shares one mutable object across two state members: events are kept with map keys in PostgreSQL `jsonb` order ([JSON Values](../reference/json-values)), and each command decides on the state read back in that order (so assertions on its outcome catch command logic that assumes insertion order).
 :::
 
 ### Start from a state
@@ -260,7 +261,7 @@ fun `an order awaiting validation should reserve each product's stock in the inv
 }
 ```
 
-Each handler receives a JSON round-tripped copy of the state and events, matching runtime isolation. Full step and expectation tables (`whenEvent`, `whenRedelivered`, `whenDeliveredLate`, `expectCommands`, `expectHandledBy`, etc.) live in [Test DSL Reference](../reference/test-dsl).
+Each handler receives a JSON round-tripped copy of the state and events with map keys in PostgreSQL `jsonb` order, matching runtime isolation. Full step and expectation tables (`whenEvent`, `whenRedelivered`, `whenDeliveredLate`, `expectCommands`, `expectHandledBy`, etc.) live in [Test DSL Reference](../reference/test-dsl).
 
 ### Rejections and receipts {#rejections-and-receipts}
 

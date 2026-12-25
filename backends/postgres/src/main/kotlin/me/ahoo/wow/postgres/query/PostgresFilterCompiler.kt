@@ -60,6 +60,7 @@ import me.ahoo.wow.query.resolve.ResolvedField
 import me.ahoo.wow.query.schema.QueryCardinality
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.json.query.QueryProtocolJson
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
 import java.math.BigDecimal
@@ -440,11 +441,11 @@ internal class PostgresFilterCompiler(
             else -> false
         }
 
-        /** A filter operand as the JSON a record stores it as. */
+        /** A filter operand as the JSON a record stores it as, its exponent kept (#10418): numbers compare by value. */
         fun Any?.json(): JsonNode = when (this) {
             null -> nodes.nullNode()
             is JsonNode -> this
-            else -> WowJson.mapper.valueToTree(this)
+            else -> QueryProtocolJson.mapper.valueToTree(this)
         }
 
         /** [operand] bound as [type]: an operand of another JSON type is a typed `NULL`, which matches nothing. */

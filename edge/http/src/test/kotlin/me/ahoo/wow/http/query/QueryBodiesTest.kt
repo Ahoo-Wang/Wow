@@ -13,13 +13,19 @@
 
 package me.ahoo.wow.http.query
 
+import com.sun.management.ThreadMXBean
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryRequestException
 import org.junit.jupiter.api.Test
+import java.lang.management.ManagementFactory
+import java.math.BigDecimal
+import java.math.BigInteger
 
 /** How a query route reads its body: the kind, the query, and the binding error of a body it cannot read. */
 class QueryBodiesTest {
@@ -78,5 +84,43 @@ class QueryBodiesTest {
         )
         refused("""{"kind":"list","filter":{"field":"version","value":1}}""").errorCode.assert()
             .isEqualTo(QueryErrors.MALFORMED)
+    }
+
+    private fun operand(number: String): Any? {
+        val body = """{"kind":"list","filter":{"op":"eq","field":"state.amount","value":$number}}"""
+        return ((QueryBodies.read(body.toByteArray()).query as ListQuery).filter as EqualFilter).value
+    }
+
+    /** An operand is compared, never stored (#10418): it stays the decimal its text writes, so no integer field takes it. */
+    @Test
+    fun `an operand should keep the exponent it is written with`() {
+        operand("1e2").assert().isEqualTo(BigDecimal("1E+2"))
+        operand("1.5e1").assert().isEqualTo(BigDecimal("15"))
+        operand("7.0").assert().isEqualTo(BigDecimal("7.0"))
+        operand("7").assert().isEqualTo(7)
+        // Past every store's digits, it still reads: admission refuses it by its field (`storage-unsupported`).
+        operand("1e200000").assert().isEqualTo(BigDecimal("1E+200000"))
+        operand("1e2147483647").assert().isEqualTo(BigDecimal("1E+2147483647"))
+    }
+
+    /**
+     * Eight characters of a body stand for 131,072 digits, and nothing has counted a query's values yet: written out,
+     * those of this 20 KB body are 262 million digits, 100 MB of heap and more.
+     */
+    @Test
+    fun `the digits an operand's exponent stands for should never be made`() {
+        val count = 2_000
+        val body = """{"kind":"count","filter":{"op":"in","field":"state.amount","values":[""" +
+            List(count) { "1e131071" }.joinToString(",") + "]}}"
+        QueryBodies.read(body.toByteArray()) // What the first read of a class sets up is not counted.
+        val allocated = ManagementFactory.getThreadMXBean() as ThreadMXBean
+        val before = allocated.currentThreadAllocatedBytes
+        val query = QueryBodies.read(body.toByteArray()).query as CountQuery
+        val made = allocated.currentThreadAllocatedBytes - before
+        // The digits of one value alone are more than 50,000 bytes.
+        made.assert().isLessThan(count * 5_000L)
+        val values = (query.filter as InFilter).values
+        values.size.assert().isEqualTo(count)
+        values.forEach { (it as BigDecimal).unscaledValue().assert().isEqualTo(BigInteger.ONE) }
     }
 }

@@ -86,6 +86,7 @@ internal class Batching(
     private val appends: Appends,
     private val scopes: AttemptScopes,
     private val observer: Observer,
+    private val codec: EventCodec,
 ) {
     /**
      * The batch [queued] starts, into [members]: the stream of each command it takes, decided in order on the state the
@@ -107,7 +108,7 @@ internal class Batching(
         // The first command's execution is observed from the start of the batch; any other's from its decision.
         var observed: Observation? = leading
         for (entry in queued) {
-            val command = entry.command.narrowedTo(model)
+            val command = codec.settledCommand(entry.command.narrowedTo(model))
             val decider = model.decider(command.body.javaClass) ?: break
             val commandType = model.commandType(command.body.javaClass)
             val requests = checks.of(model, decider, command, commandType, lease)

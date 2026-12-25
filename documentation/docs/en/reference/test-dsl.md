@@ -64,6 +64,7 @@ Default target: `id = "aggregate-1"` in `tenantId = "(0)"` (or `caller`'s tenant
 
 - **State immutability in decide:** compares state before and after every command function and after-hook; fails if mutated directly.
 - **Deterministic replay (no clock / random):** after every commit, waits for the JVM clock to advance (< 1 ms), replays from history/given state, and fails if the state JSON differs (catches millisecond-level clock/random reads; pair with detekt for coarse date reads).
+- **Map key order (`jsonb` stored form):** keeps each event with map keys in PostgreSQL `jsonb` order ([JSON Values](./json-values)) and decides each command on the state read back from its JSON in that order (while `expectState` checks the state the command left, and the replay check above rebuilds from events alone). Sourcing that relies on insertion order and states sharing one mutable object across two members fail the replay check automatically; command logic that relies on insertion order decides on `jsonb`'s key order instead, so assertions on its outcome catch it.
 - **Manifest schema compliance:** when the module's completed Manifest is on the test classpath, validates every committed state/event against its schema and verifies no `@Sensitive` value leaks outside marked paths.
 - **`@WowTestDsl` receiver scoping:** inner blocks cannot implicitly access outer receivers (use `val` bindings or `this@whenEvent`). Inside `expectEvent<E> { }`, event fields shadow test-class properties of the same name.
 - **Timer simulation:** follows node defaults (`wow.timers.max-attempts = 10`, backoff, `FIRED` for cross-context targets, skips admission validators/tenant refusals; same-context cross-aggregate timers fail by name — assert with `expectScheduled` and test the target in its own spec).
@@ -71,7 +72,7 @@ Default target: `id = "aggregate-1"` in `tenantId = "(0)"` (or `caller`'s tenant
 
 ## `sagaSpec`, `projectionSpec`, and `reactorSpec`
 
-Pass compiler-generated `<processor>Handlers(services…)` to `sagaSpec`, `projectionSpec`, or `reactorSpec` (and their `*Tests` twins). Each handler receives an isolated JSON-round-tripped copy of the commit's state and events (failing immediately if state/events cannot serialize/deserialize).
+Pass compiler-generated `<processor>Handlers(services…)` to `sagaSpec`, `projectionSpec`, or `reactorSpec` (and their `*Tests` twins). Each handler receives an isolated JSON-round-tripped copy of the commit's state and events with map keys in PostgreSQL `jsonb` order (failing immediately if state/events cannot serialize/deserialize).
 
 ### Processor steps
 

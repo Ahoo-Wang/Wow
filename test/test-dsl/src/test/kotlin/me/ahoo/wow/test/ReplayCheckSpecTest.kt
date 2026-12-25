@@ -68,7 +68,9 @@ class ReplayCheckSpecTest {
                 "command left (expected the command's, was the rebuilt one's):\n  note: expected \"seen at ",
         ).hasMessageEndingWith(
             "A state is a function of its events: take the time from the event, its commit or the command's " +
-                "@OccurredAt, not the clock; a random value is made in the command function and carried by the event.",
+                "@OccurredAt, not the clock; a random value is made in the command function and carried by the event. " +
+                "A map's keys come back in another order: go by the key, sort them, or keep the order in a list. One " +
+                "mutable object held in two members comes back as two: keep it in one, and its id in the other.",
         )
     }
 

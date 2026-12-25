@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.schedule.ScheduledCommands
@@ -41,8 +42,9 @@ import java.util.concurrent.ConcurrentHashMap
  * or moving a class does not orphan its history. States go into and come out of snapshots the same way.
  *
  * The default mapper is Wow's state mapper ([StateJson.mapper], of [me.ahoo.wow.spi.json.WowJson]'s configuration),
- * which keeps every JSON number exact: an untyped value reads a decimal as a [java.math.BigDecimal]. It also fills a mutable state's read-only collections in place, and reads
- * sets and maps back in the order they were written.
+ * which keeps every JSON number exact: an untyped value reads a decimal as a [java.math.BigDecimal]. It also fills a
+ * mutable state's read-only collections in place, and reads a set back in the order it was written, and a map in the
+ * order the text has its keys, which a store may change.
  */
 @InternalWowApi
 class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
@@ -52,6 +54,8 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     private val readers = ConcurrentHashMap<Class<*>, ObjectReader>()
     private val treeReader: ObjectReader = mapper.reader()
     private val leftOutFields = LeftOutFields(mapper)
+    private val negativeScales = NegativeScales(mapper)
+    private val settledCommands = SettledCommands(::readerFor)
 
     /** The sizes of the states this codec writes and reads, which a state cache weighs them by. */
     val sizes: StateSizes = StateSizes()
@@ -60,6 +64,44 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     fun encode(model: AggregateModel<*>, event: Any): EventRecord {
         val type = model.eventType(event.javaClass)
         return EventRecord(type.name, type.revision, writeJsonText(event))
+    }
+
+    /**
+     * [command] as a node it is forwarded to reads it, for its decision to be the same wherever it is sent from
+     * ([SettledCommands]): one built in process with a decimal of negative scale holds the integer (#10418), as one
+     * read from a request does already; every other is itself.
+     */
+    internal fun settledCommand(command: Command<*>): Command<*> = settledCommands.of(command)
+
+    /**
+     * [events], just decided, as their records give them back, for the state to evolve as every replay evolves it: an
+     * event that holds a decimal of negative scale is read back from its JSON, which has the integer (#10418); every
+     * other is itself. One that does not read back fails here, before anything is appended.
+     */
+    internal fun settledEvents(model: AggregateModel<*>, events: List<Any>): List<Any> =
+        if (events.none(negativeScales::isIn)) {
+            events
+        } else {
+            events.map { if (negativeScales.isIn(it)) decode(model, encode(model, it)) else it }
+        }
+
+    /**
+     * [state], evolved by the events of one stream, as its snapshot gives it back, so that a state cached, replayed and
+     * loaded is decided on alike: one that holds a decimal of negative scale, which its sourcing computed
+     * (`stripTrailingZeros()`), is read back from its JSON (#10418); every other is itself. So is one that does not
+     * read back whole: no snapshot of it is gone on from either, and every node replays it to this.
+     */
+    internal fun <S : Any> settledState(model: AggregateModel<S>, state: S): S {
+        if (!negativeScales.isIn(state)) {
+            return state
+        }
+        return try {
+            decodeState(model, stateText(state))
+        } catch (_: JacksonException) {
+            state
+        } catch (_: IllegalArgumentException) {
+            state
+        }
     }
 
     /**

@@ -180,14 +180,14 @@ class Kernel(
     internal val checks = RequestChecks(boundedLog, states, options, policies, codec, history)
 
     /** A batch of an aggregate's commands: the ones it takes, and their streams committed together. */
-    private val batching = Batching(boundedLog, states, checks, source, preparation, appends, scopes, observer)
+    private val batching = Batching(boundedLog, states, checks, source, preparation, appends, scopes, observer, codec)
 
     private val maxAttempts: Int get() = options.maxAttempts
     private val recentRequests: Int get() = options.recentRequests
 
     /**
      * Executes [admitted] on [model]'s aggregate, its scope narrowed to what the model's ownership keeps
-     * ([me.ahoo.wow.api.aggregate.Ownership.scopeOf]).
+     * ([me.ahoo.wow.api.aggregate.Ownership.scopeOf]), and its body as its JSON reads ([EventCodec.settledCommand]).
      *
      * [wait] is the wait context the runtime built for the command's wait plan, if any: when it still has hops to
      * reach after COMMITTED, it is appended with the stream as transport, so the subscription its next
@@ -356,7 +356,7 @@ class Kernel(
         appending: ((EventStreamRecord, CachedState) -> Unit)?,
         bound: DecideBound?,
     ): CommandOutcome {
-        val command = admitted.narrowedTo(model)
+        val command = codec.settledCommand(admitted.narrowedTo(model))
         val decider = model.decider(command.body.javaClass)
             ?: return rejected(FrameworkCodes.COMMAND_UNHANDLED, "${model.type} does not handle ${command.body.javaClass.name}.")
         val commandType = model.commandType(command.body.javaClass)

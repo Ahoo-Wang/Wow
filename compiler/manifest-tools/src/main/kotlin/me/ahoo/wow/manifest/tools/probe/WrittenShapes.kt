@@ -145,6 +145,8 @@ internal object WrittenShapes {
         "${SER}jdk.JDKStringLikeSerializer" to Shape.SCALAR,
         "${SER}jdk.UUIDSerializer" to Shape.SCALAR,
         "${SER}jdk.NumberSerializer" to Shape.SCALAR,
+        // Wow's own of a BigDecimal: a number, one of negative scale as its digits (#10418).
+        "me.ahoo.wow.spi.json.WholeDecimals\$Writer" to Shape.SCALAR,
         "${SER}jdk.NumberSerializers\$IntegerSerializer" to Shape.SCALAR,
         "${SER}jdk.NumberSerializers\$IntLikeSerializer" to Shape.SCALAR,
         "${SER}jdk.NumberSerializers\$ShortSerializer" to Shape.SCALAR,

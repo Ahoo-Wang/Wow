@@ -18,6 +18,14 @@
 - 守住：`WowJsonTest` `EventLogSpec` `SnapshotStoreSpec` `MongoLogAppenderTest`
 - 来历：D105、D122
 
+### 负标度写成整数，映射不保留键序
+
+PostgreSQL 的 `jsonb` 不留指数，`1E+3` 读回是 `1000`；对象的键也按它自己的顺序给回。缓存的状态若留着原样，重启后同一条命令会做出不同的决定。所以负标度的 `BigDecimal` 写与读都是标度为 0 的整数（`WholeDecimals`），先数位数再展开；事件、状态与进程内构造的命令按 JSON 读回的样子参与决策，不含这种值就不多写一遍 JSON（`NegativeScales`）。查询的操作数不入库，保留指数。映射的键序声明为不保留，测试 DSL 按 `jsonb` 的顺序读回，靠键序的规格会失败；重建只凭事件，不经 JSON，否则差别被盖住。
+
+- 没取：在 `jsonb` 旁再存一列文本，每行多存一份，换来的只是键序
+- 守住：`NegativeScaleTest` `QueryBodiesTest` `PostgresJsonbFormTest` `MapOrderSpecTest`
+- 来历：#10418
+
 ### 读 JSON 从严：会悄悄改值的写法一律拒绝
 
 Jackson 默认把 `1.5` 读成整数 `1`，丢掉 `LocalDate` 后面的时间，把未知时区读成 GMT，谁也不知道。所以换了 JSON 类型的标量、读了会丢东西的写法都拒绝（`StrictReads`）；Wow 写过的都读得回，9.0 以前写成数字与数组的时间也在内。

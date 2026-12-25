@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
@@ -27,7 +28,7 @@ import org.junit.jupiter.api.Test
 /** A specification's log over a given state answers a request's void at the versions it reads back. */
 class GivenStateLogTest {
     private val ref = AggregateType("shop", "cart").ref("t", "c-1")
-    private val log = GivenStateLog(InMemoryEventLog(1)).apply { offset = 3 }
+    private val log = GivenStateLog(InMemoryEventLog(1), StoredForm(EventCodec())).apply { offset = 3 }
 
     private fun stream(version: Int, requestId: String) = EventStreamRecord(
         ref = ref,

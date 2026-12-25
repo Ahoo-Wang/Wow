@@ -269,7 +269,8 @@ internal class StateSourcing(
      * Evolves [current] with the events of [stream], read as the model's current schema: the state, and the deleted
      * mark and schedules by the lifecycle and schedule events; the version and the scope become the stream's. The
      * events it decodes are the state's from then on, which an evolve function may keep and a later one change: they
-     * are never handed out.
+     * are never handed out. The state is settled once its stream's events have evolved it, as its commit settled it
+     * ([EventCodec.settledState]).
      */
     internal fun <S : Any> evolve(
         model: AggregateModel<S>,
@@ -316,6 +317,7 @@ internal class StateSourcing(
             state = model.evolve(state, event, commit)
             metadata = KernelLifecycle.evolve(metadata, event)
         }
+        state = codec.settledState(model, state)
         return current.with(state, stream.version, metadata.copy(scope = stream.scope), leftOut).also { next ->
             if (stream.version == 1 && next.first == null) {
                 next.first = FirstCommit.of(stream)

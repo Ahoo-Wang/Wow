@@ -53,10 +53,11 @@ object StateJson {
                     super.findPropertyIgnoralByName(config, annotated).withoutIgnoreUnknown()
             },
         )
-        // Sets and maps read back in the order they were written, as Kotlin's keep theirs. Jackson would read a
-        // `Set` as a HashSet (of enums, an EnumSet) and a `Map` keyed by an enum as an EnumMap, which write back in
-        // hash or ordinal order: a state with such a set would not hold its own text, and a state read from a snapshot
-        // would not write back as the snapshot holds it.
+        // Sets and maps read back in the order of the text, as Kotlin's keep theirs. Jackson would read a `Set` as a
+        // HashSet (of enums, an EnumSet) and a `Map` keyed by an enum as an EnumMap, which write back in hash or
+        // ordinal order: a state with such a set would not hold its own text, and a state read from a snapshot would
+        // not write back as the snapshot holds it. A set's order is so kept; a map's is that of the store's text,
+        // whose keys PostgreSQL's `jsonb` puts in an order of its own (#10418), so nothing may go by it.
         .addModule(
             SimpleModule("wow-ordered-collections")
                 .addAbstractTypeMapping(Set::class.java, LinkedHashSet::class.java)
