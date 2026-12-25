@@ -2,18 +2,19 @@
   "version": 1,
   "files": {
     "index.ts": "2c05d9d9d9b5b1c837df82b64fb5c87ee5695e2a6fbdd0aca4d4a67331653e06",
-    "ops/client.ts": "4eec412cf9635777dc4769687bac482e396f3036460bebd4fef344012edf219b",
+    "ops/client.ts": "8b7f01f3c4b40205852f3068dccdf7d2e14f0e4e46dcf7b238511be0a9f8bdcb",
     "ops/contract.ts": "7ade9c962e177a37b7335d5322aee04a0c1448dc2efbc39b9e781bd72b9bdda1",
-    "ops/index.ts": "d86f15f45b5e68ecb670c14d8d0ad67ef4cef1e04e27fdd6f86d06e9576e691f",
-    "ops/manifest.ts": "9ab6185b633d3f85a5750c019cbf7064a74341b7ee8a156755429711d6aaa393",
+    "ops/index.ts": "a0285f61f6bc9efabc1a08c53e458ebf38ba88954214a1d57fc0f47d29fea687",
+    "ops/manifest.ts": "a6bb62d9257654e6f8f7aa374870bc54adf952b94c8d56b9139fcbfae8f7d5cc",
     "ops/parked/aggregate.ts": "d346e0d408494cc00992a65c6192ecb2c1a9c0f579db73fb26e6ae9327caae7d",
     "ops/parked/commandClient.ts": "ae3fd09729e997aa7e830e1f5a69b29dd855eece70b27e7ca18cf10722953f5b",
     "ops/parked/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "ops/parked/queryClient.ts": "39125bcd66972b94554a48ec77588bb58475fa6ce95ce7f6bf0e8df0e4c562ff",
-    "ops/topology/aggregate.ts": "0870c0ae5b713c49fd70859f5445ab2989a06dd45755366a6844cc101877981f",
+    "ops/routes.ts": "4e7e29dbc30eb55519650bae4e083f3b13a93251134196876fc1c27ef80f77c0",
+    "ops/topology/aggregate.ts": "40e54917adbd42e5a0aa0966a00717c2bbb244cc989c49f26e1e9ac970782691",
     "ops/topology/commandClient.ts": "02830f7906ab50a018dee683015c7aad8dd9d02c26b16424ed702ad610d646aa",
     "ops/topology/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "ops/topology/queryClient.ts": "17d2171b01c66b97c27182f68cc427b01e9894e0b0e6fdc1754254ac6ef202e2",
-    "ops/types.ts": "90f3c082e63c317694c66c59515f97aa09ec95b30896d359b9e5d0656dc1591c"
+    "ops/types.ts": "505b48e4a9b36322418f472b612849b7180b318d7ffdaff376788c14c454a93b"
   }
 }

@@ -14,9 +14,9 @@
 package me.ahoo.wow.ops.api.topology
 
 /*
- * The static topology records each service syncs from its Manifest on startup, without `$defs` JSON Schemas.
- * The ops context owns its own wire types here, as it does for `ParkedEntry`, so a service's sync payload stays
- * decoupled from internal manifest classes and ignores future fields leniently.
+ * The static topology records ops maps from each listed service's Manifest (and its own), without `$defs` JSON
+ * Schemas. The ops context owns its own wire types here, as it does for `ParkedEntry`, so stored topology snapshots
+ * stay decoupled from internal manifest classes and ignore future fields leniently.
  */
 
 /** An HTTP route of a command. */

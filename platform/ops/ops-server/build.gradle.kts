@@ -8,6 +8,12 @@ plugins {
     id("me.ahoo.wow.service")
 }
 
+// The ops context's own service routes (`GET /ops/topology-reads`): KSP reads `@ServiceRoute` functions in this
+// server module, adds them to the Manifest fragment, and binds them in its model provider.
+wow {
+    context = "ops"
+}
+
 application {
     mainClass.set("me.ahoo.wow.ops.server.OpsServerKt")
     // Silence JDK 25's restricted native-access warning from Netty (System::loadLibrary in unnamed module).

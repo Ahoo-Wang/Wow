@@ -31,16 +31,27 @@ export interface TopologyRead {
   cut: boolean;
 }
 
+/** In-memory Manifest read freshness of one context reported by `GET /ops/topology-reads`. */
+export interface TopologyContextRead {
+  context: string;
+  /** Epoch milliseconds of the last good read on the answering ops node, or `null` before first read since restart. */
+  lastReadAt: number | null;
+  /** Stable failure code (`unreachable`, `refused`, `invalid`, `not-served`, `not-recorded`) when the latest read failed. */
+  failure: string | null;
+}
+
 /** Reads active bounded-context topologies from `ops.topology` and lets operators remove decommissioned ones. */
 export interface TopologyService {
   list(signal?: AbortSignal): Promise<TopologyRead>;
+  reads?(signal?: AbortSignal): Promise<TopologyContextRead[]>;
   remove(contextName: string, reason?: string): Promise<unknown>;
 }
 
 const WAIT_SNAPSHOT = { wait: WaitPlan.of(OpsContract.Wait.snapshot()) };
 
 export function topologyService(fetcher: Fetcher): TopologyService {
-  const client = new OpsClient({ fetcher }).topology;
+  const ops = new OpsClient({ fetcher });
+  const client = ops.topology;
   return {
     /**
      * Every active context, page by page through the service's cursor, by
@@ -65,6 +76,22 @@ export function topologyService(fetcher: Fetcher): TopologyService {
       );
       return { records: fromSnapshots(read.rows), cut: read.cut };
     },
+    async reads(signal) {
+      const result = await ops.routes.topologyReads(
+        signal ? { signal } : undefined,
+      );
+      return result.contexts.map((item) => {
+        const parsed =
+          item.lastReadAt != null && item.lastReadAt !== ""
+            ? Number(item.lastReadAt)
+            : Number.NaN;
+        return {
+          context: item.context,
+          lastReadAt: Number.isFinite(parsed) ? parsed : null,
+          failure: item.failure ?? null,
+        };
+      });
+    },
     async remove(contextName, reason) {
       const trimmed = reason?.trim();
       return client.commands.removeTopology(
@@ -73,5 +100,33 @@ export function topologyService(fetcher: Fetcher): TopologyService {
         WAIT_SNAPSHOT,
       );
     },
+  };
+}
+
+export interface TopologyFreshness {
+  readonly readByContext: ReadonlyMap<string, TopologyContextRead> | null;
+  readonly readsUnavailable: boolean;
+  readonly failingReads: readonly TopologyContextRead[];
+}
+
+export const EMPTY_FRESHNESS: TopologyFreshness = {
+  readByContext: null,
+  readsUnavailable: false,
+  failingReads: [],
+};
+
+export function topologyFreshnessOf(
+  imported: boolean,
+  reads: readonly TopologyContextRead[],
+  readsUnavailable: boolean,
+): TopologyFreshness {
+  if (imported) return EMPTY_FRESHNESS;
+  return {
+    readByContext:
+      reads.length === 0 && !readsUnavailable
+        ? null
+        : new Map(reads.map((read) => [read.context, read])),
+    readsUnavailable,
+    failingReads: reads.filter((read) => read.failure !== null),
   };
 }

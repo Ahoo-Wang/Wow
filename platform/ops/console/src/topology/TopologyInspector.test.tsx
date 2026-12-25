@@ -16,6 +16,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { TopologyInspector } from "./TopologyInspector.tsx";
+import { topologyFreshnessOf } from "./topologyService.ts";
 import {
   buildCrossContextLinks,
   buildL2Model,
@@ -531,5 +532,152 @@ describe("TopologyInspector", () => {
       },
     });
     expect(screen.getAllByText(/eshop-inventory/).length).toBeGreaterThan(0);
+  });
+
+  it("displays per-context Manifest read freshness states without using syncedAt", () => {
+    const orderingSelection: TopologySelection = {
+      type: "context",
+      id: "eshop-ordering",
+      data: RECORDS[0],
+    };
+
+    const { unmount } = render(
+      <MemoryRouter>
+        <TopologyInspector
+          level="L1"
+          activeContext={null}
+          records={RECORDS}
+          crossLinks={[]}
+          freshness={topologyFreshnessOf(
+            false,
+            [
+              {
+                context: "eshop-ordering",
+                lastReadAt: Date.UTC(2026, 11, 24, 10, 0, 0),
+                failure: null,
+              },
+            ],
+            false,
+          )}
+          selection={orderingSelection}
+          canRemove={false}
+          removing={false}
+          words={TOPOLOGY_WORDS.en}
+          onDrill={vi.fn()}
+          onRemoveContext={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("topology-freshness")).toHaveTextContent(
+      "last read: 2026-12-24T10:00:00.000Z",
+    );
+    unmount();
+
+    const { unmount: unmountFailed } = render(
+      <MemoryRouter>
+        <TopologyInspector
+          level="L1"
+          activeContext={null}
+          records={RECORDS}
+          crossLinks={[]}
+          freshness={topologyFreshnessOf(
+            false,
+            [
+              {
+                context: "eshop-ordering",
+                lastReadAt: Date.UTC(2026, 11, 24, 9, 0, 0),
+                failure: "unreachable",
+              },
+            ],
+            false,
+          )}
+          selection={orderingSelection}
+          canRemove={false}
+          removing={false}
+          words={TOPOLOGY_WORDS.en}
+          onDrill={vi.fn()}
+          onRemoveContext={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("topology-freshness")).toHaveTextContent(
+      "read failed (unreachable) · 2026-12-24T09:00:00.000Z",
+    );
+    unmountFailed();
+
+    const { unmount: unmountUnknown } = render(
+      <MemoryRouter>
+        <TopologyInspector
+          level="L1"
+          activeContext={null}
+          records={RECORDS}
+          crossLinks={[]}
+          freshness={topologyFreshnessOf(
+            false,
+            [
+              { context: "eshop-ordering", lastReadAt: null, failure: null },
+            ],
+            false,
+          )}
+          selection={orderingSelection}
+          canRemove={false}
+          removing={false}
+          words={TOPOLOGY_WORDS.en}
+          onDrill={vi.fn()}
+          onRemoveContext={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("topology-freshness")).toHaveTextContent(
+      "not yet read since this ops node started",
+    );
+    unmountUnknown();
+
+    const { unmount: unmountUnlisted } = render(
+      <MemoryRouter>
+        <TopologyInspector
+          level="L1"
+          activeContext={null}
+          records={RECORDS}
+          crossLinks={[]}
+          freshness={{
+            readByContext: new Map(),
+            readsUnavailable: false,
+            failingReads: [],
+          }}
+          selection={orderingSelection}
+          canRemove={false}
+          removing={false}
+          words={TOPOLOGY_WORDS.en}
+          onDrill={vi.fn()}
+          onRemoveContext={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("topology-freshness")).toHaveTextContent(
+      "not listed in wow.peers",
+    );
+    unmountUnlisted();
+
+    render(
+      <MemoryRouter>
+        <TopologyInspector
+          level="L1"
+          activeContext={null}
+          records={RECORDS}
+          crossLinks={[]}
+          freshness={topologyFreshnessOf(false, [], true)}
+          selection={orderingSelection}
+          canRemove={false}
+          removing={false}
+          words={TOPOLOGY_WORDS.en}
+          onDrill={vi.fn()}
+          onRemoveContext={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("topology-freshness")).toHaveTextContent(
+      "freshness unavailable",
+    );
   });
 });

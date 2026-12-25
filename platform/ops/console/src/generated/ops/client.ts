@@ -5,10 +5,11 @@ import { OpsManifest } from './manifest.js';
 import { ParkedAggregate } from './parked/aggregate.js';
 import { ParkedCommandClient } from './parked/commandClient.js';
 import { ParkedEventQueryClient, ParkedSnapshotQueryClient, ParkedStateClient } from './parked/queryClient.js';
+import { OpsRoutes } from './routes.js';
 import { TopologyCommandClient } from './topology/commandClient.js';
 import { TopologyEventQueryClient, TopologySnapshotQueryClient, TopologyStateClient } from './topology/queryClient.js';
 
-/** The clients of `ops`: its command client, and per aggregate its command, query and state clients. */
+/** The clients of `ops`: its command client, per aggregate its command, query and state clients, and its service routes. */
 export class OpsClient {
   /** Sends any command of the service, by its Manifest's routes: `send`, `wait` and `stream`. */
   readonly commands: CommandClient;
@@ -28,6 +29,9 @@ export class OpsClient {
     readonly events: TopologyEventQueryClient;
     readonly state: TopologyStateClient;
   };
+
+  /** The service routes of `ops`. */
+  readonly routes: OpsRoutes;
 
   /** @param options - How the service is reached */
   constructor(options?: WowClientOptions) {
@@ -51,5 +55,6 @@ export class OpsClient {
       events: new TopologyEventQueryClient(options),
       state: new TopologyStateClient(options),
     };
+    this.routes = new OpsRoutes(options);
   }
 }

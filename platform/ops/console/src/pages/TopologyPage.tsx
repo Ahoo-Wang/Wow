@@ -32,17 +32,14 @@ import {
 } from "lucide-react";
 import { CallerGate } from "@/app/CallerGate.tsx";
 import { useServices } from "@/app/services.tsx";
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-  Button,
-} from "@ahoo-wang/wow-console-kit/ui";
+import { Button } from "@ahoo-wang/wow-console-kit/ui";
 import { useI18n } from "@/i18n.tsx";
 import { callerKey, isOperator, type OpsCaller } from "@/services/caller.ts";
 import { TopologyInspector } from "@/topology/TopologyInspector.tsx";
 import { TopologyL1Canvas } from "@/topology/TopologyL1Canvas.tsx";
 import { TopologyL2Canvas } from "@/topology/TopologyL2Canvas.tsx";
+import { TopologyStatusBanners } from "@/topology/TopologyReadStatus.tsx";
+import { topologyFreshnessOf } from "@/topology/topologyService.ts";
 import {
   buildCrossContextLinks,
   buildL2Model,
@@ -113,11 +110,17 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
   );
   const {
     records: serverRecords,
+    reads: serverReads,
+    readsUnavailable,
     cut: serverCut,
     loading,
     load,
     mountedRef,
   } = useTopologyRead(topology, loadFailed);
+  const freshness = useMemo(
+    () => topologyFreshnessOf(importedRecords !== null, serverReads, readsUnavailable),
+    [importedRecords, serverReads, readsUnavailable],
+  );
   const [removing, setRemoving] = useState(false);
 
   const [level, setLevel] = useState<"L1" | "L2">("L1");
@@ -1129,24 +1132,14 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
         </div>
       ) : null}
 
-      {error ? (
-        <div className="shrink-0 px-4 pt-3">
-          <Alert variant="destructive">
-            <AlertTitle>{errorTitle}</AlertTitle>
-            <AlertDescription>{errorDetail}</AlertDescription>
-          </Alert>
-        </div>
-      ) : null}
-
-      {cutAt !== null ? (
-        <div className="shrink-0 px-4 pt-3" data-testid="topology-cut">
-          <Alert>
-            <AlertDescription>
-              {words.cutNotice.replace("{count}", String(cutAt))}
-            </AlertDescription>
-          </Alert>
-        </div>
-      ) : null}
+      <TopologyStatusBanners
+        hasError={error !== null}
+        errorTitle={errorTitle}
+        errorDetail={errorDetail}
+        cutAt={cutAt}
+        freshness={freshness}
+        words={words}
+      />
 
       {/* Workspace: Canvas + Inspector */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -1214,6 +1207,7 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
                         filters={filters}
                         zoom={zoom}
                         selection={effectiveSelection}
+                        freshness={freshness}
                         words={words}
                         onSelect={setSelection}
                         onDrill={(ctxName) => drillIntoContext(ctxName)}
@@ -1325,6 +1319,7 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
             activeContext={resolvedContext}
             records={records}
             crossLinks={crossLinks}
+            freshness={freshness}
             ofFirst={ofFirst}
             selection={effectiveSelection}
             canRemove={isOperator(caller)}

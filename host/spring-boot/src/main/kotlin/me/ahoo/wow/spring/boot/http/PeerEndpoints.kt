@@ -88,9 +88,6 @@ internal class PeerEndpoints(
         }
     }
 
-    /** Whether this resolver can locate internal endpoints for [service] by seed URL or active discovery. */
-    fun reachesService(service: String): Boolean = discovers || service in seedsByService
-
     override suspend fun reaches(context: String, port: Port): Boolean =
         checked.resolve(context, port) != null || port == Port.INTERNAL && discovers && serviceOf(context) != null
 

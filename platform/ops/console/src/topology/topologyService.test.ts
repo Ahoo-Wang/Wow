@@ -333,6 +333,24 @@ describe("topologyService", () => {
     expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body))).toEqual({});
   });
 
+  it("reads per-context freshness from GET /ops/topology-reads", async () => {
+    const fetchMock = mockFetch(200, {
+      contexts: [
+        { context: "eshop-ordering", lastReadAt: "1760000000000", failure: null },
+        { context: "eshop-payment", lastReadAt: null, failure: "unreachable" },
+      ],
+    });
+    const svc = topologyService(new Fetcher({ baseURL: "" }));
+    const reads = await svc.reads?.();
+    expect(reads).toEqual([
+      { context: "eshop-ordering", lastReadAt: 1760000000000, failure: null },
+      { context: "eshop-payment", lastReadAt: null, failure: "unreachable" },
+    ]);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain("/ops/topology-reads");
+    expect(init?.method).toBe("GET");
+  });
+
   it("propagates errors from remove()", async () => {
     mockFetch(403, {
       title: "Forbidden",

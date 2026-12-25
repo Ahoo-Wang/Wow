@@ -20,6 +20,8 @@ import {
   type CrossContextLink,
   type TopologyRecord,
 } from "./topologyGraph.ts";
+import { TopologyContextMeta } from "./TopologyReadStatus.tsx";
+import { EMPTY_FRESHNESS, type TopologyFreshness } from "./topologyService.ts";
 import type { TopologyWords } from "./topologyWords.ts";
 import type { TopologySelection } from "./types.ts";
 
@@ -28,6 +30,7 @@ interface Props {
   activeContext: string | null;
   records: readonly TopologyRecord[];
   crossLinks: readonly CrossContextLink[];
+  freshness?: TopologyFreshness;
   /** Set when the estate was read cut: what the counts are the first of (#9105). */
   ofFirst?: string | null;
   selection: TopologySelection | null;
@@ -46,6 +49,7 @@ export const TopologyInspector = memo(function TopologyInspector({
   activeContext,
   records,
   crossLinks,
+  freshness = EMPTY_FRESHNESS,
   ofFirst = null,
   selection,
   canRemove,
@@ -78,21 +82,9 @@ export const TopologyInspector = memo(function TopologyInspector({
     title = ctx.name;
     content = (
       <>
-        {ctx.description ? (
-          <p className="leading-relaxed text-muted-foreground">{ctx.description}</p>
-        ) : null}
-        {ctx.version ? (
-          <div className="font-mono text-xs text-muted-foreground">
-            {words.versionLabel}: {ctx.version}
-          </div>
-        ) : null}
+        <TopologyContextMeta ctx={ctx} freshness={freshness} words={words} />
         {level === "L1" && !ctx.placeholder ? (
-          <Button
-            type="button"
-            size="sm"
-            className="w-full"
-            onClick={() => onDrill(ctx.name)}
-          >
+          <Button type="button" size="sm" className="w-full" onClick={() => onDrill(ctx.name)}>
             {words.expandInside}
           </Button>
         ) : null}

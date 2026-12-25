@@ -24,7 +24,10 @@ import { ROUTES } from "@/router.tsx";
 import { CallerStore, type OpsCaller } from "@/services/caller.ts";
 import type { OpsServices } from "@/services/ops.ts";
 import type { TopologyRecord } from "@/topology/topologyGraph.ts";
-import type { TopologyRead } from "@/topology/topologyService.ts";
+import type {
+  TopologyContextRead,
+  TopologyRead,
+} from "@/topology/topologyService.ts";
 import { createOpsEngine } from "@/views/engine.ts";
 
 const RECORDS: TopologyRecord[] = [
@@ -133,6 +136,9 @@ function renderTopology(
         cut: false,
       }),
     ),
+    readsMock = undefined as
+      | ((signal?: AbortSignal) => Promise<TopologyContextRead[]>)
+      | undefined,
     removeMock = vi.fn(async () => ({})),
   } = {},
 ) {
@@ -152,17 +158,21 @@ function renderTopology(
       store: new MemoryViewStore(),
     }),
     history: vi.fn(async () => ({ streams: [], cut: false })),
-    topology: { list: listMock, remove: removeMock },
+    topology: {
+      list: listMock,
+      ...(readsMock ? { reads: readsMock } : {}),
+      remove: removeMock,
+    },
   };
   const router = createMemoryRouter(ROUTES, { initialEntries: ["/topology"] });
-  render(
+  const view = render(
     <I18nProvider initial={locale}>
       <ServicesProvider services={services}>
         <RouterProvider router={router} />
       </ServicesProvider>
     </I18nProvider>,
   );
-  return { list: listMock, removeMock };
+  return { list: listMock, removeMock, unmount: view.unmount };
 }
 
 describe("TopologyPage", () => {
@@ -238,7 +248,7 @@ describe("TopologyPage", () => {
 
   it("imports local manifest JSON and reports an error when JSON has no contexts", async () => {
     renderTopology([]);
-    expect(await screen.findByText("No bounded contexts synced yet")).toBeVisible();
+    expect(await screen.findByText("No bounded contexts loaded yet")).toBeVisible();
 
     const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]')!;
     const emptyFile = new File([JSON.stringify({ hello: "world" })], "empty.json", {
@@ -387,7 +397,7 @@ describe("TopologyPage", () => {
 
   it("shows empty guidance when no bounded contexts are synced yet", async () => {
     renderTopology([], { locale: "zh-CN" });
-    expect(await screen.findByText("尚未同步任何限界上下文")).toBeVisible();
+    expect(await screen.findByText("尚未读取到任何限界上下文")).toBeVisible();
   });
 
   it("supports toolbar navigation, search selection across all hit kinds, zoom, refresh race guard, filters, exit preview, and mobile inspector", async () => {
@@ -661,5 +671,102 @@ describe("TopologyPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Fullscreen" }));
     await userEvent.click(screen.getByRole("button", { name: "Exit fullscreen" }));
     expect(screen.getByRole("button", { name: "Fullscreen" })).toBeVisible();
+  });
+
+  it("shows failing-reads banner, localized reasons, L1 status badges, and hides them in imported preview", async () => {
+    const readsMock = vi.fn(
+      async (): Promise<TopologyContextRead[]> => [
+        {
+          context: "eshop-basket",
+          lastReadAt: Date.UTC(2026, 11, 24, 10, 0, 0),
+          failure: "unreachable",
+        },
+      ],
+    );
+    renderTopology(RECORDS, { readsMock });
+
+    expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
+    expect(await screen.findByTestId("topology-failing-reads")).toHaveTextContent(
+      "Manifest read failed for: eshop-basket (unreachable)",
+    );
+    expect(
+      screen.getByTestId("topology-card-status-eshop-basket"),
+    ).toHaveTextContent("Read failed");
+    expect(
+      screen.getByTestId("topology-card-status-eshop-ordering"),
+    ).toHaveTextContent("Unlisted");
+
+    // Importing a local manifest enters preview mode and hides live freshness banners & badges.
+    const fileInput = document.querySelector<HTMLInputElement>(
+      'input[type="file"]',
+    )!;
+    const localManifest = new File(
+      [
+        JSON.stringify({
+          service: { name: "local-svc", version: "1.0.0" },
+          contexts: [
+            { name: "eshop-basket", aggregates: [], subscriptions: [] },
+          ],
+        }),
+      ],
+      "manifest.json",
+      { type: "application/json" },
+    );
+    await userEvent.upload(fileInput, localManifest);
+    expect(await screen.findByText("Local preview")).toBeVisible();
+    expect(
+      screen.queryByTestId("topology-failing-reads"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("topology-card-status-eshop-basket"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders the map immediately even while freshness is pending or unavailable, and translates Chinese failures", async () => {
+    let rejectReads!: (err: Error) => void;
+    const readsMock = vi.fn(
+      () =>
+        new Promise<TopologyContextRead[]>((_, reject) => {
+          rejectReads = reject;
+        }),
+    );
+    const { unmount } = renderTopology(RECORDS, { readsMock });
+
+    // Map renders before reads() resolves or rejects.
+    expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
+    expect(
+      screen.queryByTestId("topology-reads-unavailable"),
+    ).not.toBeInTheDocument();
+
+    // When reads() fails, the map remains visible and the unavailability banner + badge appear.
+    rejectReads(new Error("503"));
+    expect(
+      await screen.findByTestId("topology-reads-unavailable"),
+    ).toHaveTextContent("freshness unavailable");
+    expect(
+      screen.getByTestId("topology-card-status-eshop-basket"),
+    ).toHaveTextContent("Unread");
+    expect(screen.getByTestId("topology-l1-canvas")).toBeVisible();
+    unmount();
+
+    // Chinese locale translates failure codes cleanly in banner and badge.
+    renderTopology(RECORDS, {
+      locale: "zh-CN",
+      readsMock: vi.fn(
+        async (): Promise<TopologyContextRead[]> => [
+          { context: "eshop-basket", lastReadAt: null, failure: "not-served" },
+          { context: "eshop-ordering", lastReadAt: null, failure: null },
+        ],
+      ),
+    });
+    expect(await screen.findByTestId("topology-failing-reads")).toHaveTextContent(
+      "以下上下文读取 Manifest 失败：eshop-basket (未声明上下文)",
+    );
+    expect(
+      screen.getByTestId("topology-card-status-eshop-basket"),
+    ).toHaveTextContent("读取失败");
+    expect(
+      screen.getByTestId("topology-card-status-eshop-ordering"),
+    ).toHaveTextContent("未读");
   });
 });

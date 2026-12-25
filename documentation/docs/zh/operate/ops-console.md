@@ -42,9 +42,10 @@ sequenceDiagram
 - **所属服务执行 `wow.ledger.*` 系统命令。** 运维人员在控制台下发动作后，ops Saga 通过所属服务的命令主题投递 `wow.ledger.*` 命令，由所属服务操作本地台账并回传新状态或拒绝结果。
   - 执行完成前条目显示“已请求”；若所属服务已不再持有该次停放，仅将该次停放标为已解决，绝不影响更新的停放。
   - 开启台账发布的服务，只要启动时其命令主题已存在且分区数等于 `wow.log.partitions`，即便关闭了 `wow.kafka.command-intake.enabled`，也会通过 `wow.ledger.commands`（从主题末尾起）自动消费台账命令（若启动后才建好或修正主题，请重启节点并重发先前动作）。仅接受来自 `wow.ops.publish.context`（默认 `ops`）上下文 Saga 的指令。
-- **服务异步同步静态拓扑。** 启动时，各服务通过 ops 内部 HTTP 端口（`POST /<opsContext>/topology/<contextName>/sync-topology`）异步上报其 `Manifest` 中的限界上下文（聚合、命令、事件、处理器与跨上下文边），不阻塞节点就绪。
-  - 瞬态失败按指数退避重试（`wow.ops.topology.initial-backoff` 5 秒 → `wow.ops.topology.max-backoff` 60 秒；单次超时 `wow.ops.topology.timeout` 5 秒）；不可重试的 4xx 仅记一次日志。
-  - 默认 `wow.ops.topology.enabled: auto` 按序解析目标：`wow.ops.topology.url` → 自身（若承载 `wow.ops.topology.context`，默认 `ops`）→ 对端发现（`wow.peers.<context>.url`、类路径契约、显式设置 `wow.ops.topology.service: ops-service` 时的 DNS SRV，或自定义 `EndpointResolver`）。`true` 要求存在可达目标否则拒启；`false` 关闭同步。
+- **ops 主动从已列服务的 `Manifest` 拉取静态拓扑。** ops 每 5 分钟（失败时每 1 分钟重试）向 `wow.peers.<context>` 中列出的对端内部端口拉取 `GET /wow/manifest`（需配置 `contract: manifest` 与内部端口 `url`），结合自身持有的本地 `Manifest` 映射并记录到 `ops.topology`，不阻塞任何服务启动。
+  - 拉取失败时保留已记录的旧拓扑，`opsTopology` 健康项报告 `DEGRADED` 并列出失败上下文（不影响就绪探针），`GET /ops/topology-reads` 同时给出本节点内存中每个上下文的最近成功读取时间与失败码（重启后首次读到前未知，多副本返回的时间可不同）。
+  - 对端滚动升级期间，相邻两次拉取落在新旧副本上可能多出几条拓扑事件，待全部副本升级完成后收敛。
+  - 若上下文仍在 ops 的 `wow.peers` 列表中且服务正常应答，移除后会在下一次成功读取时重新出现；下线时请先将其从 ops 的对端列表中删去。
 
 ops 服务中每条记录对应“某订阅下的一个停放聚合”，共有四种状态：
 
@@ -66,7 +67,7 @@ ops 服务是运行在 MongoDB + Kafka（或 PostgreSQL）上、前置 CoSec 网
 
 同一 Kafka 集群下的各业务服务会在 `wow.kafka.topics.partition-refresh-interval` 内自动上报台账（不需要接入的服务设 `wow.ops.publish.enabled: false`）。确保各业务服务的命令主题在节点启动前已按日志分区数建好，以便 `wow.ledger.commands` 自动挂载（否则建好后需重启节点并重发先前动作）。
 
-静态拓扑同步访问 `ops-service` 内部端口（`9098`），可通过 DNS SRV（配置 `wow.ops.topology.service: ops-service` 时为 `_internal._tcp.ops-service-cluster.<namespace>.svc`）、`wow.peers.ops.url` 或 `wow.ops.topology.url` 寻址。启用 `NetworkPolicy` 时请通过 `partOf` 或 `networkPolicy.internal.from` 放行端口 `9098`（关闭同步设 `wow.ops.topology.enabled: false`）。
+静态拓扑由 ops 通过 `wow.peers.<context>`（`contract: manifest` 与目标服务内部端口 `url`，见 [`deploy/ops/values.yaml`](https://github.com/Ahoo-Wang/Wow/blob/main/deploy/ops/values.yaml) 的 `settings.wow.peers`）主动拉取。启用 Kubernetes `NetworkPolicy` 时，请在每个被列服务的内部策略中通过 `networkPolicy.internal.from` 放行 `wow.ahoo.me/service: ops-service`（或与 ops 共用 `partOf: wow-platform`）。
 
 ## 谁能做什么 {#who-may-do-what}
 
@@ -107,10 +108,10 @@ wow:
   - **跳过**（填原因）：越过停放事件——仅在确认无需该副作用或已另行补偿时使用。对于 `wow.transport-sink.<aggregate>` 的条目，其他服务永远收不到被跳过的版本且大多无法察觉这个缺口（[Kafka](./kafka#topics)）；尽量避免跳过它，若必须跳过，先列出被扣下的版本，从各服务 Manifest 基线的 `sources` 中找出所有读取方，并通知每一方核查。
   - **标记为可恢复** 与 **应用重试规格**（最大重试次数、首次退避与认领租期，时长支持 `PT3M`、`3m`、`1h 30m`；非法数值在前后端均以 `400 wow.command.invalid` 或 `wow.command.malformed` 拦截）。
   - **过期停放防护：** 控制台动作均绑定当前展示的 `failedAt`。若聚合其间已解决并再次停放，ops 返回 `ops.parked.stale`、所属服务返回 `wow.ledger.stale`。直调 ops 跳过接口**必须**传入 `{"failedAt": <纪元毫秒>}`（缺失返回 `400 wow.command.malformed`）；重试、标记与规格接口可省略。
-- **拓扑（`/#/topology`）：** 基于同步的 `Manifest` 快照（`POST /ops/topology/snapshot/query`）绘制交互式静态限界上下文拓扑：
-  - **L1 上下文协作地图：** 呈现全部上下文及跨上下文连线（事件流、异步命令 `derives`、同步调用 `calls`、回执与定时调度），右侧面板查看契约详情。
+- **拓扑（`/#/topology`）：** 基于 ops 定期拉取的 `Manifest` 快照（`POST /ops/topology/snapshot/query`）绘制交互式静态限界上下文拓扑，并通过 `GET /ops/topology-reads` 展示各上下文的读取新鲜度：
+  - **L1 上下文协作地图：** 呈现全部上下文、读取状态徽标及跨上下文连线（事件流、异步命令 `derives`、同步调用 `calls`、回执与定时调度），右侧面板查看契约详情与上次读取时间。
   - **L2 上下文内部拓扑：** 点击「展开内部」查看按对端分组的流入/流出边界（支持一键跳转对端）、聚合卡片（命令 → `produces` → 事件）、`SAGA`/`Projection`/`Reactor` 处理器、搜索与图层过滤，选中任意节点即高亮处理器级因果链。
-  - `ops.operator` 可移除已下线上下文（重新同步即恢复）；支持在浏览器导入本地 `manifest.json` 离线预览。
+  - `ops.operator` 可移除已下线上下文——请先从 ops 的 `wow.peers` 列表中删去该上下文，否则下一次读取会重新恢复；支持在浏览器导入本地 `manifest.json` 离线预览。
 - **跨浏览器共享视图（`view-store-service`）：** 默认（`wow.console.view-store.enabled: false`）保存的视图仅留在本地浏览器。在 ops 服务端开启 `wow.console.view-store.enabled: true`（前端通过 `GET /console-config.json` 读取），再经网关转发 `/view-store/**`（可选前缀 `wow.console.view-store.base-path`）或设置 `wow.console.view-store.upstream-url` 启用服务端中继（超时 `wow.console.view-store.timeout`，默认 15 秒）。
 
 ## 不用 ops 服务 {#without-the-ops-service}

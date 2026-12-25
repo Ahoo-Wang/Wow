@@ -411,20 +411,6 @@ Publishing the failure ledger to the ops context.
 | `wow.ops.publish.enabled` | `Switch` | `auto` | Whether the node publishes its failure ledger to the ops context: `auto` (the default) while the ops context's command topic exists on the node's transport, which the ops service creates once it is deployed, checked at start and every `wow.kafka.topics.partition-refresh-interval`, and not at all without a transport; `true` always, which needs a transport; `false` never. |
 | `wow.ops.publish.interval` | `Duration` | `PT30S` | How often the node scans its ledger and publishes it; an entry is also published at once when it parks. |
 
-## `wow.ops.topology`
-
-Syncing this service's static context topologies to the ops service over HTTP on startup.
-
-| 键 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `wow.ops.topology.context` | `String` | `ops` | The ops context the topologies are synced to, a context name (`ops` by default). |
-| `wow.ops.topology.enabled` | `Switch` | `auto` | Whether the node syncs its contexts' static topologies to the ops service on startup: `auto` (the default) syncs to url, to this node itself when it hosts the ops context, or to the ops endpoints resolved by the node's peer discovery (`wow.peers.<context>.url`, a contract on the class path, `wow.peer.discovery=dns` SRV lookup for service when set, or a custom `EndpointResolver`); `true` requires a URL or discoverable ops endpoint (unless this node hosts the ops context); `false` never syncs. |
-| `wow.ops.topology.initial-backoff` | `Duration` | `PT5S` | The initial wait before retrying after a transient sync failure. |
-| `wow.ops.topology.max-backoff` | `Duration` | `PT1M` | The longest wait between transient sync retries. |
-| `wow.ops.topology.service` | `String` |  | The ops service's name (`spring.application.name`, unset by default), used by startup topology sync peer discovery (such as `wow.peer.discovery=dns` SRV lookup) when neither url, `wow.peers.<context>.url`, nor a contract on the class path names the ops service. |
-| `wow.ops.topology.timeout` | `Duration` | `PT5S` | How long one sync request may take. |
-| `wow.ops.topology.url` | `java.net.URI` |  | The ops service's internal port base URL (for example `http://ops-service:9098`). |
-
 ## `wow.ops.webhook`
 
 The webhook told when an entry parks or spends its retries.

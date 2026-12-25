@@ -36,6 +36,7 @@ import me.ahoo.wow.query.policy.ReadAction
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.runtime.admission.RouteAction
 import me.ahoo.wow.spi.auth.Authorization
 import org.junit.jupiter.api.Test
 
@@ -125,4 +126,50 @@ class OpsAuthorizerTest {
                     )
             }
         }
+
+    @Test
+    fun `OpsRouteAuthorizer guards ops service routes only and steps aside for other contexts`(): Unit = runBlocking {
+        val authorizer = OpsRouteAuthorizer()
+        val opsRoute = RouteAction.of(
+            context = "ops",
+            name = "topologyReads",
+            method = "GET",
+            path = "/ops/topology-reads",
+            tenantId = Caller.PLATFORM_TENANT,
+            scope = Scope.NONE,
+        )
+        val wowRoute = RouteAction.of(
+            context = "wow",
+            name = "ops.subscriptions",
+            method = "GET",
+            path = "/wow/ops/subscriptions",
+            tenantId = Caller.PLATFORM_TENANT,
+            scope = Scope.NONE,
+        )
+        val roleless = Caller.of(subject = "nora", tenantId = Caller.PLATFORM_TENANT)
+        val stranger = Caller.of(
+            subject = "sam",
+            tenantId = Caller.PLATFORM_TENANT,
+            attributes = mapOf(Caller.ROLES to listOf("someone.else")),
+        )
+
+        // Non-ops contexts (such as /wow/ops/subscriptions) are left to their own authorizers.
+        listOf(Caller.ANONYMOUS, roleless, stranger, viewer, operator).forEach { caller ->
+            authorizer.authorize(caller, wowRoute).assert().isEqualTo(Authorization.Allowed)
+        }
+
+        // Ops context routes require ops.viewer or ops.operator.
+        authorizer.authorize(viewer, opsRoute).assert().isEqualTo(Authorization.Allowed)
+        authorizer.authorize(operator, opsRoute).assert().isEqualTo(Authorization.Allowed)
+        listOf(roleless, stranger).forEach { caller ->
+            val denied = authorizer.authorize(caller, opsRoute) as Authorization.Denied
+            denied.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            denied.message.assert().isEqualTo(
+                "${caller.subject} may not call ops.topologyReads: it needs ${OpsRoles.VIEWER} or ${OpsRoles.OPERATOR}.",
+            )
+        }
+        (authorizer.authorize(Caller.ANONYMOUS, opsRoute) as Authorization.Denied).message.assert().isEqualTo(
+            "An anonymous caller may not call ops.topologyReads: it needs ${OpsRoles.VIEWER} or ${OpsRoles.OPERATOR}.",
+        )
+    }
 }

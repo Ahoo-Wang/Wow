@@ -16,8 +16,11 @@ package me.ahoo.wow.example.eshop.e2e.cluster
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.read.snapshots
+import me.ahoo.wow.example.eshop.e2e.json
 import me.ahoo.wow.ops.api.parked.OpsContract
 import me.ahoo.wow.ops.api.parked.ParkedStateView
+import me.ahoo.wow.ops.api.topology.TopologyStateView
+import me.ahoo.wow.ops.api.topology.TopologyStatus
 import java.time.Instant
 
 /**
@@ -59,6 +62,29 @@ class OpsDesk(private val kube: Kube, private val report: ClusterReport, private
 
     fun entry(id: String): ParkedStateView? = shop.query(Who.OPERATOR) {
         snapshots<ParkedStateView>().state(id)?.state
+    }
+
+    /** Context names currently active in `ops.topology`, as an operator queries them through the gateway. */
+    fun activeTopologies(): Set<String> = shop.query(Who.OPERATOR) {
+        snapshots<TopologyStateView>().list(
+            listQuery {
+                filter {
+                    OpsContract.Topology.STATE__STATUS eq TopologyStatus.ACTIVE
+                }
+            },
+        ).toList().map { it.ref.id }.toSet()
+    }
+
+    /** Per-context freshness (`lastReadAt` to `failure`) reported by `GET /ops/topology-reads` through the gateway. */
+    fun topologyReads(): Map<String, Pair<Long?, String?>> {
+        val answer = shop.get("/ops/topology-reads", Who.OPERATOR)
+        check(answer.status == ShopFlows.OK) { "GET /ops/topology-reads answered ${answer.status}: ${answer.body}" }
+        return json.readTree(answer.body)["contexts"].values().associate { row ->
+            val context = row["context"].asString()
+            val lastReadAt = row["lastReadAt"]?.takeIf { !it.isNull }?.asLong()
+            val failure = row["failure"]?.takeIf { !it.isNull }?.asString()
+            context to (lastReadAt to failure)
+        }
     }
 
     private companion object {

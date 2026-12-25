@@ -16,7 +16,7 @@ package me.ahoo.wow.spring.boot.query
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications
 import me.ahoo.wow.spi.json.WowJson
-import me.ahoo.wow.spring.boot.node.TopologySyncer
+import me.ahoo.wow.spring.boot.http.ShownEndpoint
 import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -71,7 +71,7 @@ internal class DatasetCatalogLkgStore(val path: Path) {
          */
         internal fun pathFor(basePath: Path, options: HostDatasetCatalogOptions): Path {
             val fileName = requireNotNull(basePath.fileName) { "LKG snapshot path [$basePath] has no file name." }
-            val uri = TopologySyncer.stripUserInfo(HttpCatalogFeedClient.buildUri(options, since = null))
+            val uri = ShownEndpoint.stripUserInfo(HttpCatalogFeedClient.buildUri(options, since = null))
             val digest = MessageDigest.getInstance("SHA-256")
                 .digest(uri.toString().toByteArray(StandardCharsets.UTF_8))
                 .take(DIGEST_BYTES)

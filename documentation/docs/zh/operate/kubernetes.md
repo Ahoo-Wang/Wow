@@ -76,8 +76,6 @@ config:
   # The public port sits behind the CoSec gateway (enforced by networkPolicy.public), which overwrites
   # X-Forwarded-For with the client's address.
   SERVER_REQUEST_HEADER_FORWARDED_STRATEGY: web-server
-  # Opt in to DNS discovery of the ops service in this namespace for startup topology sync.
-  WOW_OPS_TOPOLOGY_SERVICE: ops-service
 # The database's connection: secret.yaml, an example to replace.
 envFrom:
   - secretRef:
@@ -105,6 +103,12 @@ networkPolicy:
       - podSelector:
           matchLabels:
             app.kubernetes.io/component: gateway
+  internal:
+    # The ops service reads GET /wow/manifest on the internal port to keep the topology map current.
+    from:
+      - podSelector:
+          matchLabels:
+            wow.ahoo.me/service: ops-service
 ```
 
 然后从 OCI 仓库按服务构建所用的 Wow 版本安装，或从仓库的检出（`deploy/helm/wow-service`）安装：
