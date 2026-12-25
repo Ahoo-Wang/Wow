@@ -333,8 +333,9 @@ class FatalNodeTest {
                 throw OutOfMemoryError("route-$label")
             }
         }
-        val one = node("node-1", backends = caseBackends, channel = failingChannel, bindChannel = caseChannel)
-        val two = node("node-2", backends = caseBackends, channel = caseChannel, bindChannel = caseChannel)
+        val options = fastNodeOptions().copyWith(cluster = fastOptions(forwardTimeout = 30.seconds))
+        val one = node("node-1", caseBackends, options, failingChannel, caseChannel)
+        val two = node("node-2", caseBackends, options, caseChannel, caseChannel)
         try {
             startBoth(one, two)
             val health = NodeHealth(one, NodeSampler(one, 1.seconds))

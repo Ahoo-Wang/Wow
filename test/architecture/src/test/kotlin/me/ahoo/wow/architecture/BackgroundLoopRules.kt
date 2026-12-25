@@ -24,7 +24,7 @@ import java.io.File
  *   background loop written as such a `while` is caught here, and goes through `launchLoop` instead.
  * - [unhandledScopes]: each `CoroutineScope(...)` names the node's handler on its line (`contextOf(`), builds on a
  *   parent scope's context (`.coroutineContext`), or is one of [GIVEN]: one whose context the node assembly or default
- *   context gives with the handler. Every scope in the runtime has the node's `NodeFatals` to record its failures.
+ *   context gives with the handler. A loop launched in any other has the node's `NodeFatals` to record its end.
  */
 object BackgroundLoopRules {
     /** The `while`s of a loop that never ends of its own condition. */
