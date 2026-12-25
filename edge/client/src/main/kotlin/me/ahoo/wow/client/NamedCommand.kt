@@ -24,6 +24,10 @@ import tools.jackson.databind.JsonNode
  * A [CommandClient][me.ahoo.wow.api.client.CommandClient] sends it as any command, to the aggregate its ref names,
  * which must be of the type [type] names: the same caller, waits, retries and answers. The peer's Manifest
  * (`GET /wow/manifest`, read once a minute at most) must declare the command, or the send fails before any request.
+ * In a service route, derived request ids use [type] directly (matching a typed command whose stable name is [type]);
+ * because aliases are not resolved synchronously for a `NamedCommand`, changing the [type] string across a retry
+ * derives a new request id — supply an explicit `CommandRequest.requestId` when renaming a `NamedCommand`'s type
+ * string across in-flight retries.
  */
 class NamedCommand(val type: String, val body: JsonNode) {
     init {

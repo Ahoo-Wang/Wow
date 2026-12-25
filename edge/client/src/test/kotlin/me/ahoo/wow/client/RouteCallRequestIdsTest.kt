@@ -23,6 +23,7 @@ import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.spi.call.CommandNamer
 import me.ahoo.wow.spi.call.RouteCallRequest
 import me.ahoo.wow.spi.call.RouteCallRequests
+import me.ahoo.wow.spi.call.RouteCommandNames
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.wire.CallWires
 import org.junit.jupiter.api.AfterEach
@@ -44,7 +45,10 @@ class RouteCallRequestIdsTest {
 
     private val ref = BOX.ref("t1", "a b")
     private val alice = Caller.of(tenantId = "t1", scope = Scope("alice"), subject = "alice")
-    private val derived = RouteCallRequests("shop.relay", alice, null, "r-1").next(deliver("mug"))!!
+    private val names = RouteCommandNames { _, cls ->
+        if (cls == DeliverItems::class.java) "mail.box.DeliverItems" else null
+    }
+    private val derived = RouteCallRequests("shop.relay", alice, null, "r-1", names).next(deliver("mug"))!!
 
     private fun client(mode: ClientMode = ClientMode.Service(SERVICE)) = WowClient.open(
         mode,
@@ -89,18 +93,36 @@ class RouteCallRequestIdsTest {
         }
 
     @Test
-    fun `a command sent by name is told apart by its name, which its class does not tell`() {
+    fun `a command sent by name uses its bare wire name, matching a typed command of the same wire name`() {
         val body = WowJson.mapper.createObjectNode()
-        CommandNamer.kindOf(NamedCommand("crm.member.SetPrice", body)).assert().isEqualTo("named:crm.member.SetPrice")
-        CommandNamer.kindOf(DeliverItems(emptyList())).assert().isEqualTo("class:${DeliverItems::class.java.name}")
-        val requests = RouteCallRequests("shop.relay", alice, null, "r-1")
+        CommandNamer.nameOf(NamedCommand("crm.member.SetPrice", body)).assert().isEqualTo("crm.member.SetPrice")
+        CommandNamer.nameOf(DeliverItems(emptyList())).assert().isNull()
+        val requests = RouteCallRequests("shop.relay", alice, null, "r-1", RouteCommandNames.NONE)
         val price = CommandRequest.to(ref, NamedCommand("crm.member.SetPrice", body))
         val stock = CommandRequest.to(ref, NamedCommand("crm.member.SetStock", body))
         // Each the first of its name to the aggregate, whatever their order.
         listOf(requests.next(stock), requests.next(price)).assert().containsExactly(
-            RouteCallRequests.requestIdOf("shop.relay", "t1", "alice", null, "r-1", stock, 0),
-            RouteCallRequests.requestIdOf("shop.relay", "t1", "alice", null, "r-1", price, 0),
+            RouteCallRequests.requestIdOf("shop.relay", "t1", "alice", null, "r-1", stock, 0, RouteCommandNames.NONE),
+            RouteCallRequests.requestIdOf("shop.relay", "t1", "alice", null, "r-1", price, 0, RouteCommandNames.NONE),
         )
+        // Switching a peer from NamedCommand to a typed api command with the same wire name keeps the exact same id.
+        val typedNames = RouteCommandNames { _, cls ->
+            if (cls == DeliverItems::class.java) "crm.member.SetPrice" else null
+        }
+        val typed = CommandRequest.to(ref, DeliverItems(emptyList()))
+        RouteCallRequests.requestIdOf("shop.relay", "t1", "alice", null, "r-1", typed, 0, typedNames).assert()
+            .isEqualTo(
+                RouteCallRequests.requestIdOf(
+                    "shop.relay",
+                    "t1",
+                    "alice",
+                    null,
+                    "r-1",
+                    price,
+                    0,
+                    RouteCommandNames.NONE,
+                ),
+            )
     }
 
     private companion object {

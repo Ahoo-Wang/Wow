@@ -81,7 +81,9 @@ import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.ModelRegistry
 import me.ahoo.wow.runtime.admission.ShardedJobs
 import me.ahoo.wow.runtime.cluster.CommandRouter
+import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.manifest.checkManifest
+import me.ahoo.wow.runtime.node.NodeRouteCommandNames
 import me.ahoo.wow.runtime.snapshot.SnapshotRebuildModel
 import me.ahoo.wow.runtime.state.KernelStateReads
 import me.ahoo.wow.runtime.state.ReplayGate
@@ -349,10 +351,10 @@ class HttpNode(
     /** The access policies the node's kernel holds each command to; none by default, the default rule deciding. */
     writePolicies: WritePolicies = WritePolicies.NONE,
     partitions: Int = 2,
+    val log: InMemoryEventLog = InMemoryEventLog(partitions = partitions),
     router: CommandRouter? = null,
     queries: (EventLog) -> HttpQueries = { HttpQueries.NONE },
 ) {
-    val log = InMemoryEventLog(partitions = partitions)
 
     /** While set, a command's settlement reaches its wait only once it completes, after what a subscription signalled. */
     @Volatile
@@ -563,6 +565,7 @@ class HttpNode(
         httpQueries,
         routes = serviceRoutes,
         mappers = mappers,
+        commandNames = NodeRouteCommandNames(models, ContractDirectory(this.manifest)),
     )
     val client: WebTestClient = WebTestClient
         .bindToRouterFunction(routes)

@@ -92,8 +92,8 @@ class ManifestCompatibilityCasesTest {
         changes(aliased, BASELINE).assert().containsExactly(
             "BREAKING $CART.commands[AddItem].aliases: alias Put removed",
             "BREAKING $CART.commands[AddItem].aliases: derived request name changed from shop.cart.Put to " +
-                "shop.cart.AddItem: redelivered commits derive new request ids for this command and may commit it " +
-                "twice. Keep \"Put\" first in @Alias",
+                "shop.cart.AddItem: redelivered commits and retried service routes derive new request ids for this " +
+                "command and may commit it twice. Keep \"Put\" first in @Alias",
         )
         changes(BASELINE.cart { it.copyWith(snapshot = SnapshotManifest(false)) }, BASELINE)
             .assert().containsExactly("ADDITIVE $CART.snapshot: snapshots enabled")
@@ -180,8 +180,8 @@ class ManifestCompatibilityCasesTest {
             "BREAKING $CART.commands[AddItem].aliases: alias Put removed",
             "ADDITIVE $CART.commands[AddItem].aliases: alias shop.cart.Place added",
             "BREAKING $CART.commands[AddItem].aliases: derived request name changed from shop.cart.Put to " +
-                "shop.cart.Place: redelivered commits derive new request ids for this command and may commit it " +
-                "twice. Keep \"Put\" first in @Alias",
+                "shop.cart.Place: redelivered commits and retried service routes derive new request ids for this " +
+                "command and may commit it twice. Keep \"Put\" first in @Alias",
         )
     }
 

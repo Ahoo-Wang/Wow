@@ -58,6 +58,7 @@ import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.state.StateReads
+import me.ahoo.wow.spi.call.RouteCommandNames
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.http.server.PathContainer
@@ -130,6 +131,7 @@ fun wowRoutes(
     mappers: List<ProblemMapper> = emptyList(),
     securitySchemes: Map<String, OpenApiSecurityScheme> = emptyMap(),
     includeFallback: Boolean = true,
+    commandNames: RouteCommandNames? = null,
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val problems = FailureProblems.of(manifest, statuses, mappers)
@@ -145,7 +147,8 @@ fun wowRoutes(
     val targets = QueryTargets(gateway.tenants, QueryOwnership.of(manifest), restrictions, queries.crossTenant)
     val queryHandler = QueryHandler(queries, authenticator, headers, statuses, targets, scope, problems)
     val states = StateHandler(reads, authenticator, headers, statuses, targets, queries, masks)
-    val serviceRoutes = ServiceRouteHandling(routes, authenticator, headers, statuses, targets, options)
+    val names = routeCommandNamesOf(routes, commandNames)
+    val serviceRoutes = ServiceRouteHandling(routes, authenticator, headers, statuses, targets, names, options)
     // Which query parameters each route reads, as it is built: the public port's filter refuses the rest.
     val parameters = RouteParameters()
     return wowRouter {
@@ -195,6 +198,10 @@ fun wowRoutes(
         }
     }.filter(PublicRequests.of(statuses, options, parameters))
 }
+
+private fun routeCommandNamesOf(routes: ServiceRoutes, commandNames: RouteCommandNames?): RouteCommandNames =
+    commandNames ?: RouteCommandNames.NONE.takeIf { routes.commands == null }
+        ?: error("wowRoutes with ServiceRoutes.commands requires commandNames (NodeRouteCommandNames).")
 
 /**
  * The 404 fallback routes for every context in [manifest], filtered by [PublicRequests] with [RouteParameters.noRoute].

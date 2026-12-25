@@ -23,28 +23,56 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.lifecycle.DeleteAggregate
 import me.ahoo.wow.spi.id.DerivedIds
 import org.junit.jupiter.api.Test
 
-/** The request ids of a service route call's commands (#8973): the call's, by its route, caller, id and targets. */
+/** The request ids of a service route call's commands (#8973, #11094): by route, caller, id, targets and wire name. */
 class RouteCallRequestsTest {
     data class Reserve(val sku: String)
 
+    data class RenamedReserve(val sku: String)
+
+    data class ChainedReserve(val sku: String)
+
+    object MovedPackage {
+        data class Reserve(val sku: String)
+    }
+
     data class Release(val sku: String)
+
+    data class Unlisted(val sku: String)
 
     private val mary = Caller.of(tenantId = "t1", subject = "mary")
     private val type = AggregateType("inventory", "stock")
+    private val cart = AggregateType("shop", "cart")
+    private val member = AggregateType("crm", "member")
+    private val names = RouteCommandNames { target, command ->
+        when (command) {
+            Reserve::class.java,
+            RenamedReserve::class.java,
+            ChainedReserve::class.java,
+            MovedPackage.Reserve::class.java,
+            -> if (target == null || target == type) "inventory.stock.Reserve" else "$target.Reserve"
+            Release::class.java -> if (target == null || target == type) "inventory.stock.Release" else "$target.Release"
+            else -> null
+        }
+    }
     private val request = CommandRequest.of(Reserve("mug"), "mug", type)
 
     private fun reserve(id: String, sku: String = id) = CommandRequest.of(Reserve(sku), id, type)
 
-    private fun id(request: CommandRequest<*>, index: Int = 0, target: TargetScope? = null) =
-        RouteCallRequests.requestIdOf("shop.relay", "t1", "mary", target, "r-1", request, index)
+    private fun id(
+        request: CommandRequest<*>,
+        index: Int = 0,
+        target: TargetScope? = null,
+        resolver: RouteCommandNames = names,
+    ) = RouteCallRequests.requestIdOf("shop.relay", "t1", "mary", target, "r-1", request, index, resolver)
 
     @Test
     fun `a call's commands take one id each, the same for every call of one route, caller and request id`() {
-        val first = RouteCallRequests("shop.relay", mary, null, "r-1")
-        val again = RouteCallRequests("shop.relay", mary, null, "r-1")
+        val first = RouteCallRequests("shop.relay", mary, null, "r-1", names)
+        val again = RouteCallRequests("shop.relay", mary, null, "r-1", names)
         val ids = listOf(first.next(reserve("mug")), first.next(reserve("cup")))
         listOf(again.next(reserve("mug")), again.next(reserve("cup"))).assert().isEqualTo(ids)
         ids[0].assert().isNotEqualTo(ids[1])
@@ -55,8 +83,8 @@ class RouteCallRequestsTest {
     /** Commands to different targets keep their ids in any order: a handler may send them concurrently. */
     @Test
     fun `commands to different targets take the same ids in another order, one target's by its order`() {
-        val first = RouteCallRequests("shop.relay", mary, null, "r-1")
-        val again = RouteCallRequests("shop.relay", mary, null, "r-1")
+        val first = RouteCallRequests("shop.relay", mary, null, "r-1", names)
+        val again = RouteCallRequests("shop.relay", mary, null, "r-1", names)
         val sent = listOf(reserve("mug"), reserve("cup"), reserve("mug", "pear"))
         val ids = sent.map { first.next(it) }
         val reordered = sent.reversed().map { again.next(it) }.reversed()
@@ -67,14 +95,60 @@ class RouteCallRequestsTest {
     }
 
     @Test
-    fun `a command no namer names is told apart by its class`() {
-        CommandNamer.kindOf(Reserve("mug")).assert().isEqualTo("class:${Reserve::class.java.name}")
+    fun `a command no namer names returns null from CommandNamer and falls back to class prefix when unresolved`() {
+        CommandNamer.nameOf(Reserve("mug")).assert().isNull()
+        val withNames = id(CommandRequest.of(Unlisted("mug"), "mug", type), resolver = names)
+        val withNone = id(CommandRequest.of(Unlisted("mug"), "mug", type), resolver = RouteCommandNames.NONE)
+        withNames.assert().isEqualTo(withNone)
+        // A resolved wire name never collides with the class: fallback even if the class were unresolved.
+        id(
+            reserve("mug"),
+            resolver = names
+        ).assert().isNotEqualTo(id(reserve("mug"), resolver = RouteCommandNames.NONE))
     }
 
-    /** A request that names no aggregate (its body names it, or a creation) has only its class for a target. */
+    /** Golden table of service-route derived request ids (#11094): pinned literals guarding against accidental drift. */
+    @Test
+    fun `service-route derived request ids match golden values for typed, untyped, system and unresolved commands`() {
+        val addNames = RouteCommandNames { _, cls ->
+            when (cls) {
+                Reserve::class.java -> "shop.cart.AddItem"
+                Release::class.java -> "crm.member.SetPrice"
+                else -> null
+            }
+        }
+        id(CommandRequest.of(Reserve("mug"), "c-1", cart), index = 0, resolver = addNames)
+            .assert().isEqualTo("wow:cdad2d81-6132-3f00-993f-2c73d026d764")
+        id(CommandRequest.of(Reserve("mug"), "c-1", cart), index = 1, resolver = addNames)
+            .assert().isEqualTo("wow:c583536c-fbfc-3fef-91f5-db7bb3d351e2")
+        id(CommandRequest.of(Reserve("mug"), "c-1"), index = 0, resolver = addNames)
+            .assert().isEqualTo("wow:d28efec8-632c-3551-8a29-fef5895c2c36")
+        id(CommandRequest.of(Reserve("mug"), type = cart), index = 0, resolver = addNames)
+            .assert().isEqualTo("wow:e4ad66a2-cace-36c1-bea7-9d0711eb4952")
+        // System commands take their fixed system name even when RouteCommandNames returns a different name.
+        val overridingSystem = RouteCommandNames { _, _ -> "shop.cart.Overridden" }
+        id(CommandRequest.of(DeleteAggregate(), "c-1", cart), index = 0, resolver = overridingSystem)
+            .assert().isEqualTo("wow:d1206885-9f00-3cf1-9287-5aea0e17eecd")
+        id(CommandRequest.of(Release("p"), "m-1", member), index = 0, resolver = addNames)
+            .assert().isEqualTo("wow:31424e9e-f84a-30b2-8cb9-95e6e63af60d")
+    }
+
+    @Test
+    fun `renamed, chained-renamed and moved command classes resolving to the same wire name derive the same id`() {
+        val expected = id(CommandRequest.of(Reserve("mug"), "mug", type))
+        id(CommandRequest.of(RenamedReserve("mug"), "mug", type)).assert().isEqualTo(expected)
+        id(CommandRequest.of(ChainedReserve("mug"), "mug", type)).assert().isEqualTo(expected)
+        id(CommandRequest.of(MovedPackage.Reserve("mug"), "mug", type)).assert().isEqualTo(expected)
+        val untypedExpected = id(CommandRequest.of(Reserve("mug"), "mug"))
+        id(CommandRequest.of(RenamedReserve("mug"), "mug")).assert().isEqualTo(untypedExpected)
+        id(CommandRequest.of(ChainedReserve("mug"), "mug")).assert().isEqualTo(untypedExpected)
+        id(CommandRequest.of(MovedPackage.Reserve("mug"), "mug")).assert().isEqualTo(untypedExpected)
+    }
+
+    /** A request that names no aggregate (its body names it, or a creation) has only its wire name for a target. */
     @Test
     fun `requests of one class naming no aggregate are told apart by their order alone`() {
-        val requests = RouteCallRequests("shop.relay", mary, null, "r-1")
+        val requests = RouteCallRequests("shop.relay", mary, null, "r-1", names)
         val first = CommandRequest.of(Reserve("mug"), type = type)
         val second = CommandRequest.of(Reserve("cup"), type = type)
         listOf(requests.next(first), requests.next(second)).assert()
@@ -88,31 +162,31 @@ class RouteCallRequestsTest {
         val mug = reserve("mug")
         val base = id(mug)
         listOf(
-            RouteCallRequests.requestIdOf("shop.pair", "t1", "mary", null, "r-1", mug, 0),
-            RouteCallRequests.requestIdOf("shop.relay", "t2", "mary", null, "r-1", mug, 0),
-            RouteCallRequests.requestIdOf("shop.relay", "t1", "bob", null, "r-1", mug, 0),
-            RouteCallRequests.requestIdOf("shop.relay", "t1", "mary", null, "r-2", mug, 0),
+            RouteCallRequests.requestIdOf("shop.pair", "t1", "mary", null, "r-1", mug, 0, names),
+            RouteCallRequests.requestIdOf("shop.relay", "t2", "mary", null, "r-1", mug, 0, names),
+            RouteCallRequests.requestIdOf("shop.relay", "t1", "bob", null, "r-1", mug, 0, names),
+            RouteCallRequests.requestIdOf("shop.relay", "t1", "mary", null, "r-2", mug, 0, names),
             id(mug, index = 1),
             // The tenant and scope the call acts in (Wow-Scope), and the request's own.
             id(mug, target = TargetScope.of("t2", Scope("bob"))),
             id(mug, target = TargetScope.of(scope = Scope("bob"))),
             id(mug, target = TargetScope.of(scope = Scope(null, "bob"))),
             id(CommandRequest.of(Reserve("mug"), "mug", type, targetScope = TargetScope.of("t2"))),
-            // Another aggregate, type or command class; an aggregate the request leaves to admission.
+            // Another aggregate, type or command wire name; an aggregate the request leaves to admission.
             id(reserve("cup", "mug")),
             id(CommandRequest.of(Reserve("mug"), "mug", AggregateType("inventory", "shelf"))),
             id(CommandRequest.of(Release("mug"), "mug", type)),
             id(CommandRequest.of(Reserve("mug"), type = type)),
             // Fields that would join alike if they were not length-prefixed.
-            RouteCallRequests.requestIdOf("shop.relay1", "t", "mary", null, "r-1", mug, 0),
+            RouteCallRequests.requestIdOf("shop.relay1", "t", "mary", null, "r-1", mug, 0, names),
             DecidingCommand.requestIdOf(AggregateType("shop", "relay"), "t1", "r-1", 0),
         ).forEach { it.assert().isNotEqualTo(base) }
     }
 
     @Test
     fun `a caller with no subject derives no id`() {
-        RouteCallRequests("shop.relay", Caller.ANONYMOUS, null, "r-1").next(request).assert().isNull()
-        RouteCallRequests("shop.relay", Caller.of(tenantId = "t1"), null, "r-1").next(request).assert().isNull()
+        RouteCallRequests("shop.relay", Caller.ANONYMOUS, null, "r-1", names).next(request).assert().isNull()
+        RouteCallRequests("shop.relay", Caller.of(tenantId = "t1"), null, "r-1", names).next(request).assert().isNull()
     }
 
     @Test
@@ -131,6 +205,6 @@ class RouteCallRequestsTest {
                 .isEqualTo(DecidingCommand.requestIdOf(type, "t1", "deciding", 0))
         }
         RouteCallRequest("wow:route").toString().assert().contains("wow:route")
-        RouteCallRequests("shop.relay", mary, null, "r-1").toString().assert().contains("shop.relay")
+        RouteCallRequests("shop.relay", mary, null, "r-1", names).toString().assert().contains("shop.relay")
     }
 }

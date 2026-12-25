@@ -52,6 +52,7 @@ import me.ahoo.wow.runtime.admission.RouteAction
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.call.RouteCallRequests
+import me.ahoo.wow.spi.call.RouteCommandNames
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
@@ -175,6 +176,7 @@ internal class ServiceRouteHandling(
     private val headers: RequestHeaders,
     private val statuses: ErrorStatuses,
     private val targets: QueryTargets,
+    private val commandNames: RouteCommandNames,
     private val options: WowHttpOptions = WowHttpOptions(),
     private val ids: GlobalIdGenerator = GlobalIdGenerator.UUID_V7,
 ) {
@@ -210,7 +212,7 @@ internal class ServiceRouteHandling(
             acting = acting,
             target = target,
             requestId = requestId,
-            requests = RouteCallRequests("${context.name}.${route.name}", caller, target, requestId),
+            requests = RouteCallRequests("${context.name}.${route.name}", caller, target, requestId, commandNames),
             client = routes.commands,
             queryApi = routes.queries,
         )

@@ -69,8 +69,10 @@ interface RouteCall {
      * identity, sends in that caller's own tenant and scope.
      *
      * A request that names no request id of its own takes one derived from the route, [caller], [tenantId] and [scope],
-     * [requestId], and its target with its place among the call's requests to that target, whichever caller it is sent
-     * as (#8973): a call retried under its request id sends the same commands under the same ids, which their
+     * [requestId], and its target (its aggregate type and id, its command's stable wire name — first `@Alias`, else
+     * current wire name, or system name — and any target scope) with its place among the call's requests to that
+     * target, whichever caller it is sent as (#8973, #11094): a call retried under its request id sends the same
+     * commands under the same ids, even after a command class is moved or renamed with `@Name` or `@Alias`, and their
      * aggregates answer with their first commits.
      *
      * That holds only while each request names the aggregate it named in the first call, or again names none, and sends

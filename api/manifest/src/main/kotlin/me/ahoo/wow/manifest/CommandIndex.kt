@@ -19,7 +19,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * The commands of [manifests] by their schemas and JVM classes (`x-wow-class`), the one rule that names a command
  * class: the command of a class in whichever context decides it is `<context>.<aggregate>.<Command>`, and its routes
  * are looked up by full type name ([routeOf]).
- * A mounted command is only an edge's, which no one sends, and is left out. A system command ([SystemCommands]) is
+ * A mounted command is only an edge's, which no saga or peer contract sends, and is left out. A system command ([SystemCommands]) is
  * named by its system name on its target ([systemCommandTypeOf]): an aggregate's lifecycle commands and snapshot
  * rebuild, and a context's schedule job commands, whose target is the context's job aggregate
  * (`<context>.schedule`). On a conflict the first Manifest's wins. A node's contract directory and `wow-client` both

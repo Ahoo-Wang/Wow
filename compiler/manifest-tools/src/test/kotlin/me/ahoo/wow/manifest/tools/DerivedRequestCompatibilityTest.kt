@@ -140,10 +140,28 @@ class DerivedRequestCompatibilityTest {
     }
 
     @Test
-    fun `mounted and system commands are skipped by derived request name check`() {
+    fun `mounted commands are checked for derived request name stability and rename hints while system commands are skipped`() {
         val mountedBefore = BASELINE.addItem { it.copyWith(mounted = true) }
         val mountedAfter = mountedBefore.addItem { it.copyWith(aliases = listOf("OldMounted")) }
-        compare(mountedBefore, mountedAfter).changes.filter { it.kind == ChangeKind.BREAKING }.assert().isEmpty()
+        val mountedResult = compare(mountedBefore, mountedAfter)
+        mountedResult.failed.assert().isTrue()
+        val mountedDescription = mountedResult.changes.single { it.kind == ChangeKind.BREAKING }.description
+        mountedDescription.assert().contains(
+            "derived request name changed from shop.cart.AddItem to shop.cart.OldMounted",
+            "retried service routes derive new request ids",
+        ).doesNotContain("redelivered commits")
+        val mountedRemovedBesideNew = mountedBefore.cart {
+            it.copyWith(
+                commands = (it.commands - ADD_ITEM.copyWith(mounted = true)) +
+                    ADD_ITEM.copyWith(name = "ModernImport", mounted = true),
+            )
+        }
+        compare(mountedBefore, mountedRemovedBesideNew).changes.single { it.path == "$CART.commands[AddItem]" }
+            .description.assert().contains(
+                "if ModernImport is AddItem renamed",
+                "@Alias(\"AddItem\")",
+                "clients and retried service routes",
+            ).doesNotContain("redelivered sagas")
         val systemBefore = BASELINE.addItem { it.copyWith(system = true) }
         val systemAfter = systemBefore.addItem { it.copyWith(aliases = listOf("OldSystem")) }
         compare(systemBefore, systemAfter).changes.filter { it.kind == ChangeKind.BREAKING }.assert().isEmpty()

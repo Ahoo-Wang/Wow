@@ -17,6 +17,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.id.DerivedIds
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -27,19 +28,20 @@ import kotlin.coroutines.CoroutineContext
 /**
  * The request ids of the commands a call of a service route sends through its commands with no request id of their own
  * (#8973): each takes [requestIdOf] the route, the call's [caller], the [target] it acts in (`Wow-Scope`), its
- * [requestId] (`Wow-Request-Id`), the command's own target (its aggregate type and id, its command class, or its name
- * for a command sent by name ([CommandNamer]), and the target scope it names) and its index among the call's commands
+ * [requestId] (`Wow-Request-Id`), the command's own target (its aggregate type and id, its stable command name
+ * resolved from [CommandNamer], [SystemCommandGroups.ALL] or [names] — falling back to `class:<binary name>` only
+ * when no single aggregate knows it, #11094 — and the target scope it names) and its index among the call's commands
  * to that target. So a route called again with the request id of a call whose answer was lost sends the same commands
- * under the same request ids, and their aggregates answer them as the repeats they are, with the first call's commits,
- * rather than deciding them again: as a decide function's calls ([DecidingCommand]). Commands to different targets are
- * told apart whatever their order, so a handler may send requests that name different aggregates concurrently. Commands
- * of one class to one aggregate, and of one class naming no aggregate in their request (one whose body names it, one a
- * `CommandTransformer` finds it for, or a creation), are told apart by their order alone, so the handler sends those in
- * a fixed order.
+ * under the same request ids, even after a command class is moved or renamed with `@Name` or `@Alias` (first alias),
+ * and their aggregates answer them as the repeats they are, with the first call's commits, rather than deciding them
+ * again: as a decide function's calls ([DecidingCommand]). Commands to different targets are told apart whatever their
+ * order, so a handler may send requests that name different aggregates concurrently. Commands of one type to one
+ * aggregate, and of one type naming no aggregate in their request (one whose body names it, one a `CommandTransformer`
+ * finds it for, or a creation), are told apart by their order alone, so the handler sends those in a fixed order.
  *
  * A retry is the same only while each request names the aggregate it named in the first call, or again names none, and
  * sends the same command type (#10899). The aggregate a request names, or that it names none, is part of its id, as
- * nothing else tells commands of one class to several aggregates apart in any order. Otherwise the retry takes another
+ * nothing else tells commands of one type to several aggregates apart in any order. Otherwise the retry takes another
  * id and commits on two aggregates, such as when a query finds another one by then, or on one aggregate twice, such as
  * when a first call that named none created an aggregate and a query finds that one at the retry. There are two ways to
  * keep the id:
@@ -63,6 +65,7 @@ class RouteCallRequests(
     private val caller: Caller,
     private val target: TargetScope?,
     private val requestId: String,
+    private val names: RouteCommandNames,
 ) {
     /** The index the next command of the call takes, by its target ([sendKeyOf]). */
     private val sent = ConcurrentHashMap<String, AtomicInteger>()
@@ -70,8 +73,8 @@ class RouteCallRequests(
     /** The request id of the call's next [request] with no id of its own, or null when its caller has no subject. */
     fun next(request: CommandRequest<*>): String? {
         val subject = caller.subject ?: return null
-        val index = sent.computeIfAbsent(sendKeyOf(request)) { AtomicInteger() }.getAndIncrement()
-        return requestIdOf(route, caller.tenantId, subject, target, requestId, request, index)
+        val index = sent.computeIfAbsent(sendKeyOf(request, names)) { AtomicInteger() }.getAndIncrement()
+        return requestIdOf(route, caller.tenantId, subject, target, requestId, request, index, names)
     }
 
     override fun toString(): String = "RouteCallRequests($route, $requestId)"
@@ -83,7 +86,8 @@ class RouteCallRequests(
         /**
          * The request id of [request], the [index]-th command (from 0) to its target that a call of [route]
          * (`context.name`) by the caller [subject] of [tenantId], acting in [target], sends under the call's
-         * [requestId]: a name-based UUID of them all, in [DerivedIds.encoded].
+         * [requestId]: a name-based UUID of them all, in [DerivedIds.encoded], resolving the command's stable name
+         * through [CommandNamer], [SystemCommandGroups.ALL] and [names].
          */
         @Suppress("LongParameterList") // Each part of the call that tells one derived request from another.
         fun requestIdOf(
@@ -94,6 +98,7 @@ class RouteCallRequests(
             requestId: String,
             request: CommandRequest<*>,
             index: Int,
+            names: RouteCommandNames,
         ): String = DerivedIds.idOf(
             DerivedIds.encoded(
                 ROUTE,
@@ -102,21 +107,36 @@ class RouteCallRequests(
                 subject,
                 targetOf(target),
                 requestId,
-                sendKeyOf(request),
+                sendKeyOf(request, names),
                 index.toString(),
             ),
         )
 
         /**
-         * Where [request] goes: its aggregate type and id, its command's kind (its class, or its name for a command
-         * sent by name, [CommandNamer]) and the target scope it names.
+         * Where [request] goes: its aggregate type and id, its command's stable name ([commandKeyOf]) and the target
+         * scope it names.
          */
-        private fun sendKeyOf(request: CommandRequest<*>): String = DerivedIds.encoded(
+        private fun sendKeyOf(request: CommandRequest<*>, names: RouteCommandNames): String = DerivedIds.encoded(
             present(request.type?.toString()),
             present(request.aggregateId),
-            CommandNamer.kindOf(request.command),
+            commandKeyOf(request, names),
             targetOf(request.targetScope),
         )
+
+        /**
+         * The stable key of [request]'s command: its wire name when sent by name ([CommandNamer]), else its system
+         * name ([SystemCommandGroups.ALL]), else its canonical derived name from [names] (first `@Alias`, or current
+         * wire name), falling back to `class:<binary name>` only when no single aggregate knows it. Wire names are
+         * written bare (they never contain `:`), so the `class:` fallback cannot collide with any resolved name.
+         */
+        private fun commandKeyOf(request: CommandRequest<*>, names: RouteCommandNames): String {
+            val command = request.command
+            val type = command.javaClass
+            return CommandNamer.nameOf(command)
+                ?: SystemCommandGroups.ALL.nameOf(type)
+                ?: names.nameOf(request.type, type)
+                ?: "class:${type.name}"
+        }
 
         private fun targetOf(target: TargetScope?): String = DerivedIds.encoded(
             present(target?.tenantId),
