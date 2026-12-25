@@ -413,47 +413,57 @@ object DatasetCompiler {
         }
     }
 
+    private fun expression(expression: DatasetExpression, dataset: BoundDataset): String =
+        render(expression, dataset, 0)
+
     @Suppress("CyclomaticComplexMethod") // One branch per kind of expression.
-    private fun expression(expression: DatasetExpression, dataset: BoundDataset): String = when (expression) {
-        is DatasetExpression.Ref -> DatasetJsonExtraction.refSql(expression, dataset)
-
-        is DatasetExpression.Literal -> when (expression.kind) {
-            DatasetExpression.Literal.Kind.STRING -> literal(expression.text)
-            DatasetExpression.Literal.Kind.NULL -> "NULL"
-            else -> expression.text
-        }
-
-        is DatasetExpression.Call -> call(expression, dataset)
-
-        // A NOR of one, as the query protocol's: an operand that is null does not hold, so NOT holds for it. In
-        // parentheses, as NOT binds looser than a comparison, arithmetic and IS NULL, which it can be an operand of.
-        is DatasetExpression.Unary -> if (expression.operator == "NOT") {
-            "(NOT ifNull(${value(expression.operand, dataset)}, 0))"
-        } else {
-            "-(${value(expression.operand, dataset)})"
-        }
-
-        is DatasetExpression.Binary -> binary(expression, dataset)
-
-        is DatasetExpression.In -> {
-            val operand = value(expression.operand, dataset)
-            val values = expression.values.joinToString(", ") { value(it, dataset) }
-            if (expression.negated) {
-                keepingNull(expression.operand, "$operand NOT IN ($values)", dataset)
+    private fun render(expression: DatasetExpression, dataset: BoundDataset, lambdaDepth: Int): String =
+        when (expression) {
+            is DatasetExpression.Ref -> DatasetJsonExtraction.refSql(expression, dataset)
+            is DatasetExpression.Literal -> when (expression.kind) {
+                DatasetExpression.Literal.Kind.STRING -> literal(expression.text)
+                DatasetExpression.Literal.Kind.NULL -> "NULL"
+                else -> expression.text
+            }
+            is DatasetExpression.Call -> call(expression, dataset, lambdaDepth)
+            // A NOR of one, as the query protocol's: an operand that is null does not hold, so NOT holds for it. In
+            // parentheses, as NOT binds looser than a comparison, arithmetic and IS NULL, which it can be an operand of.
+            is DatasetExpression.Unary -> if (expression.operator == "NOT") {
+                "(NOT ifNull(${value(expression.operand, dataset, lambdaDepth)}, 0))"
             } else {
-                "$operand IN ($values)"
+                "-(${value(expression.operand, dataset, lambdaDepth)})"
+            }
+            is DatasetExpression.Binary -> binary(expression, dataset, lambdaDepth)
+            is DatasetExpression.In -> compileIn(expression, dataset, lambdaDepth)
+            is DatasetExpression.Between -> "(${value(expression.operand, dataset, lambdaDepth)} BETWEEN " +
+                "${operand(expression.lower, dataset, lambdaDepth)} AND ${operand(expression.upper, dataset, lambdaDepth)})"
+            is DatasetExpression.IsNull -> {
+                val target = render(expression.operand, dataset, lambdaDepth)
+                "$target ${if (expression.negated) "IS NOT NULL" else "IS NULL"}"
             }
         }
 
-        is DatasetExpression.Between -> "(${value(expression.operand, dataset)} BETWEEN " +
-            "${operand(expression.lower, dataset)} AND ${operand(expression.upper, dataset)})"
-
-        is DatasetExpression.IsNull ->
-            "${expression(expression.operand, dataset)} ${if (expression.negated) "IS NOT NULL" else "IS NULL"}"
+    private fun compileIn(expression: DatasetExpression.In, dataset: BoundDataset, lambdaDepth: Int): String {
+        if (DatasetValueTypes.isDynamic(expression.operand, dataset)) {
+            val nextDepth = lambdaDepth + 1
+            return DatasetCompilerSql.dynamicIn(
+                operand = value(expression.operand, dataset, nextDepth),
+                values = expression.values.map { operand(it, dataset, nextDepth) },
+                negated = expression.negated,
+                lambdaDepth = lambdaDepth,
+            )
+        }
+        val operand = value(expression.operand, dataset, lambdaDepth)
+        val values = expression.values.joinToString(", ") { value(it, dataset, lambdaDepth) }
+        return if (expression.negated) {
+            keepingNull(expression.operand, "$operand NOT IN ($values)", dataset, lambdaDepth)
+        } else {
+            "$operand IN ($values)"
+        }
     }
 
-    private fun value(read: DatasetExpression, dataset: BoundDataset): String =
-        DatasetCompilerSql.value(read, expression(read, dataset), dataset)
+    private fun value(read: DatasetExpression, dataset: BoundDataset, lambdaDepth: Int): String =
+        DatasetCompilerSql.value(read, render(read, dataset, lambdaDepth), dataset)
 
     /**
      * [expression] on the right of a comparison, beside arithmetic or as a bound of `BETWEEN`, where ClickHouse can take
@@ -462,11 +472,12 @@ object DatasetCompiler {
      * it takes for the start of its own `position(needle IN haystack)`: with a second argument it refuses the text, and
      * alone the call answers as that form does.
      */
-    private fun operand(expression: DatasetExpression, dataset: BoundDataset): String {
-        val sql = value(expression, dataset)
+    private fun operand(expression: DatasetExpression, dataset: BoundDataset, lambdaDepth: Int): String {
+        val sql = value(expression, dataset, lambdaDepth)
         val bare = when (expression) {
             is DatasetExpression.IsNull -> true
-            is DatasetExpression.In -> !expression.negated || !isNullable(expression.operand, dataset)
+            is DatasetExpression.In -> !DatasetValueTypes.isDynamic(expression.operand, dataset) &&
+                (!expression.negated || !DatasetValueTypes.isNullable(expression.operand, dataset))
             is DatasetExpression.Binary -> expression.asIsNull() != null
             else -> false
         }
@@ -492,11 +503,15 @@ object DatasetCompiler {
      * A comparison as the query protocol means it (`FilterExpression`): `= null` / `null =` is `IS NULL`,
      * `!= null` / `null !=` is `IS NOT NULL`, and `!=` keeps the rows where either operand is null (but not both).
      */
-    private fun binary(expression: DatasetExpression.Binary, dataset: BoundDataset): String {
+    private fun binary(expression: DatasetExpression.Binary, dataset: BoundDataset, lambdaDepth: Int): String {
         val operator = expression.operator
-        expression.asIsNull()?.let { return expression(it, dataset) }
-        val left = expression.left.let { if (operator in ARITHMETIC) operand(it, dataset) else value(it, dataset) }
-        val right = expression.right.let { if (operator in LOGIC) value(it, dataset) else operand(it, dataset) }
+        expression.asIsNull()?.let { return render(it, dataset, lambdaDepth) }
+        val left = expression.left.let {
+            if (operator in ARITHMETIC) operand(it, dataset, lambdaDepth) else value(it, dataset, lambdaDepth)
+        }
+        val right = expression.right.let {
+            if (operator in LOGIC) value(it, dataset, lambdaDepth) else operand(it, dataset, lambdaDepth)
+        }
         val sql = "($left $operator $right)"
         return if (operator == "!=") keepingNotEqual(expression, left, right, sql, dataset) else sql
     }
@@ -508,8 +523,8 @@ object DatasetCompiler {
         predicate: String,
         dataset: BoundDataset,
     ): String {
-        val leftNullable = isNullable(expression.left, dataset)
-        val rightNullable = isNullable(expression.right, dataset)
+        val leftNullable = DatasetValueTypes.isNullable(expression.left, dataset)
+        val rightNullable = DatasetValueTypes.isNullable(expression.right, dataset)
         return when {
             leftNullable && rightNullable -> "ifNull($predicate, (isNull($left) != isNull($right)))"
             leftNullable -> orNull(expression.left, left, predicate)
@@ -519,8 +534,16 @@ object DatasetCompiler {
     }
 
     /** [predicate] of [operand], also true where [operand] is null, as `NE` and `NOT_IN` are. */
-    private fun keepingNull(operand: DatasetExpression, predicate: String, dataset: BoundDataset): String =
-        if (isNullable(operand, dataset)) orNull(operand, expression(operand, dataset), predicate) else predicate
+    private fun keepingNull(
+        operand: DatasetExpression,
+        predicate: String,
+        dataset: BoundDataset,
+        lambdaDepth: Int,
+    ): String = if (DatasetValueTypes.isNullable(operand, dataset)) {
+        orNull(operand, render(operand, dataset, lambdaDepth), predicate)
+    } else {
+        predicate
+    }
 
     /**
      * [predicate], which is null where [operand] is and nowhere else, true there. What is computed is written once, not
@@ -530,32 +553,21 @@ object DatasetCompiler {
         if (operand is DatasetExpression.Ref) "($predicate OR isNull($sql))" else "ifNull($predicate, 1)"
 
     /**
-     * Whether [operand] may be null: a value as [DatasetValueTypes.isNullable] says (a count is never null), and
-     * whatever is computed: a call, arithmetic or a comparison is null where what it reads is, or where the function
-     * says so. A `not` and an `is null` never are.
-     */
-    private fun isNullable(operand: DatasetExpression, dataset: BoundDataset): Boolean = when (operand) {
-        is DatasetExpression.Ref -> DatasetValueTypes.isNullable(operand, dataset)
-        is DatasetExpression.Literal -> operand.isNull
-        is DatasetExpression.IsNull -> false
-        is DatasetExpression.Unary -> operand.operator != "NOT" && isNullable(operand.operand, dataset)
-        else -> true
-    }
-
-    /**
      * A call; the query protocol's text tests as its ClickHouse compiler writes them. An `…IgnoreCase` test, whose second
      * operand is a literal text (the parser holds it), matches the core's pattern of the texts that fold equal to it
      * ([CaseFolding.pattern]), case-sensitively, anchored as the test says: no store's own case functions decide it, as
      * none decides the query protocol's (#7071).
      */
     @OptIn(WowSpi::class)
-    private fun call(call: DatasetExpression.Call, dataset: BoundDataset): String {
+    private fun call(call: DatasetExpression.Call, dataset: BoundDataset, lambdaDepth: Int): String {
         val exact = when {
             call.converts -> call.arguments
             DatasetValueTypes.wideScale(call, dataset) != null -> call.choices
             else -> emptyList()
         }
-        val arguments = call.arguments.map { if (it in exact) expression(it, dataset) else value(it, dataset) }
+        val arguments = call.arguments.map {
+            if (it in exact) render(it, dataset, lambdaDepth) else value(it, dataset, lambdaDepth)
+        }
         if (call.function.endsWith(DatasetExpression.IGNORE_CASE)) {
             val pattern = CaseFolding.pattern((call.arguments[1] as DatasetExpression.Literal).text)
             val anchored = when (call.function.removeSuffix(DatasetExpression.IGNORE_CASE)) {
