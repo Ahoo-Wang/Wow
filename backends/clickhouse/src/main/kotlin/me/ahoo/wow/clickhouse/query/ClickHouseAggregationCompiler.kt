@@ -61,6 +61,7 @@ internal class ClickHouseAggregationCompiler(
     table: ClickHouseTable,
     private val source: String,
     access: ClickHouseDatasetAccess? = null,
+    accessState: StateRead = StateRead.NotNeeded,
     private val dataset: QueryDataset? = null,
 ) {
     private val parameters = SqlParameters()
@@ -72,6 +73,7 @@ internal class ClickHouseAggregationCompiler(
         source,
         parameters,
         access,
+        accessState,
         admitted.query.filter,
         postConditions = { compiler -> ClickHouseFloatGuards.datePresenceConditions(query, compiler) },
         postFloatGuards = { _, compiler -> ClickHouseFloatGuards.groupGuards(query, compiler) },
@@ -81,6 +83,7 @@ internal class ClickHouseAggregationCompiler(
         plan.effectiveTable,
         parameters,
         access,
+        accessState,
         allowInlinedAccess = !plan.hasMaskedColumns,
     )
     private val aliases: Set<String> = (query.groupBy.map { it.alias } + query.metrics.map { it.alias }).toSet()

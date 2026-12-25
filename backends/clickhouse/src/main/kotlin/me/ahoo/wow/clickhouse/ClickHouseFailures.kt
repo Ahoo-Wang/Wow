@@ -83,6 +83,9 @@ object ClickHouseFailures {
     fun isMissingObject(failure: Throwable): Boolean =
         codeOf(failure).let { it == UNKNOWN_TABLE_CODE || it == UNKNOWN_DATABASE_CODE }
 
+    /** The server's error message of [failure] or the first of its causes that carries one; null when none does. */
+    internal fun messageOf(failure: Throwable): String? = serverFailureOf(failure)?.second
+
     /** Whether [failure], or one of its causes, says ClickHouse cannot be reached or cannot take a statement now. */
     fun isUnavailable(failure: Throwable): Boolean = causes(failure).any {
         it is ConnectionInitiationException || it is IOException

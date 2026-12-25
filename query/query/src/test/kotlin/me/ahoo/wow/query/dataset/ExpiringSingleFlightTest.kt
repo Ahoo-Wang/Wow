@@ -35,16 +35,12 @@ class ExpiringSingleFlightTest {
                 else -> "v$n"
             }
         }
-        assertThrows<IllegalStateException> { cache.current() }
-
         cache.get().assert().isEqualTo("v1")
-        cache.current().assert().isEqualTo("v1")
         cache.get().assert().isEqualTo("v1")
         loads.get().assert().isEqualTo(1)
 
-        // Invalidate keeps current() readable while forcing the next get() to reload.
+        // Invalidate forces the next get() to reload.
         cache.invalidate()
-        cache.current().assert().isEqualTo("v1")
         assertThrows<IllegalStateException> { cache.get() }
         // Failed load is not cached; next call reloads immediately.
         cache.get().assert().isEqualTo("v3")
@@ -150,13 +146,11 @@ class ExpiringSingleFlightTest {
         // Invalidate while load 1 is still suspended: load 2 must run immediately without waiting for staleGate.
         cache.invalidate()
         cache.get().assert().isEqualTo("v2")
-        cache.current().assert().isEqualTo("v2")
         attempts.get().assert().isEqualTo(2)
 
         // When the superseded load 1 eventually completes, it must not overwrite the fresher cached v2.
         staleGate.complete(Unit)
         stale.await().assert().isEqualTo("v1")
-        cache.current().assert().isEqualTo("v2")
         cache.get().assert().isEqualTo("v2")
         attempts.get().assert().isEqualTo(2)
     }

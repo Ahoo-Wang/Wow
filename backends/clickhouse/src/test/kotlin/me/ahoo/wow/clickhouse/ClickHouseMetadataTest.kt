@@ -263,7 +263,7 @@ class ClickHouseMetadataTest {
         }
         val executor = ClickHouseExecutor(queryClient, dispatcher = Dispatchers.Unconfined)
         executor.serverVersion().assert().isEqualTo("25.3.14.14")
-        val table = executor.table("shop", "orders")
+        val table = (executor.lookupTable("shop", "orders") as ObjectLookup.Present).value
         table.supportsFinal.assert().isTrue()
         table.columns.keys.assert().containsExactly("id")
         executorSettings.size.assert().isEqualTo(4)

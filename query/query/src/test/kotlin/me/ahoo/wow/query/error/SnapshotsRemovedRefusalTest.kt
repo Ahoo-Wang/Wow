@@ -63,4 +63,26 @@ class SnapshotsRemovedRefusalTest {
             "then start the nodes",
         )
     }
+
+    @Test
+    fun `sourceTableMissing omits database and table from public message and logs once at WARN`() {
+        val type = AggregateType("analytics", "missing_source")
+        val logger = LoggerFactory.getLogger(QueryDatasetUnavailableException::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            repeat(2) {
+                val refused = QueryDatasetUnavailableException.sourceTableMissing(type, "secret_db", "ds_orders_v1")
+                refused.errorCode.assert().isEqualTo(QueryErrors.DATASET_UNAVAILABLE)
+                refused.message.assert()
+                    .contains("[$type]", "a source table or database it reads from does not exist")
+                    .doesNotContain("secret_db", "ds_orders_v1")
+            }
+        } finally {
+            logger.detachAppender(appender)
+        }
+        val warned = appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+            .filter { "[$type]" in it }
+        warned.single().assert().contains("[secret_db.ds_orders_v1]")
+    }
 }

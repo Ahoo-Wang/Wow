@@ -215,12 +215,15 @@ class ClickHouseInlinedAccessSqlTest {
         val access = ClickHouseDatasetAccess(
             dataset = dataset,
             database = "wow",
-            state = ClickHouseTableMetadata(Duration.ofMinutes(1)) { backingStateTable },
             storage = ClickHouseDatasetStorage.of(dataset, "wow"),
         )
-        runBlocking { access.load() }
-        val sql = ClickHouseFilterCompiler(admitted, stateFlatTable, SqlParameters(), access)
-            .compile(admitted.query.filter)
+        val sql = ClickHouseFilterCompiler(
+            admitted,
+            stateFlatTable,
+            SqlParameters(),
+            access,
+            StateRead.Readable(backingStateTable),
+        ).compile(admitted.query.filter)
         sql.assert()
             .contains("`access` != ''")
             .contains("`access_department` IN ({p")
@@ -753,8 +756,8 @@ private fun buildNonNullMaskFixture(
 
 private fun schemaOf(dataset: QueryDataset, table: ClickHouseTable): QueryModelSchema {
     val storage = ClickHouseDatasetStorage.of(dataset, "wow")
-    val metadata = ClickHouseTableMetadata(Duration.ofMinutes(1)) { table }
-    val adapter = ClickHouseQuerySchemaAdapter(dataset, storage, metadata)
+    val relations = ClickHouseDatasetRelations(dataset.name, Duration.ofMinutes(1)) { ClickHouseDatasetRelation(table) }
+    val adapter = ClickHouseQuerySchemaAdapter(dataset, storage, relations)
     return ClickHouseQueryFixtures.schema(adapter, dataset)
 }
 
@@ -867,7 +870,6 @@ private fun assertMissingAccessColumnFallback(
     val access = ClickHouseDatasetAccess(
         dataset = dataset,
         database = "wow",
-        state = ClickHouseTableMetadata(Duration.ofMinutes(1)) { fullState },
         storage = storage,
     )
     access.hasInlinedAccess(resolved).assert().isTrue()
@@ -875,7 +877,9 @@ private fun assertMissingAccessColumnFallback(
         dataset = dataset,
         storage = storage,
         executor = ClickHouseExecutor(client),
-        metadata = ClickHouseTableMetadata(Duration.ofMinutes(1)) { resolved },
+        relations = ClickHouseDatasetRelations(dataset.name, Duration.ofMinutes(1)) {
+            ClickHouseDatasetRelation(resolved, access = StateRead.Readable(fullState))
+        },
         access = access,
     )
     runBlocking { backend.stream(admitted).toList() }
@@ -1049,45 +1053,61 @@ private fun assertDroppedStateStillRefused(flatTable: ClickHouseTable) = runBloc
 
 private fun assertAccessLoadEdgeCases(flatTable: ClickHouseTable) = runBlocking {
     val dataset = boundStateFlatDataset()
-    val deniedAccess = ClickHouseDatasetAccess(
-        dataset = dataset,
-        database = "wow",
-        state = ClickHouseTableMetadata(Duration.ZERO) {
-            throw ClickHouseTableAccessDeniedException("wow", "shop__order__state")
-        },
-        storage = ClickHouseDatasetStorage.of(dataset, "wow"),
-    )
-    assertThrows<QueryDatasetUnavailableException> { deniedAccess.load() }
-        .message.assert().contains("not readable")
-    deniedAccess.targetsState("wow", "shop__order__state").assert().isTrue()
-    deniedAccess.targetsState("other_db", "shop__order__state").assert().isFalse()
-    deniedAccess.targetsState("wow", "crm__customer__state").assert().isFalse()
+    val storage = ClickHouseDatasetStorage.of(dataset, "wow")
+    val access = ClickHouseDatasetAccess(dataset = dataset, database = "wow", storage = storage)
+    access.targetsState("wow", "shop__order__state").assert().isTrue()
+    access.targetsState("other_db", "shop__order__state").assert().isFalse()
+    access.targetsState("wow", "crm__customer__state").assert().isFalse()
 
-    // Bound dataset reading a cross-DB _state_flat view still runs backingState validation for the view's own _state.
+    // Bound dataset reading a cross-DB _state_flat view still runs backing _state validation for the view's own _state.
     val crossDbDataset = boundStateFlatDataset(table = "other_db.shop__order__state_flat")
     val crossDbStorage = ClickHouseDatasetStorage.of(crossDbDataset, "wow")
     val cols = flatTable.columns.values.map { it.column }
     val crossDbView = ClickHouseTable("other_db", "shop__order__state_flat", "View", cols)
     val fullState = ClickHouseTable("wow", "shop__order__state", "ReplacingMergeTree", cols)
+    val client = restrictedStateFlatClient(cols, deniedTables = setOf("shop__order__state"))
+    val executor = ClickHouseExecutor(client)
+    val reader = ClickHouseRelationReader(
+        dataset = crossDbDataset,
+        storage = crossDbStorage,
+        executor = executor,
+        guard = ClickHouseSinkTableGuard(executor, null),
+        access = ClickHouseDatasetAccess(crossDbDataset, "wow", crossDbStorage),
+    )
+    val fakeExecutor = mockk<ClickHouseExecutor>()
+    io.mockk.coEvery {
+        fakeExecutor.lookupTable("other_db", "shop__order__state_flat")
+    } returns me.ahoo.wow.clickhouse.ObjectLookup.Present(crossDbView)
+    io.mockk.coEvery {
+        fakeExecutor.lookupTable("wow", "shop__order__state")
+    } returns me.ahoo.wow.clickhouse.ObjectLookup.Present(fullState)
+    io.mockk.coEvery {
+        fakeExecutor.lookupTable("other_db", "shop__order__state")
+    } returns me.ahoo.wow.clickhouse.ObjectLookup.Absent
+    val crossReader = ClickHouseRelationReader(
+        dataset = crossDbDataset,
+        storage = crossDbStorage,
+        executor = fakeExecutor,
+        guard = ClickHouseSinkTableGuard(fakeExecutor, null),
+        access = ClickHouseDatasetAccess(crossDbDataset, "wow", crossDbStorage),
+    )
     val backend = ClickHouseDatasetQueryBackend(
         dataset = crossDbDataset,
         storage = crossDbStorage,
-        executor = ClickHouseExecutor(restrictedStateFlatClient(cols, deniedTables = emptySet())),
-        metadata = ClickHouseTableMetadata(Duration.ZERO) { crossDbView },
-        access = ClickHouseDatasetAccess(
-            crossDbDataset,
-            "wow",
-            ClickHouseTableMetadata(Duration.ZERO) { fullState },
-            crossDbStorage,
-        ),
-        backingState = ClickHouseTableMetadata(Duration.ZERO) {
-            throw ClickHouseTableMissingException("other_db", "shop__order__state")
-        },
+        executor = executor,
+        relations = ClickHouseDatasetRelations(crossDbDataset.name, Duration.ZERO, load = crossReader::read),
+        access = ClickHouseDatasetAccess(crossDbDataset, "wow", crossDbStorage),
     )
     val schema = schemaOf(crossDbDataset, crossDbView)
-    assertThrows<QuerySchemaUnavailableException> {
+    assertThrows<QueryDatasetUnavailableException> {
         backend.stream(admitDatasetList(crossDbDataset, schema, departmentPolicy())).toList()
-    }.message.assert().contains("other_db.shop__order__state")
+    }.message.assert()
+        .contains("source table or database")
+        .doesNotContain("other_db", "shop__order__state")
+    assertThrows<QueryDatasetUnavailableException> {
+        reader.read()
+    }.message.assert().contains("not readable")
+    Unit
 }
 
 private fun assertTableExistenceEdgeCases() = runBlocking {
@@ -1135,36 +1155,32 @@ private fun assertStateDeniedRecoveryOnGrant(flatTable: ClickHouseTable) = runBl
         "ReplacingMergeTree",
         flatTable.columns.values.map { it.column },
     )
-    var granted = false
-    val access = ClickHouseDatasetAccess(
-        dataset = dataset,
-        database = "wow",
-        state = ClickHouseTableMetadata(Duration.ZERO) {
-            if (!granted) throw ClickHouseTableAccessDeniedException("wow", "shop__order__state")
-            fullState
-        },
-        storage = ClickHouseDatasetStorage.of(dataset, "wow"),
-    )
     val staleView = ClickHouseTable("wow", "shop__order__state_flat", "View", staleColumns)
+    var granted = false
+    val storage = ClickHouseDatasetStorage.of(dataset, "wow")
+    val access = ClickHouseDatasetAccess(dataset = dataset, database = "wow", storage = storage)
     val executedSql = mutableListOf<String>()
     val backend = ClickHouseDatasetQueryBackend(
         dataset = dataset,
-        storage = ClickHouseDatasetStorage.of(dataset, "wow"),
+        storage = storage,
         executor = ClickHouseExecutor(restrictedStateFlatClient(staleColumns, DENIED_STATE_BACKING, executedSql)),
-        metadata = ClickHouseTableMetadata(Duration.ZERO) { staleView },
+        relations = ClickHouseDatasetRelations(dataset.name, Duration.ZERO) {
+            ClickHouseDatasetRelation(
+                table = staleView,
+                access = if (granted) StateRead.Readable(fullState) else StateRead.Hidden("wow", "shop__order__state"),
+            )
+        },
         access = access,
     )
     val admitted = admitDatasetList(dataset, schemaOf(dataset, staleView), departmentPolicy())
 
-    // Denied -> missing inlined column refuses with 409 and sets stateDenied = true.
+    // Denied -> missing inlined column refuses with 409.
     assertThrows<QueryDatasetUnavailableException> { backend.stream(admitted).toList() }
         .message.assert().contains("not readable")
-    access.isStateDenied.assert().isTrue()
 
-    // Grant added -> next load() clears stateDenied = false and semi-join fallback executes cleanly.
+    // Grant added -> next relation load returns StateRead.Readable and semi-join fallback executes cleanly.
     granted = true
     backend.stream(admitted).toList()
-    access.isStateDenied.assert().isFalse()
     executedSql.single().assert()
         .contains("IN (SELECT tenant_id, aggregate_id FROM `wow`.`shop__order__state` FINAL")
 }
@@ -1183,7 +1199,7 @@ private fun assertRestrictedQueryTimeFailures(flatTable: ClickHouseTable) = runB
     assertQueryFailureMapped(bound, cols, DENIED_STATE_BACKING, unknownTable, checkpoints = null, policy = policy)
         .message.assert().contains("not readable")
 
-    // (b) Unbound _state_flat with dropped _state under DEFINER view -> backingStateDenied maps code 60 to 409.
+    // (b) Unbound _state_flat with dropped _state under DEFINER view -> hidden backing maps code 60 to 409.
     val unbound = unboundStateFlatDataset()
     assertQueryFailureMapped(unbound, cols, DENIED_STATE_BACKING, unknownTable, advancedCheckpoints(), MatchAllFilter)
         .message.assert().contains("were removed")
@@ -1192,22 +1208,34 @@ private fun assertRestrictedQueryTimeFailures(flatTable: ClickHouseTable) = runB
     assertQueryFailureMapped(bound, cols, DENIED_STATE_BACKING, accessDenied, advancedCheckpoints(), policy)
         .message.assert().contains("not readable")
 
-    // (d) Non-restricted reader (no deferred 497) receiving spurious code 60 while table exists rethrows raw error.
+    // (d) Intact View receiving code 60 answers 409 sourceTableMissing; intact plain table rethrows raw ServerException.
     val fullState = ClickHouseTable("wow", "shop__order__state", "ReplacingMergeTree", cols)
-    val nonRestricted = ClickHouseDatasetQueryBackend(
+    val storage = ClickHouseDatasetStorage.of(bound, "wow")
+    val intactViewBackend = ClickHouseDatasetQueryBackend(
         dataset = bound,
-        storage = ClickHouseDatasetStorage.of(bound, "wow"),
+        storage = storage,
         executor = ClickHouseExecutor(restrictedStateFlatClient(cols, emptySet(), queryFailure = unknownTable)),
-        metadata = ClickHouseTableMetadata(Duration.ZERO) { flatTable },
-        access = ClickHouseDatasetAccess(
-            bound,
-            "wow",
-            ClickHouseTableMetadata(Duration.ZERO) { fullState },
-            ClickHouseDatasetStorage.of(bound, "wow"),
-        ),
+        relations = ClickHouseDatasetRelations(bound.name, Duration.ZERO) {
+            ClickHouseDatasetRelation(flatTable, access = StateRead.Readable(fullState))
+        },
+        access = ClickHouseDatasetAccess(bound, "wow", storage),
+    )
+    assertThrows<QueryDatasetUnavailableException> {
+        intactViewBackend.stream(admitDatasetList(bound, schemaOf(bound, flatTable), policy)).toList()
+    }.message.assert().contains("source table or database")
+
+    val plainTable = ClickHouseTable("wow", "shop__order__state", "ReplacingMergeTree", cols)
+    val plainBackend = ClickHouseDatasetQueryBackend(
+        dataset = bound,
+        storage = ClickHouseDatasetStorage("wow", "shop__order__state", ClickHouseDatasetStorage.Deduplicate.FINAL),
+        executor = ClickHouseExecutor(restrictedStateFlatClient(cols, emptySet(), queryFailure = unknownTable)),
+        relations = ClickHouseDatasetRelations(bound.name, Duration.ZERO) {
+            ClickHouseDatasetRelation(plainTable, access = StateRead.Readable(plainTable))
+        },
+        access = ClickHouseDatasetAccess(bound, "wow", storage),
     )
     assertThrows<ServerException> {
-        nonRestricted.stream(admitDatasetList(bound, schemaOf(bound, flatTable), policy)).toList()
+        plainBackend.stream(admitDatasetList(bound, schemaOf(bound, plainTable), policy)).toList()
     }
     Unit
 }

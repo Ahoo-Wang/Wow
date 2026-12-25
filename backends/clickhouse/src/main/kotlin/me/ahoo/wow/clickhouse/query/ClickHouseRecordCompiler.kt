@@ -15,7 +15,6 @@ package me.ahoo.wow.clickhouse.query
 
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.Projection
-import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.clickhouse.ClickHouseSql
@@ -40,8 +39,9 @@ internal class ClickHouseRecordCompiler(
     private val admitted: AdmittedQuery<Queryable<*>>,
     private val table: ClickHouseTable,
     source: String,
-    access: ClickHouseDatasetAccess? = null,
-    private val fields: List<String> = dataset.declaration.fields.keys.map(QueryField<*>::path),
+    access: ClickHouseDatasetAccess?,
+    accessState: StateRead,
+    private val fields: List<String>,
 ) {
     private val query = admitted.query
     private val parameters = SqlParameters()
@@ -52,6 +52,7 @@ internal class ClickHouseRecordCompiler(
         source,
         parameters,
         access,
+        accessState,
         query.filter,
         postFloatGuards = { _, compiler ->
             DatasetFloatPlan.sortFloatGuards(
@@ -67,6 +68,7 @@ internal class ClickHouseRecordCompiler(
         plan.effectiveTable,
         parameters,
         access,
+        accessState,
         allowInlinedAccess = !plan.hasMaskedColumns,
     )
     private val columns = columns(query.projection)

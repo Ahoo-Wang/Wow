@@ -323,15 +323,15 @@ class ClickHouseDatasetStorageParsingTest {
     fun `the metadata should be read again only once its time to live has passed`() = runBlocking {
         var now = 0L
         var reads = 0
-        val metadata = ClickHouseTableMetadata(Duration.ofNanos(10), { now }) {
+        val relations = ClickHouseDatasetRelations(DATASET.name, Duration.ofNanos(10), { now }) {
             reads++
-            TABLE
+            ClickHouseDatasetRelation(TABLE)
         }
-        metadata.table().assert().isSameAs(TABLE)
-        metadata.table()
+        relations.get().table.assert().isSameAs(TABLE)
+        relations.get()
         reads.assert().isEqualTo(1)
         now = 10
-        metadata.table()
+        relations.get()
         reads.assert().isEqualTo(2)
         val backend = factory().binding(DATASET)!!.backend
         backend.aggregateType.assert().isEqualTo(DATASET.name)

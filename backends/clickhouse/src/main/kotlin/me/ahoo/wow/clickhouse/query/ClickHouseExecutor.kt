@@ -48,14 +48,12 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Thrown when `system.tables` has no entry for [database].[table], distinguishing a missing table from a store failure. */
-internal class ClickHouseTableMissingException(database: String, table: String) :
+internal class ClickHouseTableMissingException(val database: String, val table: String) :
     RuntimeException("ClickHouse table [$database.$table] does not exist.") {
+    fun matches(database: String, table: String): Boolean = this.database == database && this.table == table
+
     fun unavailable(): QuerySchemaUnavailableException = QuerySchemaUnavailableException(checkNotNull(message))
 }
-
-/** Thrown when `system.tables` hides [database].[table] and `EXISTS TABLE` refuses it with `ACCESS_DENIED` (497). */
-internal class ClickHouseTableAccessDeniedException(val database: String, val table: String) :
-    RuntimeException("ClickHouse table [$database.$table] is not readable by this account.")
 
 /**
  * Runs statements over the client-v2 HTTP [client] and decodes `JSONEachRow`, one record per line, with the Wow
@@ -144,11 +142,7 @@ internal class ClickHouseExecutor(
      * (`ACCESS_DENIED` 497).
      */
     internal suspend fun existsLookup(database: String, name: String): ObjectLookup<Unit> =
-        ClickHouseMetadata.existence {
-            ClickHouseMetadata.decodeExists(
-                all(ClickHouseStatement(ClickHouseMetadata.existsTableSql(database, name))),
-            )
-        }
+        ClickHouseMetadata.existence { existsTable(database, name) }
 
     /**
      * Whether [database].[name] exists according to `EXISTS TABLE`. Unlike `system.tables` (which silently omits
@@ -160,25 +154,50 @@ internal class ClickHouseExecutor(
         existsLookup(database, name) != ObjectLookup.Absent
 
     /**
-     * Whether `EXISTS TABLE` on [database].[name] is refused with `ACCESS_DENIED` (497), indicating a restricted reader
-     * account that has no metadata visibility on that backing table (for example, granted only a `DEFINER` flat view).
+     * Looks up [database].[name] with three-valued visibility ([ObjectLookup.Present], [ObjectLookup.Absent],
+     * [ObjectLookup.Hidden]) via [ClickHouseMetadata.lookup].
      */
-    suspend fun isAccessDenied(database: String, name: String): Boolean =
-        existsLookup(database, name) == ObjectLookup.Hidden
+    suspend fun lookupTable(database: String, name: String): ObjectLookup<ClickHouseTable> =
+        ClickHouseMetadata.lookup(
+            read = { readTableOrNull(database, name) },
+            exists = { existsTable(database, name) },
+        )
 
-    /** Reads the engine, full engine definition, and columns of a table or view; one that does not exist is unavailable. */
-    suspend fun table(database: String, name: String): ClickHouseTable {
+    private suspend fun existsTable(database: String, name: String): Boolean =
+        ClickHouseMetadata.decodeExists(
+            all(ClickHouseStatement(ClickHouseMetadata.existsTableSql(database, name))),
+        )
+
+    private suspend fun readTableOrNull(database: String, name: String): ClickHouseTable? {
         val parameters = ClickHouseMetadata.tableParams(database, name)
         val tableRow = metadataAll(ClickHouseMetadata.TABLE_ENGINE_SQL, parameters).firstOrNull()
-            ?: throw ClickHouseTableMissingException(database, name)
+            ?: return null
         val engine = tableRow.get("engine").stringValue()
         val engineFull = tableRow.get("engine_full")?.stringValue().orEmpty()
-        val local = ClickHouseMetadata.resolveLocalTarget(database, engine, engineFull) { localDb, localTable ->
-            metadataAll(ClickHouseMetadata.LOCAL_ENGINE_SQL, ClickHouseMetadata.tableParams(localDb, localTable))
-                .firstOrNull()?.let(ClickHouseMetadata::decodeLocalMeta)
+        val localLookup = ClickHouseMetadata.resolveLocalLookup(database, engine, engineFull) { localDb, localTable ->
+            ClickHouseMetadata.lookup(
+                read = {
+                    val localParams = ClickHouseMetadata.tableParams(localDb, localTable)
+                    metadataAll(ClickHouseMetadata.LOCAL_ENGINE_SQL, localParams)
+                        .firstOrNull()?.let(ClickHouseMetadata::decodeLocalMeta)
+                },
+                exists = { existsTable(localDb, localTable) },
+            )
         }
+        val local = (localLookup?.lookup as? ObjectLookup.Present)?.value
+        val absentLocalTarget = localLookup?.takeIf { it.lookup == ObjectLookup.Absent }
+            ?.let { it.database to it.table }
         val columns = metadataAll(ClickHouseMetadata.COLUMNS_SQL, parameters).map(ClickHouseMetadata::decodeColumn)
-        return ClickHouseTable(database, name, engine, columns, engineFull, local?.engine, local?.sortingKey)
+        return ClickHouseTable(
+            database,
+            name,
+            engine,
+            columns,
+            engineFull,
+            local?.engine,
+            local?.sortingKey,
+            absentLocalTarget,
+        )
     }
 
     private suspend fun metadataAll(sql: String, parameters: Map<String, Any>): List<ObjectNode> =

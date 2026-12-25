@@ -17,7 +17,6 @@ import com.clickhouse.client.api.Client
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
-import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
 import me.ahoo.wow.query.backend.CachedQueryBindings
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
@@ -95,91 +94,43 @@ class ClickHouseDatasetBindings @InternalWowApi constructor(
         val coldStart = chSources?.provisionalTable(storage)
             ?.let { ColdStartStatus(it.table, it.aggregate, logs) }
         val lineage = chSources?.lineage(storage)
-        val metadata = tableMetadataOf(key, storage, lineage)
-        val access = accessOf(key, storage)
-        val backingState = backingStateOf(storage)
+        val access = key.scope.access?.let { ClickHouseDatasetAccess(key, options.database, storage) }
         val backingAggregate = lineage?.type ?: key.scope.access?.aggregate
-        val isBackingStateRemoved: (suspend () -> Boolean)? = backingAggregate?.let { type ->
+        val isSinkRemoved: suspend () -> Boolean = backingAggregate?.let { type ->
             suspend { guard.isSinkRemoved(type) }
-        }
+        } ?: { false }
+        val reader = ClickHouseRelationReader(
+            dataset = key,
+            storage = storage,
+            executor = executor,
+            guard = guard,
+            lineage = lineage,
+            access = access,
+            onBeforeRead = ::checkServerVersionOnce,
+        )
+        val relations = ClickHouseDatasetRelations(
+            dataset = key.name,
+            ttl = options.metadataTtl,
+            isSinkRemoved = isSinkRemoved,
+            load = reader::read,
+        )
         return QueryBackendBinding(
             ClickHouseDatasetQueryBackend(
                 key,
                 storage,
                 executor,
-                metadata,
+                relations,
                 access,
                 options.maxOffsetWindow,
                 coldStart,
-                backingState,
-                isBackingStateRemoved,
             ),
             ClickHouseQuerySchemaAdapter(
                 key,
                 storage,
-                metadata,
+                relations,
                 options.maxOffsetWindow,
                 coldStart,
-                backingState,
-                isBackingStateDenied = { stateName -> executor.isAccessDenied(storage.database, stateName) },
             ),
         )
-    }
-
-    private fun tableMetadataOf(
-        key: QueryDataset,
-        storage: ClickHouseDatasetStorage,
-        lineage: ClickHouseDatasetSources.SinkTableLineage?,
-    ): ClickHouseTableMetadata = ClickHouseTableMetadata(options.metadataTtl) {
-        checkServerVersionOnce()
-        val table = try {
-            executor.table(storage.database, storage.table)
-        } catch (missing: ClickHouseTableMissingException) {
-            if (lineage != null) {
-                guard.checkMissingSinkTable(key.name, storage.database, storage.table, lineage.type)
-            }
-            throw missing
-        }
-        if (lineage != null) {
-            guard.checkBackingTables(
-                key.name,
-                storage.database,
-                lineage.type,
-                lineage.alwaysBacking,
-                lineage.historyBacking,
-            )
-        }
-        table
-    }
-
-    private fun accessOf(key: QueryDataset, storage: ClickHouseDatasetStorage): ClickHouseDatasetAccess? =
-        key.scope.access?.let { bound ->
-            val state = ClickHouseSinkSchema.stateOf(bound.aggregate)
-            val columns = ClickHouseTableMetadata(options.metadataTtl) {
-                val table = try {
-                    executor.table(options.database, state)
-                } catch (missing: ClickHouseTableMissingException) {
-                    guard.checkMissingSinkTable(
-                        key.name,
-                        options.database,
-                        state,
-                        bound.aggregate,
-                        deferAccessDenied = true,
-                    )
-                    throw missing
-                }
-                val historyBacking = listOf(
-                    ClickHouseSinkSchema.stateEventsOf(bound.aggregate),
-                    ClickHouseSinkSchema.stateViewOf(bound.aggregate),
-                )
-                guard.checkBackingTables(key.name, options.database, bound.aggregate, emptyList(), historyBacking)
-                table
-            }
-            ClickHouseDatasetAccess(key, options.database, columns, storage)
-        }
-
-    private fun backingStateOf(storage: ClickHouseDatasetStorage): ClickHouseTableMetadata? {
-        val stateName = ClickHouseSinkSchema.backingStateOf(storage.table) ?: return null
-        return ClickHouseTableMetadata(options.metadataTtl) { executor.table(storage.database, stateName) }
     }
 }
