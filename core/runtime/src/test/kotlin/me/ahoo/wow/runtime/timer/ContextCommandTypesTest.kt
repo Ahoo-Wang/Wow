@@ -97,5 +97,19 @@ class ContextCommandTypesTest {
         types.nameOf(ITEM, Refresh::class.java).assert().isNull()
     }
 
+    @Test
+    fun `knownCommandType resolves decided commands across every model the node serves`() {
+        val order = orderModel()
+        val stock = StockItems().model
+        val sales = ContextCommandTypes(
+            listOf(order),
+            ContractDirectory(salesManifest()),
+            nodeModels = listOf(order, stock),
+        )
+        sales.knownCommandType("$ORDER.PlaceOrder").assert().isEqualTo(order.findCommandType(PlaceOrder::class.java))
+        sales.knownCommandType("$ITEM.Restock").assert().isEqualTo(stock.findCommandType(Restock::class.java))
+        sales.knownCommandType("$ITEM.UnknownFuture").assert().isNull()
+    }
+
     class Refresh
 }

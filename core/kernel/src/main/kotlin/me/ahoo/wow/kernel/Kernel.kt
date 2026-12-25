@@ -173,7 +173,7 @@ class Kernel(
     private val scopes = AttemptScopes(ids, clock, reservations, boundedLog, options, commandTypes, codec)
 
     /** Each command's reach and request check, set up alike alone and in a batch. */
-    internal val checks = RequestChecks(boundedLog, states, options, policies, codec, history)
+    internal val checks = RequestChecks(boundedLog, states, options, policies, codec, history, commandTypes)
 
     /** A batch of an aggregate's commands: the ones it takes, and their streams committed together. */
     private val batching = Batching(boundedLog, states, checks, source, preparation, appends, scopes, observer, codec)

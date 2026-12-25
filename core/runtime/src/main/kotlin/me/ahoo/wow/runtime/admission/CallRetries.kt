@@ -125,9 +125,13 @@ internal class CallRetries(
     private suspend fun answer(asked: Asked, held: EventStreamRecord): Admission? {
         val (type, name) = asked.type to asked.request.command
         if (type != null && asked.unread && !allows(asked, type, held.ref)) return null
+        if (type == null) {
+            val committed = asked.model.knownCommandType(held.commandType)
+            if (committed != null && !allows(asked, committed, held.ref)) return null
+        }
         val coordinator = coordinators.getValue(held.ref.type.context)
-        val names = setOf(name, "${held.ref.type}.$name")
-        val retry = coordinator.unreadRetryOf(asked.model, type, names, asked.unreadCommand(coordinator), held)
+        val sent = type?.name ?: if ('.' in name) name else "${asked.model.type}.$name"
+        val retry = coordinator.unreadRetryOf(asked.model, sent, asked.unreadCommand(coordinator), held)
             ?: return null
         if (type == null && authorizer !== CommandAuthorizer.ALLOW_ALL) {
             val gone = "${held.ref.type} has no command $name, which committed: nobody can authorize its retry."
@@ -139,7 +143,8 @@ internal class CallRetries(
 
     /** Whether [authorizer] allows [asked]'s command, of [type], on [ref], unless it was asked just that (step 3). */
     private suspend fun allows(asked: Asked, type: CommandType, ref: AggregateRef): Boolean {
-        val action = CommandAction(type, ref, asked.origin.scope, asked.creation)
+        val creation = asked.model.decider(type.type)?.creation ?: Creation.NONE
+        val action = CommandAction(type, ref, asked.origin.scope, creation)
         return ref == asked.facts.authorized || authorizer.refusalOf(asked.request.caller, action) == null
     }
 

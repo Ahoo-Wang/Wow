@@ -64,7 +64,7 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 | `ref` | 聚合。 |
 | `version` | 这次提交之后聚合的版本：第一次提交为 1，之后每次加一。 |
 | `commandId`、`requestId` | 产生它的命令，以及该命令的幂等键。 |
-| `commandType` | 那条命令的类型名。请求 ID 用于另一种命令类型或另一个聚合时被拒绝；在同一聚合上用于同一类型时，无论命令体是什么都按重试回答（不比较命令体，也不保存其摘要）。 |
+| `commandType` | 那条命令的类型名。请求 ID 用于另一种已知命令类型或另一个聚合时被拒绝（滚动升级 `@Alias` 改名期间若任一侧命令名未知且不同，则返回 `503 wow.command.unknown`）；在同一聚合上用于同一类型时，无论命令体是什么都按重试回答（不比较命令体，也不保存其摘要）。 |
 | `commitTime` | 提交的时间。 |
 | `events` | 每个事件的 `name`、`revision` 和 `body`（事件的数据），按顺序。设置或取消的定时也在其中，即系统事件 `wow.schedule.ScheduleSet` 和 `wow.schedule.ScheduleCancelled`；`ScheduleSet` 的 `command` 是所定时命令的命令体，一个 JSON 对象。 |
 | `scope` | 这次提交之后聚合的所有者和空间。 |

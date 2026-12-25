@@ -56,11 +56,27 @@ fun interface CommandTypes {
      */
     fun classOf(target: AggregateType, name: String): Class<*>? = null
 
+    /**
+     * The command type known by [name] (decided or mounted, including `@Alias`) across the models this node serves, or
+     * null when none knows it. Used by retry checks to compare transformer input names across aggregate types (#11246).
+     */
+    fun knownCommandType(name: String): CommandType? = null
+
     @InternalWowApi
     companion object {
         /** Names none: a decide function schedules commands of its own aggregate type only. */
         @JvmField
         val NONE: CommandTypes = CommandTypes { _, _ -> null }
+
+        /** Knows the decided and mounted command types of [models] (including `@Alias`). */
+        @JvmStatic
+        fun of(models: Collection<AggregateModel<*>>): CommandTypes = object : CommandTypes {
+            override fun nameOf(target: AggregateType, command: Class<*>): String? =
+                models.firstOrNull { it.type == target }?.findCommandType(command)?.name
+
+            override fun knownCommandType(name: String): CommandType? =
+                models.firstNotNullOfOrNull { it.knownCommandType(name) }
+        }
 
         /**
          * Names a command by its class's `@Name`, else its simple name, in its target's type (`context.aggregate.Command`),

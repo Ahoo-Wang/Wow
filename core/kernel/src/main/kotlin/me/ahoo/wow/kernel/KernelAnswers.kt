@@ -117,9 +117,12 @@ internal fun unwritable(command: Command<*>, attempt: AttemptScope): CommandOutc
  * reused there, [FrameworkCodes.COMMAND_REQUEST_ID_REUSED] (#8545), unless that aggregate was not the request's to
  * name: admission chose [command]'s id ([Command.assigned]), so [existing] is its request's creation, committed by
  * another attempt under the id that attempt was given, or a transformer chose it for the same input ([sameInput]).
- * [existing] is then the answer. Which aggregates a request id meets is the log's request key's
- * ([me.ahoo.wow.spi.log.EventLog]): every aggregate of the type on a log whose key spans it, those of one partition on
- * MongoDB's. A reuse the key does not meet is not found, and commits.
+ * [existing] is then the answer. When the aggregate matches (or both sides carry matching transformer input ids) and
+ * a command or input name is unknown to [model], whether [existing] is the same command is [Sameness.UNDECIDED]: an
+ * [UndecidedRetryException] is thrown so [RequestCheck] answers [CommandOutcome.Unknown] rather than a final refusal
+ * (#11246). Which aggregates a request id meets is the log's request key's ([me.ahoo.wow.spi.log.EventLog]): every
+ * aggregate of the type on a log whose key spans it, those of one partition on MongoDB's. A reuse the key does not
+ * meet is not found, and commits.
  */
 internal fun duplicate(
     existing: EventStreamRecord,
@@ -128,14 +131,33 @@ internal fun duplicate(
     model: AggregateModel<*>,
     reach: CommandReach,
     replayed: CachedState?,
-): CommandOutcome = when {
+    commandTypes: CommandTypes = CommandTypes.NONE,
+): CommandOutcome {
     // The stream's own check ([CommandReach.retries]) ran first, in [RequestCheck.duplicateOf], before any replay.
-    replayed != null && !reach.reads(replayed) -> notFound(command)
-    existing.ref != command.ref && !command.assigned && !sameInput(existing, command, model) -> rejected(
-        FrameworkCodes.COMMAND_REQUEST_ID_REUSED,
-        "Request ${existing.requestId} was already used on another aggregate.",
-    )
-    else -> settled(existing, command, commandType, model)
+    if (replayed != null && !reach.reads(replayed)) return notFound(command)
+    val aggregate = if (existing.ref == command.ref || command.assigned) Sameness.SAME else Sameness.OTHER
+    val byCommand = sameCommand(commandType.name, existing.commandType, model::knownCommandType)
+    val byInput = sameInput(existing, command, model, commandTypes)
+    return when (maxOf(byInput, minOf(aggregate, byCommand))) {
+        Sameness.SAME ->
+            // A retry of a command rejected with events is answered with the same rejection.
+            existing.rejection?.let { CommandOutcome.Rejected(it, existing.version, duplicate = true, ref = existing.ref) }
+                ?: CommandOutcome.AlreadyCommitted(existing)
+
+        Sameness.OTHER -> if (aggregate == Sameness.OTHER) {
+            rejected(
+                FrameworkCodes.COMMAND_REQUEST_ID_REUSED,
+                "Request ${existing.requestId} was already used on another aggregate.",
+            )
+        } else {
+            rejected(
+                FrameworkCodes.COMMAND_REQUEST_ID_REUSED,
+                "Request ${existing.requestId} was already used by another command.",
+            )
+        }
+
+        Sameness.UNDECIDED -> throw undecidedRetry(model, commandType.name, existing, command)
+    }
 }
 
 /**
@@ -144,16 +166,41 @@ internal fun duplicate(
  * [EventStreamRecord.TRANSFORMED_FROM_ID]). They are then one request, whatever type and aggregate the transformer
  * chose each time: it runs anew for every attempt, on data an earlier one may have changed (#10876).
  *
- * The type is known by its former names (`@Alias`) too when [model] decides or mounts it. One of another aggregate
- * type, whose names [model] does not have, is known by its present name alone: admission, which knows them, finds a
- * commit under a former name, so only an attempt still in flight on a node that names it so is refused here as reused.
+ * Compared by [sameCommand] against [model] and the node's [commandTypes] (decided and mounted, including `@Alias`):
+ * when both sides carry the same input id and at least one input name is unknown across this node's models (a newer
+ * release's rename), returns [Sameness.UNDECIDED] so a rolling upgrade never answers a final rejection (#11246); when
+ * both input names are known to this node (including inputs mounted on another aggregate type) and differ, returns
+ * [Sameness.OTHER].
  */
-internal fun sameInput(existing: EventStreamRecord, command: Command<*>, model: AggregateModel<*>): Boolean {
-    val input = command.headers[EventStreamRecord.TRANSFORMED_FROM] ?: return false
-    val recorded = existing.headers[EventStreamRecord.TRANSFORMED_FROM] ?: return false
-    val type = model.findCommandType(input) ?: model.findMountedCommandType(input)
-    return (recorded == input || type?.isNamed(recorded) == true) &&
-        existing.headers[EventStreamRecord.TRANSFORMED_FROM_ID] == command.headers[EventStreamRecord.TRANSFORMED_FROM_ID]
+internal fun sameInput(
+    existing: EventStreamRecord,
+    command: Command<*>,
+    model: AggregateModel<*>,
+    commandTypes: CommandTypes = CommandTypes.NONE,
+): Sameness {
+    val input = command.headers[EventStreamRecord.TRANSFORMED_FROM] ?: return Sameness.OTHER
+    val recorded = existing.headers[EventStreamRecord.TRANSFORMED_FROM] ?: return Sameness.OTHER
+    if (existing.headers[EventStreamRecord.TRANSFORMED_FROM_ID] != command.headers[EventStreamRecord.TRANSFORMED_FROM_ID]) {
+        return Sameness.OTHER
+    }
+    return sameCommand(input, recorded) { name -> model.knownCommandType(name) ?: commandTypes.knownCommandType(name) }
+}
+
+private fun undecidedRetry(
+    model: AggregateModel<*>,
+    sent: String,
+    existing: EventStreamRecord,
+    command: Command<*>,
+): UndecidedRetryException {
+    val input = command.headers[EventStreamRecord.TRANSFORMED_FROM]
+    val recordedInput = existing.headers[EventStreamRecord.TRANSFORMED_FROM]
+    val message = if (input != null && recordedInput != null) {
+        "${model.type} cannot decide whether $sent (from $input) is a retry of " +
+            "${existing.commandType} (from $recordedInput)."
+    } else {
+        "${model.type} cannot decide whether $sent is a retry of ${existing.commandType}."
+    }
+    return UndecidedRetryException(message)
 }
 
 /**
@@ -197,26 +244,6 @@ internal fun notFound(command: Command<*>) =
 
 internal fun forbidden(command: Command<*>) =
     rejected(FrameworkCodes.AGGREGATE_FORBIDDEN, "The command's caller may not change ${command.ref}.")
-
-/**
- * A stream recorded under the command's name, or a former one (`@Alias`), is the same command's, and so is one made of
- * the same input ([sameInput]).
- */
-private fun settled(
-    existing: EventStreamRecord,
-    command: Command<*>,
-    commandType: CommandType,
-    model: AggregateModel<*>,
-): CommandOutcome = if (commandType.isNamed(existing.commandType) || sameInput(existing, command, model)) {
-    // A retry of a command rejected with events is answered with the same rejection.
-    existing.rejection?.let { CommandOutcome.Rejected(it, existing.version, duplicate = true, ref = existing.ref) }
-        ?: CommandOutcome.AlreadyCommitted(existing)
-} else {
-    rejected(
-        FrameworkCodes.COMMAND_REQUEST_ID_REUSED,
-        "Request ${existing.requestId} was already used by another command.",
-    )
-}
 
 internal fun rejected(code: String, message: String) = CommandOutcome.Rejected(Rejection(code, message))
 

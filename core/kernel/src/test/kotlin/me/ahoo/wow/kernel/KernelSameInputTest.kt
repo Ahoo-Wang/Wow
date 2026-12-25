@@ -41,6 +41,7 @@ class KernelSameInputTest {
 
     /** Mounted: the input the commands are made of, renamed from [FORMER]. */
     data class Put(val name: String)
+    data class Drop(val name: String)
     data class Opened(val name: String)
     data class Edited(val name: String)
 
@@ -64,13 +65,25 @@ class KernelSameInputTest {
         }
         decide<Guard> { _, body -> Decision.reject("guarded", body.name, listOf(Edited(body.name))) }
         mount<Put>()
+        mount<Drop>()
         alias<Put>("Store")
         alias<Edit>("Change")
         evolve<Opened> { }
         evolve<Edited> { }
     }
+
+    /** Mounted on a second aggregate to test cross-aggregate transformer inputs. */
+    data class OtherPut(val name: String)
+    data class OtherFormer(val name: String)
+    class Thing
+
+    private val otherModel = aggregate<Thing>("other", "thing") {
+        initial { Thing() }
+        mount<OtherPut>("other.thing.Put")
+        mount<OtherFormer>("other.thing.Former")
+    }
     private val log = InMemoryEventLog(partitions = 4)
-    private val kernel = Kernel(log)
+    private val kernel = Kernel(log, commandTypes = CommandTypes.of(listOf(model, otherModel)))
     private val alice = Scope("alice")
     private val a = model.type.ref("t", "a")
     private val b = model.type.ref("t", "b")
@@ -155,22 +168,26 @@ class KernelSameInputTest {
 
     /** An attempt of a node that knows the input by its former name, met at the request key by one that knows both. */
     @Test
-    fun `the same input under its former name is the same, mounted or decided, and one of another type by its own alone`():
+    fun `the same input under its former name is the same, mounted or decided, and an unknown input is undecided`():
         Unit = runBlocking {
         opened(a, b)
-        val committed = listOf(FORMER, "same.account.Change", "other.thing.Former").mapIndexed { index, former ->
-            (send(a, Edit("x"), from(former), requestId = "r-$index") as CommandOutcome.Committed).stream
-        }
+        val committed = listOf(FORMER, "same.account.Change", "other.thing.Former", "same.account.NewName")
+            .mapIndexed { index, former ->
+                (send(a, Edit("x"), from(former), requestId = "r-$index") as CommandOutcome.Committed).stream
+            }
 
         (send(b, Edit("x"), from(PUT), requestId = "r-0") as CommandOutcome.AlreadyCommitted).stream
             .assert().isEqualTo(committed[0])
         (send(b, Edit("x"), from("same.account.Edit"), requestId = "r-1") as CommandOutcome.AlreadyCommitted).stream
             .assert().isEqualTo(committed[1])
-        // Another input's former name, or an input whose names this model does not know.
+        // Another known input's name (same aggregate or another aggregate known to the node) is refused as reused.
         listOf("r-0" to "same.account.Edit", "r-1" to PUT, "r-2" to "other.thing.Put").forEach { (request, input) ->
             send(b, Edit("x"), from(input), requestId = request).code()
                 .assert().describedAs(request).isEqualTo(FrameworkCodes.COMMAND_REQUEST_ID_REUSED)
         }
+        // An input name unknown to every model on this node (a newer release's rename) is undecided, never reused.
+        send(b, Edit("x"), from(PUT), requestId = "r-3")
+            .assert().describedAs("r-3").isInstanceOf(CommandOutcome.Unknown::class.java)
         log.read(b).toList().size.assert().isEqualTo(1)
     }
 

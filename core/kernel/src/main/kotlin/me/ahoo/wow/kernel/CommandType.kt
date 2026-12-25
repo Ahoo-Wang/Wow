@@ -20,8 +20,9 @@ import me.ahoo.wow.api.annotation.Poko
 
 /**
  * How a command type is named: `context.aggregate.CommandName`, the class's simple name unless the
- * model gives another. The log records it with each event stream, and a request id reused by a command of another
- * name is rejected rather than taken for a retry; renaming or moving the class does not change it.
+ * model gives another. The log records it with each event stream, and a request id reused by another known command
+ * type is rejected rather than taken for a retry (while an unknown name on either side is undecided during a rolling
+ * upgrade, #11246); renaming or moving the class does not change it.
  *
  * [aliases] are names the type had before (`@Alias`): a stream recorded under one of them is this command's, so a
  * request retried after the rename is still a retry, and a command forwarded under a former name is still found.

@@ -73,13 +73,14 @@ flowchart LR
     CACHE -->|Yes| DUP[Return original result<br/>marked duplicate]
     CACHE -->|No| STORE{Committed in<br/>log store?}
     STORE -->|Yes, same type| DUP
-    STORE -->|Yes, different type| ERR[Reject:<br/>request-id-reused]
+    STORE -->|Yes, different known type| ERR[Reject:<br/>request-id-reused]
+    STORE -->|Yes, unknown name| UNK[Unknown 503:<br/>retry same-request]
     STORE -->|No| RUN[Run Decide → Evolve → Append]
 ```
 
 Each cached aggregate keeps its most recent committed request IDs (32 by default) for zero-read deduplication; cache misses check storage. Ultimately, the log's `(tenant, request_id)` unique constraint guarantees at-most-once commits even under concurrent retries.
 
-A request ID identifies one logical business intent: reusing the same ID for a different command type or another aggregate is rejected (`wow.command.request-id-reused`). Retrying with the same type returns the original outcome without comparing request bodies, so always generate a new `Request-Id` when sending a modified command. For a command routed through a `CommandTransformer`, retries are matched by what the incoming request named (command type and aggregate, or none)—not by what the transformer produces—even if the transformer would now resolve another aggregate or command ([Reject in a transformer](../guide/rejections#reject-in-a-transformer)).
+A request ID identifies one logical business intent: reusing the same ID for a different known command type or another aggregate is rejected (`wow.command.request-id-reused`), while an unknown command name on either side when the names differ during a rolling upgrade with `@Alias` answers `503 wow.command.unknown` instead of a final rejection. Retrying with the same type returns the original outcome without comparing request bodies, so always generate a new `Request-Id` when sending a modified command. For a command routed through a `CommandTransformer`, retries are matched by what the incoming request named (command type and aggregate, or none)—not by what the transformer produces—even if the transformer would now resolve another aggregate or command ([Reject in a transformer](../guide/rejections#reject-in-a-transformer)).
 
 ## Inside the Kernel
 
