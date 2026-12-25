@@ -19,16 +19,26 @@ import io.swagger.v3.oas.models.info.Info
 import io.swagger.v3.oas.models.media.StringSchema
 import io.swagger.v3.oas.models.parameters.Parameter
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.cosec.CoSecFilterCodes
 import me.ahoo.wow.cosec.CoSecRequestIds
 import me.ahoo.wow.cosec.CoSecSpaceHeader
 import me.ahoo.wow.http.WowHttpOptions
+import me.ahoo.wow.kernel.Dependencies
+import me.ahoo.wow.kernel.ModelProvider
+import me.ahoo.wow.kernel.route.RouteRequest
+import me.ahoo.wow.kernel.route.ServiceRouteHandler
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.RouteManifest
+import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.openapi.OpenApiSecurityScheme
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spring.boot.AnonymousCallers
 import me.ahoo.wow.spring.boot.Host
 import me.ahoo.wow.spring.boot.HostTestApp
+import me.ahoo.wow.spring.boot.node.WowModels
 import me.ahoo.wow.spring.boot.startHost
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -272,6 +282,22 @@ class HostSpringdocTest {
     }
 
     @Test
+    fun `a regex-constrained Wow service route conflicting with a springdoc controller should fail startup`() {
+        val failure = assertThrows<Exception> {
+            springdocHost(
+                "cosec.enabled" to false,
+                sources = listOf(
+                    AnonymousCallers::class.java,
+                    RegexServiceRouteManifest::class.java,
+                    ConflictingRegexController::class.java,
+                ),
+            )
+        }
+        generateSequence<Throwable>(failure) { it.cause }.map { it.message.orEmpty() }.joinToString("\n")
+            .assert().contains("GET /bank/archive/{kind:[a-z]+}/{year:[0-9]{4}} is a route of both")
+    }
+
+    @Test
     fun `a component both define differently should fail the startup`() {
         val failure = assertThrows<Exception> { springdocHost(sources = listOf(ConflictingComponent::class.java)) }
         generateSequence<Throwable>(failure) { it.cause }.map { it.message.orEmpty() }.joinToString("\n")
@@ -355,6 +381,75 @@ class AccountController {
 class ConflictingController {
     @PostMapping("/bank/account/{accountId}/deposit")
     fun deposit(@PathVariable accountId: String): String = accountId
+}
+
+/** Adds a regex-constrained Wow service route to the host's Manifest and models so springdoc merge checks it verbatim. */
+@Configuration(proxyBeanMethods = false)
+class RegexServiceRouteManifest {
+    @Bean
+    fun regexRouteManifest(): BeanPostProcessor = object : BeanPostProcessor {
+        override fun postProcessAfterInitialization(bean: Any, beanName: String): Any = when (bean) {
+            is Manifest -> {
+                val route = ServiceRouteManifest(
+                    name = "archive",
+                    route = RouteManifest("GET", "/bank/archive/{kind:[a-z]+}/{year:[0-9]{4}}"),
+                )
+                Manifest(
+                    format = bean.format,
+                    service = bean.service,
+                    contexts = bean.contexts.map { context ->
+                        if (context.name == "bank") {
+                            ContextManifest(
+                                name = context.name,
+                                description = context.description,
+                                aggregates = context.aggregates,
+                                subscriptions = context.subscriptions,
+                                published = context.published,
+                                errors = context.errors,
+                                commands = context.commands,
+                                routes = context.routes + route,
+                                requires = context.requires,
+                            )
+                        } else {
+                            context
+                        }
+                    },
+                    errors = bean.errors,
+                    defs = bean.defs,
+                    requires = bean.requires,
+                )
+            }
+
+            is WowModels -> WowModels(
+                bean.providers.map { provider ->
+                    if (provider.context == "bank") {
+                        object : ModelProvider by provider {
+                            override fun routes(dependencies: Dependencies): List<ServiceRouteHandler> =
+                                provider.routes(dependencies) + archiveRouteHandler()
+                        }
+                    } else {
+                        provider
+                    }
+                },
+                bean.models,
+                bean.leftOut,
+            )
+            else -> bean
+        }
+    }
+
+    private fun archiveRouteHandler(): ServiceRouteHandler = object : ServiceRouteHandler {
+        override val context: String = "bank"
+        override val name: String = "archive"
+        override suspend fun handle(call: RouteCall, request: RouteRequest): Any = "ok"
+    }
+}
+
+/** A real Spring controller with regex-constrained variables, which springdoc emits stripped as `{kind}/{year}`. */
+@RestController
+class ConflictingRegexController {
+    @GetMapping("/bank/archive/{kind:[a-z]+}/{year:[0-9]{4}}")
+    fun archive(@PathVariable kind: String, @PathVariable year: String): String = "$kind-$year"
 }
 
 /**

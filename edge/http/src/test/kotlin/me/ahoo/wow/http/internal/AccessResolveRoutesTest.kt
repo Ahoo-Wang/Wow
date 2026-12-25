@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.http.internal
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessAttributes
@@ -44,6 +48,7 @@ import me.ahoo.wow.spi.access.AccessPredicateJson
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import org.springframework.http.MediaType
 import org.springframework.test.web.reactive.server.WebTestClient
 
@@ -432,5 +437,118 @@ class AccessResolveRoutesTest {
             .bodyValue(payload)
             .exchange()
             .expectStatus().isEqualTo(415)
+    }
+
+    @Test
+    fun `rejects matrix parameters with 400 and RFC 9457 catalog title`() {
+        val client = testClient()
+        val payload = """{"requests":[{"aggregate":"docs.document","queryType":"list"}]}"""
+        listOf(
+            "${InternalHttp.ACCESS_RESOLVE_PATH};x=1",
+            "${InternalHttp.ACCESS_RESOLVE_PATH};",
+            "${InternalHttp.ACCESS_RESOLVE_PATH};=v",
+            "/wow/internal;x=1/access/resolve",
+        ).forEach { path ->
+            val body = client.post().uri(path)
+                .header(WowHeaders.SERVICE, "insights-service")
+                .header("X-Test-Identity", "alice")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(payload)
+                .exchange()
+                .expectStatus().isBadRequest
+                .expectBody(String::class.java).returnResult().responseBody!!
+            val problem = WowJson.mapper.readTree(body)
+            problem["code"].asString().assert().isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
+            problem["title"].asString().assert().isEqualTo("Malformed request")
+            problem["detail"].asString().assert().contains("matrix parameters")
+        }
+    }
+
+    @Test
+    fun `uses RFC 9457 catalog titles and honors configured errorStatuses`() {
+        val client = testClient()
+        val payload = """{"requests":[{"aggregate":"docs.document","queryType":"list"}]}"""
+
+        val unauthBody = client.post().uri(InternalHttp.ACCESS_RESOLVE_PATH)
+            .header("X-Test-Identity", "alice")
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(payload)
+            .exchange()
+            .expectStatus().isUnauthorized
+            .expectBody(String::class.java).returnResult().responseBody!!
+        WowJson.mapper.readTree(unauthBody).let { problem ->
+            problem["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_UNAUTHENTICATED)
+            problem["title"].asString().assert().isEqualTo("Unauthenticated")
+        }
+
+        val forbiddenBody = client.post().uri(InternalHttp.ACCESS_RESOLVE_PATH)
+            .header(WowHeaders.SERVICE, "insights-service")
+            .header(WowHeaders.CALL, "vouched")
+            .header("X-Test-Identity", "alice")
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(payload)
+            .exchange()
+            .expectStatus().isForbidden
+            .expectBody(String::class.java).returnResult().responseBody!!
+        WowJson.mapper.readTree(forbiddenBody).let { problem ->
+            problem["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            problem["title"].asString().assert().isEqualTo("Forbidden")
+        }
+
+        val overriddenRouter = accessResolveRoutes(
+            manifest = manifest,
+            access = accessPolicies,
+            callerResolver = CallerResolver { fullCaller },
+            options = WowHttpOptions(
+                errorStatuses = mapOf(
+                    FrameworkCodes.AUTH_UNAUTHENTICATED to 418,
+                    FrameworkCodes.AUTH_FORBIDDEN to 451,
+                    FrameworkCodes.REQUEST_MALFORMED to 422,
+                ),
+            ),
+        )
+        val overriddenClient = WebTestClient.bindToRouterFunction(overriddenRouter).build()
+        overriddenClient.post().uri(InternalHttp.ACCESS_RESOLVE_PATH)
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(payload)
+            .exchange()
+            .expectStatus().isEqualTo(418)
+        overriddenClient.post().uri(InternalHttp.ACCESS_RESOLVE_PATH)
+            .header(WowHeaders.SERVICE, "insights-service")
+            .header(WowHeaders.CALL, "vouched")
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(payload)
+            .exchange()
+            .expectStatus().isEqualTo(451)
+        overriddenClient.post().uri("${InternalHttp.ACCESS_RESOLVE_PATH};x=1")
+            .header(WowHeaders.SERVICE, "insights-service")
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(payload)
+            .exchange()
+            .expectStatus().isEqualTo(422)
+    }
+
+    @Test
+    fun `logs malformed access resolve body at DEBUG without leaking payload values`() {
+        val secret = "secret-resolve-token-9876"
+        val logger = LoggerFactory.getLogger("me.ahoo.wow.http.internal.AccessResolveRoutes") as Logger
+        val previousLevel = logger.level
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.level = Level.DEBUG
+        logger.addAppender(appender)
+        try {
+            testClient().post().uri(InternalHttp.ACCESS_RESOLVE_PATH)
+                .header(WowHeaders.SERVICE, "insights-service")
+                .header("X-Test-Identity", "alice")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("""{"requests": "$secret" """)
+                .exchange()
+                .expectStatus().isBadRequest
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = previousLevel
+        }
+        val logged = appender.list.single { it.formattedMessage.contains("Malformed access resolve body") }
+        logged.formattedMessage.assert().doesNotContain(secret)
     }
 }
