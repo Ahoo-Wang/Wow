@@ -373,8 +373,10 @@ internal object PostgresAggregationSql {
      * pre-1970 LMT shifts), landing mid-unit; when its local wall clock differs from the truncated local unit start,
      * resolve that local start in `tz` instead — but only when the resolved instant is `<= ts`, so an off-hour
      * spring-forward gap (e.g. Pacific/Chatham) never emits a bucket key after its record or merges into the next unit.
-     * Coarser units and seconds have no sub-unit offset shift, so plain `date_trunc(unit, ts, tz)` avoids the extra
-     * evaluations.
+     * Seconds have no sub-unit offset shift. For `DAY` and coarser units, plain `date_trunc(unit, ts, tz)` groups
+     * each local calendar period cleanly, while resolving an ambiguous repeated DST midnight (such as
+     * `Atlantic/Azores` or `America/Havana`) to its later offset; core aggregation re-keys those buckets to the
+     * period's first instant via `DateBuckets` before dense fill and `PREVIOUS` windows run.
      */
     private fun regionDateTrunc(
         unit: AggregationDateUnit,

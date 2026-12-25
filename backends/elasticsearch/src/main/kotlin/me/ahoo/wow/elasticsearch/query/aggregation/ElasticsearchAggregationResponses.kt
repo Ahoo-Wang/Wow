@@ -161,7 +161,7 @@ internal fun ElasticsearchAggregationMetric.Percentile.percentileValue(
 internal fun FieldValue.nativeValue(): Any? = when {
     isString -> stringValue()
     isLong -> longValue()
-    isDouble -> doubleValue()
+    isDouble -> doubleValue() + 0.0
     isBoolean -> booleanValue()
     isNull -> null
     else -> error("Unsupported Elasticsearch aggregation key [${_kind()}].")

@@ -128,7 +128,8 @@ internal class InMemoryAggregation(
         val groupNonFinite: (String) -> String = { groupNonFiniteMessage(group.alias) }
         return when (group) {
             is AggregationGroup.Terms ->
-                filters.expression(checkNotNull(group.expression), at, groupNonFinite)?.let(nodes::numberNode)
+                filters.expression(checkNotNull(group.expression), at, groupNonFinite)
+                    ?.let { nodes.numberNode(it.canonicalZero()) }
                     ?: nodes.nullNode()
             is AggregationGroup.Histogram -> {
                 // The group reads its expression or its field, whichever it names; either may hold no value. A plain

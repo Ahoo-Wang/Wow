@@ -36,7 +36,7 @@ internal fun AggregationMetric.Derived.toDerivedPlan(
 ): ElasticsearchAggregationMetric.Derived {
     val bucketsPath = linkedMapOf<String, String>()
     val source = "def value = ${expression.toScript(prior, derivedRefIndexes, bucketsPath)}; " +
-        "value == null || !Double.isFinite(value) ? null : value"
+        "value == null || !Double.isFinite(value) ? null : value + 0.0"
     return ElasticsearchAggregationMetric.Derived(
         alias,
         bucketsPath,
@@ -158,7 +158,9 @@ internal class RuntimeExpressionCompiler(private val admitted: AdmittedQuery<*>)
 
     fun compile(expression: AggregationExpression): RuntimeField {
         val result = append(expression)
-        source.append("if ($result != null) { emit($result.doubleValue()); }")
+        // Adding 0.0 canonicalizes IEEE-754 -0.0 to +0.0 so Elasticsearch terms, histogram, and cardinality
+        // aggregations (which hash double bits) do not split -0.0 and +0.0 into separate buckets or distinct values.
+        source.append("if ($result != null) { emit($result.doubleValue() + 0.0); }")
         return RuntimeField.of { runtime ->
             runtime.type(RuntimeFieldType.Double)
                 .script(

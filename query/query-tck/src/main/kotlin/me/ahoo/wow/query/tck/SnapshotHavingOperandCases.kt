@@ -24,6 +24,8 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.EXACT_PLAIN_AGGREGATE
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
@@ -116,6 +118,55 @@ abstract class SnapshotHavingOperandCases internal constructor() : SnapshotValue
         val tiny = HavingExpression.Condition.of(TOTAL, ComparisonOperator.GT, BigDecimal("1E-400"))
         fixture.aggregate(sum(doubled, tiny)).map { it.status() }.assert().containsExactly("BOTH")
     }
+
+    @Test
+    fun `computed expressions normalize negative zero to positive zero across terms, histogram and distinct count`(): Unit =
+        blocking {
+            val fixture = given(
+                listOf(
+                    snapshot("z1", """{"amount":0,"quantity":-3}"""),
+                    snapshot("z2", """{"amount":0,"quantity":3}"""),
+                    snapshot("z3", """{"amount":2,"quantity":3}"""),
+                ),
+            )
+            val product = AggregationExpression.Binary(
+                AggregationExpressionOperator.MULTIPLY,
+                AggregationExpression.Field(AMOUNT),
+                AggregationExpression.Field(QUANTITY),
+            )
+            val termsRows = fixture.aggregate(
+                AggregationQuery(
+                    groupBy = listOf(AggregationGroup.Terms(alias = "bucket", expression = product)),
+                    metrics = listOf(AggregationMetric.Count("count")),
+                    sort = listOf(Sort(QueryField("bucket"), Sort.Direction.ASC)),
+                ),
+            )
+            termsRows.map { it.path("bucket").doubleValue() to it.path("count").longValue() }
+                .assert().containsExactly(0.0 to 2L, 6.0 to 1L)
+            java.lang.Double.doubleToRawLongBits(termsRows[0].path("bucket").doubleValue()).assert().isEqualTo(0L)
+
+            val histRows = fixture.aggregate(
+                AggregationQuery(
+                    groupBy = listOf(
+                        AggregationGroup.Histogram(alias = "bucket", interval = 5.0, expression = product),
+                    ),
+                    metrics = listOf(AggregationMetric.Count("count")),
+                    sort = listOf(Sort(QueryField("bucket"), Sort.Direction.ASC)),
+                ),
+            )
+            histRows.map { it.path("bucket").doubleValue() to it.path("count").longValue() }
+                .assert().containsExactly(0.0 to 2L, 5.0 to 1L)
+            java.lang.Double.doubleToRawLongBits(histRows[0].path("bucket").doubleValue()).assert().isEqualTo(0L)
+
+            if (fixture.schema.storage.aggregation.distinctCount != SupportMode.NONE) {
+                val dcRow = fixture.aggregate(
+                    AggregationQuery(
+                        metrics = listOf(AggregationMetric.DistinctCount(product, "dc")),
+                    ),
+                ).single()
+                dcRow.path("dc").longValue().assert().isEqualTo(2L)
+            }
+        }
 
     private fun sum(expression: AggregationExpression, having: HavingExpression? = null) = AggregationQuery(
         groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),
