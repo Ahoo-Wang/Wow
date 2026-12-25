@@ -12,7 +12,12 @@
  */
 
 import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
-import { Fetcher } from "@ahoo-wang/fetcher";
+import {
+  FETCH_INTERCEPTOR_ORDER,
+  Fetcher,
+  type FetchRequest,
+  type RequestOptions,
+} from "@ahoo-wang/fetcher";
 import {
   invalidateDatasetDirectoryCache,
   type DashboardDefinition,
@@ -37,6 +42,9 @@ import {
 export const INSIGHTS_DASHBOARD_ID = "insights.boards";
 export const INSIGHTS_CALLER_STORAGE_KEY =
   "wow-analytics-insights-console.caller";
+
+const SESSION_ID_ATTRIBUTE = "Wow-Insights-Session-Id";
+const SESSION_ENDED = "The session ended because the caller changed.";
 
 /** Catalog definition for multi-widget dashboards managed in Dashboard Space. */
 export const insightsDashboardDefinition: DashboardDefinition = {
@@ -64,6 +72,8 @@ export const insightsDashboardDefinition: DashboardDefinition = {
 export interface InsightsSession {
   readonly id: number;
   readonly app: WowViewApp;
+  /** Session-scoped fetcher; rejects immediately once this session is retired. */
+  readonly fetcher: Fetcher;
 }
 
 export interface InsightsSessionStore {
@@ -85,6 +95,36 @@ export interface CreateInsightsServicesOptions {
   readonly config?: ConsoleConfig;
   readonly storage?: Storage;
   readonly tokens?: TokenStorage;
+}
+
+/**
+ * Wraps `base` so every request from `sessionId` is stamped with its id and
+ * rejected before any interceptor or `fetch` runs once the session is retired.
+ */
+function sessionFetcherOf(
+  base: Fetcher,
+  sessionId: number,
+  isCurrent: (id: number) => boolean,
+): Fetcher {
+  return new Proxy(base, {
+    get(target, prop, receiver) {
+      if (prop === "exchange") {
+        return (request: FetchRequest, options?: RequestOptions) => {
+          if (!isCurrent(sessionId)) {
+            return Promise.reject(new Error(SESSION_ENDED));
+          }
+          const attributes =
+            options?.attributes instanceof Map
+              ? new Map(options.attributes)
+              : new Map(Object.entries(options?.attributes ?? {}));
+          attributes.set(SESSION_ID_ATTRIBUTE, sessionId);
+          return target.exchange(request, { ...options, attributes });
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(receiver) : value;
+    },
+  });
 }
 
 function insightsApp(
@@ -152,20 +192,12 @@ function insightsApp(
   return app;
 }
 
-function retire(current: InsightsSession | null): void {
-  if (!current) return;
-  // Reject queued writes before disposing so none leaves under the next
-  // caller's credentials.
-  current.app.engine.forgetCaller();
-  current.app.datasets?.forgetCaller();
-  current.app.dispose();
-}
-
 /**
  * Assembles the Wow Insights view application over the same-origin federated
  * dataset BFF (`/wow/dataset`) and optional view-store relay (`/view-store`).
  * Every request carries the caller in force (a CoSec access token or
- * development caller headers); a 401 signs out and retires the session.
+ * development caller headers); a 401 signs out and retires the session so no
+ * follow-up request can leave under another caller's credentials or anonymously.
  */
 export function createInsightsServices(
   options: CreateInsightsServicesOptions = {},
@@ -183,18 +215,47 @@ export function createInsightsServices(
   fetcher.interceptors.request.use(callerHeaders(callers.get));
 
   let made = 0;
+  let activeId = 0;
   let disposed = false;
   const listeners = new Set<() => void>();
+
+  const isCurrent = (id: number): boolean => !disposed && activeId === id;
+
+  // Reject a retired session's request right before `FetchInterceptor` too, in
+  // case an earlier async request interceptor yielded across a caller change.
+  fetcher.interceptors.request.use({
+    name: "InsightsSessionGuard",
+    order: FETCH_INTERCEPTOR_ORDER - 1,
+    intercept(exchange) {
+      const stamped = exchange.attributes?.get(SESSION_ID_ATTRIBUTE);
+      if (typeof stamped === "number" && !isCurrent(stamped)) {
+        throw new Error(SESSION_ENDED);
+      }
+    },
+  });
+
+  const retire = (sessionToRetire: InsightsSession | null): void => {
+    if (!sessionToRetire) return;
+    if (activeId === sessionToRetire.id) activeId = 0;
+    // Reject queued writes before disposing so none leaves under the next
+    // caller's credentials.
+    sessionToRetire.app.engine.forgetCaller();
+    sessionToRetire.app.datasets?.forgetCaller();
+    sessionToRetire.app.dispose();
+  };
 
   const open = (): InsightsSession | null => {
     if (disposed) return null;
     const caller = callers.get();
-    return caller
-      ? {
-          id: ++made,
-          app: insightsApp(caller, fetcher, config, options.storage),
-        }
-      : null;
+    if (!caller) return null;
+    const id = ++made;
+    activeId = id;
+    const scopedFetcher = sessionFetcherOf(fetcher, id, isCurrent);
+    return {
+      id,
+      fetcher: scopedFetcher,
+      app: insightsApp(caller, scopedFetcher, config, options.storage),
+    };
   };
 
   let current = open();

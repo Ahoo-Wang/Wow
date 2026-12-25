@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import type { Fetcher } from "@ahoo-wang/fetcher";
 import type { ConsoleCaller, SignedOut } from "@ahoo-wang/wow-console-kit";
 import type { DatasetsState } from "@ahoo-wang/wow-view-engine/react";
 import type { QuickDatasetTarget } from "@ahoo-wang/wow-view-engine/ui/embed";
@@ -43,6 +44,8 @@ export interface PortalContextValue {
 
 export interface InsightsContextValue extends PortalContextValue {
   readonly app: WowViewApp;
+  /** Session-scoped fetcher for embedded dataset widgets. */
+  readonly fetcher: Fetcher;
   readonly datasetsState: DatasetsState;
   readonly datasetCards: readonly DatasetCardMeta[];
   /** Where boards are kept; `null` until the store is known. */

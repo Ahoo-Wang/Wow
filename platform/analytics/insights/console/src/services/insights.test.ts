@@ -371,10 +371,12 @@ describe("createInsightsServices", () => {
     "signs out on 401 during ready (%s) and lets the next sign-in succeed",
     async (where) => {
       let refuse = true;
+      let anonymousCalls = 0;
       const fetcher = new Fetcher({
         baseURL: "http://insights.test",
         fetch: async (input, init) => {
           if (!hasCredentials(headersOf(init))) {
+            anonymousCalls += 1;
             return new Response(null, { status: 401 });
           }
           const url = String(input);
@@ -465,6 +467,7 @@ describe("createInsightsServices", () => {
         expect(services.session.get()).toBeNull();
         expect(services.callers.get()).toBeNull();
         expect(services.callers.signedOut()).toBe("refused");
+        expect(anonymousCalls).toBe(0);
 
         refuse = false;
         services.callers.signIn(accessToken({ sub: "bob" }));
@@ -514,16 +517,19 @@ describe("createInsightsServices", () => {
       services.dispose();
     }
 
-    // Expired SSO pair (expired access token + valid refresh token)
+    // Expired SSO pair (expired access token + valid refresh token):
+    // sign out the portal without wiping the refresh token for sibling apps,
+    // and open a fresh session once a sibling app renews the pair.
     const ssoFetch = vi.fn(async () => jsonResponse({ datasets: [] }));
     const now = Date.now();
+    const validRefresh = accessToken(
+      { sub: "sso" },
+      Math.floor(now / 1000) + 3600,
+    );
     const tokens = new TokenStorage();
     tokens.signIn({
       accessToken: accessToken({ sub: "sso" }, Math.floor(now / 1000) + 60),
-      refreshToken: accessToken(
-        { sub: "sso" },
-        Math.floor(now / 1000) + 3600,
-      ),
+      refreshToken: validRefresh,
     });
     const sso = createInsightsServices({
       fetcher: new Fetcher({
@@ -538,13 +544,28 @@ describe("createInsightsServices", () => {
       vi.useFakeTimers({ now: now + 120_000, toFake: ["Date"] });
       try {
         await app.ready().catch(() => {});
+        expect(ssoFetch).not.toHaveBeenCalled();
+        expect(tokens.get()?.refresh.token).toBe(validRefresh);
+        expect(sso.session.get()).toBeNull();
+        expect(sso.callers.signedOut()).toBe("expired");
+
+        const sibling = new TokenStorage();
+        try {
+          sibling.signIn({
+            accessToken: accessToken(
+              { sub: "sso" },
+              Math.floor((now + 120_000) / 1000) + 600,
+            ),
+            refreshToken: validRefresh,
+          });
+          await vi.waitFor(() => expect(sso.session.get()).not.toBeNull());
+          expect(sso.callers.signedOut()).toBeNull();
+        } finally {
+          sibling.destroy();
+        }
       } finally {
         vi.useRealTimers();
       }
-      expect(ssoFetch).not.toHaveBeenCalled();
-      expect(tokens.get()).toBeNull();
-      expect(sso.session.get()).toBeNull();
-      expect(sso.callers.signedOut()).toBe("expired");
     } finally {
       sso.dispose();
       tokens.destroy();
@@ -789,6 +810,61 @@ describe("createInsightsServices", () => {
       expect(aliceBoards.items.map((item) => item.title)).toContain(
         "Alice Board",
       );
+    } finally {
+      services.dispose();
+    }
+  });
+
+  it("blocks any follow-up request from a retired session after A->B switch or sign-out", async () => {
+    const tokenA = accessToken({ sub: "alice", tenantId: "t1" });
+    const tokenB = accessToken({ sub: "bob", tenantId: "t2" });
+    let finishWordingsA: ((response: Response) => void) | null = null;
+    const directoryAuths: (string | undefined)[] = [];
+
+    const fetcher = new Fetcher({
+      baseURL: "http://insights.test",
+      fetch: async (input, init) => {
+        const headers = headersOf(init);
+        const url = String(input);
+        if (url.endsWith("/view-store/capabilities")) {
+          return jsonResponse(remoteCapabilities());
+        }
+        if (url.includes("/view-store/") && url.includes("wording")) {
+          return new Promise<Response>((resolve) => {
+            finishWordingsA = resolve;
+          });
+        }
+        if (url.endsWith("/wow/dataset")) {
+          directoryAuths.push(headers.authorization);
+          return jsonResponse({ datasets: [] });
+        }
+        return jsonResponse([]);
+      },
+    });
+    const services = createInsightsServices({
+      fetcher,
+      storage: createMemoryStorage(),
+      config: { viewStore: { enabled: true, basePath: "/view-store" } },
+    });
+
+    try {
+      services.callers.signIn(tokenA);
+      const sessionA = services.session.get()!;
+      const readyA = sessionA.app.ready().catch(() => null);
+      await vi.waitFor(() => expect(finishWordingsA).not.toBeNull());
+
+      // Switch to B while A's wordings read is still in flight; when A's
+      // wordings settles, A's retired session must NOT send GET /wow/dataset
+      // under B's token (or anonymously).
+      services.callers.signIn(tokenB);
+      finishWordingsA!(jsonResponse({ list: [], nextCursor: null }));
+      await readyA;
+
+      expect(directoryAuths).toEqual([]);
+      await expect(sessionA.fetcher.get("/wow/dataset")).rejects.toThrow(
+        "The session ended because the caller changed.",
+      );
+      expect(directoryAuths).toEqual([]);
     } finally {
       services.dispose();
     }

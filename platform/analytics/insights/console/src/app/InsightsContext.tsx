@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import type { Fetcher } from "@ahoo-wang/fetcher";
 import type { Issue } from "@ahoo-wang/wow-view-engine";
 import type { DatasetsState } from "@ahoo-wang/wow-view-engine/react";
 import type {
@@ -69,10 +70,12 @@ function toReadIssue(caught: unknown): Issue {
 function SessionProvider({
   portal,
   app,
+  fetcher,
   children,
 }: {
   readonly portal: PortalContextValue;
   readonly app: WowViewApp;
+  readonly fetcher: Fetcher;
   readonly children: ReactNode;
 }) {
   const [storeTier, setStoreTier] = useState<WowViewStoreTier | null>(null);
@@ -149,12 +152,13 @@ function SessionProvider({
     () => ({
       ...portal,
       app,
+      fetcher,
       datasetsState,
       datasetCards,
       storeTier,
       refresh,
     }),
-    [portal, app, datasetsState, datasetCards, storeTier, refresh],
+    [portal, app, fetcher, datasetsState, datasetCards, storeTier, refresh],
   );
 
   return (
@@ -213,7 +217,12 @@ export function InsightsProvider({
   return (
     <PortalContext.Provider value={portal}>
       {session ? (
-        <SessionProvider key={session.id} portal={portal} app={session.app}>
+        <SessionProvider
+          key={session.id}
+          portal={portal}
+          app={session.app}
+          fetcher={session.fetcher}
+        >
           {children}
         </SessionProvider>
       ) : (

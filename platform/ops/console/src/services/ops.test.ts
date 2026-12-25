@@ -145,7 +145,7 @@ describe("the ops services", () => {
     expect(callers.signedOut()).toBe("expired");
   });
 
-  it("drops an expired single sign-on token pair immediately without sending a request", async () => {
+  it("signs out on an expired single sign-on pair without wiping its refresh token, and resumes once renewed", async () => {
     const fetch = service(200);
     const now = Date.now();
     const expiredAccess = accessToken(
@@ -164,13 +164,32 @@ describe("the ops services", () => {
     vi.useFakeTimers({ now: now + 120_000, toFake: ["Date"] });
     try {
       await expect(services.history("p-1")).rejects.toThrow();
+      expect(fetch).not.toHaveBeenCalled();
+      // Preserve the shared SSO pair so a sibling CoSec app can still refresh it.
+      expect(tokens.get()?.refresh.token).toBe(validRefresh);
+      expect(callers.get()).toBeNull();
+      expect(callers.signedOut()).toBe("expired");
+
+      // Once a sibling CoSec front end renews the pair, the console signs back in.
+      const renewedAccess = accessToken(
+        { sub: "alice" },
+        Math.floor((now + 120_000) / 1000) + 600,
+      );
+      const siblingApp = new TokenStorage();
+      try {
+        siblingApp.signIn({
+          accessToken: renewedAccess,
+          refreshToken: validRefresh,
+        });
+        await vi.waitFor(() => expect(callers.get()?.user).toBe("alice"));
+        expect(callers.signedOut()).toBeNull();
+      } finally {
+        siblingApp.destroy();
+      }
     } finally {
       vi.useRealTimers();
+      tokens.destroy();
     }
-    expect(fetch).not.toHaveBeenCalled();
-    expect(tokens.get()).toBeNull();
-    expect(callers.get()).toBeNull();
-    expect(callers.signedOut()).toBe("expired");
   });
 
   it("sign out a caller of headers the service refuses: a deployment reads none", async () => {

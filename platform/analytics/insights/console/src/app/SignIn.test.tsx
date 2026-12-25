@@ -444,4 +444,91 @@ describe("Wow Insights sign-in", () => {
       services.dispose();
     }
   });
+
+  it("remounts SessionProvider and ViewHost on a direct A->B switch without signing out first", async () => {
+    const user = userEvent.setup();
+    const tokenA = accessToken({ sub: "alice", tenantId: "tA" });
+    const tokenB = accessToken({ sub: "bob", tenantId: "tB" });
+
+    const fetcher = new Fetcher({
+      baseURL: "http://insights.test",
+      fetch: async (input, init) => {
+        const auth = new Headers(init?.headers).get("authorization");
+        const url = String(input);
+        if (auth === `Bearer ${tokenA}`) {
+          if (url.endsWith("/view-store/capabilities")) {
+            return jsonResponse(remoteCapabilities());
+          }
+          if (url.includes("/view-store/") && url.includes("wording")) {
+            return jsonResponse({ list: [], nextCursor: null });
+          }
+          if (url.endsWith("/wow/dataset")) {
+            return jsonResponse({
+              datasets: [
+                {
+                  name: "a.orders",
+                  context: "a",
+                  dataset: "orders",
+                  title: "Alice Orders",
+                  path: "/api/datasets/a/orders/query",
+                },
+              ],
+            });
+          }
+          if (url.includes("/api/datasets/a/orders/query")) {
+            return jsonResponse(descriptor("vA"));
+          }
+          return jsonResponse([]);
+        }
+        if (auth === `Bearer ${tokenB}`) {
+          if (url.endsWith("/view-store/capabilities")) {
+            return new Response(null, { status: 501 });
+          }
+          if (url.endsWith("/wow/dataset")) {
+            return jsonResponse({
+              datasets: [
+                {
+                  name: "b.sales",
+                  context: "b",
+                  dataset: "sales",
+                  title: "Bob Sales",
+                  path: "/api/datasets/b/sales/query",
+                },
+              ],
+            });
+          }
+          if (url.includes("/api/datasets/b/sales/query")) {
+            return jsonResponse(descriptor("vB"));
+          }
+          return jsonResponse([]);
+        }
+        return new Response(null, { status: 401 });
+      },
+    });
+
+    const { services } = renderWithFetcher(fetcher, {
+      initialPath: "/dashboards",
+      locale: "en",
+    });
+
+    try {
+      act(() => {
+        services.callers.signIn(tokenA);
+      });
+      expect(await screen.findByText("Team Sharing Active")).toBeTruthy();
+
+      // Switch directly from Alice to Bob (no sign-out in between).
+      act(() => {
+        services.callers.signIn(tokenB);
+      });
+      expect(await screen.findByText("Saved in This Browser")).toBeTruthy();
+      expect(screen.queryByText("Team Sharing Active")).toBeNull();
+
+      await user.click(screen.getByRole("link", { name: "Data Plaza" }));
+      expect(await screen.findByText("Bob Sales")).toBeTruthy();
+      expect(screen.queryByText("Alice Orders")).toBeNull();
+    } finally {
+      services.dispose();
+    }
+  });
 });
