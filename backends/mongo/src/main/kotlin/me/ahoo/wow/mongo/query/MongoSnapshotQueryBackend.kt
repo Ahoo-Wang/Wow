@@ -223,7 +223,6 @@ class MongoSnapshotQueryBackend internal constructor(
             MongoAggregationCompiler.compile(
                 query,
                 limit,
-                documents.edgeTieBreakers,
                 scopeOf(query.query.filter, query.pinnedTenant),
             ),
         )
@@ -331,11 +330,13 @@ class MongoSnapshotQueryBackend internal constructor(
      */
     private fun totalSort(query: AdmittedQuery<Queryable<*>>): Bson? {
         val sort = physicalSort(query, query.query.sort)
-        val named = sort.map { it.field.path }.toSet()
-        val direction = query.query.sort.tieBreakerDirection()
-        val keys = documents.tieBreakers
-            .filterNot(named::contains)
-            .map { Sort(QueryField(it), direction) }
+        val keys = documents.tieBreakers?.let { fixed ->
+            val named = sort.map { it.field.path }.toSet()
+            val direction = query.query.sort.tieBreakerDirection()
+            fixed.filterNot(named::contains).map { Sort(QueryField(it), direction) }
+        } ?: query.tieBreakers.map {
+            it.copy(field = QueryField(MongoSnapshotDocuments.checked(it.field.path)))
+        }
         return MongoKeyset.sort(sort + keys)
     }
 

@@ -33,15 +33,17 @@ import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.tck.QueryBackendSpec
+import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_MID_HOUR
 import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_MID_UNIT
-import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_START
 import me.ahoo.wow.query.tck.SnapshotMatrixCases.Companion.SEARCH_UNDER_OR_REFUSED
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.bson.Document
 import org.bson.types.Decimal128
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
 import java.math.BigInteger
 
@@ -63,9 +65,10 @@ class MongoSnapshotQueryBackendTest : QueryBackendSpec() {
         snapshots.forEach { store.save(it) }
     }
 
-    // MongoDB's time zone offsets are whole minutes: Africa/Monrovia's -00:44:30 reads as -00:44, so its buckets on the
-    // day of its 1972 change start 30 seconds off, and those of the gap at the minute the change skipped to.
-    override val semanticDivergences: Set<String> = setOf(GAP_START, GAP_MID_UNIT, SEARCH_UNDER_OR_REFUSED)
+    // When a unit's local start lies inside a spring-forward gap, MongoDB's `$dateTrunc(minute)` (Monrovia 00:44)
+    // and `$dateFromParts` (Pacific/Chatham 03:00) do not align to the transition instant; for hours the `<= input`
+    // guard falls back to the pre-gap key (never after the record).
+    override val semanticDivergences: Set<String> = setOf(GAP_MID_HOUR, GAP_MID_UNIT, SEARCH_UNDER_OR_REFUSED)
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
         checkNotNull(
@@ -121,6 +124,83 @@ class MongoSnapshotQueryBackendTest : QueryBackendSpec() {
                 days(dense = true, having = having).assert().describedAs("residual $label").isEqualTo(expected)
             }
         }
+
+    @Test
+    fun `native HAVING and LIMIT refuse groups whose double metric overflows to non-finite`(): Unit = runBlocking {
+        val fixture = given(
+            listOf(
+                snapshot("a1", """{"name":"a1","status":"A","amount":1,"createdAt":$T0}"""),
+                snapshot("a2", """{"name":"a2","status":"A","amount":1,"createdAt":$T0}"""),
+                snapshot("z1", """{"name":"z1","status":"Z","amount":1,"createdAt":${T0 + DAY}}"""),
+                snapshot("z2", """{"name":"z2","status":"Z","amount":1,"createdAt":${T0 + DAY}}"""),
+            ),
+        )
+        val collection = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
+            .getCollection(MongoSnapshotStore.collectionName(type.context, type.name))
+        collection.updateOne(Document("aggregate_id", "z1"), Document("\$set", Document("state.amount", 1.0e200)))
+        collection.updateOne(Document("aggregate_id", "z2"), Document("\$set", Document("state.amount", -1.0e200)))
+
+        val status = AggregationGroup.Terms(QueryField("state.status"), "status")
+        val byStatusAsc = listOf(Sort(QueryField("status"), Sort.Direction.ASC))
+        val amount = AggregationExpression.Field(QueryField("state.amount"))
+        val metrics = listOf(
+            AggregationMetric.Numeric(AggregationFunction.STDDEV, amount, "spread"),
+            AggregationMetric.Numeric(AggregationFunction.VARIANCE, amount, "var"),
+        )
+        metrics.forEach { metric ->
+            assertThrows<QueryExecutionException> {
+                fixture.aggregate(
+                    AggregationQuery(
+                        groupBy = listOf(status),
+                        metrics = listOf(metric),
+                        having = HavingExpression.Condition.of(metric.alias, ComparisonOperator.LT, 100.0),
+                        sort = byStatusAsc,
+                    ),
+                )
+            }.message.assert().contains("must be finite")
+            assertThrows<QueryExecutionException> {
+                fixture.aggregate(
+                    AggregationQuery(
+                        groupBy = listOf(status),
+                        metrics = listOf(metric),
+                        sort = byStatusAsc,
+                        limit = 1,
+                    ),
+                )
+            }.message.assert().contains("must be finite")
+        }
+    }
+
+    @Test
+    fun `native HAVING IS NOT NULL and LIMIT refuse stored BSON double NaN`(): Unit = runBlocking {
+        val fixture = given(
+            listOf(
+                snapshot("a1", """{"name":"a1","status":"A","amount":1,"createdAt":$T0}"""),
+                snapshot("z1", """{"name":"z1","status":"Z","amount":1,"createdAt":${T0 + DAY}}"""),
+            ),
+        )
+        MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
+            .getCollection(MongoSnapshotStore.collectionName(type.context, type.name))
+            .updateOne(Document("aggregate_id", "z1"), Document("\$set", Document("state.amount", Double.NaN)))
+
+        val status = AggregationGroup.Terms(QueryField("state.status"), "status")
+        val min = AggregationMetric.Numeric(
+            AggregationFunction.MIN,
+            AggregationExpression.Field(QueryField("state.amount")),
+            "low",
+        )
+        assertThrows<QueryExecutionException> {
+            fixture.aggregate(
+                AggregationQuery(
+                    groupBy = listOf(status),
+                    metrics = listOf(min),
+                    having = HavingExpression.IsNull("low", negated = true),
+                    sort = listOf(Sort(QueryField("status"), Sort.Direction.ASC)),
+                    limit = 1,
+                ),
+            )
+        }.message.assert().contains("must be finite")
+    }
 
     @Test
     fun `groups ordered by ANY, FIRST or LAST of drifted object, array and boolean agree natively and after dense fill`(): Unit =

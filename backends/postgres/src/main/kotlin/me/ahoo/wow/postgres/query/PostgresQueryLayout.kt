@@ -27,7 +27,6 @@ import java.sql.ResultSet
  * - [select]: the `SELECT` list a row of a [Projection] needs;
  * - [tieBreakers]: the physical fields, with their columns, that end a list's and an offset page's order so it is
  *   total (each not already sorted by), in the order of the model's unique key, as a cursor's: the tenant first;
- * - [edgeTieBreakers]: the columns that order the rows of an `ANY`, `FIRST` or `LAST` metric tied on its field;
  * - [tenant]: the physical field of the tenant among them, a constant of the order under a pinned tenant;
  * - [record]: the record of one row read by [select];
  * - [scope]: the condition a row is a record of the model at all, which every statement adds to its query's filter
@@ -37,7 +36,6 @@ internal class PostgresQueryLayout(
     val expressions: PostgresQueryExpressions,
     val select: (Projection) -> String,
     val tieBreakers: List<Pair<String, String>>,
-    val edgeTieBreakers: List<String> = tieBreakers.map { (_, column) -> column },
     val tenant: String,
     val record: (ResultSet, Projection) -> ObjectNode,
     val scope: String? = null,
@@ -47,8 +45,8 @@ internal class PostgresQueryLayout(
 
     companion object {
         /**
-         * The snapshot table: by tenant, then aggregate id, its key, whose index gives that order (an edge metric's
-         * ties by aggregate id, then tenant, as MongoDB's); the state only read when the projection keeps it.
+         * The snapshot table: by tenant, then aggregate id, its key, whose index gives that order; the state only read
+         * when the projection keeps it.
          */
         val SNAPSHOT: PostgresQueryLayout = PostgresQueryLayout(
             expressions = PostgresSnapshotQueryExpressions,
@@ -57,7 +55,6 @@ internal class PostgresQueryLayout(
                 SnapshotFields.TENANT_ID to "tenant_id",
                 SnapshotFields.AGGREGATE_ID to "aggregate_id",
             ),
-            edgeTieBreakers = listOf("aggregate_id", "tenant_id"),
             tenant = SnapshotFields.TENANT_ID,
             record = { row, projection -> PostgresQueryBackend.record(row, projection.keepsState()) },
         )

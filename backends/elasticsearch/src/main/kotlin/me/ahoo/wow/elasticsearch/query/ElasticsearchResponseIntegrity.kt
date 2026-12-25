@@ -83,11 +83,11 @@ internal fun <T> ResponseBody<T>.requireComplete(timeout: Duration?): ResponseBo
     if (timedOut()) {
         throw StorageTimeoutException(timeout ?: Duration.ZERO)
     }
-    shards().requireNoFailures("search")
+    shards().requireNoFailures("search", timeout)
 }
 
 internal fun CountResponse.requireComplete(): CountResponse = apply {
-    shards().requireNoFailures("count")
+    shards().requireNoFailures("count", null)
 }
 
 /** Requires that no shard copy of [index] failed the refresh: a search would miss the writes of one that failed. */
@@ -98,7 +98,8 @@ internal fun RefreshResponse.requireComplete(index: String) {
     }
 }
 
-private fun ShardStatistics.requireNoFailures(operation: String) {
-    val failed = failed().toLong()
-    checkExecution(failed == 0L) { "Elasticsearch $operation failed on [$failed] shard(s)." }
+private fun ShardStatistics.requireNoFailures(operation: String, timeout: Duration?) {
+    if (failed().toLong() > 0L) {
+        throw ElasticsearchFailures.shardFailure(operation, this, timeout)
+    }
 }

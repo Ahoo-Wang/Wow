@@ -340,6 +340,23 @@ protected final class me/ahoo/wow/query/tck/EventQueryFixtures$Fixture {
 	public final fun list (Lme/ahoo/wow/api/query/ListQuery;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public abstract class me/ahoo/wow/query/tck/EventQueryIndexManagementSpec : me/ahoo/wow/query/tck/QueryIndexManagementSpec {
+	public fun <init> ()V
+	protected abstract fun binding (Lme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/query/backend/QueryBackendBinding;
+	protected fun getFirstKey ()Ljava/lang/String;
+	protected final fun getManifest ()Lme/ahoo/wow/manifest/Manifest;
+	protected fun getSecondKey ()Ljava/lang/String;
+	protected fun indexPlan ([Lkotlin/Pair;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected abstract fun queries (Lme/ahoo/wow/spi/Ddl;)Lme/ahoo/wow/query/store/EventStoreQueries;
+	public synthetic fun queries (Lme/ahoo/wow/spi/Ddl;)Lme/ahoo/wow/query/store/IndexedStoreQueries;
+	protected fun readAndWriteRecord (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected fun seedRecords (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected abstract fun store (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected final fun stream (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/log/EventStreamRecord;
+	public static synthetic fun stream$default (Lme/ahoo/wow/query/tck/EventQueryIndexManagementSpec;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/spi/log/EventStreamRecord;
+	protected final fun streams ()Ljava/util/List;
+}
+
 public final class me/ahoo/wow/query/tck/FilterSemantics {
 	public static final field INSTANCE Lme/ahoo/wow/query/tck/FilterSemantics;
 	public final fun getCASES ()Ljava/util/List;
@@ -370,7 +387,7 @@ public final class me/ahoo/wow/query/tck/QueryCapabilitiesKt {
 	public static final fun assumeSupported (Lme/ahoo/wow/query/schema/SupportMode;Ljava/lang/String;Ljava/lang/String;)V
 }
 
-public abstract class me/ahoo/wow/query/tck/QueryIndexManagementSpec : me/ahoo/wow/query/tck/SnapshotQueryFixtures {
+public abstract class me/ahoo/wow/query/tck/QueryIndexManagementSpec {
 	public fun <init> ()V
 	public final fun a build another manager runs should be answered as building at once, its progress with it ()V
 	public final fun a build of an index the plan does not name should be no reason to wait, nor a reason to drop ()V
@@ -380,18 +397,25 @@ public abstract class me/ahoo/wow/query/tck/QueryIndexManagementSpec : me/ahoo/w
 	public final fun an index exactly as planned should be the planned one whatever its name, where a store holds one of each ()V
 	public final fun an interrupted build should be built again ()V
 	public final fun every planned index another manager's build keeps from a manager should be answered as building at once ()V
+	protected fun getFirstKey ()Ljava/lang/String;
 	protected fun getHeldWritesBound-UwyO8pc ()J
+	protected fun getSecondKey ()Ljava/lang/String;
+	protected final fun getType ()Lme/ahoo/wow/api/aggregate/AggregateType;
 	protected abstract fun holdBuild ()Ljava/lang/AutoCloseable;
 	protected abstract fun holdWrites ()Ljava/lang/AutoCloseable;
 	protected abstract fun identity (Ljava/lang/String;)Ljava/lang/Object;
 	protected abstract fun indexNames ()Ljava/util/Set;
+	protected abstract fun indexPlan ([Lkotlin/Pair;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected abstract fun interrupt (Ljava/lang/String;)V
 	public final fun no build or drop should hold back the table's reads and writes behind a long transaction ()V
 	public final fun no index of a name the store does not manage should be dropped ()V
 	protected abstract fun operatorIndex ()Ljava/lang/String;
-	protected abstract fun queries (Lme/ahoo/wow/spi/Ddl;)Lme/ahoo/wow/query/store/SnapshotStoreQueries;
-	public static synthetic fun queries$default (Lme/ahoo/wow/query/tck/QueryIndexManagementSpec;Lme/ahoo/wow/spi/Ddl;ILjava/lang/Object;)Lme/ahoo/wow/query/store/SnapshotStoreQueries;
+	protected abstract fun queries (Lme/ahoo/wow/spi/Ddl;)Lme/ahoo/wow/query/store/IndexedStoreQueries;
+	public static synthetic fun queries$default (Lme/ahoo/wow/query/tck/QueryIndexManagementSpec;Lme/ahoo/wow/spi/Ddl;ILjava/lang/Object;)Lme/ahoo/wow/query/store/IndexedStoreQueries;
+	protected abstract fun readAndWriteRecord (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected fun sameSpecification (Ljava/lang/String;)Ljava/lang/String;
+	protected abstract fun seedRecords (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected final fun seeded ()V
 	public final fun validate should answer what is missing, building and dropping nothing ()V
 }
 
@@ -510,14 +534,17 @@ public final class me/ahoo/wow/query/tck/SnapshotAggregationCases$Companion {
 
 public abstract class me/ahoo/wow/query/tck/SnapshotDateBucketCases : me/ahoo/wow/query/tck/SnapshotAggregationCases {
 	public static final field Companion Lme/ahoo/wow/query/tck/SnapshotDateBucketCases$Companion;
+	public static final field GAP_MID_HOUR Ljava/lang/String;
 	public static final field GAP_MID_UNIT Ljava/lang/String;
 	public static final field GAP_START Ljava/lang/String;
 	public final fun a dense hourly histogram fills an hour a half-hour fall-back makes 90 minutes long ()V
 	public final fun a dense hourly histogram fills the buckets between, a repeated hour twice ()V
 	public final fun a minute whose local start a change skipped begins at the transition, not after its records ()V
 	public final fun an hour whose local start a change skipped begins at the transition ()V
+	public final fun an hour whose local start falls inside an off-hour spring-forward gap never starts after its records ()V
 	public final fun an hourly bucket in a half-hour zone starts at its local hour ()V
 	public final fun an hourly bucket in a region starts where its local hour does, a repeated hour twice ()V
+	public final fun an hourly bucket keeps whole the hour a half-hour fall-back makes 90 minutes long ()V
 }
 
 public final class me/ahoo/wow/query/tck/SnapshotDateBucketCases$Companion {
@@ -611,6 +638,19 @@ protected final class me/ahoo/wow/query/tck/SnapshotQueryFixtures$Fixture {
 	public final fun ids (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun ids$default (Lme/ahoo/wow/query/tck/SnapshotQueryFixtures$Fixture;Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun list (Lme/ahoo/wow/api/query/ListQuery;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract class me/ahoo/wow/query/tck/SnapshotQueryIndexManagementSpec : me/ahoo/wow/query/tck/QueryIndexManagementSpec {
+	public fun <init> ()V
+	protected abstract fun binding (Lme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/query/backend/QueryBackendBinding;
+	protected fun indexPlan ([Lkotlin/Pair;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected final fun orders ()Ljava/util/List;
+	public synthetic fun queries (Lme/ahoo/wow/spi/Ddl;)Lme/ahoo/wow/query/store/IndexedStoreQueries;
+	protected abstract fun queries (Lme/ahoo/wow/spi/Ddl;)Lme/ahoo/wow/query/store/SnapshotStoreQueries;
+	protected fun readAndWriteRecord (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected fun seedRecords (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected final fun snapshot (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;
+	protected abstract fun store (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public abstract class me/ahoo/wow/query/tck/SnapshotRecordCases : me/ahoo/wow/query/tck/SnapshotFilterCases {

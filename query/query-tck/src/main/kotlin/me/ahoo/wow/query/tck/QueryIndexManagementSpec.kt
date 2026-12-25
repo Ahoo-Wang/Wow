@@ -16,19 +16,49 @@ package me.ahoo.wow.query.tck
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.manifest.AccessAttributeManifest
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.query.backend.QueryBackend
+import me.ahoo.wow.query.backend.QueryBackendBinding
+import me.ahoo.wow.query.backend.list
+import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
+import me.ahoo.wow.query.schema.BeanQuerySchemaSource
+import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
+import me.ahoo.wow.query.schema.EventsQuerySchemas
+import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelSchema
+import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.schema.QuerySchemaRegistration
+import me.ahoo.wow.query.store.EventStoreQueries
+import me.ahoo.wow.query.store.IndexedStoreQueries
 import me.ahoo.wow.query.store.QueryIndexNames
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.store.SnapshotStoreQueries
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.access.AccessValues
+import me.ahoo.wow.spi.log.Append
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
@@ -37,7 +67,8 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /**
- * The contract of a store's index members ([SnapshotStoreQueries], #8435), held for every store with the same cases:
+ * The contract of a store's index members ([IndexedStoreQueries], #8435), held for every store — both snapshot
+ * ([SnapshotQueryIndexManagementSpec]) and event-log ([EventQueryIndexManagementSpec]) queries — with the same cases:
  * a planned index is built once and never again; a changed definition is another index, built beside the one it
  * replaces, which stays valid until it is dropped, and is dropped only once the plan is valid; a build another manager
  * runs is answered as building, at once, never waited for; an interrupted build is built again; no index of a name
@@ -51,9 +82,28 @@ import kotlin.time.TimeSource
  * holds ([indexNames]) and an index's identity, which a build gives anew ([identity]).
  */
 @WowSpi
-abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
-    /** The index members of this store's snapshot queries, opened with [ddl] as its `ddl`. */
-    protected abstract fun queries(ddl: Ddl = Ddl.AUTO): SnapshotStoreQueries
+abstract class QueryIndexManagementSpec {
+    /** The aggregate type of this test: a fresh context, so each test has its own table or collection. */
+    protected val type: AggregateType =
+        AggregateType("tck_" + UUID.randomUUID().toString().replace("-", "").take(CONTEXT_SUFFIX), "order")
+
+    /** The index members of this store's queries, opened with [ddl] as its `ddl`. */
+    protected abstract fun queries(ddl: Ddl = Ddl.AUTO): IndexedStoreQueries
+
+    /** Stores the initial records of [type] that an index is built over. */
+    protected abstract suspend fun seedRecords()
+
+    /** Reads existing records of [type] (asserting non-empty) and writes one new record identified by [id]. */
+    protected abstract suspend fun readAndWriteRecord(id: String)
+
+    /** Builds a [QueryIndexPlan] for [indexes] on [type]'s query model schema. */
+    protected abstract suspend fun indexPlan(vararg indexes: Pair<String, List<String>>): QueryIndexPlan
+
+    /** The first logical key planned by the contract tests. */
+    protected open val firstKey: String = STATUS
+
+    /** The second logical key planned alongside or in place of [firstKey]. */
+    protected open val secondKey: String = AMOUNT_PATH
 
     /**
      * Holds each index build that starts on [type]'s table or collection until the handle closes, as a long writer the
@@ -97,18 +147,18 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
     private suspend fun plan(vararg keys: String): QueryIndexPlan = indexPlan(INDEX to keys.toList())
 
     /** Two indexes, each of one key, built one after the other. */
-    private suspend fun two(): QueryIndexPlan = indexPlan(INDEX to listOf(STATUS), SECOND to listOf(AMOUNT_PATH))
+    private suspend fun two(): QueryIndexPlan = indexPlan(INDEX to listOf(firstKey), SECOND to listOf(secondKey))
 
     /** Stores the records an index is built over, and the table or collection they are in. */
-    private fun seeded() = blocking {
-        store(orders())
+    protected fun seeded() = runBlocking {
+        seedRecords()
         queries().prepare(type)
     }
 
     @Test
     fun `a planned index should be built once, under a managed name, and never again`() {
         seeded()
-        val plan = blocking { plan(STATUS) }
+        val plan = runBlocking { plan(firstKey) }
         val built = queries().manageIndexes(type, plan)
         val name = built.created.single()
         built.assert().isEqualTo(report(created = listOf(name), missing = listOf(name)))
@@ -123,7 +173,7 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
     @Test
     fun `validate should answer what is missing, building and dropping nothing`() {
         seeded()
-        val plan = blocking { plan(STATUS) }
+        val plan = runBlocking { plan(firstKey) }
         val before = indexNames()
         val missing = queries(Ddl.VALIDATE).manageIndexes(type, plan)
         missing.assert().isEqualTo(report(missing = listOf(missing.missing.single())))
@@ -137,9 +187,9 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
     @Test
     fun `a changed definition should be built beside the index it replaces, which goes only once it stands`() {
         seeded()
-        val earlier = blocking { plan(STATUS) }
+        val earlier = runBlocking { plan(firstKey) }
         val old = queries().manageIndexes(type, earlier).created.single()
-        val later = blocking { plan(STATUS, AMOUNT_PATH) }
+        val later = runBlocking { plan(firstKey, secondKey) }
         val replacement = queries().inspectIndexes(type, later)
         val new = replacement.missing.single()
         replacement.assert().isEqualTo(report(missing = listOf(new), unplanned = listOf(old)))
@@ -161,7 +211,7 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
     @Test
     fun `a build another manager runs should be answered as building at once, its progress with it`() {
         seeded()
-        val plan = blocking { plan(STATUS) }
+        val plan = runBlocking { plan(firstKey) }
         val name = queries().inspectIndexes(type, plan).missing.single()
         withHeldBuild(plan, name) {
             val other = atOnce { queries().manageIndexes(type, plan) }
@@ -176,7 +226,7 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
     @Test
     fun `every planned index another manager's build keeps from a manager should be answered as building at once`() {
         seeded()
-        val plan = blocking { two() }
+        val plan = runBlocking { two() }
         val (first, second) = queries().inspectIndexes(type, plan).missing
         withHeldBuild(plan, first) {
             // The first one builds; the second waits for the same manager: neither is this one's to build.
@@ -190,9 +240,9 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
     @Test
     fun `a build of an index the plan does not name should be no reason to wait, nor a reason to drop`() {
         seeded()
-        val earlier = blocking { plan(STATUS) }
+        val earlier = runBlocking { plan(firstKey) }
         val old = queries().manageIndexes(type, earlier).created.single()
-        val later = blocking { plan(STATUS, AMOUNT_PATH) }
+        val later = runBlocking { plan(firstKey, secondKey) }
         val new = queries().inspectIndexes(type, later).missing.single()
         withHeldBuild(later, new) {
             // A node of the earlier plan: its index stands, and another plan's build is only unplanned.
@@ -205,7 +255,7 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
     @Test
     fun `a held build should keep building, however long it is held`() {
         seeded()
-        val plan = blocking { plan(STATUS) }
+        val plan = runBlocking { plan(firstKey) }
         val name = queries().inspectIndexes(type, plan).missing.single()
         withHeldBuild(plan, name) {
             // Longer than any lock wait a schema step takes: the build is not given up and taken again.
@@ -220,7 +270,7 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
     @Test
     fun `an interrupted build should be built again`() {
         seeded()
-        val plan = blocking { plan(STATUS) }
+        val plan = runBlocking { plan(firstKey) }
         val name = queries().manageIndexes(type, plan).created.single()
         interrupt(name)
         // Invalid where the store keeps what an interrupted build left, missing where it keeps nothing of it.
@@ -235,7 +285,7 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
     @Test
     fun `an index exactly as planned should be the planned one whatever its name, where a store holds one of each`() {
         seeded()
-        val earlier = blocking { plan(STATUS) }
+        val earlier = runBlocking { plan(firstKey) }
         val name = queries().manageIndexes(type, earlier).created.single()
         val twin = sameSpecification(name)
         assumeTrue(twin != null, "The store holds several indexes of one specification.")
@@ -244,7 +294,7 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
         queries().manageIndexes(type, earlier).assert().isEqualTo(QueryIndexReport.NONE)
         queries().inspectIndexes(type, earlier).assert().isEqualTo(QueryIndexReport.NONE)
         // Another plan's drop leaves it alone: its name is the operator's.
-        val later = blocking { plan(AMOUNT_PATH) }
+        val later = runBlocking { plan(secondKey) }
         queries().manageIndexes(type, later).unplanned.assert().isEmpty()
         queries().dropUnplannedIndexes(type, later).assert().isEmpty()
         indexNames().assert().contains(twin)
@@ -253,11 +303,11 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
     @Test
     fun `no index of a name the store does not manage should be dropped`() {
         seeded()
-        val earlier = blocking { plan(STATUS) }
+        val earlier = runBlocking { plan(firstKey) }
         val own = indexNames()
         val operator = operatorIndex()
         val old = queries().manageIndexes(type, earlier).created.single()
-        val later = blocking { plan(AMOUNT_PATH) }
+        val later = runBlocking { plan(secondKey) }
         queries().manageIndexes(type, later).unplanned.assert().containsExactly(old)
         queries().dropUnplannedIndexes(type, later).assert().containsExactly(old)
         indexNames().assert().contains(operator).containsAll(own)
@@ -266,9 +316,9 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
     @Test
     fun `no build or drop should hold back the table's reads and writes behind a long transaction`() {
         seeded()
-        val earlier = blocking { plan(STATUS) }
+        val earlier = runBlocking { plan(firstKey) }
         val old = queries().manageIndexes(type, earlier).created.single()
-        val later = blocking { plan(STATUS, AMOUNT_PATH) }
+        val later = runBlocking { plan(firstKey, secondKey) }
         val new = queries().inspectIndexes(type, later).missing.single()
         // The build waits for the long transaction, or is put off until it ends, or, where the store cannot see its
         // step wait, waits as long as the store's own bound on the transaction: a read and a write go by it.
@@ -297,15 +347,14 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
     private fun <T> atOnce(block: suspend () -> T): T =
         CompletableFuture.supplyAsync { runBlocking { block() } }.get(
             ANSWER_BOUND.inWholeMilliseconds,
-            TimeUnit.MILLISECONDS
+            TimeUnit.MILLISECONDS,
         )
 
     /** Reads [type]'s records and writes one within [heldWritesBound]: neither waits behind a build or a drop. */
-    private fun readAndWrite(id: String) = blocking {
+    private fun readAndWrite(id: String) = runBlocking {
         withTimeout(heldWritesBound) {
             withContext(Dispatchers.IO) {
-                given(emptyList()).ids(MatchAllFilter).assert().isNotEmpty()
-                store(listOf(snapshot(id, """{"name":"$id","status":"NEW","amount":1}""")))
+                readAndWriteRecord(id)
             }
         }
     }
@@ -335,7 +384,7 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
     }
 
     /** What stands of [plan] once each of its builds ended, asked again until none is missing or building. */
-    private fun settled(plan: QueryIndexPlan): QueryIndexReport = blocking {
+    private fun settled(plan: QueryIndexPlan): QueryIndexReport = runBlocking {
         withTimeout(ANSWER_BOUND) {
             while (queries().manageIndexes(type, plan).let { it.building.isNotEmpty() || it.missing != it.created }) {
                 delay(POLL)
@@ -367,6 +416,7 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
     }
 
     private companion object {
+        const val CONTEXT_SUFFIX = 12
         const val INDEX = "ix_tck_status"
         const val SECOND = "ix_tck_amount"
         const val STATUS = "state.status"
@@ -379,5 +429,146 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
 
         /** Within a store's one lock wait: an answer that came after waiting for a build would take longer. */
         val ANSWER_BOUND: Duration = 4.seconds
+    }
+}
+
+/**
+ * The [QueryIndexManagementSpec] contract wired over a store's snapshot queries ([SnapshotStoreQueries]).
+ */
+@WowSpi
+abstract class SnapshotQueryIndexManagementSpec : QueryIndexManagementSpec() {
+    /** Stores [snapshots], all of [type], where the backend under test reads them. */
+    protected abstract suspend fun store(snapshots: List<SnapshotRecord>)
+
+    /** The query backend of [type]'s snapshots, with its storage adapter. */
+    protected abstract fun binding(type: AggregateType): QueryBackendBinding<QueryBackend>
+
+    abstract override fun queries(ddl: Ddl): SnapshotStoreQueries
+
+    protected fun snapshot(id: String, state: String): SnapshotRecord = SnapshotRecord(
+        ref = type.ref(QueryBackendSpec.TENANT, id),
+        version = 1,
+        schemaFingerprint = "tck",
+        state = state,
+        scope = Scope("owner-1"),
+        deleted = false,
+        firstEventTime = QueryBackendSpec.T0 - QueryBackendSpec.DAY,
+        lastEventTime = QueryBackendSpec.T0,
+    )
+
+    protected fun orders(): List<SnapshotRecord> = listOf(
+        snapshot("o1", """{"name":"Alpha","status":"PAID","amount":10.5}"""),
+        snapshot("o2", """{"name":"Beta","status":"PAID","amount":20}"""),
+        snapshot("o3", """{"name":"Gamma","status":"NEW","amount":30}"""),
+    )
+
+    override suspend fun seedRecords() {
+        store(orders())
+    }
+
+    override suspend fun readAndWriteRecord(id: String) {
+        val binding = binding(type)
+        val schema = schemaOf(binding)
+        binding.backend.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter, limit = 10), schema))
+            .toList().assert().isNotEmpty()
+        store(listOf(snapshot(id, """{"name":"$id","status":"NEW","amount":1}""")))
+    }
+
+    override suspend fun indexPlan(vararg indexes: Pair<String, List<String>>): QueryIndexPlan =
+        QueryIndexPlan.of(schemaOf(binding(type)), indexes.map { (name, keys) -> QueryIndexDeclaration(name, keys) })
+
+    private suspend fun schemaOf(binding: QueryBackendBinding<QueryBackend>): QueryModelSchema {
+        val context = QuerySchemaContext(type, QueryModel.SNAPSHOT)
+        return DefaultQueryModelSchemaProvider(
+            context,
+            listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, QueryBackendSpec.DECLARATION)))),
+            binding.storage,
+        ).schema()
+    }
+}
+
+/**
+ * The [QueryIndexManagementSpec] contract wired over a store's event-log queries ([EventStoreQueries]), verifying the
+ * same managed-index lifecycle for access-attribute indexes on the `events` model.
+ */
+@WowSpi
+abstract class EventQueryIndexManagementSpec : QueryIndexManagementSpec() {
+    override val firstKey: String get() = REGION
+
+    override val secondKey: String get() = OWNER
+
+    /** Stores [streams], all of [type], in the event log under test. */
+    protected abstract suspend fun store(streams: List<Append>)
+
+    /** The events query backend of [type], with its storage adapter. */
+    protected abstract fun binding(type: AggregateType): QueryBackendBinding<QueryBackend>
+
+    abstract override fun queries(ddl: Ddl): EventStoreQueries
+
+    protected val manifest: Manifest by lazy {
+        Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    type.context,
+                    aggregates = listOf(
+                        AggregateManifest(
+                            type.name,
+                            state = StateManifest(Manifest.schemaRef("tck.OrderState")),
+                            access = listOf(
+                                AccessAttributeManifest("region", AccessAttributeManifest.Type.STRING),
+                                AccessAttributeManifest("teams", AccessAttributeManifest.Type.STRING, multiple = true),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            defs = mapOf("tck.OrderState" to mapOf("type" to "object")),
+        )
+    }
+
+    protected fun stream(id: String, region: String = "east", owner: String = "owner-1"): EventStreamRecord {
+        val scope = Scope(owner, "space-1")
+        return EventStreamRecord(
+            ref = type.ref(EventQueryBackendSpec.TENANT, id),
+            version = 1,
+            commandId = "cmd-$id",
+            requestId = "req-$id",
+            commandType = "${type.context}.${type.name}.Create",
+            commitTime = EventQueryBackendSpec.T0,
+            events = listOf(EventRecord("${type.context}.${type.name}.Created", 1, "{}")),
+            scope = scope,
+            access = AccessValues.ofStream(mapOf("region" to region, "teams" to listOf("a")), scope),
+        )
+    }
+
+    protected fun streams(): List<Append> = listOf(
+        Append.of(stream("e1", region = "east", owner = "owner-1")),
+        Append.of(stream("e2", region = "west", owner = "owner-2")),
+        Append.of(stream("e3", region = "east", owner = "owner-1")),
+    )
+
+    override suspend fun seedRecords() {
+        store(streams())
+    }
+
+    override suspend fun readAndWriteRecord(id: String) {
+        val binding = binding(type)
+        val schema = schemaOf(binding)
+        binding.backend.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter, limit = 10), schema))
+            .toList().assert().isNotEmpty()
+        store(listOf(Append.of(stream(id))))
+    }
+
+    override suspend fun indexPlan(vararg indexes: Pair<String, List<String>>): QueryIndexPlan =
+        QueryIndexPlan.of(schemaOf(binding(type)), indexes.map { (name, keys) -> QueryIndexDeclaration(name, keys) })
+
+    private suspend fun schemaOf(binding: QueryBackendBinding<QueryBackend>): QueryModelSchema =
+        QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
+            .compile(QuerySchemaContext(type, QueryModel.EVENTS), binding.storage)
+            .schema()
+
+    private companion object {
+        const val REGION = "access.region"
+        const val OWNER = "access.owner"
     }
 }

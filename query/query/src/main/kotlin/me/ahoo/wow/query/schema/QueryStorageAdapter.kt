@@ -187,7 +187,8 @@ class QueryStorageFacts @InternalWowApi constructor(
  * Whether this value can be an element scope: every non-null alternative is an array whose non-null items are all
  * objects, so a predicate can match one element as a whole.
  */
-internal fun QueryValueSchema.isElementScope(): Boolean = alternativesOrSelf().filter { it.kind != QueryValueKind.NULL }
+@InternalWowApi
+fun QueryValueSchema.isElementScope(): Boolean = alternativesOrSelf().filter { it.kind != QueryValueKind.NULL }
     .let { branches ->
         branches.isNotEmpty() && branches.all { branch ->
             branch.kind == QueryValueKind.ARRAY && checkNotNull(branch.items).alternativesOrSelf()

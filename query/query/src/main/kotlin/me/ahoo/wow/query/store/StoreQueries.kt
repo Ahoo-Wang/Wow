@@ -85,20 +85,13 @@ object StoreQueryBounds {
 }
 
 /**
- * The snapshot queries of one store: the [binding] of each aggregate type's backend and storage facts and, for a
- * backend that manages the indexes an aggregate's `x-wow-index` declares, how it [prepare]s the
- * aggregate's storage and [manageIndexes] them at startup.
+ * The queries of one store's snapshots or event logs: the [binding] of each aggregate type's backend and storage
+ * facts, and the index contract a backend that manages indexes ([managesIndexes]) keeps at startup and on operator
+ * calls.
  *
- * **A table that is missing.** A query of a table removed under its record
- * ([me.ahoo.wow.spi.snapshot.SnapshotRebuildStore]) is refused with
- * [me.ahoo.wow.query.error.QueryDatasetUnavailableException], never answered as of an empty one, under every `ddl`;
- * under `none` nothing is written to the record. Where no statement of the store misses a table, what manages its
- * tables may find it instead, and a query looks only where nothing else does (`none`). One with no record was never
- * made: it is answered as empty. The query TCK (`RemovedSnapshotTableSpec`) holds it.
- *
- * **Its indexes.** The index members, here and on [EventStoreQueries], hold one contract for each table or collection
- * of the store, as [StoreQueryOptions.indexDdl] says (`none`: nothing is built, dropped or answered), which the query
- * TCK (`QueryIndexManagementSpec`) holds for the stores that build indexes:
+ * **Its indexes.** The five index members hold one contract for each table or collection of the store, as
+ * [StoreQueryOptions.indexDdl] says (`none`: nothing is built, dropped or answered), which the query TCK
+ * (`QueryIndexManagementSpec`) holds for every store that builds indexes:
  *
  * - **Names.** Each planned index is a managed index ([QueryIndexNames]): its name carries its definition's
  *   fingerprint, so a changed definition is another index, and a valid index under a planned name is the planned one.
@@ -122,53 +115,68 @@ object StoreQueryBounds {
  *   managed (an operator's own, a store's structure) is never dropped. Whether a running node still plans what it
  *   drops is its caller's to know.
  *
- * A store that does not manage indexes ([managesIndexes] false) answers nothing.
+ * A store that does not manage indexes ([managesIndexes] false) inherits the no-index defaults and answers nothing.
  */
 @WowSpi
-interface SnapshotStoreQueries : QueryBindings<AggregateType> {
+interface IndexedStoreQueries : QueryBindings<AggregateType> {
     /** Whether it manages the indexes ([manageIndexes]). */
     val managesIndexes: Boolean get() = false
 
-    /** Makes sure [type]'s storage exists, so that its facts are the storage's own (a table created on first write). */
+    /**
+     * Makes sure [type]'s storage exists, so that its facts are the storage's own or an index has a table or
+     * collection to be on.
+     */
     fun prepare(type: AggregateType) = Unit
 
     /** Manages [plan], [type]'s indexes as the core planned them on its query model, as the contract above says. */
-    fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport
+    fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
+        if (!managesIndexes) return QueryIndexReport.NONE
+        throw UnsupportedOperationException(
+            "${javaClass.name} declares managesIndexes = true and must implement manageIndexes.",
+        )
+    }
 
     /** [type]'s indexes against [plan] as they stand, changing nothing, as the contract above says. */
-    fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport
+    fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
+        if (!managesIndexes) return QueryIndexReport.NONE
+        throw UnsupportedOperationException(
+            "${javaClass.name} declares managesIndexes = true and must implement inspectIndexes.",
+        )
+    }
 
     /** Drops [type]'s managed indexes [plan] does not name, once it is valid, as the contract above says. */
-    fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String>
+    fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> {
+        if (!managesIndexes) return emptyList()
+        throw UnsupportedOperationException(
+            "${javaClass.name} declares managesIndexes = true and must implement dropUnplannedIndexes.",
+        )
+    }
 }
 
 /**
- * The `events` queries of one store's logs ([StoreQueries.events]): the [binding] of each aggregate type's backend
- * over its log and, for a backend that manages the indexes of the log's access attributes, how it [prepare]s an
- * aggregate's log and [manageIndexes] them at startup: each attribute the aggregate declares and the built-in owner
- * and space ([me.ahoo.wow.query.index.QueryIndexDeclaration.BUILT_IN_ACCESS]), so a query under an access policy is
- * served by an index rather than a scan of the log.
+ * The snapshot queries of one store ([StoreQueries.snapshots]): the [binding] of each aggregate type's backend and
+ * storage facts and, for a backend that manages the indexes an aggregate's `x-wow-index` declares, its
+ * [IndexedStoreQueries] members.
+ *
+ * **A table that is missing.** A query of a table removed under its record
+ * ([me.ahoo.wow.spi.snapshot.SnapshotRebuildStore]) is refused with
+ * [me.ahoo.wow.query.error.QueryDatasetUnavailableException], never answered as of an empty one, under every `ddl`;
+ * under `none` nothing is written to the record. Where no statement of the store misses a table, what manages its
+ * tables may find it instead, and a query looks only where nothing else does (`none`). One with no record was never
+ * made: it is answered as empty. The query TCK (`RemovedSnapshotTableSpec`) holds it.
  */
 @WowSpi
-interface EventStoreQueries : QueryBindings<AggregateType> {
-    /** Whether it manages the indexes ([manageIndexes]). */
-    val managesIndexes: Boolean get() = false
+interface SnapshotStoreQueries : IndexedStoreQueries
 
-    /** Makes sure [type]'s log exists, so that an index has a table or a collection to be on. */
-    fun prepare(type: AggregateType) = Unit
-
-    /**
-     * Manages [plan], the indexes of [type]'s access attributes as the core planned them on its `events` model, as
-     * [SnapshotStoreQueries] says of its indexes.
-     */
-    fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport
-
-    /** The indexes of [type]'s log against [plan] as they stand, changing nothing, as [SnapshotStoreQueries] says. */
-    fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport
-
-    /** Drops the managed indexes of [type]'s log [plan] does not name, as [SnapshotStoreQueries] says. */
-    fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String>
-}
+/**
+ * The `events` queries of one store's logs ([StoreQueries.events]): the [binding] of each aggregate type's backend
+ * over its log and, for a backend that manages the indexes of the log's access attributes — each attribute the
+ * aggregate declares and the built-in owner and space ([me.ahoo.wow.query.index.QueryIndexDeclaration.BUILT_IN_ACCESS]),
+ * so a query under an access policy is served by an index rather than a scan of the log — its [IndexedStoreQueries]
+ * members.
+ */
+@WowSpi
+interface EventStoreQueries : IndexedStoreQueries
 
 /**
  * What managing or inspecting one aggregate's indexes found, by index name: the planned indexes it [created] (built by

@@ -146,9 +146,10 @@ private fun AggregationGroup.Terms.termsKey(admitted: AdmittedQuery<*>, index: I
 
 private fun AggregationGroup.DateHistogram.dateHistogramKey(admitted: AdmittedQuery<*>): Pair<Bson?, Any> {
     val input = dateInput(admitted)
-    val zone = mongoTimeZone(effectiveTimeZone())
+    val effectiveZone = effectiveTimeZone()
+    val zone = mongoTimeZone(effectiveZone)
     val key = if (unit == AggregationDateUnit.HOUR) {
-        wallHourTruncation(input, zone)
+        wallHourTruncation(input, zone, region = ZoneId.of(effectiveZone).normalized() !is ZoneOffset)
     } else {
         val truncation = Document("date", input)
             .append("unit", unit.name.lowercase())
@@ -177,19 +178,64 @@ private fun AggregationGroup.DatePart.datePartKey(admitted: AdmittedQuery<*>): P
  * Truncates [input] onto the LOCAL wall-clock hour grid. MongoDB aligns `$dateTrunc`
  * (unit `hour`) to UTC hour boundaries, so a zone with a sub-hour offset (e.g.
  * Australia/Lord_Howe, +10:30) would key its buckets at local :30 instead of the wall
- * hour — diverging the Elasticsearch `calendar_interval` semantics. Every real-world
- * zone offset is a whole number of minutes, so minute truncation is offset-safe;
- * subtracting the wall minute-of-hour then lands exactly on the local hour. For
- * whole-hour offsets the result is instant-identical to `$dateTrunc` (unit `hour`).
+ * hour — diverging the `DateBuckets` semantics. Subtracting the wall minute-of-hour from
+ * minute truncation lands on the local hour for normal whole-minute offsets and preserves
+ * both halves of a full-hour fall-back. In a region zone, a partial-hour offset shift or
+ * historical sub-minute offset can land mid-hour or in the previous hour, so we check that
+ * the subtracted instant keeps the same local hour at `minute = 0, second = 0` and
+ * otherwise resolve that local hour start via `$dateFromParts` when it is `<= input`.
  */
-private fun wallHourTruncation(input: Any, zone: String): Document = Document(
-    "\$dateSubtract",
-    Document(
-        "startDate",
-        Document("\$dateTrunc", Document("date", input).append("unit", "minute").append("timezone", zone)),
+private fun wallHourTruncation(input: Any, zone: String, region: Boolean): Document {
+    val minuteTrunc = Document("\$dateTrunc", Document("date", input).append("unit", "minute").append("timezone", zone))
+    if (!region) {
+        return Document(
+            "\$dateSubtract",
+            Document("startDate", minuteTrunc)
+                .append("unit", "minute")
+                .append("amount", Document("\$minute", Document("date", input).append("timezone", zone))),
+        )
+    }
+    val parts = Document("\$dateToParts", Document("date", input).append("timezone", zone))
+    val candidate = Document(
+        "\$dateSubtract",
+        Document("startDate", minuteTrunc).append("unit", "minute").append("amount", "\$\$p.minute"),
     )
-        .append("unit", "minute")
-        .append("amount", Document("\$minute", Document("date", input).append("timezone", zone))),
+    val candidateParts = Document("\$dateToParts", Document("date", "\$\$c").append("timezone", zone))
+    val sameLocalHour = Document(
+        "\$and",
+        listOf(
+            Document("\$eq", listOf("\$\$cp.hour", "\$\$p.hour")),
+            Document("\$eq", listOf("\$\$cp.minute", 0)),
+            Document("\$eq", listOf("\$\$cp.second", 0)),
+        ),
+    )
+    // Accept the resolved local hour start only when it is <= input so an off-hour spring-forward gap
+    // (e.g. Pacific/Chatham 02:45 -> 03:45) never produces a bucket key after its record.
+    val resolvedOrCandidate = letExpr("r", wallHourFromParts(zone)) {
+        Document("\$cond", listOf(Document("\$lte", listOf("\$\$r", input)), "\$\$r", "\$\$c"))
+    }
+    return letExpr("p", parts) {
+        letExpr("c", candidate) {
+            letExpr("cp", candidateParts) {
+                Document("\$cond", listOf(sameLocalHour, "\$\$c", resolvedOrCandidate))
+            }
+        }
+    }
+}
+
+private fun letExpr(name: String, value: Any, body: () -> Any): Document =
+    Document("\$let", Document("vars", Document(name, value)).append("in", body()))
+
+private fun wallHourFromParts(zone: String): Document = Document(
+    "\$dateFromParts",
+    Document("year", "\$\$p.year")
+        .append("month", "\$\$p.month")
+        .append("day", "\$\$p.day")
+        .append("hour", "\$\$p.hour")
+        .append("minute", 0)
+        .append("second", 0)
+        .append("millisecond", 0)
+        .append("timezone", zone),
 )
 
 /** The field of a temporal group as a BSON date, decoded from its declared temporal encoding. */

@@ -119,19 +119,13 @@ internal class PostgresAggregationCompiler(
             return "to_timestamp($millis / 1000.0)"
         }
 
-        override fun regionDateTrunc(
-            unit: String,
-            instant: String,
-            timeZone: String,
-            parameters: SqlParameters,
-        ): String = "date_trunc('$unit', $instant, ${zone(parameters, timeZone)})"
-
         override fun distinctFieldValue(field: QueryField<*>): String = compiler.typed(admitted.field(field)).first
 
         override fun anyMetric(metric: AggregationMetric.Any, andClause: String): String {
             val resolved = admitted.field(metric.field)
             val node = compiler.node(resolved)
-            return "(array_agg($node ORDER BY ${ties("")}) FILTER (WHERE ${held(resolved, node)}$andClause))[1]"
+            val order = ties("").takeIf { it.isNotEmpty() }?.let { " ORDER BY $it" } ?: ""
+            return "(array_agg($node$order) FILTER (WHERE ${held(resolved, node)}$andClause))[1]"
         }
 
         override fun edgeMetric(metric: AggregationMetric.Edge, andClause: String): String {
@@ -141,7 +135,8 @@ internal class PostgresAggregationCompiler(
                 admitted.field(checkNotNull(metric.orderBy) { "Admission names every FIRST / LAST orderBy." }),
             ).first
             val direction = if (metric is AggregationMetric.First) "ASC" else "DESC"
-            return "(array_agg($node ORDER BY $orderBy $direction, ${ties(" $direction")}) " +
+            val tie = ties(" $direction").takeIf { it.isNotEmpty() }?.let { ", $it" } ?: ""
+            return "(array_agg($node ORDER BY $orderBy $direction$tie) " +
                 "FILTER (WHERE $orderBy IS NOT NULL AND ${held(resolved, node)}$andClause))[1]"
         }
 
@@ -175,9 +170,11 @@ internal class PostgresAggregationCompiler(
             }
         }
 
-        /** The layout's edge tie-breakers on the table's rows, each in [direction] (`""` for ascending). */
+        /** The admitted aggregation tie-key columns on the table's rows, each in [direction] (`""` for ascending). */
         private fun ties(direction: String): String =
-            layout.edgeTieBreakers.joinToString(", ") { column -> "t.$column$direction" }
+            admitted.aggregationTieKey.joinToString(", ") { field ->
+                "t.${layout.expressions.COLUMNS.getValue(field.path)}$direction"
+            }
     }
 
     companion object {

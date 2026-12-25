@@ -128,6 +128,22 @@ abstract class SnapshotDateBucketCases internal constructor() : SnapshotAggregat
     }
 
     @Test
+    fun `an hourly bucket keeps whole the hour a half-hour fall-back makes 90 minutes long`() = blocking {
+        // Lord Howe, 2026-04-05: 02:00 +11:00 becomes 01:30 +10:30; 01:45 +10:30 (15:15Z) is in the second half of the
+        // 01:00 hour that began at 01:00 +11:00 (14:00Z).
+        createdAtBuckets(
+            listOf("2026-04-04T13:30:00Z", "2026-04-04T15:15:00Z", "2026-04-04T16:00:00Z"),
+            AggregationDateUnit.HOUR,
+            "Australia/Lord_Howe",
+        ).assert().containsExactly(
+            "2026-04-04T13:00:00Z" to 1L,
+            "2026-04-04T14:00:00Z" to 1L,
+            "2026-04-04T15:30:00Z" to 1L,
+        )
+        Unit
+    }
+
+    @Test
     fun `an hour whose local start a change skipped begins at the transition`() {
         standard(GAP_START, semanticDivergences, BUCKET_RULE) {
             // Africa/Monrovia, 1972-01-07T00:44:30Z: -00:44:30 became UTC, skipping local 00:00 to 00:44:30, so the 00:00
@@ -154,7 +170,39 @@ abstract class SnapshotDateBucketCases internal constructor() : SnapshotAggregat
         }
     }
 
+    @Test
+    fun `an hour whose local start falls inside an off-hour spring-forward gap never starts after its records`() {
+        // Pacific/Chatham, 2026-09-27: 02:45 +12:45 becomes 03:45 +13:45 (14:00Z). 03:50 +13:45 (14:05Z) lies in the
+        // 03:00 hour whose local start was skipped; 04:05 +13:45 (14:20Z) lies in the 04:00 hour (14:15Z).
+        val first = Instant.parse("2026-09-26T14:05:00Z")
+        val second = Instant.parse("2026-09-26T14:20:00Z")
+        val buckets = blocking {
+            createdAtBuckets(
+                listOf(first.toString(), second.toString()),
+                AggregationDateUnit.HOUR,
+                "Pacific/Chatham",
+            )
+        }
+        // Invariant for every backend: the two hours never merge and no bucket key lies after its record.
+        buckets.map { it.second }.assert().containsExactly(1L, 1L)
+        Instant.parse(buckets[0].first).isAfter(first).assert().isFalse()
+        buckets[1].first.assert().isEqualTo("2026-09-26T14:15:00Z")
+        standard(GAP_MID_HOUR, semanticDivergences, BUCKET_RULE) {
+            buckets.assert().containsExactly(
+                "2026-09-26T14:00:00Z" to 1L,
+                "2026-09-26T14:15:00Z" to 1L,
+            )
+        }
+    }
+
     companion object {
+        /**
+         * The case id of an hour whose local start lies inside an off-hour spring-forward gap (Pacific/Chatham's
+         * 2026-09-27 02:45 -> 03:45 jump, skipping local 03:00), for [semanticDivergences]: a store that keeps the
+         * bucket key at or before the record rather than starting it at the transition (14:00Z).
+         */
+        const val GAP_MID_HOUR = "date-histogram.gap-mid-hour"
+
         /**
          * The case id of a unit whose local start a change skipped, the gap beginning at that start (Africa/Monrovia's
          * 1972 hour 00:00), for [semanticDivergences]: a store that resolves the skipped start otherwise than to the

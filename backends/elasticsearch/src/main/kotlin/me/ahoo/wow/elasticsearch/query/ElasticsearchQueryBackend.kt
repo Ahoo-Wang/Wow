@@ -46,8 +46,8 @@ import me.ahoo.wow.query.backend.CursorPositionCodec
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
-import me.ahoo.wow.query.backend.tieBreakerDirection
 import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.error.checkExecution
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.node.ObjectNode
@@ -58,9 +58,6 @@ import java.time.Duration
  * or an event stream.
  */
 internal interface ElasticsearchQueryDocuments {
-    /** The document fields that end a list's or an offset page's sort, in its last field's direction, so its order is total. */
-    val tieBreakers: List<String>
-
     /** The document field the domain's own values are stored in, the only one that may hold a decimal. */
     val payload: String
 
@@ -217,16 +214,14 @@ internal class ElasticsearchQueryBackend(
     }
 
     /**
-     * The sort of a list or an offset page: the query's, then the documents' tie-breakers the query does not name, in
-     * the direction the core ends a sort with its key, so a page boundary never splits tied records
-     * nondeterministically.
+     * The sort of a list or an offset page: the query's, then the admitted model's tie-breakers
+     * ([AdmittedQuery.tieBreakers]), so a page boundary never splits tied records nondeterministically.
      */
     private fun totalSort(query: AdmittedQuery<Queryable<*>>): List<SortOptions> {
         val sort = ElasticsearchSortCompiler.compile(query.query.sort, query)
-        val named = query.query.sort.map { query.physicalPath(it.field) }.toSet()
-        val order = if (query.query.sort.tieBreakerDirection() == Sort.Direction.ASC) SortOrder.Asc else SortOrder.Desc
-        return sort + documents.tieBreakers.filterNot(named::contains).map { field ->
-            SortOptions.of { it.field { sortField -> sortField.field(field).order(order) } }
+        return sort + query.tieBreakers.map { tie ->
+            val order = if (tie.direction == Sort.Direction.ASC) SortOrder.Asc else SortOrder.Desc
+            SortOptions.of { it.field { sortField -> sortField.field(tie.field.path).order(order) } }
         }
     }
 

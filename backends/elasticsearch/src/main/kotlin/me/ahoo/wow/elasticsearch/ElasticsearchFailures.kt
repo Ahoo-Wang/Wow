@@ -15,13 +15,16 @@ package me.ahoo.wow.elasticsearch
 
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.ErrorCause
+import co.elastic.clients.elasticsearch._types.ShardStatistics
 import co.elastic.clients.transport.TransportException
 import co.elastic.clients.transport.rest5_client.low_level.ResponseException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.future.await
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageRefusedException
+import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.apache.hc.core5.http.ContentTooLongException
 import java.io.IOException
@@ -99,6 +102,54 @@ internal object ElasticsearchFailures {
         isTransient(failure) -> StorageUnavailableException("Elasticsearch is unavailable; retry later.", failure)
         isTooManyClauses(failure) -> QueryViolation.StorageUnsupported(TOO_MANY_CLAUSES).rejection()
         else -> failure
+    }
+
+    /**
+     * Classifies a search or count response whose [shards] reported failed shards:
+     * `too_many_clauses` as [QueryViolation.StorageUnsupported]; shard timeouts as [StorageTimeoutException] under a
+     * query [timeout] or [StorageUnavailableException] without one; capacity rejections as [StorageBusyException];
+     * shard/node unavailability as [StorageUnavailableException]; any other shard failure as [QueryExecutionException].
+     */
+    fun shardFailure(
+        operation: String,
+        shards: ShardStatistics,
+        timeout: java.time.Duration? = null,
+    ): RuntimeException {
+        val message = "Elasticsearch $operation failed on [${shards.failed().toLong()}] shard(s)."
+        val failures = shards.failures()
+        if (failures.isEmpty()) return QueryExecutionException(message)
+        val causes = failures.mapNotNull { it.reason() }
+        if (causes.any(::hasTooManyClauses)) {
+            return QueryViolation.StorageUnsupported(TOO_MANY_CLAUSES).rejection()
+        }
+        val statuses = failures.mapNotNull { it.status()?.uppercase() }
+        val types = causes.flatMapTo(LinkedHashSet(), ::errorCauseTypes)
+        return when {
+            statuses.any { it in TIMEOUT_SHARD_STATUSES } || types.any { it in TIMEOUT_TYPES } ->
+                timeout?.let { StorageTimeoutException(it) } ?: StorageUnavailableException(message)
+            statuses.any { it in BUSY_SHARD_STATUSES } || types.any { it in BUSY } ->
+                StorageBusyException(message)
+            statuses.any { it in UNAVAILABLE_SHARD_STATUSES } ||
+                types.any { it in SHARD_NOT_READY || it in NODE_GONE } ->
+                StorageUnavailableException(message)
+            else -> QueryExecutionException(message)
+        }
+    }
+
+    private fun errorCauseTypes(root: ErrorCause): Set<String> {
+        val types = LinkedHashSet<String>()
+        val pending = ArrayDeque<ErrorCause>()
+        pending.add(root)
+        var visited = 0
+        while (pending.isNotEmpty() && visited < MAX_ERROR_CAUSES) {
+            visited++
+            val current = pending.removeFirst()
+            current.type()?.let(types::add)
+            current.causedBy()?.let(pending::addLast)
+            current.rootCause().forEach(pending::addLast)
+            current.suppressed().forEach(pending::addLast)
+        }
+        return types
     }
 
     /**
@@ -209,6 +260,9 @@ internal object ElasticsearchFailures {
         "illegal_index_shard_state_exception",
         "unavailable_shards_exception",
         "primary_missing_action_exception",
+        "shard_not_found_exception",
+        "index_shard_closed_exception",
+        "index_shard_not_started_exception",
     )
 
     /** The error types of a node that left or cannot be reached while it served a request. */
@@ -225,6 +279,21 @@ internal object ElasticsearchFailures {
 
     /** The error types of a cluster at its capacity: a full queue, a circuit breaker. */
     private val BUSY = setOf("es_rejected_execution_exception", CIRCUIT_BREAKING)
+
+    private val TIMEOUT_SHARD_STATUSES = setOf("REQUEST_TIMEOUT", "408", "GATEWAY_TIMEOUT", "504")
+    private val TIMEOUT_TYPES = setOf(
+        "timeout_exception",
+        "search_timeout_exception",
+        "task_cancelled_exception",
+        "receive_timeout_transport_exception",
+    )
+    private val BUSY_SHARD_STATUSES = setOf("TOO_MANY_REQUESTS", "429")
+    private val UNAVAILABLE_SHARD_STATUSES = setOf(
+        "SERVICE_UNAVAILABLE",
+        "503",
+        "BAD_GATEWAY",
+        "502",
+    )
 
     private const val INDEX_NOT_FOUND = "index_not_found_exception"
     private const val MAX_CAUSE_DEPTH = 8

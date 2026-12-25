@@ -25,6 +25,7 @@ import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
 import me.ahoo.wow.query.tck.QueryBackendSpec
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.EXACT_PLAIN_AGGREGATE
+import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_MID_HOUR
 import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_MID_UNIT
 import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_START
 import me.ahoo.wow.query.tck.SnapshotMatrixCases.Companion.ELEMENT_RECORD_KEY_UNORDERED
@@ -69,8 +70,10 @@ class ElasticsearchSnapshotQueryBackendTest : QueryBackendSpec() {
         "array.is-not-null",
         "array.exists",
         "array.not-exists",
-        // Elasticsearch rounds the unit after a local start Africa/Monrovia's 1972 change skipped into the one before it.
+        // Elasticsearch rounds the unit after a skipped local start (Africa/Monrovia 1972 and Pacific/Chatham's
+        // off-hour spring-forward) into the pre-gap key rather than starting at the transition.
         GAP_START,
+        GAP_MID_HOUR,
         GAP_MID_UNIT,
         // A terms query holds 65,536 values (#7915), and contains-all past maxClauseCount is refused storage-unsupported (#8042).
         LONG_LIST_REFUSED,

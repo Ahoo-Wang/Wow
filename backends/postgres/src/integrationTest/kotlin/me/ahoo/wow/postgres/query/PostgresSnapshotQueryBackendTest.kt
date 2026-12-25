@@ -34,8 +34,8 @@ import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.backend.countBounded
 import me.ahoo.wow.query.tck.QueryBackendSpec
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.OUT_OF_RANGE_REFUSED
+import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_MID_HOUR
 import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_MID_UNIT
-import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_START
 import me.ahoo.wow.query.tck.SnapshotMatrixCases
 import me.ahoo.wow.query.tck.SnapshotValueComparisonCases.Companion.OTHER_KIND_MISSING
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -51,10 +51,11 @@ class PostgresSnapshotQueryBackendTest : QueryBackendSpec() {
         snapshots.forEach { store.save(it) }
     }
 
-    // PostgreSQL's date_trunc reads a local time Africa/Monrovia's 1972 change skipped at the offset after it (UTC), so
-    // the hour and the minute of that gap start before the transition.
+    // PostgreSQL's date_trunc reads a local start inside a mid-unit gap (Pacific/Chatham's off-hour spring-forward
+    // and Africa/Monrovia's 1972 minute 00:44) at the offset after it, so the bucket falls back to the pre-gap key
+    // (always <= the record) rather than starting at the transition instant.
     override val semanticDivergences: Set<String> = setOf(
-        GAP_START,
+        GAP_MID_HOUR,
         GAP_MID_UNIT,
         // float8 fails the statement on an overflow or an underflow: the query is refused (wow.query.out-of-range).
         OUT_OF_RANGE_REFUSED,
