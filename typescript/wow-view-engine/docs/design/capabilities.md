@@ -63,13 +63,13 @@ export interface ViewSource {
 
 ### 4.1 字段
 
-| 定义                              | 对照描述                                                                                                          | 不成立时                                                                                                                   |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| 根字段 `name`                     | `fields[].path` 精确匹配；没有时按 `dynamic[].pattern` 的 `{key}` 匹配，键在 `excludedKeys` 里的不算匹配（#3477） | 查询能力全部去掉（算子、排序、分组、指标）；列仍可显示（显示读的是行，不是描述）。报 `capability.field.unknown`（warning） |
-| 元素字段 `parent.element`         | 描述里同一路径，且 `scope === parent`；父字段在 `elements[]` 里，`filter`／`aggregate` 分别为真                   | 同上；父字段的 `elements[].filter` 为假时，`elementMatch` 种类整个不可用                                                   |
-| 显示字段（列、卡片、`rowFields`） | `project`                                                                                                         | 该字段不进投影，列显示为空，同时报 `capability.field.not-projectable`（warning）                                           |
-| `temporal`                        | `semantic`（`TEMPORAL_EPOCH` 的 `timeUnit`、`TEMPORAL_DATE`）                                                     | 两者不一致时报 **error** `capability.field.temporal-mismatch`：日期条件会按错误的单位发出，这是定义写错了，不是能力少了    |
-| `enum` 的 `options`               | `enum[].value`                                                                                                    | 描述有值而定义没有的选项不补（显示名归定义）；定义有而描述没有的值报 warning，候选里仍保留（历史数据可能有）               |
+| 定义                              | 对照描述                                                                                                                                                 | 不成立时                                                                                                                   |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| 根字段 `name`                     | `fields[].path` 精确匹配；没有时按 `dynamic[].pattern` 的 `{key}` 匹配，键在 `excludedKeys` 里的不算匹配（#3477）                                        | 查询能力全部去掉（算子、排序、分组、指标）；列仍可显示（显示读的是行，不是描述）。报 `capability.field.unknown`（warning） |
+| 元素字段 `parent.element`         | 描述里同一路径，且 `scope === parent`（含 `dynamic[].pattern` 落在 `elements[]` 下的动态模式）；父字段在 `elements[]` 里，`filter`／`aggregate` 分别为真 | 同上；父字段的 `elements[].filter` 为假时，`elementMatch` 种类整个不可用                                                   |
+| 显示字段（列、卡片、`rowFields`） | `project`                                                                                                                                                | 该字段不进投影，列显示为空，同时报 `capability.field.not-projectable`（warning）                                           |
+| `temporal`                        | `semantic`（`TEMPORAL_EPOCH` 的 `timeUnit`、`TEMPORAL_DATE`）                                                                                            | 两者不一致时报 **error** `capability.field.temporal-mismatch`：日期条件会按错误的单位发出，这是定义写错了，不是能力少了    |
+| `enum` 的 `options`               | `enum[].value`                                                                                                                                           | 描述有值而定义没有的选项不补（显示名归定义）；定义有而描述没有的值报 warning，候选里仍保留（历史数据可能有）               |
 
 - **每个 `{key}` 模式在 `dynamic` 里只有一条**（#3489）：服务端按解析具体键的方式描述模式，值为数组的模式（如 `tags.{key}`）就是一条 `ARRAY`，数组项隐含其中。一个键因此至多匹配一条。万一匹配到两条，算子取并集（每条各自收得下自己的算子），排序与聚合只取每条都给的（`paged`／`cursor` 各自全为真才为真，分组与函数取交集，开关全为真才为真，有一条不能聚合就整个不能）：具体键的排序与聚合由服务端解析出的那一条决定，引擎不知道是哪条，只能保守。
 - **模式也说排序与聚合**：`dynamic[]` 像 `fields[]` 一样带 `sort` 与 `aggregate`（服务端按解析具体键的方式给出），所以动态键下的字段在模式准许处可排序、可分组，`defineView` 也照它给出 `sortable` 与分析字段；模式不给的，与从前一样不排序、不分析。

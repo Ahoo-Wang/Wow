@@ -63,10 +63,18 @@ export function confidentialPathMatcherOf(
   lookup: FieldLookup = fieldLookupOf(descriptor),
 ): (path: string) => boolean {
   const staticPaths = confidentialPathsOf(descriptor);
+  const cache = new Map<string, boolean>();
   return (path: string): boolean => {
-    if (staticPaths.has(path) || lookup.isMasked(path)) return true;
-    const field = lookup.fieldAt(path);
-    return field !== undefined && isConfidentialSensitivity(field.sensitivity);
+    const cached = cache.get(path);
+    if (cached !== undefined) return cached;
+    let verdict = staticPaths.has(path) || lookup.isMasked(path);
+    if (!verdict) {
+      const field = lookup.fieldAt(path);
+      verdict =
+        field !== undefined && isConfidentialSensitivity(field.sensitivity);
+    }
+    cache.set(path, verdict);
+    return verdict;
   };
 }
 

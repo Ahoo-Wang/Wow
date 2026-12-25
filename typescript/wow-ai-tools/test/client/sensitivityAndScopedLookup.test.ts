@@ -963,5 +963,136 @@ describe('M4/M5 aggregationFilterable, dynamic sensitivity, and H5 nullable read
         items: [{ attrs: { k: REDACTED_VALUE }, sku: 'A1' }],
       },
     });
+    // Repeat call exercises memoized path verdicts
+    expect(matcher('state.rootConf.k')).toBe(true);
+    expect(matcher('state.items.sku')).toBe(false);
+  });
+
+  it('refuses element members sharing their enclosing array name across static, dynamic, and masked fields (R2-1)', () => {
+    const desc: QueryModelDescriptor = {
+      ...TEST_DESCRIPTOR,
+      fields: [
+        ...TEST_DESCRIPTOR.fields,
+        field('children.children.pin', {
+          scope: 'children',
+          sensitivity: {
+            level: SensitivityLevel.CONFIDENTIAL,
+            comparable: false,
+            aggregationFilterable: false,
+          },
+          filter: { operators: [] },
+          sort: { paged: false, cursor: false },
+        }),
+        field('children.children.code', {
+          scope: 'children',
+          filter: { operators: [FilterOperator.EQ] },
+        }),
+        field('children.children.name', {
+          scope: 'children',
+          filter: { operators: [FilterOperator.EQ] },
+        }),
+        field('children.sku', {
+          scope: 'children',
+          sensitivity: {
+            level: SensitivityLevel.CONFIDENTIAL,
+            comparable: false,
+            aggregationFilterable: false,
+          },
+          filter: { operators: [] },
+          sort: { paged: false, cursor: false },
+        }),
+      ],
+      elements: [{ path: 'children', filter: true, aggregate: true }],
+      dynamic: [
+        {
+          pattern: 'children.children.tags.{key}',
+          types: [QueryValueTypes.STRING],
+          kind: QueryValueKind.SCALAR,
+          nullable: false,
+          sensitivity: {
+            level: SensitivityLevel.CONFIDENTIAL,
+            comparable: false,
+            aggregationFilterable: false,
+          },
+          filter: { operators: [] },
+          sort: { paged: false, cursor: false },
+          excludedKeys: [],
+        },
+      ],
+      access: {
+        scoped: false,
+        maskedColumns: ['children.children.code'],
+      },
+    };
+    const lookup = fieldLookupOf(desc);
+
+    // Same-named nested static confidential, dynamic confidential, and masked members are refused inside element-match
+    expect(
+      validateFilterExpression(
+        {
+          op: FilterOperator.ELEMENT_MATCH,
+          field: 'children',
+          predicate: {
+            op: FilterOperator.AND,
+            operands: [
+              { op: FilterOperator.EQ, field: 'children.pin', value: '1234' },
+              { op: FilterOperator.EQ, field: 'children.tags.k', value: 'sec' },
+              { op: FilterOperator.EQ, field: 'children.code', value: 'C1' },
+            ],
+          },
+        },
+        desc,
+        lookup,
+      ),
+    ).toEqual([
+      'Field "children.pin" is protected (confidential) and cannot be filtered.',
+      'Field "children.tags.k" is protected (confidential) and cannot be filtered.',
+      'Field "children.code" is masked by access policy and cannot be filtered.',
+    ]);
+
+    // Unprotected same-named member resolves and passes filter preflight
+    expect(resolveScopedField(lookup, 'children.name', 'children')?.path).toBe(
+      'children.children.name',
+    );
+    expect(
+      validateFilterExpression(
+        {
+          op: FilterOperator.ELEMENT_MATCH,
+          field: 'children',
+          predicate: {
+            op: FilterOperator.EQ,
+            field: 'children.name',
+            value: 'ok',
+          },
+        },
+        desc,
+        lookup,
+      ),
+    ).toEqual([]);
+
+    // Already-qualified path inside scope still resolves and remains protected
+    expect(resolveScopedField(lookup, 'children.sku', 'children')?.path).toBe(
+      'children.sku',
+    );
+    expect(
+      validateFilterExpression(
+        {
+          op: FilterOperator.ELEMENT_MATCH,
+          field: 'children',
+          predicate: {
+            op: FilterOperator.EQ,
+            field: 'children.sku',
+            value: 'X',
+          },
+        },
+        desc,
+        lookup,
+      ),
+    ).toEqual([
+      'Field "children.sku" is protected (confidential) and cannot be filtered.',
+    ]);
+    expect(isScopedMasked(lookup, 'children.children.code', 'children')).toBe(
+      true,
+    );
   });
 });

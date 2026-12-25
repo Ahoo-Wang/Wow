@@ -30,51 +30,70 @@ export function isNonBlankString(value: unknown): value is string {
 
 /**
  * Qualifies a field `path` written inside element `scope` into its full logical
- * path (matching Kotlin `absoluteLogicalField` in `QuerySchemaBindings.kt`).
+ * path (matching Kotlin `absoluteLogicalField` in `QuerySchemaBindings.kt`,
+ * which always prepends `scope`).
  */
 export function scopedFieldPath(path: string, scope?: string): string {
-  if (scope === undefined) return path;
-  return path.startsWith(`${scope}.`) ? path : `${scope}.${path}`;
+  return scope === undefined ? path : `${scope}.${path}`;
 }
 
 /**
  * Resolves `path` in exact element `scope` (`undefined` for root) without
- * falling back to root fields when `scope` is supplied.
+ * falling back to root fields when `scope` is supplied. Checks the appended
+ * path first (matching server `absoluteLogicalField` when an element member
+ * shares its parent array's name), then falls back to `path` as written only
+ * when `path` is already prefixed by `scope + '.'`.
  */
 export function resolveScopedField(
   lookup: FieldLookup,
   path: string,
   scope?: string,
 ): ModelField | undefined {
-  return lookup.resolve(scopedFieldPath(path, scope), scope);
+  const appended = scopedFieldPath(path, scope);
+  const direct = lookup.resolve(appended, scope);
+  if (direct !== undefined) return direct;
+  if (scope !== undefined && path.startsWith(`${scope}.`)) {
+    return lookup.resolve(path, scope);
+  }
+  return undefined;
 }
 
 /**
  * Resolves `path` in exact element `scope`, falling back to any-scope
- * `lookup.fieldAt(scopedFieldPath(path, scope))` strictly for sensitivity /
- * protection checks so addressing a protected element field at root
- * (`state.items.card` with `scope = undefined`) is still refused preflight
- * without ever falling back from an element scope to a root field.
+ * `lookup.fieldAt(...)` strictly for sensitivity / protection checks so
+ * addressing a protected element field at root (`state.items.card` with
+ * `scope = undefined`) is still refused preflight without ever falling back
+ * from an element scope to a root field. Checks the appended path first, then
+ * `path` as written when `path` is already prefixed by `scope + '.'`.
  */
 export function resolveFieldForProtection(
   lookup: FieldLookup,
   path: string,
   scope?: string,
 ): ModelField | undefined {
-  const qualified = scopedFieldPath(path, scope);
-  return lookup.resolve(qualified, scope) ?? lookup.fieldAt(qualified);
+  const appended = scopedFieldPath(path, scope);
+  const hit = lookup.resolve(appended, scope) ?? lookup.fieldAt(appended);
+  if (hit !== undefined) return hit;
+  if (scope !== undefined && path.startsWith(`${scope}.`)) {
+    return lookup.resolve(path, scope) ?? lookup.fieldAt(path);
+  }
+  return undefined;
 }
 
 /**
  * Whether `path` in `scope` (or an enclosing ancestor) is masked by
- * `access.maskedColumns`.
+ * `access.maskedColumns`. Checks the appended path first, then `path` as
+ * written when `path` is already prefixed by `scope + '.'`.
  */
 export function isScopedMasked(
   lookup: FieldLookup,
   path: string,
   scope?: string,
 ): boolean {
-  return lookup.isMasked(scopedFieldPath(path, scope));
+  if (lookup.isMasked(scopedFieldPath(path, scope))) return true;
+  return (
+    scope !== undefined && path.startsWith(`${scope}.`) && lookup.isMasked(path)
+  );
 }
 
 /**
