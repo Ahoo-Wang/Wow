@@ -52,6 +52,9 @@ internal object MongoFailures {
      */
     const val UPSERT_TOO_LARGE = 17420
 
+    /** The server's error code of an update that would make a stored document exceed the 16 MiB BSON size limit. */
+    const val UPDATE_TOO_LARGE = 17419
+
     /** The server's refusal of an action the account is not granted. */
     const val UNAUTHORIZED = 13
 
@@ -66,6 +69,8 @@ internal object MongoFailures {
 
     /** The label of an error whose attempt the server says wrote nothing. */
     const val NO_WRITES_PERFORMED = "NoWritesPerformed"
+
+    private val TOO_LARGE = setOf(BSON_OBJECT_TOO_LARGE, UPSERT_TOO_LARGE, UPDATE_TOO_LARGE)
 
     private val TRANSIENT_LABELS = listOf(
         MongoException.TRANSIENT_TRANSACTION_ERROR_LABEL,
@@ -175,29 +180,34 @@ internal object MongoFailures {
 
     /**
      * Whether [failure] is the server refusing a document beyond its size limit (`BSONObjectTooLarge` on an insert,
-     * [UPSERT_TOO_LARGE] on an upsert): the document can never be stored, so it is refused rather than left unknown.
+     * [UPSERT_TOO_LARGE] on an upsert, [UPDATE_TOO_LARGE] on an update of a stored one): the document can never be
+     * stored, so it is refused rather than left unknown. A bulk write's failure is none, whose code is the driver's
+     * own and whose other documents may be written: [refusalOf] reads its write errors.
      * The driver usually refuses a document whose command exceeds its own check before sending it, with a
      * `BsonMaximumSizeExceededException`, which is no [MongoException].
      */
-    fun isTooLarge(failure: MongoException): Boolean =
-        failure.code == BSON_OBJECT_TOO_LARGE || failure.code == UPSERT_TOO_LARGE
+    fun isTooLarge(failure: MongoException): Boolean = failure.code in TOO_LARGE
 
     /**
      * [failure] as the [StorageRefusedException] every backend refuses a value with, when [document] is one the store
      * can never take, else null: a document beyond the size limit, refused by the driver before it is sent
-     * ([BsonMaximumSizeExceededException], no [MongoException]) or by the server ([isTooLarge]); or one BSON cannot
-     * hold, as [ExactBson] refuses it (an [IllegalArgumentException]). Writing it again fails the same way.
+     * ([BsonMaximumSizeExceededException], no [MongoException]) or by the server ([isTooLarge], of a bulk write in one
+     * of its write errors); or one BSON cannot hold, as [ExactBson] refuses it (an [IllegalArgumentException]). Writing
+     * it again fails the same way.
      */
     fun refusalOf(document: String, failure: Exception): StorageRefusedException? = when (failure) {
         is StorageRefusedException -> failure
         is BsonMaximumSizeExceededException ->
             StorageRefusedException("MongoDB refused $document: it is beyond the document size limit.", failure)
-        is MongoException -> failure.takeIf(::isTooLarge)?.let {
+        is MongoException -> failure.takeIf { isTooLarge(it) || holdsTooLarge(it) }?.let {
             StorageRefusedException("MongoDB refused $document: it is beyond the document size limit.", it)
         }
         is IllegalArgumentException -> StorageRefusedException("MongoDB refused $document: $failure", failure)
         else -> null
     }
+
+    private fun holdsTooLarge(failure: MongoException): Boolean =
+        failure is MongoBulkWriteException && failure.writeErrors.any { it.code in TOO_LARGE }
 
     /**
      * [write]'s result, [document] thrown as a [StorageRefusedException] when the store can never take it

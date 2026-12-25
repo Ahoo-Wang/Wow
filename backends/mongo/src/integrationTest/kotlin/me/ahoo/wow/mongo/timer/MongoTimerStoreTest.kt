@@ -27,6 +27,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.mongo.log.MongoLogFixture
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerStore
@@ -81,6 +82,14 @@ class MongoTimerStoreTest : TimerStoreSpec() {
         assertThrownBy<IllegalArgumentException> {
             runBlocking { store(context).put(timer.copyWith(partition = (timer.partition + 1) % logPartitions)) }
         }
+    }
+
+    @Test
+    fun `a timer whose command is beyond the document size limit is refused as a value`() {
+        // A command's body as JSON text, whose escapes may take six times what the log's BSON takes of the same event.
+        val timer = timer(AggregateType(context, "order").ref("t", "o-1"))
+            .copyWith(body = """{"note":"${"x".repeat(OVERSIZED_BYTES)}"}""")
+        assertThrownBy<StorageRefusedException> { runBlocking { store(context).put(timer) } }
     }
 
     @Test
@@ -418,6 +427,9 @@ class MongoTimerStoreTest : TimerStoreSpec() {
         const val CHUNKED_PARTITIONS = 64
         const val TYPES = 16
         const val LIMIT = 3
+
+        /** Beyond the 16 MiB document limit. */
+        const val OVERSIZED_BYTES = 17 * 1024 * 1024
         const val PARTITION_A = 45
         const val PARTITION_B = 5
 

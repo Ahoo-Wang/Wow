@@ -70,22 +70,25 @@ internal class MongoLogAccess(
     /**
      * One update of the range by the version key, on the streams not stamped as of a later version. A stream not
      * stamped has no `access_version`, which `$lte` does not match, so the guard names its absence too; the count is of
-     * the streams it matched, as a stamp that writes the same attributes again still counts them.
+     * the streams it matched, as a stamp that writes the same attributes again still counts them. Attributes MongoDB
+     * can never take, or that would grow a stream past its size limit, are refused for good
+     * ([MongoFailures.refusing]): the follower parks the aggregate, and the walk skips it, rather than trying again.
      */
     suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int): Int {
         if (from >= until) return 0
         return dispatcher.mongo {
-            collections.of(ref.type).log.updateMany(
-                stampFilter(ref, asOf, from, until),
-                stamped(ref.tenantId, access, asOf),
-            ).matchedCount.toInt()
+            val log = collections.of(ref.type).log
+            MongoFailures.refusing("the access stamp of $ref") {
+                log.updateMany(stampFilter(ref, asOf, from, until), stamped(ref.tenantId, access, asOf))
+            }.matchedCount.toInt()
         }
     }
 
     /**
      * One unordered `bulkWrite` of the stamps' guarded `updateMany`s per aggregate type, each as [stamp] writes one:
      * each guard holds on the document it writes, so stamps that overlap leave the later version's attributes, in
-     * whatever order the server applies them.
+     * whatever order the server applies them. One MongoDB can never take refuses the call for good, as [stamp]'s, the
+     * others written or not: a stamp written again writes the same.
      */
     suspend fun stampAll(stamps: List<AccessStamp>): Int {
         val ranges = stamps.filter { it.from < it.until }
@@ -98,7 +101,10 @@ internal class MongoLogAccess(
                         stamped(it.ref.tenantId, it.access, it.asOf),
                     )
                 }
-                collections.of(type).log.bulkWrite(updates, BulkWriteOptions().ordered(false)).matchedCount
+                val log = collections.of(type).log
+                MongoFailures.refusing("the access stamps of $type") {
+                    log.bulkWrite(updates, BulkWriteOptions().ordered(false))
+                }.matchedCount
             }
         }
     }
