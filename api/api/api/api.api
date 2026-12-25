@@ -2286,9 +2286,12 @@ public final class me/ahoo/wow/api/wire/WowHeaders {
 	public static final field CALL Ljava/lang/String;
 	public static final field ETAG Ljava/lang/String;
 	public static final field IF_MATCH Ljava/lang/String;
+	public static final field IF_NONE_MATCH Ljava/lang/String;
 	public static final field INSTANCE Lme/ahoo/wow/api/wire/WowHeaders;
+	public static final field LAST_EVENT_ID Ljava/lang/String;
 	public static final field REBUILDING Ljava/lang/String;
 	public static final field REQUEST_ID Ljava/lang/String;
+	public static final field RETRY_AFTER Ljava/lang/String;
 	public static final field REVEAL Ljava/lang/String;
 	public static final field REVEAL_DISPLAY Ljava/lang/String;
 	public static final field SCOPE Ljava/lang/String;
@@ -2296,5 +2299,19 @@ public final class me/ahoo/wow/api/wire/WowHeaders {
 	public static final field SPACE Ljava/lang/String;
 	public static final field WAIT Ljava/lang/String;
 	public static final field WAIT_TIMEOUT Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/api/wire/WowStreamEvents {
+	public static final field COMPLETE Ljava/lang/String;
+	public static final field END Ljava/lang/String;
+	public static final field ERROR Ljava/lang/String;
+	public static final field HOLD_EXPIRED Ljava/lang/String;
+	public static final field INSTANCE Lme/ahoo/wow/api/wire/WowStreamEvents;
+	public static final field NODE_STOPPING Ljava/lang/String;
+	public static final field PERMIT_RECLAIMED Ljava/lang/String;
+	public static final field REASON Ljava/lang/String;
+	public static final field RESUMABLE Ljava/lang/String;
+	public static final field ROW Ljava/lang/String;
+	public final fun getEND_REASONS ()Ljava/util/List;
 }
 

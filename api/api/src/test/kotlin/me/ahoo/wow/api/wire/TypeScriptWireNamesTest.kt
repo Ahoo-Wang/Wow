@@ -105,6 +105,13 @@ class TypeScriptWireNamesTest {
             .map { it.name to (it.get(null) as String) }
             .sortedBy { it.first }
 
+        private fun streamEventConstants(): List<Pair<String, String>> = WowStreamEvents::class.java.declaredFields
+            .filter {
+                Modifier.isStatic(it.modifiers) && Modifier.isPublic(it.modifiers) && it.type == String::class.java
+            }
+            .map { it.name to (it.get(null) as String) }
+            .sortedBy { it.first }
+
         private fun render(): String {
             val entries = ENUMERATIONS.joinToString(",\n") { type ->
                 val values = type.enumConstants.filterNot { it in READER_ONLY }
@@ -114,6 +121,10 @@ class TypeScriptWireNamesTest {
             val headers = publicHeaders().joinToString(",\n") { (name, value) ->
                 "    \"$name\": \"$value\""
             }
+            val streamEvents = streamEventConstants().joinToString(",\n") { (name, value) ->
+                "    \"$name\": \"$value\""
+            }
+            val streamEndReasons = WowStreamEvents.END_REASONS.joinToString(", ") { "\"$it\"" }
             return buildString {
                 append("{\n")
                 append("  \"source\": \"api TypeScriptWireNamesTest: WireNames.of each constant a writer writes\",\n")
@@ -122,7 +133,12 @@ class TypeScriptWireNamesTest {
                 append("\n  },\n")
                 append("  \"publicHeaders\": {\n")
                 append(headers)
-                append("\n  }\n}\n")
+                append("\n  },\n")
+                append("  \"streamEvents\": {\n")
+                append(streamEvents)
+                append("\n  },\n")
+                append("  \"streamEndReasons\": [$streamEndReasons]\n")
+                append("}\n")
             }
         }
     }

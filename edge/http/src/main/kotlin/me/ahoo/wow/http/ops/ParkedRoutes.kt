@@ -38,6 +38,7 @@ import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.http.problem.answering
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.PublicRoutes
 import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.node.ParkedKey
@@ -145,19 +146,19 @@ fun parkedRoutes(
 @ExperimentalWowApi
 object OpsPaths {
     /** The parked entries: each route under it is an action, the entry it acts on in its body ([parkedRoutes]). */
-    const val PARKED: String = "/wow/ops/parked"
+    const val PARKED: String = PublicRoutes.OPS_PARKED
 
     /** The node's subscriptions, read-only ([subscriptionRoutes]). */
-    const val SUBSCRIPTIONS: String = "/wow/ops/subscriptions"
+    const val SUBSCRIPTIONS: String = PublicRoutes.OPS_SUBSCRIPTIONS
 
     /** The node's query indexes: the drop of those its plan no longer names ([queryIndexRoutes]). */
-    const val QUERY_INDEXES: String = "/wow/ops/query-indexes"
+    const val QUERY_INDEXES: String = PublicRoutes.OPS_QUERY_INDEXES
 
     /** The drop of an aggregate type's unplanned query indexes, under [QUERY_INDEXES]. */
     const val DROP_UNPLANNED: String = "drop-unplanned"
 
     /** The node's scheduled jobs and aggregate timers: manual immediate runs ([scheduleOpsRoutes]). */
-    const val SCHEDULES: String = "/wow/ops/schedules"
+    const val SCHEDULES: String = PublicRoutes.OPS_SCHEDULES
 
     /** Runs an `@OnSchedule` job once immediately, under [SCHEDULES]. */
     const val RUN_JOB: String = "run-job"

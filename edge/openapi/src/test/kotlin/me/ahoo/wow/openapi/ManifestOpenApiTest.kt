@@ -188,6 +188,37 @@ class ManifestOpenApiTest {
         assertOpsBodiesClosed(paths)
     }
 
+    @Test
+    fun `parked list request schema should bound limit to ParkedOps MAX_LIMIT`() {
+        val withOps = ManifestOpenApi.write(MANIFEST, OpenApiOptions.of(ops = true))
+
+        @Suppress("UNCHECKED_CAST")
+        val paths = withOps["paths"] as Map<String, Map<String, Map<String, Any?>>>
+
+        @Suppress("UNCHECKED_CAST")
+        val parkedListBody = paths.getValue("/wow/ops/parked/list").getValue("post")["requestBody"]
+            as Map<String, Map<String, Map<String, Any?>>>
+
+        @Suppress("UNCHECKED_CAST")
+        val parkedListSchema = parkedListBody.getValue("content").getValue("application/json")["schema"]
+            as Map<String, Any?>
+
+        @Suppress("UNCHECKED_CAST")
+        val parkedLimit = (parkedListSchema["properties"] as Map<String, Map<String, Any?>>).getValue("limit")
+        parkedLimit["minimum"].assert().isEqualTo(1)
+        parkedLimit["maximum"].assert().isEqualTo(WowHttpContract.MAX_PARKED_LIST_LIMIT)
+        @Suppress("UNCHECKED_CAST")
+        val components = withOps["components"] as Map<String, Any?>
+
+        @Suppress("UNCHECKED_CAST")
+        val schemas = components["schemas"] as Map<String, Any?>
+        val wrapped = withOps + (
+            "components" to (components + ("schemas" to (schemas + ("__parked_list__" to parkedListSchema))))
+            )
+        OpenApiChecks.validate(wrapped, "__parked_list__", """{"limit":1000}""").assert().isEmpty()
+        OpenApiChecks.validate(wrapped, "__parked_list__", """{"limit":1001}""").assert().isNotEmpty()
+    }
+
     /** An operator's route refuses a body member it does not take (#10441), and its request schema says so. */
     private fun assertOpsBodiesClosed(paths: Map<String, Map<String, Map<String, Any?>>>) {
         OPS_STATUSES.keys.filter { (_, method) -> method == "post" }.forEach { (path, method) ->

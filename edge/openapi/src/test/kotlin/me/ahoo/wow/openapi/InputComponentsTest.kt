@@ -232,6 +232,41 @@ class InputComponentsTest {
     }
 
     @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `readOnly should resolve through ref, allOf and nullable anyOf on properties and enclosing objects`() {
+        val token = mapOf("type" to "string", "readOnly" to true)
+        val base = mapOf(
+            "type" to "object",
+            "properties" to mapOf("inherited" to computed),
+        )
+        val command = mapOf(
+            "type" to "object",
+            "allOf" to listOf(Manifest.refSchema("t.Base")),
+            "required" to listOf("name", "viaRef", "viaAllOf", "viaNullable", "inherited"),
+            "properties" to mapOf(
+                "name" to mapOf("type" to "string"),
+                "viaRef" to Manifest.refSchema("t.Token"),
+                "viaAllOf" to mapOf("allOf" to listOf(Manifest.refSchema("t.Token"), mapOf("description" to "wrapped"))),
+                "viaNullable" to mapOf("anyOf" to listOf(mapOf("type" to "null"), Manifest.refSchema("t.Token"))),
+            ),
+        )
+        // Cyclic ref must not infinite-loop.
+        val cyclic = mapOf(
+            "type" to "object",
+            "required" to listOf("self"),
+            "properties" to mapOf("self" to Manifest.refSchema("t.Cyclic")),
+        )
+        val components = SchemaComponents(
+            defs = mapOf("t.Token" to token, "t.Base" to base, "t.Command" to command, "t.Cyclic" to cyclic),
+            reserved = emptySet(),
+            inputRoots = setOf("t.Command", "t.Cyclic"),
+        )
+        components.inputs.keys.assert().containsExactlyInAnyOrder("t.Base", "t.Command")
+        val input = components.schemas.getValue("t.CommandInput") as Map<String, Any?>
+        input["required"].assert().isEqualTo(listOf("name"))
+    }
+
+    @Test
     fun `a route's parameter and a system command the framework does not declare should take their inputs`() {
         fun holding(name: String) = mapOf(
             "type" to "object",

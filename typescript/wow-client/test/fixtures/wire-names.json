@@ -27,11 +27,26 @@
   "publicHeaders": {
     "ETAG": "ETag",
     "IF_MATCH": "If-Match",
+    "IF_NONE_MATCH": "If-None-Match",
+    "LAST_EVENT_ID": "Last-Event-ID",
     "REBUILDING": "Wow-Rebuilding",
     "REQUEST_ID": "Wow-Request-Id",
+    "RETRY_AFTER": "Retry-After",
     "SCOPE": "Wow-Scope",
     "SPACE": "Wow-Space",
     "WAIT": "Wow-Wait",
     "WAIT_TIMEOUT": "Wow-Wait-Timeout"
-  }
+  },
+  "streamEvents": {
+    "COMPLETE": "complete",
+    "END": "end",
+    "ERROR": "error",
+    "HOLD_EXPIRED": "hold-expired",
+    "NODE_STOPPING": "node-stopping",
+    "PERMIT_RECLAIMED": "permit-reclaimed",
+    "REASON": "reason",
+    "RESUMABLE": "resumable",
+    "ROW": "row"
+  },
+  "streamEndReasons": ["complete", "hold-expired", "permit-reclaimed", "node-stopping"]
 }

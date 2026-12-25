@@ -26,6 +26,7 @@ import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestTree
+import me.ahoo.wow.manifest.PublicRoutes
 import tools.jackson.core.JacksonException
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
@@ -156,7 +157,7 @@ internal class ManifestPeers(
         val DEFAULT_TTL: Duration = 1.minutes
 
         /** Where a node serves its Manifest, on either port. */
-        const val MANIFEST_PATH: String = "/wow/manifest"
+        const val MANIFEST_PATH: String = PublicRoutes.MANIFEST
     }
 }
 

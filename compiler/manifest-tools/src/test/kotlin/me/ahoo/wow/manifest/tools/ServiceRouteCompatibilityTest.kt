@@ -389,4 +389,69 @@ class ServiceRouteCompatibilityTest {
         ManifestCompatibility.compare(duplicatedBaseline, removed).changes.map { it.toString() }.assert()
             .containsExactly("BREAKING contexts[shop].routes[summary].parameters[query:limit]: parameter removed")
     }
+
+    @Test
+    fun `regex-constrained and catch-all routes should detect narrowed constraints and match variables by position`() {
+        fun constrained(path: String, vararg names: String) = routeBaseline.context {
+            it.copyWith(
+                routes = listOf(
+                    summary.copyWith(
+                        route = RouteManifest("GET", path),
+                        parameters = names.map { name ->
+                            RouteParameterManifest(name, RouteParameterManifest.Location.PATH, STRING)
+                        },
+                    ),
+                ),
+            )
+        }
+        // Narrowing a plain variable to a regex constraint or changing the regex constraint breaks the route.
+        ManifestCompatibility.compare(
+            constrained("/shop/entries/{kind}", "kind"),
+            constrained("/shop/entries/{kind:[a-z]+}", "kind"),
+        ).changes.map { it.toString() }.assert().containsExactly(
+            "BREAKING contexts[shop].routes[summary].route: route changed from GET /shop/entries/{kind} to " +
+                "GET /shop/entries/{kind:[a-z]+}",
+        )
+        ManifestCompatibility.compare(
+            constrained("/shop/entries/{year:[0-9]{4}}", "year"),
+            constrained("/shop/entries/{year:[0-9]{2}}", "year"),
+        ).changes.map { it.toString() }.assert().containsExactly(
+            "BREAKING contexts[shop].routes[summary].route: route changed from GET /shop/entries/{year:[0-9]{4}} to " +
+                "GET /shop/entries/{year:[0-9]{2}}",
+        )
+        // Changing between catch-all and single-segment breaks the route.
+        ManifestCompatibility.compare(
+            constrained("/shop/files/{*rest}", "rest"),
+            constrained("/shop/files/{rest}", "rest"),
+        ).changes.map { it.toString() }.assert().containsExactly(
+            "BREAKING contexts[shop].routes[summary].route: route changed from GET /shop/files/{*rest} to " +
+                "GET /shop/files/{rest}",
+        )
+        // Renaming a constrained or catch-all variable with the same match form reports a rename at its position.
+        ManifestCompatibility.compare(
+            constrained("/shop/entries/{kind:[a-z]+}", "kind"),
+            constrained("/shop/entries/{type:[a-z]+}", "type"),
+        ).changes.map { it.toString() }.assert().containsExactly(
+            "BREAKING contexts[shop].routes[summary].parameters[path:kind]: path variable {kind} renamed to {type} " +
+                "in GET /shop/entries/{type:[a-z]+}: a caller fills it by its name, as the OpenAPI document names it",
+        )
+        ManifestCompatibility.compare(
+            constrained("/shop/files/{*rest}", "rest"),
+            constrained("/shop/files/{*tail}", "tail"),
+        ).changes.map { it.toString() }.assert().containsExactly(
+            "BREAKING contexts[shop].routes[summary].parameters[path:rest]: path variable {rest} renamed to {tail} " +
+                "in GET /shop/files/{*tail}: a caller fills it by its name, as the OpenAPI document names it",
+        )
+        // Swapping constrained variables reports positional move rather than remove+add.
+        val moved = "the variables moved, and a caller fills the path by position"
+        ManifestCompatibility.compare(
+            constrained("/shop/entries/{kind:[a-z]+}/{year:[0-9]{4}}", "kind", "year"),
+            constrained("/shop/entries/{year:[a-z]+}/{kind:[0-9]{4}}", "year", "kind"),
+        ).changes.map { it.toString() }.assert().containsExactly(
+            "BREAKING contexts[shop].routes[summary].parameters[path:kind]: its position in the path now takes " +
+                "{year}: $moved",
+            "BREAKING contexts[shop].routes[summary].parameters[path:year]: its position in the path now takes " +
+                "{kind}: $moved",
+        )
+    }
 }

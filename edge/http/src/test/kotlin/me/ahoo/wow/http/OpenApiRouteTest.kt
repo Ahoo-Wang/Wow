@@ -22,15 +22,19 @@ import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.command.CommandHandler
+import me.ahoo.wow.http.ops.OpsPaths
 import me.ahoo.wow.http.query.QueryHandler
+import me.ahoo.wow.http.query.QueryStreams
 import me.ahoo.wow.http.read.StateHandler
 import me.ahoo.wow.kernel.schedule.ScheduleJob
+import me.ahoo.wow.manifest.PublicRoutes
 import me.ahoo.wow.manifest.QueryManifest
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.openapi.ManifestOpenApi
 import me.ahoo.wow.openapi.OpenApiSecurityScheme
 import me.ahoo.wow.openapi.WowHttpContract
+import me.ahoo.wow.runtime.node.ParkedOps
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.http.HttpHeaders
@@ -251,28 +255,47 @@ class OpenApiRouteTest {
         WowHttpContract.MANIFEST_PATH.assert().isEqualTo(WowPaths.MANIFEST)
         WowHttpContract.OPENAPI_PATH.assert().isEqualTo(WowPaths.OPENAPI)
         WowHttpContract.DATASETS_PATH.assert().isEqualTo(WowPaths.DATASETS)
+        WowHttpContract.OPS_PARKED_PATH.assert().isEqualTo(OpsPaths.PARKED)
+        WowHttpContract.OPS_SUBSCRIPTIONS_PATH.assert().isEqualTo(OpsPaths.SUBSCRIPTIONS)
+        WowHttpContract.OPS_QUERY_INDEXES_PATH.assert().isEqualTo(OpsPaths.QUERY_INDEXES)
+        WowHttpContract.OPS_SCHEDULES_PATH.assert().isEqualTo(OpsPaths.SCHEDULES)
         WowHttpContract.STATE_SEGMENT.assert().isEqualTo(WowPaths.STATE)
         WowHttpContract.TRACE_SEGMENT.assert().isEqualTo(WowPaths.TRACE)
         WowHttpContract.VERSION_PARAMETER.assert().isEqualTo(WowPaths.VERSION)
         WowHttpContract.AT_PARAMETER.assert().isEqualTo(WowPaths.AT)
+        WowHttpContract.MIN_VERSION_PARAMETER.assert().isEqualTo(WowPaths.MIN_VERSION)
         WowHttpContract.FROM_PARAMETER.assert().isEqualTo(WowPaths.FROM)
         WowHttpContract.TO_PARAMETER.assert().isEqualTo(WowPaths.TO)
         WowHttpContract.LIMIT_PARAMETER.assert().isEqualTo(WowPaths.LIMIT)
+        WowHttpContract.TAG_PARAMETER.assert().isEqualTo(PublicRoutes.TAG_PARAM)
         WowHttpContract.REQUEST_ID_HEADER.assert().isEqualTo(WowHeaders.REQUEST_ID)
         WowHttpContract.WAIT_HEADER.assert().isEqualTo(WowHeaders.WAIT)
         WowHttpContract.WAIT_TIMEOUT_HEADER.assert().isEqualTo(WowHeaders.WAIT_TIMEOUT)
         WowHttpContract.SCOPE_HEADER.assert().isEqualTo(WowHeaders.SCOPE)
         WowHttpContract.SPACE_HEADER.assert().isEqualTo(WowHeaders.SPACE)
         WowHttpContract.IF_MATCH_HEADER.assert().isEqualTo(WowHeaders.IF_MATCH)
+        WowHttpContract.IF_NONE_MATCH_HEADER.assert().isEqualTo(WowHeaders.IF_NONE_MATCH)
         WowHttpContract.ETAG_HEADER.assert().isEqualTo(WowHeaders.ETAG)
+        WowHttpContract.RETRY_AFTER_HEADER.assert().isEqualTo(WowHeaders.RETRY_AFTER)
         WowHttpContract.CACHE_CONTROL_HEADER.assert().isEqualTo(HttpHeaders.CACHE_CONTROL)
         WowHttpContract.CACHE_CONTROL.assert().isEqualTo(EntityTags.CACHE_CONTROL)
         WowHttpContract.REBUILDING_HEADER.assert().isEqualTo(WowHeaders.REBUILDING)
+        WowHttpContract.LAST_EVENT_ID_HEADER.assert().isEqualTo(QueryHandler.LAST_EVENT_ID)
         WowHttpContract.TRACEPARENT_HEADER.assert().isEqualTo(CommandHandler.TRACEPARENT)
         WowHttpContract.MAX_TRACE_LIMIT.assert().isEqualTo(StateHandler.MAX_TRACE_LIMIT)
         WowHttpContract.DEFAULT_TRACE_LIMIT.assert().isEqualTo(StateHandler.DEFAULT_TRACE_LIMIT)
+        WowHttpContract.MAX_PARKED_LIST_LIMIT.assert().isEqualTo(ParkedOps.MAX_LIMIT)
         WowHttpContract.ROW_EVENT.assert().isEqualTo(QueryHandler.ROW)
         WowHttpContract.ERROR_EVENT.assert().isEqualTo(QueryHandler.ERROR)
+        WowHttpContract.END_EVENT.assert().isEqualTo(QueryStreams.END)
+        WowHttpContract.END_REASONS.assert().isEqualTo(
+            listOf(
+                QueryStreams.COMPLETE,
+                QueryStreams.HOLD_EXPIRED,
+                QueryStreams.PERMIT_RECLAIMED,
+                QueryStreams.NODE_STOPPING,
+            ),
+        )
     }
 
     @Test

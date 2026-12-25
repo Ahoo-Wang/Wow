@@ -71,8 +71,17 @@ object WowHeaders {
     /** The expected version of the aggregate, as an entity tag: `If-Match: "3"`. */
     const val IF_MATCH: String = "If-Match"
 
-    /** The version of a state read, as an entity tag: `ETag: "3"`. */
+    /** The entity tag the client already holds, for conditional reads (`304 Not Modified`). */
+    const val IF_NONE_MATCH: String = "If-None-Match"
+
+    /** The version of a state read, or of a query descriptor, as an entity tag: `ETag: "3"`. */
     const val ETAG: String = "ETag"
+
+    /** The seconds after which a failed request may be retried. */
+    const val RETRY_AFTER: String = "Retry-After"
+
+    /** The position a resumable streamed list resumes strictly after: the `id` of the last `row` event read. */
+    const val LAST_EVENT_ID: String = "Last-Event-ID"
 
     /**
      * On the answer of a snapshot or dataset query or its descriptor, `true` while the aggregate type's snapshots are

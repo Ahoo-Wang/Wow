@@ -21,6 +21,7 @@ import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.FrameworkErrors
+import me.ahoo.wow.manifest.PublicRoutes
 import me.ahoo.wow.spi.json.JsonReadFailures
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.ObjectWriter
@@ -139,44 +140,44 @@ class WowHttpOptions @InternalWowApi constructor(
 /** The paths of the framework's own public endpoints, under the reserved context `wow`. */
 internal object WowPaths {
     /** Serves the Manifest the routes were built from. */
-    const val MANIFEST: String = "/wow/manifest"
+    const val MANIFEST: String = PublicRoutes.MANIFEST
 
     /** Serves the OpenAPI 3.1 document of the routes (.2), from the Manifest they were built from. */
-    const val OPENAPI: String = "/wow/openapi"
+    const val OPENAPI: String = PublicRoutes.OPENAPI
 
     /**
      * The datasets the caller sees, and the root of each dataset's query route,
      * `/wow/dataset/{context}/{dataset}/query`: a dataset is not an aggregate of the Manifest, so its routes live
      * under the framework's context rather than its own.
      */
-    const val DATASETS: String = "/wow/dataset"
+    const val DATASETS: String = PublicRoutes.DATASETS
 
     /** The last segment of a state read: `GET /{context}/{aggregate}/{id}/state`. */
     const val STATE: String = CommandRoutes.STATE
 
     /** The query parameter of a state read at a version. */
-    const val VERSION: String = "version"
+    const val VERSION: String = PublicRoutes.VERSION_PARAM
 
     /**
      * The query parameter of a state read of at least a version (read your writes), the version a
      * command's result names.
      */
-    const val MIN_VERSION: String = "minVersion"
+    const val MIN_VERSION: String = PublicRoutes.MIN_VERSION_PARAM
 
     /** The query parameter of a state read as of a time, an ISO-8601 instant. */
-    const val AT: String = "at"
+    const val AT: String = PublicRoutes.AT_PARAM
 
     /** The segment after [STATE] of a trace: `GET /{context}/{aggregate}/{id}/state/trace`. */
     const val TRACE: String = CommandRoutes.TRACE
 
     /** The query parameter of a trace's first version. */
-    const val FROM: String = "from"
+    const val FROM: String = PublicRoutes.FROM_PARAM
 
     /** The query parameter of a trace's last version. */
-    const val TO: String = "to"
+    const val TO: String = PublicRoutes.TO_PARAM
 
     /** The query parameter of the most commits a trace holds. */
-    const val LIMIT: String = "limit"
+    const val LIMIT: String = PublicRoutes.LIMIT_PARAM
 }
 
 /**

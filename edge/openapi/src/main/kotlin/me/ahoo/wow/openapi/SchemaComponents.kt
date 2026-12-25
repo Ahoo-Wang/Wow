@@ -14,6 +14,7 @@
 package me.ahoo.wow.openapi
 
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SchemaProperties
 import me.ahoo.wow.manifest.SchemaWalk
 import me.ahoo.wow.manifest.SensitiveSchemas
 
@@ -35,9 +36,10 @@ import me.ahoo.wow.manifest.SensitiveSchemas
  * out of `required`, its schema and `readOnly` kept, and every reference to a type that has an input pointing to that
  * input: a request may leave the property out, or hand back a value read from the service, which holds it. A request's
  * schema refers to the inputs ([input], [inlineInput]); a response, an event and a state to the types themselves.
- * Read-only is read per object, beside its `required`: a name an object requires without declaring it in its own
- * `properties` (an `allOf` member that is only `{"required": ["a"]}`, which only a hand-written schema has) stays
- * required, whatever a sibling member says of it.
+ * Read-only is resolved through `$ref`, `allOf`, and nullable `anyOf`/`oneOf` (matching [SchemaProperties]): a name an
+ * object requires without declaring it in its own `properties` (or its own `$ref`/`allOf` parts — an `allOf` sibling
+ * that is only `{"required": ["a"]}`, which only a hand-written schema has) stays required, whatever a sibling member
+ * says of it.
  */
 internal class SchemaComponents(
     private val defs: Map<String, Any?>,
@@ -157,6 +159,21 @@ internal class SchemaComponents(
         return holding
     }
 
+    /** Whether the property [name] of the object schema [node] is read-only, resolving `$ref` and `allOf`. */
+    private fun readOnly(node: Map<*, *>, name: Any?): Boolean =
+        SchemaProperties.layersOf(node, defs).any { layer ->
+            isReadOnlyProperty((layer[PROPERTIES] as? Map<*, *>)?.get(name))
+        }
+
+    /** Whether a property schema is read-only directly or through `$ref`, `allOf`, or nullable `anyOf`/`oneOf`. */
+    private fun isReadOnlyProperty(property: Any?): Boolean =
+        property is Map<*, *> && SchemaProperties.layersOf(property, defs).any { it[READ_ONLY] == true }
+
+    /** Whether a schema holds a read-only property in any subschema, resolving property `$ref` and `allOf` (#7798). */
+    private fun readOnlyWithin(node: Any?): Boolean = SchemaWalk.anySchema(node) { schema ->
+        (schema[PROPERTIES] as? Map<*, *>)?.values?.any(::isReadOnlyProperty) == true
+    }
+
     companion object {
         private val NOT_ALLOWED = Regex("[^A-Za-z0-9._-]")
         private const val NULLABLE_SUFFIX = "_Nullable"
@@ -180,16 +197,7 @@ internal class SchemaComponents(
             }
         }
 
-        /** Whether the property [name] of the object schema [node] is read-only. */
-        private fun readOnly(node: Map<*, *>, name: Any?): Boolean =
-            ((node[PROPERTIES] as? Map<*, *>)?.get(name) as? Map<*, *>)?.get(READ_ONLY) == true
-
         /** The keys a schema refers to directly in subschema positions (#7798). */
         private fun references(node: Any?): Set<String> = SchemaWalk.refKeys(node)
-
-        /** Whether a schema holds a read-only property in any subschema, its references not followed (#7798). */
-        private fun readOnlyWithin(node: Any?): Boolean = SchemaWalk.anySchema(node) { schema ->
-            (schema[PROPERTIES] as? Map<*, *>)?.values?.any { (it as? Map<*, *>)?.get(READ_ONLY) == true } == true
-        }
     }
 }
