@@ -134,6 +134,21 @@ internal object DatasetCompilerSql {
             "JSONExtractFloat(concat(toString($sql), 'e0'))"
         }
 
+    /**
+     * Renders `in` / `not in` over a `Dynamic` or `JSON` operand via `arrayExists` with `ifNull((__wow_in = v), 0)`
+     * and depth-suffixed lambda parameters: ClickHouse rejects `IN` / `NOT IN` on `Dynamic` and `JSON` (`Code: 43`)
+     * and folds chains of 3+ bare `=` disjunctions back into `IN` (`optimize_min_equality_disjunction_chain_length`).
+     * Binding the operand once in `[operand]` avoids repeated evaluation and returns `0` on `NULL`/missing operands so
+     * `NOT arrayExists(...)` keeps null rows (#10597).
+     */
+    fun dynamicIn(operand: String, values: List<String>, negated: Boolean, lambdaDepth: Int): String {
+        val param = if (lambdaDepth == 0) "__wow_in" else "__wow_in_$lambdaDepth"
+        val checks = values.map { "ifNull(($param = $it), 0)" }
+        val predicate = if (checks.size == 1) checks.single() else "(${checks.joinToString(" OR ")})"
+        val exists = "arrayExists($param -> $predicate, [$operand])"
+        return if (negated) "(NOT $exists)" else exists
+    }
+
     fun rollupSource(
         rollup: BoundRollup,
         read: List<String>,

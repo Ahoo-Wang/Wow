@@ -475,9 +475,11 @@ class DatasetCompilerTest {
                 "ifNull((`o`.`region` != `o`.`note`), (isNull(`o`.`region`) != isNull(`o`.`note`)))",
             "o.note != r.order_status" to
                 "ifNull((`o`.`note` != `r`.`order_status`), (isNull(`o`.`note`) != isNull(`r`.`order_status`)))",
-            // JSON subcolumn is nullable, while JSONExtractString on a String column is not.
+            // JSON subcolumn is nullable (Dynamic), while JSONExtractString on a String column is not.
             "o.doc.city != 'Paris'" to "((`o`.`doc`.`city` != 'Paris') OR isNull(`o`.`doc`.`city`))",
-            "o.doc.city not in ('Paris')" to "(`o`.`doc`.`city` NOT IN ('Paris') OR isNull(`o`.`doc`.`city`))",
+            "o.doc.city in ('Paris')" to "arrayExists(__wow_in -> ifNull((__wow_in = 'Paris'), 0), [`o`.`doc`.`city`])",
+            "o.doc.city not in ('Paris')" to
+                "(NOT arrayExists(__wow_in -> ifNull((__wow_in = 'Paris'), 0), [`o`.`doc`.`city`]))",
             "o.payload.city != 'Paris'" to "(JSONExtractString(`o`.`payload`, 'city') != 'Paris')",
             // Symmetric null literal comparisons on left or right (and both).
             "null = o.note" to "`o`.`note` IS NULL",
