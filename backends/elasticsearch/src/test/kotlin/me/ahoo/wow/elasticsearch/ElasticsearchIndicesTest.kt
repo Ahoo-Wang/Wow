@@ -16,17 +16,26 @@ package me.ahoo.wow.elasticsearch
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.ErrorResponse
+import co.elastic.clients.elasticsearch._types.HealthStatus
+import co.elastic.clients.elasticsearch._types.Level
 import co.elastic.clients.elasticsearch._types.mapping.TypeMapping
+import co.elastic.clients.elasticsearch.cluster.ElasticsearchClusterAsyncClient
+import co.elastic.clients.elasticsearch.cluster.HealthRequest
+import co.elastic.clients.elasticsearch.cluster.HealthResponse
+import co.elastic.clients.elasticsearch.cluster.health.IndexHealthStats
+import co.elastic.clients.elasticsearch.indices.CreateIndexRequest
 import co.elastic.clients.elasticsearch.indices.ElasticsearchIndicesAsyncClient
 import co.elastic.clients.elasticsearch.indices.GetIndexRequest
 import co.elastic.clients.elasticsearch.indices.GetIndexResponse
 import co.elastic.clients.elasticsearch.indices.GetMappingRequest
 import co.elastic.clients.elasticsearch.indices.GetMappingResponse
+import co.elastic.clients.elasticsearch.indices.IndexState
 import co.elastic.clients.elasticsearch.indices.get_mapping.IndexMappingRecord
 import co.elastic.clients.json.jackson.JacksonJsonpMapper
 import co.elastic.clients.util.ObjectBuilder
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
@@ -36,6 +45,7 @@ import me.ahoo.wow.spi.Ddl
 import org.junit.jupiter.api.Test
 import java.io.StringReader
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.function.Function
 
 /**
@@ -172,6 +182,100 @@ class ElasticsearchIndicesTest {
         }.exceptionOrNull()
         failure.assert().isSameAs(refused)
     }
+
+    @Test
+    fun `ensure returns at once when primaries are active even while a replica is initializing (#10751)`(): Unit =
+        runBlocking {
+            val alias = "wow_snapshot__shop__order"
+            val concrete = ElasticsearchIndices.concreteOf(alias)
+            val mapper = JacksonJsonpMapper()
+            val defined = mapper.jsonProvider().createParser(StringReader(ElasticsearchSnapshotIndex.DEFINITION))
+                .use { parser -> CreateIndexRequest.of { it.withJson(parser, mapper).index(concrete) } }
+            val state = IndexState.of { s ->
+                s.aliases(alias) { it.isWriteIndex(true) }.settings(defined.settings())
+            }
+            val indices = mockk<ElasticsearchIndicesAsyncClient> {
+                every {
+                    get(any<Function<GetIndexRequest.Builder, ObjectBuilder<GetIndexRequest>>>())
+                } returns CompletableFuture.completedFuture(GetIndexResponse.of { it.indices(concrete, state) })
+                every { getMapping(any<GetMappingRequest>()) } returns CompletableFuture.completedFuture(
+                    GetMappingResponse.of { answer ->
+                        answer.mappings(concrete, IndexMappingRecord.of { it.mappings(defined.mappings()!!) })
+                    },
+                )
+            }
+            val captured = mutableListOf<HealthRequest>()
+            val stats = mockk<IndexHealthStats> {
+                every { numberOfShards() } returns 1
+                every { activePrimaryShards() } returns 1
+                every { initializingShards() } returns 1
+                every { unassignedShards() } returns 0
+            }
+            val response = mockk<HealthResponse> {
+                every { indices() } returns mapOf(concrete to stats)
+            }
+            val fnSlot = slot<Function<HealthRequest.Builder, ObjectBuilder<HealthRequest>>>()
+            val cluster = mockk<ElasticsearchClusterAsyncClient> {
+                every { health(capture(fnSlot)) } answers {
+                    captured += fnSlot.captured.apply(HealthRequest.Builder()).build()
+                    CompletableFuture.completedFuture(response)
+                }
+            }
+            val client = mockk<ElasticsearchAsyncClient> {
+                every { indices() } returns indices
+                every { cluster() } returns cluster
+            }
+
+            ElasticsearchIndices(client).ensure(
+                alias,
+                ElasticsearchSnapshotIndex.KIND,
+                ElasticsearchSnapshotIndex.FORMAT,
+                ElasticsearchSnapshotIndex.DEFINITION,
+                Ddl.VALIDATE,
+            ).assert().isEqualTo(ElasticsearchIndices.Ensured.PRESENT)
+
+            captured.assert().hasSize(1)
+            val request = captured.single()
+            request.index().assert().containsExactly(alias)
+            request.level().assert().isEqualTo(Level.Indices)
+            request.waitForStatus().assert().isEqualTo(HealthStatus.Yellow)
+            request.waitForNoInitializingShards().assert().isNull()
+        }
+
+    @Test
+    fun `awaitActive retries while a primary shard is initializing and returns once active (#10751)`(): Unit =
+        runBlocking {
+            val calls = AtomicInteger(0)
+            val captured = mutableListOf<HealthRequest>()
+            val initializing = mockk<IndexHealthStats> {
+                every { numberOfShards() } returns 1
+                every { activePrimaryShards() } returns 0
+                every { initializingShards() } returns 1
+            }
+            val active = mockk<IndexHealthStats> {
+                every { numberOfShards() } returns 1
+                every { activePrimaryShards() } returns 1
+                every { initializingShards() } returns 0
+            }
+            val fnSlot = slot<Function<HealthRequest.Builder, ObjectBuilder<HealthRequest>>>()
+            val cluster = mockk<ElasticsearchClusterAsyncClient> {
+                every { health(capture(fnSlot)) } answers {
+                    captured += fnSlot.captured.apply(HealthRequest.Builder()).build()
+                    val stats = if (calls.incrementAndGet() == 1) initializing else active
+                    CompletableFuture.completedFuture(
+                        mockk<HealthResponse> {
+                            every { indices() } returns mapOf("wow_snapshot__shop__order--1" to stats)
+                        },
+                    )
+                }
+            }
+            val client = mockk<ElasticsearchAsyncClient> { every { cluster() } returns cluster }
+
+            ElasticsearchIndices(client).awaitActive("wow_snapshot__shop__order")
+
+            calls.get().assert().isEqualTo(2)
+            captured.forEach { it.waitForNoInitializingShards().assert().isNull() }
+        }
 
     private companion object {
         const val FORBIDDEN = 403
