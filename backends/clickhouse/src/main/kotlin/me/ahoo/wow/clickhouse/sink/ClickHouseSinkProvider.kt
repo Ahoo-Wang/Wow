@@ -217,7 +217,7 @@ class ClickHouseSinkProvider : SinkProvider {
             ProviderOption.duration("history.ttl", "how long an aggregate type's history keeps a row.")
 
         /** Whether the Sink writes an aggregate type's history; it does unless set false. */
-        private val HISTORY_ENABLED: ProviderOption<Boolean> =
+        internal val HISTORY_ENABLED: ProviderOption<Boolean> =
             ProviderOption.boolean("history.enabled", "whether the Sink writes an aggregate type's history.")
 
         /** The Sink's `ddl` when neither it nor the host (`wow.ddl`) sets one. */

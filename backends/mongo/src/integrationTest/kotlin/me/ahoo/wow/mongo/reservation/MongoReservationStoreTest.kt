@@ -63,12 +63,12 @@ class MongoReservationStoreTest : ReservationStoreSpec() {
         }
     }
 
-    /** Both layouts release candidates of Wow 10 stored in this format's number: a key they hold would look free. */
+    /** Documents without the string `reservation` field would otherwise make a held key look free. */
     @Test
-    fun `reservations as a release candidate wrote them are refused as their collection is opened`(): Unit = runBlocking {
-        val type = AggregateType(MongoLogFixture.newContext("reservation_older"), "user")
+    fun `a reservation document without the reservation text is refused as its collection is opened`(): Unit = runBlocking {
+        val type = AggregateType(MongoLogFixture.newContext("reservation_invalid"), "user")
         val scope = names(type)
-        // This version's own reservation is no such one, to a store that opens the collection after it.
+        // A valid reservation document is accepted when a store opens the collection after it.
         store().replace(scope, scope.digestOf("bob"), null, "row").assert().isTrue()
         store().read(scope, scope.digestOf("bob")).assert().isEqualTo("row")
 
@@ -80,23 +80,23 @@ class MongoReservationStoreTest : ReservationStoreSpec() {
         listOf(
             held("alice").append("key", "alice").owned(),
             held(scope.digestOf("alice")).append("key_digest", scope.digestOf("alice")).owned(),
-        ).forEach { older ->
+        ).forEach { invalid ->
             collection.deleteMany(Document())
-            collection.insertOne(older)
+            collection.insertOne(invalid)
             Ddl.entries.forEach { ddl ->
                 assertThrownBy<IllegalStateException> {
                     runBlocking { store(ddl).replace(scope, scope.digestOf("alice"), null, "row") }
                 }.hasMessageContaining(collection.namespace.collectionName)
-                    .hasMessageContaining("start from an empty database")
+                    .hasMessageContaining("reservation")
                     .hasMessageNotContaining("alice").hasMessageNotContaining(scope.digestOf("alice"))
             }
             collection.countDocuments().assert().isEqualTo(1)
         }
     }
 
-    /** One such document beside this version's, as a restored backup brings: it is refused where it is met. */
+    /** One such document beside valid ones, as a restored backup brings: it is refused where it is met. */
     @Test
-    fun `a reservation as a release candidate wrote it is refused when it is read, after the collection was opened`():
+    fun `a reservation document without the reservation text is refused when it is read, after the collection was opened`():
         Unit = runBlocking {
         val type = AggregateType(MongoLogFixture.newContext("reservation_mixed"), "user")
         val scope = names(type)

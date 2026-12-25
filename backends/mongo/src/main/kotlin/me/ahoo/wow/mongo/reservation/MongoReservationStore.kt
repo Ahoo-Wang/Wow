@@ -196,14 +196,13 @@ class MongoReservationStore(
             Document(T, scope.tenantId).append(N, scope.namespace).append(K, digest)
 
         /**
-         * The text of [document] in [reservations]. Refuses one a release candidate of Wow 10 wrote, in this format's
-         * number, its owner and holds as fields, or its key as text: a key such a one holds would look free.
+         * The text of [document] in [reservations]. Refuses a document that lacks a string `$RESERVATION` field, which
+         * would otherwise make a held key look free.
          */
         fun textOf(reservations: MongoCollection<Document>, document: Document): String =
             checkNotNull(document[RESERVATION] as? String) {
-                "The collection ${reservations.namespace.collectionName} holds reserved keys as a release candidate of " +
-                    "Wow 10 wrote them, without the text `$RESERVATION`. What a release candidate stored is not " +
-                    "carried over: start from an empty database."
+                "The collection ${reservations.namespace.collectionName} contains a reservation document without a " +
+                    "string `$RESERVATION` field."
             }
     }
 }

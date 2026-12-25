@@ -167,7 +167,7 @@ class ReservationRowTest {
             "null",
             "{}",
             """{"holds":[]}""",
-            // The row a release candidate of Wow 10 stored.
+            // An unrecognized JSON object with neither conf nor holds.
             """{"owner":"u-1","expiresAt":null,"version":3,"digest":"$digest"}""",
             """{"conf":null,"holds":[{$hold}]}""",
             """{"conf":"u-1"}""",

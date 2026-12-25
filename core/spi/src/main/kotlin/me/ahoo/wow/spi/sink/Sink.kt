@@ -163,8 +163,8 @@ interface SinkCheckpoints {
     fun processorOf(type: AggregateType, sinkType: String): String? = null
 
     /**
-     * Explicit value of the ClickHouse sink's `history.enabled` setting for [type] on this node, or `null` when the
-     * setting is not configured on this node.
+     * Explicit value of the per-aggregate setting [key] configured for [type] on the sink of [sinkType] on this node
+     * (under `wow.aggregates.[<context>.<aggregate>].sinks.<sinkType>.<key>`), or `null` when unset or blank.
      */
-    fun clickHouseHistory(type: AggregateType): Boolean? = null
+    fun settingOf(type: AggregateType, sinkType: String, key: String): String? = null
 }

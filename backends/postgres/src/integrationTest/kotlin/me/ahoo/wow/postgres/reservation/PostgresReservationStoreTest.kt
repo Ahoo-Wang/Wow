@@ -61,8 +61,7 @@ class PostgresReservationStoreTest : ReservationStoreSpec() {
 
     /** A key such a table holds would otherwise look free, or fail as a statement no operator can place. */
     @Test
-    fun `reservations as a release candidate wrote them, in the format's own number, are refused by every call`():
-        Unit = runBlocking {
+    fun `a table missing the reservation column is refused by every call`(): Unit = runBlocking {
         val type = AggregateType(PostgresFixture.newContext("reservation"), "user")
         val scope = names(type)
         touch(PostgresReservationStore(PostgresFixture.dataSource), type)

@@ -73,7 +73,12 @@ class ClickHouseRemovedTableIntegrationTest {
 
         override fun processorOf(type: AggregateType, sinkType: String): String? = processor.get()
 
-        override fun clickHouseHistory(type: AggregateType): Boolean = history.get()
+        override fun settingOf(type: AggregateType, sinkType: String, key: String): String? =
+            if (sinkType == ClickHouseSinkProvider.TYPE && key == ClickHouseSinkProvider.HISTORY_ENABLED.key) {
+                history.get().toString()
+            } else {
+                null
+            }
     }
 
     private fun datasetFor(table: String, deduplicate: String? = null): QueryDataset =
