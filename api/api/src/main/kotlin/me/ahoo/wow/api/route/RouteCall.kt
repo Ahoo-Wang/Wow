@@ -71,9 +71,23 @@ interface RouteCall {
      * A request that names no request id of its own takes one derived from the route, [caller], [tenantId] and [scope],
      * [requestId], and its target with its place among the call's requests to that target, whichever caller it is sent
      * as (#8973): a call retried under its request id sends the same commands under the same ids, which their
-     * aggregates answer with their first commits. So the handler sends in a fixed order the commands of one type to one
-     * aggregate, and those of one type whose request names no aggregate (one whose body names it, or a creation). A
-     * [caller] with no subject takes new ids, as does a command sent to a peer in user mode.
+     * aggregates answer with their first commits.
+     *
+     * That holds only while each request names the aggregate it named in the first call, or again names none, and sends
+     * the same command type (#10899). Otherwise the retry takes another id and commits on two aggregates, such as when
+     * a query finds another one by then, or on one aggregate twice, such as when a first call that named none created
+     * an aggregate and a query finds that one at the retry. There are two ways to keep the id:
+     *
+     * - The handler finds a target by something that is the same at the retry, whoever may change it, such as an id the
+     *   caller gives. A query another request can move before the retry is not that.
+     * - It names no aggregate and leaves the target to a `CommandTransformer`, for a command this service admits or
+     *   sends to a peer over HTTP in service mode: admission answers the retry with its first commit, within the
+     *   transformer's rules. A command sent over a peer's command topic runs no transformer: with no aggregate id, one
+     *   that creates no aggregate is refused as malformed, and a creation gets a new aggregate.
+     *
+     * The handler sends in a fixed order the commands of one type to one aggregate, and those of one type whose request
+     * names no aggregate (one whose body names it, one a transformer finds it for, or a creation). A [caller] with no
+     * subject takes new ids, as does a command sent to a peer in user mode.
      */
     val commands: CommandClient
 

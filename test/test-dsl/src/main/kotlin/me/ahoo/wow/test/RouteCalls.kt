@@ -58,7 +58,10 @@ import java.util.concurrent.CopyOnWriteArrayList
  *
  * A command it sends with no request id of its own takes one derived from [requestId], as a node's call does (#8973):
  * a call is one `routeCall`, so a test that calls a handler again under the same request id, as a retrying caller
- * would, builds another with that id, and sees the same commands sent under the same ids.
+ * would, builds another with that id, and sees each command sent under the same id while its request names the
+ * aggregate it named in the first call, or again names none, and sends the same command type. Any other takes another
+ * id, with which a node commits on two aggregates, or on one aggregate twice, such as when the first call named none
+ * and created the aggregate the retry names (#10899).
  *
  * Left at a default: the anonymous caller ([Caller.ANONYMOUS]), its own tenant and scope, the request id
  * `request-1`, and neither queries nor commands. A handler that reads or sends then fails the test, naming what to
@@ -137,8 +140,9 @@ private class TestRouteCall(
 
     /**
      * The request ids of the commands the call sends with none of their own, derived from [requestId] as a node derives
-     * them (#8973): a test calling a handler twice with one request id sees it send the same ids. The call names no
-     * route, so they are not the ids a node gives the same call.
+     * them (#8973): a test calling a handler twice with one request id sees it send the same ids while each request
+     * names the same aggregate, or again none (#10899). The call names no route, so they are not the ids a node gives
+     * the same call.
      */
     private val requests = RouteCallRequests("", caller, target, requestId)
 
@@ -235,7 +239,7 @@ class AnsweringCommandClient internal constructor(
      * [request] as a call, kept in [calls]. Sent while a decide function decides, a request that gives no id takes the
      * one a node's client gives it ([requestIdOf]): its command's next call, the same at every attempt, a call that
      * changes at a later attempt failing the command as on a node. Sent through a route call's commands ([routeCall]),
-     * it takes the call's next id, the same for every call of one request id and caller (#8973).
+     * it takes the call's next id for its target, the same for every call of one request id and caller (#8973).
      */
     private suspend fun take(request: CommandRequest<*>): CommandCall =
         CommandCall(caller, request, currentCoroutineContext().requestIdOf(request)).also { taken += it }
