@@ -323,13 +323,15 @@ internal object DatasetBinder {
             } else {
                 setOf(join.alias) + unnests.values.filter { it.rootSourceAlias == join.alias }.map { it.alias }
             }
+            val rollup = rollups[join.alias]
+            var badRollupKeyFound = false
             val rights = mutableListOf<DatasetExpression.Ref>()
             val keys = join.on.mapNotNull { key ->
                 val left = ref(key.left, joined, what)
                 val right = ref(key.right, rightScope, what)?.also { rights += it }
-                val badRollupKey = right != null && rollups[right.alias]?.keyByName(right.column) == null &&
-                    right.alias in rollups
+                val badRollupKey = right != null && rollup != null && rollup.keyByName(right.column) == null
                 if (badRollupKey) {
+                    badRollupKeyFound = true
                     problems += "$what keys on ${key.right}: a rollup join key must be a groupBy key."
                     null
                 } else if (left != null && right != null) {
@@ -358,7 +360,21 @@ internal object DatasetBinder {
                 }
             }
             val effectiveAllowUnmatched = join.kind == DatasetJoinKind.LEFT && join.allowUnmatched
-            if (source != null && keys.size == join.on.size && subject != null) {
+            val joinBound = subject != null && source != null && keys.size == join.on.size
+            if (join.alias !in joined) {
+                DatasetRollupJoinGuard.checkJoinKeys(
+                    what = what,
+                    rollup = rollup,
+                    join = join,
+                    definition = definition,
+                    rights = rights,
+                    badRollupKeyFound = badRollupKeyFound,
+                    joinBound = joinBound,
+                    problems = problems,
+                    approvals = approvals,
+                )
+            }
+            if (joinBound) {
                 tenantProblem(source, keys, aliases, rollups, subject)?.let { problems += "$what $it" }
                 val sensitive = sensitiveRefs(keys.flatMap { listOf(it.first, it.second) }, aliases, unnests, rollups)
                 if (effectiveMode == JoinAccessMode.REFERENCE_ONLY) {

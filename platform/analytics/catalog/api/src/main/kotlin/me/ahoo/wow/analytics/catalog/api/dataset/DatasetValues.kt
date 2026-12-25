@@ -79,8 +79,10 @@ data class DatasetRollupMetric(
 /**
  * Pre-aggregates a 1:N source [sourceId] under [alias] (`SELECT groupBy..., metrics... FROM source [ARRAY JOIN ...]
  * [WHERE ...] GROUP BY ...`) before joining onto the primary table so 1:N relationships do not fan out primary-table
- * metrics. Optional [unnests] expand JSON arrays inside the rollup with inner `ARRAY JOIN` so empty arrays do not
- * create empty groups.
+ * metrics when joined on every [groupBy] key. Leaving out one or more [groupBy] keys in the join repeats subject rows:
+ * it is refused unless [DatasetDefinition.identity] is omitted or references every omitted key, and requires
+ * publication approval. Optional [unnests] expand JSON arrays inside the rollup with inner `ARRAY JOIN` so empty
+ * arrays do not create empty groups.
  */
 data class DatasetRollup(
     val alias: String,

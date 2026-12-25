@@ -206,9 +206,11 @@ class DatasetExposureTest {
                     on = listOf(DatasetJoinKey("o.tenant", "w.tenant"), DatasetJoinKey("o.member_id", "w.member")),
                     kind = DatasetJoinKind.LEFT,
                 ),
+                identity = null,
             ),
             "The rollup w metric last aggregates sensitive values [w.phone (DISPLAY)].",
             "The rollup w filter 1 reads the sensitive values [w.phone (DISPLAY)].",
+            "The join of w leaves out the rollup's groupBy keys [phone], which repeats the subject's rows.",
             "The rollup w groupBy phone reads the sensitive values [w.phone (DISPLAY)].",
         ),
         Stored(

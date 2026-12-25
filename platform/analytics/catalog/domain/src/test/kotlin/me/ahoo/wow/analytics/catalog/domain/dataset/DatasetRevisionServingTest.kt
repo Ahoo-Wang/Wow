@@ -172,6 +172,7 @@ class DatasetRevisionServingTest {
         joins = DEFINITION.joins +
             DatasetJoin("w", on = listOf(DatasetJoinKey("o.region", "w.code")), accessMode = mode),
         columns = DEFINITION.columns.filter { it.name != "region" },
+        identity = null,
     )
 
     /** Reads the regions without the policy of their rows, and shows one of their values. */
@@ -198,6 +199,7 @@ class DatasetRevisionServingTest {
             on = listOf(DatasetJoinKey("o.tenant", "w.tenant"), DatasetJoinKey("o.member_id", "w.phone")),
             accessMode = REFERENCE_ONLY,
         ),
+        identity = null,
     )
 
     /** Sums a conditional expression inside a REFERENCE_ONLY rollup while one input vanishes and another is marked. */

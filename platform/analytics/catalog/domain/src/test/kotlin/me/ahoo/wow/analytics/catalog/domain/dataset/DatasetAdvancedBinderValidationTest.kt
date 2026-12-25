@@ -419,8 +419,10 @@ class DatasetAdvancedBinderValidationTest {
         val joined = listOf(onTenant, DatasetJoinKey("o.aggregate_id", "p.order_id"))
         val order = DatasetRollupKey("order_id", "p.order_id")
         reasons(rolledUp(listOf(tenantKey, order), joined)).assert().isEmpty()
-        reasons(rolledUp(listOf(tenantKey, order, cardKey), joined)).assert()
-            .containsExactly("The rollup p groupBy card reads the sensitive values [p.card (DISPLAY)].")
+        reasons(rolledUp(listOf(tenantKey, order, cardKey), joined)).assert().containsExactly(
+            "The join of p leaves out the rollup's groupBy keys [card], which repeats the subject's rows.",
+            "The rollup p groupBy card reads the sensitive values [p.card (DISPLAY)].",
+        )
         // A key its join names already is not named twice; another key of the same value is.
         val onCard = listOf(onTenant, DatasetJoinKey("o.aggregate_id", "p.card"))
         val join = "The join of p keys on the sensitive values [p.card (DISPLAY)]."
@@ -450,8 +452,11 @@ class DatasetAdvancedBinderValidationTest {
                 ),
             ),
         )
-        reasons(two).assert()
-            .containsExactly(join, "The rollup q groupBy card reads the sensitive values [q.card (DISPLAY)].")
+        reasons(two).assert().containsExactly(
+            join,
+            "The join of q leaves out the rollup's groupBy keys [card], which repeats the subject's rows.",
+            "The rollup q groupBy card reads the sensitive values [q.card (DISPLAY)].",
+        )
     }
 
     @Test
