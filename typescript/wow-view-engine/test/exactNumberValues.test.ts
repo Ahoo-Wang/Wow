@@ -14,7 +14,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { compareNumbers, doubleHolds } from '../src/model/values.js';
+import {
+  compareNumbers,
+  doubleHolds,
+  isExactNumberText,
+} from '../src/model/values.js';
 import { readNumber } from '../src/filter/values.js';
 import {
   asciiDigits,
@@ -193,8 +197,13 @@ describe('the digits box of an integer field', () => {
     expect(exactValueOf('007')).toBe(7);
     expect(exactValueOf('-0042')).toBe(-42);
     expect(exactValueOf('9007199254740993')).toBe('9007199254740993');
-    expect(exactValueOf('9'.repeat(300))).toBe('9'.repeat(300));
-    expect(exactValueOf('9'.repeat(301))).toBeUndefined();
+    expect(exactValueOf('9'.repeat(400))).toBe('9'.repeat(400));
+    expect(exactValueOf('9'.repeat(401))).toBeUndefined();
+    expect(isExactNumberText(`0.${'0'.repeat(349)}1`)).toBe(true);
+    expect(isExactNumberText(`0.${'0'.repeat(399)}1`)).toBe(true);
+    expect(isExactNumberText(`0.${'0'.repeat(400)}1`)).toBe(false);
+    expect(isExactNumberText(`1${'0'.repeat(399)}`)).toBe(true);
+    expect(isExactNumberText(`1${'0'.repeat(400)}`)).toBe(false);
   });
 });
 

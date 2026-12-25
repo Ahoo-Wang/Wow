@@ -925,3 +925,289 @@ describe('Manifest $defs walks by JSON Schema keyword position (#8727)', () => {
     expect(typesTs).not.toContain('WithLiteralInput');
   });
 });
+
+describe('readOnly and required resolution through $ref and sibling allOf parts', () => {
+  const dirs: string[] = [];
+  afterAll(() => removeDirectories(dirs));
+
+  it('resolves readOnly through $ref, chained $ref, allOf, and single non-null anyOf/oneOf with cycle safety', () => {
+    const types = new SchemaTypes({
+      'a.Computed': { type: 'string', readOnly: true },
+      'a.Alias': ref('a.Computed'),
+      'a.Plain': { type: 'string' },
+      'a.LoopA': ref('a.LoopB'),
+      'a.LoopB': ref('a.LoopA'),
+      'a.Holder': {
+        type: 'object',
+        required: [
+          'direct',
+          'viaRef',
+          'viaChain',
+          'viaAllOf',
+          'viaNullable',
+          'viaOneOf',
+          'mixed',
+          'loop',
+          'plain',
+        ],
+        properties: {
+          direct: { type: 'string', readOnly: true },
+          viaRef: ref('a.Computed'),
+          viaChain: ref('a.Alias'),
+          viaAllOf: { allOf: [ref('a.Plain'), { readOnly: true }] },
+          viaNullable: { anyOf: [ref('a.Computed'), { type: 'null' }] },
+          viaOneOf: {
+            oneOf: [{ type: ['null'] }, { type: 'string', readOnly: true }],
+          },
+          mixed: { anyOf: [ref('a.Computed'), { type: 'integer' }] },
+          loop: ref('a.LoopA'),
+          plain: ref('a.Plain'),
+        },
+      },
+    });
+    types.name(
+      ['a.Computed', 'a.Alias', 'a.Plain', 'a.LoopA', 'a.LoopB', 'a.Holder'],
+      new Set(),
+    );
+
+    expect(types.inputsOf(['a.Computed', 'a.Plain', 'a.Holder'])).toEqual([
+      'a.Holder',
+    ]);
+    expect([...types.required(types.schemaOf('a.Holder')!, 'output')]).toEqual([
+      'direct',
+      'viaRef',
+      'viaChain',
+      'viaAllOf',
+      'viaNullable',
+      'viaOneOf',
+      'mixed',
+      'loop',
+      'plain',
+    ]);
+    expect([...types.required(types.schemaOf('a.Holder')!, 'input')]).toEqual([
+      'mixed',
+      'loop',
+      'plain',
+    ]);
+
+    const outputProps = types.properties(
+      types.schemaOf('a.Holder')!,
+      'a.Holder',
+      'output',
+    );
+    const inputProps = types.properties(
+      types.schemaOf('a.Holder')!,
+      'a.Holder',
+      'input',
+    );
+    for (const name of [
+      'direct',
+      'viaRef',
+      'viaChain',
+      'viaAllOf',
+      'viaNullable',
+      'viaOneOf',
+    ]) {
+      expect(outputProps.find(p => p.name === name)).toMatchObject({
+        readonly: true,
+        optional: false,
+      });
+      expect(inputProps.find(p => p.name === name)).toMatchObject({
+        readonly: true,
+        optional: true,
+      });
+    }
+    for (const name of ['mixed', 'loop', 'plain']) {
+      expect(inputProps.find(p => p.name === name)?.readonly).toBeUndefined();
+      expect(inputProps.find(p => p.name === name)?.optional).toBe(false);
+    }
+  });
+
+  it('resolves required across $ref and sibling allOf parts while dropping read-only names in inputs', () => {
+    const defs: Record<string, JsonSchema> = {
+      'a.Product': {
+        type: 'object',
+        properties: {
+          code: { type: 'string' },
+          searchCode: { type: 'string', readOnly: true },
+        },
+      },
+      'a.BesideRef': {
+        ...ref('a.Product'),
+        required: ['code', 'searchCode'],
+      },
+      'a.AllOfRef': {
+        allOf: [ref('a.Product'), { required: ['code', 'searchCode'] }],
+      },
+      'a.InlineAllOf': {
+        allOf: [
+          {
+            type: 'object',
+            properties: {
+              code: { type: 'string' },
+              searchCode: { type: 'string', readOnly: true },
+            },
+          },
+          { required: ['code', 'searchCode'] },
+        ],
+      },
+    };
+    const types = new SchemaTypes(defs);
+    types.name(Object.keys(defs), new Set());
+
+    for (const key of ['a.BesideRef', 'a.AllOfRef', 'a.InlineAllOf']) {
+      expect(
+        [...types.required(defs[key], 'output')].sort(),
+        `${key} output`,
+      ).toEqual(['code', 'searchCode']);
+      expect(
+        [...types.required(defs[key], 'input')].sort(),
+        `${key} input`,
+      ).toEqual(['code']);
+    }
+
+    expect(types.type(defs['a.InlineAllOf'], 'a.InlineAllOf', 'output')).toBe(
+      '{ code: string; readonly searchCode: string } & unknown',
+    );
+    expect(types.type(defs['a.InlineAllOf'], 'a.InlineAllOf', 'input')).toBe(
+      '{ code: string; readonly searchCode?: string } & unknown',
+    );
+  });
+
+  it('preserves EXISTING_PROPERTY discriminator requiredness while leaving defaultImpl optional in inputs', () => {
+    const percent: JsonSchema = {
+      allOf: [
+        {
+          type: 'object',
+          properties: {
+            kind: { type: 'string', readOnly: true },
+            percent: { type: 'integer' },
+          },
+          required: ['kind', 'percent'],
+        },
+        {
+          type: 'object',
+          properties: { kind: { const: 'percent' } },
+          required: ['kind'],
+        },
+      ],
+    };
+    const standardDefault: JsonSchema = {
+      allOf: [
+        {
+          type: 'object',
+          properties: {
+            kind: { type: 'string', readOnly: true },
+            days: { type: 'integer' },
+          },
+          required: ['kind', 'days'],
+        },
+        {
+          type: 'object',
+          properties: { kind: { const: 'standard' } },
+        },
+      ],
+    };
+    const types = new SchemaTypes({
+      'a.Percent': percent,
+      'a.Standard': standardDefault,
+    });
+
+    expect([...types.required(percent, 'input')].sort()).toEqual([
+      'kind',
+      'percent',
+    ]);
+    expect(types.type(percent, 'a.Percent', 'output')).toBe(
+      "{ readonly kind: string; percent: number } & { kind: 'percent' }",
+    );
+    expect(types.type(percent, 'a.Percent', 'input')).toBe(
+      "{ readonly kind?: string; percent: number } & { kind: 'percent' }",
+    );
+
+    expect([...types.required(standardDefault, 'input')]).toEqual(['days']);
+    expect(types.type(standardDefault, 'a.Standard', 'input')).toBe(
+      "{ readonly kind?: string; days: number } & { kind?: 'standard' }",
+    );
+  });
+
+  it('generates compiling input types for $ref-resolved readOnly properties and EXISTING_PROPERTY subtypes', async () => {
+    const doc = manifest(
+      {
+        commands: [
+          {
+            name: 'Submit',
+            schema: schema('a.Submit'),
+            routes: [{ method: 'POST', path: '/probe/thing/submit' }],
+          },
+        ],
+      },
+      {
+        'a.ComputedCode': { type: 'string', readOnly: true },
+        'a.Submit': {
+          type: 'object',
+          required: ['code', 'discount', 'shipping'],
+          properties: {
+            code: ref('a.ComputedCode'),
+            discount: {
+              anyOf: [
+                {
+                  allOf: [
+                    {
+                      type: 'object',
+                      properties: {
+                        kind: { type: 'string', readOnly: true },
+                        percent: { type: 'integer' },
+                      },
+                      required: ['kind', 'percent'],
+                    },
+                    {
+                      type: 'object',
+                      properties: { kind: { const: 'percent' } },
+                      required: ['kind'],
+                    },
+                  ],
+                },
+              ],
+            },
+            shipping: {
+              anyOf: [
+                {
+                  allOf: [
+                    {
+                      type: 'object',
+                      properties: {
+                        kind: { type: 'string', readOnly: true },
+                        days: { type: 'integer' },
+                      },
+                      required: ['kind', 'days'],
+                    },
+                    {
+                      type: 'object',
+                      properties: { kind: { const: 'standard' } },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      },
+    );
+    const { exitCode, output, logger, errors } = await generateCold(doc, dirs);
+    expect(exitCode).toBe(0);
+    expect(errors).toEqual([]);
+    expect(logger.warnings).toEqual([]);
+    expect(typeCheck(output, BUNDLER_OPTIONS)).toEqual([]);
+
+    const typesTs = readFileSync(join(output, 'probe', 'types.ts'), 'utf8');
+    expect(typesTs).toContain('readonly code: ComputedCode;');
+    expect(typesTs).toContain('export interface SubmitInput {');
+    expect(typesTs).toContain('readonly code?: ComputedCode;');
+    expect(typesTs).toContain(
+      "{ readonly kind?: string; percent: number; } & { kind: 'percent'; }",
+    );
+    expect(typesTs).toContain(
+      "{ readonly kind?: string; days: number; } & { kind?: 'standard'; }",
+    );
+  });
+});

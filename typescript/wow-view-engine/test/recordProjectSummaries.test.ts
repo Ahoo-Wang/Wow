@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { parseJson } from '@ahoo-wang/wow-client';
 import {
   AggregationMetricType,
   AggregationFunction,
@@ -24,6 +25,7 @@ import {
   type RecordViewConfig,
 } from '../src/index.js';
 import { pageSummaries, projectSummaries } from '../src/record/summaries.js';
+import { formatNumber } from '../src/runtime/reading/numbers.js';
 
 function definition(
   overrides: Partial<DataViewDefinition> = {},
@@ -317,6 +319,67 @@ describe('projectSummaries', () => {
     expect(
       ask([{ amount: '1.0000000000000000' }, { amount: '1.0000000000000001' }]),
     ).toEqual(['1.0000000000000000', '1.0000000000000001']);
+  });
+
+  it('includes small scientific-notation decimals normalized by wow-client in page sums, averages and formatting', () => {
+    const wire =
+      '[{"id":"d-1","amount":1E-7},{"id":"d-2","amount":0E-8},{"id":"d-3","amount":1.2300E-8}]';
+    const rows = parseJson(wire, {
+      '*': { amount: true },
+    }) as { id: string; amount: string }[];
+    expect(rows.map(row => row.amount)).toEqual([
+      '0.0000001',
+      '0.00000000',
+      '0.000000012300',
+    ]);
+
+    const summaryConfig = config({
+      summaries: [
+        { field: 'amount', function: AggregationFunction.SUM },
+        { field: 'amount', function: AggregationFunction.AVG },
+        { field: 'amount', function: AggregationFunction.MIN },
+        { field: 'amount', function: AggregationFunction.MAX },
+      ],
+    });
+    const projected = projectSummaries(definition(), summaryConfig, {
+      scope: 'page',
+      rows,
+    });
+    const expectedSum = 0.0000001123;
+    const expectedAvg = expectedSum / 3;
+    expect(projected.cells.map(cell => cell.value)).toEqual([
+      expectedSum,
+      expectedAvg,
+      '0.00000000',
+      '0.0000001',
+    ]);
+
+    const total = projectSummaries(definition(), summaryConfig, {
+      scope: 'total',
+      result: [{ amount_sum: 0, amount_avg: 0, amount_min: 0, amount_max: 0 }],
+    });
+    const paged = pageSummaries(
+      total.cells,
+      rows.map(data => ({ key: data.id, data })),
+    );
+    expect(paged.cells.map(cell => cell.value)).toEqual([
+      expectedSum,
+      expectedAvg,
+      '0.00000000',
+      '0.0000001',
+    ]);
+
+    // Formatted cleanly without raw exponent notation.
+    expect(
+      formatNumber(rows[0]!.amount as `${number}`, undefined, 'en-US'),
+    ).toBe('0.0000001');
+    expect(
+      formatNumber(rows[1]!.amount as `${number}`, undefined, 'en-US'),
+    ).toBe('0');
+    expect(
+      formatNumber(rows[2]!.amount as `${number}`, undefined, 'en-US'),
+    ).toBe('0.0000000123');
+    expect(formatNumber(expectedSum, undefined, 'en-US')).toBe('0.0000001123');
   });
 
   it('returns an empty row when the config asks for no summary', () => {

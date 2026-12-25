@@ -104,6 +104,55 @@ describe("whether a command's body is defaulted to {}", () => {
       defaulted({ 'a.Body': { anyOf: [{ type: 'string' }, object()] } }),
     ).toBe(true);
   });
+
+  it('defaults when the only required properties are readOnly through $ref or sibling allOf, but not for a required discriminator', () => {
+    expect(
+      defaulted({
+        'a.Computed': { type: 'string', readOnly: true },
+        'a.Body': {
+          type: 'object',
+          properties: { id: ref('a.Computed') },
+          required: ['id'],
+        },
+      }),
+    ).toBe(true);
+    expect(
+      defaulted({
+        'a.Base': {
+          type: 'object',
+          properties: { computed: { type: 'string', readOnly: true } },
+        },
+        'a.Body': { ...ref('a.Base'), required: ['computed'] },
+      }),
+    ).toBe(true);
+    expect(
+      defaulted({
+        'a.Base': {
+          type: 'object',
+          properties: { computed: { type: 'string', readOnly: true } },
+        },
+        'a.Body': { allOf: [ref('a.Base'), { required: ['computed'] }] },
+      }),
+    ).toBe(true);
+    expect(
+      defaulted({
+        'a.Body': {
+          allOf: [
+            {
+              type: 'object',
+              properties: { kind: { type: 'string', readOnly: true } },
+              required: ['kind'],
+            },
+            {
+              type: 'object',
+              properties: { kind: { const: 'x' } },
+              required: ['kind'],
+            },
+          ],
+        },
+      }),
+    ).toBe(false);
+  });
 });
 
 describe("a command's former names", () => {

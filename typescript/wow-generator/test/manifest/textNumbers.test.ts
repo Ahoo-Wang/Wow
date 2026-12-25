@@ -734,7 +734,7 @@ const SHARED = JSON.parse(
 ) as {
   schema: unknown;
   $defs: Record<string, unknown>;
-  cases: { name: string; value: unknown; json: string }[];
+  cases: { name: string; value: unknown; parsed?: unknown; json: string }[];
 };
 
 describe('the cases shared with the tools', () => {
@@ -759,10 +759,10 @@ describe('the cases shared with the tools', () => {
       : each(marks.members);
   }
 
-  it.each(SHARED.cases)('marks $name', ({ value, json }) => {
+  it.each(SHARED.cases)('marks $name', ({ value, parsed, json }) => {
     const marks = written(model!);
     expect(stringifyJson(value, marks)).toBe(json);
-    expect(parseJson(json, marks)).toEqual(value);
+    expect(parseJson(json, marks)).toEqual(parsed ?? value);
   });
 });
 
