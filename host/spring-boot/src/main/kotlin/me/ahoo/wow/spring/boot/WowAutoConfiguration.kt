@@ -212,7 +212,7 @@ class WowAutoConfiguration {
     /** The scope the routes stream their answers in, cancelled once the node and the internal port have stopped. */
     @Bean
     @InternalWowApi
-    fun wowRoutesScope(): RoutesScope = RoutesScope()
+    fun wowRoutesScope(node: ServiceNode): RoutesScope = RoutesScope(node.fatals)
 
     /**
      * Whether the node runs for development (a profile of `wow.dev-profiles`, and nothing else): the one exemption of

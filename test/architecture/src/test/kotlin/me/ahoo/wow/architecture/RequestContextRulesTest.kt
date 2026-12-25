@@ -48,6 +48,7 @@ class RequestContextRulesTest {
                 suspend fun half() = scope.produce(currentCoroutineContext()[ReactorContext] ?: Empty) { send(1) }
                 suspend fun none() = scope
                     .async { 1 }.await()
+                suspend fun recorded() = scope.asyncRecorded { 1 }.await()
                 fun routes() = path("/orders/**") { scope?.launch { work() } }
                 /** A comment that would end one opened in the string above. */
                 suspend fun inline() = CoroutineScope(Dispatchers.IO).launch { work() }
@@ -69,6 +70,7 @@ class RequestContextRulesTest {
             .containsExactly(
                 "half: produce",
                 "none: async",
+                "recorded: asyncRecorded",
                 "routes: launch",
                 "inline: launch",
                 "global: launch",

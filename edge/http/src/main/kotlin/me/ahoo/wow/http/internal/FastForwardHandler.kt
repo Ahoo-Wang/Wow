@@ -34,6 +34,7 @@ import me.ahoo.wow.runtime.cluster.ForwardCommand
 import me.ahoo.wow.runtime.cluster.ForwardReply
 import me.ahoo.wow.runtime.cluster.Refusal
 import me.ahoo.wow.runtime.cluster.UnknownFormatException
+import me.ahoo.wow.runtime.health.NodeFatals
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import reactor.core.publisher.Mono
@@ -44,7 +45,7 @@ import java.io.ByteArrayOutputStream
 
 /**
  * Direct Reactor Netty handler for `POST /wow/internal/forward`: bypasses Spring WebFlux's `RouterFunction` /
- * `ServerWebExchange` / `DataBuffer` stack and the extra `scope.async { ... }.await()` hop while keeping identical
+ * `ServerWebExchange` / `DataBuffer` stack and the extra `scope.asyncRecorded { ... }.await()` hop while keeping identical
  * `Wow-Service` authorization, `maxMessageSize` / `Content-Length` refusals, detached execution in [scope], and
  * zero-secret malformed logging (#8115).
  */
@@ -136,7 +137,11 @@ class FastForwardHandler(
             } catch (cancelled: CancellationException) {
                 sink.error(cancelled)
             } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
-                sink.error(failure)
+                try {
+                    NodeFatals.recordIfFatal(coroutineContext, failure)
+                } finally {
+                    sink.error(failure)
+                }
             }
         }
     }

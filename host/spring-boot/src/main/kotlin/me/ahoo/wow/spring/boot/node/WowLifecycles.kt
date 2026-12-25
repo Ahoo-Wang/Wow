@@ -22,8 +22,10 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.http.internal.InternalPort
 import me.ahoo.wow.http.query.QueryStreams
+import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.wait.WaitOptions
+import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.query.QueryIndexesLifecycle
 import me.ahoo.wow.spring.boot.store.HostBackends
@@ -160,13 +162,17 @@ class QueryStreamsLifecycle(private val streams: QueryStreams) : SmartLifecycle 
 }
 
 /**
- * The scope the HTTP routes, public and internal, produce their streamed answers in, apart from the requests: cancelled
- * once the node and the internal port have stopped, so a stream still open then ends instead of outliving the node.
+ * The scope the HTTP routes, public and internal, produce their streamed answers and run detached forwards in, apart
+ * from the requests: cancelled once the node and the internal port have stopped, so a stream still open then ends
+ * instead of outliving the node, and carrying [fatals] (`Component.NODE`, `"routes"`) so fatal [VirtualMachineError]s
+ * escaping detached route work make the node fatal (#11179).
  */
 @InternalWowApi
-class RoutesScope : SmartLifecycle {
+class RoutesScope(fatals: NodeFatals = NodeFatals.NONE) : SmartLifecycle {
     /** The routes' scope. */
-    val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val scope: CoroutineScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + fatals.contextOf(Component.NODE, "routes"),
+    )
 
     @Volatile
     private var running = false

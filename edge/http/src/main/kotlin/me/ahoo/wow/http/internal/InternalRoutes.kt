@@ -17,7 +17,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitSignal
@@ -38,6 +37,7 @@ import me.ahoo.wow.runtime.cluster.ForwardCommand
 import me.ahoo.wow.runtime.cluster.ForwardReply
 import me.ahoo.wow.runtime.cluster.Refusal
 import me.ahoo.wow.runtime.cluster.UnknownFormatException
+import me.ahoo.wow.runtime.health.asyncRecorded
 import me.ahoo.wow.runtime.wait.WaitRegistry
 import org.springframework.core.io.buffer.DataBufferLimitException
 import org.springframework.http.HttpStatus
@@ -112,8 +112,8 @@ private fun routes(
             logger.warn { "Refused a forward on ${request.path()}: ${unknown.message}" }
             return@post refused(Refusal.UNKNOWN_FORMAT)
         }
-        val reply = scope.async { forward.forward(command) }.await()
-        jsonBytesResponse(HttpStatus.OK, ClusterCodec.encode(reply))
+        val reply = scope.asyncRecorded { ClusterCodec.encode(forward.forward(command)) }.await()
+        jsonBytesResponse(HttpStatus.OK, reply)
     }
     post(InternalHttp.PARKED_PATH) { handleParked(it, forward, scope, service) }
     post(InternalHttp.SIGNALS_PATH) { request ->
@@ -159,7 +159,7 @@ private suspend fun handleParked(
             "The body holds a parked notification of a format this node does not read: ${unknown.message}",
         )
     }
-    scope.async { forward.parked(notification) }.await()
+    scope.asyncRecorded { forward.parked(notification) }.await()
     return ServerResponse.noContent().buildAndAwait()
 }
 
