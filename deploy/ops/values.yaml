@@ -37,6 +37,32 @@ config:
   # The public port sits behind the CoSec gateway (enforced by networkPolicy.public), which overwrites
   # X-Forwarded-For with the client's address.
   SERVER_REQUEST_HEADER_FORWARDED_STRATEGY: web-server
+# Contexts whose static topologies ops polls from GET /wow/manifest on each service's internal port every 5 minutes
+# (rendered as SPRING_APPLICATION_JSON so hyphenated context keys keep their hyphens).
+settings:
+  wow:
+    peers:
+      eshop-catalog:
+        contract: manifest
+        url: http://eshop-catalog-service-cluster:9091
+      eshop-basket:
+        contract: manifest
+        url: http://eshop-basket-service-cluster:9092
+      eshop-ordering:
+        contract: manifest
+        url: http://eshop-ordering-service-cluster:9093
+      eshop-inventory:
+        contract: manifest
+        url: http://eshop-inventory-service-cluster:9094
+      eshop-payment:
+        contract: manifest
+        url: http://eshop-payment-service-cluster:9095
+      view-store:
+        contract: manifest
+        url: http://view-store-service-cluster:9090
+      analytics-catalog:
+        contract: manifest
+        url: http://analytics-catalog-service-cluster:9097
 # The database's connection: secret.yaml, an example to replace.
 envFrom:
   - secretRef:
@@ -64,10 +90,3 @@ networkPolicy:
       - podSelector:
           matchLabels:
             app.kubernetes.io/component: gateway
-  internal:
-    # The eShop's services (partOf: eshop) sync their static topology to the internal port on startup
-    # (wow.ops.topology.service: ops-service, found by DNS in this namespace): admitted by their platform's label.
-    from:
-      - podSelector:
-          matchLabels:
-            wow.ahoo.me/platform: eshop

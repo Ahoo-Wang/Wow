@@ -15,7 +15,7 @@ package me.ahoo.wow.spring.boot.query
 
 import me.ahoo.wow.http.internal.BoundedHttpExchange
 import me.ahoo.wow.spi.config.configCheck
-import me.ahoo.wow.spring.boot.node.TopologySyncer
+import me.ahoo.wow.spring.boot.http.ShownEndpoint
 import java.io.IOException
 import java.net.URI
 import java.net.URLEncoder
@@ -110,7 +110,7 @@ internal class HttpCatalogFeedClient private constructor(
             .header("Accept", "application/json")
         options.headers.forEach { (name, value) -> builder.header(name, value) }
 
-        val shown = TopologySyncer.shownEndpoint(uri)
+        val shown = ShownEndpoint.shownEndpoint(uri)
         val response = BoundedHttpExchange.sendBytes(
             client = httpClient,
             request = builder.build(),
