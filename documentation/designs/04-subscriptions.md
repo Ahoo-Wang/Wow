@@ -159,7 +159,7 @@ Sink 是内置订阅，读法、重试与停放同别的一样，只管写；写
 
 ### 写到的地方比日志活得久：它自己写明最后来自哪次提交
 
-日志恢复到更早时间点时，状态视图缓存仍答着丢失历史并拒新提交。它每分区存一条最后提交标记：先于状态写、不退回、不过期、同前缀。启动前核对日志（`MarkingSink`），查不到则拒启；读不到的分区不挡启动，重试并在健康检查列 `failing`，查出则停该分区。无条目即“无从知道”。
+日志回滚后，状态视图缓存仍答丢失历史并拒新提交。它每分区存最后提交标记：先于状态写、不退回、不过期、同前缀。启动前核对日志（`MarkingSink`），缺失则拒启；读不到的分区不挡启动，断连时逐分区轮询、起止各记一条日志，健康列 `failing`；查出丢失单记错误并停该分区。无条目即“无从知道”。
 
 - 没取：写入被拒时再比较，只查得出又有提交的聚合；每个类型一个条目，慢的分区会用旧提交盖掉新的
-- 守住：`SinkHistoryTest` `LostHistoryTest` `StateViewMarksTest` `CoCacheFrozenShapeGuardTest`
+- 守住：`SinkHistoryTest` `SinkOutageTest` `LostHistoryTest` `StateViewMarksTest` `CoCacheFrozenShapeGuardTest`

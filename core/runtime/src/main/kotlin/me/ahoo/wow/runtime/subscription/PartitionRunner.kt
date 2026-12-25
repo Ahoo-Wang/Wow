@@ -70,9 +70,11 @@ import kotlin.time.TimeSource
  * starts with the first of them that has found its start.
  *
  * A worker whose sink's destination may hold a history the log lost takes nothing before the partition is checked
- * ([ExternalSink.history]): it catches up from there. The node's start checks every partition it can, so none waits then.
+ * ([ExternalSink.history]): it catches up from there. The node's start checks every partition it can, so none waits
+ * then; partitions that could not be read at the start wait through [SinkHistory.awaitChecked], which asks one
+ * partition at a time while the destination is away and reports them in [failing].
  *
- * A read that fails is made again until it succeeds, the check too; until then its reader's partition is [failing].
+ * A read that fails is made again until it succeeds; until then its reader's partition is [failing].
  */
 internal class PartitionRunner(
     private val partition: Int,
@@ -113,10 +115,12 @@ internal class PartitionRunner(
     /** The failing reads of each worker that catches up. */
     private val catchUpFailures = ConcurrentHashMap<SubscriptionWorker, ReadFailures>()
 
-    /** Each worker whose reads of the partition fail at [now]: the shared tail's are every worker's. */
+    /** Each worker whose reads or sink history check of the partition fail at [now]: the shared tail's are every worker's. */
     fun failing(now: Long): List<FailingPartition> = workers.mapNotNull { worker ->
         val name = worker.subscription.name
-        catchUpFailures[worker]?.of(name, partition, now) ?: tailFailures.of(name, partition, now)
+        uncheckedHistoryOf(worker)?.failing(partition, now)
+            ?: catchUpFailures[worker]?.of(name, partition, now)
+            ?: tailFailures.of(name, partition, now)
     }
 
     /** The sequence of the last entry the shared tail fanned out, or where it started. Guarded by `lock`. */
@@ -424,7 +428,10 @@ internal class PartitionRunner(
                     place?.invoke()
                     placed = true
                 }
-                uncheckedHistoryOf(worker)?.check(partition)
+                uncheckedHistoryOf(worker)?.let {
+                    it.awaitChecked(partition, options.readRetry)
+                    failures.succeeded()
+                }
                 if (!tryJoin(worker)) {
                     failures.began()
                     source.tail(partition, worker.cursor.takeIf { it > 0 })
