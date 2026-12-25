@@ -39,8 +39,8 @@ internal class ReservationPlan(
     /**
      * The V10 owner and scope of the confirmed 9.x [key]: the instance whose id the value holds, in
      * the tenant its 9.x streams record, which [source] finds; the key's tenant is the owner's, or the system tenant
-     * for a [ReservationTenancy.SYSTEM] mapping. Why it has none when the value holds no id, the map excludes the
-     * instance, no stream has the id, or streams of several tenants do.
+     * for a [ReservationTenancy.SYSTEM] mapping. Why it has none when the map excludes the instance, the value holds no
+     * id, no stream has the id, or streams of several tenants do.
      */
     fun ownerOf(key: NineXPreparedKey, source: NineXEventSource): KeyOwner =
         ownersOf(listOf(key), source).single()
@@ -58,7 +58,7 @@ internal class ReservationPlan(
         val toLookup = ArrayList<String>(keys.size)
         keys.forEachIndexed { index, key ->
             val id = key.ownerId(mapping.ownerId)
-            unresolved[index] = refusalOf(key, id)?.let(KeyOwner::Unresolved) ?: run {
+            unresolved[index] = refusalOf(key, id) ?: run {
                 candidateIds[index] = id
                 toLookup += id!!
                 null
@@ -71,25 +71,34 @@ internal class ReservationPlan(
         }
     }
 
-    /** Why [key], whose value names the owner [id], is not imported, whatever 9.x holds of that owner; null when it may be. */
-    private fun refusalOf(key: NineXPreparedKey, id: String?): String? = when {
-        !keepsNul && NineXBson.NUL in key.key -> key.holdingNul()
-        id != null -> exclusionOf(aggregate.source, id)
-            ?.let { "its owner, the ${it.subject()}, is excluded: ${it.reason}" }
-        mapping.ownerId == null -> "its value is not an id"
-        else -> "its value has no id at ${mapping.ownerId}"
+    /**
+     * Why [key], whose value names the owner [id], is not imported, whatever 9.x holds of that owner; null when it may
+     * be. The exclusion comes first: a person left that owner out, whatever else keeps the key from V10.
+     */
+    private fun refusalOf(key: NineXPreparedKey, id: String?): KeyOwner.Unresolved? {
+        id?.let { exclusionOf(aggregate.source, it) }?.let {
+            return KeyOwner.Unresolved("its owner, the ${it.subject()}, is excluded: ${it.reason}", excluded = true)
+        }
+        return when {
+            !keepsNul && NineXBson.NUL in key.key -> key.holdingNul()
+            id != null -> null
+            mapping.ownerId == null -> "its value is not an id"
+            else -> "its value has no id at ${mapping.ownerId}"
+        }?.let { KeyOwner.Unresolved(it) }
     }
 
     private fun ownerForTenant(key: String, id: String, tenants: List<String>): KeyOwner {
+        // Shown as every report shows an id: one holding a line break would break its line in two.
+        val shown = RefusedIds.shown(id)
         val tenantId = tenants.singleOrNull() ?: return KeyOwner.Unresolved(
             if (tenants.isEmpty()) {
-                "no 9.x stream of ${aggregate.source} has the id $id"
+                "no 9.x stream of ${aggregate.source} has the id $shown"
             } else {
-                "the id $id of ${aggregate.source} is in the tenants $tenants"
+                "the id $shown of ${aggregate.source} is in the tenants ${RefusedIds.tenantsText(tenants)}"
             },
         )
         if (tenantId.isBlank()) {
-            return KeyOwner.Unresolved("the streams of its owner $id of ${aggregate.source} record no tenant")
+            return KeyOwner.Unresolved("the streams of its owner $shown of ${aggregate.source} record no tenant")
         }
         val owner = aggregate.target.ref(tenantId, id)
         val scope = ReservationScope.of(aggregate.target, tenantId, mapping.namespace, mapping.tenancy)
@@ -104,8 +113,8 @@ internal sealed interface KeyOwner {
     /** The key is reserved in [scope], by its [digest] there, for [owner]. */
     data class Found(val owner: AggregateRef, val scope: ReservationScope, val digest: String) : KeyOwner
 
-    /** No single V10 owner, for [reason]: the key is not imported. */
-    data class Unresolved(val reason: String) : KeyOwner
+    /** No single V10 owner, for [reason]: the key is not imported. [excluded]: a person left the owner out in the map. */
+    data class Unresolved(val reason: String, val excluded: Boolean = false) : KeyOwner
 }
 
 /**
@@ -502,44 +511,6 @@ internal class ReservationImporter(
     }
 }
 
-/**
- * The reservation comparison of `compare`, both ways: every confirmed 9.x key has a confirmed
- * V10 reservation of the same owner, and every key the import confirmed that V10 still holds for that owner is still
- * confirmed to it in 9.x. Counts the keys [compared], those that [differ] (missing, pending or another owner's in
- * V10), those [unresolved] (no single owner, so not imported), and the imported keys that are [stale] (released or
- * moved in 9.x).
- */
-internal data class ReservationComparisonResult(
-    val name: String,
-    val compared: Long,
-    val differ: Long,
-    val unresolved: Long,
-    val stale: Long = 0,
-    val elapsedMillis: Long = 0,
-    val total: Long? = null,
-    val walked: Long = compared + unresolved,
-    val done: Boolean = true,
-) {
-    val passed: Boolean get() = differ == 0L && stale == 0L
-
-    /** Keys walked per second. */
-    val keysPerSecond: Double get() = ratePerSecond(walked, elapsedMillis)
-
-    fun render(): String = buildString {
-        if (done) {
-            append(
-                "PrepareKey $name compared: $compared confirmed keys, $differ differ, $unresolved without an owner; "
-            )
-            append("$stale imported keys no longer confirmed to their owner in 9.x, ")
-            append("${formatRate(keysPerSecond, "keys")} in ${seconds(elapsedMillis)}")
-        } else {
-            append("PrepareKey $name comparing: $walked keys, $compared confirmed, $differ differ, ")
-            append("$unresolved without an owner, ${formatRate(keysPerSecond, "keys")}")
-            appendProgressEta(walked, total, keysPerSecond)
-        }
-    }
-}
-
 /** Keys in the order the walk reads them: MongoDB's order of strings, by their UTF-8 bytes, unsigned. */
 private val WALK_ORDER: Comparator<String> = Comparator { left, right ->
     Arrays.compareUnsigned(left.toByteArray(StandardCharsets.UTF_8), right.toByteArray(StandardCharsets.UTF_8))
@@ -556,115 +527,3 @@ private val KEY_ORDER: Comparator<ImportedKey> = Comparator<ImportedKey> { left,
     .thenBy { it.namespace }
     .thenBy { it.ownerTenantId }
     .thenBy { it.ownerId }
-
-/** Compares the 9.x `PrepareKey`s with the V10 reservations, every key on every run. */
-internal class ReservationComparison(
-    private val source: NineXEventSource,
-    private val reservations: NineXReservationSource,
-    private val plan: MigrationPlan,
-    private val store: suspend () -> ReservationStore,
-    private val pageSize: Int,
-    private val imported: ImportedKeys = InMemoryImportedKeys(),
-    private val report: (String) -> Unit = {},
-    private val running: () -> Boolean = { true },
-    private val clock: () -> Long = System::currentTimeMillis,
-    private val batchOps: (suspend () -> ReservationBatchOps)? = null,
-) {
-    suspend fun compare(name: String): ReservationComparisonResult {
-        val reservationPlan = plan.reservations[name]
-            ?: throw MigrationException("migration-map.json does not map the 9.x PrepareKey $name.")
-        val startedAt = clock()
-        val total = blocking { reservations.count(name) }
-        val batch = batchOps?.invoke() ?: FallbackReservationBatchOps(store(), DEFAULT_CONCURRENCY)
-        var result = ReservationComparisonResult(name, 0, 0, 0, total = total, walked = 0, done = false)
-        var after: String? = null
-        var walked = 0L
-        do {
-            val page = blocking { reservations.keys(name, after, pageSize) }
-            if (page.isNotEmpty()) {
-                result = comparePage(reservationPlan, page, batch, result)
-                walked += page.size
-                after = page.last().key
-                report(result.copy(elapsedMillis = clock() - startedAt, walked = walked, done = false).render())
-                stopIfAsked(running) {
-                    "the PrepareKey $name compared up to the key $after: its comparison records no position, so the " +
-                        "next compare compares it again from the first key"
-                }
-            }
-        } while (page.isNotEmpty())
-        var stale = 0L
-        // A record repeated within a few pages of itself is counted once, as converge keeps it once (#9851).
-        val seen = RecentKeys.ofPages(pageSize)
-        val rows = ReservationRows(store())
-        imported.forEach(name) { record ->
-            stopIfAsked(running) {
-                "comparing imported keys of PrepareKey $name before key ${record.key}: its comparison records no " +
-                    "position, so the next compare compares it again from the first key"
-            }
-            if (seen.add(record) &&
-                reservationPlan.standing(record, rows, reservations, source) == Standing.STALE
-            ) {
-                report(
-                    "DIFFERS PrepareKey $name/${record.key}: V10 ${record.owner()}, which 9.x no longer confirms it to"
-                )
-                stale++
-            }
-        }
-        return result.copy(
-            stale = stale,
-            elapsedMillis = clock() - startedAt,
-            walked = walked,
-            done = true,
-        ).also { report(it.render()) }
-    }
-
-    private suspend fun comparePage(
-        reservationPlan: ReservationPlan,
-        page: List<NineXPreparedKey>,
-        batch: ReservationBatchOps,
-        result: ReservationComparisonResult,
-    ): ReservationComparisonResult {
-        val confirmed = page.filter { it.confirmed }
-        if (confirmed.isEmpty()) {
-            return result
-        }
-        val owners = blocking { reservationPlan.ownersOf(confirmed, source) }
-        var compared = result.compared
-        var differ = result.differ
-        var unresolved = result.unresolved
-        val found = ArrayList<Pair<NineXPreparedKey, KeyOwner.Found>>(confirmed.size)
-        confirmed.zip(owners).forEach { (key, owner) ->
-            when (owner) {
-                is KeyOwner.Unresolved -> unresolved++
-                is KeyOwner.Found -> found += key to owner
-            }
-        }
-        if (found.isNotEmpty()) {
-            val existing = batch.findAll(
-                reservationPlan.aggregate.target,
-                found.map { (_, owner) -> ReservationKeyRef(owner.scope, owner.digest) },
-            )
-            for ((key, owner) in found) {
-                val held = existing[ReservationKeyRef(owner.scope, owner.digest)]
-                val holder = held?.conf?.owner
-                val v10 = when {
-                    held == null -> "(none)"
-                    holder == null -> "${held.holds.first().owner} pending"
-                    holder != owner.owner -> holder.toString()
-                    else -> {
-                        compared++
-                        continue
-                    }
-                }
-                report("DIFFERS PrepareKey $key: 9.x ${owner.owner}, V10 $v10")
-                compared++
-                differ++
-            }
-        }
-        return result.copy(compared = compared, differ = differ, unresolved = unresolved)
-    }
-
-    private companion object {
-        const val DEFAULT_CONCURRENCY = 8
-    }
-}

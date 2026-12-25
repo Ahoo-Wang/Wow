@@ -258,7 +258,15 @@ internal class MappingCheckTest : MappingCheckFixtures() {
                 },
             )
         }
-        check(drop, mixed, NineXExample.archivingManifest()).passed.assert().isTrue()
+        val beside = check(drop, mixed, NineXExample.archivingManifest())
+        beside.passed.assert().isTrue()
+        // It says what the import leaves out without a line (#10685).
+        beside.warnings.assert().contains(
+            "example-service.order: the import drops these 9.x events, as the map says: order_archived@0.0.1 (1 " +
+                "events); to keep one, map it to a V10 event, or with retire, before the import, since a stream the " +
+                "log holds is not written again",
+        )
+        check().warnings.assert().noneMatch { "the import drops these 9.x events" in it }
     }
 
     @Test

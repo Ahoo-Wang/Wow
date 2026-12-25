@@ -48,8 +48,8 @@ internal data class NineXInventory(
 
 /**
  * The problems and warnings of one mapped aggregate against what the 9.x store holds of it ([MappingCheck]): its
- * events, commands and streams, the headers the map does not keep, its instances V10 refuses, and those that lack a
- * version.
+ * events, commands and streams, the events the map drops and the headers it does not keep, its instances V10 refuses,
+ * and those that lack a version.
  */
 internal class StoreCheck(private val plan: MigrationPlan) {
     fun storeProblems(
@@ -91,7 +91,20 @@ internal class StoreCheck(private val plan: MigrationPlan) {
             .forEach { warnings += "$subject: no stream holds the 9.x event ${it.from}@${it.fromRevision ?: "*"}" }
         aggregate.mapping.commands.filter { it.from !in inventory.commands }
             .forEach { warnings += "$subject: no stream records the 9.x command ${it.from}" }
-        warnings += listOfNotNull(headerWarning(aggregate, inventory))
+        warnings += listOfNotNull(dropWarning(aggregate, inventory), headerWarning(aggregate, inventory))
+    }
+
+    /**
+     * The warning of the events of [aggregate] the map drops ([EventMapping.drop]), by type with the number of each the
+     * store holds: beside a kept one the import leaves them out without a line. Null when it holds none.
+     */
+    private fun dropWarning(aggregate: AggregatePlan, inventory: NineXInventory): String? {
+        val dropped = inventory.events.filterKeys { aggregate.eventOf(it.name, it.revision)?.drop == true }
+            .ifEmpty { return null }
+        val listed = dropped.map { (type, events) -> "$type ($events events)" }.sorted()
+        return "${aggregate.source}: the import drops these 9.x events, as the map says: ${listed.joinToString(", ")}; " +
+            "to keep one, map it to a V10 event, or with retire, before the import, since a stream the log holds is " +
+            "not written again"
     }
 
     /** The warning of the headers of [aggregate]'s streams the import drops, as the map does not keep them; null when none. */

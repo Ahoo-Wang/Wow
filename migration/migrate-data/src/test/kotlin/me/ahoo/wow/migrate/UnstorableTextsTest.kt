@@ -323,8 +323,15 @@ internal class UnstorableTextsTest : MigrateDataFixtures() {
             "UNRESOLVED PrepareKey order_no/no\\u00002: it holds \\u0000, which PostgreSQL keeps in no text; the key is " +
                 "not imported",
         ).contains("PrepareKey order_no reservations done: 4 keys, 1 imported")
-        run("compare", "--config", config.toString())
-        printed.assert().contains("PrepareKey order_no compared: 1 confirmed keys, 0 differ, 2 without an owner")
+        run("compare", "--config", config.toString()).assert().describedAs(printed).isEqualTo(MigrateData.DIFFERS)
+        printed.lines().filter { it.startsWith("DIFFERS") }.assert().isEqualTo(
+            listOf("2", "3").map {
+                "DIFFERS PrepareKey order_no/no\\u0000$it: it holds \\u0000, which PostgreSQL keeps in no text"
+            },
+        )
+        printed.assert().contains(
+            "PrepareKey order_no compared: 3 confirmed keys, 2 differ, 2 of them without an owner; ",
+        )
     }
 
     @Test
@@ -502,12 +509,6 @@ internal class UnstorableTextsTest : MigrateDataFixtures() {
             .containsExactly(null to "m", "m" to "z", "z" to null)
         listOf("a", "z", created.aggregateId.id).forEach { held(it).assert().isNotEmpty() }
     }
-
-    private fun excluding(id: String): String = NineXExample.MAP_TEXT.replaceFirst(
-        "\"format\": 1,",
-        "\"format\": 1, \"excluded\": [{ \"aggregate\": \"example-service.order\", \"stream\": \"$id\", " +
-            "\"reason\": \"A 9.x defect\" }],",
-    )
 
     /** A key 9.x holds for good for the example's order. */
     private fun preparedKey(key: String) = NineXPreparedKey(

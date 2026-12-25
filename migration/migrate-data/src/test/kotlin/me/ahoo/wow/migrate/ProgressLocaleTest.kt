@@ -191,11 +191,11 @@ class ProgressLocaleTest {
         )
         return listOf(
             reservationCompareInProgress::render to
-                "PrepareKey order_no comparing: 50 keys, 50 confirmed, 0 differ, 0 without an owner, 50.0 keys/s " +
-                "(12.5% of 400, ETA 7s)",
+                "PrepareKey order_no comparing: 50 keys, 50 confirmed, 0 differ, 0 of them without an owner, " +
+                "50.0 keys/s (12.5% of 400, ETA 7s)",
             reservationCompareDone::render to
-                "PrepareKey order_no compared: 400 confirmed keys, 0 differ, 0 without an owner; 0 imported keys no " +
-                "longer confirmed to their owner in 9.x, 200.0 keys/s in 2.0 s",
+                "PrepareKey order_no compared: 400 confirmed keys, 0 differ, 0 of them without an owner; 0 imported " +
+                "keys no longer confirmed to their owner in 9.x, 200.0 keys/s in 2.0 s",
         )
     }
 

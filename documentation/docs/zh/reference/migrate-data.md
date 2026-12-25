@@ -40,7 +40,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 | 命令 | 选项 | 做什么 |
 | --- | --- | --- |
 | `draft-map` | `--out <file>`、`--force`、`--dry-run` | 根据 9.x 存储里的名字和 V10 的 Manifest 起草映射文件，并把它匹配不上的列为例外：见[起草映射文件](#draft-the-map)。 |
-| `check` | `--decode` | 对照 9.x 存储和 V10 的 Manifest 检查映射文件。随后读取已映射聚合的每条流，像 `import` 那样转换，指出每条无法转换的流，例如目标是 PostgreSQL 时，文本里含 `\u0000`，或者几个 ID 合起来太长、索引放不下的流（[检查映射文件](../migrate/data#_2-check-the-map)）。它还会读取每个预留键和每个未解决的执行，遇到读不出的就指名停下。不写任何东西。 |
+| `check` | `--decode` | 对照 9.x 存储和 V10 的 Manifest 检查映射文件。随后读取已映射聚合的每条流，像 `import` 那样转换，指出每条无法转换的流，例如目标是 PostgreSQL 时，文本里含 `\u0000`，或者几个 ID 合起来太长、索引放不下的流（[检查映射文件](../migrate/data#_2-check-the-map)）。它还会读取每个预留键和每个未解决的执行，遇到读不出的就指名停下，并对 `import` 会略过的逐个告警，给出原因。不写任何东西。 |
 | `import` | `--dry-run`、`--restart` 或 `--final`、`--snapshots`、`--overwrite-compensation` | 先检查，然后导入每个已映射的 9.x 聚合，再导入预留键和未解决的补偿执行，从检查点续做。接着之前某次导入的检查点运行时，不论那次做没做完，都会把它开始之后 9.x 提交的事件流也导进来。 |
 | `tail` | `--once` | 追踪 9.x 在导入之后提交的内容，直到被停止。它先对照 Manifest 检查映射的目标，有问题时拒绝启动，什么也不写。 |
 | `compare` | `--sample <percent>`、`--restart` | 把每个 9.x 快照与 V10 在快照版本上从日志重建的状态比较，检查日志持有导入以来 9.x 提交的每一条流（追尾还跟着 9.x 时，到它读到的位置为止），然后比较预留和停放的条目。比对不了的实例（9.x 快照读不出来、V10 状态重建不出来，或者状态无法比较）打印为 `FAILED`，不参与比对；比对继续进行，所有聚合比对完之后命令以失败结束。完整比对完成之后，只再次比对之后两侧有变化的实例、曾有差异的实例和失败的实例，否则完整比对并说明原因（[比对](../migrate/data#_5-compare)）。 |
@@ -270,7 +270,7 @@ V10 中 ID 即所有者的聚合（Manifest 中 `idSource = OWNER`）的实例�
 | `upgrade` | Skill 写的升级函数，记录下来供报告使用；工具不运行它。 |
 | `retire` | 把记录按原样以 `to` 这个名字写入，V10 聚合把这个名字列为退役，所以加载时跳过它，流也保留它的版本。`to` 在 Manifest 中没有退役时，检查失败。只用于没有改变状态的事件：退役一个删除或状态变化会把它丢掉（[代码已删除的历史](../migrate/data#_2-check-the-map)）。 |
 | `lifecycle` | `{to, fields}`：紧接着这个事件、在同一条流中写入的系统生命周期事件，用于实现了某个生命周期事件的 9.x 领域事件（`UserDeleted : AggregateDeleted`）。`to` 是 `wow.lifecycle.AggregateDeleted`、`AggregateRestored`、`OwnerTransferred` 或 `SpaceTransferred`；`fields` 从 9.x 载荷构造它的载荷，9.x 名字对应 V10 名字，后两者要给出 `ownerId` 或 `spaceId`。9.x 的 `ResourceTagsApplied` 没有对应的生命周期事件：用 `tags` 映射它。不能与 `drop` 或 `retire` 一起用。 |
-| `drop` | 把这个事件从它的流中去掉。如果一条流的事件全被丢弃，这个版本就是空的，检查会拒绝：这样的事件要用 `retire` 映射。 |
+| `drop` | 把这个事件从它的流中去掉。检查对每个这样的事件类型告警，并写明它有多少个事件。如果一条流的事件全被丢弃，这个版本就是空的，检查会拒绝：这样的事件要用 `retire` 映射。 |
 | `tags` | 用于 9.x 的标签事件（`default_resource_tags_applied`，或实现了 `ResourceTagsApplied` 的领域事件）：它的 `tags` 变成 V10 事件 `to` 的字段，每个映射为 `APPLIED` 的键一个，以它的访问属性命名，每个值按该属性的 Manifest 条目转换。每个这样的字段都会写入，缺失的键写作 `null` 或 `[]`，就像 9.x 替换整个标签映射那样；载荷的其他字段保留，并按 `fields` 重命名。这些字段只属于标签：`fields` 把某个字段重命名为其中之一时，映射会被拒绝；载荷里有同名字段的流无法转换，因为一个值会覆盖另一个；`check` 会报告它，`import` 在导入某个聚合的第一条流之前也会报告它。不能与 `drop` 或 `retire` 一起用。 |
 
 ### 标签 {#tags}

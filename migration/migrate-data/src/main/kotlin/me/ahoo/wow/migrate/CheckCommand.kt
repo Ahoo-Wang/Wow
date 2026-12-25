@@ -16,6 +16,7 @@ package me.ahoo.wow.migrate
 import me.ahoo.wow.migrate.MigrateData.Companion.FAILED
 import me.ahoo.wow.migrate.MigrateData.Companion.OK
 import java.io.PrintStream
+import java.time.Instant
 
 /**
  * `check` ([MigrateData]), and what of it `import` asks first: the map against the 9.x store and the V10 Manifests
@@ -29,6 +30,7 @@ internal class CheckCommand(
     private val config: MigrationConfig,
     private val connections: MigrationConnections,
     private val running: () -> Boolean = { true },
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     /** The checks, that of the streams once the map passed; [models] gives `--decode`'s V10 models, null without it. */
     suspend fun check(models: (() -> MigrationModels)?): Int {
@@ -67,43 +69,64 @@ internal class CheckCommand(
 
     /**
      * Reads each reserved key and each unresolved execution as the import does, which comes to them after the streams:
-     * one that does not read, or that V10 cannot park, ends the check by its name (#10410). Warns of each the target
-     * cannot hold: the import leaves them out, each by its name (`UNRESOLVED`), and goes on, so a person learns of
-     * them, and of the way out, before it starts.
+     * one that does not read, or that V10 cannot park, ends the check by its name (#10410). Warns, whatever the target,
+     * of each the import leaves out, with the reason the import gives: a person learns of it, and of the way out, before
+     * the import starts (#10685). One kind is the import's alone to see, an execution whose version the V10 log lacks.
      */
     private suspend fun leftOut() {
+        plan.reservations.forEach { (name, reservation) -> keysLeftOut(name, reservation) }
+        connections.compensation?.let { executionsLeftOut(it) }
+    }
+
+    /** Warns of the keys of the `PrepareKey` [name] without a V10 owner, and of the pending ones; an expired one is held by no one. */
+    private suspend fun keysLeftOut(name: String, reservation: ReservationPlan) {
         val keys = connections.reservations
-        plan.reservations.keys.forEach { name ->
-            pages({ after: NineXPreparedKey? -> blocking { keys.keys(name, after?.key, config.pageSize) } }) { key ->
-                key.takeIf { it.confirmed }?.holdingNul()
-                    ?.let { warnLeftOut("PrepareKey $key", it, "reserve another key for its owner in 9.x") }
-            }
-        }
-        connections.compensation?.let { executions ->
-            pages({ after: NineXExecutionFailed? ->
-                blocking { executions.unresolved(after?.id, config.pageSize) }
-            }) { execution ->
-                if (plan.compensation.covers(execution.function)) {
-                    // Throws for one that would stop the import; the import names each it leaves out.
-                    plan.compensation.parkedOf(execution) { 0 }
-                    plan.compensation.unstorableReason(execution)
-                        ?.let { warnLeftOut("9.x execution $execution", it, "retry or skip it in 9.x") }
+        pages({ after: NineXPreparedKey? -> blocking { keys.keys(name, after?.key, config.pageSize) } }) { page ->
+            val now = clock()
+            val owners = blocking { reservation.ownersOf(page.filter { it.confirmed }, connections.source) }.iterator()
+            page.forEach { key ->
+                if (key.confirmed) {
+                    (owners.next() as? KeyOwner.Unresolved)
+                        ?.let { warnLeftOut("PrepareKey $key", it.reason, wayOutOf(key, it)) }
+                } else if (!key.expired(now)) {
+                    val until = Instant.ofEpochMilli(checkNotNull(key.ttlAt))
+                    val pending = "it is pending, its time to live not over until $until"
+                    warnLeftOut("PrepareKey $key", pending, "let 9.x confirm or release it")
                 }
             }
         }
     }
 
-    private fun warnLeftOut(subject: String, reason: String, way: String) {
-        if (plan.keepsNul) return
-        out.println("WARNING the ${RefusedIds.shown(subject)} will not be imported: $reason; $way before the cut-over")
+    /** What to do about [key], which has no V10 [owner]; null when a person left its owner out. */
+    private fun wayOutOf(key: NineXPreparedKey, owner: KeyOwner.Unresolved): String? = when {
+        owner.excluded -> null
+        !plan.keepsNul && key.holdingNul() != null -> "reserve another key for its owner in 9.x"
+        else -> "correct it in 9.x, or the map's ownerId,"
     }
 
-    /** Hands [each] item of the pages [read] gives after the last item of the one before, from the first, to the end. */
-    private inline fun <T : Any> pages(read: (T?) -> List<T>, each: (T) -> Unit) {
+    private suspend fun executionsLeftOut(executions: NineXCompensationSource) {
+        pages({ after: NineXExecutionFailed? ->
+            blocking { executions.unresolved(after?.id, config.pageSize) }
+        }) { page ->
+            page.filter { plan.compensation.covers(it.function) }.forEach { execution ->
+                // Throws for one that would stop the import.
+                (plan.compensation.parkedOf(execution) { 0 } as? ParkedTarget.Unresolved)
+                    ?.let { warnLeftOut("9.x execution $execution", it.reason, "retry or skip it in 9.x") }
+            }
+        }
+    }
+
+    private fun warnLeftOut(subject: String, reason: String, way: String?) {
+        val advice = way?.let { "; $it before the cut-over" }.orEmpty()
+        out.println("WARNING the ${RefusedIds.shown(subject)} will not be imported: $reason$advice")
+    }
+
+    /** Hands [each] page [read] gives after the last item of the one before, from the first, to the end. */
+    private inline fun <T : Any> pages(read: (T?) -> List<T>, each: (List<T>) -> Unit) {
         var last: T? = null
         do {
             val page = read(last)
-            page.forEach(each)
+            each(page)
             last = page.lastOrNull()
         } while (last != null)
     }

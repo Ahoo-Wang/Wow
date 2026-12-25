@@ -153,20 +153,27 @@ class ReservationImporterTest {
     fun `a key whose owner the map excludes, or records no tenant, should have no owner`() {
         val excluded = Exclusion(aggregate = "example-service.order", reason = "A 9.x defect", stream = "order-b")
         val excluding = MigrationPlan(plan.map.copy(excluded = listOf(excluded)), NineXExample.manifest)
+        val leftOut = KeyOwner.Unresolved(
+            "its owner, the 9.x stream example-service.order \"order-b\", is excluded: A 9.x defect",
+            excluded = true,
+        )
         excluding.reservations.getValue(
             "order_no"
         ).ownerOf(key("order_no", "NO-2", """{"orderId":"order-b"}"""), events)
             .assert()
-            .isEqualTo(
-                KeyOwner.Unresolved(
-                    "its owner, the 9.x stream example-service.order \"order-b\", is excluded: A 9.x defect"
-                )
-            )
+            .isEqualTo(leftOut)
+        // Whatever the key holds: a person left its owner out, which the target's texts do not change (#10685).
+        val postgres = MigrationPlan(excluding.map, NineXExample.manifest, keepsNul = false).reservations
+            .getValue("order_no")
+        postgres.ownerOf(key("order_no", "NO\u00002", """{"orderId":"order-b"}"""), events).assert().isEqualTo(leftOut)
         val tenantless = InMemoryNineXEventSource(listOf(created.copy(aggregateId = NineXAggregateId("order-c", ""))))
         plan.reservations.getValue("order_no").ownerOf(key("order_no", "NO-7", """{"orderId":"order-c"}"""), tenantless)
             .assert().isEqualTo(
                 KeyOwner.Unresolved("the streams of its owner order-c of example-service.order record no tenant")
             )
+        // On one line of a report, whatever the id its value names holds.
+        plan.reservations.getValue("order_no").ownerOf(key("order_no", "NO-8", """{"orderId":"a\nb"}"""), events)
+            .assert().isEqualTo(KeyOwner.Unresolved("no 9.x stream of example-service.order has the id a\\u000ab"))
     }
 
     @Test
@@ -211,15 +218,24 @@ class ReservationImporterTest {
     @Test
     fun `compare finds every confirmed key reserved for its owner, and reports one that is not`(): Unit = runTest {
         importer().importAll("order_no")
-        comparison().compare("order_no").withoutTimings().assert().isEqualTo(
-            ReservationComparisonResult("order_no", 2, 0, 2, total = 6, walked = 6, done = true),
+        // NO-3 and NO-6 have no single owner: not reserved, so each differs, by the reason the import gave (#10685).
+        val ownerless = comparison().compare("order_no")
+        ownerless.withoutTimings().assert().isEqualTo(
+            ReservationComparisonResult("order_no", 4, 2, 2, total = 6, walked = 6, done = true),
+        )
+        ownerless.passed.assert().isFalse()
+        reports.filter { it.startsWith("DIFFERS") }.assert().containsExactly(
+            "DIFFERS PrepareKey order_no/NO-3: no 9.x stream of example-service.order has the id missing",
+            "DIFFERS PrepareKey order_no/NO-6: its value has no id at orderId",
         )
         reports.assert().anyMatch {
             it.startsWith(
-                "PrepareKey order_no compared: 2 confirmed keys, 0 differ, 2 without an owner; 0 imported keys no " +
-                    "longer confirmed to their owner in 9.x, ",
+                "PrepareKey order_no compared: 4 confirmed keys, 2 differ, 2 of them without an owner; 0 imported " +
+                    "keys no longer confirmed to their owner in 9.x, ",
             ) && it.contains("keys/s in ")
         }
+        withoutOwnerless()
+        comparison().compare("order_no").passed.assert().isTrue()
 
         store.free(scope("(0)"), "NO-1", owner)
         val pending = ReservationHold("hold", owner, "r-hold", drawn = false, version = 1, expiresAt = Long.MAX_VALUE)
@@ -292,8 +308,16 @@ class ReservationImporterTest {
         store.held(scope("tenant-b"), "NO-2").assert().isEqualTo(ownerB)
         imported.all.map { it.key }.assert().containsExactly("NO-2")
         reports.assert().contains("RELEASED PrepareKey order_no/NO-1 of $owner: 9.x no longer confirms it to them")
+        comparison().compare("order_no").withoutTimings().assert().isEqualTo(
+            ReservationComparisonResult("order_no", 3, 2, 2, total = 5, walked = 5, done = true),
+        )
+        // The two without a single owner alone still differ.
+        withoutOwnerless()
         comparison().compare("order_no").passed.assert().isTrue()
     }
+
+    /** 9.x releases the two confirmed keys of order_no without a single owner. */
+    private fun withoutOwnerless() = listOf("NO-3", "NO-6").forEach { keys.remove("order_no", it) }
 
     @Test
     fun `a key 9x gave to another owner moves to it on the final restart instead of stopping the import`(): Unit =

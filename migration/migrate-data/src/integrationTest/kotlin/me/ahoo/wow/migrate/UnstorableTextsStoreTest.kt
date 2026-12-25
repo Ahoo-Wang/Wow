@@ -235,10 +235,14 @@ internal class UnstorableTextsStoreTest {
         } while ("Import done." !in output.toString() && ++runs < 50)
         output.toString().assert().contains("Import done.")
         runs.assert().isGreaterThan(1)
-        listOf("compare", "snapshot").forEach { command ->
-            output.reset()
-            run(command, config).assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
-        }
+        // The key PostgreSQL's import leaves out is free in V10: it differs, and nothing else does (#10685).
+        output.reset()
+        run("compare", config).assert().describedAs(output.toString()).isEqualTo(MigrateData.DIFFERS)
+        output.toString().lines().filter { it.startsWith("DIFFERS") || it.startsWith("MISSING") }.assert().containsExactly(
+            "DIFFERS PrepareKey order_no/no-2\\u0000: it holds \\u0000, which PostgreSQL keeps in no text",
+        )
+        output.reset()
+        run("snapshot", config).assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
         val example = NineXExample.stream("order-stream-v1.json").aggregateId
         val ref = NineXExample.orderModel.type.ref(example.tenantId, example.id)
         runBlocking { postgresLog().read(ref).toList() }.assert().hasSize(4)
