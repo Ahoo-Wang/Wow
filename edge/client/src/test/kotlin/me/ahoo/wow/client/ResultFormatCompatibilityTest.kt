@@ -29,12 +29,15 @@ import me.ahoo.wow.spi.call.OutgoingCall
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.node.MissingNode
+import tools.jackson.databind.node.NullNode
 import java.net.http.HttpHeaders
 
 /**
  * M3 (#8637): Kotlin clients check [CommandResult.format]; an unsupported format is treated as "no result I can read"
  * (`wow.command.unknown`, retried with the same request id), and a problem carrying a result of an unsupported format
- * drops that result while keeping the problem's own status, code and retry advice.
+ * drops that result while keeping the problem's own status, code and retry advice. JSON `null` is no result either
+ * (#11171).
  */
 class ResultFormatCompatibilityTest {
     data class Deliver(val text: String)
@@ -92,6 +95,45 @@ class ResultFormatCompatibilityTest {
         }.message.assert().contains("format 2")
         CommandResults.readOrNull(rawResult(format = 2).toByteArray()).assert().isNull()
         CommandResults.readOrNull(rawResult(format = 0).toByteArray()).assert().isNull()
+    }
+
+    @Test
+    fun `CommandResults refuses JSON null as no result, and reads it as null where none may be there`() {
+        assertThrows<IllegalArgumentException> { CommandResults.read("null".toByteArray()) }
+            .message.assert().isEqualTo("JSON null is no command result.")
+        CommandResults.readOrNull("null".toByteArray()).assert().isNull()
+        CommandResults.readOrNull(NullNode.instance).assert().isNull()
+        CommandResults.readOrNull(MissingNode.getInstance()).assert().isNull()
+    }
+
+    @Test
+    fun `a 200 answer or a stage event of JSON null leaves the command unknown on every path`(): Unit = runBlocking {
+        val request = CommandRequest.builder(ref, Deliver("hi")).requestId("r-1").wait(WaitPlan.COMMITTED).build()
+        val service = commandClient().of(alice)
+        val user = commandClient(ClientMode.User { emptyMap() })
+        val whole = Reply(200, mapOf("Content-Type" to "application/json"), "null".toByteArray())
+        val event = Reply.events("event:committed\ndata:null\n\nevent:end\ndata:{\"reason\":\"complete\"}\n\n")
+        val call = OutgoingCall(
+            type = "mail.box.Deliver",
+            command = Command("c-1", "r-1", ref, mapOf("text" to "hi"), causation = Causation("root", "o.o/t1/o-1@1")),
+        )
+        val paths = listOf<Triple<String, Reply, suspend () -> Any?>>(
+            Triple("wait", whole) { service.wait(request) },
+            Triple("send", whole) { service.send(CommandRequest.builder(ref, Deliver("hi")).requestId("r-1").build()) },
+            Triple("service stream", whole) { service.stream(request).toList() },
+            Triple("user stream, whole", whole) { user.stream(request).toList() },
+            Triple("user stream, event", event) { user.stream(request).toList() },
+            Triple("saga call", whole) { commandCaller().call(call) },
+        )
+        paths.forEach { (name, reply, path) ->
+            peer.reply(reply)
+            val failure = runCatching { path() }.exceptionOrNull()
+            failure.assert().describedAs(name).isInstanceOf(WowProblemException::class.java)
+            (failure as WowProblemException).code.assert().describedAs(name).isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+            failure.status.assert().describedAs(name).isEqualTo(503)
+            failure.retry.assert().describedAs(name).isEqualTo(RetryAdvice.SAME_REQUEST)
+            failure.message.assert().describedAs(name).contains("holds no result this client reads")
+        }
     }
 
     @Test
