@@ -111,7 +111,7 @@ The producer is idempotent and waits for every in-sync replica (`acks=all`), wha
 
 ## Durable command intake
 
-By default a command is routed over the cluster channel to the owner of its aggregate, and `accepted` only means it passed admission: a node that stops before running it loses it. For commands that must not be lost once accepted, such as asynchronous intake or absorbing load peaks, route their aggregate type through Kafka with `wow.aggregates.[<context>.<aggregate>].routing: topic`:
+By default a command is routed over the cluster channel to the owner of its aggregate, and `accepted` only means it passed admission: a running node retries transient failures of a command answered `accepted` within a bound (with the same request id, without holding a lane while backing off, so later commands for the same aggregate may run ahead of it) and parks unrecovered ones as `skipOnly` under `wow.commands.accepted`, while a node that stops beforehand still loses it. For commands that must not be lost once accepted, such as asynchronous intake or absorbing load peaks, route their aggregate type through Kafka with `wow.aggregates.[<context>.<aggregate>].routing: topic`:
 
 - The node that admits such a command writes it to the context's command topic and waits for the broker. A request that waits only for `accepted` is answered 202 once the broker has acknowledged it; from then on, the command is durable.
 - The owner of the aggregate's partition reads it from the topic and executes it, so one aggregate's commands keep their order. A longer wait, such as `snapshot`, goes on as usual.

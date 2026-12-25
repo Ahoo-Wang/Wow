@@ -50,6 +50,7 @@ internal class CommittedWaitFastPath(
     private val executions: CoroutineScope,
     private val origin: Origin,
     private val executeHere: suspend (AggregateModel<*>, Command<*>, WaitContext?) -> Settlement,
+    private val accepted: AcceptedCommands,
 ) {
     /**
      * Fast path for a local non-streamed wait whose only hop is COMMITTED: no subscription ever signals it, so it
@@ -138,27 +139,12 @@ internal class CommittedWaitFastPath(
         }
     }
 
-    /** Executes [command] detached from any waiter (for ACCEPTED-only plans), logging non-success outcomes. */
-    @Suppress("TooGenericExceptionCaught") // Nobody waits for a detached command: whatever fails is logged.
+    /**
+     * Executes [command] detached from any waiter (for ACCEPTED-only plans), retrying transient failures and parking
+     * unrecovered ones as `skipOnly` entries via [accepted] (#10414).
+     */
     suspend fun runDetached(model: AggregateModel<*>, command: Command<*>) {
-        try {
-            val settlement = router.route(model, command, null) { executeHere(model, command, null) }
-            val committed = settlement.committed
-            when (committed.status) {
-                CommandResult.Status.SUCCEEDED -> Unit
-                // A business rejection is an outcome, not an incident.
-                CommandResult.Status.REJECTED ->
-                    logger.debug { "Detached command ${command.id} on ${command.ref} was rejected: ${committed.error}" }
-
-                else -> logger.info {
-                    "Detached command ${command.id} on ${command.ref} ended ${committed.status}: ${committed.error}"
-                }
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            logger.warn(failure) { "Detached command ${command.id} on ${command.ref} failed." }
-        }
+        accepted.run(model, command) { router.route(model, command, null) { executeHere(model, command, null) } }
     }
 
     /**

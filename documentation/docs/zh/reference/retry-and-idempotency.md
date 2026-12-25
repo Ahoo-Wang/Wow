@@ -68,7 +68,7 @@ TypeScript 客户端（`@ahoo-wang/wow-client`）中的 `mayHaveCommitted(error)
 
 | 命令来源 | 重试执行方 | 机制与上限 |
 | --- | --- | --- |
-| **HTTP 调用方** | 调用方 | 服务端永不代重试 HTTP 请求。遇到 `409 wow.command.contended`、`429`、`503`、`504` 及非 Wow 网关 5xx 时，用同一个 `Wow-Request-Id` 重试。 |
+| **HTTP 调用方** | 调用方（无命令主题且仅等待 `accepted` 时为节点） | 调用方等待超过 `accepted` 时，服务端永不代重试 HTTP 请求——遇到 `409 wow.command.contended`、`429`、`503`、`504` 及非 Wow 网关 5xx 时用同一个 `Wow-Request-Id` 重试。无 Kafka 命令主题且在 `accepted` 已答复 `202` 时，运行中的节点会在最多 60 s 内用同一个请求 ID 重试非不可恢复的失败（绝不重试拒绝；200 ms → 5 s 抖动退避，最多 1,024 个并发，退避期间不占用 lane），并把仍未恢复的以 `skipOnly` 停放在 `wow.commands.accepted` 下。 |
 | **Kotlin `CommandClient` / `WowClient`** | 客户端 | 自动重试 `409 wow.command.contended`、`429` 与 `503`（`504 wow.wait.timeout`、`504 wow.command.decide-timeout` 与非 Wow 5xx 交由调用方决定）：**5 次尝试**，200 ms 起翻倍，遵循 ≤ 5 s 的 `Retry-After`（`wow.peer.retry.*`）。连接失败或节点处于关闭/启动/待命状态时自动切换其他对端节点且不消耗重试次数。 |
 | **Saga 派生命令** | 订阅 | 请求 ID 由 `(subscription, source ref@version, eventIndex, target, commandType, businessKey)` 确定性算出。拒绝路由至 `@OnRejected`（未处理则停放源聚合）；技术失败消耗处理器 `@Retry` 预算后停放；目标繁忙触发背压。 |
 | **定时命令** | 定时器循环 | 请求 ID 为 `wow:timer#slot`。拒绝即结案（不重试、不触发 `@OnRejected`）。技术失败（及旧节点读不懂的 cron 规则）从 1 s 翻倍至 5 min 重试 **10 次**（`wow.timers.max-attempts`），耗尽后停放在 `wow.timers.sends`。目标繁忙每 1 s 重试一次，最多连续 20 次不消耗尝试次数。 |
@@ -112,7 +112,7 @@ Saga 派生的每条命令在重试或重放时必须生成完全一致的请求
 
 ### 停放聚合、长周期重试与版本空洞 {#parked-aggregates-long-horizon-retries-and-version-gaps}
 
-- **自动长周期重试（`wow.subscription.parked.*`）**：`max-retries = 10`、`initial-backoff = 3m`（每次翻倍，总计约 2 天）、`claim-ttl = 2m`。每次重试重新享有完整处理器预算。不可恢复条目、停放定时器（`wow.timers.sends`）、访问属性回刷（`wow.access.walk`）与快照重写（`wow.snapshot.rewrite`）不自动重试。
+- **自动长周期重试（`wow.subscription.parked.*`）**：`max-retries = 10`、`initial-backoff = 3m`（每次翻倍，总计约 2 天）、`claim-ttl = 2m`。每次重试重新享有完整处理器预算。不可恢复条目、停放定时器（`wow.timers.sends`）、访问属性回刷（`wow.access.walk`）、快照重写（`wow.snapshot.rewrite`）与无主题 `accepted` 失败命令（`wow.commands.accepted`，`skipOnly`）不自动重试。
 - **有界流式重试**：日志每页最多流式读取 512 条，状态主题最多缓冲 512 个乱序版本，命令/回执主题按单批 poll 处理，受 `wow.subscription.max-in-flight` 限制。重试会等待该订阅先处理完该聚合更早的提交。
 - **多节点拒绝回执**：跨上下文拒绝回执在源聚合已停放时到达，会刷新停放时间戳（处于被拒版本时同步刷新原因），使基于旧时间戳的跳过请求失效。同一节点在 4,096 条内存窗口内忽略重复回执。
 - **状态主题版本空洞**：订阅在每个分区内记忆最近 4,096 个聚合的最后版本。发现跳号时立即停放（`VersionGapException`、`wow.subscription.version-gap`）：自动重试最多缓冲 512 个后续版本等待迟到记录补齐；运维手动重试表示接受空洞并从下一存在版本继续；跳过则丢弃所有积压提交。

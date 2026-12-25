@@ -52,7 +52,7 @@ Each ops entry represents one parked aggregate in one subscription:
 | --- | --- |
 | `scheduled` | Parked; the owning service will retry it automatically with exponential backoff |
 | `exhausted` | Automatic retries are spent; waiting for an operator decision |
-| `unrecoverable` | Marked not worth retrying automatically, or skip-only (`skipOnly`, error type `skip-only`) because the source no longer retains the stopped position |
+| `unrecoverable` | Marked not worth retrying automatically, or skip-only (`skipOnly`, error type `skip-only`) because the source no longer retains the stopped position or because it records a detached `accepted` command without a stored body (`wow.commands.accepted`) |
 | `resolved` | No longer parked (retried successfully or skipped). Visible in ops history only; its `failedAt` tracks the latest resolved parking so late records from older parkings never reopen it (a newer parking does) |
 
 ## Deploy it {#deploy-it}

@@ -45,6 +45,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.timer.TimerLoop
 import me.ahoo.wow.runtime.timer.TimerRunner
 import me.ahoo.wow.runtime.timer.TimersSubscription
+import me.ahoo.wow.runtime.wait.AcceptedCommands
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.spi.call.CommandCaller
 import me.ahoo.wow.spi.id.IdGenerators
@@ -141,6 +142,8 @@ class ContextNode internal constructor(
     policies: WritePolicies,
     /** Bound on admission's duplicate request lookups against [log] (#8923). */
     logReadTimeout: Duration = KernelOptions.DEFAULT_LOG_READ_TIMEOUT,
+    /** Retries and parks detached commands answered at `accepted` without a command topic (#10414). */
+    val accepted: AcceptedCommands = AcceptedCommands(context, { null }),
 ) {
     /**
      * The ids of the context's creation commands that name no aggregate: a saga's derived command, one

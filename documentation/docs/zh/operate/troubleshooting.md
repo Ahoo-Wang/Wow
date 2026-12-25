@@ -90,6 +90,7 @@ outline: deep
 - **Saga 拒绝：** 派生命令被拒绝且无匹配的 `@OnRejected` 处理器（或未通过 `rejected.accept(...)` 接受该错误码）时，无论本上下文还是跨上下文，源聚合均停放在**派生处理函数的订阅**下，重试可重新派生命令。仍停放在 `wow.receipts.<context>` 下的拒绝（补偿命令拒绝，或派生处理器已移除/不再匹配/源无法按版本重读）会标为 `unrecoverable`，等待运维跳过或发版解决。同步调用的命令被拒绝且无处理器时同样停放聚合（[失败与重试](../guide/failures)）。
 - **跨上下文事件修订号：** 类型化处理器遇到无法读取的修订号会停放记录，原因中注明记录修订号、契约修订号与类可读最早修订号。若记录修订号**更新**，升级生产者契约后重试；若记录修订号**更旧**（低于类可读范围），换用事件类带对应 `@Upgrade` 的契约后重试，否则跳过或改用整流 `PublishedEvent` 处理器（[发布与消费事件流](../guide/published-streams#events-the-subscriber-has-no-class-for)）。若类上 `@Upgrade` 抛异常，在生产者 `api` 模块修复并更新依赖后重试。
 - **命令入口（`wow.commands` / `wow.ledger.commands`）：** Broker 可达但回执写入失败时停放命令（`receipts topic '…' is missing while the broker answers` → 创建回执主题；`does not take writes of this node while the broker answers` → 授予 `Write` 权限或恢复分区 Leader/ISR），随后重试或等待自动重试。重试会对被拒命令重新决策并补发回执（若期间有其他提交改了状态，按最新状态决策并可能提交），对已提交命令按重复请求补发回执；选择跳过会永久丢弃回执，导致发送方 Saga 永远收不到结果（[Kafka](./kafka#topics)）。若转发来的调用方请求因本服务授权器抛异常而失败（`AuthorizerFailedException`），同样会停放在此——请修复授权器使其返回拒绝而非抛异常后再重试（[安全](./security)）。
+- **无主题的 `accepted` 异步命令（`wow.commands.accepted`）：** 停放那些无 Kafka 命令主题、已以 `accepted`（`202`）应答、但在节点有界重试后仍失败的命令对应的聚合。条目为 `skipOnly`（不保存命令体，也不阻塞后续命令或订阅）：从原因中查看命令类型、命令 ID、请求 ID 与失败码，如仍需要则让发送方重发，再跳过该条目。若 `executor` 健康处于 `DEGRADED` 且 `accepted.waitingForLedger > 0`，说明失败台账存储不可达，恢复后会自动补写缓存条目（若 `accepted.overflow > 0`，请查节点 `ERROR` 日志确认超出上限而丢失的命令，且 `executor` 会保持 `DEGRADED` 直到重启）。必须挺过节点停止或长时间宕机的聚合请走 Kafka 命令主题路由（[Kafka](./kafka#durable-command-intake)）。
 
 ### 某次提交丢了它预留的键 {#a-commit-lost-its-reserved-key}
 

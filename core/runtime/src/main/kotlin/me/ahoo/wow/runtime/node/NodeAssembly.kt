@@ -484,12 +484,13 @@ internal class NodeAssembly(
         classification = classification,
     )
 
-    /** The aggregates the access walks and the snapshot rewrites of [context] parked in [group]'s ledger. */
+    /** The aggregates parked without a worker in [group]'s ledger (walks, rewrites, lost accepted commands). */
     private fun skipScopes(context: ContextNode, group: LogGroupNode): List<ParkedOps.Scope> = listOfNotNull(
         context.accessWalking?.let { walking -> walking.skips?.let { ParkedOps.Scope.of(group, it, walking::retry) } },
         context.snapshotMaintenance?.let { rewrites ->
             rewrites.skips?.let { ParkedOps.Scope.of(group, it, rewrites::retry) }
         },
+        ParkedOps.Scope.of(group, context.accepted),
     )
 
     /**

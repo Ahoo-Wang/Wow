@@ -51,7 +51,10 @@ class ParkedState {
     var fromPosition: Long? = null
         private set
 
-    /** Whether the source no longer holds what the entry is parked from: it is never retried, only skipped. */
+    /**
+     * Whether the entry is never retried, only skipped: its source no longer holds what it is parked from, or it
+     * records failed detached `accepted` commands under `wow.commands.accepted`.
+     */
     var skipOnly: Boolean = false
         private set
     var reason: String = ""
@@ -60,7 +63,7 @@ class ParkedState {
     /**
      * The type of the failure [reason] records: what it names before its first `": "`, the exception's class as the
      * runtime parks an aggregate with it (`<class>: <message>`), the whole reason when it names none; [SKIP_ONLY] for
-     * an entry that is [skipOnly], whose reason says why its source no longer holds it and names no failure.
+     * an entry that is [skipOnly].
      */
     var errorType: String = ""
         private set

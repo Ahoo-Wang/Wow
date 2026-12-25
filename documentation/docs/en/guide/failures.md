@@ -113,7 +113,7 @@ The failure ledger lives in the service's own store alongside checkpoints. Confi
 | `initial-backoff` | Delay before first parked retry (doubles each time) | `3 min` |
 | `claim-ttl` | Lease duration for a single parked retry attempt | `2 min` |
 
-Manage parked entries across all services in the [Ops Service and Console](../operate/ops-console) (with optional park webhooks). The same console also displays operator-only system entries that never auto-retry: parked timers (`wow.timers.sends`), skipped access walks (`wow.access.walk`), and failed snapshot rewrites (`wow.snapshot.rewrite`).
+Manage parked entries across all services in the [Ops Service and Console](../operate/ops-console) (with optional park webhooks). The same console also displays operator-only system entries that never auto-retry: parked timers (`wow.timers.sends`), skipped access walks (`wow.access.walk`), failed snapshot rewrites (`wow.snapshot.rewrite`), and detached `accepted` commands without a Kafka command topic that still failed after the node's bounded retries (`wow.commands.accepted`, `skipOnly` with no command body stored and holding no later command or subscription back; while the failure ledger store is unreachable, lost entries buffer in memory within a bound and mark `executor` health `DEGRADED` until written, or until restart once any entry overflows).
 
 When an operator triggers a **retry** after fixing the cause, Wow streams events from the stopped version in bounded memory pages (512 entries on logs / 512-version reorder window on state topics) without spending automatic retries. **Skip** resolves the entry and discards held events once settled in the subscription.
 

@@ -150,7 +150,7 @@ Rejections are normal answers—never retried or parked. Technical failures are 
 | Saga (derived command) | Parks the saga's subscription on its aggregate until retried or skipped |
 | Kafka command intake | Parks the target aggregate under the intake at the command's offset |
 | Timer | Parks the aggregate under `wow.timers.sends` after timer retries exhaust |
-| HTTP request or synchronous call (`Wow-Call`) | Returned to the caller as an RFC 9457 problem; recorded in metrics, logs, and traces (not the failure ledger) |
+| HTTP request or synchronous call (`Wow-Call`) | Returned to the caller as an RFC 9457 problem (metrics, logs, and traces record it, not the failure ledger); when the caller waited only for `accepted` without a Kafka command topic, the node retries non-unrecoverable failures within a bound and parks unrecovered ones as `skipOnly` under `wow.commands.accepted` |
 
 Rejections are tracked separately from failures via `wow.command.rejections` (by code) and logged at `INFO` with aggregate, command type, code, and request id ([Observability](../operate/observability)).
 

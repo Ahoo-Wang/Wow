@@ -133,34 +133,47 @@ class CommandGatewayExecutionTest : CommandGatewayFixtures() {
     }
 
     @Test
-    fun `a detached command's outcome is only logged`(): Unit = runBlocking {
-        val gateway = gateway()
-        // Rejected by the kernel: the cart does not exist.
-        val missing = gateway.execute(request(command = "Checkout", body = "{}", wait = WaitPlan.ACCEPTED))
-        missing.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-        // A route that fails: nobody waits, so the failure is logged and the scope goes on.
-        val failing = WaitCoordinator(
-            executor,
-            registry,
-            SubscriptionDirectory.NONE,
-            LocalSignalSender(origin.node, registry),
-            origin,
-            WaitOptions(),
-            router = { _, _, _, _ -> error("unreachable") },
-        )
-        val throwing = CommandGateway(
-            ModelRegistry(listOf(model)),
-            mapOf(CONTEXT to failing),
-            committed = CommittedRequests.NONE,
-            policies = WritePolicies.NONE,
-        )
-        throwing.execute(request(wait = WaitPlan.ACCEPTED)).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-        throwing.close(5.seconds)
-        gateway.close(5.seconds)
-        decided.assert().isEmpty()
-        runCatching { failing.accept(model, Command("c", "r", model.type.ref(TENANT, "x"), Checkout()), this) }
-            .exceptionOrNull().assert().isInstanceOf(IllegalArgumentException::class.java)
-    }
+    fun `a rejected detached command is not retried, while a failing one retries until the store recovers`(): Unit =
+        runBlocking {
+            val gateway = gateway()
+            // Rejected by the kernel: the cart does not exist — business outcome, never retried.
+            val missing = gateway.execute(request(command = "Checkout", body = "{}", wait = WaitPlan.ACCEPTED))
+            missing.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            gateway.close(5.seconds)
+            decided.assert().isEmpty()
+
+            // A transient failure retries with the same request id and commits once the store returns in time.
+            var failures = 2
+            val transient = WaitCoordinator(
+                executor,
+                registry,
+                SubscriptionDirectory.NONE,
+                LocalSignalSender(origin.node, registry),
+                origin,
+                WaitOptions(),
+                router = { _, _, _, local ->
+                    if (failures > 0) {
+                        failures--
+                        throw StorageUnavailableException("transient outage")
+                    }
+                    local()
+                },
+            )
+            val retrying = CommandGateway(
+                ModelRegistry(listOf(model)),
+                mapOf(CONTEXT to transient),
+                committed = CommittedRequests.NONE,
+                policies = WritePolicies.NONE,
+            )
+            val accepted = retrying.execute(request(requestId = "detached-retry-1", wait = WaitPlan.ACCEPTED))
+            accepted.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            eventually { decided.contains(accepted.commandId) }
+            retrying.close(5.seconds)
+            failures.assert().isEqualTo(0)
+            decided.assert().containsExactly(accepted.commandId)
+            runCatching { transient.accept(model, Command("c", "r", model.type.ref(TENANT, "x"), Checkout()), this) }
+                .exceptionOrNull().assert().isInstanceOf(IllegalArgumentException::class.java)
+        }
 
     @Test
     fun `a store unavailable while a command runs fails it as retryable, its retry commits (F2)`(): Unit = runBlocking {

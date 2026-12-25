@@ -13,7 +13,7 @@
 |---|---|---|
 | `scheduled` | Automatic retries are still pending with exponential backoff | Inspect error type/message; wait or fix cause, then optionally retry immediately |
 | `exhausted` | Automatic retries spent; waiting for operator | Fix handler or downstream first, then **Retry** (or adjust retry spec) |
-| `unrecoverable` | Marked unrecoverable, or `skip-only` (source no longer retains parked position) | Investigate; `skip-only` entries can never be retried and can only be **Skipped** |
+| `unrecoverable` | Marked unrecoverable, or `skip-only` (source no longer retains parked position, or a detached `accepted` command parked under `wow.commands.accepted` without a stored body) | Investigate; `skip-only` entries can never be retried and can only be **Skipped** |
 | `resolved` | Retried successfully or skipped (only shown in Ops history) | No action allowed |
 
 ### Direct service operator routes (without Ops Console)

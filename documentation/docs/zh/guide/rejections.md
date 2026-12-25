@@ -150,7 +150,7 @@ rejected.violations.single().path.assert().isEqualTo("items")
 | Saga（派生命令） | 在对应聚合上停放该 Saga 订阅，直至重试或跳过 |
 | Kafka 命令摄入 | 在命令偏移量处将目标聚合停放于摄入端下 |
 | 定时器 | 自身重试耗尽后将聚合停放于 `wow.timers.sends` 下 |
-| HTTP 请求或同步调用（`Wow-Call`） | 作为 RFC 9457 Problem 返回调用方；记入指标、日志与链路追踪，不写入失败台账 |
+| HTTP 请求或同步调用（`Wow-Call`） | 作为 RFC 9457 Problem 返回调用方（记入指标、日志与链路追踪，不写入失败台账）；当调用方无 Kafka 命令主题且只等待 `accepted` 时，节点会在界限内重试非不可恢复的失败，并把仍未恢复的以 `skipOnly` 停放在 `wow.commands.accepted` 下 |
 
 拒绝与失败分开统计：由 `wow.command.rejections` 按错误码计数，并以 `INFO` 级别记录聚合、命令类型、错误码与请求 ID（[可观测性](../operate/observability)）。
 
