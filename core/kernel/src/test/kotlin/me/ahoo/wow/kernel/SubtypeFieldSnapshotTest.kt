@@ -284,12 +284,17 @@ class SubtypeFieldSnapshotTest {
     @JsonTypeName("card_v2")
     abstract class CardRenamed
 
+    /** A plain data class with no `@JsonTypeInfo`, so a boxed value-class subtype wrapping it round-trips cleanly. */
+    data class PlainCard(val number: String, val coupon: String? = null)
+
+    data class PlainCardPaid(val card: PlainCard)
+
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
     sealed interface Medium
 
     @JvmInline
     @JsonTypeName("card_vc")
-    value class CardMedium(val card: Card) : Medium
+    value class CardMedium(val card: PlainCard) : Medium
 
     @JsonTypeName("card_vc_v2")
     abstract class CardMediumRenamed
@@ -366,8 +371,8 @@ class SubtypeFieldSnapshotTest {
         discardsOnRenamedTypeId(
             order(
                 { CardMediumOrder() },
-                { PlainPaid(Card("1", it.coupon)) },
-                { items = items + CardMedium(it.payment) },
+                { PlainCardPaid(PlainCard("1", it.coupon)) },
+                { items = items + CardMedium(it.card) },
                 { it.items },
             ),
             CardMedium::class.java,
@@ -379,15 +384,16 @@ class SubtypeFieldSnapshotTest {
         target: Class<*>,
         renamedMixIn: Class<*>,
     ) = runTest {
-        val log = InMemoryEventLog(partitions = 1)
+        val log = CountingLog(InMemoryEventLog(partitions = 1))
         val ref = model.type.ref("t", "o-1")
         val v1Codec = EventCodec()
         val v2Codec = EventCodec(mapper = StateJson.mapper.rebuild().addMixIn(target, renamedMixIn).build())
         Kernel(log, v1Codec).execute(model, Command("c-0", "r-0", ref, Pay("C10")))
+        repeat(5) { Kernel(log, v1Codec).execute(model, Command("c-1$it", "r-1$it", ref, Look("seed"))) }
         val streams = log.read(ref).toList()
         val v1Snapshot = snapshotOf(model, streams, passLeftOut = true)
 
-        // Control: unchanged id still fits and hits the snapshot without handing over for rewrite.
+        // Control: unchanged id fits and decodes from the snapshot without replaying the log (only 1 verification read).
         v1Codec.misfitOf(model, v1Snapshot).assert().isNull()
         val v1Loaded = ArrayList<ObservedEvent.SnapshotLoaded>()
         val v1Told = ArrayList<AggregateRef>()
@@ -402,13 +408,15 @@ class SubtypeFieldSnapshotTest {
             },
             discarded = v1Told::add,
         )
+        log.streamsRead = 0
         val v1Seen = (v1Kernel.execute(model, Command("c-1", "r-1", ref, Look("v1"))) as CommandOutcome.Committed)
             .stream.events.single().body
         v1Seen.assert().contains("coupon=C10")
+        log.streamsRead.assert().isEqualTo(1)
         v1Loaded.map { it.outcome }.assert().containsExactly(Outcome.HIT)
         v1Told.assert().isEmpty()
 
-        // Renamed id: SCHEMA misfit, DISCARDED, handed over for rewrite, and state matches the log.
+        // Renamed id: SCHEMA misfit, DISCARDED, handed over for rewrite, and full log replay restores state.
         v2Codec.misfitOf(model, v1Snapshot).assert().isEqualTo(SnapshotMisfit.SCHEMA)
         val v2Loaded = ArrayList<ObservedEvent.SnapshotLoaded>()
         val v2Told = ArrayList<AggregateRef>()
@@ -423,9 +431,12 @@ class SubtypeFieldSnapshotTest {
             },
             discarded = v2Told::add,
         )
+        log.streamsRead = 0
         val v2Seen = (v2Kernel.execute(model, Command("c-2", "r-2", ref, Look("v2"))) as CommandOutcome.Committed)
             .stream.events.single().body
         v2Seen.assert().contains("coupon=C10")
+        // The tail read beside the discarded snapshot (2) plus the full log replay (streams + v1's Look).
+        log.streamsRead.assert().isEqualTo(2 + streams.size + 1)
         v2Loaded.map { it.outcome }.assert().containsExactly(Outcome.DISCARDED)
         v2Told.assert().containsExactly(ref)
     }

@@ -28,6 +28,7 @@ import tools.jackson.databind.exc.InvalidTypeIdException
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.jsontype.impl.TypeIdResolverBase
 import tools.jackson.databind.ser.std.ToStringSerializer
+import java.util.EnumSet
 import java.util.Optional
 
 /**
@@ -210,6 +211,11 @@ class StateShapeConcreteSubtypeTest {
     }
 
     data class CardKey(val held: Map<Payment.Card, Int>)
+    data class HoldsEnumSet(val held: EnumSet<Payment.Level>)
+    data class SubTypesOnlyLines(
+        @field:JsonSubTypes(JsonSubTypes.Type(Payment.Lines::class, name = "ignored"))
+        val held: List<Payment.Lines>,
+    )
 
     @JacksonAnnotationsInside
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "k")
@@ -343,11 +349,21 @@ class StateShapeConcreteSubtypeTest {
                 "<{number:java.lang.String}>)}",
         )
 
-        // Controls: CUSTOM, DEDUCTION, map key, platform type with property annotation.
+        // Controls: CUSTOM, DEDUCTION, map key, EnumSet, @JsonSubTypes-only property on container, platform type.
         StateJson.shape(CustomPoly.One::class.java).assert().isEqualTo("oneOf(PROPERTY kind;{x:int})")
         StateJson.shape(DeducedPoly.One::class.java).assert().isEqualTo("{x:int}")
         StateJson.shape(CardKey::class.java).assert()
             .isEqualTo("{held:java.util.Map<{number:java.lang.String},java.lang.Integer>}")
+        StateJson.mapper.writeValueAsString(HoldsEnumSet(EnumSet.of(Payment.Level.LOW))).assert()
+            .isEqualTo("""{"held":["LOW"]}""")
+        StateJson.shape(HoldsEnumSet::class.java).assert()
+            .isEqualTo("{held:java.util.EnumSet<enum(HIGH,LOW)>}")
+        val lines = Payment.Lines().apply { add("a") }
+        StateJson.mapper.writeValueAsString(SubTypesOnlyLines(listOf(lines))).assert()
+            .isEqualTo("""{"held":[["lines",["a"]]]}""")
+        StateJson.shape(SubTypesOnlyLines::class.java).assert().isEqualTo(
+            "{held:java.util.List<oneOf(PROPERTY kind;lines:${Payment.Lines::class.java.name}<java.lang.String>)>}",
+        )
         StateJson.shape(OnPair::class.java).assert()
             .isEqualTo("{held:kotlin.Pair<{x:int},java.lang.Integer>}")
     }

@@ -30,6 +30,7 @@ import tools.jackson.databind.jsontype.impl.SimpleNameIdResolver
 import tools.jackson.databind.jsontype.impl.TypeNameIdResolver
 import tools.jackson.databind.type.ResolvedRecursiveType
 import java.lang.reflect.Modifier
+import java.util.EnumSet
 import java.util.TreeMap
 import java.util.TreeSet
 
@@ -173,7 +174,8 @@ internal class StateShape(private val mapper: JsonMapper) {
             val content = arguments.lastIndexOf(type.contentType)
             arguments.mapIndexed { index, argument ->
                 val part = when {
-                    index == content -> position.content
+                    index == content ->
+                        if (EnumSet::class.java.isAssignableFrom(type.rawClass)) Position.WHOLE else position.content
                     // A key serializer writes a map's key: as a name, with no type id.
                     type.isMapLikeType -> Position.WHOLE
                     else -> position.beside
@@ -249,7 +251,7 @@ internal class StateShape(private val mapper: JsonMapper) {
 
     private fun isExcludedFromUnion(type: JavaType, position: Position): Boolean = position.isWhole ||
         type.isReferenceType ||
-        type.isContainerType && position.isContent && position.holder != null ||
+        type.isContainerType && position.isContent && position.holder?.let(::hasPropertyTypeInfo) == true ||
         ValueClasses.writtenAs(type, context) != null && context.findTypeSerializer(type) == null
 
     private fun typeSerializerOf(type: JavaType, holder: AnnotatedMember?): TypeSerializer? =
@@ -354,11 +356,13 @@ internal class StateShape(private val mapper: JsonMapper) {
         return Position(member.takeIf(::hasTypeAnnotations), isContentWhole = isContentWhole)
     }
 
-    private fun hasTypeAnnotations(member: AnnotatedMember): Boolean =
+    private fun hasPropertyTypeInfo(member: AnnotatedMember): Boolean =
         introspector.findPolymorphicTypeInfo(config, member) != null ||
             introspector.findTypeResolverBuilder(config, member) != null ||
-            introspector.findTypeIdResolver(config, member) != null ||
-            member.hasAnnotation(JsonSubTypes::class.java)
+            introspector.findTypeIdResolver(config, member) != null
+
+    private fun hasTypeAnnotations(member: AnnotatedMember): Boolean =
+        hasPropertyTypeInfo(member) || member.hasAnnotation(JsonSubTypes::class.java)
 
     private fun unwrapRecursive(declared: JavaType): JavaType {
         var current = declared
