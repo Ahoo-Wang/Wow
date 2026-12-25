@@ -19,6 +19,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
+import { WowRequestError } from '@ahoo-wang/wow-client';
 import {
   emptyPreferences,
   type WriteOptions,
@@ -117,6 +118,26 @@ describe('WowViewStore.setPreferences, when the read after its write fails', () 
 
     expect(answered).toMatchObject({ order: ['a'], revision: '1' });
     expect(paths[paths.length - 1]).toBe(PREFERENCES_QUERY);
+  });
+
+  it('refuses a bad requestId as INVALID and undecided without sending a request (#11178)', async () => {
+    const fake = installFake();
+    const error = await storeOf()
+      .setPreferences(
+        'orders',
+        { order: ['a'], defaultInstanceId: null, revision: '0' },
+        { requestId: ' r-1' },
+      )
+      .catch((thrown: unknown) => thrown);
+
+    expect(fake.requests).toEqual([]);
+    expect(error).toMatchObject({
+      name: 'ViewStoreError',
+      code: 'INVALID',
+      undecided: true,
+    });
+    expect((error as { cause: unknown }).cause).toBeInstanceOf(WowRequestError);
+    expect((error as { reachable?: boolean }).reachable).toBeUndefined();
   });
 });
 

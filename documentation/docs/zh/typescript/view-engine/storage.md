@@ -204,7 +204,7 @@ export const store = new WowViewStore({ fetcher, permissions });
 | `CONFLICT` | `wow.aggregate.version-mismatch`、`wow.command.request-id-reused`；409、412 | 有人先写了 |
 | `NOT_FOUND` | `wow.aggregate.not-found`、`wow.aggregate.deleted`；404、410 | 视图不在了，或者调用方无权看到 |
 | `FORBIDDEN` | `wow.auth.*`、`wow.aggregate.forbidden`、只读的系统视图；401、403 | 调用方无权修改 |
-| `INVALID` | 视图存储的校验、缺少应用；400、422；服务的决策抛了异常，即 500 | 请求本身构造有误，或服务执行不了它 |
+| `INVALID` | 视图存储的校验、缺少应用、`wow-client` 发送前拒绝的请求（`WowRequestError`）；400、422；服务的决策抛了异常，即 500 | 请求本身构造有误，或服务执行不了它 |
 | `UNAVAILABLE` | 可重试的问题（已经了结命令的除外）、超时、没有回答 | 结果未知：用同一请求 ID 重试是安全的 |
 | `UNSUPPORTED` | 没有服务错误码的 404；网关自己的码不算 | 服务端不提供视图存储 |
 

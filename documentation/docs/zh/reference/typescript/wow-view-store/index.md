@@ -133,8 +133,8 @@ export type WowViewStoreErrorCode = (typeof WowViewStoreErrorCodes)[keyof typeof
 | `wow.aggregate.version-mismatch`、`wow.command.request-id-reused`；没有 problem 的拒绝；没有已知错误码时的 409 与 412 | `CONFLICT` |
 | `wow.aggregate.not-found`、`wow.aggregate.deleted`、`wow.query.not-found`、`view-store.not-found`；没有已知错误码时，带服务其他错误码的 404 与 410 | `NOT_FOUND` |
 | `wow.auth.unauthenticated`、`wow.auth.forbidden`、`wow.aggregate.forbidden`、`view-store.system-view-read-only`；没有已知错误码时的 401 与 403 | `FORBIDDEN` |
-| `view-store.invalid`、`view-store.app-required`、`view-store.owner-required`、`view-store.referenced-by-shared-dashboard`、`wow.aggregate.exists`、`wow.command.malformed`、`wow.command.invalid`、`wow.command.unhandled`、`wow.wait.invalid`、`wow.query.malformed`、`wow.query.invalid`；没有已知错误码时的 400 与 422 | `INVALID` |
-| 服务说可以重试的其他 problem（它的 `retry` 不是 `none`）；没有已知错误码时的其他状态；完全没有回答 | `UNAVAILABLE` |
+| `view-store.invalid`、`view-store.app-required`、`view-store.owner-required`、`view-store.referenced-by-shared-dashboard`、`wow.aggregate.exists`、`wow.command.malformed`、`wow.command.invalid`、`wow.command.unhandled`、`wow.wait.invalid`、`wow.query.malformed`、`wow.query.invalid`；没有已知错误码时的 400 与 422；`wow-client` 发送前拒绝的请求（`WowRequestError`） | `INVALID` |
+| 服务说可以重试的其他 problem（它的 `retry` 不是 `none`）；没有已知错误码时的其他状态；完全没有回答（发送前 `WowRequestError` 除外） | `UNAVAILABLE` |
 | 不带服务错误码的 `404`（网关自己的 `code` 也算在内）：服务不提供的路由 | `UNSUPPORTED` |
 
 每个 `ViewStoreError` 都保留它从哪里读来：请求的失败作为 `cause`，problem 的错误码作为 `detail.code`，所以宿主能分清 `view-store.app-required` 与 `view-store.invalid`，两者都是 `INVALID`。

@@ -18,6 +18,7 @@ import {
   readProblem,
   Stage,
   WowProblemError,
+  WowRequestError,
 } from '@ahoo-wang/wow-client';
 import { commandResultOf } from '@ahoo-wang/wow-client/testing';
 import { ViewStoreError } from '@ahoo-wang/wow-view-engine';
@@ -218,6 +219,49 @@ describe('the V10 store reads a failure', () => {
     expect(afterHandler.toStoreError().undecided).toBeUndefined();
     // Taking nothing over from `committed` leaves a closing node after it undecided.
     expect(closing.after(afterHandler).toStoreError().undecided).toBe(true);
+
+    // A pre-send WowRequestError sent nothing, so a prior settled refusal holds (#11178).
+    const requestError = await failureOf(new WowRequestError('bad request id'));
+    const afterCommitted = requestError.after(committed);
+    expect(afterCommitted.toStoreError()).toMatchObject({
+      code: 'INVALID',
+      message: 'bad request id',
+    });
+    expect(afterCommitted.toStoreError().undecided).toBeUndefined();
+    expect(afterCommitted.toStoreError().reachable).toBeUndefined();
+    expect(requestError.after(step2).toStoreError().undecided).toBeUndefined();
+    expect(closing.after(afterCommitted).toStoreError().undecided).toBe(false);
+    expect(requestError.after(admission).toStoreError().undecided).toBe(true);
+    expect(requestError.after(afterHandler).toStoreError().undecided).toBe(
+      true,
+    );
+  });
+
+  it('reads a pre-send WowRequestError as INVALID and undecided, never UNAVAILABLE (#11178)', async () => {
+    const cause = new WowRequestError('bad request id');
+    const failed = await failureOf(cause);
+    expect(failed.code).toBe('INVALID');
+    expect(failed.reached).toBe(false);
+    expect(failed.message).toBe('bad request id');
+    expect(failed.held()).toEqual({ cause, undecided: true });
+
+    const viaRequest = await guard(() =>
+      request(() => Promise.reject(cause)),
+    ).catch((error: unknown) => error);
+    const viaGuard = await guard(() => Promise.reject(cause)).catch(
+      (error: unknown) => error,
+    );
+    for (const error of [viaRequest, viaGuard]) {
+      expect(error).toBeInstanceOf(ViewStoreError);
+      expect(error).toMatchObject({
+        code: 'INVALID',
+        message: 'bad request id',
+        cause,
+        undecided: true,
+      });
+      expect((error as ViewStoreError).reachable).toBeUndefined();
+      expect((error as ViewStoreError).detail).toBeUndefined();
+    }
   });
 
   it('holds the problem’s code and whether the service answered', () => {
