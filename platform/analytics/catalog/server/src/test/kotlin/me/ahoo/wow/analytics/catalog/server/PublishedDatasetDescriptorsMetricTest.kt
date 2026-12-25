@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricFilter
@@ -24,7 +28,11 @@ import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSchema
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetStorage
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.query.dataset.QueryDataset
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 
 class PublishedDatasetDescriptorsMetricTest {
     private fun baseDescriptor(metrics: List<PublishedDatasetMetric>): PublishedDatasetDescriptor =
@@ -75,9 +83,9 @@ class PublishedDatasetDescriptorsMetricTest {
                 name = "avg_amt",
                 metric = "avg",
                 field = "amount",
-                filter = emptyFilter,
                 semantic = sem(DatasetColumnSemantic.temporalDate()),
             ),
+            PublishedDatasetMetric(name = "empty_filter_amt", metric = "avg", field = "amount", filter = emptyFilter),
             PublishedDatasetMetric(
                 name = "min_amt",
                 metric = "min",
@@ -116,6 +124,45 @@ class PublishedDatasetDescriptorsMetricTest {
             "buyers",
             "p95",
         )
+        val avgAmt = queryDataset.metrics.first { it.name == "avg_amt" }.metric as AggregationMetric.Numeric
+        avgAmt.filter.assert().isEqualTo(MatchAllFilter)
+    }
+
+    /** The WARN and higher events of [PublishedDatasetDescriptors]' log while [block] runs. */
+    private fun logged(block: () -> Unit): List<ILoggingEvent> {
+        val logger = LoggerFactory.getLogger(PublishedDatasetDescriptors::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        return try {
+            block()
+            synchronized(appender) { appender.list.toList() }.filter { it.level.isGreaterOrEqual(Level.WARN) }
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
+    }
+
+    @Test
+    fun `toQueryDataset leaves out KPIs with valueless filter or unknown kind, logs WARN, and keeps filterless KPIs`() {
+        val metrics = listOf(
+            PublishedDatasetMetric(name = "total_orders", metric = "count"),
+            PublishedDatasetMetric(
+                name = "paid_amount",
+                metric = "sum",
+                field = "amount",
+                filter = DatasetMetricFilter(field = "currency"),
+            ),
+            PublishedDatasetMetric(name = "median_amount", metric = "median", field = "amount"),
+        )
+        lateinit var queryDataset: QueryDataset
+        val warned = logged {
+            queryDataset = PublishedDatasetDescriptors.toQueryDataset(baseDescriptor(metrics))
+        }
+        queryDataset.metrics.map { it.name }.assert().containsExactly("total_orders")
+        (queryDataset.metrics.single().metric as AggregationMetric.Count).filter.assert().isEqualTo(MatchAllFilter)
+        warned.map { it.level }.assert().containsExactly(Level.WARN, Level.WARN)
+        warned[0].formattedMessage.assert().contains("shop.metrics", "paid_amount")
+        warned[1].formattedMessage.assert().contains("shop.metrics", "median_amount")
     }
 
     @Test
