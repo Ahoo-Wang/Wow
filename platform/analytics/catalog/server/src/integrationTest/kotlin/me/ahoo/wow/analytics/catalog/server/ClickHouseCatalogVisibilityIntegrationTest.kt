@@ -165,4 +165,65 @@ class ClickHouseCatalogVisibilityIntegrationTest {
                 dropped.readProblem.assert().contains("shop__good__state", "does not exist")
             }
         }
+
+    @Test
+    fun `DEFINER _state_flat over Distributed _state handles hidden _state_local and SHOW TABLES-only wow_catalog`(): Unit =
+        runBlocking {
+            val fmt = ClickHouseSinkSchema.FORMAT_COMMENT
+            execute(
+                "CREATE DATABASE vis_dist",
+                "CREATE TABLE vis_dist.shop__ok__state_local (tenant_id String, aggregate_id String, version UInt32) " +
+                    "ENGINE = ReplacingMergeTree(version) ORDER BY (tenant_id, aggregate_id) COMMENT '$fmt'",
+                "CREATE TABLE vis_dist.shop__ok__state AS vis_dist.shop__ok__state_local " +
+                    "ENGINE = Distributed('default', 'vis_dist', 'shop__ok__state_local', sipHash64(tenant_id, aggregate_id)) " +
+                    "COMMENT '$fmt'",
+                "CREATE VIEW vis_dist.shop__ok__state_flat DEFINER = `${container.username}` SQL SECURITY DEFINER AS " +
+                    "(SELECT tenant_id, aggregate_id, version FROM vis_dist.shop__ok__state FINAL) COMMENT '$fmt'",
+                "CREATE TABLE vis_dist.shop__plain__state_local (tenant_id String, aggregate_id String, version UInt32) " +
+                    "ENGINE = MergeTree ORDER BY (tenant_id, aggregate_id) COMMENT '$fmt'",
+                "CREATE TABLE vis_dist.shop__plain__state AS vis_dist.shop__plain__state_local " +
+                    "ENGINE = Distributed('default', 'vis_dist', 'shop__plain__state_local', sipHash64(tenant_id, aggregate_id)) " +
+                    "COMMENT '$fmt'",
+                "CREATE VIEW vis_dist.shop__plain__state_flat DEFINER = `${container.username}` SQL SECURITY DEFINER AS " +
+                    "(SELECT tenant_id, aggregate_id, version FROM vis_dist.shop__plain__state) COMMENT '$fmt'",
+                ClickHouseCatalog.ddl("vis_dist"),
+                "CREATE USER dist_reader IDENTIFIED BY 'pw'",
+                "GRANT SELECT ON vis_dist.shop__ok__state_flat TO dist_reader",
+                "GRANT SELECT ON vis_dist.shop__plain__state_flat TO dist_reader",
+                "GRANT SHOW TABLES ON vis_dist.shop__ok__state TO dist_reader",
+                "GRANT SHOW TABLES ON vis_dist.shop__plain__state TO dist_reader",
+                // SHOW TABLES without SELECT on wow_catalog must raise ClickHouseCatalogHiddenException.
+                "GRANT SHOW TABLES ON vis_dist.wow_catalog TO dist_reader",
+            )
+            clientOf("dist_reader", "pw").use { reader ->
+                val catalog = ClickHouseWarehouseCatalog(reader, "ch", listOf("vis_dist"), metadataTtl = Duration.ZERO)
+
+                // 1. Distributed _state visible via SHOW TABLES while _state_local is hidden -> DIRECT (not UNSUPPORTED).
+                checkNotNull(catalog.table("vis_dist", "shop__ok__state_flat")).readMode.assert()
+                    .isEqualTo(TableReadMode.DIRECT)
+                checkNotNull(catalog.table("vis_dist", "shop__plain__state_flat")).readMode.assert()
+                    .isEqualTo(TableReadMode.DIRECT)
+
+                // 2. Grant SHOW TABLES on _state_local -> catalog verifies local engines directly.
+                execute(
+                    "GRANT SHOW TABLES ON vis_dist.shop__ok__state_local TO dist_reader",
+                    "GRANT SHOW TABLES ON vis_dist.shop__plain__state_local TO dist_reader",
+                )
+                checkNotNull(catalog.table("vis_dist", "shop__ok__state_flat")).readMode.assert()
+                    .isEqualTo(TableReadMode.DIRECT)
+                val plainVerified = checkNotNull(catalog.table("vis_dist", "shop__plain__state_flat"))
+                plainVerified.readMode.assert().isEqualTo(TableReadMode.UNSUPPORTED)
+                plainVerified.readProblem.assert().contains("shop__plain__state")
+
+                // 3. SHOW TABLES-only on wow_catalog refuses with ClickHouseCatalogHiddenException across all paths.
+                assertThrows<ClickHouseCatalogHiddenException> {
+                    runBlocking { catalog.catalogRows("vis_dist", "shop__ok__state_flat") }
+                }.message.assert().contains("vis_dist.wow_catalog", "SELECT")
+                assertThrows<ClickHouseCatalogHiddenException> {
+                    runBlocking { catalog.catalogChanges("vis_dist") }
+                }.message.assert().contains("vis_dist.wow_catalog", "SELECT")
+                catalog.watchSnapshot().getValue("vis_dist").failure.assert()
+                    .isInstanceOf(ClickHouseCatalogHiddenException::class.java)
+            }
+        }
 }

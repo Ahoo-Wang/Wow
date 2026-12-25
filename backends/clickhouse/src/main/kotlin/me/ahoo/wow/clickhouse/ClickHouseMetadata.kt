@@ -86,6 +86,14 @@ object ClickHouseMetadata {
     @InternalWowApi
     data class LocalTableMeta(val engine: String, val sortingKey: String)
 
+    /** Result of resolving a `Distributed` table's local target with three-valued visibility. */
+    @InternalWowApi
+    data class LocalTargetLookup(
+        val database: String,
+        val table: String,
+        val lookup: ObjectLookup<LocalTableMeta>,
+    )
+
     /** Builds a [QuerySettings] carrying every entry in [settings], and optionally setting [format]. */
     fun querySettings(
         format: ClickHouseFormat? = null,
@@ -123,9 +131,21 @@ object ClickHouseMetadata {
     fun existsTableSql(database: String, name: String): String =
         "EXISTS TABLE ${ClickHouseSql.qualified(database, name)}"
 
-    /** Decodes the `result` column of a `JSONEachRow` `EXISTS TABLE` response. */
-    fun decodeExists(rows: List<JsonNode>): Boolean =
-        rows.firstOrNull()?.get("result")?.asInt()?.let { it != 0 } == true
+    /**
+     * Decodes the `result` column of a `JSONEachRow` `EXISTS TABLE` response; throws [IllegalStateException] when the
+     * response does not contain exactly one row with a numeric `0` or `1` `result` field.
+     */
+    fun decodeExists(rows: List<JsonNode>): Boolean {
+        val row = rows.singleOrNull()
+            ?: error("Expected 1 row from EXISTS TABLE, got ${rows.size}.")
+        val result = row.get("result")?.takeIf { it.isIntegralNumber }?.longValue()
+            ?: error("Expected numeric `result` (0 or 1) from EXISTS TABLE.")
+        return when (result) {
+            0L -> false
+            1L -> true
+            else -> error("Unexpected `result` value from EXISTS TABLE: $result.")
+        }
+    }
 
     /**
      * Classifies an `EXISTS TABLE` probe [exists] into [ObjectLookup.Present] (`result != 0`), [ObjectLookup.Absent]
@@ -178,6 +198,16 @@ object ClickHouseMetadata {
         if (engine != DistributedFinal.DISTRIBUTED) return null
         val (localDb, localTable) = DistributedFinal.localTarget(database, engineFull) ?: return null
         return lookup(localDb, localTable)
+    }
+
+    /** Resolves a `Distributed` table's local target while preserving three-valued [ObjectLookup] visibility. */
+    suspend fun resolveLocalLookup(
+        database: String,
+        engine: String,
+        engineFull: String,
+        lookup: suspend (localDb: String, localTable: String) -> ObjectLookup<LocalTableMeta>,
+    ): LocalTargetLookup? = resolveLocalTarget(database, engine, engineFull) { localDb, localTable ->
+        LocalTargetLookup(localDb, localTable, lookup(localDb, localTable))
     }
 
     /** Evaluates [DistributedFinal.evaluate] after resolving any `Distributed` local target via [lookup]. */

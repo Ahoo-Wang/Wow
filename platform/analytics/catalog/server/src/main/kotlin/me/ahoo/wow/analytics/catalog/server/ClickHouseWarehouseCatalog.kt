@@ -28,6 +28,7 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.ClickHouseJsonRows
 import me.ahoo.wow.clickhouse.ClickHouseMetadata
 import me.ahoo.wow.clickhouse.ClickHouseSql
@@ -70,10 +71,7 @@ class ClickHouseWarehouseCatalog(
 ) : BatchedWarehouseCatalog {
     private val catalogPresence = ClickHouseCatalogPresence(metadataTtl, clock, ::rows)
 
-    /** Backing `_state` tables observed as grant-hidden (`database to table -> checkedAtNanos`), cached for [metadataTtl]. */
-    private val hiddenBackingStates = ConcurrentHashMap<Pair<String, String>, Long>()
-
-    /** Backing `_state` tables whose hidden-visibility warning was already logged by this catalog instance. */
+    /** Backing `_state` / `_state_local` tables whose hidden-visibility warning was already logged by this catalog. */
     private val hiddenBackingLogged: MutableSet<Pair<String, String>> = ConcurrentHashMap.newKeySet()
 
     /** The `Distributed` tables whose definition names no table this reads, each warned of once. */
@@ -169,7 +167,15 @@ class ClickHouseWarehouseCatalog(
         scanned: Map<Pair<String, String>, ScannedTableMeta>?,
     ): Pair<TableReadMode, String?> {
         val sinkFormat = ClickHouseSinkSchema.hasFormat(comment)
-        val backingMeta = when (val lookup = lookupBackingState(database, backing, scanned)) {
+        val backingMeta = when (
+            val lookup = catalogPresence.lookupTable(
+                database = database,
+                table = backing,
+                prescanned = scanned?.get(database to backing),
+                queryOnMiss = scanned == null,
+                read = ::readBackingMeta,
+            )
+        ) {
             is ObjectLookup.Present -> lookup.value
             ObjectLookup.Absent -> return if (sinkFormat) {
                 TableReadMode.UNSUPPORTED to "reads backing table [$backing], which does not exist"
@@ -177,95 +183,79 @@ class ClickHouseWarehouseCatalog(
                 TableReadMode.DIRECT to null
             }
             ObjectLookup.Hidden -> {
-                if (sinkFormat) {
-                    warnHiddenBackingState(database, backing)
-                }
+                if (sinkFormat) warnHiddenBackingState(database, backing)
                 return TableReadMode.DIRECT to null
             }
         }
-        val (backingMode, backingProblem) = evaluateTableReadMode(
-            database,
-            backingMeta.first,
-            backingMeta.second,
-            scanned,
-        )
-        return when (backingMode) {
-            TableReadMode.FINAL -> TableReadMode.DIRECT to null
-            TableReadMode.UNSUPPORTED -> TableReadMode.UNSUPPORTED to "reads backing table [$backing] which $backingProblem"
-            TableReadMode.DIRECT -> if (sinkFormat) {
+        return evaluateBackingStateReadMode(database, backing, backingMeta, sinkFormat, scanned)
+    }
+
+    private suspend fun evaluateBackingStateReadMode(
+        database: String,
+        backing: String,
+        backingMeta: ScannedTableMeta,
+        sinkFormat: Boolean,
+        scanned: Map<Pair<String, String>, ScannedTableMeta>?,
+    ): Pair<TableReadMode, String?> {
+        val verdict = if (backingMeta.engine == DISTRIBUTED_ENGINE) {
+            val resolved = ClickHouseMetadata.resolveLocalLookup(
+                database,
+                backingMeta.engine,
+                backingMeta.engineFull,
+            ) { localDb, localTable ->
+                when (
+                    val local = catalogPresence.lookupTable(
+                        database = localDb,
+                        table = localTable,
+                        prescanned = scanned?.get(localDb to localTable),
+                        queryOnMiss = true,
+                        read = ::readBackingMeta,
+                    )
+                ) {
+                    is ObjectLookup.Present -> ObjectLookup.Present(
+                        ClickHouseMetadata.LocalTableMeta(local.value.engine, local.value.sortingKey),
+                    )
+                    ObjectLookup.Absent -> ObjectLookup.Absent
+                    ObjectLookup.Hidden -> ObjectLookup.Hidden
+                }
+            }
+            if (resolved?.lookup == ObjectLookup.Hidden) {
+                if (sinkFormat) warnHiddenBackingState(resolved.database, resolved.table)
+                return TableReadMode.DIRECT to null
+            }
+            val localMeta = (resolved?.lookup as? ObjectLookup.Present)?.value
+            DistributedFinal.evaluate(
+                backingMeta.engine,
+                backingMeta.engineFull,
+                localMeta?.engine,
+                localMeta?.sortingKey,
+            )
+        } else {
+            DistributedFinal.evaluate(backingMeta.engine, backingMeta.engineFull)
+        }
+        return when (verdict) {
+            DistributedFinal.Verdict.Final -> TableReadMode.DIRECT to null
+            is DistributedFinal.Verdict.Unsupported ->
+                TableReadMode.UNSUPPORTED to "reads backing table [$backing] which ${verdict.reason}"
+            DistributedFinal.Verdict.Direct -> if (sinkFormat) {
                 TableReadMode.UNSUPPORTED to
-                    "reads backing table [$backing] with engine [${backingMeta.first}], which does not support FINAL"
+                    "reads backing table [$backing] with engine [${backingMeta.engine}], which does not support FINAL"
             } else {
                 TableReadMode.DIRECT to null
             }
         }
     }
 
-    private suspend fun lookupBackingState(
-        database: String,
-        backing: String,
-        scanned: Map<Pair<String, String>, ScannedTableMeta>?,
-    ): ObjectLookup<Pair<String, String>> {
-        val key = database to backing
-        val listed = if (scanned != null) {
-            scanned[key]?.let { it.engine to it.engineFull }
-        } else {
-            readBackingEngine(database, backing)
-        }
-        if (listed != null) {
-            hiddenBackingStates.remove(key)
-            return ObjectLookup.Present(listed)
-        }
-        if (isHiddenBackingCached(key)) {
-            return ObjectLookup.Hidden
-        }
-        return when (ClickHouseMetadata.existence { existsTable(database, backing) }) {
-            ObjectLookup.Absent -> {
-                hiddenBackingStates.remove(key)
-                ObjectLookup.Absent
-            }
-            ObjectLookup.Hidden -> {
-                cacheHiddenBacking(key)
-                ObjectLookup.Hidden
-            }
-            is ObjectLookup.Present -> {
-                val reread = readBackingEngine(database, backing)
-                if (reread != null) {
-                    hiddenBackingStates.remove(key)
-                    ObjectLookup.Present(reread)
-                } else {
-                    cacheHiddenBacking(key)
-                    ObjectLookup.Hidden
-                }
-            }
-        }
-    }
+    private suspend fun readBackingMeta(database: String, table: String): ScannedTableMeta? =
+        rows(BACKING_META_SQL, ClickHouseMetadata.tableParams(database, table))
+            .firstOrNull()?.let { ScannedTableMeta(it.text("engine"), it.text("engine_full"), it.text("sorting_key")) }
 
-    private suspend fun readBackingEngine(database: String, backing: String): Pair<String, String>? =
-        rows(ClickHouseMetadata.TABLE_ENGINE_SQL, ClickHouseMetadata.tableParams(database, backing))
-            .firstOrNull()?.let { it.text("engine") to it.text("engine_full") }
-
-    private suspend fun existsTable(database: String, name: String): Boolean =
-        ClickHouseMetadata.decodeExists(rows(ClickHouseMetadata.existsTableSql(database, name), emptyMap()))
-
-    private fun isHiddenBackingCached(key: Pair<String, String>): Boolean {
-        if (metadataTtl.isZero) return false
-        val checkedAt = hiddenBackingStates[key] ?: return false
-        return clock() - checkedAt < metadataTtl.toNanos()
-    }
-
-    private fun cacheHiddenBacking(key: Pair<String, String>) {
-        if (!metadataTtl.isZero) {
-            hiddenBackingStates[key] = clock()
-        }
-    }
-
-    private fun warnHiddenBackingState(database: String, backing: String) {
-        if (hiddenBackingLogged.add(database to backing)) {
+    private fun warnHiddenBackingState(database: String, table: String) {
+        if (hiddenBackingLogged.add(database to table)) {
             logger.warn {
-                "ClickHouse account lacks metadata visibility on [$database.$backing]; skipping backing _state " +
-                    "FINAL verification and relying on Sink DDL validation or operator DDL. Run " +
-                    "`GRANT SHOW TABLES ON ${ClickHouseSql.qualified(database, backing)} TO <account>` to let the " +
+                "ClickHouse account lacks metadata visibility on [$database.$table]; skipping backing _state / " +
+                    "_state_local FINAL verification and relying on Sink DDL validation or operator DDL. Run " +
+                    "`GRANT SHOW TABLES ON ${ClickHouseSql.qualified(database, table)} TO <account>` to let the " +
                     "catalog verify it."
             }
         }
@@ -482,6 +472,9 @@ class ClickHouseWarehouseCatalog(
         failure: Exception,
     ) {
         catalogPresence.invalidate(database)
+        if (ClickHouseFailures.codeOf(failure) == ClickHouseFailures.ACCESS_DENIED_CODE) {
+            throw ClickHouseCatalogPresence.hidden(database)
+        }
         throw failure
     }
 
@@ -500,6 +493,9 @@ class ClickHouseWarehouseCatalog(
         failure: Exception,
     ) {
         catalogPresence.invalidate(database)
+        if (ClickHouseFailures.codeOf(failure) == ClickHouseFailures.ACCESS_DENIED_CODE) {
+            throw ClickHouseCatalogPresence.hidden(database)
+        }
         throw failure
     }
 
@@ -537,6 +533,9 @@ class ClickHouseWarehouseCatalog(
         private const val DISTRIBUTED_ENGINE: String = "Distributed"
         private const val MATERIALIZED_VIEW_ENGINE: String = "MaterializedView"
         private const val VIEW_ENGINE: String = "View"
+        private const val BACKING_META_SQL: String =
+            "SELECT engine, engine_full, sorting_key FROM system.tables " +
+                "WHERE database = {database:String} AND name = {table:String}"
         private val UUID_PATTERN: Regex =
             Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
         private const val WATCH_TABLES_SQL: String =

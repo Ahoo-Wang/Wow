@@ -57,6 +57,7 @@ internal class ClickHouseCatalogPresence(
     )
 
     private val catalogStates = ConcurrentHashMap<String, CachedCatalogState>()
+    private val hiddenTables = ConcurrentHashMap<Pair<String, String>, Long>()
 
     /**
      * Ensures [database] has a trustworthy `wow_catalog`, returning `true` when verified, `false` when confirmed
@@ -159,6 +160,64 @@ internal class ClickHouseCatalogPresence(
         catalogStates.remove(database)
     }
 
+    /**
+     * Looks up a backing table's metadata with three-valued visibility ([ObjectLookup]), caching only real
+     * `ACCESS_DENIED` (497) outcomes for [metadataTtl] (never caching an `EXISTS = 1` + empty re-read drop race).
+     * When [prescanned] is provided, a hit avoids any query; when [queryOnMiss] is `false`, a miss in [prescanned]
+     * proceeds directly to `EXISTS TABLE` without a redundant `system.tables` read.
+     */
+    suspend fun <T : Any> lookupTable(
+        database: String,
+        table: String,
+        prescanned: T?,
+        queryOnMiss: Boolean,
+        read: suspend (String, String) -> T?,
+    ): ObjectLookup<T> {
+        val key = database to table
+        val listed = prescanned ?: if (queryOnMiss) read(database, table) else null
+        if (listed != null) {
+            hiddenTables.remove(key)
+            return ObjectLookup.Present(listed)
+        }
+        if (isHiddenTableCached(key)) return ObjectLookup.Hidden
+        return when (ClickHouseMetadata.existence { existsTable(database, table) }) {
+            ObjectLookup.Absent -> {
+                hiddenTables.remove(key)
+                ObjectLookup.Absent
+            }
+            ObjectLookup.Hidden -> {
+                cacheHiddenTable(key)
+                ObjectLookup.Hidden
+            }
+            is ObjectLookup.Present -> {
+                val reread = read(database, table)
+                if (reread != null) {
+                    hiddenTables.remove(key)
+                    ObjectLookup.Present(reread)
+                } else {
+                    // EXISTS=1 followed by an empty re-read may be a concurrent drop race; do not cache Hidden.
+                    ObjectLookup.Hidden
+                }
+            }
+        }
+    }
+
+    private fun isHiddenTableCached(key: Pair<String, String>): Boolean {
+        if (metadataTtl.isZero) return false
+        val checkedAt = hiddenTables[key] ?: return false
+        return clock() - checkedAt < metadataTtl.toNanos()
+    }
+
+    private fun cacheHiddenTable(key: Pair<String, String>) {
+        if (!metadataTtl.isZero) {
+            hiddenTables[key] = clock()
+        }
+    }
+
+    private suspend fun existsTable(database: String, table: String): Boolean = ClickHouseMetadata.decodeExists(
+        queryRows(ClickHouseMetadata.existsTableSql(database, table), emptyMap()),
+    )
+
     private suspend inline fun <T> probing(database: String, block: () -> T): T = try {
         block()
     } catch (cancelled: CancellationException) {
@@ -173,8 +232,10 @@ internal class ClickHouseCatalogPresence(
 
     private suspend fun verifyWriter(database: String, engine: String) {
         val columnRows = queryRows(ClickHouseCatalogProtocol.COLUMNS_PROBE_SQL, mapOf("database" to database))
+        if (columnRows.isEmpty()) {
+            throw hidden(database)
+        }
         val writer = columnRows.singleOrNull { it.text("name") == ClickHouseCatalog.WRITER }
-            ?: columnRows.singleOrNull { it.text("name").isEmpty() }
         ClickHouseCatalogProtocol.verifyTrustworthy(
             database = database,
             engine = engine,
@@ -184,9 +245,7 @@ internal class ClickHouseCatalogPresence(
         )
     }
 
-    private suspend fun existsCatalog(database: String): Boolean = ClickHouseMetadata.decodeExists(
-        queryRows(ClickHouseMetadata.existsTableSql(database, ClickHouseCatalog.TABLE), emptyMap()),
-    )
+    private suspend fun existsCatalog(database: String): Boolean = existsTable(database, ClickHouseCatalog.TABLE)
 
     private fun freshEntry(database: String): CachedCatalogState? {
         if (metadataTtl.isZero) return null
@@ -200,12 +259,12 @@ internal class ClickHouseCatalogPresence(
         }
     }
 
-    private fun hidden(database: String): ClickHouseCatalogHiddenException =
-        ClickHouseCatalogHiddenException(database, hiddenMessage(database))
-
     private fun JsonNode.text(name: String): String = get(name)?.asString().orEmpty()
 
     internal companion object {
+        fun hidden(database: String): ClickHouseCatalogHiddenException =
+            ClickHouseCatalogHiddenException(database, hiddenMessage(database))
+
         fun hiddenMessage(database: String): String =
             "Cannot inspect $database.${ClickHouseCatalog.TABLE}: the analytics catalog's ClickHouse account lacks " +
                 "visibility on it. Run `GRANT SELECT ON ${ClickHouseSql.qualified(database, ClickHouseCatalog.TABLE)} " +

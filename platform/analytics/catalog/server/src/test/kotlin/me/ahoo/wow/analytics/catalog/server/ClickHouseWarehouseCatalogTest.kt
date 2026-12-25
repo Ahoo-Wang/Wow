@@ -276,7 +276,8 @@ class ClickHouseWarehouseCatalogTest {
             when {
                 "FROM system.columns" in sql -> responseOf("""{"name":"tenant_id","type":"String"}""" + "\n")
                 "EXISTS TABLE" in sql -> responseOf("""{"result":0}""" + "\n")
-                "SELECT engine, engine_full FROM system.tables" in sql -> responseOf(backingRows[table].orEmpty())
+                "SELECT engine, engine_full, sorting_key FROM system.tables" in sql ->
+                    responseOf(backingRows[table].orEmpty())
                 "FROM system.tables" in sql -> responseOf(viewRows[table].orEmpty())
                 else -> error("Unexpected SQL: $sql")
             }
@@ -313,7 +314,8 @@ class ClickHouseWarehouseCatalogTest {
                 "LEFT JOIN" in sql -> responseOf(listBody)
                 "FROM system.columns" in sql -> responseOf("""{"name":"tenant_id","type":"String"}""" + "\n")
                 "SELECT engine, sorting_key FROM system.tables" in sql -> responseOf(localRows[table].orEmpty())
-                "SELECT engine, engine_full FROM system.tables" in sql -> responseOf(backingRows[table].orEmpty())
+                "SELECT engine, engine_full, sorting_key FROM system.tables" in sql ->
+                    responseOf((backingRows[table] ?: localRows[table]).orEmpty())
                 "FROM system.tables" in sql -> responseOf(viewRows[table].orEmpty())
                 else -> error("Unexpected SQL: $sql")
             }

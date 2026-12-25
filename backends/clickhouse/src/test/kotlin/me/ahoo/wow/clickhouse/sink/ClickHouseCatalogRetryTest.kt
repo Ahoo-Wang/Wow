@@ -76,6 +76,23 @@ class ClickHouseCatalogRetryTest {
         }
 
     @Test
+    fun `validator isSteadyState shares additiveCatalogColumns with catalog writer`(): Unit = runTest {
+        val sink = ClickHouseSinks(statements, CatalogFixtures.MANIFEST, ClickHouseSinkOptions(ddl = Ddl.VALIDATE))
+            .sinkOf("crm", "member")
+        statements.create(sink.schema)
+        statements.tables["default.${ClickHouseCatalog.TABLE}"] = ClickHouseCatalog.COLUMNS
+        statements.comments["default.${ClickHouseCatalog.TABLE}"] = ClickHouseSinkSchema.FORMAT_COMMENT
+        val snap = statements.snapshot(
+            sink.schema.database,
+            sink.schema.expected.map { it.name } + ClickHouseCatalog.TABLE,
+        )
+        val future = listOf(ClickHouseColumn("future_col", "String"))
+        ClickHouseSinkValidator(sink.schema, statements, future)
+            .isSteadyState(snap, FlatLineage.of(sink.schema.flatFingerprint))
+            .assert().isFalse()
+    }
+
+    @Test
     fun `catalog writer should guard non-catalog tables, rethrow cancellation, and survive diagnostic failures`(): Unit =
         runTest {
             val aggregate = CatalogFixtures.MANIFEST.contexts.single().aggregates.first()
@@ -90,7 +107,7 @@ class ClickHouseCatalogRetryTest {
                 statements,
                 { CatalogEntries.of(CatalogFixtures.MANIFEST, aggregate, sink.schema) },
                 "inst-1",
-                additiveColumns = future,
+                additiveCatalogColumns = future,
             )
             statements.tables["default.${ClickHouseCatalog.TABLE}"] = listOf(ClickHouseColumn("format", "UInt16"))
             val executedBefore = statements.executed.size
@@ -107,7 +124,7 @@ class ClickHouseCatalogRetryTest {
                 cancelling,
                 { CatalogEntries.of(CatalogFixtures.MANIFEST, aggregate, sink.schema) },
                 "inst-1",
-                additiveColumns = future,
+                additiveCatalogColumns = future,
             )
             assertThrows<CancellationException> {
                 cancelWriter.addMissingColumns()

@@ -74,9 +74,12 @@ class ClickHouseSqlTest {
     }
 
     @Test
-    fun `indexOfKeyword matches unquoted top-level whole words case-insensitively`() {
+    fun `indexOfKeyword matches unquoted top-level whole words case-sensitively`() {
         ClickHouseSql.indexOfKeyword("ORDER BY id TTL commit_time", "TTL").assert().isEqualTo(12)
-        ClickHouseSql.indexOfKeyword("ORDER BY id\nttl commit_time", "TTL").assert().isEqualTo(12)
+        ClickHouseSql.indexOfKeyword("ORDER BY id\nTTL commit_time", "TTL").assert().isEqualTo(12)
+        ClickHouseSql.indexOfKeyword("ORDER BY ttl TTL commit_time", "TTL").assert().isEqualTo(13)
+        ClickHouseSql.indexOfKeyword("PARTITION BY ttl ORDER BY id", "TTL").assert().isNull()
+        ClickHouseSql.indexOfKeyword("ORDER BY settings SETTINGS x = 1", "SETTINGS").assert().isEqualTo(18)
         ClickHouseSql.indexOfKeyword("Replicated('/path/ TTL /x') ORDER BY id", "TTL").assert().isNull()
         ClickHouseSql.indexOfKeyword("fn(TTL) ORDER BY [TTL] MY_TTL TTL_COL", "TTL").assert().isNull()
         ClickHouseSql.indexOfKeyword("TTL a WHERE note != ' SETTINGS ' SETTINGS x = 1", "SETTINGS", from = 3)

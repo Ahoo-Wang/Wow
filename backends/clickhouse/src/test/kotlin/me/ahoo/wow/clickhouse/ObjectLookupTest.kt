@@ -25,13 +25,30 @@ import org.junit.jupiter.api.assertThrows
 /** Verifies every row of the [ObjectLookup] truth table and [ClickHouseSinkSchema.backingStateOf]. */
 class ObjectLookupTest {
     @Test
-    fun `existsTableSql quotes database and table and decodeExists decodes JSONEachRow results`() {
+    fun `existsTableSql quotes database and table and decodeExists validates JSONEachRow results`() {
         ClickHouseMetadata.existsTableSql("shop`db", "wow_catalog")
             .assert().isEqualTo("""EXISTS TABLE `shop\`db`.`wow_catalog`""")
-        ClickHouseMetadata.decodeExists(emptyList()).assert().isFalse()
         ClickHouseMetadata.decodeExists(listOf(WowJson.mapper.readTree("""{"result":0}"""))).assert().isFalse()
         ClickHouseMetadata.decodeExists(listOf(WowJson.mapper.readTree("""{"result":1}"""))).assert().isTrue()
-        ClickHouseMetadata.decodeExists(listOf(WowJson.mapper.readTree("""{"other":1}"""))).assert().isFalse()
+
+        assertThrows<IllegalStateException> { ClickHouseMetadata.decodeExists(emptyList()) }
+        assertThrows<IllegalStateException> {
+            ClickHouseMetadata.decodeExists(
+                listOf(
+                    WowJson.mapper.readTree("""{"result":1}"""),
+                    WowJson.mapper.readTree("""{"result":1}"""),
+                ),
+            )
+        }
+        assertThrows<IllegalStateException> {
+            ClickHouseMetadata.decodeExists(listOf(WowJson.mapper.readTree("""{"other":1}""")))
+        }
+        assertThrows<IllegalStateException> {
+            ClickHouseMetadata.decodeExists(listOf(WowJson.mapper.readTree("""{"result":"1"}""")))
+        }
+        assertThrows<IllegalStateException> {
+            ClickHouseMetadata.decodeExists(listOf(WowJson.mapper.readTree("""{"result":2}""")))
+        }
     }
 
     @Test
@@ -101,6 +118,28 @@ class ObjectLookupTest {
                 exists = { true },
             )
         }
+    }
+
+    @Test
+    fun `resolveLocalLookup preserves Present, Absent, and Hidden for Distributed tables`(): Unit = runTest {
+        val engineFull = "Distributed('default', currentDatabase(), 'state_local', sipHash64(tenant_id))"
+        val meta = ClickHouseMetadata.LocalTableMeta("ReplacingMergeTree", "tenant_id")
+
+        ClickHouseMetadata.resolveLocalLookup("shop", "MergeTree", "MergeTree()") { _, _ ->
+            error("non-Distributed should not invoke lookup")
+        }.assert().isNull()
+
+        ClickHouseMetadata.resolveLocalLookup("shop", "Distributed", engineFull) { db, table ->
+            db.assert().isEqualTo("shop")
+            table.assert().isEqualTo("state_local")
+            ObjectLookup.Present(meta)
+        }.assert().isEqualTo(ClickHouseMetadata.LocalTargetLookup("shop", "state_local", ObjectLookup.Present(meta)))
+
+        ClickHouseMetadata.resolveLocalLookup("shop", "Distributed", engineFull) { _, _ -> ObjectLookup.Hidden }
+            .assert().isEqualTo(ClickHouseMetadata.LocalTargetLookup("shop", "state_local", ObjectLookup.Hidden))
+
+        ClickHouseMetadata.resolveLocalLookup("shop", "Distributed", engineFull) { _, _ -> ObjectLookup.Absent }
+            .assert().isEqualTo(ClickHouseMetadata.LocalTargetLookup("shop", "state_local", ObjectLookup.Absent))
     }
 
     @Test

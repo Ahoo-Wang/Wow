@@ -11,12 +11,11 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.clickhouse
+package me.ahoo.wow.clickhouse.sink
 
 import com.clickhouse.client.api.ServerException
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.clickhouse.sink.ClickHouseFailureDescriber
-import me.ahoo.wow.clickhouse.sink.UnheldNumberException
+import me.ahoo.wow.clickhouse.ClickHouseStreamException
 import me.ahoo.wow.spi.subscription.FailureDescriber
 import org.junit.jupiter.api.Test
 import java.sql.SQLException

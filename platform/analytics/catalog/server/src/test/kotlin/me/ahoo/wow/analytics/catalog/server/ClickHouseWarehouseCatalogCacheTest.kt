@@ -65,6 +65,10 @@ class ClickHouseWarehouseCatalogCacheTest {
     /** Whether [sql] asks what the `wow_catalog` is, which is cached; the tables it speaks of are asked each time. */
     private fun isProbe(sql: String): Boolean = "system." in sql && "'wow_catalog'" in sql
 
+    private companion object {
+        const val WRITER_ROW = """{"name":"writer","default_kind":"MATERIALIZED","default_expression":"currentUser()"}"""
+    }
+
     @Test
     fun `caches trustworthy wow_catalog per database within TTL and re-checks after expiry`(): Unit = runBlocking {
         var nowNanos = 0L
@@ -74,8 +78,7 @@ class ClickHouseWarehouseCatalogCacheTest {
                 "SELECT name FROM system.tables" in sql -> responseOf("""{"name":"wow_catalog"}""" + "\n")
                 "SELECT engine FROM system.tables" in sql ->
                     responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
-                "FROM system.columns" in sql ->
-                    responseOf("""{"default_kind":"MATERIALIZED","default_expression":"currentUser()"}""" + "\n")
+                "FROM system.columns" in sql -> responseOf("$WRITER_ROW\n")
                 "max(written_at)" in sql ->
                     responseOf("""{"table":"t1","written_at":"2026-01-01 00:00:00.000"}""" + "\n")
                 else -> responseOf(catalogRowJson(db, params["table"].toString()) + "\n")
@@ -131,8 +134,7 @@ class ClickHouseWarehouseCatalogCacheTest {
                     responseOf(if (present) """{"name":"wow_catalog"}""" + "\n" else "")
                 "SELECT engine FROM system.tables" in sql ->
                     responseOf(if (present) """{"engine":"ReplacingMergeTree"}""" + "\n" else "")
-                "FROM system.columns" in sql ->
-                    responseOf("""{"default_kind":"MATERIALIZED","default_expression":"currentUser()"}""" + "\n")
+                "FROM system.columns" in sql -> responseOf("$WRITER_ROW\n")
                 else -> responseOf(catalogRowJson(params["database"].toString(), params["table"].toString()) + "\n")
             }
         }
@@ -165,7 +167,7 @@ class ClickHouseWarehouseCatalogCacheTest {
     fun `never caches an untrustworthy wow_catalog and always refuses forged tables`(): Unit = runBlocking {
         var nowNanos = 0L
         var engine = "MergeTree"
-        var writerRow = """{"default_kind":"MATERIALIZED","default_expression":"currentUser()"}"""
+        var writerRow = """{"name":"writer","default_kind":"MATERIALIZED","default_expression":"currentUser()"}"""
         val client = clientOf { sql, _ ->
             when {
                 "SELECT name FROM system.tables" in sql -> responseOf("""{"name":"wow_catalog"}""" + "\n")
@@ -192,17 +194,17 @@ class ClickHouseWarehouseCatalogCacheTest {
 
         // Plain writer column -> refused.
         engine = "ReplacingMergeTree"
-        writerRow = """{"default_kind":"","default_expression":""}"""
+        writerRow = """{"name":"writer","default_kind":"","default_expression":""}"""
         assertThrows<IllegalStateException> { runBlocking { catalog.catalogRows("forged", "t1") } }
             .message.assert().contains("a plain `writer` column")
 
-        // Missing writer column -> refused.
-        writerRow = ""
+        // Missing writer column (other columns visible) -> refused as untrustworthy.
+        writerRow = """{"name":"id","default_kind":"","default_expression":""}"""
         assertThrows<IllegalStateException> { runBlocking { catalog.catalogRows("forged", "t1") } }
             .message.assert().contains("no `writer` column")
 
         // Wrong materialized expression -> refused.
-        writerRow = """{"default_kind":"MATERIALIZED","default_expression":"'trusted'"}"""
+        writerRow = """{"name":"writer","default_kind":"MATERIALIZED","default_expression":"'trusted'"}"""
         assertThrows<IllegalStateException> { runBlocking { catalog.catalogRows("forged", "t1") } }
             .message.assert().contains("`writer` MATERIALIZED 'trusted'")
     }
@@ -223,7 +225,7 @@ class ClickHouseWarehouseCatalogCacheTest {
                     } else if ("SELECT engine FROM system.tables" in sql) {
                         responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
                     } else {
-                        responseOf("""{"default_kind":"MATERIALIZED","default_expression":"currentUser()"}""" + "\n")
+                        responseOf("$WRITER_ROW\n")
                     }
                 }
                 failDataQuery -> CompletableFuture<QueryResponse>().apply {
@@ -279,8 +281,7 @@ class ClickHouseWarehouseCatalogCacheTest {
             }
             when {
                 "SELECT engine FROM system.tables" in sql -> responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
-                "FROM system.columns" in sql ->
-                    responseOf("""{"default_kind":"MATERIALIZED","default_expression":"currentUser()"}""" + "\n")
+                "FROM system.columns" in sql -> responseOf("$WRITER_ROW\n")
                 else -> responseOf(catalogRowJson(params["database"].toString(), params["table"].toString()) + "\n")
             }
         }
@@ -306,8 +307,7 @@ class ClickHouseWarehouseCatalogCacheTest {
         val client = clientOf { sql, params ->
             when {
                 "SELECT engine FROM system.tables" in sql -> responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
-                "FROM system.columns" in sql ->
-                    responseOf("""{"default_kind":"MATERIALIZED","default_expression":"currentUser()"}""" + "\n")
+                "FROM system.columns" in sql -> responseOf("$WRITER_ROW\n")
                 else -> responseOf(catalogRowJson(params["database"].toString(), params["table"].toString()) + "\n")
             }
         }
@@ -376,8 +376,7 @@ class ClickHouseWarehouseCatalogCacheTest {
                     "FROM system.tables LEFT JOIN" in sql -> responseOf("$watchRows\n")
                     "SELECT engine FROM system.tables" in sql ->
                         responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
-                    "FROM system.columns" in sql ->
-                        responseOf("""{"default_kind":"MATERIALIZED","default_expression":"currentUser()"}""" + "\n")
+                    "FROM system.columns" in sql -> responseOf("$WRITER_ROW\n")
                     "max(written_at)" in sql -> when (params["database"]) {
                         "db1" -> responseOf("$db1Change\n")
                         "db2" -> responseOf("$db2Change\n")
@@ -435,8 +434,7 @@ class ClickHouseWarehouseCatalogCacheTest {
             capturedParams += params
             when {
                 "SELECT engine FROM system.tables" in sql -> responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
-                "FROM system.columns" in sql ->
-                    responseOf("""{"default_kind":"MATERIALIZED","default_expression":"currentUser()"}""" + "\n")
+                "FROM system.columns" in sql -> responseOf("$WRITER_ROW\n")
                 else -> responseOf(catalogRowJson(params["database"].toString(), params["table"].toString()) + "\n")
             }
         }

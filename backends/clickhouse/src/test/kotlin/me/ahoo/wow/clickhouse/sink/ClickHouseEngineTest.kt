@@ -80,6 +80,10 @@ class ClickHouseEngineTest {
             .assert().containsExactly("'{cluster}'", "db", "t", "sipHash64(tenant_id, aggregate_id)")
         ClickHouseEngine.of("ReplacingMergeTree", "ReplacingMergeTree ORDER BY id TTL $ttl", "id", "").ttl
             .assert().isEqualTo(ttl)
+        ClickHouseEngine.of("ReplacingMergeTree", "ReplacingMergeTree ORDER BY ttl TTL $ttl", "ttl", "").ttl
+            .assert().isEqualTo(ttl)
+        ClickHouseEngine.of("MergeTree", "MergeTree PARTITION BY ttl ORDER BY id", "id", "ttl").ttl
+            .assert().isNull()
         state.mismatch(state.copy(version = "revision")).assert()
             .isEqualTo("is a ReplacingMergeTree(revision), where the Sink makes a ReplacingMergeTree(version)")
         ClickHouseEngine.of("Replicated", "Replicated", "", "").engine.assert().isEqualTo("Replicated")

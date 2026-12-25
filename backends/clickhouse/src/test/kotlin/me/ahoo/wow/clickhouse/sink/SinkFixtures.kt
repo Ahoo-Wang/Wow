@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.clickhouse.ClickHouseColumn
+import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -137,7 +138,16 @@ internal class RecordingStatements : ClickHouseStatements {
     /** In-memory `_state` rows keyed by `database.name` -> `(tenant_id, aggregate_id)`. */
     val stateTable = mutableMapOf<String, MutableMap<Pair<String, String>, ObjectNode>>()
 
+    /** Objects (`database.name`) whose `EXISTS TABLE` probe reports [ObjectLookup.Hidden] (497). */
+    val hidden = mutableSetOf<String>()
+
     var serverVersion: String? = null
+
+    override suspend fun tableExists(database: String, name: String): ObjectLookup<Unit> = when {
+        "$database.$name" in hidden -> ObjectLookup.Hidden
+        "$database.$name" in tables -> ObjectLookup.Present(Unit)
+        else -> ObjectLookup.Absent
+    }
 
     /** Seeds a current `_state` row for [stateRows]. */
     fun seedState(database: String, name: String, row: ObjectNode) {
@@ -154,8 +164,6 @@ internal class RecordingStatements : ClickHouseStatements {
         emptyList()
 
     override suspend fun serverVersion(): String? = serverVersion
-
-    override suspend fun tableExists(database: String, name: String): Boolean = "$database.$name" in tables
 
     override suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot {
         val queried = names.toSet()

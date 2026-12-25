@@ -257,9 +257,9 @@ class ClickHouseCatalogVisibilityTest {
             when {
                 "FROM system.columns" in sql -> responseOf("""{"name":"tenant_id","type":"String"}""" + "\n")
                 "EXISTS TABLE" in sql -> responseOf("""{"result":1}""" + "\n")
-                "SELECT engine, engine_full FROM system.tables" in sql ->
+                "SELECT engine, engine_full, sorting_key FROM system.tables" in sql ->
                     if (table == "shop__race__state" && ++backingReads > 1) {
-                        responseOf("""{"engine":"MergeTree","engine_full":"MergeTree"}""" + "\n")
+                        responseOf("""{"engine":"MergeTree","engine_full":"MergeTree","sorting_key":"id"}""" + "\n")
                     } else {
                         responseOf("")
                     }
@@ -290,7 +290,8 @@ class ClickHouseCatalogVisibilityTest {
                         existsCalls++
                         denied("db.shop__order__state")
                     }
-                    "SELECT engine, engine_full FROM system.tables" in sql -> responseOf("")
+                    "EXISTS TABLE `db`.`user__custom__state`" in sql -> denied("db.user__custom__state")
+                    "SELECT engine, engine_full, sorting_key FROM system.tables" in sql -> responseOf("")
                     "FROM system.tables" in sql && table == "shop__order__state_flat" ->
                         responseOf("""{"uuid":"u1","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n")
                     "FROM system.tables" in sql && table == "user__custom__state_flat" ->
@@ -329,6 +330,131 @@ class ClickHouseCatalogVisibilityTest {
             }
             warnings.size.assert().isEqualTo(1)
             warnings.single().assert().contains("db.shop__order__state")
+        }
+
+    @Test
+    fun `EXISTS=1 with empty re-read does not cache Hidden for backing _state`(): Unit = runBlocking {
+        var existsResult = 1
+        val client = mockk<Client>()
+        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+            val sql = firstArg<String>()
+            when {
+                "FROM system.columns" in sql -> responseOf("""{"name":"tenant_id","type":"String"}""" + "\n")
+                "EXISTS TABLE `db`.`shop__race__state`" in sql -> responseOf("""{"result":$existsResult}""" + "\n")
+                "SELECT engine, engine_full, sorting_key FROM system.tables" in sql -> responseOf("")
+                "FROM system.tables" in sql ->
+                    responseOf("""{"uuid":"u1","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n")
+                else -> responseOf("")
+            }
+        }
+        val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("db"), Duration.ofSeconds(60), { 0L })
+        // First call: EXISTS=1 + empty re-read (transient drop race) -> DIRECT, NOT cached.
+        checkNotNull(catalog.table("db", "shop__race__state_flat")).readMode.assert().isEqualTo(TableReadMode.DIRECT)
+        // Second call within TTL: EXISTS=0 -> immediately observes Absent -> UNSUPPORTED.
+        existsResult = 0
+        val dropped = checkNotNull(catalog.table("db", "shop__race__state_flat"))
+        dropped.readMode.assert().isEqualTo(TableReadMode.UNSUPPORTED)
+        dropped.readProblem.assert().contains("does not exist")
+    }
+
+    @Test
+    fun `Distributed backing _state with hidden _state_local behind Sink _state_flat returns DIRECT and warns once`(): Unit =
+        runBlocking {
+            val client = mockk<Client>()
+            every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+                val sql = firstArg<String>()
+                val table = secondArg<Map<String, Any>>()["table"]?.toString()
+                when {
+                    "FROM system.columns" in sql -> responseOf("""{"name":"tenant_id","type":"String"}""" + "\n")
+                    "EXISTS TABLE `db`.`shop__dist__state_local`" in sql -> denied("db.shop__dist__state_local")
+                    "SELECT engine, engine_full, sorting_key FROM system.tables" in sql -> when (table) {
+                        "shop__dist__state" -> responseOf(
+                            """{"engine":"Distributed","engine_full":"Distributed('default', 'db', 'shop__dist__state_local', sipHash64(tenant_id))","sorting_key":""}""" +
+                                "\n",
+                        )
+                        else -> responseOf("")
+                    }
+                    "FROM system.tables" in sql ->
+                        responseOf("""{"uuid":"u1","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n")
+                    else -> responseOf("")
+                }
+            }
+            val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("db"), Duration.ZERO)
+            val warnings = captureWarnings {
+                checkNotNull(catalog.table("db", "shop__dist__state_flat")).readMode.assert()
+                    .isEqualTo(TableReadMode.DIRECT)
+                checkNotNull(catalog.table("db", "shop__dist__state_flat")).readMode.assert()
+                    .isEqualTo(TableReadMode.DIRECT)
+            }
+            warnings.size.assert().isEqualTo(1)
+            warnings.single().assert().contains("db.shop__dist__state_local", "SHOW TABLES")
+        }
+
+    @Test
+    fun `SHOW TABLES-only grant on wow_catalog throws ClickHouseCatalogHiddenException across all catalog paths`(): Unit =
+        runBlocking {
+            val client = mockk<Client>()
+            every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+                val sql = firstArg<String>()
+                when {
+                    "SELECT engine FROM system.tables" in sql ->
+                        responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
+                    "SELECT name FROM system.tables" in sql ->
+                        responseOf("""{"name":"wow_catalog"}""" + "\n")
+                    "FROM system.columns" in sql -> responseOf("")
+                    "FROM system.tables LEFT JOIN" in sql -> responseOf(
+                        """{"database":"show_db","name":"wow_catalog","uuid":"u-c","engine":"ReplacingMergeTree","modified":"0","columns":"0","engine_full":"","comment":"","sorting_key":""}""" +
+                            "\n" +
+                            """{"database":"show_db","name":"orders","uuid":"u-o","engine":"MergeTree","modified":"0","columns":"1","engine_full":"","comment":"","sorting_key":"id"}""" +
+                            "\n",
+                    )
+                    "max(written_at)" in sql -> denied("show_db.wow_catalog")
+                    else -> denied("show_db.wow_catalog")
+                }
+            }
+            val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("show_db"), Duration.ZERO)
+
+            // system.columns returning 0 rows -> ClickHouseCatalogHiddenException (not "no writer column").
+            assertThrows<ClickHouseCatalogHiddenException> {
+                runBlocking { catalog.catalogRows("show_db", "orders") }
+            }.message.assert().contains("show_db.wow_catalog", "SELECT")
+
+            // Direct 497 from catalogChanges / watchSnapshot listing -> ClickHouseCatalogHiddenException.
+            assertThrows<ClickHouseCatalogHiddenException> {
+                runBlocking { catalog.catalogChanges("show_db") }
+            }.message.assert().contains("show_db.wow_catalog", "SELECT")
+
+            catalog.watchSnapshot().getValue("show_db").failure.assert()
+                .isInstanceOf(ClickHouseCatalogHiddenException::class.java)
+        }
+
+    @Test
+    fun `CatalogInserterWatcher isolates per-database probe errors so healthy databases are still audited`(): Unit =
+        runBlocking {
+            val client = mockk<Client>()
+            every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+                val sql = firstArg<String>()
+                when {
+                    "FROM system.tables" in sql -> responseOf("""{"database":"good_db"}""" + "\n")
+                    "EXISTS TABLE `broken_db`.`wow_catalog`" in sql ->
+                        CompletableFuture.failedFuture(IllegalStateException("probe boom"))
+                    "FROM system.grants" in sql -> responseOf(
+                        """{"user_name":"evil","role_name":null,"database":"good_db","table":"wow_catalog","column":null,"is_partial_revoke":0}""" +
+                            "\n",
+                    )
+                    "FROM system.role_grants" in sql -> responseOf("")
+                    else -> responseOf("")
+                }
+            }
+            val watcher = CatalogInserterWatcher(client, listOf("broken_db", "good_db"), setOf("sink"))
+            val warnings = watcher.look()
+            warnings.any { "broken_db.wow_catalog" in it }.assert().isTrue()
+            warnings.any { "good_db.wow_catalog" in it && "evil" in it }.assert().isTrue()
+            watcher.healthSnapshot().warnedDatabases.assert().containsExactly("good_db")
+            watcher.healthSnapshot().grantsReadable.assert().isEqualTo(false)
+            watcher.healthSnapshot().grantsError.assert().isEqualTo(IllegalStateException::class.java.name)
+            // Repeat look dedupes both warnings.
+            watcher.look().assert().isEmpty()
         }
 
     private suspend fun captureWarnings(block: suspend () -> Unit): List<String> {

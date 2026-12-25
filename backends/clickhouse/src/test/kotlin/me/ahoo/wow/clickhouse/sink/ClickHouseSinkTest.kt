@@ -449,15 +449,17 @@ class ClickHouseSinkTest {
         runTest {
             var formatSnapshots = 0
             var failSnapshot = false
+            lateinit var expectedNames: Set<String>
             val tracked = object : ClickHouseStatements by statements {
                 override suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot {
                     if (failSnapshot) throw IOException("snapshot read failed")
-                    if (names.size == 6) formatSnapshots++
+                    if (names.toSet() == expectedNames) formatSnapshots++
                     return statements.snapshot(database, names)
                 }
             }
             val sink = ClickHouseSinks(tracked, SinkFixtures.MANIFEST, ClickHouseSinkOptions(ddl = Ddl.NONE))
                 .sinkOf("shop", "order")
+            expectedNames = sink.schema.expected.mapTo(HashSet()) { it.name }
             statements.create(sink.schema)
             statements.comments["default.shop__order__state"] = "wow-sink-format:2"
             statements.comments["default.shop__order__state_flat"] = "wow-sink-format:2 wow-sink-flat:abc"
@@ -490,6 +492,7 @@ class ClickHouseSinkTest {
             statements.comments["default.shop__order__events"] = "operator note"
             sink.write(listOf(recordOf()))
             val readsAfterFirstSuccess = formatSnapshots
+            readsAfterFirstSuccess.assert().isGreaterThan(0)
             statements.catalog.assert().isNotEmpty()
             statements.inserts.any { it.first.endsWith(".`shop__order__state_events`") }.assert().isTrue()
 

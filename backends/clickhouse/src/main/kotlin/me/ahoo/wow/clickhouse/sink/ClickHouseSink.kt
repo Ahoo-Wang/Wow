@@ -103,12 +103,19 @@ class ClickHouseSink internal constructor(
     private val sinkCheckpoints: SinkCheckpoints? = null,
 ) : Sink, StateSink, AccessStamps, PreparableSink {
     private val preparation = Mutex()
-    private val validator = ClickHouseSinkValidator(schema, statements)
+    private val validator = ClickHouseSinkValidator(schema, statements, ClickHouseCatalog.ADDITIVE_COLUMNS)
     private val refusalBackoff = RefusalBackoff()
     private val stampSeq = AtomicLong(0L)
     private val instanceId: String = UUID.randomUUID().toString().replace("-", "").take(INSTANCE_ID_LENGTH)
-    private val catalogWriter =
-        ClickHouseCatalogWriter(schema, statements, catalog, instanceId, clock, catalogRefreshEvery)
+    private val catalogWriter = ClickHouseCatalogWriter(
+        schema,
+        statements,
+        catalog,
+        instanceId,
+        clock,
+        catalogRefreshEvery,
+        ClickHouseCatalog.ADDITIVE_COLUMNS,
+    )
 
     /** When the tables were last created or validated, by [clock]; null before the first time. */
     @Volatile

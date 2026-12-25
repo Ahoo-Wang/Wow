@@ -15,7 +15,7 @@ package me.ahoo.wow.clickhouse.sink
 
 import com.clickhouse.client.api.Client
 import com.clickhouse.client.api.ServerException
-import com.clickhouse.client.api.query.GenericRecord
+import com.clickhouse.client.api.query.QueryResponse
 import com.clickhouse.client.api.query.QuerySettings
 import io.mockk.every
 import io.mockk.mockk
@@ -26,6 +26,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.clickhouse.ClickHouseFailures
+import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.ORDER
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.recordOf
 import me.ahoo.wow.spi.Ddl
@@ -37,7 +38,9 @@ import me.ahoo.wow.spi.sink.SinkRefusedException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
+import java.io.ByteArrayInputStream
 import java.io.OutputStream
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -437,8 +440,8 @@ class ClickHouseSinkRemovedTest {
                     base.insert(table, token, write)
                 }
 
-                override suspend fun tableExists(database: String, name: String): Boolean =
-                    name in hidden || base.tableExists(database, name)
+                override suspend fun tableExists(database: String, name: String): ObjectLookup<Unit> =
+                    if (name in hidden) ObjectLookup.Hidden else base.tableExists(database, name)
             }
             val sink = ClickHouseSinks(
                 statements,
@@ -460,30 +463,38 @@ class ClickHouseSinkRemovedTest {
         }
 
     @Test
-    fun `ClientStatements tableExists treats result 1 and 497 as present, result 0 and 81 as absent, and rethrows others`(): Unit =
+    fun `ClientStatements tableExists classifies 1, 0, 497, 81, rejects empty, and rethrows others`(): Unit =
         runTest {
+            fun row(body: String): CompletableFuture<QueryResponse> {
+                val response = mockk<QueryResponse>(relaxed = true) {
+                    every { inputStream } returns ByteArrayInputStream(body.toByteArray(Charsets.UTF_8))
+                }
+                return CompletableFuture.completedFuture(response)
+            }
             val client = mockk<Client>()
             val statements = ClientStatements(client, dispatcher = Dispatchers.Unconfined)
-            val presentRow = mockk<GenericRecord> { every { getLong("result") } returns 1L }
-            val absentRow = mockk<GenericRecord> { every { getLong("result") } returns 0L }
-
-            every { client.queryAll("EXISTS TABLE `db`.`present`", any<QuerySettings>()) } returns listOf(presentRow)
-            every { client.queryAll("EXISTS TABLE `db`.`absent`", any<QuerySettings>()) } returns listOf(absentRow)
-            every { client.queryAll("EXISTS TABLE `db`.`empty`", any<QuerySettings>()) } returns emptyList()
-            every { client.queryAll("EXISTS TABLE `db`.`denied`", any<QuerySettings>()) } throws
-                ServerException(ClickHouseFailures.ACCESS_DENIED_CODE, "ACCESS_DENIED", 403, "q-497")
-            every { client.queryAll("EXISTS TABLE `db`.`missing_db`", any<QuerySettings>()) } throws
-                unknownDatabase("q-81")
             val other = ServerException(47, "UNKNOWN_IDENTIFIER", 500, "q-47")
-            every { client.queryAll("EXISTS TABLE `db`.`broken`", any<QuerySettings>()) } throws other
             val cancelled = CancellationException("stop")
-            every { client.queryAll("EXISTS TABLE `db`.`cancelled`", any<QuerySettings>()) } throws cancelled
+            every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+                when (firstArg<String>()) {
+                    "EXISTS TABLE `db`.`present`" -> row("""{"result":1}""" + "\n")
+                    "EXISTS TABLE `db`.`absent`" -> row("""{"result":0}""" + "\n")
+                    "EXISTS TABLE `db`.`empty`" -> row("")
+                    "EXISTS TABLE `db`.`denied`" -> CompletableFuture.failedFuture(
+                        ServerException(ClickHouseFailures.ACCESS_DENIED_CODE, "ACCESS_DENIED", 403, "q-497"),
+                    )
+                    "EXISTS TABLE `db`.`missing_db`" -> CompletableFuture.failedFuture(unknownDatabase("q-81"))
+                    "EXISTS TABLE `db`.`broken`" -> CompletableFuture.failedFuture(other)
+                    "EXISTS TABLE `db`.`cancelled`" -> throw cancelled
+                    else -> error("Unexpected SQL: ${firstArg<String>()}")
+                }
+            }
 
-            statements.tableExists("db", "present").assert().isTrue()
-            statements.tableExists("db", "absent").assert().isFalse()
-            statements.tableExists("db", "empty").assert().isFalse()
-            statements.tableExists("db", "denied").assert().isTrue()
-            statements.tableExists("db", "missing_db").assert().isFalse()
+            statements.tableExists("db", "present").assert().isEqualTo(ObjectLookup.Present(Unit))
+            statements.tableExists("db", "absent").assert().isEqualTo(ObjectLookup.Absent)
+            assertThrows<IllegalStateException> { statements.tableExists("db", "empty") }
+            statements.tableExists("db", "denied").assert().isEqualTo(ObjectLookup.Hidden)
+            statements.tableExists("db", "missing_db").assert().isEqualTo(ObjectLookup.Absent)
             assertThrows<ServerException> { statements.tableExists("db", "broken") }.assert().isSameAs(other)
             assertThrows<CancellationException> { statements.tableExists("db", "cancelled") }
                 .assert().isSameAs(cancelled)
@@ -524,5 +535,25 @@ class ClickHouseSinkRemovedTest {
         assertThrows<ServerException> { sink.write(listOf(recordOf(version = 2))) }
             .assert().isSameAs(tooManyParts)
         sink.prepared.assert().isTrue()
+    }
+
+    @Test
+    fun `checkNotRemoved treats grant-hidden unlisted tables as present`(): Unit = runTest {
+        val statements = RecordingStatements()
+        val sink = ClickHouseSinks(
+            statements,
+            SinkFixtures.MANIFEST,
+            ClickHouseSinkOptions(ddl = Ddl.VALIDATE),
+            processor = ClickHouseSinks.processorOf(2),
+            sinkCheckpoints = checkpoints,
+        ).sinkOf("shop", "order")
+        statements.create(sink.schema)
+        // Hide a materialized view from system.tables while EXISTS TABLE answers 497 (Hidden).
+        statements.tables.remove("default.${sink.schema.stateView}")
+        statements.hidden += "default.${sink.schema.stateView}"
+        advanced.set(true)
+
+        val validator = ClickHouseSinkValidator(sink.schema, statements)
+        validator.checkNotRemoved(ClickHouseSinks.processorOf(2), checkpoints)
     }
 }

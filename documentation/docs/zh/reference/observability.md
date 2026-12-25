@@ -93,7 +93,7 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 | `wow.analytics.catalog.datasets.publication.lag` | Gauge | | 节点应用的最新一次发布从发布到提供所用的时间 |
 | `wow.analytics.catalog.datasets.refused` | Gauge | | 节点拒绝提供服务的已发布数据集数量 |
 
-启用仓库监听（`wow.analytics.catalog.watch.enabled`）时，它的 `catalogWatch` 健康组件在任意数据库或表同步失败、无法读取 ClickHouse 插入权限，或存在不受信任的账号可向 `wow_catalog` 插入时报告 `DEGRADED`（从不 `DOWN`），其余情况报告 `UP`。
+启用仓库监听（`wow.analytics.catalog.watch.enabled`）时，它的 `catalogWatch` 健康组件在任意数据库或表同步失败、无法读取 ClickHouse 插入权限、配置库的 `wow_catalog` 无权可见（列于 `hiddenCatalogDatabases`），或存在不受信任的账号可向 `wow_catalog` 插入时报告 `DEGRADED`（从不 `DOWN`），其余情况报告 `UP`。
 
 ## Span {#spans}
 

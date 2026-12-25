@@ -18,17 +18,16 @@ import com.clickhouse.client.api.DataStreamWriter
 import com.clickhouse.client.api.insert.InsertSettings
 import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.clickhouse.ClickHouseColumn
-import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.ClickHouseJsonRows
 import me.ahoo.wow.clickhouse.ClickHouseMetadata
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
 import me.ahoo.wow.clickhouse.ClickHouseSql
 import me.ahoo.wow.clickhouse.DistributedFinal
 import me.ahoo.wow.clickhouse.FinalReads
+import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.clickhouse
 import me.ahoo.wow.spi.VirtualThreads
@@ -71,13 +70,6 @@ internal interface ClickHouseStatements {
     suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot
 
     /**
-     * Whether [database]'s table or view [name] exists according to `EXISTS TABLE`. Unlike `system.tables` (which
-     * hides objects the account has no grant on), `EXISTS TABLE` refuses ungranted objects with `ACCESS_DENIED` (497),
-     * which counts as present; `UNKNOWN_DATABASE` (81) and `result = 0` count as absent.
-     */
-    suspend fun tableExists(database: String, name: String): Boolean
-
-    /**
      * Reads the current `FINAL` state rows of [refs] from [database]'s `_state` table [name], projecting
      * [ClickHouseSinkSchema.STATE_COLUMNS] as `JSONEachRow` objects; refs absent from the table are omitted.
      */
@@ -91,6 +83,12 @@ internal interface ClickHouseStatements {
 
     /** The server version string reported by ClickHouse (`SELECT version()`), or null if unavailable. */
     suspend fun serverVersion(): String?
+
+    /**
+     * Probes `EXISTS TABLE` on [database].[name], distinguishing [ObjectLookup.Present], [ObjectLookup.Absent]
+     * (`result = 0` or `UNKNOWN_DATABASE` 81), and [ObjectLookup.Hidden] (`ACCESS_DENIED` 497).
+     */
+    suspend fun tableExists(database: String, name: String): ObjectLookup<Unit>
 }
 
 /** Inserts the materialized `JSONEachRow` [body] into [table] deduplicated by [token]. */
@@ -130,31 +128,22 @@ internal class ClientStatements(
         }
     }
 
-    override suspend fun tableExists(database: String, name: String): Boolean {
-        val sql = "EXISTS TABLE ${ClickHouseSql.identifier(database)}.${ClickHouseSql.identifier(name)}"
-        return try {
-            dispatcher.clickhouse {
-                client.queryAll(sql, METADATA_QUERY_SETTINGS).firstOrNull()?.getLong("result")?.let { it != 0L } == true
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (
-            // ACCESS_DENIED (497) means the account lacks visibility, not that the object is absent;
-            // UNKNOWN_DATABASE (81) means the database itself was dropped, so the object is absent.
-            @Suppress("TooGenericExceptionCaught")
-            error: Exception,
-        ) {
-            when (ClickHouseFailures.codeOf(error)) {
-                ClickHouseFailures.ACCESS_DENIED_CODE -> true
-                ClickHouseFailures.UNKNOWN_DATABASE_CODE -> false
-                else -> throw error
-            }
-        }
-    }
     override suspend fun serverVersion(): String? = dispatcher.clickhouse {
         client.queryAll(ClickHouseServerVersion.VERSION_QUERY, METADATA_QUERY_SETTINGS)
             .firstOrNull()?.getString("version")
     }
+
+    override suspend fun tableExists(database: String, name: String): ObjectLookup<Unit> =
+        ClickHouseMetadata.existence {
+            ClickHouseMetadata.decodeExists(
+                ClickHouseJsonRows.list(
+                    client = client,
+                    sql = ClickHouseMetadata.existsTableSql(database, name),
+                    settings = ClickHouseMetadata.READ_SETTINGS,
+                    dispatcher = dispatcher,
+                ),
+            )
+        }
 
     override suspend fun catalogFreshness(
         database: String,

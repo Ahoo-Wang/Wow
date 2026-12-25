@@ -35,6 +35,7 @@ import me.ahoo.wow.clickhouse.ClickHouseMetadata
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
 import me.ahoo.wow.clickhouse.ClickHouseSql
 import me.ahoo.wow.clickhouse.FinalReads
+import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
@@ -55,13 +56,6 @@ internal class ClickHouseTableMissingException(database: String, table: String) 
 /** Thrown when `system.tables` hides [database].[table] and `EXISTS TABLE` refuses it with `ACCESS_DENIED` (497). */
 internal class ClickHouseTableAccessDeniedException(val database: String, val table: String) :
     RuntimeException("ClickHouse table [$database.$table] is not readable by this account.")
-
-/** The outcome of `EXISTS TABLE` on a ClickHouse object. */
-internal enum class TableExistence {
-    PRESENT,
-    ABSENT,
-    ACCESS_DENIED,
-}
 
 /**
  * Runs statements over the client-v2 HTTP [client] and decodes `JSONEachRow`, one record per line, with the Wow
@@ -145,31 +139,16 @@ internal class ClickHouseExecutor(
         metadataAll(ClickHouseServerVersion.VERSION_QUERY, emptyMap()).firstOrNull()?.get("version")?.stringValue()
 
     /**
-     * Checks `EXISTS TABLE` on [database].[name], distinguishing a present object, an absent object (`result = 0`),
-     * and `ACCESS_DENIED` (497) when the account has no privilege to inspect it.
+     * Probes `EXISTS TABLE` on [database].[name] through [ClickHouseMetadata.existence], distinguishing
+     * [ObjectLookup.Present], [ObjectLookup.Absent] (`result = 0` or `UNKNOWN_DATABASE` 81), and [ObjectLookup.Hidden]
+     * (`ACCESS_DENIED` 497).
      */
-    internal suspend fun tableExistence(database: String, name: String): TableExistence {
-        val sql = "EXISTS TABLE ${ClickHouseSql.identifier(database)}.${ClickHouseSql.identifier(name)}"
-        return try {
-            val row = all(ClickHouseStatement(sql)).firstOrNull()
-            if (row?.get("result")?.longValue()?.let { it != 0L } == true) {
-                TableExistence.PRESENT
-            } else {
-                TableExistence.ABSENT
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // ACCESS_DENIED (497) means the account lacks visibility.
-            error: Exception,
-        ) {
-            if (ClickHouseFailures.codeOf(error) == ClickHouseFailures.ACCESS_DENIED_CODE) {
-                TableExistence.ACCESS_DENIED
-            } else {
-                throw error
-            }
+    internal suspend fun existsLookup(database: String, name: String): ObjectLookup<Unit> =
+        ClickHouseMetadata.existence {
+            ClickHouseMetadata.decodeExists(
+                all(ClickHouseStatement(ClickHouseMetadata.existsTableSql(database, name))),
+            )
         }
-    }
 
     /**
      * Whether [database].[name] exists according to `EXISTS TABLE`. Unlike `system.tables` (which silently omits
@@ -178,14 +157,14 @@ internal class ClickHouseExecutor(
      * example, granted only `_state_flat`) still receive answers.
      */
     suspend fun tableExists(database: String, name: String): Boolean =
-        tableExistence(database, name) != TableExistence.ABSENT
+        existsLookup(database, name) != ObjectLookup.Absent
 
     /**
      * Whether `EXISTS TABLE` on [database].[name] is refused with `ACCESS_DENIED` (497), indicating a restricted reader
      * account that has no metadata visibility on that backing table (for example, granted only a `DEFINER` flat view).
      */
     suspend fun isAccessDenied(database: String, name: String): Boolean =
-        tableExistence(database, name) == TableExistence.ACCESS_DENIED
+        existsLookup(database, name) == ObjectLookup.Hidden
 
     /** Reads the engine, full engine definition, and columns of a table or view; one that does not exist is unavailable. */
     suspend fun table(database: String, name: String): ClickHouseTable {

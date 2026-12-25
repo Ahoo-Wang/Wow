@@ -14,6 +14,8 @@
 package me.ahoo.wow.clickhouse.sink
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.clickhouse.ClickHouseColumn
+import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.spi.sink.SinkCheckpoints
 import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
 import me.ahoo.wow.spi.sink.SinkRefusedException
@@ -25,6 +27,7 @@ import me.ahoo.wow.spi.sink.SinkRefusedException
 internal class ClickHouseSinkValidator(
     private val schema: ClickHouseSinkSchema,
     private val statements: ClickHouseStatements,
+    private val additiveCatalogColumns: List<ClickHouseColumn> = ClickHouseCatalog.ADDITIVE_COLUMNS,
 ) {
     /** Whether the flat view was seen as a newer writer's already, so the benign warning logs once. */
     @Volatile
@@ -65,7 +68,7 @@ internal class ClickHouseSinkValidator(
                 } else {
                     null
                 }
-                comment == null && !statements.tableExists(schema.database, name)
+                comment == null && statements.tableExists(schema.database, name) == ObjectLookup.Absent
             }
         if (missing.isEmpty()) return
         if (sinkCheckpoints.hasAdvanced(schema.type, processor)) {
@@ -112,7 +115,7 @@ internal class ClickHouseSinkValidator(
         val catalogColumns = initial.columns(ClickHouseCatalog.TABLE)
         val catalogManaged =
             catalogColumns.any { it.name == "format" } && catalogColumns.any { it.name == "fingerprint" }
-        if (catalogManaged && ClickHouseCatalog.lacking(catalogColumns).isNotEmpty()) {
+        if (catalogManaged && ClickHouseCatalog.lacking(catalogColumns, additiveCatalogColumns).isNotEmpty()) {
             return false
         }
         val fingerprint = schema.flatFingerprint

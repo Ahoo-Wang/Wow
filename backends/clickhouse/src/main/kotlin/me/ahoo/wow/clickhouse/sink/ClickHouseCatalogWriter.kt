@@ -57,7 +57,7 @@ internal class ClickHouseCatalogWriter(
     private val instanceId: String,
     private val clock: () -> Long = System::currentTimeMillis,
     private val catalogRefreshEvery: Duration = ClickHouseSink.DEFAULT_CATALOG_REFRESH,
-    private val additiveColumns: List<ClickHouseColumn> = ClickHouseCatalog.ADDITIVE_COLUMNS,
+    private val additiveCatalogColumns: List<ClickHouseColumn> = ClickHouseCatalog.ADDITIVE_COLUMNS,
 ) {
     private val catalog by lazy(catalogProvider)
     private val catalogSeq = AtomicLong(0L)
@@ -275,9 +275,9 @@ internal class ClickHouseCatalogWriter(
     fun issues(): Map<String, Any?> = issue?.let { mapOf(CATALOG to it.detail()) } ?: emptyMap()
 
     /**
-     * Adds the columns Wow added within the format ([additiveColumns]) that an existing `wow_catalog` lacks, leaving
-     * existing and operator-defined columns untouched. A failure is logged once per `(sql, exception class, ClickHouse
-     * code)` and never fails the Sink's writes.
+     * Adds the columns Wow added within the format ([additiveCatalogColumns]) that an existing `wow_catalog` lacks,
+     * leaving existing and operator-defined columns untouched. A failure is logged once per `(sql, exception class,
+     * ClickHouse code)` and never fails the Sink's writes.
      */
     suspend fun addMissingColumns(snapshot: TableMetadataSnapshot? = null) {
         val resolved = snapshot?.takeIf { ClickHouseCatalog.TABLE in it.queried }
@@ -286,7 +286,7 @@ internal class ClickHouseCatalogWriter(
         if (actual.none { it.name == "format" } || actual.none { it.name == "fingerprint" }) {
             return
         }
-        val lacking = ClickHouseCatalog.lacking(actual, additiveColumns)
+        val lacking = ClickHouseCatalog.lacking(actual, additiveCatalogColumns)
         if (lacking.isEmpty()) {
             loggedAlters.clear()
             return

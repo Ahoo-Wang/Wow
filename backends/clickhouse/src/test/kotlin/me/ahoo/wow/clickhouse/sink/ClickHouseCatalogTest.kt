@@ -690,7 +690,7 @@ class ClickHouseCatalogTest {
                 tracked,
                 { CatalogEntries.of(CatalogFixtures.MANIFEST, aggregate, sink.schema) },
                 "inst-1",
-                additiveColumns = future,
+                additiveCatalogColumns = future,
             )
             captureWarnings {
                 writer.addMissingColumns()

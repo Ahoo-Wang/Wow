@@ -132,7 +132,8 @@ object ClickHouseSql {
 
     /**
      * Finds the first index at or after [from] where [keyword] appears unquoted, at top level (outside `()` and `[]`),
-     * as a whole word (case-insensitive); returns `null` when [keyword] is empty or not found.
+     * as a whole word (case-sensitive, matching ClickHouse's uppercase clause keywords in `engine_full`); returns
+     * `null` when [keyword] is empty or not found.
      */
     fun indexOfKeyword(text: String, keyword: String, from: Int = 0): Int? {
         if (keyword.isEmpty() || from > text.length) return null
@@ -204,7 +205,7 @@ object ClickHouseSql {
         if (end > text.length) return false
         if (index > 0 && isWordChar(text[index - 1])) return false
         if (end < text.length && isWordChar(text[end])) return false
-        return text.regionMatches(index, keyword, 0, keyword.length, ignoreCase = true)
+        return text.regionMatches(index, keyword, 0, keyword.length, ignoreCase = false)
     }
 
     private fun isWordChar(ch: Char): Boolean = ch.isLetterOrDigit() || ch == '_'

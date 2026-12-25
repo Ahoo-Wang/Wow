@@ -93,7 +93,7 @@ The analytics catalog server reports two gauges of its own, in seconds, while it
 | `wow.analytics.catalog.datasets.publication.lag` | Gauge | | How long the newest publication the node applied took to be served |
 | `wow.analytics.catalog.datasets.refused` | Gauge | | Published datasets this node refused to serve |
 
-While warehouse watching is enabled (`wow.analytics.catalog.watch.enabled`), its `catalogWatch` health component reports `DEGRADED` (never `DOWN`) whenever any database or table fails to sync, ClickHouse insert grants cannot be read, or untrusted accounts may insert into `wow_catalog`, and `UP` otherwise.
+While warehouse watching is enabled (`wow.analytics.catalog.watch.enabled`), its `catalogWatch` health component reports `DEGRADED` (never `DOWN`) whenever any database or table fails to sync, ClickHouse insert grants cannot be read, a configured database's `wow_catalog` is grant-hidden (listed under `hiddenCatalogDatabases`), or untrusted accounts may insert into `wow_catalog`, and `UP` otherwise.
 
 ## Spans
 
