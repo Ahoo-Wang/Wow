@@ -11,7 +11,6 @@
  * limitations under the License.
  */
 
-import { dequal } from 'dequal';
 import {
   useCallback,
   useEffect,
@@ -19,29 +18,15 @@ import {
   useRef,
   useState,
 } from 'react';
-import {
-  type RequestOptions,
-  toWowProblemError,
-  WowProblemError,
-} from '@ahoo-wang/wow-client';
+import { type RequestOptions, WowProblemError } from '@ahoo-wang/wow-client';
 import type { QueryHookOptions, QueryHookReturn } from '../types.js';
+import { failureOf, useContentStable } from './hookHelpers.js';
 import {
   initialQueryState,
   queryTransition,
   type QueryEvent,
   type QueryState,
 } from './queryTransitions.js';
-
-/**
- * `value`, or the one of an earlier render when that one has the same
- * content, so that an object rebuilt on every render keeps one identity.
- */
-function useContentStable<T>(value: T): T {
-  const [kept, setKept] = useState(value);
-  if (kept === value || dequal(kept, value)) return kept;
-  setKept(value);
-  return value;
-}
 
 /** Hands a callback its argument; one that throws never breaks the state. */
 async function notify<T>(
@@ -57,20 +42,6 @@ async function notify<T>(
     // eslint-disable-next-line no-console
     console.warn(`wow-react: ${name} threw`, thrown);
   }
-}
-
-/**
- * What a run failed with, as the hook reports it: the problem a Wow service
- * answered with when the failure carries one (a fetcher's `ExchangeError` of
- * a response that is not 2xx is read as its problem), else the error itself,
- * a value thrown that is not an `Error` wrapped in one.
- */
-async function failureOf(thrown: unknown): Promise<Error> {
-  const problem = await toWowProblemError(thrown);
-  if (problem) return problem;
-  return thrown instanceof Error
-    ? thrown
-    : new Error(String(thrown), { cause: thrown });
 }
 
 /**

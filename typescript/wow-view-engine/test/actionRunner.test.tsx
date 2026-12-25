@@ -552,7 +552,14 @@ describe('an outcome nobody knows', () => {
           id: 'o-1',
         },
         hop: { stage: Stage.COMMITTED },
+        function: {
+          kind: 'command',
+          context: 'shop',
+          processor: 'order',
+          name: 'Act',
+        },
         error: { code, message: 'Said by the service' },
+        signalTime: 1,
         ...ended,
       } as unknown as RefusedResult;
       const problem = await readProblem(

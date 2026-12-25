@@ -20,7 +20,11 @@ import { type AnswerBound, unknownOutcome } from './answerBound.js';
 import type { TextNumbers } from './exactJson.js';
 import type { Answer } from './http.js';
 import { type CommandResult, Stage } from './wire.js';
-import { COMMAND_RESULT_FORMAT, rememberRequestId } from './problem.js';
+import {
+  COMMAND_RESULT_FORMAT,
+  isReadableResult,
+  rememberRequestId,
+} from './problem.js';
 
 /** The event that ends an event stream (command or resumable list; decision D253). */
 export const END_EVENT = 'end';
@@ -414,8 +418,13 @@ export function describeInvalidResultShape(data: unknown): string | undefined {
     ]),
   ];
   const issue = describeObjectShape(data, fields);
-  if (issue === undefined) return undefined;
-  return `${issue[0].toUpperCase()}${issue.slice(1)} ${RESULT_FIXTURE_HINT}`;
+  if (issue !== undefined) {
+    return `${issue[0].toUpperCase()}${issue.slice(1)} ${RESULT_FIXTURE_HINT}`;
+  }
+  if (!isReadableResult(data)) {
+    return `Invalid command result member shape or status/error/chain invariant. ${RESULT_FIXTURE_HINT}`;
+  }
+  return undefined;
 }
 
 /**

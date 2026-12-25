@@ -675,6 +675,84 @@ describe('problems', () => {
     expect(problem.result).toBeUndefined();
   });
 
+  it('drops malformed nested results while keeping valid RefusedResults including null ref.id', async () => {
+    const valid = {
+      format: 1,
+      commandId: 'c-1',
+      requestId: 'r-1',
+      correlationId: 'c-1',
+      ref: {
+        type: { context: 'shop', name: 'cart' },
+        tenantId: 't1',
+        id: null,
+      },
+      hop: { stage: 'accepted', context: 'shop' },
+      function: {
+        kind: 'command',
+        context: 'shop',
+        processor: 'cart',
+        name: 'CreateCart',
+      },
+      status: 'rejected',
+      error: { code: 'wow.command.invalid', message: 'Invalid.' },
+      signalTime: 1,
+    };
+    const accepted = await readProblem(
+      new Response(
+        JSON.stringify({
+          status: 400,
+          code: 'wow.command.invalid',
+          retry: 'none',
+          result: valid,
+        }),
+        { status: 400 },
+      ),
+    );
+    expect(accepted.result).toEqual(valid);
+
+    const malformedCases = [
+      { ...valid, ref: undefined },
+      { ...valid, ref: {} },
+      { ...valid, ref: { ...valid.ref, id: '(none)' } },
+      { ...valid, ref: { ...valid.ref, id: '   ' } },
+      { ...valid, commandId: ' ' },
+      { ...valid, hop: undefined },
+      {
+        ...valid,
+        function: {
+          kind: 'command',
+          context: '',
+          processor: 'cart',
+          name: 'CreateCart',
+        },
+      },
+      { ...valid, signalTime: 1.5 },
+      { ...valid, error: null },
+      { ...valid, error: { code: ' ', message: 'bad' } },
+      {
+        ...valid,
+        error: { code: 'shop.bad', message: 'bad', violations: 'not-array' },
+      },
+      { ...valid, status: 'succeeded' },
+      { status: 'rejected', error: { code: 'shop.bad', message: 'no ref' } },
+    ];
+    for (const malformed of malformedCases) {
+      const read = await readProblem(
+        new Response(
+          JSON.stringify({
+            status: 422,
+            code: 'shop.bad',
+            retry: 'none',
+            result: malformed,
+          }),
+          { status: 422 },
+        ),
+      );
+      expect(read.result, JSON.stringify(malformed)).toBeUndefined();
+      expect(read.code).toBe('shop.bad');
+    }
+  });
+
   it('converts only what a server answered', async () => {
     expect(await toWowProblemError(new Error('network'))).toBeUndefined();
     expect(await toWowProblemError(null)).toBeUndefined();

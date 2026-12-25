@@ -1,0 +1,905 @@
+{
+  "about": "Cross-language command and problem answer classification shared by Kotlin (:client CommandAnswersFixtureTest) and TypeScript (@ahoo-wang/wow-client commandAnswersFixture.test.ts). Both clients must classify every problem answer (result presence, code, retry advice, wait outcome), every 2xx command answer, and every SSE command stream identically.",
+  "problems": [
+    {
+      "what": "valid rejected result with assigned aggregate id",
+      "status": 422,
+      "body": {
+        "type": "urn:wow:error:shop.full",
+        "title": "Cart full",
+        "status": 422,
+        "code": "shop.full",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+          "hop": { "stage": "committed", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "error": { "code": "shop.full", "message": "Cart is full." },
+          "signalTime": 1
+        }
+      },
+      "hasResult": true,
+      "code": "shop.full",
+      "retry": "none",
+      "outcome": "rejected"
+    },
+    {
+      "what": "valid rejected result with null aggregate id (creation refused at admission)",
+      "status": 400,
+      "body": {
+        "type": "urn:wow:error:wow.command.invalid",
+        "title": "Invalid command",
+        "status": 400,
+        "code": "wow.command.invalid",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": null },
+          "hop": { "stage": "accepted", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "error": { "code": "wow.command.invalid", "message": "Invalid." },
+          "signalTime": 1
+        }
+      },
+      "hasResult": true,
+      "code": "wow.command.invalid",
+      "retry": "none",
+      "outcome": "rejected"
+    },
+    {
+      "what": "valid rejected result with omitted aggregate id (creation refused at admission)",
+      "status": 400,
+      "body": {
+        "type": "urn:wow:error:wow.command.invalid",
+        "title": "Invalid command",
+        "status": 400,
+        "code": "wow.command.invalid",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1" },
+          "hop": { "stage": "accepted", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "error": { "code": "wow.command.invalid", "message": "Invalid." },
+          "signalTime": 1
+        }
+      },
+      "hasResult": true,
+      "code": "wow.command.invalid",
+      "retry": "none",
+      "outcome": "rejected"
+    },
+    {
+      "what": "valid failed result on non-retryable 500",
+      "status": 500,
+      "body": {
+        "type": "urn:wow:error:wow.command.failed",
+        "title": "Command failed",
+        "status": 500,
+        "code": "wow.command.failed",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+          "hop": { "stage": "committed", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "failed",
+          "error": { "code": "wow.command.failed", "message": "Failed." },
+          "signalTime": 1
+        }
+      },
+      "hasResult": true,
+      "code": "wow.command.failed",
+      "retry": "none",
+      "outcome": "problem"
+    },
+    {
+      "what": "valid failed result on retryable 429 busy",
+      "status": 429,
+      "body": {
+        "type": "urn:wow:error:wow.command.busy",
+        "title": "Command busy",
+        "status": 429,
+        "code": "wow.command.busy",
+        "retry": "same-request",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+          "hop": { "stage": "accepted", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "failed",
+          "error": { "code": "wow.command.busy", "message": "Busy." },
+          "signalTime": 1
+        }
+      },
+      "hasResult": true,
+      "code": "wow.command.busy",
+      "retry": "same-request",
+      "outcome": "problem"
+    },
+    {
+      "what": "valid result with unknown future status",
+      "status": 500,
+      "body": {
+        "type": "urn:wow:error:shop.later",
+        "title": "Later",
+        "status": 500,
+        "code": "shop.later",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+          "hop": { "stage": "committed", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "deferred",
+          "error": { "code": "shop.later", "message": "Deferred." },
+          "signalTime": 1
+        }
+      },
+      "hasResult": true,
+      "code": "shop.later",
+      "retry": "none",
+      "outcome": "problem"
+    },
+    {
+      "what": "valid rejected result with unknown future stage",
+      "status": 422,
+      "body": {
+        "type": "urn:wow:error:shop.later",
+        "title": "Later",
+        "status": 422,
+        "code": "shop.later",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+          "hop": { "stage": "indexed", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "error": { "code": "shop.later", "message": "Rejected at indexed." },
+          "signalTime": 1
+        }
+      },
+      "hasResult": true,
+      "code": "shop.later",
+      "retry": "none",
+      "outcome": "rejected"
+    },
+    {
+      "what": "malformed rejected result missing ref (must drop result and stay problem, never crash)",
+      "status": 422,
+      "body": {
+        "type": "urn:wow:error:shop.full",
+        "title": "Cart full",
+        "status": 422,
+        "code": "shop.full",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "hop": { "stage": "committed", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "error": { "code": "shop.full", "message": "Cart is full." },
+          "signalTime": 1
+        }
+      },
+      "hasResult": false,
+      "code": "shop.full",
+      "retry": "none",
+      "outcome": "problem"
+    },
+    {
+      "what": "malformed rejected result with empty ref object",
+      "status": 422,
+      "body": {
+        "type": "urn:wow:error:shop.full",
+        "title": "Cart full",
+        "status": 422,
+        "code": "shop.full",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": {},
+          "hop": { "stage": "committed", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "error": { "code": "shop.full", "message": "Cart is full." },
+          "signalTime": 1
+        }
+      },
+      "hasResult": false,
+      "code": "shop.full",
+      "retry": "none",
+      "outcome": "problem"
+    },
+    {
+      "what": "malformed rejected result with literal (none) wire sentinel as ref.id",
+      "status": 400,
+      "body": {
+        "type": "urn:wow:error:wow.command.invalid",
+        "title": "Invalid command",
+        "status": 400,
+        "code": "wow.command.invalid",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "(none)" },
+          "hop": { "stage": "accepted", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "error": { "code": "wow.command.invalid", "message": "Invalid." },
+          "signalTime": 1
+        }
+      },
+      "hasResult": false,
+      "code": "wow.command.invalid",
+      "retry": "none",
+      "outcome": "problem"
+    },
+    {
+      "what": "malformed rejected result with blank ref.id",
+      "status": 400,
+      "body": {
+        "type": "urn:wow:error:wow.command.invalid",
+        "title": "Invalid command",
+        "status": 400,
+        "code": "wow.command.invalid",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "   " },
+          "hop": { "stage": "accepted", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "error": { "code": "wow.command.invalid", "message": "Invalid." },
+          "signalTime": 1
+        }
+      },
+      "hasResult": false,
+      "code": "wow.command.invalid",
+      "retry": "none",
+      "outcome": "problem"
+    },
+    {
+      "what": "malformed rejected result missing hop and function",
+      "status": 422,
+      "body": {
+        "type": "urn:wow:error:shop.full",
+        "title": "Cart full",
+        "status": 422,
+        "code": "shop.full",
+        "retry": "none",
+        "result": {
+          "status": "rejected",
+          "error": { "code": "shop.full", "message": "Cart is full." }
+        }
+      },
+      "hasResult": false,
+      "code": "shop.full",
+      "retry": "none",
+      "outcome": "problem"
+    },
+    {
+      "what": "malformed rejected result with null error",
+      "status": 400,
+      "body": {
+        "type": "urn:wow:error:wow.command.invalid",
+        "title": "Invalid command",
+        "status": 400,
+        "code": "wow.command.invalid",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+          "hop": { "stage": "accepted", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "error": null,
+          "signalTime": 1
+        }
+      },
+      "hasResult": false,
+      "code": "wow.command.invalid",
+      "retry": "none",
+      "outcome": "problem"
+    },
+    {
+      "what": "malformed succeeded result carrying non-null error",
+      "status": 500,
+      "body": {
+        "type": "urn:wow:error:wow.command.failed",
+        "title": "Command failed",
+        "status": 500,
+        "code": "wow.command.failed",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+          "hop": { "stage": "committed", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "succeeded",
+          "error": { "code": "shop.weird", "message": "Contradiction." },
+          "signalTime": 1
+        }
+      },
+      "hasResult": false,
+      "code": "wow.command.failed",
+      "retry": "none",
+      "outcome": "problem"
+    },
+    {
+      "what": "malformed result with non-integer signalTime",
+      "status": 422,
+      "body": {
+        "type": "urn:wow:error:shop.full",
+        "title": "Cart full",
+        "status": 422,
+        "code": "shop.full",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+          "hop": { "stage": "committed", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "error": { "code": "shop.full", "message": "Cart is full." },
+          "signalTime": 1.5
+        }
+      },
+      "hasResult": false,
+      "code": "shop.full",
+      "retry": "none",
+      "outcome": "problem"
+    },
+    {
+      "what": "malformed result with string signalTime",
+      "status": 422,
+      "body": {
+        "type": "urn:wow:error:shop.full",
+        "title": "Cart full",
+        "status": 422,
+        "code": "shop.full",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+          "hop": { "stage": "committed", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "error": { "code": "shop.full", "message": "Cart is full." },
+          "signalTime": "1"
+        }
+      },
+      "hasResult": false,
+      "code": "shop.full",
+      "retry": "none",
+      "outcome": "problem"
+    },
+    {
+      "what": "malformed result with chainEnded true and empty pending",
+      "status": 422,
+      "body": {
+        "type": "urn:wow:error:shop.full",
+        "title": "Cart full",
+        "status": 422,
+        "code": "shop.full",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+          "hop": { "stage": "committed", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "error": { "code": "shop.full", "message": "Cart is full." },
+          "chainEnded": true,
+          "pending": [],
+          "signalTime": 1
+        }
+      },
+      "hasResult": false,
+      "code": "shop.full",
+      "retry": "none",
+      "outcome": "problem"
+    },
+    {
+      "what": "malformed result with chainEnded false and non-empty pending",
+      "status": 422,
+      "body": {
+        "type": "urn:wow:error:shop.full",
+        "title": "Cart full",
+        "status": 422,
+        "code": "shop.full",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+          "hop": { "stage": "committed", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "error": { "code": "shop.full", "message": "Cart is full." },
+          "chainEnded": false,
+          "pending": [{ "stage": "committed", "context": "shop" }],
+          "signalTime": 1
+        }
+      },
+      "hasResult": false,
+      "code": "shop.full",
+      "retry": "none",
+      "outcome": "problem"
+    },
+    {
+      "what": "nested result of unsupported format 2",
+      "status": 429,
+      "body": {
+        "type": "urn:wow:error:wow.command.busy",
+        "title": "Command busy",
+        "status": 429,
+        "code": "wow.command.busy",
+        "retry": "same-request",
+        "result": {
+          "format": 2,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+          "hop": { "stage": "accepted", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "failed",
+          "error": { "code": "wow.command.busy", "message": "Busy." },
+          "signalTime": 1
+        }
+      },
+      "hasResult": false,
+      "code": "wow.command.busy",
+      "retry": "same-request",
+      "outcome": "problem"
+    },
+    {
+      "what": "foreign gateway 502 with partial result",
+      "status": 502,
+      "body": {
+        "code": "BAD_GATEWAY",
+        "result": {
+          "status": "rejected",
+          "error": { "code": "X", "message": "Y" }
+        }
+      },
+      "hasResult": false,
+      "code": null,
+      "retry": "same-request",
+      "outcome": "problem"
+    }
+  ],
+  "responses": [
+    {
+      "what": "200 succeeded command result",
+      "body": {
+        "format": 1,
+        "commandId": "c-1",
+        "requestId": "r-1",
+        "correlationId": "c-1",
+        "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+        "hop": { "stage": "committed", "context": "shop" },
+        "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+        "status": "succeeded",
+        "signalTime": 1
+      },
+      "outcome": "succeeded"
+    },
+    {
+      "what": "200 rejected command result",
+      "body": {
+        "format": 1,
+        "commandId": "c-1",
+        "requestId": "r-1",
+        "correlationId": "c-1",
+        "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+        "hop": { "stage": "committed", "context": "shop" },
+        "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+        "status": "rejected",
+        "error": { "code": "shop.full", "message": "Full." },
+        "signalTime": 1
+      },
+      "outcome": "rejected"
+    },
+    {
+      "what": "200 unknown future status",
+      "body": {
+        "format": 1,
+        "commandId": "c-1",
+        "requestId": "r-1",
+        "correlationId": "c-1",
+        "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+        "hop": { "stage": "committed", "context": "shop" },
+        "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+        "status": "deferred",
+        "signalTime": 1
+      },
+      "outcome": "unknown"
+    },
+    {
+      "what": "200 unsupported format 2",
+      "body": {
+        "format": 2,
+        "commandId": "c-1",
+        "requestId": "r-1",
+        "correlationId": "c-1",
+        "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+        "hop": { "stage": "committed", "context": "shop" },
+        "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+        "status": "succeeded",
+        "signalTime": 1
+      },
+      "outcome": "unknown"
+    },
+    {
+      "what": "200 JSON null",
+      "body": null,
+      "outcome": "unknown"
+    },
+    {
+      "what": "200 foreign gateway JSON envelope",
+      "body": { "status": "success", "data": { "id": "cart-1" } },
+      "outcome": "unknown"
+    },
+    {
+      "what": "200 rejected result missing error",
+      "body": {
+        "format": 1,
+        "commandId": "c-1",
+        "requestId": "r-1",
+        "correlationId": "c-1",
+        "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+        "hop": { "stage": "committed", "context": "shop" },
+        "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+        "status": "rejected",
+        "error": null,
+        "signalTime": 1
+      },
+      "outcome": "unknown"
+    },
+    {
+      "what": "200 rejected result with empty ref object",
+      "body": {
+        "format": 1,
+        "commandId": "c-1",
+        "requestId": "r-1",
+        "correlationId": "c-1",
+        "ref": {},
+        "hop": { "stage": "committed", "context": "shop" },
+        "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+        "status": "rejected",
+        "error": { "code": "shop.full", "message": "Full." },
+        "signalTime": 1
+      },
+      "outcome": "unknown"
+    },
+    {
+      "what": "200 succeeded result with empty ref object",
+      "body": {
+        "format": 1,
+        "commandId": "c-1",
+        "requestId": "r-1",
+        "correlationId": "c-1",
+        "ref": {},
+        "hop": { "stage": "committed", "context": "shop" },
+        "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+        "status": "succeeded",
+        "signalTime": 1
+      },
+      "outcome": "unknown"
+    },
+    {
+      "what": "200 succeeded result carrying non-null error",
+      "body": {
+        "format": 1,
+        "commandId": "c-1",
+        "requestId": "r-1",
+        "correlationId": "c-1",
+        "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+        "hop": { "stage": "committed", "context": "shop" },
+        "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+        "status": "succeeded",
+        "error": { "code": "shop.weird", "message": "Contradiction." },
+        "signalTime": 1
+      },
+      "outcome": "unknown"
+    },
+    {
+      "what": "200 result with chainEnded true and empty pending",
+      "body": {
+        "format": 1,
+        "commandId": "c-1",
+        "requestId": "r-1",
+        "correlationId": "c-1",
+        "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+        "hop": { "stage": "committed", "context": "shop" },
+        "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+        "status": "succeeded",
+        "chainEnded": true,
+        "pending": [],
+        "signalTime": 1
+      },
+      "outcome": "unknown"
+    }
+  ],
+  "streams": [
+    {
+      "what": "known stages followed by end complete",
+      "events": [
+        {
+          "event": "accepted",
+          "data": {
+            "format": 1,
+            "commandId": "c-1",
+            "requestId": "r-1",
+            "correlationId": "c-1",
+            "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+            "hop": { "stage": "accepted", "context": "shop" },
+            "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+            "status": "succeeded",
+            "signalTime": 1
+          }
+        },
+        {
+          "event": "committed",
+          "data": {
+            "format": 1,
+            "commandId": "c-1",
+            "requestId": "r-1",
+            "correlationId": "c-1",
+            "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+            "hop": { "stage": "committed", "context": "shop" },
+            "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+            "status": "succeeded",
+            "signalTime": 2
+          }
+        },
+        { "event": "end", "data": { "reason": "complete", "resumable": false } }
+      ],
+      "stages": ["accepted", "committed"],
+      "outcome": "complete"
+    },
+    {
+      "what": "newer minor future stage accepted beside known stages and non-result events skipped",
+      "events": [
+        { "event": "progress", "rawData": "not-json-at-all" },
+        { "event": "heartbeat", "data": null },
+        {
+          "event": null,
+          "data": {
+            "format": 1,
+            "commandId": "c-1",
+            "requestId": "r-1",
+            "correlationId": "c-1",
+            "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+            "hop": { "stage": "accepted", "context": "shop" },
+            "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+            "status": "succeeded",
+            "signalTime": 1
+          }
+        },
+        {
+          "event": "notice",
+          "data": {
+            "format": 1,
+            "commandId": "c-1",
+            "requestId": "r-1",
+            "correlationId": "c-1",
+            "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+            "hop": { "stage": "committed", "context": "shop" },
+            "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+            "status": "succeeded",
+            "signalTime": 1
+          }
+        },
+        {
+          "event": "committed",
+          "data": {
+            "format": 1,
+            "commandId": "c-1",
+            "requestId": "r-1",
+            "correlationId": "c-1",
+            "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+            "hop": { "stage": "committed", "context": "shop" },
+            "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+            "status": "succeeded",
+            "signalTime": 2
+          }
+        },
+        {
+          "event": "indexed",
+          "data": {
+            "format": 1,
+            "commandId": "c-1",
+            "requestId": "r-1",
+            "correlationId": "c-1",
+            "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+            "hop": { "stage": "indexed", "context": "shop" },
+            "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+            "status": "succeeded",
+            "signalTime": 3
+          }
+        },
+        { "event": "end", "data": { "reason": "complete", "resumable": false } }
+      ],
+      "stages": ["committed", "indexed"],
+      "outcome": "complete"
+    },
+    {
+      "what": "malformed future stage result fails with wow.command.unknown",
+      "events": [
+        {
+          "event": "committed",
+          "data": {
+            "format": 1,
+            "commandId": "c-1",
+            "requestId": "r-1",
+            "correlationId": "c-1",
+            "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+            "hop": { "stage": "committed", "context": "shop" },
+            "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+            "status": "succeeded",
+            "signalTime": 1
+          }
+        },
+        { "event": "indexed", "data": { "hop": { "stage": "indexed" } } },
+        { "event": "end", "data": { "reason": "complete", "resumable": false } }
+      ],
+      "stages": ["committed"],
+      "outcome": "unknown"
+    },
+    {
+      "what": "known stage event carrying null fails with wow.command.unknown",
+      "events": [
+        { "event": "committed", "data": null },
+        { "event": "end", "data": { "reason": "complete", "resumable": false } }
+      ],
+      "stages": [],
+      "outcome": "unknown"
+    },
+    {
+      "what": "known stage event with empty ref object fails with wow.command.unknown",
+      "events": [
+        {
+          "event": "committed",
+          "data": {
+            "format": 1,
+            "commandId": "c-1",
+            "requestId": "r-1",
+            "correlationId": "c-1",
+            "ref": {},
+            "hop": { "stage": "committed", "context": "shop" },
+            "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+            "status": "succeeded",
+            "signalTime": 1
+          }
+        },
+        { "event": "end", "data": { "reason": "complete", "resumable": false } }
+      ],
+      "stages": [],
+      "outcome": "unknown"
+    },
+    {
+      "what": "known stage event with rejected status and null error fails with wow.command.unknown",
+      "events": [
+        {
+          "event": "committed",
+          "data": {
+            "format": 1,
+            "commandId": "c-1",
+            "requestId": "r-1",
+            "correlationId": "c-1",
+            "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+            "hop": { "stage": "committed", "context": "shop" },
+            "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+            "status": "rejected",
+            "error": null,
+            "signalTime": 1
+          }
+        },
+        { "event": "end", "data": { "reason": "complete", "resumable": false } }
+      ],
+      "stages": [],
+      "outcome": "unknown"
+    },
+    {
+      "what": "stream ending without end event fails with wow.command.unknown",
+      "events": [
+        {
+          "event": "committed",
+          "data": {
+            "format": 1,
+            "commandId": "c-1",
+            "requestId": "r-1",
+            "correlationId": "c-1",
+            "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+            "hop": { "stage": "committed", "context": "shop" },
+            "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+            "status": "succeeded",
+            "signalTime": 1
+          }
+        }
+      ],
+      "stages": ["committed"],
+      "outcome": "unknown"
+    },
+    {
+      "what": "stream ending with unknown end reason fails with wow.command.unknown",
+      "events": [
+        {
+          "event": "committed",
+          "data": {
+            "format": 1,
+            "commandId": "c-1",
+            "requestId": "r-1",
+            "correlationId": "c-1",
+            "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+            "hop": { "stage": "committed", "context": "shop" },
+            "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+            "status": "succeeded",
+            "signalTime": 1
+          }
+        },
+        { "event": "end", "data": { "reason": "handed-over", "resumable": false } }
+      ],
+      "stages": ["committed"],
+      "outcome": "unknown"
+    }
+  ]
+}

@@ -51,6 +51,7 @@ import type { CommandManifest } from './manifestTypes.js';
 import {
   CommandFailedError,
   CommandRejectedError,
+  isReadableResult,
   WowProblemError,
 } from './problem.js';
 import { RESULT_NUMBERS } from './recordNumbers.js';
@@ -515,7 +516,8 @@ export class CommandClient {
       } catch (error) {
         if (
           error instanceof WowProblemError &&
-          error.result?.status === CommandResultStatus.REJECTED &&
+          isReadableResult(error.result) &&
+          error.result.status === CommandResultStatus.REJECTED &&
           error.result.error != null
         ) {
           throw new CommandRejectedError(error.result, {
@@ -524,15 +526,13 @@ export class CommandClient {
           });
         }
         // The service answers a failed result as a problem, never a 2xx
-        // (#9882): that is where the flag is read. A failure a retry may
-        // help (a wait that timed out, a busy node) keeps its problem error
-        // and the retry it advises; a result with no ref is no command's.
+        // (#9882): keep retryable failures as WowProblemError, and drop unreadable results.
         if (
           request.throwOnFailed === true &&
           error instanceof WowProblemError &&
           error.retry === 'none' &&
-          error.result?.status === CommandResultStatus.FAILED &&
-          namesItsAggregate(error.result)
+          isReadableResult(error.result) &&
+          error.result.status === CommandResultStatus.FAILED
         ) {
           throw new CommandFailedError(error.result, {
             problem: error.problem,
@@ -708,16 +708,23 @@ function settled<R>(
   throwOnFailed: boolean,
 ): CommandResult<R> {
   if (result.status === CommandResultStatus.REJECTED) {
-    if (result.error == null) {
+    if (!isReadableResult(result)) {
       throw unknownOutcome(
-        "The command's rejected answer has no error: whether it committed is unknown.",
+        result.error == null
+          ? "The command's rejected answer has no error: whether it committed is unknown."
+          : "The command's rejected answer is no result: whether it committed is unknown.",
         requestId,
       );
     }
-    throw new CommandRejectedError(result as RefusedResult);
+    throw new CommandRejectedError(result);
   }
   if (throwOnFailed && result.status === CommandResultStatus.FAILED) {
-    throw new CommandFailedError(result as RefusedResult);
+    if (!isReadableResult(result))
+      throw unknownOutcome(
+        "The command's failed answer is no result: whether it committed is unknown.",
+        requestId,
+      );
+    throw new CommandFailedError(result);
   }
   if (!KNOWN_STATUSES.has(result.status)) {
     // Not known to have failed: said so, a caller would send it again as a new command.
@@ -729,12 +736,6 @@ function settled<R>(
     );
   }
   return result;
-}
-
-/** Whether a result from a problem names the aggregate it is about. */
-function namesItsAggregate(result: RefusedResult): boolean {
-  const ref = (result as { readonly ref?: { readonly type?: unknown } }).ref;
-  return typeof ref?.type === 'object' && ref.type !== null;
 }
 
 const KNOWN_STATUSES: ReadonlySet<string> = new Set(

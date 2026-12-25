@@ -11,7 +11,6 @@
  * limitations under the License.
  */
 
-import { dequal } from 'dequal';
 import {
   useCallback,
   useEffect,
@@ -22,9 +21,9 @@ import {
 import {
   type Problem,
   type RequestOptions,
-  toWowProblemError,
   WowProblemError,
 } from '@ahoo-wang/wow-client';
+import { failureOf, useContentStable } from './hookHelpers.js';
 
 /** Outcome of an ETag-negotiated resource fetch (internal). */
 export type TaggedFetchResult<T> =
@@ -54,21 +53,6 @@ const EMPTY_STATE: ResourceState<never> = {
   loading: false,
   error: undefined,
 };
-
-function useContentStable<T>(value: T): T {
-  const [kept, setKept] = useState(value);
-  if (kept === value || dequal(kept, value)) return kept;
-  setKept(value);
-  return value;
-}
-
-async function failureOf(thrown: unknown): Promise<Error> {
-  const problem = await toWowProblemError(thrown);
-  if (problem) return problem;
-  return thrown instanceof Error
-    ? thrown
-    : new Error(String(thrown), { cause: thrown });
-}
 
 /**
  * Shared ETag-aware fetch state machine for dataset discovery and query

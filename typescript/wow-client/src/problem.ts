@@ -22,6 +22,7 @@ import {
   serviceCodeOf,
 } from './problemCode.js';
 import { parseProblem, PROBLEM_MEMBERS } from './recordNumbers.js';
+import { isReadableResult } from './resultShape.js';
 import { sanitizeCause } from './sanitizeError.js';
 import {
   CommandResultStatus,
@@ -29,6 +30,8 @@ import {
   type RefusedResult,
   type Violation,
 } from './wire.js';
+
+export { COMMAND_RESULT_FORMAT, isReadableResult } from './resultShape.js';
 
 export {
   FRAMEWORK_RETRIES,
@@ -566,25 +569,13 @@ export function parseRetryAfter(
   return date === undefined ? undefined : Math.max(0, date - now);
 }
 
-/** The `CommandResult` format version this client reads (`CommandResult.FORMAT`, internal). */
-export const COMMAND_RESULT_FORMAT = 1;
-
-/** Whether `value` is a JSON object that names no format but {@link COMMAND_RESULT_FORMAT} (internal). */
-export function isReadableResult(value: unknown): value is RefusedResult {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const format = (value as { format?: unknown }).format;
-  return format === undefined || format === COMMAND_RESULT_FORMAT;
-}
-
 /**
  * The problem a response that did not succeed carries: its body when it is
  * a JSON object, whatever members it has, else one made of its status. The status
  * is the response's: a gateway's body may hold one of its own. A gateway's own
  * `code` on a 5xx or a 429 is the `detail` of a body without one. A nested
- * `result` that is no object, or of a format this client does not read, is
- * dropped. The Kotlin client does all of it alike.
+ * `result` that is not shaped like a readable command result, or is of a
+ * format this client does not read, is dropped, matching the Kotlin client.
  *
  * @param response - A response that is not 2xx
  */
