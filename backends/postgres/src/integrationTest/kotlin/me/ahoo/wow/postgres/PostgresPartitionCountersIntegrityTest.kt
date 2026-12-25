@@ -132,6 +132,159 @@ class PostgresPartitionCountersIntegrityTest : PostgresLogFixtures() {
         }
 
     @Test
+    fun `start with fewer partitions refuses a lost trailing counter while higher-partition entries survive`(): Unit =
+        runBlocking {
+            val ctx = PostgresFixture.newContext("lost-trailing")
+            val log = PostgresFixture.log(2, ctx, listOf(ORDER))
+            val order = AggregateType(ctx, ORDER)
+            log.append(stream(refIn(order, 0, "p0"), 1)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            log.append(stream(refIn(order, 1, "p1"), 1)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            val tables = PostgresEventLogTables(ctx)
+            execute("DELETE FROM ${tables.partitions} WHERE partition = 1")
+
+            listOf(false, true).forEach { loseRegistry ->
+                if (loseRegistry) {
+                    execute("DELETE FROM ${PostgresEventLogTables.REGISTRY} WHERE context = '$ctx'")
+                }
+                Ddl.entries.forEach { ddl ->
+                    val restarted = PostgresEventLog(
+                        PostgresFixture.dataSource,
+                        ctx,
+                        1,
+                        options = PostgresEventLogOptions(ddl = ddl),
+                    )
+                    assertThrows<IllegalStateException>("loseRegistry=$loseRegistry, ddl=$ddl") {
+                        restarted.createSchema()
+                    }.message.assert()
+                        .contains(ctx, tables.partitionsBase, tables.aggregate(ORDER).base, "partition 1", "sequence 1")
+                        .contains("refusing to start with 1 partitions")
+                }
+            }
+            counterCount(tables.partitions).assert().isOne()
+        }
+
+    @Test
+    fun `start with fewer partitions refuses non-contiguous higher counter ids`() {
+        val ctx = PostgresFixture.newContext("non-contig")
+        PostgresFixture.log(4, ctx, listOf(ORDER))
+        val tables = PostgresEventLogTables(ctx)
+        execute("DELETE FROM ${tables.partitions} WHERE partition IN (0, 1)")
+
+        Ddl.entries.forEach { ddl ->
+            val restarted = PostgresEventLog(
+                PostgresFixture.dataSource,
+                ctx,
+                2,
+                options = PostgresEventLogOptions(ddl = ddl),
+            )
+            assertThrows<IllegalStateException>("$ddl") { restarted.createSchema() }.message.assert()
+                .contains(ctx, "4 partitions, not 2")
+        }
+        counterCount(tables.partitions).assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `start refuses a missing middle counter under surviving entries even when counter count matches`(): Unit =
+        runBlocking {
+            val ctx = PostgresFixture.newContext("lost-middle")
+            val log = PostgresFixture.log(4, ctx, listOf(ORDER))
+            val order = AggregateType(ctx, ORDER)
+            val p1 = generateSequence(0) { it + 1 }.map { order.ref("t", "p1-$it") }
+                .first { Partitioner.partitionOf(it, 4) == 1 }
+            val p2 = generateSequence(0) { it + 1 }.map { order.ref("t", "p2-$it") }
+                .first { Partitioner.partitionOf(it, 4) == 2 }
+            log.append(stream(p1, 1)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            log.append(stream(p2, 1)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            val tables = PostgresEventLogTables(ctx)
+            execute("DELETE FROM ${tables.partitions} WHERE partition IN (1, 3)")
+
+            listOf(2, 4).forEach { configured ->
+                val restarted = PostgresEventLog(PostgresFixture.dataSource, ctx, configured)
+                assertThrows<IllegalStateException>("partitions=$configured") { restarted.createSchema() }.message
+                    .assert()
+                    .contains(ctx, tables.partitionsBase, tables.aggregate(ORDER).base, "partition 1", "sequence 1")
+            }
+            counterCount(tables.partitions).assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `start refuses out-of-range partition counter ids`() {
+        listOf(-1, Partitioner.SLOTS).forEach { invalid ->
+            val ctx = PostgresFixture.newContext("invalid-ctr")
+            PostgresFixture.log(1, ctx, listOf(ORDER))
+            val tables = PostgresEventLogTables(ctx)
+            execute("UPDATE ${tables.partitions} SET partition = $invalid WHERE partition = 0")
+
+            val restarted = PostgresEventLog(PostgresFixture.dataSource, ctx, 1)
+            assertThrows<IllegalStateException>("partition=$invalid") { restarted.createSchema() }.message.assert()
+                .contains(ctx, tables.partitionsBase)
+        }
+    }
+
+    @Test
+    fun `start refuses a missing middle counter even when the log is empty`() {
+        val ctx = PostgresFixture.newContext("empty-middle")
+        PostgresFixture.log(4, ctx, listOf(ORDER))
+        val tables = PostgresEventLogTables(ctx)
+        execute("DELETE FROM ${tables.partitions} WHERE partition = 1")
+
+        val restarted = PostgresEventLog(PostgresFixture.dataSource, ctx, 4)
+        assertThrows<IllegalStateException> { restarted.createSchema() }.message.assert()
+            .contains(ctx, tables.partitionsBase, "[1]", "0..3")
+    }
+
+    @Test
+    fun `start with intact counters refuses a lower partition count without scanning log tables`() {
+        val ctx = PostgresFixture.newContext("intact-repart")
+        PostgresFixture.log(4, ctx, listOf(ORDER))
+        val counted = CountedDataSource(PostgresFixture.dataSource)
+        val mark = counted.begin()
+
+        val restarted = PostgresEventLog(counted.dataSource, ctx, 2, options = PostgresEventLogOptions(ddl = Ddl.NONE))
+        assertThrows<IllegalStateException> { restarted.createSchema() }.message.assert()
+            .contains(ctx, "4 partitions, not 2")
+        val orderTable = PostgresEventLogTables(ctx).aggregate(ORDER).base
+        counted.since(mark).count { orderTable in it || "starts_with(c.relname" in it }.assert().isZero()
+    }
+
+    @Test
+    fun `start under ddl none refuses surviving higher-partition entries in a later search_path schema`(): Unit =
+        runBlocking {
+            val back = PostgresFixture.isolated("trailing_back")
+            val backSchema = back.connection.use { it.schema }
+            val front = PostgresFixture.isolated("trailing_front", behind = backSchema)
+            try {
+                val ctx = PostgresFixture.newContext("trailing-path")
+                val order = AggregateType(ctx, ORDER)
+                val log = PostgresEventLog(back, ctx, 2).also { it.createSchema() }
+                log.append(stream(refIn(order, 1, "p1"), 1)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                val tables = PostgresEventLogTables(ctx)
+                back.connection.use { connection ->
+                    connection.createStatement().use {
+                        it.execute("DELETE FROM ${tables.partitions} WHERE partition = 1")
+                    }
+                }
+
+                val restarted = PostgresEventLog(front, ctx, 1, options = PostgresEventLogOptions(ddl = Ddl.NONE))
+                assertThrows<IllegalStateException> { restarted.createSchema() }.message.assert()
+                    .contains(ctx, tables.partitionsBase, tables.aggregate(ORDER).base, "partition 1", "sequence 1")
+                    .contains("refusing to start with 1 partitions")
+
+                // Emptying all counters in the later schema also refuses surviving entries under ddl none (#11145).
+                back.connection.use { connection ->
+                    connection.createStatement().use { it.execute("DELETE FROM ${tables.partitions}") }
+                }
+                assertThrows<IllegalStateException> { restarted.createSchema() }.message.assert()
+                    .contains(ctx, tables.partitionsBase, tables.aggregate(ORDER).base, "partition 1", "sequence 1")
+                    .contains("refusing to initialize counters at sequence 0")
+                    .doesNotContain("ddl auto writes them")
+            } finally {
+                front.close()
+                back.close()
+            }
+        }
+
+    @Test
     fun `tail refuses a partition whose counter row is gone, as head does`(): Unit = runBlocking {
         val ctx = PostgresFixture.newContext("tail-missing")
         val options = PostgresEventLogOptions(stallWarning = STALL_WARNING)

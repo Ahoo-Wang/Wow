@@ -176,8 +176,13 @@ class PostgresKeysValidateTest {
         val started = counted.begin()
         starting.createSchema()
         val logTable = PostgresEventLogTables(context).aggregate("order").base
-        counted.since(started).filter { it.contains(PostgresEventLogTables.REGISTRY) || it.contains(logTable) }
-            .assert().isEmpty()
+        // Under ddl none, createSchema probes existing log tables for surviving entries beyond the configured
+        // partition count (#11138), but runs no DDL, key, or shape check on any listed table.
+        val logStatements = counted.since(started)
+            .filter { it.contains(PostgresEventLogTables.REGISTRY) || it.contains(logTable) }
+            .filterNot { isHigherPartitionCheck(it, logTable) }
+        logStatements.assert().isEmpty()
+        counted.since(started).filter { "pg_index" in it || "CREATE " in it || "ALTER " in it }.assert().isEmpty()
     }
 
     /** A log of [context] with its table for `order`, as `auto` made it, and that table. */
@@ -475,6 +480,12 @@ class PostgresKeysValidateTest {
         sql.startsWith("SELECT c.relkind::text FROM pg_class ") ||
             sql.startsWith("SELECT version FROM ${PostgresFormat.TABLE} WHERE ") ||
             sql.startsWith("SELECT structure, version FROM ${PostgresFormat.TABLE} WHERE ")
+
+    /** Read-only higher-partition survivor probe prepared by [PostgresLogCatalog.verifyPartitionCounters] (#11138). */
+    private fun isHigherPartitionCheck(sql: String, logTable: String): Boolean =
+        sql == "SELECT context, aggregate FROM ${PostgresEventLogTables.REGISTRY} WHERE log_table = ?" ||
+            sql == "SELECT partition, sequence FROM \"$logTable\" WHERE partition >= ? " +
+            "ORDER BY partition DESC, sequence DESC LIMIT 1"
 
     /** The name of [table]'s primary key, as PostgreSQL named it. */
     private fun primaryKeyOf(table: String): String = dataSource.connection.use { connection ->

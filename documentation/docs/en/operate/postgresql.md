@@ -90,7 +90,7 @@ A deployment whose database account may not create tables runs once with an acco
 
 - `USAGE` on the schema, `TEMPORARY` on the database (for `validate`'s temporary-table schema check), and `SELECT` on `wow_format`;
 - `SELECT` and `INSERT` on both registries (`wow_log_aggregate` and `wow_timer_aggregate`), plus `UPDATE` on `wow_log_aggregate` (or on its `access_walk` column) for access walks;
-- `SELECT` and `UPDATE` on `wow_log_partition__<context>` (startup checks the partition count, tails read its counters, and every append bumps the partition sequence counter);
+- `SELECT` and `UPDATE` on `wow_log_partition__<context>` (startup verifies that the partition counters cover `0..partitions-1` and probes readable log tables of the context for surviving entries in missing or higher partitions, tails read its counters, and every append bumps the partition sequence counter);
 - `INSERT` and `SELECT` on each log table (`wow_log__<context>__<aggregate>`), plus `UPDATE` (or column-level `UPDATE (access, access_version)`) for access stamping.
 
 The other stores (`wow_snapshot__…`, `wow_snapshot_table`, `wow_timer__…`, `wow_checkpoint`, `wow_lease`, `wow_lease_member`, `wow_failure_ledger`, `wow_reservation__…`) need `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on their respective tables as used by the service. `wow_database_life` needs `SELECT` and `INSERT`.

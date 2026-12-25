@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.query.PostgresQueryIndexes
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.access.AccessWalk
+import me.ahoo.wow.spi.log.Partitioner
 import org.postgresql.util.PSQLException
 import java.sql.Connection
 import java.sql.SQLException
@@ -78,29 +79,57 @@ internal class PostgresLogCatalog(
                 // Read again on first use, with the tables created from now on.
                 registered = null
             }
-            connection.prepareStatement("SELECT count(*) FROM ${tables.partitions}").use { query ->
-                query.executeQuery().use { rows ->
-                    rows.next()
-                    val existing = rows.getInt(1)
-                    if (existing == 0) {
-                        checkNoSurvivingEntries(connection)
-                    }
-                    // None at all, under validate, is a schema applied without its counters, which auto writes: say
-                    // so, not that the count changed.
-                    check(existing != 0) {
-                        "The log of $context has no partition counters (${tables.partitions} is empty): its schema " +
-                            "was applied without them. ddl auto writes them at a start; where it refuses the tables for " +
-                            "want of a format record, they were made by hand: let it make the whole schema in an " +
-                            "empty one."
-                    }
-                    check(existing == partitions) {
-                        "The log of $context has $existing partitions, not $partitions: changing it is a repartition."
-                    }
-                }
-            }
+            verifyPartitionCounters(connection)
             verifyCountersGrant(connection)
             ensureServed(connection)
         }
+    }
+
+    /**
+     * Verifies the context's partition counters cover exactly `0 until partitions` and that no log table holds
+     * surviving entries in missing or higher partitions (#8746, #10550, #11138).
+     */
+    private fun verifyPartitionCounters(connection: Connection) {
+        val existingIds = connection.prepareStatement("SELECT partition FROM ${tables.partitions} ORDER BY partition")
+            .use { query -> query.executeQuery().use { rows -> rows.map { it.getInt(1) } } }
+        if (existingIds.isEmpty()) {
+            checkNoSurvivingEntries(connection)
+            // None at all, under validate, is a schema applied without its counters, which auto writes: say
+            // so, not that the count changed.
+            error(
+                "The log of $context has no partition counters (${tables.partitions} is empty): its schema " +
+                    "was applied without them. ddl auto writes them at a start; where it refuses the tables for " +
+                    "want of a format record, they were made by hand: let it make the whole schema in an " +
+                    "empty one."
+            )
+        }
+        check(existingIds.first() >= 0 && existingIds.last() < Partitioner.SLOTS) {
+            "The log of $context has invalid partition counters $existingIds in ${tables.partitionsBase}. " +
+                "Restore a complete backup, which holds ${tables.partitionsBase} and " +
+                "${PostgresEventLogTables.REGISTRY} with the log's tables."
+        }
+        val expected = (0 until partitions).toList()
+        if (existingIds == expected) {
+            if (partitions < Partitioner.SLOTS) {
+                checkNoSurvivingEntries(connection, missing = emptyList(), beyond = partitions)
+            }
+            return
+        }
+        val top = maxOf(partitions, existingIds.last() + 1)
+        val existingSet = existingIds.toSet()
+        val missing = (0 until top).filter { it !in existingSet }
+        if (missing.isNotEmpty()) {
+            checkNoSurvivingEntries(connection, missing = missing, beyond = top.takeIf { it < Partitioner.SLOTS })
+        }
+        val recorded = existingIds.last() + 1
+        check(recorded == partitions) {
+            "The log of $context has $recorded partitions, not $partitions: changing it is a repartition."
+        }
+        error(
+            "The log of $context lacks partition counters $missing in ${tables.partitionsBase} " +
+                "(expected 0..${partitions - 1}). Restore a complete backup, which holds ${tables.partitionsBase} and " +
+                "${PostgresEventLogTables.REGISTRY} with the log's tables."
+        )
     }
 
     /**
@@ -136,7 +165,10 @@ internal class PostgresLogCatalog(
      */
     private fun checkNoSurvivingEntries(connection: Connection) {
         for (table in logTables(connection)) {
-            val (partition, sequence) = highestEntry(connection, table) ?: continue
+            val (partition, sequence) = highestEntry(connection, table, minPartition = 0, skipDenied = false) { msg ->
+                "The log of $context has no partition counters (${tables.partitionsBase} is empty or missing), and " +
+                    "$table, a log table of it by its name, could not be read for entries ($msg): $refusedCounters"
+            } ?: continue
             error(
                 "The log of $context has no partition counters (${tables.partitionsBase} is empty or missing), while " +
                     "$table still holds entries (partition $partition up to sequence $sequence): $refusedCounters"
@@ -145,39 +177,101 @@ internal class PostgresLogCatalog(
     }
 
     /**
-     * The names of [context]'s log tables in the current schema, found by their shape
-     * ([PostgresIdentifiers.matchesContext]) whether or not the registry lists them. One it lists for another context
-     * is left out: cut and hashed within the context, the names of two long contexts' tables are of one shape. Without
-     * its row such a table cannot be told from this context's own, and counts as one.
+     * Refuses to start with [partitions] partitions while any log table of [context] ([logTables]) still holds entries
+     * in [missing] counters or at or above [beyond] (#11138). When [missing] is empty (all `0 until partitions`
+     * counters are present), a `42501` privilege refusal on an individual table is skipped so per-type append-time
+     * grant refusals (#8088) keep working while readable tables are still checked.
+     */
+    private fun checkNoSurvivingEntries(connection: Connection, missing: List<Int>, beyond: Int?) {
+        val skipDenied = missing.isEmpty()
+        for (table in logTables(connection)) {
+            val unreadable: (String?) -> String = { msg ->
+                "The log of $context could not verify $table for surviving entries beyond or outside its counters " +
+                    "in ${tables.partitionsBase} ($msg): refusing to start with $partitions partitions. Restore a " +
+                    "complete backup, which holds ${tables.partitionsBase} and ${PostgresEventLogTables.REGISTRY} " +
+                    "with the log's tables."
+            }
+            val found = missing.takeIf { it.isNotEmpty() }?.let {
+                highestMissingEntry(connection, table, it, unreadable)
+            } ?: beyond?.let {
+                highestEntry(connection, table, minPartition = it, skipDenied = skipDenied, unreadable = unreadable)
+            } ?: continue
+            val (partition, sequence) = found
+            error(
+                "The log of $context has no counter of partition $partition (${tables.partitionsBase}), while " +
+                    "$table still holds entries up to sequence $sequence: refusing to start with $partitions " +
+                    "partitions. Restore a complete backup, which holds ${tables.partitionsBase} and " +
+                    "${PostgresEventLogTables.REGISTRY} with the log's tables."
+            )
+        }
+    }
+
+    /**
+     * The names of [context]'s log tables in the current schema (or visible on `search_path` under `ddl: none`), found
+     * by their shape ([PostgresIdentifiers.matchesContext]) whether or not the registry lists them. One it lists for
+     * another context is left out: cut and hashed within the context, the names of two long contexts' tables are of one
+     * shape. Without its row such a table cannot be told from this context's own, and counts as one.
      */
     private fun logTables(connection: Connection): List<String> {
-        val named = connection.prepareStatement(TABLES_NAMED).use { query ->
+        val sql = if (ddl.checks) TABLES_NAMED else VISIBLE_TABLES_NAMED
+        val named = connection.prepareStatement(sql).use { query ->
             query.setString(1, PostgresIdentifiers.scanPrefix(PostgresEventLogTables.PREFIX, context))
             query.executeQuery().use { rows -> rows.map { it.getString(1) } }
         }.filter { PostgresIdentifiers.matchesContext(PostgresEventLogTables.PREFIX, context, it) }
-        if (named.isEmpty() || !PostgresFormat.tableExists(connection, PostgresEventLogTables.REGISTRY)) return named
+        val hasRegistry = if (ddl.checks) {
+            PostgresFormat.tableExists(connection, PostgresEventLogTables.REGISTRY)
+        } else {
+            PostgresFormat.finds(connection, PostgresEventLogTables.REGISTRY)
+        }
+        if (named.isEmpty() || !hasRegistry) return named
         return named.filter { table -> holderOf(connection, table).let { it == null || it.first == context } }
     }
 
     /**
-     * The highest stream position in [table], partition and sequence, null when it holds none; voids are ignored. A
-     * table PostgreSQL does not let this read as a log's, by its columns or its grants, may hold entries: it is
-     * refused. Any other failure is thrown as it is, a lock wait that ran out to be tried again.
+     * The highest stream position in [table] at or above [minPartition], partition and sequence, null when it holds
+     * none; voids (`partition = -1`) are ignored. A table PostgreSQL does not let this read as a log's, by its columns
+     * or its grants (unless [skipDenied] skips `42501`), is refused. Any other failure is thrown as it is, a lock wait
+     * that ran out to be tried again.
      */
-    private fun highestEntry(connection: Connection, table: String): Pair<Int, Long>? = try {
+    private fun highestEntry(
+        connection: Connection,
+        table: String,
+        minPartition: Int,
+        skipDenied: Boolean,
+        unreadable: (String?) -> String,
+    ): Pair<Int, Long>? = try {
         connection.prepareStatement(
-            "SELECT partition, sequence FROM ${PostgresQueryIndexes.quoteIdentifier(table)} WHERE partition >= 0 " +
+            "SELECT partition, sequence FROM ${PostgresQueryIndexes.quoteIdentifier(table)} WHERE partition >= ? " +
                 "ORDER BY partition DESC, sequence DESC LIMIT 1",
         ).use { query ->
+            query.setInt(1, minPartition)
+            query.executeQuery().use { rows -> if (rows.next()) rows.getInt(1) to rows.getLong(2) else null }
+        }
+    } catch (failure: SQLException) {
+        if (skipDenied && failure.sqlState == INSUFFICIENT_PRIVILEGE) return null
+        if (failure.sqlState?.startsWith(ACCESS_RULE_VIOLATION_CLASS) != true) throw failure
+        throw IllegalStateException(unreadable(failure.message), failure)
+    }
+
+    /** The first surviving stream position in [table] among [missing] partitions (highest partition first), or null. */
+    private fun highestMissingEntry(
+        connection: Connection,
+        table: String,
+        missing: List<Int>,
+        unreadable: (String?) -> String,
+    ): Pair<Int, Long>? = try {
+        val quoted = PostgresQueryIndexes.quoteIdentifier(table)
+        connection.prepareStatement(
+            "SELECT m.p, e.sequence FROM unnest(?::integer[]) AS m(p) " +
+                "CROSS JOIN LATERAL (SELECT sequence FROM $quoted WHERE partition = m.p ORDER BY sequence DESC LIMIT 1) " +
+                "AS e LIMIT 1",
+        ).use { query ->
+            query.setArray(1, connection.createArrayOf("integer", missing.sortedDescending().toTypedArray()))
             query.executeQuery().use { rows -> if (rows.next()) rows.getInt(1) to rows.getLong(2) else null }
         }
     } catch (failure: SQLException) {
         if (failure.sqlState?.startsWith(ACCESS_RULE_VIOLATION_CLASS) != true) throw failure
-        throw IllegalStateException(
-            "The log of $context has no partition counters (${tables.partitionsBase} is empty or missing), and $table, " +
-                "a log table of it by its name, could not be read for entries (${failure.message}): $refusedCounters",
-            failure,
-        )
+        throw IllegalStateException(unreadable(failure.message), failure)
     }
 
     private val refusedCounters: String
@@ -432,11 +526,20 @@ internal class PostgresLogCatalog(
         /** SQLSTATE class `42`: a statement that does not fit the table it names, or that its grants do not allow. */
         private const val ACCESS_RULE_VIOLATION_CLASS = "42"
 
+        /** SQLSTATE `42501`: the account lacks the privilege a statement asks for. */
+        private const val INSUFFICIENT_PRIVILEGE = "42501"
+
         /** The tables of the current schema whose names begin with a prefix, those the account may not read included. */
         private const val TABLES_NAMED =
             "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
                 "WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND starts_with(c.relname, ?) " +
                 "ORDER BY c.relname"
+
+        /** The tables visible on `search_path` whose names begin with a prefix, used under `ddl: none`. */
+        private const val VISIBLE_TABLES_NAMED =
+            "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
+                "WHERE pg_table_is_visible(c.oid) AND n.nspname NOT LIKE 'pg_%' AND n.nspname <> 'information_schema' " +
+                "AND c.relkind IN ('r', 'p') AND starts_with(c.relname, ?) ORDER BY c.relname"
 
         private val VERSION_KEY_COLUMNS = AggregateLogTable.VERSION_KEY.toSet()
         private val REQUEST_KEY_COLUMNS = AggregateLogTable.REQUEST_KEY.toSet()

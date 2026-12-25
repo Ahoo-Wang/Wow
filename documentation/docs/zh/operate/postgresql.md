@@ -90,7 +90,7 @@ SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
 
 - schema 上的 `USAGE`、数据库上的 `TEMPORARY`（供 `validate` 建临时表校验 schema），以及 `wow_format` 上的 `SELECT`；
 - 两张登记表（`wow_log_aggregate` 和 `wow_timer_aggregate`）上的 `SELECT` 和 `INSERT`，以及 `wow_log_aggregate`（或其 `access_walk` 列）上的 `UPDATE`（供访问遍历）；
-- `wow_log_partition__<context>` 上的 `SELECT` 和 `UPDATE`（启动时检查分区数量、尾读读取计数器，且每次追加都会递增分区序号计数器）；
+- `wow_log_partition__<context>` 上的 `SELECT` 和 `UPDATE`（启动时校验分区计数器完整覆盖 `0..partitions-1` 并探测本上下文可读日志表中缺失分区或更高分区的遗留条目，尾读读取计数器，且每次追加都会递增分区序号计数器）；
 - 每张日志表（`wow_log__<context>__<aggregate>`）上的 `INSERT` 和 `SELECT`，以及 `UPDATE`（或列级 `UPDATE (access, access_version)`）供访问属性盖章。
 
 服务用到的其他存储（`wow_snapshot__…`、`wow_snapshot_table`、`wow_timer__…`、`wow_checkpoint`、`wow_lease`、`wow_lease_member`、`wow_failure_ledger`、`wow_reservation__…`）需要各自表上的 `SELECT`、`INSERT`、`UPDATE` 和 `DELETE` 权限。`wow_database_life` 需要 `SELECT` 和 `INSERT`。
