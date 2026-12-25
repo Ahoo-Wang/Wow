@@ -73,13 +73,14 @@ flowchart LR
     CACHE -->|是| DUP[直接返回首次结果<br/>标记为重复]
     CACHE -->|否| STORE{日志存储中<br/>已提交？}
     STORE -->|是，同类型| DUP
-    STORE -->|是，不同类型| ERR[拒绝：<br/>request-id-reused]
+    STORE -->|是，不同已知类型| ERR[拒绝：<br/>request-id-reused]
+    STORE -->|是，名称未知| UNK[未知 503：<br/>同 ID 重试]
     STORE -->|否| RUN[执行 决定 → 演化 → 追加]
 ```
 
 每个缓存的聚合状态旁都附带最近提交的请求 ID（默认 32 条），命中时零查库直接去重；未命中时查存储确认。最终由日志的 `(tenant, request_id)` 唯一约束兜底，即便并发重试也严格至多提交一次。
 
-一个请求 ID 代表一次业务意图：将同一 ID 用于不同命令类型或其他聚合会被拒绝（`wow.command.request-id-reused`）。同类型重试直接返回首次结果而不比对请求体，因此修改命令内容后必须生成新的 `Request-Id`。由 `CommandTransformer` 接手的命令按原始请求指明的内容（命令类型与目标聚合，或未指明聚合）判定重试，而不是按转换后的结果——即便转换器此刻会解析出其他聚合或命令，也仍按同一次请求处理（见[在转换器中拒绝](../guide/rejections#reject-in-a-transformer)）。
+一个请求 ID 代表一次业务意图：将同一 ID 用于不同已知命令类型或其他聚合会被拒绝（`wow.command.request-id-reused`）；而在滚动升级 `@Alias` 改名期间若任一侧命令名不在当前模型里且名称不同，则返回 `503 wow.command.unknown` 而非终态拒绝。同类型重试直接返回首次结果而不比对请求体，因此修改命令内容后必须生成新的 `Request-Id`。由 `CommandTransformer` 接手的命令按原始请求指明的内容（命令类型与目标聚合，或未指明聚合）判定重试，而不是按转换后的结果——即便转换器此刻会解析出其他聚合或命令，也仍按同一次请求处理（见[在转换器中拒绝](../guide/rejections#reject-in-a-transformer)）。
 
 ## 内核执行步骤 {#inside-the-kernel}
 

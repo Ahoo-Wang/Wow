@@ -179,16 +179,32 @@ class IntakeUnreadRetryTest : CommandIntakeFixtures() {
     }
 
     @Test
-    fun `one whose request cannot be looked up, or whose names are both gone, is thrown`(): Unit = runBlocking {
-        intake().execute(derived(), null)
-        reads.unavailable = true
-        runCatching { intake().execute(derived().unreadable(), null) }.exceptionOrNull()
-            .assert().isInstanceOf(StorageUnavailableException::class.java)
-        reads.unavailable = false
-        runCatching { intake(later(alias = false)).execute(derived().copyWith(type = "stock.item.Book"), null) }
-            .exceptionOrNull().assert().isInstanceOf(RetryCheckUnknownException::class.java)
-        topics.messages(RECEIPTS).assert().hasSize(1)
-    }
+    fun `one whose request cannot be looked up, or whose command name is unknown on either side, is thrown`(): Unit =
+        runBlocking {
+            intake().execute(derived(), null)
+            reads.unavailable = true
+            runCatching { intake().execute(derived().unreadable(), null) }.exceptionOrNull()
+                .assert().isInstanceOf(StorageUnavailableException::class.java)
+            reads.unavailable = false
+            // Both names unknown and different.
+            runCatching { intake(later(alias = false)).execute(derived().copyWith(type = "stock.item.Book"), null) }
+                .exceptionOrNull().assert().isInstanceOf(RetryCheckUnknownException::class.java)
+            // Mirror (#11246): sent unknown (Book), recorded known (Reserve).
+            runCatching { intake().execute(derived().copyWith(type = "stock.item.Book"), null) }
+                .exceptionOrNull().assert().isInstanceOf(RetryCheckUnknownException::class.java)
+            // Rolling upgrade (#11246): Release 2 commits Hold (@Alias Reserve), Release 1 receives unreadable Reserve retry.
+            val renamedWire = ClusterCodec.wire(
+                "stock.item.Hold",
+                Command("c-r-ren", "r-ren", ITEM.ref(TENANT, "i-1"), Hold(1), causation = Causation("root", "root")),
+                ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1, committed = true),
+                actingTenant = TENANT,
+            )
+            intake(later(alias = true)).execute(renamedWire, null)
+            val receiptsBefore = topics.messages(RECEIPTS).size
+            runCatching { intake().execute(derived("r-ren").unreadable(), null) }
+                .exceptionOrNull().assert().isInstanceOf(RetryCheckUnknownException::class.java)
+            topics.messages(RECEIPTS).assert().hasSize(receiptsBefore)
+        }
 
     @Test
     fun `one whose request is unused, voided, or another command's is refused, and appends nothing`(): Unit =
@@ -208,7 +224,8 @@ class IntakeUnreadRetryTest : CommandIntakeFixtures() {
             refusal().assert().isEqualTo(unused)
             intake.execute(derived().copyWith(type = "stock.item.Restock").unreadable(), null)
             refusal().code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
-            intake.execute(derived().copyWith(type = "stock.item.Book"), null)
+            // Unused request of an unknown type is still refused as unhandled.
+            intake.execute(derived("r-unseen").copyWith(type = "stock.item.Book"), null)
             refusal().code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
             stock.decided.assert().containsExactly("c-r-1")
         }

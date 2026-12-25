@@ -23,6 +23,7 @@ import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
+import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.CommandTypes
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
@@ -47,8 +48,11 @@ import me.ahoo.wow.spi.timer.TimerOutcomes
  * one of another context by the [contracts] (the class's schema in the Manifests of the service and its peers),
  * checked to be a command of the target's aggregate type.
  */
-internal class ContextCommandTypes(models: Collection<AggregateModel<*>>, private val contracts: ContractDirectory) :
-    CommandTypes {
+internal class ContextCommandTypes(
+    models: Collection<AggregateModel<*>>,
+    private val contracts: ContractDirectory,
+    private val nodeModels: Collection<AggregateModel<*>> = models,
+) : CommandTypes {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
 
     override fun nameOf(target: AggregateType, command: Class<*>): String? {
@@ -85,6 +89,10 @@ internal class ContextCommandTypes(models: Collection<AggregateModel<*>>, privat
 
     /** The class one of the context's models decides for [name]; another context's commands are not known by class. */
     override fun classOf(target: AggregateType, name: String): Class<*>? = models[target]?.findCommandType(name)?.type
+
+    /** Any decided or mounted command type (including `@Alias`) known by [name] across the models this node serves. */
+    override fun knownCommandType(name: String): CommandType? =
+        nodeModels.firstNotNullOfOrNull { it.knownCommandType(name) }
 }
 
 /**

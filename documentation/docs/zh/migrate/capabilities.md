@@ -25,7 +25,7 @@ outline: deep
 | 等待链尾部请求头（`Command-Wait-Tail-*`） | 替代 | 多跳 `Wow-Wait` 等待计划。 |
 | 跨上下文等待 | 保留 | 等待信号直达发起节点。 |
 | 用 SSE 流式返回结果 | 保留 | 每到达一跳推送一条事件。 |
-| 请求 ID 幂等 | 保留 | 请求 ID 在每个租户与聚合类型下唯一（MongoDB 上为每个分区）；复用于其他命令类型或聚合时直接拒绝。 |
+| 请求 ID 幂等 | 保留 | 请求 ID 在每个租户与聚合类型下唯一（MongoDB 上为每个分区）；复用于其他已知命令类型或聚合时直接拒绝（滚动升级 `@Alias` 改名期间若任一侧命令名未知且不同，则返回 `503 wow.command.unknown`）。 |
 | 布隆过滤器幂等检查 | 替代 | 缓存中的聚合直接从日志保留最近请求；其余请求由存储层回答。 |
 | 命令改写器（`CommandBuilderRewriter`） | 替代 | 准入阶段的命令转换器，但不能修改命令身份。如需发命令，像普通 Bean 一样通过构造参数注入 `CommandClient`；如需拒绝命令（如查询不到目标），调用 `reject(code, message)` 并使用所挂载聚合声明的错误码，抛出其他异常一律返回 500（[在转换器中拒绝](../guide/rejections#reject-in-a-transformer)）。 |
 | 挂载到其他聚合的命令（`@AggregateRoot(commands)`） | 替代 | 使用 `@MountedCommand`；不指明目标聚合的命令使用 `@Unaddressed`。 |

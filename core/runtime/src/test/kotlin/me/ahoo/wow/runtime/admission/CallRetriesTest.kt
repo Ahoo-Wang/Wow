@@ -262,6 +262,51 @@ class CallRetriesTest : CommandGatewayFixtures() {
         }
 
     @Test
+    fun `a call with an unknown command name on either side answers unknown, after authorizing a known recorded type`():
+        Unit = runBlocking {
+        // Release 2 commits Stock; Release 1 knows only AddItem and retries AddItem with unreadable body.
+        val first = gateway(shelf()).execute(called("Stock", """{"shelf":"s-1","sku":"apple"}""", null))
+        val oldGateway = gateway(model, authorizer)
+        // Denied on the aggregate: keeps the refusal word for word (no disclosure).
+        denied = "s-1"
+        val deniedUnknown = oldGateway.execute(called("AddItem", "[]", "s-1"))
+        val unusedUnknown = oldGateway.execute(called("AddItem", "[]", "s-1", "r-unused"))
+        deniedUnknown.assertRefused(DENIAL.code)
+        deniedUnknown.error.assert().isEqualTo(unusedUnknown.error)
+
+        // Allowed on the aggregate: recorded Stock is unknown on Release 1 -> FAILED wow.command.unknown.
+        denied = null
+        val recordedUnknown = oldGateway.execute(called("AddItem", "[]", "s-1"))
+        recordedUnknown.status.assert().isEqualTo(CommandResult.Status.FAILED)
+        recordedUnknown.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+
+        // Mirror: Release 1 committed AddItem; Release 2 sends unknown future name FutureItem to Release 1.
+        val r1Commit = gateway(model).execute(called("AddItem", """{"sku":"apple"}""", "cart-1", "r-mirror"))
+        r1Commit.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        // Authorizer denies recorded AddItem on cart-1 -> keeps exact form refusal (unhandled), no disclosure!
+        var denyCommand: String? = "AddItem"
+        val commandAuth = CommandAuthorizer { _, action ->
+            asked += action
+            if (action.type.name.endsWith(".$denyCommand") || action.ref.id == denied) DENIAL else Authorization.Allowed
+        }
+        val mirrorGateway = gateway(model, commandAuth)
+        val mirrorDenied = mirrorGateway.execute(called("FutureItem", "{}", "cart-1", "r-mirror"))
+        val mirrorUnused = mirrorGateway.execute(called("FutureItem", "{}", "cart-1", "r-mirror-unused"))
+        mirrorDenied.assertRefused(FrameworkCodes.COMMAND_UNHANDLED)
+        mirrorDenied.error.assert().isEqualTo(mirrorUnused.error)
+
+        // Authorizer allows recorded AddItem on cart-1 -> FAILED wow.command.unknown (checked on recorded type & creation).
+        denyCommand = null
+        asked.clear()
+        val mirrorAllowed = mirrorGateway.execute(called("FutureItem", "{}", "cart-1", "r-mirror"))
+        mirrorAllowed.status.assert().isEqualTo(CommandResult.Status.FAILED)
+        mirrorAllowed.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        asked.single().type.name.assert().isEqualTo("${model.type}.AddItem")
+        asked.single().creation.assert().isEqualTo(Creation.ALLOWED)
+        asked.single().ref.assert().isEqualTo(first.ref.type.ref(TENANT, "cart-1"))
+    }
+
+    @Test
     fun `a call whose request is another command's, voided, or cannot be looked up`(): Unit = runBlocking {
         val gateway = gateway(model)
         gateway.execute(called())

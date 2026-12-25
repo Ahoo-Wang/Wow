@@ -21,9 +21,11 @@ import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
-import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.RetryCheckUnknownException
+import me.ahoo.wow.kernel.Sameness
+import me.ahoo.wow.kernel.UndecidedRetryException
 import me.ahoo.wow.kernel.isDerived
+import me.ahoo.wow.kernel.sameCommand
 import me.ahoo.wow.runtime.wait.KnownAnswer
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -63,29 +65,31 @@ internal sealed interface UnreadRetry {
 }
 
 /**
- * [command], of [model], answered by [held], the stream its request committed; null when it is no retry of it: [held] is
- * on another aggregate, or another command's. [command] has no body to read, and takes [held]'s aggregate when it names
- * none.
+ * [command], of [model], sent under [sent], answered by [held], the stream its request committed; null when it is no
+ * retry of it: [held] is on another aggregate, its caller may not learn of it, or both names are known and differ.
+ * [command] has no body to read, and takes [held]'s aggregate when it names none.
  *
- * [me.ahoo.wow.kernel.Kernel.answerOf] takes a command for the one [held] records, so its type is compared here: by
- * [type]'s names, now or before; by the [names] it was sent under when [model] has no such command. When [model] has
- * neither, they may be one command under two of its names: whether it committed is not known, and that is thrown.
+ * [me.ahoo.wow.kernel.Kernel.answerOf] runs first (checking aggregate, scope, and access policy). Then [sameCommand]
+ * compares [sent] against [held]'s recorded command type: when the names differ and at least one is unknown to [model],
+ * whether [command] retries [held] is [Sameness.UNDECIDED], and [RetryCheckUnknownException] is thrown (#11246).
  */
 internal suspend fun WaitCoordinator.unreadRetryOf(
     model: AggregateModel<*>,
-    type: CommandType?,
-    names: Set<String>,
+    sent: String,
     command: Command<*>,
     held: EventStreamRecord,
 ): UnreadRetry.Answered? {
     val retry = if (command.ref.isAssigned) command else command.copyWith(ref = held.ref, assigned = true)
     val outcome = executor.answerOf(model, retry, held) ?: return null
-    val committed = model.findCommandType(held.commandType)
-    if (!(type?.isNamed(held.commandType) ?: (held.commandType in names))) {
-        if (type != null || committed != null) return null
-        val gone = "${model.type} has neither ${names.first()} nor ${held.commandType}, which committed its request."
-        throw RetryCheckUnknownException(IllegalStateException(gone))
+    when (sameCommand(sent, held.commandType, model::knownCommandType)) {
+        Sameness.OTHER -> return null
+        Sameness.UNDECIDED -> {
+            val reason = "${model.type} cannot decide whether $sent is a retry of ${held.commandType}."
+            throw RetryCheckUnknownException(UndecidedRetryException(reason))
+        }
+        Sameness.SAME -> Unit
     }
+    val committed = model.findCommandType(held.commandType)
     val function = committed?.let { functionOf(model.type, it) } ?: FunctionInfo(
         FunctionKind.COMMAND,
         model.type.context,

@@ -487,7 +487,8 @@ private class FailedLookups {
         }
         return try {
             requests.failedDuplicate(failure, suppressFailure = alone).also { outcome ->
-                if (outcome is CommandOutcome.Unknown) {
+                // An undecided command name is specific to that request, not a store outage affecting later members (#11246).
+                if (outcome is CommandOutcome.Unknown && outcome.cause !is UndecidedRetryException) {
                     failed = outcome.cause
                 }
             }
