@@ -11,8 +11,12 @@
  * limitations under the License.
  */
 
+@file:OptIn(WowSpi::class)
+
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication
 import me.ahoo.wow.analytics.catalog.api.dataset.ConfigureDatasetDistribution
@@ -50,11 +54,13 @@ import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.AggregateRoot
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.OnCommand
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.reject
 import me.ahoo.wow.api.schedule.ScheduleRule
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * A wide table over the catalog's sources (-2), named as its queries read it,
@@ -143,19 +149,14 @@ class Dataset(private val state: DatasetState) {
     ): Decision {
         val definition = checkNotNull(state.definition)
         val compilations = DatasetCompilations(state, sources, policy)
-        val artifact = when (val compiled = compilations.of(definition).publishable) {
-            is DatasetCompilation.Invalid ->
-                return Decision.reject(DatasetRejections.DEFINITION_INVALID, compiled.problems.joinToString(" "))
-            is DatasetCompilation.Compiled -> compiled.artifact
-        }
+        val artifact = compilePublishable(definition, state.title, compilations)
         val published = state.published()
         if (state.status == DatasetStatus.PUBLISHED && published?.definition == definition &&
             DatasetCompilations.same(published.artifact, artifact)
         ) {
             return eventsOf(DatasetPins(state).held(published, compilations))
         }
-        val reasons = artifact.approvals +
-            listOfNotNull(DatasetApproval.EveryPublication.takeIf { policy.approvePublications })
+        val reasons = approvalReasons(artifact, policy)
         if (reasons.isNotEmpty()) return requested(artifact, definition, reasons, warehouse)
         return served(published(artifact, definition, warehouse, scope), compilations)
     }
@@ -195,24 +196,18 @@ class Dataset(private val state: DatasetState) {
             "No publication of ${state.context}.${state.name} awaits an approver.",
         )
         val compilations = DatasetCompilations(state, sources, policy)
-        return when (val compiled = compilations.of(requested).publishable) {
-            is DatasetCompilation.Invalid ->
-                reject(DatasetRejections.DEFINITION_INVALID, compiled.problems.joinToString(" "))
-
-            is DatasetCompilation.Compiled -> {
-                val unseen = state.requestReasons.uncovered(compiled.artifact.approvals)
-                if (unseen.isNotEmpty()) {
-                    val again = if (requested == state.definition) "Publish it" else "Switch the dataset back to it"
-                    reject(
-                        DatasetRejections.NOT_REQUESTED,
-                        "The publication of ${state.context}.${state.name} was requested without a reason it takes an " +
-                            "approver for now: ${unseen.joinToString(" ", transform = ::textOf)} " +
-                            "$again again, as an editor, to request it for that.",
-                    )
-                }
-                served(published(compiled.artifact, requested, warehouse, scope), compilations)
-            }
+        val artifact = compilePublishable(requested, state.title, compilations)
+        val unseen = state.requestReasons.uncovered(artifact.approvals)
+        if (unseen.isNotEmpty()) {
+            val again = if (requested == state.definition) "Publish it" else "Switch the dataset back to it"
+            reject(
+                DatasetRejections.NOT_REQUESTED,
+                "The publication of ${state.context}.${state.name} was requested without a reason it takes an " +
+                    "approver for now: ${unseen.joinToString(" ", transform = ::textOf)} " +
+                    "$again again, as an editor, to request it for that.",
+            )
         }
+        return served(published(artifact, requested, warehouse, scope), compilations)
     }
 
     @OnCommand
@@ -305,8 +300,9 @@ class Dataset(private val state: DatasetState) {
      * same columns, by name and type, as the published one, from source columns of the types they had, and it takes no
      * new approval, so only its masking or its rendering differs. Anything else marks the dataset as needing revision;
      * the published version goes on serving while its view still gives the columns it was published with and its sources
-     * neither protect more nor hold another type ([DatasetExposure.exposed]), and is refused otherwise. The versions its
-     * channels and overrides give are held to their sources too ([DatasetPins.held]).
+     * neither protect more nor hold another type ([DatasetExposure.exposed]), and is refused otherwise. When the
+     * warehouse gives no verdict now, recompilation schedules a 5-minute retry (stopping serving first if exposed).
+     * The versions its channels and overrides give are held to their sources too ([DatasetPins.held]).
      */
     // Decision: a publication, a revision needed or one cleared, and the pins that changes, four kinds of event.
     @Suppress("UnusedParameter") // No body.
@@ -315,25 +311,30 @@ class Dataset(private val state: DatasetState) {
             DatasetPublished::class, DatasetNeedsRevision::class, DatasetRevisionCleared::class,
             DatasetDistributionConfigured::class,
         ],
+        schedules = [RecompileDataset::class],
     )
     suspend fun onRecompile(
         command: RecompileDataset,
         sources: DatasetSources,
         warehouse: DatasetWarehouse,
         policy: DatasetPolicy,
+        scope: DecideScope,
     ): Decision {
         val published = state.published()
         if (published == null || state.status !in RECOMPILED) return Decision.NoOp
         val compilations = DatasetCompilations(state, sources, policy)
-        val recompiled = DatasetRecompiler(state, compilations, warehouse).recompile(published)
-        // The version served once this is decided; none while the dataset needs revision and its view holds no more.
-        val serving = when (recompiled) {
-            is DatasetPublished -> DatasetVersion(recompiled.artifact, recompiled.definition)
-            is DatasetNeedsRevision -> published.takeIf { recompiled.serving }
-            null -> published.takeIf { state.status == DatasetStatus.PUBLISHED || state.stillServing }
-            else -> published
+        val result = DatasetRecompiler(state, compilations, warehouse).recompile(published)
+        val event = when (result) {
+            is Recompilation.Unchanged -> null
+            is Recompilation.Cleared -> result.event
+            is Recompilation.Published -> result.event
+            is Recompilation.NeedsRevision -> result.event
+            is Recompilation.Deferred -> {
+                scope.schedule(RECOMPILE, ScheduleRule.after(RECOMPILE_RETRY), RecompileDataset)
+                result.event
+            }
         }
-        return eventsOf(recompiled, DatasetPins(state).held(serving, compilations))
+        return eventsOf(event, DatasetPins(state).held(result.serving, compilations))
     }
 
     /** [artifact] published: its view created, the end of a retirement cancelled. */
@@ -382,15 +383,8 @@ class Dataset(private val state: DatasetState) {
         if (state.status == DatasetStatus.PUBLISHED && state.current == command.version) {
             return eventsOf(DatasetPins(state).held(version, compilations))
         }
-        val artifact = when (
-            val compiled = compilations.of(version.definition, title = version.artifact.title).publishable
-        ) {
-            is DatasetCompilation.Invalid ->
-                return Decision.reject(DatasetRejections.DEFINITION_INVALID, compiled.problems.joinToString(" "))
-            is DatasetCompilation.Compiled -> compiled.artifact
-        }
-        val reasons = artifact.approvals +
-            listOfNotNull(DatasetApproval.EveryPublication.takeIf { policy.approvePublications })
+        val artifact = compilePublishable(version.definition, version.artifact.title, compilations)
+        val reasons = approvalReasons(artifact, policy)
         if (reasons.isNotEmpty()) return requested(artifact, version.definition, reasons, warehouse)
         if (!DatasetCompilations.same(version.artifact, artifact)) {
             return served(published(artifact, version.definition, warehouse, scope), compilations)
@@ -427,15 +421,54 @@ class Dataset(private val state: DatasetState) {
     }
 
     @Suppress("UnusedParameter") // The command has no body: its type is what the function handles.
-    @OnCommand
-    suspend fun onDrop(command: DropDatasetViews, warehouse: DatasetWarehouse): DatasetViewsDropped? {
-        if (state.status != DatasetStatus.RETIRED || state.dropped) {
+    @OnCommand(schedules = [DropDatasetViews::class])
+    suspend fun onDrop(
+        command: DropDatasetViews,
+        warehouse: DatasetWarehouse,
+        scope: DecideScope,
+    ): DatasetViewsDropped? {
+        if (state.status != DatasetStatus.RETIRED) {
             return null
         }
-        val artifacts = state.versions.map { it.artifact }
-        artifacts.groupBy({ it.database }, { it.view }).forEach { (database, views) -> warehouse.drop(database, views) }
-        return DatasetViewsDropped(artifacts.map { "${it.database}.${it.view}" })
+        val artifacts = state.versions
+            .filterNot { it.artifact.version in state.droppedVersions }
+            .map { it.artifact }
+        if (artifacts.isEmpty()) return null
+        val dropped = ArrayList<String>(artifacts.size)
+        for (artifact in artifacts) {
+            try {
+                warehouse.drop(artifact.database, listOf(artifact.view))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // Record already-dropped views before retrying the rest.
+                failed: Exception,
+            ) {
+                if (dropped.isEmpty()) throw failed
+                logger.warn {
+                    "Deferring remaining view drops for dataset [${state.context}.${state.name}] after dropping " +
+                        "${dropped.size}/${artifacts.size} view(s) (${failed.message ?: failed.javaClass.simpleName})."
+                }
+                scope.schedule(DROP_VIEWS, ScheduleRule.after(RECOMPILE_RETRY), DropDatasetViews)
+                return DatasetViewsDropped(dropped)
+            }
+            dropped += "${artifact.database}.${artifact.view}"
+        }
+        return DatasetViewsDropped(dropped)
     }
+
+    private suspend fun compilePublishable(
+        definition: DatasetDefinition,
+        title: String?,
+        compilations: DatasetCompilations,
+    ): DatasetArtifact = when (val compiled = compilations.of(definition, title).publishable) {
+        is DatasetCompilation.Invalid ->
+            reject(DatasetRejections.DEFINITION_INVALID, compiled.problems.joinToString(" "))
+        is DatasetCompilation.Compiled -> compiled.artifact
+    }
+
+    private fun approvalReasons(artifact: DatasetArtifact, policy: DatasetPolicy): List<DatasetApproval> =
+        artifact.approvals + listOfNotNull(DatasetApproval.EveryPublication.takeIf { policy.approvePublications })
 
     @Suppress("NOTHING_TO_INLINE") // Inline like error(): the rejecting line is the caller's.
     private inline fun failedView(artifact: DatasetArtifact, failed: DatasetWarehouseException): Nothing =
@@ -457,6 +490,14 @@ class Dataset(private val state: DatasetState) {
 
         /** The command the end of a retirement sends, and the key of its schedule. */
         const val DROP_VIEWS = "analytics-catalog.dataset.DropDatasetViews"
+
+        /** The retry a deferred recompilation schedules, and the key of its schedule. */
+        const val RECOMPILE = "analytics-catalog.dataset.RecompileDataset"
+
+        /** Delay before retrying a recompilation that received no verdict from the warehouse. */
+        val RECOMPILE_RETRY = 5.minutes
+
+        private val logger = KotlinLogging.logger {}
 
         /** The catalog's own aggregates, which every catalog node serves and no dataset may take the name of. */
         val OWN_AGGREGATES = setOf(

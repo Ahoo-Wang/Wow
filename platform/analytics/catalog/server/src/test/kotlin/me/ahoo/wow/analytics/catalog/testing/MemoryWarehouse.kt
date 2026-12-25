@@ -22,6 +22,8 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableInfo
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
+import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.spi.StorageUnavailableException
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Primary
@@ -88,7 +90,14 @@ class MemoryDatasetWarehouse : DatasetWarehouse {
     val dropped = CopyOnWriteArrayList<String>()
     val columnTypes = ConcurrentHashMap<String, String>()
 
+    @Volatile
+    var unavailableOnCreate: (DatasetArtifact) -> Boolean = { false }
+
+    @OptIn(WowSpi::class)
     override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> {
+        if (unavailableOnCreate(artifact)) {
+            throw StorageUnavailableException("Warehouse unavailable for ${artifact.view}.")
+        }
         created["${artifact.database}.${artifact.view}"] = artifact
         return columnsOf(artifact)
     }

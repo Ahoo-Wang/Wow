@@ -35,6 +35,7 @@ import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetModel
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
+import me.ahoo.wow.analytics.catalog.testing.MemoryDatasetWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouseConfiguration
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -252,6 +253,57 @@ class DatasetRecompilationRaceTest {
 
             eventually("revised dataset transitions to NEEDS_REVISION after snapshot catches up") {
                 node.dataset(datasetId)["state"]["status"].asString() == "NEEDS_REVISION"
+            }
+        }
+    }
+
+    @Test
+    fun `one dataset getting no warehouse verdict leaves its sibling dataset recompiled`() {
+        startRaceNode().use { node ->
+            val table = table("orders_shared", "tenant" to "String", "id" to "String", "phone" to "String")
+            val sourceId = node.registerSource(table)
+            val blockedId = AnalyticsCatalogContext.datasetIdOf("shop", "blocked_orders")
+            val siblingId = AnalyticsCatalogContext.datasetIdOf("shop", "sibling_orders")
+            val blockedDef = DatasetDefinition(
+                sources = listOf(DatasetSource("o", sourceId)),
+                subject = "o",
+                columns = listOf(DatasetColumn("id", "o.id"), DatasetColumn("phone", "o.phone")),
+            )
+            val siblingDef = DatasetDefinition(
+                sources = listOf(DatasetSource("o", sourceId)),
+                subject = "o",
+                columns = listOf(DatasetColumn("id", "o.id"), DatasetColumn("phone", "o.phone")),
+            )
+            val commands = node.context.getBean(CommandClient::class.java)
+            val blockedRef = DatasetModel.TYPE.ref(AnalyticsCatalogContext.TENANT_ID, blockedId)
+            val siblingRef = DatasetModel.TYPE.ref(AnalyticsCatalogContext.TENANT_ID, siblingId)
+            runBlocking {
+                commands.of(
+                    EDITOR
+                ).wait(DraftDataset("shop", "blocked_orders", blockedDef).toCommandRequest(to = blockedRef))
+                commands.of(EDITOR).wait(PublishDataset.toCommandRequest(to = blockedRef))
+                commands.of(
+                    EDITOR
+                ).wait(DraftDataset("shop", "sibling_orders", siblingDef).toCommandRequest(to = siblingRef))
+                commands.of(EDITOR).wait(PublishDataset.toCommandRequest(to = siblingRef))
+            }
+
+            // Make warehouse unavailable only when creating the blocked dataset's next view.
+            val views = node.context.getBean(MemoryDatasetWarehouse::class.java)
+            views.unavailableOnCreate = { artifact -> artifact.name == "blocked_orders" }
+
+            // Tighten sensitivity on phone: sibling recompiles to v2, while blocked stops serving without blocking sibling.
+            node.command(
+                sourceId,
+                "review-source-sensitivity",
+                """{"fields":[{"path":"tenant"},{"path":"id"},{"path":"phone","level":"confidential"}]}""",
+            ).assertOk()
+            node.command(sourceId, "mark-source-reviewed", "{}", Who.APPROVER).assertOk()
+
+            eventually("sibling dataset auto-recompiles to version 2 while blocked dataset is deferred") {
+                node.dataset(siblingId)["state"]["current"].asInt() == 2 &&
+                    node.dataset(blockedId)["state"]["status"].asString() == "NEEDS_REVISION" &&
+                    !node.dataset(blockedId)["state"]["stillServing"].asBoolean()
             }
         }
     }

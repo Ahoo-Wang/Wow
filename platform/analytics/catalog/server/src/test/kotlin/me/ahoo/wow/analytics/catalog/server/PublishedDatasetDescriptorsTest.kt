@@ -208,6 +208,41 @@ class PublishedDatasetDescriptorsTest {
         PublishedDatasetMetric(name = "gmv", metric = "SUM", field = "amount").name.assert().isEqualTo("gmv")
     }
 
+    @Test
+    fun `fromState returns null for RETIRED and withdrawal carries dataset name alone`() {
+        val definition = DatasetDefinition(
+            sources = listOf(DatasetSource("o", "s")),
+            subject = "o",
+            columns = listOf(DatasetColumn("note", from = "o.note")),
+        )
+        val artifact = DatasetArtifact(
+            context = "shop",
+            name = "orders",
+            version = 1,
+            database = "wow_datasets",
+            view = "ds_shop_orders_v1",
+            ddl = "CREATE VIEW ...",
+            scope = DatasetScope(tenant = "tenant_id"),
+            fields = listOf(DatasetField("note")),
+            sources = listOf("s"),
+            sourceColumns = listOf(SourceColumn("s/note", "String")),
+        )
+        val retired = DatasetState().apply {
+            onSourcing(DatasetDrafted("shop", "orders", definition, listOf("s")))
+            onSourcing(DatasetPublished(artifact, definition))
+            onSourcing(me.ahoo.wow.analytics.catalog.api.dataset.DatasetRetired(1))
+        }
+        PublishedDatasetDescriptors.fromState(retired).assert().isNull()
+        val withdrawal = PublishedDatasetDescriptors.withdrawal(retired, channel = "canary", updatedAt = 99L)
+        withdrawal.name.assert().isEqualTo("shop.orders")
+        withdrawal.status.assert().isEqualTo(DatasetStatus.RETIRED)
+        withdrawal.channel.assert().isEqualTo("canary")
+        withdrawal.updatedAt.assert().isEqualTo(99L)
+        withdrawal.storage.table.assert().isEmpty()
+        withdrawal.schema.fields.assert().isEmpty()
+        withdrawal.accessSources.assert().isEmpty()
+    }
+
     private data class SampleOrder(val id: String)
 
     private val sampleOrderRule = accessPolicy<SampleOrder> {

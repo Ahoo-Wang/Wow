@@ -207,7 +207,9 @@ data class PublishedDatasetMetric(
  * Carries only the active resolved [PublishedDatasetDescriptor] per matching dataset (never `DatasetState.versions`
  * full history), the effective [channel], the monotonic [cursor] for subsequent `since` polling, and whether this
  * response is [incremental]: the changes since the cursor given and those shortly before it, so a subscriber meets a
- * change again and applies it as none.
+ * change again and applies it as none. On an incremental response, retired datasets and datasets that no longer match
+ * or have no version on the channel appear as `RETIRED` withdrawal tombstones carrying their name alone (no table,
+ * schema, or access policy).
  */
 data class PublishedDatasetFeed(
     val channel: String,

@@ -11,23 +11,41 @@
  * limitations under the License.
  */
 
+@file:OptIn(WowSpi::class)
+
 package me.ahoo.wow.analytics.catalog.server
 
 import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.query.QuerySettings
+import com.clickhouse.data.ClickHouseFormat
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeout
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompiler
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouse
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.ClickHouseJsonRows
 import me.ahoo.wow.clickhouse.ClickHouseMetadata
 import me.ahoo.wow.clickhouse.ClickHouseSql
-import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.VirtualThreads
+import java.io.InputStream
+import java.io.InterruptedIOException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The datasets' views on a ClickHouse server, over the host's client-v2 [client]: a publication
@@ -37,8 +55,15 @@ import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
  * views read.
  */
 @OptIn(InternalWowApi::class)
-class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse {
-    override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> {
+class ClickHouseDatasetWarehouse(
+    private val client: Client,
+    private val callTimeout: Duration = DEFAULT_CALL_TIMEOUT,
+) : DatasetWarehouse {
+    init {
+        require(callTimeout.isPositive()) { "callTimeout must be positive." }
+    }
+
+    override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> = warehouseOperation {
         execute("CREATE DATABASE IF NOT EXISTS ${ClickHouseSql.identifier(artifact.database)}")
         execute(artifact.ddl)
         val columns = columns(artifact.database, artifact.view)
@@ -46,12 +71,12 @@ class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse 
             DatasetCompiler.isHiddenAccess(it.name) || ClickHouseDatasetColumns.servable(it.type)
         }
         if (unserved.isNotEmpty()) {
-            drop(artifact.database, listOf(artifact.view))
+            dropViews(artifact.database, listOf(artifact.view))
             throw DatasetWarehouseException(
                 "a dataset serves no column of the types of ${unserved.map { "${it.name} ${it.type}" }}.",
             )
         }
-        return columns
+        columns
     }
 
     /**
@@ -59,47 +84,145 @@ class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse 
      * answer from the view's own metadata), and reads its columns' names and types from the result's header.
      */
     override suspend fun describe(select: String): List<SourceColumn>? = try {
-        val header = header("SELECT * FROM ($select) LIMIT 0")
-        if (header.size != 2 || header[0].size() != header[1].size()) {
-            null
-        } else {
-            val names = header[0].values().map { it.asString() }
-            val types = header[1].values().map { it.asString() }
-            names.zip(types) { name, type -> SourceColumn(name, type) }
+        warehouseOperation {
+            val header = header("SELECT * FROM ($select) LIMIT 0")
+            if (header.size != 2 || header[0].size() != header[1].size()) {
+                null
+            } else {
+                val names = header[0].values().map { it.asString() }
+                val types = header[1].values().map { it.asString() }
+                names.zip(types) { name, type -> SourceColumn(name, type) }
+            }
         }
     } catch (_: DatasetWarehouseException) {
         null
     }
 
     override suspend fun drop(database: String, views: List<String>) {
+        warehouseOperation { dropViews(database, views) }
+    }
+
+    private suspend fun dropViews(database: String, views: List<String>) {
         views.forEach { execute("DROP VIEW IF EXISTS ${ClickHouseSql.qualified(database, it)}") }
     }
 
-    private suspend fun columns(database: String, view: String): List<SourceColumn> = warehouseCall {
-        ClickHouseJsonRows.list(
-            client,
-            ClickHouseMetadata.COLUMNS_SQL,
-            ClickHouseMetadata.tableParams(database, view),
-            ClickHouseCatalogProtocol.READ_SETTINGS,
+    private suspend fun columns(database: String, view: String): List<SourceColumn> {
+        val settings = ClickHouseMetadata.querySettings(
+            ClickHouseFormat.JSONEachRow,
+            ClickHouseCatalogProtocol.READ_SETTINGS + ClickHouseJsonRows.SETTINGS,
         )
-    }.map { SourceColumn(it["name"].asString(), it["type"].asString()) }
-
-    private suspend fun header(sql: String) = warehouseCall {
-        ClickHouseJsonRows.header(client, sql, ClickHouseCatalogProtocol.READ_SETTINGS)
+        return queryRows(ClickHouseMetadata.COLUMNS_SQL, ClickHouseMetadata.tableParams(database, view), settings) {
+            ClickHouseJsonRows.objects(it).map { row ->
+                SourceColumn(row["name"].asString(), row["type"].asString())
+            }.toList()
+        }
     }
 
-    private suspend fun execute(sql: String) = withContext(Dispatchers.IO) {
-        warehouseCall { client.execute(sql).awaitResponse().close() }
+    private suspend fun header(sql: String) = queryRows(
+        sql,
+        emptyMap(),
+        ClickHouseMetadata.querySettings(
+            ClickHouseFormat.JSONCompactEachRowWithNamesAndTypes,
+            ClickHouseCatalogProtocol.READ_SETTINGS + ClickHouseJsonRows.SETTINGS,
+        ),
+    ) { ClickHouseJsonRows.arrays(it).toList() }
+
+    private suspend fun <T> queryRows(
+        sql: String,
+        parameters: Map<String, Any>,
+        settings: QuerySettings,
+        parse: (InputStream) -> T,
+    ): T = runInterruptible(VirtualThreads.dispatcher) {
+        val future = client.query(sql, parameters, settings)
+        awaitFuture(future).use { response -> parse(response.inputStream) }
     }
 
-    private suspend fun <T> warehouseCall(block: suspend () -> T): T = try {
-        block()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (
-        @Suppress("TooGenericExceptionCaught") // The client raises the server's refusal as any exception.
-        failed: Exception,
-    ) {
-        throw DatasetWarehouseException(failed.message ?: failed.javaClass.name, failed)
+    private suspend fun execute(sql: String) {
+        runInterruptible(VirtualThreads.dispatcher) {
+            awaitFuture(client.execute(sql)).close()
+        }
+    }
+
+    private fun <R : AutoCloseable> awaitFuture(future: CompletableFuture<R>): R = try {
+        future.get()
+    } catch (interrupted: InterruptedException) {
+        // Close any late response that arrives after interruption so its pooled connection is released.
+        future.whenComplete { late, failure ->
+            if (failure == null) runCatching { late?.close() }
+        }
+        throw interrupted
+    } catch (execution: ExecutionException) {
+        throw execution.cause ?: execution
+    }
+
+    private suspend fun <T> warehouseOperation(block: suspend () -> T): T {
+        val outerContext = currentCoroutineContext()
+        val timedOut = AtomicBoolean(false)
+        return try {
+            withTimeout(callTimeout) {
+                try {
+                    block()
+                } finally {
+                    if (!currentCoroutineContext().isActive && outerContext.isActive) {
+                        timedOut.set(true)
+                    }
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            outerContext.ensureActive()
+            throw classifyCancellation(cancelled, timedOut.get())
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // The client raises the server's refusal as any exception.
+            failed: Exception,
+        ) {
+            outerContext.ensureActive()
+            throw classifyOperationFailure(failed, timedOut.get())
+        }
+    }
+
+    private fun classifyCancellation(cancelled: CancellationException, timedOut: Boolean): Exception =
+        if (timedOut || cancelled is TimeoutCancellationException) timeoutException(cancelled) else cancelled
+
+    private fun classifyOperationFailure(failed: Exception, timedOut: Boolean): Exception = when {
+        failed is DatasetWarehouseException -> failed
+        failed is StorageUnavailableException -> failed
+        timedOut || hasInterruptedCause(failed) -> timeoutException(failed)
+        else -> translateFailure(failed)
+    }
+
+    private fun timeoutException(cause: Throwable? = null): StorageUnavailableException =
+        StorageUnavailableException("ClickHouse dataset warehouse timed out after $callTimeout; retry later.", cause)
+
+    private fun hasInterruptedCause(failure: Throwable): Boolean =
+        generateSequence(failure) { it.cause.takeIf { cause -> cause !== it } }
+            .take(MAX_CAUSES)
+            .any { it is InterruptedException || it is InterruptedIOException }
+
+    private fun translateFailure(failed: Exception): Exception {
+        val translated = ClickHouseFailures.translate(failed)
+        if (translated is StorageUnavailableException) return translated
+        val code = ClickHouseFailures.codeOf(failed)
+        if (code != null && code in NO_VERDICT_CODES) {
+            return StorageUnavailableException(
+                "ClickHouse gave no verdict for the dataset view (code $code); retry later.",
+                failed,
+            )
+        }
+        return DatasetWarehouseException(failed.message ?: failed.javaClass.name, failed)
+    }
+
+    internal companion object {
+        /** Upper bound per warehouse operation, keeping multi-step decisions below the 2-minute decision bound. */
+        val DEFAULT_CALL_TIMEOUT: Duration = 30.seconds
+
+        private const val MAX_CAUSES = 8
+
+        /**
+         * Server error codes for which ClickHouse did not decide whether a view or query is valid (`159` timeout,
+         * `160` too slow, `164` read-only mode, `241` memory limit, `394` cancelled, `452` setting constraint
+         * violation, `516` authentication failed): treated as [StorageUnavailableException] here rather than a
+         * verdict, while codes such as `60` and `497` remain verdicts.
+         */
+        val NO_VERDICT_CODES: Set<Int> = setOf(159, 160, 164, 241, 394, 452, 516)
     }
 }

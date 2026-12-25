@@ -17,6 +17,7 @@ import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetric
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetDescriptor
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetField
@@ -50,7 +51,7 @@ internal object PublishedDatasetDescriptors {
 
     /**
      * Resolves the active [PublishedDatasetDescriptor] of [state] for [channel] and optional [app], or `null` when
-     * the dataset has never been published or is not mapped to [channel].
+     * the dataset is a draft, retired, or not mapped to [channel].
      */
     fun fromState(
         state: DatasetState,
@@ -58,13 +59,9 @@ internal object PublishedDatasetDescriptors {
         app: String? = null,
         updatedAt: Long = 0L,
     ): PublishedDatasetDescriptor? {
-        if (state.status == DatasetStatus.DRAFT) return null
-        val version = state.resolvedVersion(channel = channel, app = app)
-            ?: state.published().takeIf { state.status == DatasetStatus.RETIRED }
-            ?: return null
-        val unavailable = DatasetPublicationWatcher.NEEDS_REVISION.takeIf {
-            state.status != DatasetStatus.RETIRED && !state.serves()
-        }
+        if (state.status == DatasetStatus.DRAFT || state.status == DatasetStatus.RETIRED) return null
+        val version = state.resolvedVersion(channel = channel, app = app) ?: return null
+        val unavailable = DatasetPublicationWatcher.NEEDS_REVISION.takeIf { !state.serves() }
         return fromArtifact(
             artifact = version.artifact,
             channel = channel,
@@ -74,6 +71,25 @@ internal object PublishedDatasetDescriptors {
             updatedAt = updatedAt,
         )
     }
+
+    /** Tells a subscriber it is given this dataset no more: its name alone. */
+    fun withdrawal(
+        state: DatasetState,
+        channel: String = DatasetDistribution.STABLE_CHANNEL,
+        updatedAt: Long = 0L,
+    ): PublishedDatasetDescriptor = PublishedDatasetDescriptor(
+        name = AnalyticsCatalogContext.datasetIdOf(state.context, state.name),
+        context = state.context,
+        dataset = state.name,
+        schema = PublishedDatasetSchema(emptyMap()),
+        scope = DatasetScope(),
+        storage = PublishedDatasetStorage(backend = "", table = ""),
+        catalogVersion = 0,
+        channel = channel,
+        etag = "",
+        status = DatasetStatus.RETIRED,
+        updatedAt = updatedAt,
+    )
 
     /**
      * Builds a storage-neutral [PublishedDatasetDescriptor] from a compiled [artifact], stripping ClickHouse physical

@@ -14,6 +14,8 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.DataTransferException
+import com.clickhouse.client.api.ServerException
 import com.clickhouse.client.api.command.CommandResponse
 import com.clickhouse.client.api.query.QueryResponse
 import com.clickhouse.client.api.query.QuerySettings
@@ -35,12 +37,18 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.clickhouse.ClickHouseJsonRows
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
+import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.ByteArrayInputStream
+import java.io.EOFException
+import java.io.InputStream
+import java.net.ConnectException
+import java.net.SocketException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.CopyOnWriteArrayList
@@ -48,10 +56,216 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 class ClickHouseDatasetWarehouseCancellationTest {
+    @OptIn(WowSpi::class)
     @Test
-    fun `describe propagates CancellationException and maps warehouse errors to null`(): Unit = runBlocking {
+    fun `no-verdict and unavailable warehouse failures throw StorageUnavailableException while 60 and 497 stay verdicts`():
+        Unit = runBlocking {
+        val client = mockk<Client>()
+        val warehouse = ClickHouseDatasetWarehouse(client)
+        val artifact = governedArtifact()
+
+        val noVerdictFailures = listOf(159, 160, 164, 241, 394, 452, 516).map { code ->
+            ServerException(code, "Code: $code. DB::Exception: transient", 500, "q-$code")
+        } + listOf(
+            ServerException(202, "Code: 202. DB::Exception: too many queries", 500, "q-202"),
+            ConnectException("Connection refused"),
+            DataTransferException("Connection reset", SocketException("Connection reset")),
+            EOFException("Premature end of chunk coded message body"),
+        )
+
+        noVerdictFailures.forEach { failure ->
+            every {
+                client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>())
+            } returns CompletableFuture<QueryResponse>().apply { completeExceptionally(failure) }
+            every {
+                client.execute(any<String>())
+            } returns CompletableFuture<CommandResponse>().apply { completeExceptionally(failure) }
+
+            assertThrows<StorageUnavailableException> { runBlocking { warehouse.describe("SELECT 1") } }
+            assertThrows<StorageUnavailableException> { runBlocking { warehouse.create(artifact) } }
+            assertThrows<StorageUnavailableException> {
+                runBlocking { warehouse.drop("wow_datasets", listOf("ds_orders_v1")) }
+            }
+        }
+
+        listOf(60, 497).forEach { code ->
+            val verdict = ServerException(code, "Code: $code. DB::Exception: verdict", 500, "q-$code")
+            every {
+                client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>())
+            } returns CompletableFuture<QueryResponse>().apply { completeExceptionally(verdict) }
+            every {
+                client.execute(any<String>())
+            } returns CompletableFuture<CommandResponse>().apply { completeExceptionally(verdict) }
+
+            warehouse.describe("SELECT 1").assert().isNull()
+            assertThrows<DatasetWarehouseException> { runBlocking { warehouse.create(artifact) } }
+            assertThrows<DatasetWarehouseException> {
+                runBlocking { warehouse.drop("wow_datasets", listOf("ds_orders_v1")) }
+            }
+        }
+    }
+
+    @OptIn(WowSpi::class)
+    @Test
+    fun `mid-stream SocketException and EOFException during describe or create throw StorageUnavailableException`():
+        Unit = runBlocking {
+        val client = mockk<Client>()
+        val warehouse = ClickHouseDatasetWarehouse(client)
+        val artifact = governedArtifact()
+        every { client.execute(any<String>()) } answers {
+            CompletableFuture.completedFuture(mockk<CommandResponse>(relaxed = true))
+        }
+        listOf(
+            SocketException("Connection reset"),
+            EOFException("Premature end of chunk coded message body"),
+        ).forEach { streamFailure ->
+            every {
+                client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>())
+            } answers {
+                val broken = object : InputStream() {
+                    override fun read(): Int = throw streamFailure
+                }
+                val response = mockk<QueryResponse>(relaxed = true) {
+                    every { inputStream } returns broken
+                }
+                CompletableFuture.completedFuture(response)
+            }
+            assertThrows<StorageUnavailableException> { runBlocking { warehouse.describe("SELECT 1") } }
+            assertThrows<StorageUnavailableException> { runBlocking { warehouse.create(artifact) } }
+        }
+    }
+
+    @OptIn(WowSpi::class)
+    @Test
+    fun `warehouse call timeout maps to StorageUnavailableException while outer cancellation rethrows CancellationException`():
+        Unit = runBlocking {
+        val client = mockk<Client>()
+        every {
+            client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>())
+        } answers { CompletableFuture() }
+        every { client.execute(any<String>()) } answers { CompletableFuture() }
+
+        val shortTimeout = ClickHouseDatasetWarehouse(client, callTimeout = 50.milliseconds)
+        assertThrows<StorageUnavailableException> { runBlocking { shortTimeout.describe("SELECT 1") } }
+        assertThrows<StorageUnavailableException> { runBlocking { shortTimeout.create(governedArtifact()) } }
+        assertThrows<StorageUnavailableException> {
+            runBlocking { shortTimeout.drop("wow_datasets", listOf("ds_orders_v1")) }
+        }
+
+        val longTimeout = ClickHouseDatasetWarehouse(client, callTimeout = 10.seconds)
+        val started = CompletableDeferred<Unit>()
+        every { client.execute(any<String>()) } answers {
+            started.complete(Unit)
+            CompletableFuture()
+        }
+        var caught: Throwable? = null
+        val job = launch(Dispatchers.Default) {
+            try {
+                longTimeout.drop("wow_datasets", listOf("ds_orders_v1"))
+            } catch (cancelled: CancellationException) {
+                caught = cancelled
+                throw cancelled
+            }
+        }
+        started.await()
+        job.cancelAndJoin()
+        caught.assert().isInstanceOf(CancellationException::class.java)
+    }
+
+    @OptIn(WowSpi::class)
+    @Test
+    fun `synchronous blocking query or execute interrupts promptly on timeout`(): Unit = runBlocking {
+        val queryInterrupted = CountDownLatch(1)
+        val executeInterrupted = CountDownLatch(1)
+        val client = mockk<Client>()
+        every {
+            client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>())
+        } answers {
+            try {
+                CountDownLatch(1).await()
+            } catch (interrupted: InterruptedException) {
+                queryInterrupted.countDown()
+                throw interrupted
+            }
+            CompletableFuture()
+        }
+        every { client.execute(any<String>()) } answers {
+            try {
+                CountDownLatch(1).await()
+            } catch (interrupted: InterruptedException) {
+                executeInterrupted.countDown()
+                throw interrupted
+            }
+            CompletableFuture()
+        }
+
+        val shortTimeout = ClickHouseDatasetWarehouse(client, callTimeout = 50.milliseconds)
+        assertThrows<StorageUnavailableException> { runBlocking { shortTimeout.describe("SELECT 1") } }
+        queryInterrupted.await(2, TimeUnit.SECONDS).assert().isTrue()
+
+        assertThrows<StorageUnavailableException> {
+            runBlocking { shortTimeout.drop("wow_datasets", listOf("ds_orders_v1")) }
+        }
+        executeInterrupted.await(2, TimeUnit.SECONDS).assert().isTrue()
+    }
+
+    @OptIn(WowSpi::class)
+    @Test
+    fun `outer cancellation interrupts synchronous blocking query and rethrows CancellationException`(): Unit =
+        runBlocking {
+            val client = mockk<Client>()
+            val started = CompletableDeferred<Unit>()
+            val cancelInterrupted = CountDownLatch(1)
+            every {
+                client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>())
+            } answers {
+                started.complete(Unit)
+                try {
+                    CountDownLatch(1).await()
+                } catch (interrupted: InterruptedException) {
+                    cancelInterrupted.countDown()
+                    throw interrupted
+                }
+                CompletableFuture()
+            }
+            var caught: Throwable? = null
+            val longTimeout = ClickHouseDatasetWarehouse(client, callTimeout = 10.seconds)
+            val job = launch(Dispatchers.Default) {
+                try {
+                    longTimeout.describe("SELECT 1")
+                } catch (cancelled: CancellationException) {
+                    caught = cancelled
+                    throw cancelled
+                }
+            }
+            started.await()
+            job.cancelAndJoin()
+            cancelInterrupted.await(2, TimeUnit.SECONDS).assert().isTrue()
+            caught.assert().isInstanceOf(CancellationException::class.java)
+        }
+
+    @OptIn(WowSpi::class)
+    @Test
+    fun `create shares a single per-operation timeout across its sequential calls`(): Unit = runBlocking {
+        val client = mockk<Client>()
+        every { client.execute(any<String>()) } answers {
+            Thread.sleep(40)
+            CompletableFuture.completedFuture(mockk<CommandResponse>(relaxed = true))
+        }
+        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+            Thread.sleep(40)
+            columnsResponse("id" to "String")
+        }
+        val warehouse = ClickHouseDatasetWarehouse(client, callTimeout = 90.milliseconds)
+        assertThrows<StorageUnavailableException> { runBlocking { warehouse.create(governedArtifact()) } }
+    }
+
+    @Test
+    fun `describe propagates CancellationException and maps verdict warehouse errors to null`(): Unit = runBlocking {
         val client = mockk<Client>()
         val cancelled = CompletableFuture<QueryResponse>().apply { cancel(true) }
         every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns cancelled

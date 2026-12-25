@@ -304,7 +304,8 @@ class DatasetPublicationsServerTest {
             .assertOk().json
         unchanged["incremental"].asBoolean().assert().isTrue()
         // The last changes are answered again; subscribers apply an equal descriptor as no change.
-        unchanged["datasets"].values().single()["catalogVersion"].asInt().assert().isEqualTo(1)
+        unchanged["datasets"].values().single { it["name"].asString() == ordersId }["catalogVersion"].asInt()
+            .assert().isEqualTo(1)
         unchanged["cursor"].asLong().assert().isEqualTo(cursor1)
 
         Thread.sleep(5)
@@ -316,21 +317,93 @@ class DatasetPublicationsServerTest {
             Who.VIEWER,
         ).assertOk()
         promotedResp.header(HttpHeaders.ETAG).assert().isNull()
-        promotedResp.json["datasets"][0]["catalogVersion"].asInt().assert().isEqualTo(2)
+        promotedResp.json["datasets"].values().single { it["name"].asString() == ordersId }["catalogVersion"].asInt()
+            .assert().isEqualTo(2)
 
         val delta = node.get("/analytics-catalog/publications?app=eshop-web&since=$cursor1", Who.VIEWER).assertOk().json
-        delta["datasets"].size().assert().isEqualTo(1)
-        delta["datasets"][0]["catalogVersion"].asInt().assert().isEqualTo(2)
+        delta["datasets"].values().single { it["name"].asString() == ordersId }["catalogVersion"].asInt()
+            .assert().isEqualTo(2)
         val cursor2 = delta["cursor"].asLong()
 
         Thread.sleep(5)
         node.datasetCommand(ordersId, "retire-dataset", "{}", Who.EDITOR).assertOk()
         val retiredDelta = node.get("/analytics-catalog/publications?app=eshop-web&since=$cursor2", Who.VIEWER)
             .assertOk().json
-        retiredDelta["datasets"].size().assert().isEqualTo(1)
-        retiredDelta["datasets"][0]["status"].asString().assert().isEqualTo("RETIRED")
-        node.get("/analytics-catalog/publications?app=eshop-web", Who.VIEWER).assertOk().json["datasets"].size()
-            .assert().isEqualTo(0)
+        val retiredDesc = retiredDelta["datasets"].values().single { it["name"].asString() == ordersId }
+        retiredDesc["status"].asString().assert().isEqualTo("RETIRED")
+        retiredDesc["storage"]["table"].asString().assert().isEmpty()
+        retiredDesc["schema"]["fields"].size().assert().isEqualTo(0)
+        retiredDesc["accessSources"].size().assert().isEqualTo(0)
+        node.get("/analytics-catalog/publications?app=eshop-web", Who.VIEWER).assertOk().json["datasets"].values()
+            .none { it["name"].asString() == ordersId }.assert().isTrue()
+    }
+
+    private fun assertWithdrawal(desc: tools.jackson.databind.JsonNode) {
+        desc["status"].asString().assert().isEqualTo("RETIRED")
+        desc["storage"]["table"].asString().assert().isEmpty()
+        desc["schema"]["fields"].size().assert().isEqualTo(0)
+        desc["accessSources"].size().assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `incremental feed withdraws datasets when retargeted away or when a channel is removed`() {
+        val sourceId = prepareSource("withdraw_orders")
+        val datasetId = AnalyticsCatalogContext.datasetIdOf("shop", "withdraw_orders")
+        val def = """{"sources":[{"alias":"o","sourceId":"$sourceId"}],"subject":"o","identity":"order_id",""" +
+            """"columns":[{"name":"order_id","from":"o.order_id"},{"name":"total","from":"o.total"}]}"""
+        node.datasetCommand(
+            datasetId,
+            "draft-dataset",
+            """{"context":"shop","name":"withdraw_orders","definition":$def,"title":"Withdraw"}""",
+            Who.EDITOR,
+        ).assertOk()
+        node.datasetCommand(datasetId, "publish-dataset", "{}", Who.EDITOR).assertOk()
+        node.datasetCommand(
+            datasetId,
+            "configure-dataset-distribution",
+            """{"distribution":{"targets":{"apps":["app-a"],"contexts":[],"tags":[],"catalogHosted":true},"channels":{"canary":1,"stable":1},"appOverrides":{}}}""",
+            Who.EDITOR,
+        ).assertOk()
+
+        val initialAppA = node.get("/analytics-catalog/publications?app=app-a&channel=canary", Who.VIEWER)
+            .assertOk().json
+        initialAppA["datasets"].values().single { it["name"].asString() == datasetId }["status"].asString()
+            .assert().isEqualTo("PUBLISHED")
+        val cursor1 = initialAppA["cursor"].asLong()
+
+        // Retarget away from app-a to app-b: full poll omits it, incremental poll emits a RETIRED withdrawal tombstone.
+        Thread.sleep(5)
+        node.datasetCommand(
+            datasetId,
+            "configure-dataset-distribution",
+            """{"distribution":{"targets":{"apps":["app-b"],"contexts":[],"tags":[],"catalogHosted":true},"channels":{"canary":1,"stable":1},"appOverrides":{}}}""",
+            Who.EDITOR,
+        ).assertOk()
+        node.get("/analytics-catalog/publications?app=app-a&channel=canary", Who.VIEWER)
+            .assertOk().json["datasets"].values().none { it["name"].asString() == datasetId }.assert().isTrue()
+        val retargetDelta = node.get(
+            "/analytics-catalog/publications?app=app-a&channel=canary&since=$cursor1",
+            Who.VIEWER,
+        ).assertOk().json
+        assertWithdrawal(retargetDelta["datasets"].values().single { it["name"].asString() == datasetId })
+
+        // Remove canary channel (leaving only alpha, no stable fallback): incremental poll on canary withdraws for app-b.
+        val cursor2 = node.get("/analytics-catalog/publications?app=app-b&channel=canary", Who.VIEWER)
+            .assertOk().json["cursor"].asLong()
+        Thread.sleep(5)
+        node.datasetCommand(
+            datasetId,
+            "configure-dataset-distribution",
+            """{"distribution":{"targets":{"apps":["app-b"],"contexts":[],"tags":[],"catalogHosted":true},"channels":{"alpha":1},"appOverrides":{}}}""",
+            Who.EDITOR,
+        ).assertOk()
+        node.get("/analytics-catalog/publications?app=app-b&channel=canary", Who.VIEWER)
+            .assertOk().json["datasets"].values().none { it["name"].asString() == datasetId }.assert().isTrue()
+        val channelDelta = node.get(
+            "/analytics-catalog/publications?app=app-b&channel=canary&since=$cursor2",
+            Who.VIEWER,
+        ).assertOk().json
+        assertWithdrawal(channelDelta["datasets"].values().single { it["name"].asString() == datasetId })
     }
 
     @Test

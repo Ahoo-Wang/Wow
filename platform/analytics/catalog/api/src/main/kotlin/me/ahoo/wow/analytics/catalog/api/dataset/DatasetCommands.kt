@@ -69,10 +69,11 @@ data object DropDatasetViews
  * Compiles the dataset's published definition again against the catalog as it is now, because a source it reads
  * changed (-2): what compiles the same changes nothing; what compiles otherwise (a source's values
  * now more protected, say) is published as the next version; what no longer compiles, or reads a source column that has
- * another type now, marks the dataset `NEEDS_REVISION`. A channel or an application pinned to a version whose sources
- * protect it more now, or hold in other types, is moved to the version the dataset serves. The catalog sends it when a
- * source changes, and once after a dataset is published so a concurrent source change is not missed; nothing else does:
- * internal.
+ * another type now, marks the dataset `NEEDS_REVISION`. When the warehouse gives no verdict now, recompilation
+ * schedules a 5-minute retry (stopping serving first if exposed). A channel or an application pinned to a version whose
+ * sources protect it more now, or hold in other types, is moved to the version the dataset serves. The catalog sends it
+ * when a source changes, once after a dataset is published so a concurrent source change is not missed, and on its own
+ * retry schedule; nothing else does: internal.
  */
 @InternalCommand
 @Summary("Compile a published dataset again after a source changed")

@@ -23,7 +23,9 @@ import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.clickhouse.ClickHouseFailures
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
@@ -150,7 +152,7 @@ class ClickHouseDatasetWarehouseProfileIntegrationTest {
                 .contains(WarehouseTableName(SHOP_DB, EMPTY_DB_LOCAL))
         }
 
-    @OptIn(InternalWowApi::class)
+    @OptIn(InternalWowApi::class, WowSpi::class)
     @Test
     fun `locked http_write_exception_in_output_format 0 passes catalog and warehouse reads while 1 fails with code 452`(): Unit =
         runBlocking {
@@ -188,10 +190,14 @@ class ClickHouseDatasetWarehouseProfileIntegrationTest {
                         val catalogErr = assertThrows<Exception> { runBlocking { catalog.tables("lock_shop") } }
                         ClickHouseFailures.codeOf(catalogErr).assert().isEqualTo(SETTING_CONSTRAINT_VIOLATION_CODE)
                         val warehouse = ClickHouseDatasetWarehouse(c1)
-                        val createErr = assertThrows<DatasetWarehouseException> {
+                        val createErr = assertThrows<StorageUnavailableException> {
                             runBlocking { warehouse.create(artifact("v_lock1", "SELECT 'a' AS id")) }
                         }
                         ClickHouseFailures.codeOf(createErr).assert().isEqualTo(SETTING_CONSTRAINT_VIOLATION_CODE)
+                        val describeErr = assertThrows<StorageUnavailableException> {
+                            runBlocking { warehouse.describe("SELECT 'a' AS id") }
+                        }
+                        ClickHouseFailures.codeOf(describeErr).assert().isEqualTo(SETTING_CONSTRAINT_VIOLATION_CODE)
                     }
                 }
             }

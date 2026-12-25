@@ -62,11 +62,18 @@ internal class DatasetPins(private val state: DatasetState) {
     }
 
     /**
-     * Rejects serving [version], another one than the current, when it would give a value or a row that a publication
-     * of its definition would not give today ([DatasetExposure]): a channel or an override serves a version as a
-     * rollback to it would.
+     * Rejects serving [version] when its warehouse view was dropped after retirement or when, for another version than
+     * the current one, it would give a value or a row that a publication of its definition would not give today
+     * ([DatasetExposure]): a channel or an override serves a version as a rollback to it would.
      */
     suspend fun requireHeld(version: Int, compilations: DatasetCompilations) {
+        if (version in state.droppedVersions) {
+            reject(
+                DatasetRejections.DEFINITION_INVALID,
+                "Version $version of ${state.context}.${state.name} has no warehouse view: its view was dropped " +
+                    "after retirement. Roll back to version $version (RollbackDataset) first to recreate its view.",
+            )
+        }
         if (version == state.current) return
         val pinned = checkNotNull(state.version(version))
         val compiled = compilations.of(pinned.definition, pinned.artifact.title).publishable
@@ -81,11 +88,11 @@ internal class DatasetPins(private val state: DatasetState) {
     }
 
     /**
-     * The distribution once no channel and no override gives a version that its sources protect more today, or hold in
-     * other types ([DatasetExposure]): each such pin gives [serving] instead, the version the dataset serves from
-     * now on. Null when that changes nothing, and while the dataset serves none: its pins are held once it serves one.
-     * A version whose definition does not compile for now (its source under review, its table gone) stays, as the
-     * current one goes on serving then ([DatasetExposure.exposed]).
+     * The distribution once no channel and no override gives a dropped version or a version that its sources protect
+     * more today, or hold in other types ([DatasetExposure]): each such pin gives [serving] instead, the version the
+     * dataset serves from now on. Null when that changes nothing, and while the dataset serves none: its pins are held
+     * once it serves one. A version whose definition does not compile for now (its source under review, its table gone)
+     * stays, as the current one goes on serving then ([DatasetExposure.exposed]).
      */
     suspend fun held(
         serving: DatasetVersion?,
@@ -93,12 +100,16 @@ internal class DatasetPins(private val state: DatasetState) {
     ): DatasetDistributionConfigured? {
         val served = serving?.artifact?.version ?: return null
         val distribution = state.distribution
-        val exposed = (pinnedVersions(distribution) - served).mapNotNull { state.version(it) }.filter { pinned ->
-            val compiled = compilations.of(pinned.definition, pinned.artifact.title).today
-            DatasetExposure.exposed(pinned.artifact, compiled)
+        val dropped = state.droppedVersions.toSet()
+        val moved = (pinnedVersions(distribution) - served).mapNotNull { state.version(it) }.filter { pinned ->
+            pinned.artifact.version in dropped ||
+                DatasetExposure.exposed(
+                    pinned.artifact,
+                    compilations.of(pinned.definition, pinned.artifact.title).today,
+                )
         }.mapTo(HashSet()) { it.artifact.version }
-        if (exposed.isEmpty()) return null
-        fun held(pins: Map<String, Int>) = pins.mapValues { if (it.value in exposed) served else it.value }
+        if (moved.isEmpty()) return null
+        fun held(pins: Map<String, Int>) = pins.mapValues { if (it.value in moved) served else it.value }
         return DatasetDistributionConfigured(
             distribution.copy(channels = held(distribution.channels), appOverrides = held(distribution.appOverrides)),
         )

@@ -255,7 +255,8 @@ export interface DatasetState {
   current: number;
   definition?: null | DatasetDefinition;
   distribution: DatasetDistribution;
-  dropped: boolean;
+  readonly dropped: boolean;
+  droppedVersions: number[];
   readonly exists: boolean;
   name: string;
   problems: string[];

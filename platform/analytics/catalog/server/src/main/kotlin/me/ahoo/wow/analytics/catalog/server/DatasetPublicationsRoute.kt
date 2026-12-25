@@ -42,7 +42,9 @@ import org.springframework.web.reactive.function.server.coRouter
  *   (because descriptors carry physical storage bindings across the control-plane → query-node boundary).
  * - Filters by OR-matched `app`, `contexts`, and `tags`, resolves per-dataset version via `appOverrides` >
  *   `channels[channel]` > `channels[stable]` > `current` (when `channels` is empty), and supports incremental `since`
- *   cursor filtering (returning `RETIRED` tombstones when `since` is set, active datasets only on full fetch).
+ *   cursor filtering: active matching datasets on full fetch; on incremental fetch (`since` set), retired datasets and
+ *   datasets that no longer match or have no version on the channel emit a `RETIRED` withdrawal tombstone carrying
+ *   the dataset name alone (no table, schema, or policy).
  * - An incremental answer starts [DatasetPublicationWatcher.CLOCK_MARGIN] before `since`, as the node's own watcher
  *   reads: a change's time is its event's, and one of an earlier time may become readable after the cursor moved on. So
  *   the last changes are answered again, and a subscriber applies a descriptor it has already as no change.
@@ -84,25 +86,35 @@ class DatasetPublicationsRoute(
             },
         ).toList()
 
+        val incremental = query.since != null
         val descriptors = rows.asSequence()
-            .filter { row ->
-                val status = row.state.status
-                status != DatasetStatus.DRAFT && (query.since != null || status != DatasetStatus.RETIRED)
-            }
-            .filter { row ->
-                row.state.distribution.targets.matches(
-                    app = query.app,
-                    contexts = query.contexts,
-                    tags = query.tags,
-                )
-            }
+            .filter { it.state.status != DatasetStatus.DRAFT }
             .mapNotNull { row ->
-                PublishedDatasetDescriptors.fromState(
-                    state = row.state,
-                    channel = query.channel,
-                    app = query.app,
-                    updatedAt = row.lastEventTime,
-                )
+                val state = row.state
+                val descriptor = state.takeIf {
+                    it.status != DatasetStatus.RETIRED &&
+                        it.distribution.targets.matches(
+                            app = query.app,
+                            contexts = query.contexts,
+                            tags = query.tags,
+                        )
+                }?.let {
+                    PublishedDatasetDescriptors.fromState(
+                        state = it,
+                        channel = query.channel,
+                        app = query.app,
+                        updatedAt = row.lastEventTime,
+                    )
+                }
+                descriptor ?: if (incremental) {
+                    PublishedDatasetDescriptors.withdrawal(
+                        state = state,
+                        channel = query.channel,
+                        updatedAt = row.lastEventTime,
+                    )
+                } else {
+                    null
+                }
             }
             .sortedBy { it.name }
             .toList()
@@ -112,7 +124,7 @@ class DatasetPublicationsRoute(
         return PublishedDatasetFeed(
             channel = query.channel,
             cursor = cursor,
-            incremental = query.since != null,
+            incremental = incremental,
             datasets = descriptors,
         )
     }
