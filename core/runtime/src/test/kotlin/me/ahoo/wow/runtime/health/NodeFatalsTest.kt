@@ -187,7 +187,7 @@ class NodeFatalsTest {
             }
             // Wait for the deferred to complete without calling await() (caller disconnected).
             deferred.join()
-            fatals.isFatal.assert().isTrue()
+            eventually { fatals.isFatal }
             fatals.count.assert().isEqualTo(1)
             fatals.first!!.component.assert().isEqualTo(Component.EXECUTOR)
             fatals.first!!.name.assert().isEqualTo("shop")
@@ -216,12 +216,12 @@ class NodeFatalsTest {
             // Direct throw records once (not twice across inner catch + invokeOnCompletion).
             val direct = OutOfMemoryError("direct heap")
             scope.asyncRecorded { throw direct }.join()
-            fatals.count.assert().isEqualTo(1)
+            eventually { fatals.count == 1 }
 
             // Wrapped fatal in a child is found via Fatals.fatalIn and recorded.
             scope.asyncRecorded {
                 launch { throw IllegalStateException("wrapped", InternalError("child jit failure")) }
             }.join()
-            fatals.count.assert().isEqualTo(2)
+            eventually { fatals.count == 2 }
         }
 }

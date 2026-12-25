@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.runtime.timer
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -23,6 +27,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.WritePolicies
@@ -30,6 +35,7 @@ import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.runtime.admission.CommandValidator
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
@@ -53,6 +59,7 @@ import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 
 /**
  * A timer's command to an aggregate of its own context is admitted as the context's other commands that no caller sent
@@ -168,6 +175,48 @@ class TimerAdmissionTest {
             .assert().isEqualTo(TimerOutcomes.REJECTED)
         log.read(CART.ref(TENANT, "a/b")).toList().assert().isEmpty()
         log.read(wallet.type.ref(TENANT, "a;b")).toList().assert().isEmpty()
+    }
+
+    @Test
+    fun `timer refusal and aggregate rejection logs omit rejection messages and violations`(): Unit = runBlocking {
+        val refusalMarker = "MARKER-TIMER-REFUSAL-5511"
+        val rejectionMarker = "MARKER-TIMER-REJECTION-5522"
+        val rejecting = aggregate<Any>(SHOP, "vault") {
+            initial { Any() }
+            decide<AddItems>(Creation.ALLOWED) { _, _ ->
+                Decision.reject("shop.vault.locked", "Secret: $rejectionMarker")
+            }
+            evolve<ItemsAdded> { }
+        }
+        val refusingAdmission = ServiceCommandAdmission(
+            listOf(CommandValidator { listOf(Violation("items", "invalid", "Secret: $refusalMarker")) }),
+            CreationIds(IdGenerators.DEFAULT, CommittedRequests.of(log)),
+            TenantPolicy.CALLERS,
+            CommandAuthorizer.ALLOW_ALL,
+            PlatformRoles.NONE,
+            WritePolicies.NONE,
+        )
+        val logger = LoggerFactory.getLogger(ContextTimerFirer::class.java) as Logger
+        val previous = logger.level
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.level = Level.INFO
+        logger.addAppender(appender)
+        try {
+            val refusingFirer = ContextTimerFirer(listOf(rejecting), coordinator, refusingAdmission)
+            refusingFirer.fire(timer(rejecting.type.ref(TENANT, "v-1"), slot = 1))
+                .assert().isEqualTo(TimerOutcomes.REJECTED)
+
+            val allowingFirer = ContextTimerFirer(listOf(rejecting), coordinator, admission)
+            allowingFirer.fire(timer(rejecting.type.ref(TENANT, "v-2"), slot = 2))
+                .assert().isEqualTo(TimerOutcomes.REJECTED)
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = previous
+        }
+        val messages = appender.list.map { it.formattedMessage }
+        messages.assert().hasSize(2)
+        messages[0].assert().contains("wow.command.invalid").doesNotContain(refusalMarker)
+        messages[1].assert().contains("shop.vault.locked").doesNotContain(rejectionMarker)
     }
 
     private companion object {

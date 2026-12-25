@@ -51,8 +51,10 @@ internal class ExtensionFailures(
 
     private fun warn(extension: Any, failure: Throwable) {
         val type = extension.javaClass
-        logger.debug(failure.redacted()) {
-            "The $kind ${type.name} failed with ${failure.javaClass.name}; it gives no opinion."
+        if (logger.isDebugEnabled()) {
+            logger.debug(failure.redacted()) {
+                "The $kind ${type.name} failed with ${failure.javaClass.name}; it gives no opinion."
+            }
         }
         val held = warnings.due(type) ?: return
         val frame = failure.stackTrace.firstOrNull()?.let { " at $it" }.orEmpty()

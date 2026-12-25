@@ -24,13 +24,14 @@ import java.util.IdentityHashMap
  */
 @InternalWowApi
 fun Throwable.redacted(): Throwable {
-    val next = cause?.takeIf { it !== this }
-    if (next == null) {
+    val first = cause?.takeIf { it !== this }
+    if (first == null) {
         return RedactedCause(javaClass.name, null).also { copy -> copy.stackTrace = stackTrace }
     }
     val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
     seen.add(this)
-    return redact(seen, depth = 0)
+    seen.add(first)
+    return RedactedCause(javaClass.name, first.redact(seen, depth = 1)).also { copy -> copy.stackTrace = stackTrace }
 }
 
 private fun Throwable.redact(seen: MutableSet<Throwable>, depth: Int): Throwable {
@@ -41,4 +42,6 @@ private fun Throwable.redact(seen: MutableSet<Throwable>, depth: Int): Throwable
 
 private const val MAX_REDACTED_CAUSES = 16
 
-private class RedactedCause(type: String, cause: Throwable?) : RuntimeException(type, cause, false, true)
+private class RedactedCause(type: String, cause: Throwable?) : RuntimeException(type, cause, false, true) {
+    override fun fillInStackTrace(): Throwable = this
+}

@@ -560,5 +560,27 @@ class SnapshotWritesTest {
         val write = SnapshotWrites.Write(snapshot("t1"), partition = 0)
         runCatching { marks.after(listOf(write), listOf(SnapshotSaveOutcome.WrittenPending)) }
             .exceptionOrNull().assert().isSameAs(oomMark)
+
+        // 4. Multi-write batch encountering a wrapped fatal (Exception or StorageUnavailableException) aborts without
+        //    falling back to alone(writes).
+        listOf(
+            IllegalStateException("wrapped in Exception", OutOfMemoryError("wrapped-ex")),
+            me.ahoo.wow.spi.StorageUnavailableException("wrapped in unavailable", OutOfMemoryError("wrapped-unavail")),
+        ).forEachIndexed { idx, wrapped ->
+            val aloneCalls = CopyOnWriteArrayList<String>()
+            val wrappedStore = object : SnapshotStore by store {
+                override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> = throw wrapped
+                override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome {
+                    aloneCalls += snapshot.ref.id
+                    return store.save(snapshot)
+                }
+            }
+            val w = SnapshotWrites(wrappedStore, 8)
+            val w1 = async(start = CoroutineStart.UNDISPATCHED) { runCatching { w.save(snapshot("w-$idx-1")) } }
+            val w2 = async(start = CoroutineStart.UNDISPATCHED) { runCatching { w.save(snapshot("w-$idx-2")) } }
+            withTimeout(5.seconds) { w1.await() }.exceptionOrNull().assert().isInstanceOf(OutOfMemoryError::class.java)
+            withTimeout(5.seconds) { w2.await() }.exceptionOrNull().assert().isInstanceOf(OutOfMemoryError::class.java)
+            aloneCalls.assert().isEmpty()
+        }
     }
 }

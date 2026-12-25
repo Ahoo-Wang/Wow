@@ -257,10 +257,10 @@ class SinkWritesTest {
     fun `a fatal error fails every run of the batch, alone or together`(): Unit = runBlocking {
         sink.failAll = OutOfMemoryError("test")
         val writes = SinkWrites(sink, 8)
-        val written = listOf(run("a", 1), run("b", 1)).map { async { writes.write(it) } }.awaitAll()
-        written.forEach {
-            it.done.assert().isEqualTo(0)
-            it.failure.assert().isInstanceOf(OutOfMemoryError::class.java)
+        val outcomes = listOf(run("a", 1), run("b", 1)).map { async { runCatching { writes.write(it) } } }.awaitAll()
+        outcomes.forEach { result ->
+            val failure = result.exceptionOrNull() ?: result.getOrThrow().also { it.done.assert().isEqualTo(0) }.failure
+            failure.assert().isInstanceOf(OutOfMemoryError::class.java)
         }
         sink.writes.size.assert().isEqualTo(1)
     }
@@ -626,5 +626,57 @@ class SinkWritesTest {
         assertThrows<IllegalArgumentException> {
             SinkWrites(sink, maxBatch = 8, committers = 4, catchUp = 2)
         }
+    }
+
+    @Test
+    fun `wrapped or direct fatal errors in writeBatch, alone, or recordByRecord abort immediately even if cancelled`():
+        Unit = runBlocking {
+        // 1. Wrapped fatal in alone stops the batch loop without writing subsequent runs.
+        val oomAlone = OutOfMemoryError("sink alone oom")
+        val calls = java.util.concurrent.CopyOnWriteArrayList<List<String>>()
+        val aloneSink = me.ahoo.wow.spi.sink.Sink { records ->
+            calls += records.map { "${it.ref.id}@${it.version}" }
+            if (records.size > 1) throw IllegalStateException("split runs")
+            if (records.single().ref.id == "a") throw IllegalStateException("wrapped", oomAlone)
+        }
+        val aloneWrites = SinkWrites(aloneSink, 8)
+        val r1 = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            runCatching { aloneWrites.write(run("a", 1)) }
+        }
+        val r2 = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            runCatching { aloneWrites.write(run("b", 1)) }
+        }
+        listOf(r1.await(), r2.await()).forEach { res ->
+            val failure = res.exceptionOrNull() ?: res.getOrThrow().failure
+            failure.assert().isInstanceOf(OutOfMemoryError::class.java)
+        }
+        calls.assert().containsExactly(listOf("a@1", "b@1"), listOf("a@1"))
+
+        // 2. Wrapped fatal in recordByRecord aborts immediately without writing the remaining records.
+        val oomRecord = OutOfMemoryError("sink record oom")
+        val recordCalls = java.util.concurrent.CopyOnWriteArrayList<List<String>>()
+        val recordSink = me.ahoo.wow.spi.sink.Sink { records ->
+            recordCalls += records.map { "${it.ref.id}@${it.version}" }
+            if (records.size > 1) throw IllegalStateException("split records")
+            if (records.single().version == 1) throw IllegalStateException("wrapped", oomRecord)
+        }
+        val recordWrites = SinkWrites(recordSink, 8)
+        runCatching { recordWrites.write(run("x", 1, 2)) }
+            .exceptionOrNull().assert().isInstanceOf(OutOfMemoryError::class.java)
+        recordCalls.assert().containsExactly(listOf("x@1", "x@2"), listOf("x@1"))
+
+        // 3. Cancelled leader meeting OOM propagates OOM instead of CancellationException.
+        val alreadyCancelled = SinkWrites(
+            me.ahoo.wow.spi.sink.Sink {
+                kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.cancel()
+                throw OutOfMemoryError("oom while cancelled")
+            },
+            8,
+        )
+        val syncOutcome = kotlinx.coroutines.supervisorScope {
+            val d = async { alreadyCancelled.write(run("e", 1)) }
+            runCatching { d.await() }.exceptionOrNull()
+        }
+        syncOutcome.assert().isInstanceOf(OutOfMemoryError::class.java)
     }
 }

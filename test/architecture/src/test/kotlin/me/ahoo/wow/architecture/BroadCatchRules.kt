@@ -18,13 +18,18 @@ import java.io.File
 /**
  * Every `catch (…: Throwable)` and untyped `onErrorResume` in main Kotlin sources must handle fatal JVM errors
  * instead of silently swallowing or wrapping them:
- * - a `catch (e: Throwable)` passes if it rethrows `e`, names `Fatals` or `NodeFatals`, has an earlier rethrowing
- *   `catch (…: VirtualMachineError)` clause on the same `try`, or is explicitly listed in [ALLOWED_CATCHES] with a
- *   reason;
- * - an `onErrorResume` passes if it narrows by exception type (`onErrorResume(SomeType::class.java)`), names `Fatals`
- *   or `NodeFatals` in its handler, or is explicitly listed in [ALLOWED_ON_ERROR_RESUME] with a reason.
+ * - a `catch (e: Throwable)` passes if it unconditionally rethrows `e`, guards with `Fatals.fatalIn`/`Fatals.isFatal`/
+ *   `NodeFatals.isFatal` (paired with `throw`) or `NodeFatals.recordIfFatal`/`record`/`ended`, has an earlier
+ *   unconditionally rethrowing `catch (…: VirtualMachineError)` clause on the same `try`, or matches an exact-count
+ *   entry in [ALLOWED_CATCHES];
+ * - an `onErrorResume` passes if it narrows by a non-fatal exception class (`SomeException::class.java`, never
+ *   `Throwable`/`Error`/`VirtualMachineError`), checks `Fatals.fatalIn`/`Fatals.isFatal`/`NodeFatals.isFatal` in its
+ *   handler, or matches an exact-count entry in [ALLOWED_ON_ERROR_RESUME].
  */
 object BroadCatchRules {
+    /** Exact expected count and justification for an allowlisted broad-catch or `onErrorResume` function. */
+    data class AllowedSite(val count: Int, val reason: String)
+
     val PROJECTS: List<WowProject> = ArchitectureRules.MODULES + ArchitectureRules.PLATFORM_SERVERS
 
     private val FUNCTION = Regex(
@@ -32,121 +37,196 @@ object BroadCatchRules {
             """(?:<[^>]*>\s*)?(?:[\w.<>,\s?*]+\.)?(\w+)\s*\(""",
     )
     private val CATCH_KEYWORD = Regex("""\bcatch\s*\(""")
-    private val THROWABLE_PARAM = Regex("""(\w+)\s*:\s*(?:kotlin\.)?Throwable\b""")
-    private val VME_PARAM = Regex("""(\w+)\s*:\s*(?:java\.lang\.)?VirtualMachineError\b""")
+    private val THROWABLE_PARAM = Regex("""(`[^`]+`|\w+)\s*:\s*(?:(?:kotlin|java\.lang)\.)?Throwable\b""")
+    private val VME_PARAM = Regex("""(`[^`]+`|\w+)\s*:\s*(?:java\.lang\.)?VirtualMachineError\b""")
     private val CATCH_TRAILER = Regex("""\bcatch\s*$""")
-    private val FATALS_REF = Regex("""\b(?:Fatals|NodeFatals)\b""")
+    private val FATAL_CHECK = Regex("""\b(?:Fatals\.(?:isFatal|fatalIn)|NodeFatals\.isFatal)\s*\(""")
+    private val STATIC_IS_FATAL = Regex("""\bisFatal\s*\(""")
+    private val KERNEL_PACKAGE = Regex("""(?m)^\s*package\s+me\.ahoo\.wow\.kernel\s*$""")
+    private val STATIC_IS_FATAL_IMPORT = Regex(
+        """(?m)^\s*import\s+me\.ahoo\.wow\.(?:spi\.Fatals\.isFatal|runtime\.health\.NodeFatals\.Companion\.isFatal)\s*$""",
+    )
+    private val FATAL_RECORD = Regex("""\bNodeFatals\.(?:recordIfFatal|record|ended)\s*\(""")
+    private val THROW_KEYWORD = Regex("""\bthrow\b""")
     private val ON_ERROR_RESUME = Regex("""\bonErrorResume\b""")
+    private val CLASS_LITERAL = Regex("""((?:[\w.]+\.)?[A-Z]\w*)\s*::\s*class(?:\.java)?""")
+    private val FATAL_CLASS_NAMES = setOf(
+        "Throwable",
+        "kotlin.Throwable",
+        "java.lang.Throwable",
+        "Error",
+        "kotlin.Error",
+        "java.lang.Error",
+        "VirtualMachineError",
+        "java.lang.VirtualMachineError",
+    )
 
     /**
      * Broad `catch (…: Throwable)` sites whose fatal handling happens via a callee, a caller-facing future/outcome,
-     * suppression onto a rethrown failure, a test helper, or a slice scheduled to remove them.
+     * suppression onto a rethrown failure, a test helper, or an edge site pending fatal-guard hardening.
      */
-    val ALLOWED_CATCHES: Map<Pair<String, String>, String> = mapOf(
+    val ALLOWED_CATCHES: Map<Pair<String, String>, AllowedSite> = mapOf(
         ("backends/postgres/src/main/kotlin/me/ahoo/wow/postgres/PostgresConnections.kt" to "suppressCleanup") to
-            "attaches secondary cleanup failure via addSuppressed and returns the failure for the caller to rethrow",
+            AllowedSite(1, "attaches secondary cleanup failure via addSuppressed and returns it for rethrow"),
         ("core/spi/src/main/kotlin/me/ahoo/wow/spi/Closing.kt" to "inReverse") to
-            "accumulates close failures via addSuppressed and rethrows the primary failure at exit",
+            AllowedSite(1, "accumulates close failures via addSuppressed and rethrows the primary failure at exit"),
         ("core/spi/src/main/kotlin/me/ahoo/wow/spi/Closing.kt" to "onFailure") to
-            "attaches close failure as suppressed onto the outer failure which is immediately rethrown",
+            AllowedSite(1, "attaches close failure as suppressed onto the outer failure which is immediately rethrown"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/Appends.kt" to "append") to
-            "delegates to unknownOf which checks Fatals.isFatal and rethrows fatal errors",
+            AllowedSite(1, "delegates to unknownOf which checks Fatals.isFatal and rethrows fatal errors"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/AttemptWatch.kt" to "isolatedFailure") to
-            "returns failureOf which surfaces Fatals.fatalIn first for its caller",
+            AllowedSite(1, "returns failureOf which surfaces Fatals.fatalIn first for its caller"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/AttemptWatch.kt" to "watched") to
-            "calls slot.ended(failure) which checks Fatals.isFatal and throws fatal errors immediately",
+            AllowedSite(1, "calls slot.ended(failure) which checks Fatals.isFatal and throws fatal errors immediately"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/BoundedEventLog.kt" to "drain") to
-            "boxes thrown instance in Outcome.Thrown to preserve identity across coroutineScope and unwraps/rethrows",
+            AllowedSite(1, "boxes thrown instance in Outcome.Thrown to preserve identity across coroutineScope"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/BoundedEventLog.kt" to "launchReader") to
-            "sends thrown instance across channel to preserve identity without stack-trace copying and rethrows",
+            AllowedSite(1, "sends thrown instance across channel to preserve identity without stack-trace copying"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/BoundedEventLog.kt" to "bounded") to
-            "boxes thrown instance in Outcome.Thrown across withTimeoutOrNull and immediately rethrows via unwrap()",
+            AllowedSite(1, "boxes thrown instance in Outcome.Thrown across withTimeoutOrNull and rethrows via unwrap"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/Kernel.kt" to "runAdmitted") to
-            "delegates to requests.loadFailed/failed which check Fatals.isFatal and rethrow fatal errors",
+            AllowedSite(3, "delegates to requests.loadFailed/failed which check Fatals.isFatal and rethrow fatals"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/KernelBatch.kt" to "decided") to
-            "calls statically imported Fatals.isFatal and abandons/rethrows on fatal errors",
+            AllowedSite(1, "calls statically imported Fatals.isFatal and abandons/rethrows on fatal errors"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/KernelBatch.kt" to "appendedOf") to
-            "delegates to appends.unknownOf which checks Fatals.isFatal and rethrows fatal errors",
+            AllowedSite(1, "delegates to appends.unknownOf which checks Fatals.isFatal and rethrows fatal errors"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/RequestCheck.kt" to "lookUp") to
-            "delegates to unknownLookup which checks Fatals.isFatal and rethrows fatal errors",
+            AllowedSite(1, "delegates to unknownLookup which checks Fatals.isFatal and rethrows fatal errors"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/RequestCheck.kt" to "beforeDeciding") to
-            "delegates to unknownLookup which checks Fatals.isFatal and rethrows fatal errors",
+            AllowedSite(1, "delegates to unknownLookup which checks Fatals.isFatal and rethrows fatal errors"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/RequestCheck.kt" to "decisive") to
-            "delegates to unknown which checks Fatals.isFatal and rethrows fatal errors",
+            AllowedSite(1, "delegates to unknown which checks Fatals.isFatal and rethrows fatal errors"),
         ("core/runtime/src/main/kotlin/me/ahoo/wow/runtime/health/NodeFatals.kt" to "quietly") to
-            "best-effort logging/observer/listener dispatch after the node is already recorded fatal",
+            AllowedSite(1, "best-effort logging/observer/listener dispatch after the node is already recorded fatal"),
         ("core/runtime/src/main/kotlin/me/ahoo/wow/runtime/log/PartitionAppendQueue.kt" to "commitAll") to
-            "completes every waiting caller's CompletableDeferred exceptionally so each caller observes the fatal",
-        ("core/runtime/src/main/kotlin/me/ahoo/wow/runtime/sink/SinkWrites.kt" to "writeBatch") to
-            "delegates to handleBatchFailure which checks NodeFatals.isFatal and delivers Written.failure to " +
-            "SinkSubscription.writeRun, which rethrows into AggregateLanes -> NodeFatals.record",
-        ("core/runtime/src/main/kotlin/me/ahoo/wow/runtime/sink/SinkWrites.kt" to "recordByRecord") to
-            "immediately returns Written(index, own) to SinkSubscription.writeRun, which checks NodeFatals.isFatal " +
-            "and rethrows into AggregateLanes -> NodeFatals.record",
+            AllowedSite(1, "completes every waiting caller's CompletableDeferred exceptionally with the failure"),
         ("edge/client/src/main/kotlin/me/ahoo/wow/client/HttpTransport.kt" to "withRetries") to
-            "delegates to OpenOutcome.endedBy which checks Fatals.isFatal and rethrows fatal errors",
+            AllowedSite(1, "delegates to OpenOutcome.endedBy which checks Fatals.isFatal and rethrows fatal errors"),
         ("edge/http/src/main/kotlin/me/ahoo/wow/http/bff/FederatedDatasetBff.kt" to "relay") to
-            "removed by M3-B",
+            AllowedSite(2, "pending edge fatal-guard hardening: BFF upstream relay catches failure before 503"),
         ("edge/http/src/main/kotlin/me/ahoo/wow/http/internal/ClusterTransport.kt" to "open") to
-            "removed by M3-B",
+            AllowedSite(2, "pending edge fatal-guard unification onto Fatals.fatalIn across cluster transports"),
         ("edge/http/src/main/kotlin/me/ahoo/wow/http/internal/ClusterTransport.kt" to "post") to
-            "removed by M3-B",
+            AllowedSite(2, "pending edge fatal-guard unification onto Fatals.fatalIn across cluster transports"),
         ("migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/Blocking.kt" to "blockingUse") to
-            "attaches close failure via addSuppressed onto the outer failure which is immediately rethrown",
+            AllowedSite(1, "attaches close failure via addSuppressed onto the outer failure which is rethrown"),
+        ("migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/CheckpointLocks.kt" to "lock") to
+            AllowedSite(1, "closes channel through Closing.onFailure and immediately rethrows the failure"),
+        ("migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/CheckpointLocks.kt" to "releaseAll") to
+            AllowedSite(1, "rethrows cleanup failure when primary is null, else suppresses it onto primary"),
         ("query/query-tck/src/main/kotlin/me/ahoo/wow/query/tck/Divergences.kt" to "standard") to
-            "TCK test assertion helper converting known backend divergences into JUnit assumption aborts",
+            AllowedSite(1, "TCK test assertion helper converting known backend divergences into JUnit aborts"),
         ("test/test-spring-boot/src/main/kotlin/me/ahoo/wow/test/server/AssertRejected.kt" to "assertRejected") to
-            "test-kit assertion helper capturing any thrown error to fail the test with AssertionError",
+            AllowedSite(1, "test-kit assertion helper capturing any thrown error to fail the test with AssertionError"),
     )
 
-    /** Untyped `onErrorResume` sites scheduled to be fixed or explicitly justified. */
-    val ALLOWED_ON_ERROR_RESUME: Map<Pair<String, String>, String> = mapOf(
+    /** Untyped `onErrorResume` sites pending fatal-guard hardening or explicitly justified. */
+    val ALLOWED_ON_ERROR_RESUME: Map<Pair<String, String>, AllowedSite> = mapOf(
         (
             "platform/console-relay/src/main/kotlin/me/ahoo/wow/platform/console/ConsoleViewStoreRoutes.kt" to
                 "sendUpstream"
-            ) to "removed by M3-B",
+            ) to AllowedSite(1, "pending relay fatal-guard hardening: converts upstream relay error to 502"),
     )
 
-    /** Every broad `catch (…: Throwable)` that does not pass the guard (excluding [ALLOWED_CATCHES] unless [listedToo]). */
-    fun unlistedCatches(
+    /** Every unguarded broad `catch (…: Throwable)` outside exact [ALLOWED_CATCHES] counts. */
+    fun catchViolations(
         repositoryRoot: File,
         projects: List<WowProject> = PROJECTS,
-        listedToo: Boolean = false,
-    ): List<String> = kotlinMainSources(repositoryRoot, projects).flatMap { (path, code) ->
-        val fnByLine = enclosingFunctions(code)
-        CATCH_KEYWORD.findAll(code).mapNotNull { match ->
-            val openParen = code.indexOf('(', match.range.first)
-            val closeParen = balanced(code, openParen, '(', ')')
-            val header = code.substring(openParen + 1, closeParen)
-            val param = THROWABLE_PARAM.find(header) ?: return@mapNotNull null
-            val varName = param.groupValues[1]
-            val openBrace = code.indexOf('{', closeParen)
-            if (openBrace < 0) return@mapNotNull null
-            val closeBrace = balanced(code, openBrace, '{', '}')
-            val body = code.substring(openBrace, closeBrace + 1)
-            val guarded = rethrowsVar(body, varName) ||
-                FATALS_REF.containsMatchIn(body) ||
-                hasPriorRethrowingVmeCatch(code, match.range.first)
-            if (guarded) return@mapNotNull null
-            val line = lineNumber(code, match.range.first)
-            val fn = fnByLine[line - 1]
-            if (!listedToo && (path to fn) in ALLOWED_CATCHES) null else "$path:$line: $fn"
-        }.toList()
+        allowed: Map<Pair<String, String>, AllowedSite> = ALLOWED_CATCHES,
+    ): List<String> = compareCounts(unguardedCatchCounts(repositoryRoot, projects), allowed, "broad catch")
+
+    /** Every untyped `onErrorResume` outside exact [ALLOWED_ON_ERROR_RESUME] counts. */
+    fun onErrorResumeViolations(
+        repositoryRoot: File,
+        projects: List<WowProject> = PROJECTS,
+        allowed: Map<Pair<String, String>, AllowedSite> = ALLOWED_ON_ERROR_RESUME,
+    ): List<String> = compareCounts(unguardedOnErrorResumeCounts(repositoryRoot, projects), allowed, "onErrorResume")
+
+    /** Counts unguarded broad `catch (…: Throwable)` clauses by `(relativePath, enclosingFunction)`. */
+    fun unguardedCatchCounts(
+        repositoryRoot: File,
+        projects: List<WowProject> = PROJECTS,
+    ): Map<Pair<String, String>, Int> {
+        val counts = LinkedHashMap<Pair<String, String>, Int>()
+        for ((path, code) in kotlinMainSources(repositoryRoot, projects)) {
+            val fnByLine = enclosingFunctions(code)
+            val hasStaticIsFatal = STATIC_IS_FATAL_IMPORT.containsMatchIn(code) ||
+                KERNEL_PACKAGE.containsMatchIn(code)
+            for (match in CATCH_KEYWORD.findAll(code)) {
+                val key = unguardedCatchKey(code, path, fnByLine, hasStaticIsFatal, match.range.first) ?: continue
+                counts[key] = (counts[key] ?: 0) + 1
+            }
+        }
+        return counts
     }
 
-    /** Every untyped `onErrorResume` without a fatal check (excluding [ALLOWED_ON_ERROR_RESUME] unless [listedToo]). */
-    fun unlistedOnErrorResume(
+    /** Counts unguarded untyped `onErrorResume` calls by `(relativePath, enclosingFunction)`. */
+    fun unguardedOnErrorResumeCounts(
         repositoryRoot: File,
         projects: List<WowProject> = PROJECTS,
-        listedToo: Boolean = false,
-    ): List<String> = kotlinMainSources(repositoryRoot, projects).flatMap { (path, code) ->
-        val fnByLine = enclosingFunctions(code)
-        ON_ERROR_RESUME.findAll(code).mapNotNull { match ->
-            if (isGuardedOnErrorResume(code, match.range.last + 1)) return@mapNotNull null
-            val line = lineNumber(code, match.range.first)
-            val fn = fnByLine[line - 1]
-            if (!listedToo && (path to fn) in ALLOWED_ON_ERROR_RESUME) null else "$path:$line: $fn"
-        }.toList()
+    ): Map<Pair<String, String>, Int> {
+        val counts = LinkedHashMap<Pair<String, String>, Int>()
+        for ((path, code) in kotlinMainSources(repositoryRoot, projects)) {
+            val fnByLine = enclosingFunctions(code)
+            for (match in ON_ERROR_RESUME.findAll(code)) {
+                if (isGuardedOnErrorResume(code, match.range.last + 1)) continue
+                val line = lineNumber(code, match.range.first)
+                val key = path to fnByLine[line - 1]
+                counts[key] = (counts[key] ?: 0) + 1
+            }
+        }
+        return counts
+    }
+
+    private fun unguardedCatchKey(
+        code: String,
+        path: String,
+        fnByLine: List<String>,
+        hasStaticIsFatal: Boolean,
+        catchStart: Int,
+    ): Pair<String, String>? {
+        val openParen = code.indexOf('(', catchStart)
+        val closeParen = balanced(code, openParen, '(', ')')
+        val header = code.substring(openParen + 1, closeParen)
+        val param = THROWABLE_PARAM.find(header) ?: return null
+        val varName = param.groupValues[1]
+        val openBrace = code.indexOf('{', closeParen)
+        if (openBrace < 0) return null
+        val closeBrace = balanced(code, openBrace, '{', '}')
+        val body = code.substring(openBrace, closeBrace + 1)
+        val guarded = unconditionallyRethrows(body, varName) ||
+            hasFatalGuard(body, hasStaticIsFatal) ||
+            hasPriorRethrowingVmeCatch(code, catchStart)
+        if (guarded) return null
+        val line = lineNumber(code, catchStart)
+        return path to fnByLine[line - 1]
+    }
+
+    private fun compareCounts(
+        actual: Map<Pair<String, String>, Int>,
+        allowed: Map<Pair<String, String>, AllowedSite>,
+        kind: String,
+    ): List<String> {
+        val violations = ArrayList<String>()
+        for ((key, count) in actual) {
+            val expected = allowed[key]?.count ?: 0
+            if (count != expected) {
+                violations += "${key.first} (${key.second}): $count $kind(es), expected $expected"
+            }
+        }
+        for ((key, site) in allowed) {
+            if (key !in actual) {
+                violations += "${key.first} (${key.second}): 0 $kind(es), stale allowlist expects ${site.count}"
+            }
+        }
+        return violations.sorted()
+    }
+
+    private fun hasFatalGuard(body: String, hasStaticIsFatal: Boolean): Boolean {
+        if (FATAL_RECORD.containsMatchIn(body)) return true
+        val checksFatal = FATAL_CHECK.containsMatchIn(body) ||
+            (hasStaticIsFatal && STATIC_IS_FATAL.containsMatchIn(body))
+        return checksFatal && THROW_KEYWORD.containsMatchIn(body)
     }
 
     private fun isGuardedOnErrorResume(code: String, start: Int): Boolean {
@@ -154,32 +234,50 @@ object BroadCatchRules {
         if (cursor < code.length && code[cursor] == '(') {
             val closeParen = balanced(code, cursor, '(', ')')
             val args = code.substring(cursor + 1, closeParen)
-            if ("::class" in args || "Class" in args || FATALS_REF.containsMatchIn(args)) {
+            if (isNonFatalClassArgument(args) || FATAL_CHECK.containsMatchIn(args)) {
                 return true
             }
             cursor = skipWhitespace(code, closeParen + 1)
         }
         if (cursor < code.length && code[cursor] == '{') {
             val closeBrace = balanced(code, cursor, '{', '}')
-            return FATALS_REF.containsMatchIn(code.substring(cursor, closeBrace + 1))
+            return FATAL_CHECK.containsMatchIn(code.substring(cursor, closeBrace + 1))
         }
         return false
     }
 
-    private fun skipWhitespace(code: String, from: Int): Int {
-        var i = from
-        while (i < code.length && code[i].isWhitespace()) i++
-        return i
+    private fun isNonFatalClassArgument(args: String): Boolean {
+        val firstArg = args.substringBefore(',').trim()
+        val match = CLASS_LITERAL.matchEntire(firstArg) ?: return false
+        return match.groupValues[1] !in FATAL_CLASS_NAMES
     }
 
-    private fun skipWhitespaceBackward(code: String, from: Int): Int {
-        var i = from
-        while (i >= 0 && code[i].isWhitespace()) i--
-        return i
+    /**
+     * Whether [body] (`{ ... }`) contains a top-level unconditional `throw <varName>` statement (not nested inside an
+     * `if`/`when`/lambda and not throwing a member call like `throw e.wrapped()`).
+     */
+    private fun unconditionallyRethrows(body: String, varName: String): Boolean {
+        if (varName == "_") return false
+        val inner = body.substring(1, body.length - 1)
+        val pattern = Regex("""^throw\s+${Regex.escape(varName)}(?!\s*[.?!(\[])(?:\b|$)""")
+        var braceDepth = 0
+        var parenDepth = 0
+        var stmtStart = 0
+        for (i in 0..inner.length) {
+            val ch = if (i < inner.length) inner[i] else '\n'
+            when {
+                ch == '{' -> braceDepth++
+                ch == '}' -> braceDepth--
+                ch == '(' -> parenDepth++
+                ch == ')' -> parenDepth--
+                braceDepth == 0 && parenDepth == 0 && (ch == '\n' || ch == ';') -> {
+                    if (pattern.containsMatchIn(inner.substring(stmtStart, i).trim())) return true
+                    stmtStart = i + 1
+                }
+            }
+        }
+        return false
     }
-
-    private fun rethrowsVar(body: String, varName: String): Boolean =
-        varName != "_" && Regex("""\bthrow\s+${Regex.escape(varName)}\b""").containsMatchIn(body)
 
     /** Walks backward across preceding `catch (...) { ... }` clauses on the same `try` for a rethrowing VME catch. */
     private fun hasPriorRethrowingVmeCatch(code: String, catchStart: Int): Boolean {
@@ -187,7 +285,7 @@ object BroadCatchRules {
         while (true) {
             val previous = previousCatchClause(code, scan) ?: return false
             val vme = VME_PARAM.find(previous.header)
-            if (vme != null && rethrowsVar(previous.body, vme.groupValues[1])) {
+            if (vme != null && unconditionallyRethrows(previous.body, vme.groupValues[1])) {
                 return true
             }
             scan = previous.catchStart
@@ -205,13 +303,26 @@ object BroadCatchRules {
         if (closeParen < 0 || code[closeParen] != ')') return null
         val openParen = balancedBackward(code, closeParen, '(', ')')
         if (openParen < 0) return null
-        val prefix = code.substring((openParen - 20).coerceAtLeast(0), openParen)
-        if (!CATCH_TRAILER.containsMatchIn(prefix)) return null
+        val prefixStart = (openParen - 20).coerceAtLeast(0)
+        val prefix = code.substring(prefixStart, openParen)
+        val catchMatch = CATCH_TRAILER.find(prefix) ?: return null
         return CatchClause(
-            catchStart = openParen - "catch".length,
+            catchStart = prefixStart + catchMatch.range.first,
             header = code.substring(openParen + 1, closeParen),
             body = code.substring(openBrace, closeBrace + 1),
         )
+    }
+
+    private fun skipWhitespace(code: String, from: Int): Int {
+        var i = from
+        while (i < code.length && code[i].isWhitespace()) i++
+        return i
+    }
+
+    private fun skipWhitespaceBackward(code: String, from: Int): Int {
+        var i = from
+        while (i >= 0 && code[i].isWhitespace()) i--
+        return i
     }
 
     private fun enclosingFunctions(code: String): List<String> {

@@ -237,16 +237,15 @@ internal class SnapshotWrites(
     private suspend fun saved(writes: List<Write>, marks: StoreCallMarks?): List<SnapshotSaveOutcome> = try {
         val snapshots = writes.map { it.snapshot }
         if (marks == null) store.saveAll(snapshots) else withContext(marks) { store.saveAll(snapshots) }
-    } catch (unavailable: StorageUnavailableException) {
-        // The leader's own cancellation puts the batch back (ensureActive); anything else is the store's failure.
-        currentCoroutineContext().ensureActive()
-        writes.map { SnapshotSaveOutcome.Failed(unavailable) }
-    } catch (failure: Exception) {
-        currentCoroutineContext().ensureActive()
-        if (writes.size > 1) alone(writes) else listOf(SnapshotSaveOutcome.Failed(failure))
     } catch (failure: Throwable) {
         Fatals.fatalIn(failure)?.let { throw it }
-        writes.map { SnapshotSaveOutcome.Failed(failure) }
+        // The leader's own cancellation puts the batch back (ensureActive); anything else is the store's failure.
+        currentCoroutineContext().ensureActive()
+        when (failure) {
+            is StorageUnavailableException -> writes.map { SnapshotSaveOutcome.Failed(failure) }
+            is Exception -> if (writes.size > 1) alone(writes) else listOf(SnapshotSaveOutcome.Failed(failure))
+            else -> writes.map { SnapshotSaveOutcome.Failed(failure) }
+        }
     }
 
     /** Each of [writes] saved alone, as it asks or after the batch's call failed: a failure is then the snapshot's own. */

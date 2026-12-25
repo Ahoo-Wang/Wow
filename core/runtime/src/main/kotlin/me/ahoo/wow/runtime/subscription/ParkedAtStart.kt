@@ -190,9 +190,9 @@ internal class ParkedAtStart(
                         throw cancelled
                     }
                 } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
-                    probe.result.completeExceptionally(failure)
-                    Fatals.fatalIn(failure)?.let { fatal ->
-                        cancelPendingProbe(fatal)
+                    val fatal = Fatals.fatalIn(failure)
+                    probe.result.completeExceptionally(fatal ?: failure)
+                    if (fatal != null) {
                         throw fatal
                     }
                 }

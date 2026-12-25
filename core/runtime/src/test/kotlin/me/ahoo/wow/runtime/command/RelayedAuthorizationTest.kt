@@ -186,8 +186,9 @@ class RelayedAuthorizationTest {
                 val accepted = sales.gateway.execute(reserve(wait = WaitPlan.ACCEPTED))
                 accepted.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
                 val line = "Command ${accepted.commandId} (stock.item.Reserve) on ${ITEM.ref(TENANT, "i")} is " +
-                    "refused: ${DENIAL.code} ${DENIAL.message}"
+                    "refused: ${DENIAL.code}."
                 eventually { line in logged.messages }
+                logged.messages.joinToString("\n").assert().doesNotContain(DENIAL.message)
             }
             topics.messages(COMMANDS).assert().hasSize(3)
             stock.decided.assert().isEmpty()

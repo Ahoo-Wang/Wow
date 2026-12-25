@@ -373,7 +373,7 @@ class CommandIntake internal constructor(
         error: ErrorInfo,
         cause: Throwable? = null,
     ): HandledEntry = settleRefused(wire, at, error, cause) {
-        logger.warn { "Command ${wire.id} (${wire.type}) on ${wire.ref} is refused: ${error.code} ${error.message}" }
+        logger.warn { "Command ${wire.id} (${wire.type}) on ${wire.ref} is refused: ${error.code}." }
         wait?.takeUnless { it.expiredAt(clock.millis()) }
             ?.let { coordinator.signal(it, wire.refused(error, clock.millis())) }
         receipts.rejected(wire, error, null)

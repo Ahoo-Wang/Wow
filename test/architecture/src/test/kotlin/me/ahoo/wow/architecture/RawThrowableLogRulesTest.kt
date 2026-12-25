@@ -18,18 +18,18 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
-/** Per-file counts of raw-throwable logger calls may only shrink ([RawThrowableLogRules]). */
+/** Exact per-file ratchet of raw-throwable logger calls ([RawThrowableLogRules]). */
 class RawThrowableLogRulesTest {
     private val repositoryRoot: File =
         File(requireNotNull(System.getProperty(REPOSITORY_ROOT)) { "System property $REPOSITORY_ROOT is not set." })
 
     @Test
-    fun `main sources should not add or increase raw-throwable logger calls`() {
+    fun `main sources should match the exact raw-throwable logger baseline`() {
         RawThrowableLogRules.violations(repositoryRoot).assert().isEmpty()
     }
 
     @Test
-    fun `raw-throwable logger calls should be counted accurately and fail on growth while allowing shrinkage`(
+    fun `raw-throwable logger calls should handle strings, chars, System Logger, setCause, and KSP`(
         @TempDir root: File,
     ) {
         val project = WowProject("sample", "sample")
@@ -45,25 +45,47 @@ class RawThrowableLogRulesTest {
                         logger.warn(e) { "raw lambda" }
                         logger.debug(e, msg)
                         logger.atError {
-                            message = "raw fluent"
+                            message = "unexpected '}' and '\"'"
                             cause = e
                         }
+                        logger.log(System.Logger.Level.DEBUG, "failed '\"'", e)
+                        logger.atWarn().setCause(e).log("fluent")
                     }
                     fun good(e: Throwable) {
                         logger.warn(e.redacted()) { "redacted lambda" }
                         logger.warn(null) { "null throwable" }
                         logger.warn { "no throwable" }
                         logger.atError {
-                            message = "redacted fluent"
+                            message = "redacted '}' fluent"
                             cause = e.redacted()
                         }
+                        logger.atWarn().setCause(e.redacted()).log("fluent redacted")
                     }
                 }
                 """.trimIndent(),
             )
         }
+        val kspFile = "sample/src/main/kotlin/me/ahoo/wow/sample/KspSample.kt"
+        File(root, kspFile).writeText(
+            """
+            package me.ahoo.wow.sample
+            import com.google.devtools.ksp.processing.KSPLogger
+            class KspSample(private val logger: KSPLogger) {
+                fun diagnose(symbol: Any) { logger.error("diagnostic", symbol) }
+            }
+            """.trimIndent(),
+        )
+        RawThrowableLogRules.counts(root, listOf(project)).assert().isEqualTo(mapOf(klogFile to 5))
+    }
+
+    @Test
+    fun `raw-throwable logger rules should count SLF4J calls and enforce an exact baseline ratchet`(
+        @TempDir root: File,
+    ) {
+        val project = WowProject("sample", "sample")
         val slf4jFile = "sample/src/main/kotlin/me/ahoo/wow/sample/Slf4jSample.kt"
         File(root, slf4jFile).apply {
+            parentFile.mkdirs()
             writeText(
                 """
                 package me.ahoo.wow.sample
@@ -72,24 +94,23 @@ class RawThrowableLogRulesTest {
                     private val log = LoggerFactory.getLogger(Slf4jSample::class.java)
                     fun calls(id: String, e: Throwable) {
                         log.error("Failed for {}.", id, e)
-                        log.error("Failed for {}.", id, e.redacted())
+                        log.warn("Bare placeholder {}", e)
+                        log.error("Failed for '\"' {}.", id, e.redacted())
                         log.warn("No throwable for {}.", id)
                     }
                 }
                 """.trimIndent(),
             )
         }
-
-        val counted = RawThrowableLogRules.counts(root, listOf(project))
-        counted.assert().isEqualTo(mapOf(klogFile to 3, slf4jFile to 1))
-
-        // Growing above ceiling or adding an unlisted file is caught.
-        RawThrowableLogRules.violations(root, listOf(project), mapOf(klogFile to 2)).assert().containsExactly(
-            "$klogFile: 3 raw-throwable log call(s), max allowed is 2",
-            "$slf4jFile: 1 raw-throwable log call(s), max allowed is 0",
+        RawThrowableLogRules.violations(root, listOf(project), mapOf(slf4jFile to 2)).assert().isEmpty()
+        RawThrowableLogRules.violations(root, listOf(project), mapOf(slf4jFile to 1, "sample/Removed.kt" to 1))
+            .assert().containsExactly(
+                "sample/Removed.kt: 0 raw-throwable log call(s), remove stale baseline entry (1)",
+                "$slf4jFile: 2 raw-throwable log call(s), max allowed is 1",
+            )
+        RawThrowableLogRules.violations(root, listOf(project), mapOf(slf4jFile to 3)).assert().containsExactly(
+            "$slf4jFile: 2 raw-throwable log call(s), tighten baseline from 3",
         )
-        // Shrinking below ceiling passes.
-        RawThrowableLogRules.violations(root, listOf(project), mapOf(klogFile to 5, slf4jFile to 2)).assert().isEmpty()
     }
 
     private companion object {

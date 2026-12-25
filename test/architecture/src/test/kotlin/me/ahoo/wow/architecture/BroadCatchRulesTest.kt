@@ -24,32 +24,16 @@ class BroadCatchRulesTest {
         File(requireNotNull(System.getProperty(REPOSITORY_ROOT)) { "System property $REPOSITORY_ROOT is not set." })
 
     @Test
-    fun `main sources should have no unguarded broad catch or untyped onErrorResume outside the allowlist`() {
-        BroadCatchRules.unlistedCatches(repositoryRoot).assert().isEmpty()
-        BroadCatchRules.unlistedOnErrorResume(repositoryRoot).assert().isEmpty()
+    fun `main sources should match the exact allowlist for broad catches and untyped onErrorResume`() {
+        BroadCatchRules.catchViolations(repositoryRoot).assert().isEmpty()
+        BroadCatchRules.onErrorResumeViolations(repositoryRoot).assert().isEmpty()
     }
 
     @Test
-    fun `every allowlisted broad catch and onErrorResume should still exist in the repository`() {
-        val foundCatches = BroadCatchRules.unlistedCatches(repositoryRoot, listedToo = true)
-            .map { it.substringBefore(":") to it.substringAfterLast(": ") }
-            .toSet()
-        (BroadCatchRules.ALLOWED_CATCHES.keys - foundCatches).assert()
-            .describedAs("Stale ALLOWED_CATCHES entries no longer matching any broad catch")
-            .isEmpty()
-
-        val foundOnErrorResume = BroadCatchRules.unlistedOnErrorResume(repositoryRoot, listedToo = true)
-            .map { it.substringBefore(":") to it.substringAfterLast(": ") }
-            .toSet()
-        (BroadCatchRules.ALLOWED_ON_ERROR_RESUME.keys - foundOnErrorResume).assert()
-            .describedAs("Stale ALLOWED_ON_ERROR_RESUME entries no longer matching any untyped onErrorResume")
-            .isEmpty()
-    }
-
-    @Test
-    fun `broad catches and untyped onErrorResume should be caught unless guarded`(@TempDir root: File) {
+    fun `broad catches should reject bypasses and accept real guards`(@TempDir root: File) {
         val project = WowProject("sample", "sample")
-        File(root, "sample/src/main/kotlin/me/ahoo/wow/sample/Catches.kt").apply {
+        val file = "sample/src/main/kotlin/me/ahoo/wow/sample/Catches.kt"
+        File(root, file).apply {
             parentFile.mkdirs()
             writeText(
                 """
@@ -59,31 +43,73 @@ class BroadCatchRulesTest {
                     // catch (e: Throwable) { } in comment and "onErrorResume { }" in string
                     fun badSwallow() = try { work() } catch (e: Throwable) { log(e) }
                     fun badWrap() = try { work() } catch (e: Throwable) { throw RuntimeException(e) }
-                    fun badNonRethrowingVme() = try {
-                        work()
-                    } catch (e: VirtualMachineError) {
-                        log(e)
-                    } catch (_: Throwable) {
-                        null
-                    }
+                    fun badWrappedCall() = try { work() } catch (e: Throwable) { throw e.wrapped() }
+                    fun badConditionalRethrow() = try { work() } catch (e: Throwable) { if (e is IllegalStateException) throw e; null }
+                    fun badIncidentalFatals() = try { work() } catch (e: Throwable) { val ignored = NodeFatals.NONE; null }
+                    fun badQualifiedAndBacktick() = try { work() } catch (`e`: java.lang.Throwable) { log(`e`) }
+                    fun badNonRethrowingVme() = try { work() } catch (e: VirtualMachineError) { log(e) } catch (_: Throwable) { null }
                     fun goodRethrow() = try { work() } catch (e: Throwable) { log(e); throw e }
                     fun goodFatals() = try { work() } catch (e: Throwable) { Fatals.fatalIn(e)?.let { throw it }; null }
                     fun goodNodeFatals() = try { work() } catch (e: Throwable) { if (NodeFatals.isFatal(e)) throw e }
-                    fun goodVme() = try { work() } catch (e: VirtualMachineError) { throw e } catch (_: Throwable) { null }
+                    fun goodMultiClauseVme() = try { work() } catch (e: VirtualMachineError) { throw e } catch (e: CancellationException) { throw e } catch (_: Throwable) { null }
+                }
+                """.trimIndent(),
+            )
+        }
+        BroadCatchRules.catchViolations(root, listOf(project), emptyMap()).assert().containsExactly(
+            "$file (badConditionalRethrow): 1 broad catch(es), expected 0",
+            "$file (badIncidentalFatals): 1 broad catch(es), expected 0",
+            "$file (badNonRethrowingVme): 1 broad catch(es), expected 0",
+            "$file (badQualifiedAndBacktick): 1 broad catch(es), expected 0",
+            "$file (badSwallow): 1 broad catch(es), expected 0",
+            "$file (badWrap): 1 broad catch(es), expected 0",
+            "$file (badWrappedCall): 1 broad catch(es), expected 0",
+        )
+        BroadCatchRules.catchViolations(
+            root,
+            listOf(project),
+            mapOf(
+                (file to "badSwallow") to BroadCatchRules.AllowedSite(2, "stale higher count"),
+                (file to "missingFn") to BroadCatchRules.AllowedSite(1, "stale missing fn"),
+            ),
+        ).assert().contains(
+            "$file (badSwallow): 1 broad catch(es), expected 2",
+            "$file (missingFn): 0 broad catch(es), stale allowlist expects 1",
+        )
+    }
+
+    @Test
+    fun `untyped or fatal-typed onErrorResume should be caught while non-fatal typed or guarded ones pass`(
+        @TempDir root: File,
+    ) {
+        val project = WowProject("sample", "sample")
+        val file = "sample/src/main/kotlin/me/ahoo/wow/sample/Resumes.kt"
+        File(root, file).apply {
+            parentFile.mkdirs()
+            writeText(
+                """
+                package me.ahoo.wow.sample
+
+                class Resumes {
                     fun badResume() = mono().onErrorResume { fallback() }
+                    fun badClassSubstring() = mono().onErrorResume({ e -> log(e.javaClass.name); fallback() })
+                    fun badClassRef() = mono().onErrorResume(FallbackClass::recover)
+                    fun badThrowableClass() = mono().onErrorResume(Throwable::class.java) { fallback() }
+                    fun badErrorClass() = mono().onErrorResume(Error::class.java) { fallback() }
+                    fun badVmeClass() = mono().onErrorResume(VirtualMachineError::class.java) { fallback() }
                     fun goodTypedResume() = mono().onErrorResume(IllegalStateException::class.java) { fallback() }
                     fun goodFatalResume() = mono().onErrorResume { Fatals.fatalIn(it)?.let { f -> err(f) } ?: fallback() }
                 }
                 """.trimIndent(),
             )
         }
-        BroadCatchRules.unlistedCatches(root, listOf(project)).assert().containsExactly(
-            "sample/src/main/kotlin/me/ahoo/wow/sample/Catches.kt:5: badSwallow",
-            "sample/src/main/kotlin/me/ahoo/wow/sample/Catches.kt:6: badWrap",
-            "sample/src/main/kotlin/me/ahoo/wow/sample/Catches.kt:11: badNonRethrowingVme",
-        )
-        BroadCatchRules.unlistedOnErrorResume(root, listOf(project)).assert().containsExactly(
-            "sample/src/main/kotlin/me/ahoo/wow/sample/Catches.kt:18: badResume",
+        BroadCatchRules.onErrorResumeViolations(root, listOf(project), emptyMap()).assert().containsExactly(
+            "$file (badClassRef): 1 onErrorResume(es), expected 0",
+            "$file (badClassSubstring): 1 onErrorResume(es), expected 0",
+            "$file (badErrorClass): 1 onErrorResume(es), expected 0",
+            "$file (badResume): 1 onErrorResume(es), expected 0",
+            "$file (badThrowableClass): 1 onErrorResume(es), expected 0",
+            "$file (badVmeClass): 1 onErrorResume(es), expected 0",
         )
     }
 

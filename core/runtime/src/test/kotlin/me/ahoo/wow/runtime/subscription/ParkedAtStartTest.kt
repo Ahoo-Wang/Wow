@@ -380,7 +380,7 @@ class ParkedAtStartTest {
                 ): Set<SubscriptionId> {
                     entered.complete(Unit)
                     gate.await()
-                    throw oom
+                    throw IllegalStateException("wrapped probe failure", oom)
                 }
             }
             try {

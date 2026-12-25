@@ -16,21 +16,25 @@ package me.ahoo.wow.architecture
 import java.io.File
 
 /**
- * Freezes per-file counts of logger calls that pass a raw (unredacted) throwable so raw throwable logging may only
- * shrink across main Kotlin sources. Use `failure.redacted()` (`me.ahoo.wow.spi.redacted`) or log only class, code,
- * and identity instead of passing raw throwables to loggers.
+ * Freezes exact per-file counts of logger calls that pass a raw (unredacted) throwable across main Kotlin sources so
+ * raw throwable logging may only shrink (when a file shrinks, tighten its entry in [MAX_RAW_THROWABLE_LOGS] so it can
+ * never silently regress back up). Use `failure.redacted()` (`me.ahoo.wow.spi.redacted`) or log only class, code, and
+ * identity instead of passing raw throwables to loggers.
  */
 object RawThrowableLogRules {
     val PROJECTS: List<WowProject> = ArchitectureRules.MODULES + ArchitectureRules.PLATFORM_SERVERS
 
     private const val LOGGER_ID = """(?:[A-Za-z_]\w*(?:[Ll]og(?:ger)?|Audit)|log|logger|LOG|LOGGER|accepting|audit)"""
     private val LOG_CALL = Regex("""\b$LOGGER_ID\s*\.\s*(?:trace|debug|info|warn|error)\s*\(""")
+    private val SYS_LOG_CALL = Regex("""\b$LOGGER_ID\s*\.\s*log\s*\(""")
     private val AT_LOG_CALL = Regex("""\b$LOGGER_ID\s*\.\s*at(?:Trace|Debug|Info|Warn|Error)\s*\{""")
+    private val SET_CAUSE_CALL = Regex("""\.setCause\s*\(""")
     private val CAUSE_ASSIGN = Regex("""\bcause\s*=\s*([^\n;]+)""")
+    private val BARE_THROWABLE_NAME = Regex("""^(?:e|ex|err|error|failure|cause|thrown|exception|throwable|t)$""")
 
     /**
-     * Per-file ceiling of raw-throwable logger calls across [PROJECTS]. Counts may only shrink; adding a new file or
-     * increasing any file's count fails the architecture gate.
+     * Exact per-file baseline of raw-throwable logger calls across [PROJECTS]. Any growth or unlisted file fails the
+     * gate; any reduction must tighten this baseline so removed calls cannot creep back in.
      */
     val MAX_RAW_THROWABLE_LOGS: Map<String, Int> = mapOf(
         "backends/clickhouse/src/main/kotlin/me/ahoo/wow/clickhouse/ClickHouseServerVersion.kt" to 1,
@@ -56,8 +60,6 @@ object RawThrowableLogRules {
         "backends/postgres/src/main/kotlin/me/ahoo/wow/postgres/snapshot/PostgresSnapshotStore.kt" to 1,
         "backends/postgres/src/main/kotlin/me/ahoo/wow/postgres/subscription/PinnedLeaseConnection.kt" to 2,
         "backends/postgres/src/main/kotlin/me/ahoo/wow/postgres/subscription/PostgresLeaseStore.kt" to 3,
-        "compiler/compiler/src/main/kotlin/me/ahoo/wow/compiler/model/ModelSymbolProcessor.kt" to 5,
-        "compiler/compiler/src/main/kotlin/me/ahoo/wow/compiler/model/aggregate/AggregateIdResolver.kt" to 1,
         "core/kernel/src/main/kotlin/me/ahoo/wow/kernel/Appends.kt" to 2,
         "core/kernel/src/main/kotlin/me/ahoo/wow/kernel/AttemptScope.kt" to 2,
         "core/kernel/src/main/kotlin/me/ahoo/wow/kernel/KernelBatch.kt" to 3,
@@ -122,6 +124,7 @@ object RawThrowableLogRules {
         "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/wait/LocalExecution.kt" to 6,
         "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/wait/RelayedSends.kt" to 2,
         "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/wait/WaitCoordinator.kt" to 2,
+        "core/spi/src/main/kotlin/me/ahoo/wow/spi/observation/CompositeObserver.kt" to 1,
         "edge/http/src/main/kotlin/me/ahoo/wow/http/PeerReadRoutes.kt" to 1,
         "edge/http/src/main/kotlin/me/ahoo/wow/http/bff/FederatedDatasetBff.kt" to 2,
         "edge/http/src/main/kotlin/me/ahoo/wow/http/internal/HttpSignalSender.kt" to 1,
@@ -163,26 +166,43 @@ object RawThrowableLogRules {
             if (count > 0) file.relativeTo(repositoryRoot).invariantSeparatorsPath to count else null
         }.toMap()
 
-    /** Files whose raw-throwable logger count exceeds [ceilings] (or is absent from [ceilings]). */
+    /** Files whose raw-throwable logger count does not equal [baseline] (either grew or needs tightening). */
     fun violations(
         repositoryRoot: File,
         projects: List<WowProject> = PROJECTS,
-        ceilings: Map<String, Int> = MAX_RAW_THROWABLE_LOGS,
-    ): List<String> = counts(repositoryRoot, projects).mapNotNull { (path, count) ->
-        val max = ceilings[path] ?: 0
-        if (count > max) "$path: $count raw-throwable log call(s), max allowed is $max" else null
+        baseline: Map<String, Int> = MAX_RAW_THROWABLE_LOGS,
+    ): List<String> {
+        val actual = counts(repositoryRoot, projects)
+        val result = ArrayList<String>()
+        for ((path, count) in actual) {
+            val expected = baseline[path] ?: 0
+            if (count > expected) {
+                result += "$path: $count raw-throwable log call(s), max allowed is $expected"
+            } else if (count < expected) {
+                result += "$path: $count raw-throwable log call(s), tighten baseline from $expected"
+            }
+        }
+        for ((path, expected) in baseline) {
+            if (path !in actual) {
+                result += "$path: 0 raw-throwable log call(s), remove stale baseline entry ($expected)"
+            }
+        }
+        return result.sorted()
     }
 
     internal fun countInSource(raw: String): Int {
+        // KSP compiler diagnostics (`KSPLogger.error(msg, symbol)`) take a KSNode, never a Throwable.
+        if ("com.google.devtools.ksp.processing.KSPLogger" in raw) return 0
         val code = stripComments(raw)
         val isSlf4j = "org.slf4j.LoggerFactory" in raw || "org.slf4j.Logger" in raw
-        val directCount = LOG_CALL.findAll(code).count { isRawLogCall(code, it.range.first, isSlf4j) }
-        return directCount + countAtLogCauses(code)
+        val direct = LOG_CALL.findAll(code).count { isRawLogCall(code, it.range.first, isSlf4j) }
+        val systemLog = SYS_LOG_CALL.findAll(code).count { isRawSystemLogCall(code, it.range.first) }
+        return direct + systemLog + countAtLogCauses(code) + countSetCauseCalls(code)
     }
 
     private fun isRawLogCall(code: String, start: Int, isSlf4j: Boolean): Boolean {
         val openParen = code.indexOf('(', start)
-        val closeParen = balancedParen(code, openParen)
+        val closeParen = balanced(code, openParen, '(', ')')
         val args = splitArgs(code.substring(openParen + 1, closeParen).trim())
         if (args.isEmpty()) return false
         var after = closeParen + 1
@@ -196,17 +216,33 @@ object RawThrowableLogRules {
         }
     }
 
+    private fun isRawSystemLogCall(code: String, start: Int): Boolean {
+        val openParen = code.indexOf('(', start)
+        val closeParen = balanced(code, openParen, '(', ')')
+        val args = splitArgs(code.substring(openParen + 1, closeParen).trim())
+        return args.size >= 3 && isRawThrowable(args.last())
+    }
+
     private fun isRawSlf4jArgs(args: List<String>): Boolean {
         if (args.size < 2) return false
         val placeholders = if ('"' in args[0]) countPlaceholders(args[0]) else 0
-        return args.size - 1 > placeholders && isRawThrowable(args.last())
+        val last = args.last()
+        return (args.size - 1 > placeholders && isRawThrowable(last)) ||
+            (args.size - 1 == placeholders && BARE_THROWABLE_NAME.matches(last))
     }
 
     private fun countAtLogCauses(code: String): Int = AT_LOG_CALL.findAll(code).sumOf { match ->
         val openBrace = code.indexOf('{', match.range.first)
-        val closeBrace = balancedBrace(code, openBrace)
+        val closeBrace = balanced(code, openBrace, '{', '}')
         val body = code.substring(openBrace, closeBrace + 1)
         CAUSE_ASSIGN.findAll(body).count { isRawThrowable(it.groupValues[1].trim()) }
+    }
+
+    private fun countSetCauseCalls(code: String): Int = SET_CAUSE_CALL.findAll(code).count { match ->
+        val openParen = code.indexOf('(', match.range.first)
+        val closeParen = balanced(code, openParen, '(', ')')
+        val arg = code.substring(openParen + 1, closeParen).trim()
+        arg.isNotEmpty() && isRawThrowable(arg)
     }
 
     private fun isRawThrowable(expr: String): Boolean = expr != "null" && !expr.endsWith(".redacted()")
@@ -221,37 +257,37 @@ object RawThrowableLogRules {
         return hits
     }
 
-    private fun balancedParen(text: String, openIndex: Int): Int {
-        var depth = 0
-        var inString = false
-        var i = openIndex
-        while (i < text.length) {
-            val ch = text[i]
-            if (inString) {
-                if (ch == '\\' && i + 1 < text.length) {
-                    i += 2
-                    continue
-                }
-                if (ch == '"') inString = false
-            } else {
-                when (ch) {
-                    '"' -> inString = true
-                    '(' -> depth++
-                    ')' -> if (--depth == 0) return i
-                }
-            }
-            i++
+    /** Advances past a triple-quoted string, quoted string, or char literal starting at [index], or returns [index]. */
+    private fun advanceLiteral(text: String, index: Int): Int = when {
+        text.startsWith("\"\"\"", index) -> {
+            val end = text.indexOf("\"\"\"", index + 3)
+            if (end >= 0) end + 3 else text.length
         }
-        return text.lastIndex
+        text[index] == '"' || text[index] == '\'' -> {
+            val quote = text[index]
+            var i = index + 1
+            while (i < text.length && text[i] != quote) {
+                i += if (text[i] == '\\' && i + 1 < text.length) 2 else 1
+            }
+            if (i < text.length) i + 1 else text.length
+        }
+        else -> index
     }
 
-    private fun balancedBrace(text: String, openIndex: Int): Int {
+    private fun balanced(text: String, openIndex: Int, open: Char, close: Char): Int {
         var depth = 0
-        for (i in openIndex until text.length) {
-            when (text[i]) {
-                '{' -> depth++
-                '}' -> if (--depth == 0) return i
+        var i = openIndex
+        while (i < text.length) {
+            val next = advanceLiteral(text, i)
+            if (next != i) {
+                i = next
+                continue
             }
+            when (text[i]) {
+                open -> depth++
+                close -> if (--depth == 0) return i
+            }
+            i++
         }
         return text.lastIndex
     }
@@ -260,40 +296,29 @@ object RawThrowableLogRules {
         val result = ArrayList<String>()
         val current = StringBuilder()
         var depth = 0
-        var inString = false
         var i = 0
         while (i < argText.length) {
+            val next = advanceLiteral(argText, i)
+            if (next != i) {
+                current.append(argText, i, next)
+                i = next
+                continue
+            }
             val ch = argText[i]
-            if (inString) {
-                current.append(ch)
-                if (ch == '\\' && i + 1 < argText.length) {
-                    current.append(argText[i + 1])
-                    i += 2
-                    continue
+            when {
+                ch == '(' || ch == '[' || ch == '{' -> {
+                    depth++
+                    current.append(ch)
                 }
-                if (ch == '"') inString = false
-            } else {
-                when (ch) {
-                    '"' -> {
-                        inString = true
-                        current.append(ch)
-                    }
-                    '(', '[', '{' -> {
-                        depth++
-                        current.append(ch)
-                    }
-                    ')', ']', '}' -> {
-                        depth--
-                        current.append(ch)
-                    }
-                    ',' -> if (depth == 0) {
-                        result += current.toString().trim()
-                        current.clear()
-                    } else {
-                        current.append(ch)
-                    }
-                    else -> current.append(ch)
+                ch == ')' || ch == ']' || ch == '}' -> {
+                    depth--
+                    current.append(ch)
                 }
+                ch == ',' && depth == 0 -> {
+                    result += current.toString().trim()
+                    current.clear()
+                }
+                else -> current.append(ch)
             }
             i++
         }
@@ -302,7 +327,7 @@ object RawThrowableLogRules {
         return result.filter { it.isNotEmpty() }
     }
 
-    /** Strips line and block comments while keeping string literals intact for SLF4J placeholder counting. */
+    /** Strips line and block comments while keeping string and char literals intact. */
     private fun stripComments(source: String): String {
         val out = StringBuilder(source.length)
         var i = 0
@@ -310,8 +335,11 @@ object RawThrowableLogRules {
             i = when {
                 source.startsWith("//", i) -> skipLineComment(source, i, out)
                 source.startsWith("/*", i) -> skipBlockComment(source, i, out)
-                source.startsWith("\"\"\"", i) -> copyRawString(source, i, out)
-                source[i] == '"' -> copyQuotedString(source, i, out)
+                source.startsWith("\"\"\"", i) || source[i] == '"' || source[i] == '\'' -> {
+                    val next = advanceLiteral(source, i)
+                    out.append(source, i, next)
+                    next
+                }
                 else -> {
                     out.append(source[i])
                     i + 1
@@ -351,39 +379,6 @@ object RawThrowableLogRules {
                     i++
                 }
             }
-        }
-        return i
-    }
-
-    private fun copyRawString(source: String, start: Int, out: StringBuilder): Int {
-        out.append("\"\"\"")
-        var i = start + 3
-        while (i < source.length && !source.startsWith("\"\"\"", i)) {
-            out.append(source[i])
-            i++
-        }
-        if (i < source.length) {
-            out.append("\"\"\"")
-            i += 3
-        }
-        return i
-    }
-
-    private fun copyQuotedString(source: String, start: Int, out: StringBuilder): Int {
-        out.append('"')
-        var i = start + 1
-        while (i < source.length && source[i] != '"') {
-            if (source[i] == '\\' && i + 1 < source.length) {
-                out.append(source[i]).append(source[i + 1])
-                i += 2
-            } else {
-                out.append(source[i])
-                i++
-            }
-        }
-        if (i < source.length) {
-            out.append('"')
-            i++
         }
         return i
     }

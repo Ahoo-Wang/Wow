@@ -61,4 +61,20 @@ class RedactionTest {
             node.message.assert().isEqualTo(IllegalStateException::class.java.name)
         }
     }
+
+    @Test
+    fun `redacted reads the root cause getter only once`() {
+        var reads = 0
+        val inner = IllegalArgumentException("secret")
+        val root = object : RuntimeException("root-secret") {
+            override val cause: Throwable?
+                get() {
+                    reads++
+                    return inner
+                }
+        }
+        val copy = root.redacted()
+        reads.assert().isEqualTo(1)
+        copy.cause!!.message.assert().isEqualTo(IllegalArgumentException::class.java.name)
+    }
 }

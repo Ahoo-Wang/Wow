@@ -143,7 +143,7 @@ me.ahoo.wow.kernel.UnreadableEventException: event 'shop.order.Placed' revision 
 Descriptions come only from:
 1. **`FailureDescriber` beans** (built-in for Jackson, JDBC, MongoDB, Kafka, ClickHouse; register your own Spring beans for custom client exceptions using structured `FailureDescription` fields — never free text).
 2. **Caller-facing messages** (`WowProblemException` and domain rejections, which must never contain sensitive values).
-3. **Class name alone** for all other exceptions (class names and stack traces are recorded in the node's logs without echoing raw message values on redacted paths).
+3. **Class name alone** for all other exceptions (parked-handler failure details remain in the node's private logs, while rejection, extension-failure, and query logs omit raw exception messages).
 
 Because custom application exceptions are recorded by class name alone, create dedicated exception classes named after what failed instead of throwing generic `IllegalStateException`s:
 
