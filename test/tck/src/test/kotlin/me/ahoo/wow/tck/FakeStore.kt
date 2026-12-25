@@ -317,6 +317,12 @@ internal class FakeStore(
                     .mapValues { (_, entries) -> entries.map { (key, at) -> Checkpoint.of(key.first, key.second, at) } }
                     .filterValues { it.isNotEmpty() }
                     .mapKeys { (each, _) -> each.incarnation }
+
+            override suspend fun services(group: String): Set<String> =
+                storage.checkpoints
+                    .filter { (each, entries) -> each.group.name == group && entries.isNotEmpty() }
+                    .keys
+                    .mapTo(HashSet()) { it.group.service }
         },
     )
 

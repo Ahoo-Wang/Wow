@@ -1818,6 +1818,7 @@ public abstract interface class me/ahoo/wow/spi/subscription/CheckpointStore {
 	public abstract fun listByIncarnation (Lme/ahoo/wow/spi/subscription/LeaseGroup;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun loadCheckpoint (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun saveAll (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun services (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class me/ahoo/wow/spi/subscription/FailureClass : java/lang/Enum {

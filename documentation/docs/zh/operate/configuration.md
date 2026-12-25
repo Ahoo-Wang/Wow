@@ -71,11 +71,11 @@ Kubernetes 为名为 `wow-<分组>` 的 Service 给 pod 的变量不受检查（
 
 ## 哪些必须在各节点间一致 {#what-must-match-across-nodes}
 
-一个服务的节点组成一个集群，所以有些设置必须在每个节点上相同，并且只能按参考所说的方式改变：
+一个服务的节点组成一个集群，所以有些设置必须在每个节点上相同：
 
-- 服务的名字：`spring.application.name`，设置了 `wow.service` 时则是 `wow.service`。它就是服务的构建给它的名字（`wow { service }`）：用 Wow 的 Gradle 插件构建的节点以别的名字运行时拒绝启动，并指明要改的键。不用这个插件构建的节点不带构建的名字，它的名字也不受检查（[在已有服务中引入 Wow](../start/existing-project)）。
+- 服务的名字：`spring.application.name`，设置了 `wow.service` 时则是 `wow.service`。它就是服务的构建给它的名字（`wow { service }`）：用 Wow 的 Gradle 插件构建的节点以别的名字运行时拒绝启动，并指明要改的键。服务在它的存储上启动过一次之后，名字就固定不变，哪怕还没有事件：检查点和停放的聚合都存在这个名字下。以别的名字启动的节点找不到自己的检查点，会拒绝启动，并指明订阅组和持有它们的服务；在配置和构建里都保留旧名字。不用这个插件构建的节点不带构建的名字，也就没有名字可比较（[在已有服务中引入 Wow](../start/existing-project)）。
 - `wow.log.partitions`：能整除 4,096 的 2 的幂（默认 64），日志在服务首次启动建成之后就固定不变，哪怕还没有条目。在首次部署之前选定。
-- 存储以及每个聚合类型的放置：`wow.backend`、`wow.stores`、`wow.log.store`、`wow.snapshot.*`、`wow.aggregates.*.log`。
+- 存储以及每个聚合类型的放置：`wow.backend`、`wow.stores`、`wow.log.store`、`wow.snapshot.*`、`wow.aggregates.*.log`，只按[配置参考](../reference/configuration)所说的方式改变。
 
 ## Wow 推导出的值 {#what-wow-derives}
 
