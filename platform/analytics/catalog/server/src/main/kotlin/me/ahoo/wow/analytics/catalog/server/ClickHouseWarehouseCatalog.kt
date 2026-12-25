@@ -14,7 +14,6 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import com.clickhouse.client.api.Client
-import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
@@ -32,6 +31,7 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.clickhouse.ClickHouseMetadata
 import me.ahoo.wow.clickhouse.DistributedFinal
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalog
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
@@ -56,7 +56,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   it ([catalogRows]).
  *
  * Each statement's result is read as `JSONEachRow` on [Dispatchers.IO], under settings that keep the ClickHouse user's
- * profile from leaving rows out, answering earlier ones or writing them otherwise ([READ]): a row left out may be the
+ * profile from leaving rows out, answering earlier ones or writing them otherwise
+ * ([ClickHouseCatalogProtocol.READ_SETTINGS]): a row left out may be the
  * one that says an access policy decides a table's rows.
  */
 @OptIn(InternalWowApi::class)
@@ -144,11 +145,8 @@ class ClickHouseWarehouseCatalog(
         val engineFull = info.text("engine_full")
         val comment = info.text("comment")
         val (readMode, readProblem) = readModeOf(database, table, engine, engineFull, comment)
-        val columns = rows(
-            "SELECT name, type FROM system.columns WHERE database = {database:String} AND table = {table:String} " +
-                "ORDER BY position",
-            parameters,
-        ).map { SourceColumn(it.text("name"), it.text("type")) }
+        val columns = rows(ClickHouseMetadata.COLUMNS_SQL, parameters)
+            .map { SourceColumn(it.text("name"), it.text("type")) }
         return WarehouseTable(database, table, info.text("uuid"), engine, columns, readMode, readProblem)
     }
 
@@ -176,11 +174,8 @@ class ClickHouseWarehouseCatalog(
         val backingMeta = if (scanned != null) {
             scanned[database to backing]?.let { it.engine to it.engineFull }
         } else {
-            rows(
-                "SELECT engine, engine_full FROM system.tables " +
-                    "WHERE database = {database:String} AND name = {table:String}",
-                mapOf("database" to database, "table" to backing),
-            ).firstOrNull()?.let { it.text("engine") to it.text("engine_full") }
+            rows(ClickHouseMetadata.TABLE_ENGINE_SQL, ClickHouseMetadata.tableParams(database, backing))
+                .firstOrNull()?.let { it.text("engine") to it.text("engine_full") }
         }
         val sinkFormat = ClickHouseSinkSchema.hasFormat(comment)
         if (backingMeta == null) {
@@ -214,19 +209,12 @@ class ClickHouseWarehouseCatalog(
         engineFull: String,
         scanned: Map<Pair<String, String>, ScannedTableMeta>?,
     ): Pair<TableReadMode, String?> {
-        val local = if (engine == DistributedFinal.DISTRIBUTED) {
-            DistributedFinal.localTarget(database, engineFull)?.let { (localDb, localTable) ->
-                scanned?.get(localDb to localTable)?.let { it.engine to it.sortingKey }
-                    ?: rows(
-                        "SELECT engine, sorting_key FROM system.tables " +
-                            "WHERE database = {database:String} AND name = {table:String}",
-                        mapOf("database" to localDb, "table" to localTable),
-                    ).firstOrNull()?.let { it.text("engine") to it.text("sorting_key") }
-            }
-        } else {
-            null
+        val verdict = ClickHouseMetadata.resolveReadVerdict(database, engine, engineFull) { localDb, localTable ->
+            scanned?.get(localDb to localTable)?.let { ClickHouseMetadata.LocalTableMeta(it.engine, it.sortingKey) }
+                ?: rows(ClickHouseMetadata.LOCAL_ENGINE_SQL, ClickHouseMetadata.tableParams(localDb, localTable))
+                    .firstOrNull()?.let(ClickHouseMetadata::decodeLocalMeta)
         }
-        return when (val verdict = DistributedFinal.evaluate(engine, engineFull, local?.first, local?.second)) {
+        return when (verdict) {
             DistributedFinal.Verdict.Direct -> TableReadMode.DIRECT to null
             DistributedFinal.Verdict.Final -> TableReadMode.FINAL to null
             is DistributedFinal.Verdict.Unsupported -> TableReadMode.UNSUPPORTED to verdict.reason
@@ -269,8 +257,7 @@ class ClickHouseWarehouseCatalog(
                 tablesByDb[database]?.add(tableInfoOf(database, row, scannedMeta))
             }
             if (engine == DISTRIBUTED_ENGINE) {
-                ClickHouseWarehouseSpreads.spreadOf(database, name, row.text("engine_full"), unreadDefinitions)
-                    ?.let(spreads::add)
+                spreadOf(database, name, row.text("engine_full"))?.let(spreads::add)
             }
         }
         databases.forEach { database -> updateCatalogPresence(database, database in catalogDatabases) }
@@ -306,16 +293,20 @@ class ClickHouseWarehouseCatalog(
         ClickHouseWarehouseSpreads.sameRows(WarehouseTableName(database, table), spreads(), databases)
 
     private suspend fun spreads(): List<WarehouseSpread> = rows(
-        "SELECT database, name, engine_full FROM system.tables " +
-            "WHERE engine = '$DISTRIBUTED_ENGINE' AND database IN {databases:Array(String)} ORDER BY database, name",
+        ClickHouseMetadata.DISTRIBUTED_TABLES_SQL,
         mapOf("databases" to databases),
     ).mapNotNull { row ->
-        ClickHouseWarehouseSpreads.spreadOf(
-            row.text("database"),
-            row.text("name"),
-            row.text("engine_full"),
-            unreadDefinitions,
-        )
+        spreadOf(row.text("database"), row.text("name"), row.text("engine_full"))
+    }
+
+    private fun spreadOf(database: String, name: String, engineFull: String): WarehouseSpread? {
+        val local = DistributedFinal.localTarget(
+            database = database,
+            engineFull = engineFull,
+            emptyDatabase = database,
+            allowMacroChars = true,
+        )?.let { (localDb, localTable) -> WarehouseTableName(localDb, localTable) }
+        return ClickHouseWarehouseSpreads.spreadOf(WarehouseTableName(database, name), local, unreadDefinitions)
     }
 
     private suspend fun queryCatalogRows(
@@ -472,8 +463,7 @@ class ClickHouseWarehouseCatalog(
     }
 
     private suspend fun rows(sql: String, parameters: Map<String, Any>): List<JsonNode> = withContext(Dispatchers.IO) {
-        val settings = QuerySettings().setFormat(ClickHouseFormat.JSONEachRow)
-        READ.forEach { (name, value) -> settings.serverSetting(name, value) }
+        val settings = ClickHouseCatalogProtocol.querySettings(ClickHouseFormat.JSONEachRow)
         client.query(sql, parameters, settings).awaitResponse().use { response ->
             response.inputStream.bufferedReader().lineSequence().filter(String::isNotBlank).map(json::readTree).toList()
         }
@@ -509,9 +499,6 @@ class ClickHouseWarehouseCatalog(
 
         /** How long a database's `wow_catalog` existence and trustworthiness check stays cached. */
         val DEFAULT_METADATA_TTL: Duration = Duration.ofMinutes(5)
-
-        /** Profile-hardening settings applied to every metadata and `wow_catalog` read. */
-        internal val READ: Map<String, String> = ClickHouseCatalogProtocol.READ_SETTINGS
         private val json: JsonMapper = JsonMapper.builder().build()
         private val logger = KotlinLogging.logger {}
 

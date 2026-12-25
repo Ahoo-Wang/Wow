@@ -30,11 +30,10 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.clickhouse.ClickHouseFailures
+import me.ahoo.wow.clickhouse.ClickHouseMetadata
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
-import me.ahoo.wow.clickhouse.DistributedFinal
 import me.ahoo.wow.clickhouse.FinalReads
 import me.ahoo.wow.clickhouse.awaitResponse
-import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import me.ahoo.wow.clickhouse.sink.ClickHouseSql
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
@@ -76,7 +75,11 @@ internal class ClickHouseExecutor(
     private val killTimeoutMillis: Long = KILL_TIMEOUT_MILLIS,
 ) {
     @Suppress("TooGenericExceptionCaught") // Any failure of the statement is translated, then rethrown.
-    fun rows(statement: ClickHouseStatement, timeout: Duration? = null): Flow<ObjectNode> = flow {
+    fun rows(
+        statement: ClickHouseStatement,
+        timeout: Duration? = null,
+        extraSettings: Map<String, String> = emptyMap(),
+    ): Flow<ObjectNode> = flow {
         val queryId = UUID.randomUUID().toString()
         coroutineScope {
             val finished = AtomicBoolean(false)
@@ -94,7 +97,7 @@ internal class ClickHouseExecutor(
                 val response = client.query(
                     statement.sql,
                     statement.parameters,
-                    querySettings(queryId, timeout)
+                    querySettings(queryId, timeout, extraSettings)
                 ).awaitResponse()
                 response.use { open ->
                     open.inputStream.bufferedReader().lineSequence().filter(String::isNotBlank).forEach { line ->
@@ -138,7 +141,7 @@ internal class ClickHouseExecutor(
 
     /** Reads ClickHouse's server version string via `SELECT version() AS version`. */
     suspend fun serverVersion(): String? =
-        all(ClickHouseStatement(ClickHouseServerVersion.VERSION_QUERY)).firstOrNull()?.get("version")?.stringValue()
+        metadataAll(ClickHouseServerVersion.VERSION_QUERY, emptyMap()).firstOrNull()?.get("version")?.stringValue()
 
     /**
      * Whether [database].[name] exists according to `EXISTS TABLE`. Unlike `system.tables` (which silently omits
@@ -182,42 +185,21 @@ internal class ClickHouseExecutor(
 
     /** Reads the engine, full engine definition, and columns of a table or view; one that does not exist is unavailable. */
     suspend fun table(database: String, name: String): ClickHouseTable {
-        val parameters = mapOf<String, Any>("database" to database, "table" to name)
-        val tableRow = all(
-            ClickHouseStatement(
-                "SELECT engine, engine_full FROM system.tables WHERE database = {database:String} AND name = {table:String}",
-                parameters,
-            ),
-        ).firstOrNull()
+        val parameters = ClickHouseMetadata.tableParams(database, name)
+        val tableRow = metadataAll(ClickHouseMetadata.TABLE_ENGINE_SQL, parameters).firstOrNull()
             ?: throw ClickHouseTableMissingException(database, name)
         val engine = tableRow.get("engine").stringValue()
         val engineFull = tableRow.get("engine_full")?.stringValue().orEmpty()
-        val localTarget = localTargetOf(database, engine, engineFull)
-        val columns = all(
-            ClickHouseStatement(
-                "SELECT name, type FROM system.columns WHERE database = {database:String} AND table = {table:String} " +
-                    "ORDER BY position",
-                parameters,
-            ),
-        ).map { ClickHouseColumn(it.get("name").stringValue(), it.get("type").stringValue()) }
-        return ClickHouseTable(database, name, engine, columns, engineFull, localTarget?.first, localTarget?.second)
+        val local = ClickHouseMetadata.resolveLocalTarget(database, engine, engineFull) { localDb, localTable ->
+            metadataAll(ClickHouseMetadata.LOCAL_ENGINE_SQL, ClickHouseMetadata.tableParams(localDb, localTable))
+                .firstOrNull()?.let(ClickHouseMetadata::decodeLocalMeta)
+        }
+        val columns = metadataAll(ClickHouseMetadata.COLUMNS_SQL, parameters).map(ClickHouseMetadata::decodeColumn)
+        return ClickHouseTable(database, name, engine, columns, engineFull, local?.engine, local?.sortingKey)
     }
 
-    /**
-     * When [engine] is `Distributed` and its local target table exists on this node, reads that local table's
-     * `(engine, sorting_key)`; returns null when the local table is absent or its definition cannot be resolved.
-     */
-    private suspend fun localTargetOf(database: String, engine: String, engineFull: String): Pair<String, String>? {
-        if (engine != DistributedFinal.DISTRIBUTED) return null
-        val (localDb, localTable) = DistributedFinal.localTarget(database, engineFull) ?: return null
-        val row = all(
-            ClickHouseStatement(
-                "SELECT engine, sorting_key FROM system.tables WHERE database = {database:String} AND name = {table:String}",
-                mapOf<String, Any>("database" to localDb, "table" to localTable),
-            ),
-        ).firstOrNull() ?: return null
-        return row.get("engine").stringValue() to row.get("sorting_key")?.stringValue().orEmpty()
-    }
+    private suspend fun metadataAll(sql: String, parameters: Map<String, Any>): List<ObjectNode> =
+        rows(ClickHouseStatement(sql, parameters), extraSettings = ClickHouseMetadata.READ_SETTINGS).toList()
 
     @Suppress("TooGenericExceptionCaught") // Best-effort server kill: never mask cancellation or leak out of watcher.
     private fun kill(queryId: String) {
@@ -236,11 +218,16 @@ internal class ClickHouseExecutor(
         }
     }
 
-    private fun querySettings(queryId: String, timeout: Duration?): QuerySettings = QuerySettings()
+    private fun querySettings(
+        queryId: String,
+        timeout: Duration?,
+        extraSettings: Map<String, String> = emptyMap(),
+    ): QuerySettings = QuerySettings()
         .setFormat(ClickHouseFormat.JSONEachRow)
         .setQueryId(queryId)
         .apply {
-            val all = OUTPUT_SETTINGS + settings + FinalReads.SETTINGS + DATE_SETTINGS + timeoutSettings(timeout)
+            val all = OUTPUT_SETTINGS + settings + FinalReads.SETTINGS + DATE_SETTINGS +
+                timeoutSettings(timeout) + extraSettings
             all.forEach { (name, value) -> serverSetting(name, value) }
             networkTimeoutMillis(timeout)?.let { setNetworkTimeout(it, ChronoUnit.MILLIS) }
         }

@@ -14,7 +14,6 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import com.clickhouse.client.api.Client
-import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +23,9 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompiler
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouse
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.clickhouse.ClickHouseMetadata
+import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
 import me.ahoo.wow.spi.json.WowJson
 
 /**
@@ -33,6 +35,7 @@ import me.ahoo.wow.spi.json.WowJson
  * needs `CREATE DATABASE`, `CREATE VIEW` and `DROP VIEW` on the datasets' database, and `SELECT` on the sources the
  * views read.
  */
+@OptIn(InternalWowApi::class)
 class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse {
     override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> {
         execute("CREATE DATABASE IF NOT EXISTS ${quote(artifact.database)}")
@@ -76,9 +79,8 @@ class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse 
     }
 
     private suspend fun columns(database: String, view: String): List<SourceColumn> = rows(
-        "SELECT name, type FROM system.columns WHERE database = {database:String} AND table = {view:String} " +
-            "ORDER BY position",
-        mapOf("database" to database, "view" to view),
+        ClickHouseMetadata.COLUMNS_SQL,
+        ClickHouseMetadata.tableParams(database, view),
     ).map { SourceColumn(it["name"].asString(), it["type"].asString()) }
 
     private suspend fun rows(
@@ -87,7 +89,7 @@ class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse 
         format: ClickHouseFormat = ClickHouseFormat.JSONEachRow,
     ) = withContext(Dispatchers.IO) {
         try {
-            val settings = QuerySettings().setFormat(format)
+            val settings = ClickHouseCatalogProtocol.querySettings(format)
             client.query(sql, parameters, settings).awaitResponse().use { response ->
                 response.inputStream.bufferedReader().lineSequence().filter(String::isNotBlank)
                     .map { WowJson.mapper.readTree(it) }

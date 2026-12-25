@@ -37,13 +37,10 @@ internal object ClickHouseWarehouseSpreads {
     private val logger = KotlinLogging.logger {}
 
     fun spreadOf(
-        database: String,
-        name: String,
-        engineFull: String,
+        whole: WarehouseTableName,
+        local: WarehouseTableName?,
         unreadDefinitions: MutableSet<String>,
     ): WarehouseSpread? {
-        val whole = WarehouseTableName(database, name)
-        val local = DistributedTable.localOf(whole.database, engineFull)
         if (local == null && unreadDefinitions.add("${whole.database}.${whole.table}")) {
             logger.warn {
                 "The catalog cannot tell which table ${whole.database}.${whole.table} is over: what a wow_catalog row says " +

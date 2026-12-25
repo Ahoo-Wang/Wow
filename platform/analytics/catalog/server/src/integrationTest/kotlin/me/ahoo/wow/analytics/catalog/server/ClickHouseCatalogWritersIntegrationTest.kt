@@ -16,6 +16,8 @@ package me.ahoo.wow.analytics.catalog.server
 import com.clickhouse.client.api.Client
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
@@ -24,6 +26,7 @@ import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.TimeUnit
 
 /** What the catalog reads of a `wow_catalog` that several accounts write, on a server that may create accounts. */
+@OptIn(InternalWowApi::class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ClickHouseCatalogWritersIntegrationTest {
     private val container =
@@ -154,7 +157,7 @@ class ClickHouseCatalogWritersIntegrationTest {
         // Every mode the server knows is sent.
         val modes = client.queryAll("SELECT name FROM system.settings WHERE name LIKE '%overflow_mode%'")
             .map { it.getString("name") }
-        ClickHouseWarehouseCatalog.READ.keys.assert().containsAll(modes)
+        ClickHouseCatalogProtocol.READ_SETTINGS.keys.assert().containsAll(modes)
     }
 
     private companion object {

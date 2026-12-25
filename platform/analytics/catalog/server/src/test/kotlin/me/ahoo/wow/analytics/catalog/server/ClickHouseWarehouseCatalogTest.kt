@@ -91,6 +91,8 @@ class ClickHouseWarehouseCatalogTest {
                 "engine = 'Distributed'" in sql -> responseOf(
                     listOf(
                         spread("a", "whole", "Distributed('c', 'a', 'part')"),
+                        spread("a", "empty_db", "Distributed('c', '', 'part')"),
+                        spread("a", "braced", "Distributed('c', 'a', 'part{1}')"),
                         spread("a", "far", "Distributed('c', 'outside', 'part')"),
                         spread("a", "odd", "Distributed('c', concat('a', 'b'), 'part')"),
                         spread("b", "whole", "Distributed('c', 'a', 'part')"),
@@ -104,13 +106,24 @@ class ClickHouseWarehouseCatalogTest {
         val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("a", "b"))
 
         catalog.sameRows("a", "part").assert()
-            .containsExactlyInAnyOrder(WarehouseTableName("a", "whole"), WarehouseTableName("b", "whole"))
+            .containsExactlyInAnyOrder(
+                WarehouseTableName("a", "whole"),
+                WarehouseTableName("a", "empty_db"),
+                WarehouseTableName("b", "whole"),
+            )
+        catalog.sameRows("a", "part{1}").assert().containsExactly(WarehouseTableName("a", "braced"))
         catalog.sameRows("b", "whole").assert()
-            .containsExactlyInAnyOrder(WarehouseTableName("a", "part"), WarehouseTableName("a", "whole"))
+            .containsExactlyInAnyOrder(
+                WarehouseTableName("a", "part"),
+                WarehouseTableName("a", "whole"),
+                WarehouseTableName("a", "empty_db"),
+            )
         // One over a table the catalog does not read, and one whose definition it cannot read, are linked to none.
         catalog.sameRows("a", "far").assert().isEmpty()
         catalog.sameRows("a", "odd").assert().isEmpty()
-        catalog.catalogChanges("a").assert().isEqualTo(mapOf("part" to "t1|7", "whole" to "part=t1|7"))
+        catalog.catalogChanges("a").assert().isEqualTo(
+            mapOf("part" to "t1|7", "whole" to "part=t1|7", "empty_db" to "part=t1|7"),
+        )
     }
 
     @Test

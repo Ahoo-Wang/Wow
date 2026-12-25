@@ -133,17 +133,23 @@ class InternalOptInTest {
         private const val CATALOG_WAREHOUSE =
             "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
                 "ClickHouseWarehouseCatalog.kt"
+        private const val CATALOG_DATASET_WAREHOUSE =
+            "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
+                "ClickHouseDatasetWarehouse.kt"
         private const val CATALOG_INSERTER =
             "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
                 "CatalogInserterWatcher.kt"
 
         /**
-         * The analytics catalog server's ClickHouse readers consume the internal `wow_catalog` wire protocol owned by
-         * `wow-clickhouse` so table/column/trust/SQL definitions live in one place rather than being duplicated.
+         * The analytics catalog server's ClickHouse readers consume the internal `wow_catalog` and `system.*` metadata
+         * protocol owned by `wow-clickhouse` so table/column/trust/SQL definitions live in one place rather than being
+         * duplicated.
          */
         val CATALOG_PROTOCOL_READERS: Map<String, String> = mapOf(
             "$CATALOG_WAREHOUSE#ClickHouseWarehouseCatalog" to
                 "reads wow_catalog rows and metadata through wow-clickhouse's ClickHouseCatalogProtocol",
+            "$CATALOG_DATASET_WAREHOUSE#ClickHouseDatasetWarehouse" to
+                "reads dataset view columns through wow-clickhouse's ClickHouseMetadata and ClickHouseCatalogProtocol",
             "$CATALOG_INSERTER#CatalogInserterWatcher" to
                 "audits wow_catalog INSERT grants through wow-clickhouse's ClickHouseCatalogProtocol",
         )

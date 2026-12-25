@@ -20,6 +20,7 @@ import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.clickhouse.ClickHouseMetadata
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
 import me.ahoo.wow.clickhouse.DistributedFinal
 import me.ahoo.wow.clickhouse.FinalReads
@@ -114,31 +115,31 @@ internal class ClientStatements(
 
     override suspend fun columns(database: String, name: String): List<ClickHouseColumn> = dispatcher.clickhouse {
         client.queryAll(
-            "SELECT name, type, default_kind, comment FROM system.columns " +
-                "WHERE database = {database:String} AND table = {name:String} ORDER BY position",
-            mapOf<String, Any>("database" to database, "name" to name),
-        ).map {
-            val computed = it.getString("comment").takeIf { _ -> it.getString("default_kind") == MATERIALIZED }
-            ClickHouseColumn(it.getString("name"), it.getString("type"), computed)
-        }
+            ClickHouseMetadata.DETAILED_COLUMNS_SQL,
+            ClickHouseMetadata.tableParams(database, name),
+            METADATA_QUERY_SETTINGS,
+        ).map(ClickHouseMetadata::decodeDetailedColumn)
     }
 
     override suspend fun uuid(database: String, name: String): String? = dispatcher.clickhouse {
         client.queryAll(
-            "SELECT toString(uuid) AS uuid FROM system.tables WHERE database = {database:String} AND name = {name:String}",
-            mapOf<String, Any>("database" to database, "name" to name),
+            ClickHouseMetadata.TABLE_UUID_SQL,
+            ClickHouseMetadata.tableParams(database, name),
+            METADATA_QUERY_SETTINGS,
         ).firstOrNull()?.getString("uuid")
     }
 
     override suspend fun comment(database: String, name: String): String? = dispatcher.clickhouse {
         client.queryAll(
-            "SELECT comment FROM system.tables WHERE database = {database:String} AND name = {name:String}",
-            mapOf<String, Any>("database" to database, "name" to name),
+            ClickHouseMetadata.TABLE_COMMENT_SQL,
+            ClickHouseMetadata.tableParams(database, name),
+            METADATA_QUERY_SETTINGS,
         ).firstOrNull()?.getString("comment")
     }
 
     override suspend fun serverVersion(): String? = dispatcher.clickhouse {
-        client.queryAll(ClickHouseServerVersion.VERSION_QUERY).firstOrNull()?.getString("version")
+        client.queryAll(ClickHouseServerVersion.VERSION_QUERY, METADATA_QUERY_SETTINGS)
+            .firstOrNull()?.getString("version")
     }
 
     override suspend fun stateRows(database: String, name: String, refs: Collection<AggregateRef>): List<ObjectNode> {
@@ -166,9 +167,9 @@ internal class ClientStatements(
 
     override suspend fun view(database: String, name: String): ClickHouseMaterializedView? = dispatcher.clickhouse {
         client.queryAll(
-            "SELECT engine, as_select, create_table_query FROM system.tables " +
-                "WHERE database = {database:String} AND name = {name:String}",
-            mapOf<String, Any>("database" to database, "name" to name),
+            ClickHouseMetadata.TABLE_VIEW_SQL,
+            ClickHouseMetadata.tableParams(database, name),
+            METADATA_QUERY_SETTINGS,
         ).firstOrNull()?.let {
             ClickHouseMaterializedView.of(
                 database = database,
@@ -214,10 +215,9 @@ internal class ClientStatements(
     private fun snapshotTables(database: String, names: List<String>): Map<String, SnapshotTableRow> {
         val result = LinkedHashMap<String, SnapshotTableRow>(names.size)
         client.queryAll(
-            "SELECT name, toString(uuid) AS uuid, comment, engine, engine_full, sorting_key, partition_key, " +
-                "as_select, create_table_query FROM system.tables " +
-                "WHERE database = {database:String} AND name IN {names:Array(String)}",
-            mapOf<String, Any>("database" to database, "names" to names),
+            ClickHouseMetadata.BATCH_SNAPSHOT_TABLES_SQL,
+            ClickHouseMetadata.tablesParams(database, names),
+            METADATA_QUERY_SETTINGS,
         ).forEach {
             val name = it.getString("name")
             result[name] = SnapshotTableRow(
@@ -239,14 +239,12 @@ internal class ClientStatements(
     private fun snapshotColumns(database: String, names: List<String>): Map<String, List<ClickHouseColumn>> {
         val result = LinkedHashMap<String, MutableList<ClickHouseColumn>>(names.size)
         client.queryAll(
-            "SELECT table, name, type, default_kind, comment FROM system.columns " +
-                "WHERE database = {database:String} AND table IN {names:Array(String)} ORDER BY table, position",
-            mapOf<String, Any>("database" to database, "names" to names),
+            ClickHouseMetadata.BATCH_COLUMNS_SQL,
+            ClickHouseMetadata.tablesParams(database, names),
+            METADATA_QUERY_SETTINGS,
         ).forEach {
-            val table = it.getString("table")
-            val computed = it.getString("comment").takeIf { _ -> it.getString("default_kind") == MATERIALIZED }
-            result.computeIfAbsent(table) { ArrayList() }
-                .add(ClickHouseColumn(it.getString("name"), it.getString("type"), computed))
+            result.computeIfAbsent(it.getString("table")) { ArrayList() }
+                .add(ClickHouseMetadata.decodeDetailedColumn(it))
         }
         return result
     }
@@ -270,9 +268,9 @@ internal class ClientStatements(
         }
         for ((localDb, localNames) in missingByDb) {
             client.queryAll(
-                "SELECT name, engine, engine_full, sorting_key, partition_key FROM system.tables " +
-                    "WHERE database = {database:String} AND name IN {names:Array(String)}",
-                mapOf<String, Any>("database" to localDb, "names" to localNames.toList()),
+                ClickHouseMetadata.BATCH_TABLE_STORAGE_SQL,
+                ClickHouseMetadata.tablesParams(localDb, localNames),
+                METADATA_QUERY_SETTINGS,
             ).forEach {
                 locals[localDb to it.getString("name")] = TableRow(
                     it.getString("engine"),
@@ -312,9 +310,9 @@ internal class ClientStatements(
     }
 
     private fun tableOf(database: String, name: String): TableRow? = client.queryAll(
-        "SELECT engine, engine_full, sorting_key, partition_key FROM system.tables " +
-            "WHERE database = {database:String} AND name = {name:String}",
-        mapOf<String, Any>("database" to database, "name" to name),
+        ClickHouseMetadata.TABLE_STORAGE_SQL,
+        ClickHouseMetadata.tableParams(database, name),
+        METADATA_QUERY_SETTINGS,
     ).firstOrNull()?.let {
         TableRow(
             it.getString("engine"),
@@ -331,7 +329,9 @@ internal class ClientStatements(
         const val MAX_PARTITIONS: String = "max_partitions_per_insert_block"
         const val SKIP_UNKNOWN_FIELDS: String = "input_format_skip_unknown_fields"
         const val IGNORE_UNKNOWN_TUPLE_KEYS: String = "input_format_json_ignore_unknown_keys_in_named_tuple"
-        private const val MATERIALIZED = "MATERIALIZED"
+
+        /** Profile-hardening settings applied to every `system.*` metadata query run by [ClientStatements]. */
+        internal val METADATA_QUERY_SETTINGS: QuerySettings = ClickHouseMetadata.querySettings()
 
         /** Maximum `(tenant_id, aggregate_id)` pairs queried per `SELECT ... FINAL` round-trip. */
         internal const val STATE_READ_BATCH: Int = 64

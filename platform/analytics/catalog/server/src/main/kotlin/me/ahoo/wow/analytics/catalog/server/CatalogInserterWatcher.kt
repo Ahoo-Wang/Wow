@@ -15,7 +15,6 @@ package me.ahoo.wow.analytics.catalog.server
 
 import com.clickhouse.client.api.Client
 import com.clickhouse.client.api.ServerException
-import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
@@ -141,9 +140,8 @@ class CatalogInserterWatcher(
 
     private suspend fun rows(sql: String, parameters: Map<String, Any> = emptyMap()): List<JsonNode> =
         withContext(Dispatchers.IO) {
-            val settings = QuerySettings().setFormat(ClickHouseFormat.JSONEachRow)
             // A profile that cut the list short would leave an account out.
-            ClickHouseCatalogProtocol.READ_SETTINGS.forEach { (name, value) -> settings.serverSetting(name, value) }
+            val settings = ClickHouseCatalogProtocol.querySettings(ClickHouseFormat.JSONEachRow)
             client.query(sql, parameters, settings).awaitResponse().use { response ->
                 response.inputStream.bufferedReader().lineSequence().filter(String::isNotBlank)
                     .map { WowJson.mapper.readTree(it) }.toList()
