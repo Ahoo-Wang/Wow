@@ -87,8 +87,9 @@ import kotlin.time.Duration.Companion.seconds
  *
  * Every command carries its request id (`Wow-Request-Id`, the request's or a new one, kept by every retry; over HTTP
  * it must be printable ASCII with no space at either end, else it is refused before anything is sent,
- * `wow.command.malformed`, #11023) and its expected version (`If-Match`). A problem the peer answers is a [CommandRejectedException] when the command was
- * rejected, a [me.ahoo.wow.api.problem.WowProblemException] otherwise, with the retry of its code; one a retry with the
+ * `wow.command.malformed`, #11023) and its expected version (`If-Match`). A problem the peer answers is a
+ * [CommandRejectedException] when the command was rejected, a [me.ahoo.wow.api.problem.WowProblemException] otherwise,
+ * with the retry of its code; one a retry with the same request id may get past is retried first, as the transport's
  * same request id may get past is retried first, as the transport's [RetryPolicy] says (never a 504). A connection that
  * cannot be made is `wow.peer.unavailable` once the retries are spent, one lost before the answer `wow.command.unknown`;
  * so is an answer too large to read, and a user-mode [stream] whose connection is lost after its head, that passes its
@@ -322,7 +323,7 @@ internal class HttpCommandClient(
     /**
      * The refusal of [request]'s explicit request id when `Wow-Request-Id` cannot carry it as given (#11023); null
      * when none was given or it is carried unchanged. Checked before [declaredOf] so not even a peer's Manifest is
-     * read, and without consuming any derived id index.
+     * read.
      */
     private fun uncarriedRequestIdOf(
         request: CommandRequest<*>,

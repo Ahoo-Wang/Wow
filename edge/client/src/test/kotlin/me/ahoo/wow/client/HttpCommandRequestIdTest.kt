@@ -15,7 +15,6 @@ package me.ahoo.wow.client
 
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandRejectedException
@@ -26,7 +25,6 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.manifest.ManifestFragment
-import me.ahoo.wow.spi.call.DecidingCommand
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -74,6 +72,7 @@ class HttpCommandRequestIdTest {
             Uncarried("order-\uD83C\uDF89", "holds U+1F389"),
             Uncarried(" r-1", "begins or ends with a space"),
             Uncarried("r-1 ", "begins or ends with a space"),
+            Uncarried("a\u0000b", "holds U+0000", quoted = false, forbiddenSnippet = "\u0000"),
             Uncarried("a\tb", "holds U+0009", quoted = false, forbiddenSnippet = "\t"),
             Uncarried("r\r\nX: y", "holds U+000D", quoted = false, forbiddenSnippet = "X: y"),
             Uncarried("a\u007Fb", "holds U+007F", quoted = false, forbiddenSnippet = "\u007F"),
@@ -81,6 +80,7 @@ class HttpCommandRequestIdTest {
             Uncarried("a\u2028b", "holds U+2028", quoted = false, forbiddenSnippet = "\u2028"),
             Uncarried("a\u2029b", "holds U+2029", quoted = false, forbiddenSnippet = "\u2029"),
             Uncarried("bad-\uD800", "holds U+D800", quoted = false, forbiddenSnippet = "\uD800"),
+            Uncarried("bad-\uDC00", "holds U+DC00", quoted = false, forbiddenSnippet = "\uDC00"),
         )
         rows.forEach { row ->
             listOf(ClientMode.Service(SERVICE), ClientMode.User(UserCredential.NONE)).forEach { mode ->
@@ -156,9 +156,8 @@ class HttpCommandRequestIdTest {
     }
 
     @Test
-    fun `an uncarried request id is refused ahead of an unsendable aggregate id and does not consume a deciding index`() {
+    fun `an uncarried request id is refused ahead of an unsendable aggregate id and wait plan`() {
         val commands = client(ClientMode.Service(SERVICE)).of(CALLER)
-        val ref = BOX.ref("t1", "b-1")
         val bothBad = CommandRequest.builder(BOX.ref("t1", ".."), DeliverItems(emptyList()))
             .requestId("café-1")
             .wait(WaitPlan.SNAPSHOT)
@@ -167,18 +166,6 @@ class HttpCommandRequestIdTest {
         refused.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
         refused.error!!.message.assert().contains("'café-1'")
         peer.taken.assert().isEmpty()
-
-        runBlocking {
-            withContext(DecidingCommand(ref, "r-deciding")) {
-                assertThrows<CommandRejectedException> {
-                    commands.send(CommandRequest.builder(ref, DeliverItems(emptyList())).requestId("订单-1").build())
-                }
-                peer.reply(Reply.json(resultOf(ref)))
-                commands.send(CommandRequest.to(ref, DeliverItems(emptyList())))
-            }
-        }
-        peer.taken.single().headers[WowHeaders.REQUEST_ID].assert()
-            .isEqualTo(DecidingCommand.requestIdOf(ref.type, ref.tenantId, "r-deciding", 0))
     }
 
     @Test

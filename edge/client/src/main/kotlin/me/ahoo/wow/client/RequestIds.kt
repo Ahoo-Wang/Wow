@@ -21,8 +21,9 @@ import java.util.Locale
  * `café-1` and `cafè-1` into one `caf?-1` on the wire), refuses characters outside Latin-1 with a raw header error,
  * and trims spaces at either end (turning ` r-1` and `r-1 ` into `r-1`).
  *
- * Checked by the HTTP client alone: in-process sends, the command topic and a saga's business keys
- * (`CommandRequest.requestId`, which the saga hashes into a `wow:` id) carry any non-blank text.
+ * Checked by the HTTP client alone: in-process sends and the command topic also take text outside ASCII within
+ * admission's limits (at most 256 characters, no unpaired UTF-16 surrogate, never starting with `wow:`), while a
+ * saga's business keys (`CommandRequest.requestId`, which the saga hashes into a `wow:` id) accept any non-blank text.
  */
 internal object RequestIds {
     /** Printable ASCII: space (`0x20`) through tilde (`0x7E`). */
