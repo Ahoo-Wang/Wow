@@ -122,10 +122,10 @@ class MongoSnapshotSchedulesTest {
             logger.addAppender(appender)
             try {
                 storeWith(listOf(snapshotDoc("o-1", 2, unknownType))).load(order.ref("t", "o-1")).assert().isNull()
-                MongoSnapshotStore.unknown.seen.assert().contains("schedules.type=mg_future_rule_101")
+                MongoSnapshotReads.unknown.seen.assert().contains("schedules.type=mg_future_rule_101")
 
                 storeWith(listOf(snapshotDoc("o-2", 2, unknownMisfire))).load(order.ref("t", "o-2")).assert().isNull()
-                MongoSnapshotStore.unknown.seen.assert().contains("schedules.misfire=mg_future_misfire_101")
+                MongoSnapshotReads.unknown.seen.assert().contains("schedules.misfire=mg_future_misfire_101")
 
                 storeWith(listOf(snapshotDoc("o-3", 2, malformed))).load(order.ref("t", "o-3")).assert().isNull()
                 storeWith(listOf(snapshotDoc("o-4", 2, nonDoc))).load(order.ref("t", "o-4")).assert().isNull()
@@ -159,6 +159,6 @@ class MongoSnapshotSchedulesTest {
             loaded.keys.assert().containsExactly(order.ref("t", "o-1"), order.ref("t", "o-2"))
             loaded.getValue(order.ref("t", "o-1")).schedules.assert().isEqualTo(mapOf("pay" to ScheduleRule.At(5000)))
             loaded.getValue(order.ref("t", "o-2")).schedules.assert().isEmpty()
-            MongoSnapshotStore.unknown.seen.assert().contains("schedules.type=mg_batch_future_101")
+            MongoSnapshotReads.unknown.seen.assert().contains("schedules.type=mg_batch_future_101")
         }
 }
