@@ -106,6 +106,8 @@ fun elasticsearchResponseTimeout(): Rest5ClientBuilderCustomizer = object : Rest
 - **`paged` 查询是一个请求**，它的行和总数属于同一时刻。每份快照约 1 MB 起，100 条的一页就超出上限；约 100 KB 起，1,000 条的一页也是，无论它显示的状态字段多么少。它以 `wow.query.failed` 失败，消息写明上限；拒绝的是 Elasticsearch 时则为 `wow.storage.unavailable`；重试的结果相同。改用更小的 `size`，或用 `cursor` 读取。
 - **堆不比第一个请求大多少的 Elasticsearch 节点**，可能连之后更小的请求也拒绝。列表这时以 `wow.storage.unavailable` 失败，而且在堆腾出来之前，这个节点也拒绝别的请求，包括快照的写入和加载：给节点更大的堆，或用 `size` 较小的 `cursor` 读取。
 
+**慢速流上的时间点续期。** 多页列表流和复合聚合在消费者读取期间会在后台持续续期 Elasticsearch 时间点（point in time），因此单条记录处理较慢时不会在一分钟后触发 `search_context_missing_exception`。流保持打开期间，Elasticsearch 会保留该时间点引用的段，且流会一直占着存储查询舱壁的一个许可（未设置 `max-concurrent` 且与写入共享默认每路由 10 连接池时起步为 2、自适应最高 5；独立 `query-client` 则从其整个连接池起步）；将 `wow.query.unbounded-timeout` 设为 `0` 且一直停住的消费者会持续占着这些资源直到流结束或被取消，并可能导致该存储上的其他查询返回 429 `wow.query.busy`。Elasticsearch 节点重启仍会丢失已打开的时间点，此时流会失败，需要调用方重新运行。
+
 忽略大小写的 `contains`、`starts-with` 或 `ends-with` 以 `regexp` 发送，`value` 的每个字母成为与它折叠在一起的所有字符组成的字符类（`äR` 即 `[Ää][Rr]`），因为 Elasticsearch 自己的 `case_insensitive` 只折叠 ASCII 字母。它与每个后端的比较方式相同，都按 Unicode 的简单大小写折叠（[查询语言](../reference/query-language#strings)）。它的模式最多 1,000 个字符，即 Elasticsearch 默认的 `index.max_regex_length`，约合 `value` 的 250 个字母：更长的 `value` 在发出任何请求之前就被回答 `storage-unsupported`。调高索引设置不会调高这个上限。
 
 **`contains` 与 `ends-with` 的前导通配符代价。** 区分大小写的 `contains` 和 `ends-with` 过滤会翻译为 `keyword` 字段上的前导通配符 `wildcard` 查询（`*value*` 或 `*value`），忽略大小写的 `contains` 和 `ends-with` 则翻译为带前导通配符的 `regexp` 查询。与 `eq` 或区分大小写的 `starts-with`（编译为 `prefix` 查询）不同，前导通配符必须在每个分片上扫描该字段的整个词项字典，查询代价随字段不同取值的数量增长，在高基数字段和大索引上可能变慢或消耗大量 CPU。大规模场景下，精确匹配优先使用 `eq`，前缀匹配优先使用区分大小写的 `starts-with`，自然语言文本检索则优先在 `@QueryText` 字段上使用按词 `search`（[全文检索](#full-text-search)）。
