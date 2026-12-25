@@ -88,7 +88,7 @@ internal class ElasticsearchIndexMappingResolver(
         val mapping = client.indices().getMapping(GetMappingRequest.of { it.index(indexName) }).awaitElasticsearch()
         expectedLayout?.let { (kind, format) ->
             mapping.mappings().forEach { (concrete, record) ->
-                ElasticsearchIndices.checkLayout(concrete, record.mappings(), kind, format)
+                ElasticsearchIndices.checkLayout(indexName, record.mappings(), kind, format, concrete)
             }
         }
         val settings = client.indices().getSettings(maxResultWindowRequest(indexName)).awaitElasticsearch()

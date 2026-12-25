@@ -19,13 +19,15 @@ import org.junit.jupiter.api.Test
 
 class PreparableSinkDefaultsTest {
     @Test
-    fun `default PreparableSink methods report prepared with no preparation or health issues`(): Unit = runTest {
+    fun `default PreparableSink methods refuse no start and report prepared with no preparation or health issues`(): Unit = runTest {
         var preparedCount = 0
         val sink = object : PreparableSink {
             override suspend fun prepare() {
                 preparedCount++
             }
         }
+        sink.startupRefusal().assert().isNull()
+        preparedCount.assert().isZero()
         sink.prepared.assert().isTrue()
         sink.preparationIssues().assert().isEmpty()
         sink.healthIssues().assert().isEmpty()

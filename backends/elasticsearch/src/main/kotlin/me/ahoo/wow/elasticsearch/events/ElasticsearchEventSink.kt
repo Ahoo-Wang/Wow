@@ -27,6 +27,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
+import me.ahoo.wow.elasticsearch.ElasticsearchIndexRefusedException
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
@@ -488,7 +489,7 @@ class ElasticsearchEventSink internal constructor(
      */
     private suspend fun missingAlias(): IllegalStateException {
         ensured = false
-        if (ddl.checks && sinkCheckpoints?.hasAdvanced(type, processor) == true) {
+        if (ddl.checks && hasAdvanced()) {
             return destinationRemoved()
         }
         if (ddl.creates) {
@@ -522,13 +523,26 @@ class ElasticsearchEventSink internal constructor(
                 ElasticsearchEventIndex.FORMAT,
                 ElasticsearchEventIndex.DEFINITION,
                 ddl,
-            ) { sinkCheckpoints?.hasAdvanced(type, processor) == true }
+                ::hasAdvanced,
+            )
             if (result == ElasticsearchIndices.Ensured.REMOVED) {
                 throw destinationRemoved()
             }
             ensured = result == ElasticsearchIndices.Ensured.PRESENT
         }
     }
+
+    /** An index that differs, or one `validate` finds missing that no checkpoint says was removed ([prepare]). */
+    override suspend fun startupRefusal(): String? = try {
+        val (kind, format) = ElasticsearchEventIndex.KIND to ElasticsearchEventIndex.FORMAT
+        indices.inspect(index, kind, format, ElasticsearchEventIndex.DEFINITION, ddl, ::hasAdvanced)
+        null
+    } catch (refused: ElasticsearchIndexRefusedException) {
+        refused.message
+    }
+
+    /** Whether a checkpoint of this Sink's generation is above `0`: an index missing now was there, and was removed. */
+    private suspend fun hasAdvanced(): Boolean = sinkCheckpoints?.hasAdvanced(type, processor) == true
 
     private fun create(record: StateEventRecord): BulkOperation = BulkOperation.of { operation ->
         operation.create<ObjectNode> {

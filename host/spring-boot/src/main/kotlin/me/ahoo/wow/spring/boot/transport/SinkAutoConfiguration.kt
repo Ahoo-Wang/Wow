@@ -52,6 +52,7 @@ import me.ahoo.wow.spring.boot.observability.NodeReadinessPart
 import me.ahoo.wow.spring.boot.query.HostEventStores
 import me.ahoo.wow.spring.boot.store.BeanStoreResources
 import me.ahoo.wow.spring.boot.store.HostBackends
+import me.ahoo.wow.spring.boot.store.storeKey
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.boot.autoconfigure.AutoConfiguration
@@ -110,10 +111,12 @@ class SinkAutoConfiguration {
                             "(${config.key})."
                     }
                     val sinks = PortProviders.configured(config.key) { provider.open(config) }.also(opened::add)
+                    // A store's key as it is written, which brackets a dotted name; the config's own does not.
+                    val key = config.store?.let { storeKey(it.name) } ?: config.key
                     streams.forEach { (context, contextStreams) ->
                         contextStreams.forEach { stream ->
                             processors[AggregateType(context, stream.aggregate) to provider.type] = sinks.processor
-                            targets += SinkPreparationTarget("${sinks.processor}.$context.${stream.aggregate}") {
+                            targets += SinkPreparationTarget("${sinks.processor}.$context.${stream.aggregate}", key) {
                                 sinks.sinkOf(context, stream.aggregate)
                             }
                         }
@@ -136,6 +139,10 @@ class SinkAutoConfiguration {
         providedSinks: ObjectProvider<ProvidedSinks>,
         properties: ObjectProvider<WowProperties>,
     ): SinkCheckpoints = HostSinkCheckpoints(backends, identity, providedSinks, properties)
+
+    @Bean
+    internal fun wowSinkStartupCheck(providedSinks: ProvidedSinks): SinkStartupCheck =
+        SinkStartupCheck(providedSinks.targets)
 
     @Bean
     internal fun wowSinkPreparationLifecycle(providedSinks: ProvidedSinks): SinkPreparationLifecycle =
@@ -318,7 +325,16 @@ internal class HostSinkCheckpoints(
     }
 }
 
-internal data class SinkPreparationTarget(val name: String, val sink: () -> Sink)
+/**
+ * One Sink the host checks as it starts ([SinkStartupCheck]) and then prepares ([SinkPreparationLifecycle]): [name] is
+ * its subscription with its context, [key] the configuration key of its destination, [name] itself when it has none.
+ */
+internal class SinkPreparationTarget(val name: String, val key: String = name, open: () -> Sink) {
+    private val opened: Sink by lazy(open)
+
+    /** The Sink, opened once for both: a failure to open it is thrown, and the next call tries again. */
+    fun sink(): Sink = opened
+}
 
 /**
  * Eagerly prepares every [PreparableSink] opened by [SinkAutoConfiguration] when the host starts, so warehouse tables

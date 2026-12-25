@@ -52,7 +52,11 @@ import kotlin.time.TimeSource
  *   existing alias's write-index semantics, rename built-in fields, or rely on an older minor's document replacement
  *   (`replacement()`) to preserve unrecognized top-level fields, or on its access stamps to change them.
  */
-internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient) {
+internal class ElasticsearchIndices(
+    private val client: ElasticsearchAsyncClient,
+    /** The properties each layout gained within its format: [ADDED], unless a test stands for a later version. */
+    private val added: Map<String, Map<String, String>> = ADDED,
+) {
     /**
      * Makes sure of the alias [index], of [kind] in [format], as [ddl] says:
      * - under `auto`, a missing pair is created from [definition], the index and its alias in one request;
@@ -67,7 +71,8 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
      *   ([missingAlias]), while an existing index's `_meta` layout (`wow_index`, `wow_format`) is still checked
      *   ([checkExistingLayout]) so a store never reads or writes an unsupported format.
      *
-     * A concrete index of the alias's name is refused under `auto` and `validate` ([concreteIndex]).
+     * A concrete index of the alias's name is refused under `auto` and `validate` ([concreteIndex]). Every refusal is an
+     * [ElasticsearchIndexRefusedException].
      *
      * Either way it returns once the index's primary shard serves requests ([awaitActive]): an index just created,
      * here or by another node a moment ago, recovers its primary before it takes a read or a write, and a first write
@@ -95,24 +100,63 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
             create(index, definition)
             found = resolve(index)
         }
-        when (found) {
-            Found.Missing -> error(missingAlias(index))
-            is Found.Concrete -> error(concreteIndex(index))
-            is Found.Unwritable -> error(
-                "The Elasticsearch alias [$index] ${found.reason}: Wow writes only through an alias of one index, " +
-                    "its write index.",
-            )
-            is Found.Alias -> {
-                val mapping = checkNotNull(mapping(found.index)) { missingAlias(index) }
-                checkLayout(index, mapping, kind, format)
-                checkSettings(index, definition, found.settings)
-                val added = addMissing(found.index, mapping, ADDED[kind].orEmpty(), ddl)
-                val current = if (added) checkNotNull(mapping(found.index)) { missingAlias(index) } else mapping
-                checkShape(index, definition, current)
-            }
+        val alias = writable(index, found)
+        val mapping = mapping(alias.index) ?: throw ElasticsearchIndexRefusedException(missingAlias(index))
+        checkLayout(index, mapping, kind, format, alias.index)
+        checkSettings(index, definition, alias.settings, alias.index)
+        val lacking = lacking(alias.index, kind, mapping, ddl)
+        val current = if (lacking.isEmpty()) {
+            mapping
+        } else {
+            add(alias.index, lacking)
+            mapping(alias.index) ?: throw ElasticsearchIndexRefusedException(missingAlias(index))
         }
+        checkShape(index, definition, current, alias.index)
         awaitActive(index)
         return Ensured.PRESENT
+    }
+
+    /**
+     * What [ensure] would find of the alias [index] now, refused where [ensure] would refuse it and for the same
+     * reasons, but read only: it creates no index, maps nothing and waits for no shard. So under `auto` a missing pair
+     * is [Ensured.MISSING], and a property its layout gained that the index lacks is taken as added: [ensure] makes
+     * both. An index deleted between the two reads is a missing one.
+     */
+    suspend fun inspect(
+        index: String,
+        kind: String,
+        format: Int,
+        definition: String,
+        ddl: Ddl,
+        removed: suspend () -> Boolean,
+    ): Ensured {
+        if (!ddl.checks) {
+            return if (checkExistingLayout(index, kind, format)) Ensured.PRESENT else Ensured.MISSING
+        }
+        val alias = resolve(index).takeIf { it != Found.Missing }?.let { writable(index, it) }
+        val mapping = alias?.let { mapping(it.index) }
+        if (mapping == null) {
+            return when {
+                removed() -> Ensured.REMOVED
+                ddl.creates -> Ensured.MISSING
+                else -> throw ElasticsearchIndexRefusedException(missingAlias(index))
+            }
+        }
+        checkLayout(index, mapping, kind, format, alias.index)
+        checkSettings(index, definition, alias.settings, alias.index)
+        checkShape(index, definition, mapping.with(lacking(alias.index, kind, mapping, ddl)), alias.index)
+        return Ensured.PRESENT
+    }
+
+    /** The one index behind the alias [index], which is [found]; any other name is refused: Wow writes through none. */
+    private fun writable(index: String, found: Found): Found.Alias = when (found) {
+        is Found.Alias -> found
+        Found.Missing -> throw ElasticsearchIndexRefusedException(missingAlias(index))
+        Found.Concrete -> throw ElasticsearchIndexRefusedException(concreteIndex(index))
+        is Found.Unwritable -> throw ElasticsearchIndexRefusedException(
+            "The Elasticsearch alias [$index] ${found.reason}: Wow writes only through an alias of one index, its " +
+                "write index.",
+        )
     }
 
     /**
@@ -129,7 +173,7 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
             throw failure
         }
         response.mappings().forEach { (concrete, record) ->
-            checkLayout(concrete, record.mappings(), kind, format)
+            checkLayout(index, record.mappings(), kind, format, concrete)
         }
         return true
     }
@@ -198,29 +242,37 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
     }
 
     /**
-     * Adds to [index]'s mapping each of [added], properties of its layout added within its format, that [mapping]
-     * lacks: under `auto` in one request (adding a property is allowed on an index that holds documents), under
-     * `validate` refused, naming the request. Answers whether it added any.
+     * The properties the layout [kind] gained within its format ([added]) that [mapping], [index]'s, lacks, each with
+     * its mapping: refused unless [ddl] adds them, naming the request that does.
      */
-    private suspend fun addMissing(
-        index: String,
-        mapping: TypeMapping,
-        added: Map<String, String>,
-        ddl: Ddl,
-    ): Boolean {
-        val missing = added.filterKeys { it !in mapping.properties() }
-        if (missing.isEmpty()) return false
-        val properties = missing.entries.joinToString(", ", "{ \"properties\": { ", " } }") { (name, property) ->
+    private fun lacking(index: String, kind: String, mapping: TypeMapping, ddl: Ddl): Map<String, String> {
+        val lacking = added[kind].orEmpty().filterKeys { it !in mapping.properties() }
+        refuseUnless(lacking.isEmpty() || ddl.creates) {
+            "The Elasticsearch index [$index] lacks ${lacking.keys.sorted()}, which this version maps within its " +
+                "format: start it once with ddl auto, from an account that may change mappings, or add them by hand: " +
+                "PUT /$index/_mapping ${propertiesOf(lacking)}"
+        }
+        return lacking
+    }
+
+    /** Adds [properties] to [index]'s mapping in one request, allowed on an index that holds documents. */
+    private suspend fun add(index: String, properties: Map<String, String>) {
+        val mapping = StringReader(propertiesOf(properties))
+        client.indices().putMapping(PutMappingRequest.of { it.index(index).withJson(mapping) }).awaitElasticsearch()
+    }
+
+    private fun propertiesOf(properties: Map<String, String>): String =
+        properties.entries.joinToString(", ", "{ \"properties\": { ", " } }") { (name, property) ->
             "\"$name\": $property"
         }
-        check(ddl.creates) {
-            "The Elasticsearch index [$index] lacks ${missing.keys.sorted()}, which this version maps within its " +
-                "format: start it once with ddl auto, from an account that may change mappings, or add them by hand: " +
-                "PUT /$index/_mapping $properties"
-        }
-        client.indices().putMapping(PutMappingRequest.of { it.index(index).withJson(StringReader(properties)) })
-            .awaitElasticsearch()
-        return true
+
+    /** This mapping once [properties] are added to it. */
+    private fun TypeMapping.with(properties: Map<String, String>): TypeMapping = if (properties.isEmpty()) {
+        this
+    } else {
+        rebuild().apply {
+            properties.forEach { (name, property) -> properties(name) { it.withJson(StringReader(property)) } }
+        }.build()
     }
 
     /** The mapping of [index], or null when it does not exist. */
@@ -275,7 +327,7 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
     companion object {
         /**
          * The properties each layout, by its kind, gained within its format, each with its mapping: an index an
-         * earlier version created lacks them ([addMissing]).
+         * earlier version created lacks them ([lacking]).
          */
         private val ADDED: Map<String, Map<String, String>> = mapOf(
             ElasticsearchEventIndex.KIND to ElasticsearchEventIndex.ADDED,
@@ -312,9 +364,17 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
         /** Why [alias] is refused when it is a concrete index of its own instead of a write alias. */
         fun concreteIndex(alias: String): String =
             "The Elasticsearch index [$alias] is a concrete index, not the alias Wow writes through. It holds " +
-                "nothing the log does not. Delete it and rebuild it from the log (an events index by its sink's " +
-                "subscription from the beginning, a snapshot index by a snapshot rebuild): ddl auto then creates " +
-                "[${concreteOf(alias)}] behind the alias [$alias]."
+                "nothing the log does not. Delete it and $REBUILD: ddl auto then creates [${concreteOf(alias)}] " +
+                "behind the alias [$alias]."
+
+        /** How an index that was deleted is filled again: not by the generation its checkpoints or record are of. */
+        private const val REBUILD =
+            "rebuild it from the log by raising its generation (the store's sink.generation for an events index, " +
+                "snapshot.generation for a snapshot index, query.snapshot.generation for a query copy)"
+
+        private inline fun refuseUnless(holds: Boolean, reason: () -> String) {
+            if (!holds) throw ElasticsearchIndexRefusedException(reason())
+        }
 
         /** How long [awaitActive] waits for the primary shards. */
         val ACTIVE_TIMEOUT: Duration = 30.seconds
@@ -323,46 +383,60 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
 
         /**
          * Refuses [settings] of [index] unless they hold every setting [definition] declares as it does
-         * ([ElasticsearchSettingsShape]), naming each difference and the remedy.
+         * ([ElasticsearchSettingsShape]), naming each difference and the remedy, [concrete] the index to delete.
          */
-        fun checkSettings(index: String, definition: String, settings: IndexSettings?) {
+        fun checkSettings(
+            index: String,
+            definition: String,
+            settings: IndexSettings?,
+            concrete: String = concreteOf(index),
+        ) {
             val differences = ElasticsearchSettingsShape.differences(definition, settings)
-            check(differences.isEmpty()) {
+            refuseUnless(differences.isEmpty()) {
                 "The Elasticsearch index behind [$index] has settings other than this version of Wow declares and " +
                     "relies on: ${differences.joinToString("; ")}. It holds nothing the log does not: delete " +
-                    "[${concreteOf(index)}] and rebuild it from the log (an events index by its sink's subscription " +
-                    "from the beginning, a snapshot index by a snapshot rebuild), which ddl auto then creates as " +
-                    "declared."
+                    "[$concrete] and $REBUILD; ddl auto then creates it as declared."
             }
         }
 
         /**
          * Refuses [mapping] of [index] unless it maps every parameter the mappings of [definition] declare as they do
-         * ([ElasticsearchMappingShape]), naming each difference and the remedy.
+         * ([ElasticsearchMappingShape]), naming each difference and the remedy, [concrete] the index to delete.
          */
-        fun checkShape(index: String, definition: String, mapping: TypeMapping) {
-            val declared = CreateIndexRequest.of { it.index(concreteOf(index)).withJson(StringReader(definition)) }
+        fun checkShape(
+            index: String,
+            definition: String,
+            mapping: TypeMapping,
+            concrete: String = concreteOf(index),
+        ) {
+            val declared = CreateIndexRequest.of { it.index(concrete).withJson(StringReader(definition)) }
                 .mappings() ?: return
             val differences = ElasticsearchMappingShape.differences(declared, mapping)
-            check(differences.isEmpty()) {
+            refuseUnless(differences.isEmpty()) {
                 "The Elasticsearch index behind [$index] maps otherwise than this version of Wow declares and relies " +
                     "on: ${differences.joinToString("; ")}. It holds nothing the log does not: delete " +
-                    "[${concreteOf(index)}] and rebuild it from the log (an events index by its sink's subscription " +
-                    "from the beginning, a snapshot index by a snapshot rebuild), which ddl auto then creates as " +
-                    "declared."
+                    "[$concrete] and $REBUILD; ddl auto then creates it as declared."
             }
         }
 
-        /** Refuses [mapping] of [index] unless it records the layout of [kind] in [format]. */
-        fun checkLayout(index: String, mapping: TypeMapping, kind: String, format: Int) {
+        /**
+         * Refuses [mapping] of [index] unless it records the layout of [kind] in [format], naming [concrete], the index
+         * to delete: the one behind the alias, where the caller read which it is.
+         */
+        fun checkLayout(
+            index: String,
+            mapping: TypeMapping,
+            kind: String,
+            format: Int,
+            concrete: String = concreteOf(index),
+        ) {
             val meta = mapping.meta()
             val recordedKind = meta[META_INDEX]?.to(String::class.java)
             val recordedFormat = meta[META_FORMAT]?.to(Number::class.java)?.toInt()
-            check(recordedKind == kind && recordedFormat == format) {
+            refuseUnless(recordedKind == kind && recordedFormat == format) {
                 "The Elasticsearch index [$index] records the layout $recordedKind/$recordedFormat; this version " +
-                    "reads $kind/$format. It holds nothing the log does not: delete [${concreteOf(index)}] and " +
-                    "rebuild it from the log (an events index by its sink's subscription from the beginning, a " +
-                    "snapshot index by a snapshot rebuild), which ddl auto then creates in this version's layout."
+                    "reads $kind/$format. It holds nothing the log does not: delete [$concrete] and $REBUILD; ddl " +
+                    "auto then creates it in this version's layout."
             }
         }
     }

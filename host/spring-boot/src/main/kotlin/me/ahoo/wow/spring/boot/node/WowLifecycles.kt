@@ -45,8 +45,9 @@ import kotlin.time.toKotlinDuration
  * The phases of the host's lifecycles (plan P17). Spring starts the phases in ascending order
  * and stops them in descending order, so a node
  *
- * - starts: [BACKENDS_PHASE] (the stores' schemas) → [INTERNAL_SERVER_PHASE] (the internal port, and the node's
- *   address when the system chose the port) → [NODE_PHASE]
+ * - starts: [BACKENDS_PHASE] (the stores' schemas) → [SINK_CHECK_PHASE] (what the sinks write into, refused where it
+ *   is known to be wrong) → [INTERNAL_SERVER_PHASE] (the internal port, and the node's address when the system chose the
+ *   port) → [NODE_PHASE]
  *   ([ServiceNode.start]) → [PUBLIC_SERVER_PHASE] (Spring Boot's web server) → readiness `ACCEPTING_TRAFFIC`, which
  *   Spring Boot reports once the application has started;
  * - stops: readiness `REFUSING_TRAFFIC` (Spring Boot, as the context closes) and the public server's graceful
@@ -76,6 +77,12 @@ internal object WowLifecycles {
 
     /** [BackendsLifecycle]: first of all. */
     const val BACKENDS_PHASE: Int = INTERNAL_SERVER_PHASE - 1024
+
+    /**
+     * [me.ahoo.wow.spring.boot.transport.SinkStartupCheck]: after the backends' schemas, the sinks' checkpoints among
+     * them, exist, before the query indexes are built, the internal server starts and the node takes a partition.
+     */
+    const val SINK_CHECK_PHASE: Int = BACKENDS_PHASE + 256
 
     /** [QueryIndexesLifecycle]: after the backends' schemas exist, before the internal server starts. */
     const val QUERY_INDEXES_PHASE: Int = BACKENDS_PHASE + 512

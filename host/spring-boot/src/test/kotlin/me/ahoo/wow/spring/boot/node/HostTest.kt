@@ -44,6 +44,7 @@ import me.ahoo.wow.spring.boot.WowAutoConfiguration
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
 import me.ahoo.wow.spring.boot.startHost
 import me.ahoo.wow.spring.boot.store.HostBackends
+import me.ahoo.wow.spring.boot.transport.SinkStartupCheck
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
@@ -256,12 +257,15 @@ class HostTest {
         host.context.getBean(InternalServerLifecycle::class.java).phase
             .assert().isEqualTo(WowLifecycles.INTERNAL_SERVER_PHASE)
         host.context.getBean(BackendsLifecycle::class.java).phase.assert().isEqualTo(WowLifecycles.BACKENDS_PHASE)
-        (WowLifecycles.BACKENDS_PHASE < WowLifecycles.INTERNAL_SERVER_PHASE).assert().isTrue()
+        host.context.getBean(SinkStartupCheck::class.java).phase.assert().isEqualTo(WowLifecycles.SINK_CHECK_PHASE)
+        (WowLifecycles.BACKENDS_PHASE < WowLifecycles.SINK_CHECK_PHASE).assert().isTrue()
+        (WowLifecycles.SINK_CHECK_PHASE < WowLifecycles.INTERNAL_SERVER_PHASE).assert().isTrue()
         (WowLifecycles.INTERNAL_SERVER_PHASE < WowLifecycles.NODE_PHASE).assert().isTrue()
         (WowLifecycles.NODE_PHASE < WowLifecycles.PUBLIC_SERVER_PHASE).assert().isTrue()
         host.context.getBean(ServiceNodeLifecycle::class.java).isRunning.assert().isTrue()
         host.context.getBean(InternalServerLifecycle::class.java).isRunning.assert().isTrue()
         host.context.getBean(BackendsLifecycle::class.java).isRunning.assert().isTrue()
+        host.context.getBean(SinkStartupCheck::class.java).isRunning.assert().isTrue()
     }
 
     @Test
