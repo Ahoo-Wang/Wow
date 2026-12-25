@@ -41,6 +41,10 @@ Deleting or renaming a stored field in place would silently drop historical data
 
 Once declared, a given-up name stays retired and an alias stays fixed for that revision; further changes use a new `@Revision` + `@Upgrade`. For the full Jackson introspection & tombstone rules, see [Schema and Serialization](../reference/schema-and-serialization) and [Compatibility Rules](../reference/compatibility-rules).
 
+A command that an aggregate or a saga schedules follows the same two ways, since timers store its body, but it has no revision: what is declared stays for as long as the command exists, and the way out of every other change is a new command for the new shape ([The Manifest and Compatibility](./manifest#the-compatibility-check)).
+
+The build also stops at an event or a command with a name that the Manifest says is read and that Jackson, or one version of it, passes over ([Compatibility Rules](../reference/compatibility-rules#giving-up-or-renaming-an-event-field-at-the-same-revision)).
+
 ### What an older node does with a new field {#what-an-older-node-does-with-a-new-field}
 
 During a rolling upgrade, an older node reading a newer node's event skips the unknown field, logs one `WARN`, and marks its written snapshot stale with a ` without <Event>:<class>.<field>` suffix on `schemaFingerprint` ([Snapshot](../reference/protocols#snapshot)).

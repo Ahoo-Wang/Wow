@@ -60,7 +60,8 @@ enum class ChangeKind {
 /**
  * One difference between a baseline Manifest and the current one: where it is ([path], keyed by names, as
  * `contexts[shop].aggregates[cart].commands[AddItem].schema.items[].quantity`), whether it keeps the contract
- * ([kind]), and what changed. No flag records a [pinned] one, of what a stored event reads at its revision (#10338).
+ * ([kind]), and what changed. No flag records a [pinned] one, of what a stored event reads at its revision, or a
+ * command that timers hold (#10338).
  */
 data class ManifestChange(
     val kind: ChangeKind,
@@ -197,7 +198,9 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *   An aggregate's, a subscription's or a shared handler's `schedules` are not compared
  *   as wire contract either, but every command the baseline schedules has its body persisted by pending timers, so
  *   removing it, dropping one of its aliases, or narrowing its stored body schema is [ChangeKind.UNREADABLE] (#8482),
- *   and so is a field its body lost back at a shape the stored value does not read as (#8837). A command that leaves
+ *   and so is a field its body lost back at a shape the stored value does not read as (#8837). What its class reads is
+ *   fixed as an event's is, for good, since a command has no revision: a stored name that it neither reads as before nor
+ *   gives up or renames whole is unreadable too (`EventRead`, #10338); a field added is not asked. A command that leaves
  *   `schedules` keeps an entry in the baseline ([StoredCommand]) for the timers stored while it was scheduled, and the
  *   same holds of it from then on (#8943).
  */

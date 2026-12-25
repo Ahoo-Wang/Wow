@@ -53,7 +53,7 @@ internal object JsonReading {
 
     /**
      * Each name the object of [schema] reads, and the property it is read into: that of the name, then those that have it
-     * as another name, which a computed property has none of. That Jackson passes over none of an event's is checked first
+     * as another name, which a computed property has none of. That Jackson passes over none of an event's or a command's is checked first
      * ([PassedOverNames]).
      */
     fun reads(schema: Map<String, Any?>, defs: Map<String, Any?>): List<Pair<String, String>> {

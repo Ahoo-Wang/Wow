@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.migrate.UnstorableTextsTest.Companion.order
+import me.ahoo.wow.migrate.example.CartItem
 import me.ahoo.wow.migrate.example.NineXCompensationExample
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
@@ -274,5 +275,31 @@ internal class MigrateDataCheckTest : MigrateDataFixtures() {
             "--decode"
         ).assert().describedAs(printed).isEqualTo(MigrateData.FAILED)
         printed.assert().contains("FAILED 9.x execution bad does not read.")
+    }
+
+    /** `WARNING` is what does not stop the import: it keeps the payload whole, and the field can be named before it. */
+    @Test
+    fun `check --decode warns of the fields no class reads by event type, and passes`() {
+        val config = config().toString()
+        NineXExample.cartAs("cart-noted").map { stream ->
+            val body = """{"changed":{"productId":"p","quantity":2,"note":"n"}}"""
+            stream.copy(
+                events = stream.events.map {
+                    if (it.name == "cart_quantity_changed") it.copy(body = WowJson.mapper.readTree(body)) else it
+                },
+            )
+        }.forEach(source::add)
+        fun warned() = printed.lines().filter { it.startsWith("WARNING ") && "cart_quantity_changed@0.0.1" in it }
+
+        run("check", "--config", config, "--decode").assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        printed.assert().contains("Decode check passed")
+        warned().assert().hasSize(1)
+        warned().single().assert().contains("${CartItem::class.java.name}.note")
+
+        // An event that does not read fails the check, and the fields are listed all the same.
+        output.reset()
+        NineXExample.cartRemoving("cart-null", "[null]").forEach(source::add)
+        run("check", "--config", config, "--decode").assert().isEqualTo(MigrateData.FAILED)
+        warned().assert().hasSize(1)
     }
 }

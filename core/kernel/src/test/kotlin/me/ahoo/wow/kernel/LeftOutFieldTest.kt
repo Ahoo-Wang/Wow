@@ -24,7 +24,9 @@ import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.Arguments.arguments
@@ -152,6 +154,69 @@ class LeftOutFieldTest {
         val body = """{"amount":1,"sum":1}"""
         heard(EventCodec(), model, EventRecord("shop.order.Happened", 1, body)).assert().isEmpty()
         heard(EventCodec(), model, EventRecord("shop.order.Happened", 2, body)).assert().hasSize(1)
+    }
+
+    private fun unread(model: AggregateModel<*>, revision: Int, body: String, name: String = "Happened"): List<String> =
+        EventCodec().unreadFields(model, EventRecord("shop.order.$name", revision, body))
+            .map { "${it.owner.name}.${it.name}" }
+
+    /** What a tool lists before an import (#10338) is what a node leaves out. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("rows")
+    fun `a tool should get the fields a read leaves out, each with the class that lacks it`(
+        name: String,
+        type: Class<*>,
+        body: String,
+        leftOut: Set<String>,
+    ) {
+        unread(modelOf(type), 1, body).assert().describedAs(name)
+            .containsExactlyInAnyOrderElementsOf(leftOut.map { "${LeftOutFieldTest::class.java.name}$$it" })
+    }
+
+    @Test
+    fun `a tool should get what an upgrade leaves over in an older record too`() {
+        val model = modelOf(Money::class.java, revision = 2)
+        listOf(1, 2).forEach {
+            unread(model, it, """{"amount":1,"sum":1}""").assert().containsExactly("${Money::class.java.name}.sum")
+        }
+    }
+
+    /** Where [EventCodec.decode] fails it fails, so the tool reads each record once. */
+    @Test
+    fun `a record that does not read should fail a tool as it fails a node, and one retired leave nothing out`() {
+        val model = aggregate<Order>("shop", "order") {
+            initial { Order() }
+            addEvolver(Money::class.java, "shop.order.Happened", 1) { state, _ -> state }
+            retired("shop.order.Gone")
+        }
+        val codec = EventCodec()
+        listOf(
+            EventRecord("shop.order.Happened", 1, """{"amount":"x"}"""),
+            EventRecord("shop.order.Happened", 2, """{"amount":1}"""),
+            EventRecord("shop.order.Unknown", 1, "{}"),
+        ).forEach { record ->
+            val failure = assertThrows<RuntimeException> { codec.decode(model, record) }
+            assertThrows<RuntimeException> { codec.unreadFields(model, record) }.message.assert()
+                .isEqualTo(failure.message)
+        }
+        val nullRecord = EventRecord("shop.order.Happened", 1, "null")
+        assertThrows<NullPointerException> { codec.decode(model, nullRecord) }
+        assertThrows<NullPointerException> { codec.unreadFields(model, nullRecord) }
+        unread(model, 1, """{"amount":1,"sum":1}""", name = "Gone").assert().isEmpty()
+    }
+
+    /** A tool reads what no node of this release has yet, so it is no field this node left out of a state. */
+    @Test
+    fun `a node should not take a field a tool asked for as one it left out`() {
+        val model = modelOf(Money::class.java, revision = 2)
+        val body = """{"amount":1,"sum":1}"""
+        val codec = EventCodec()
+        val mark = LeftOutFields.mark("f", setOf("Happened:${Money::class.java.name}.sum"))
+        val asked = SnapshotRecord(model.type.ref("t", "1"), 1, mark, "{}", firstEventTime = 0, lastEventTime = 0)
+        codec.unreadFields(model, EventRecord("shop.order.Happened", 2, body)).assert().hasSize(1)
+        codec.lacksFields(model, asked).assert().isTrue()
+        codec.read(model, EventRecord("shop.order.Happened", 2, body))
+        codec.lacksFields(model, asked).assert().isFalse()
     }
 
     /** Every load and every subscription reads events, so listening costs an event read whole nothing. */

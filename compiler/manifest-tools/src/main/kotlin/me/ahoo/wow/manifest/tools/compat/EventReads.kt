@@ -14,8 +14,8 @@
 package me.ahoo.wow.manifest.tools.compat
 
 import me.ahoo.wow.manifest.CLASS_KEYWORD
-import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.tools.ChangeKind
+import me.ahoo.wow.manifest.tools.Changes
 import me.ahoo.wow.manifest.tools.ManifestChange
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Comparison
 import me.ahoo.wow.manifest.tools.schema.JsonReading
@@ -30,13 +30,47 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectRequired
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ownOrObjectTypes
 
 /**
- * What an event reads is fixed at its revision (#10338, #10399). Of an object its records hold, this passes at one
- * [revision], and anything else is refused, whether or not every record would still read:
+ * Who holds the values a class reads, as a refusal says it: [who] and the verb ([hold]), when a name is read as it was
+ * ([rule]), and what to do for any other shape ([wayOut]). Whether a field [added][judgesAdded] to a class Jackson does not
+ * read plainly is refused is asked of an event alone: of a command it is #10339.
+ */
+internal data class HeldBy(
+    val who: String,
+    val hold: String,
+    val rule: String,
+    val wayOut: String,
+    val judgesAdded: Boolean,
+) {
+    companion object {
+        /** The records of an event at its [revision], from which a new one upgrades them. */
+        fun records(revision: Int) = HeldBy(
+            who = "records",
+            hold = "hold",
+            rule = "is not read as it was: at one revision $RULE",
+            wayOut = "Raise the event's @Revision, with its @Upgrade from revision $revision",
+            judgesAdded = true,
+        )
+
+        /** The [timers] that store a command's body (`pending timers holding shop.cart.AddItem`), which nothing upgrades. */
+        fun timers(timers: String) = HeldBy(
+            who = timers,
+            hold = "store",
+            rule = "is not read as it was, though $timers may store it: $RULE",
+            wayOut = "Keep the command as it was and add a new command for the new shape",
+            judgesAdded = false,
+        )
+    }
+}
+
+/**
+ * What an event reads is fixed at its revision (#10338, #10399), and what a command that timers hold reads, for good. Of an
+ * object that is stored ([held]), this passes, and anything else is refused, whether or not every value would still read:
  * - a stored name is read by the property that read it;
  * - its class gives it up by name (`@JsonIgnoreProperties`) from the property of that name, and never reads it again;
  * - one new property of the same type takes it over (`@JsonAlias`), in a class Jackson reads plainly;
  * - a field is added to such a class: one with no unwrapped member, no other names (an any-setter), and no
- *   [JsonReading.READER]. From any other a node of the release before may leave the field out without knowing.
+ *   [JsonReading.READER]. From any other a node of the release before may leave the field out without knowing. A field
+ *   added to a command is not judged ([HeldBy.judgesAdded]).
  *
  * [recorded] are the names the baseline keeps of releases before it, by the path of their object ([EventTombstones]);
  * [plain] is false below a reader of its own. [untold] is a baseline of before [JsonReading.SINCE], which does not say how
@@ -45,39 +79,36 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ownOrObjectTypes
  * lost since is asked for.
  */
 internal data class EventRead(
-    val revision: Int,
+    val held: HeldBy,
     val recorded: Map<String, Set<String>> = emptyMap(),
     val untold: Boolean = false,
     val plain: Boolean = true,
     val past: Boolean = false,
 ) {
-    /** The refusal at [path] of what does not pass, for [reason]; [orElse] a way out beside a revision. */
-    fun refusal(path: String, reason: String, orElse: String = ""): ManifestChange {
-        val text = "$reason. Raise the event's @Revision, with its @Upgrade from revision $revision$orElse"
-        return ManifestChange(ChangeKind.UNREADABLE, path, text, pinned = true)
-    }
+    /** The refusal at [path] of what does not pass, for [reason]; [orElse] a way out beside [HeldBy.wayOut]. */
+    fun refusal(path: String, reason: String, orElse: String = ""): ManifestChange =
+        ManifestChange(ChangeKind.UNREADABLE, path, "$reason. ${held.wayOut}$orElse", pinned = true)
 }
 
 /**
- * The names [tombstone] records that the records of an event [current] at its [baseline]'s revision may hold, by the path
- * below [schemaPath] that the comparison reports their object at. None for what nothing ever read (a computed property and
- * what it holds, a type id), nor for what a value of any names holds, which reads it still unless its class computes it,
- * nor for the fields of a subtype removed whole, whose loss the comparison refused itself. A baseline [untold] does not
- * say that a computed property was no field before, so one is asked for by its own name for a field recorded below it.
+ * The names of [lost], the fields a stored body lost before the [baseline]'s schema, that a value read by [current] may
+ * hold, by the path below [schemaPath] that the comparison reports their object at. None for what nothing ever read (a
+ * computed property and what it holds, a type id), nor for what a value of any names holds, which reads it still unless
+ * its class computes it, nor for the fields of a subtype removed whole, whose loss the comparison refused itself. A
+ * baseline [untold] does not say that a computed property was no field before, so one is asked for by its own name for a
+ * field recorded below it.
  */
 internal fun SchemaCompatibility.recordedNames(
     schemaPath: String,
-    baseline: EventManifest,
-    current: EventManifest,
-    tombstone: EventTombstone?,
+    baseline: String,
+    current: String,
+    lost: LostFields,
     untold: Boolean,
 ): Map<String, Set<String>> {
-    if (tombstone == null || setOf(tombstone.revision, baseline.revision, current.revision).size > 1) return emptyMap()
-    val (fields, defs) = tombstone.fields to tombstone.defs
-    val readAs = OwnPathKeys.read(fields, defs, baseline.schema, baselineDefs, current.schema, currentDefs)
-    val body = LiveBody(current.schema, currentDefs)
+    val readAs = OwnPathKeys.read(lost.fields, lost.defs, baseline, baselineDefs, current, currentDefs)
+    val body = LiveBody(current, currentDefs)
     val names = linkedMapOf<String, Set<String>>()
-    val stored = storedOf(tombstone, LiveBody(baseline.schema, baselineDefs).computed.takeUnless { untold })
+    val stored = storedOf(lost, LiveBody(baseline, baselineDefs).computed.takeUnless { untold })
     stored.map { TombstoneAlternatives.placed(body.unfolded(readAs[it] ?: it)) }.forEach { field ->
         body.objects.forEach { holder ->
             body.asked(field, holder, untold)?.let { name ->
@@ -88,6 +119,10 @@ internal fun SchemaCompatibility.recordedNames(
     }
     return names
 }
+
+/** The rule for the body [old], now [new], whose values are [held], with those of the fields it [lost] before. */
+internal fun Changes.reads(path: String, old: String, new: String, lost: LostFields?, held: HeldBy): EventRead =
+    EventRead(held, lost?.let { schemas.recordedNames(path, old, new, it, untold) }.orEmpty(), untold)
 
 /**
  * The name a recorded [field] is asked for by of the object at [holder]; null where it is not, or of an object within,
@@ -106,14 +141,14 @@ private fun LiveBody.asked(field: TombstoneAlternatives.Placed, holder: LiveBody
 }
 
 /**
- * The keys of [tombstone] whose values were read: no type id, nor computed, nor below a property that is, or is [computed],
+ * The keys of [lost] whose values were read: no type id, nor computed, nor below a property that is, or is [computed],
  * which is null where the baseline does not say that it always was.
  */
-private fun storedOf(tombstone: EventTombstone, computed: Set<String>?): List<String> {
-    val (unread, read) = tombstone.fields.keys.partition { isReadOnly(tombstone.fields[it], tombstone.defs) }
+private fun storedOf(lost: LostFields, computed: Set<String>?): List<String> {
+    val (unread, read) = lost.fields.keys.partition { isReadOnly(lost.fields[it], lost.defs) }
     val never = computed?.plus(unread).orEmpty()
     return read.filterNot { key ->
-        TombstoneAlternatives.isTypeId(tombstone.fields[key]) || never.any { key != it && key.isUnder(it) }
+        TombstoneAlternatives.isTypeId(lost.fields[key]) || never.any { key != it && key.isUnder(it) }
     }
 }
 
@@ -158,11 +193,12 @@ private class ObjectReads(schema: Map<String, Any?>, private val defs: Map<Strin
 private class ObjectPair(private val event: EventRead, private val was: ObjectReads, private val now: ObjectReads) {
     private val plain = event.plain && was.plain && now.plain
 
-    /** The names to ask of: one no record holds is a field added, which a plain class may. */
+    /** The names to ask of: one nothing stored holds is a field added, which a plain class may, and a command's any. */
     val names = when {
         event.past -> was.names
         plain -> was.names + now.aliased
-        else -> was.names + now.names
+        event.held.judgesAdded -> was.names + now.names
+        else -> was.names + now.names.filterNot { now.of(it).isOnly(it) }
     }
 
     /** The stored names taken as read as they were, which the baseline does not say ([isUntold]). */
@@ -184,7 +220,7 @@ private class ObjectPair(private val event: EventRead, private val was: ObjectRe
 
     /** Whether [name] is read as it was, or is a former name that nothing is stored under. */
     fun isKept(name: String): Boolean = isUntold(name) ||
-        was.of(name) == now.of(name) && (plain || name !in was.gone) ||
+        was.of(name) == now.of(name) && (plain || !event.held.judgesAdded || name !in was.gone) ||
         name !in was.names && was.closed && now.of(name).by.let { name !in it && now.of(name).isOnly(it.singleOrNull()) }
 
     /**
@@ -202,8 +238,8 @@ private class ObjectPair(private val event: EventRead, private val was: ObjectRe
     fun assumption(path: String, name: String): ManifestChange {
         val former = (now.of(name).by - name).joinToString("' and '")
         val text = "$ASSUMED_FORMER '$former' of ${now.type} was read from already (@JsonAlias), which this baseline does " +
-            "not say. If this build adds the alias, a record that holds both is read otherwise from now on: raise the " +
-            "event's @Revision, with its @Upgrade from revision ${event.revision}"
+            "not say. If this build adds the alias, what is stored under both is read otherwise from now on: " +
+            event.held.wayOut.replaceFirstChar { it.lowercase() }
         return ManifestChange(ChangeKind.ADDITIVE, path, text)
     }
 
@@ -211,17 +247,19 @@ private class ObjectPair(private val event: EventRead, private val was: ObjectRe
     fun refusal(path: String, name: String): ManifestChange {
         val after = now.of(name)
         val computed = was.of(name).computed
+        val held = event.held
         return when {
             after.by.isEmpty() && !after.givenUp && was.of(name).by.all { it == name } ->
                 event.refusal(
                     path,
-                    "records ${if (was.of(name).by.isEmpty()) "may hold" else "hold"} '$name', which ${now.type} " +
+                    "${held.who} ${if (was.of(name).by.isEmpty()) "may " else ""}${held.hold} '$name', which ${now.type} " +
                         (if (now.readsAnyName && !after.computed) AMONG_OTHERS else LOST) +
                         if (computed && event.untold) ", unless ${was.type} always computed it: $NEVER_READ" else "",
                     ", or name \"$name\" $GIVE_UP" + if (computed) "" else TAKE_OVER,
                 )
-            !plain && after.isOnly(name) -> event.refusal(path, "field added to ${now.type}, which $NOT_PLAIN")
-            else -> event.refusal(path, "'$name' of ${now.type} $RULE")
+            held.judgesAdded && !plain && after.isOnly(name) ->
+                event.refusal(path, "field added to ${now.type}, which $NOT_PLAIN")
+            else -> event.refusal(path, "'$name' of ${now.type} ${held.rule}")
         }
     }
 }
@@ -238,7 +276,8 @@ internal fun Comparison.compareReads(path: String, old: Map<String, Any?>, new: 
     // An earlier baseline does not say whether an open class reads what it is open for.
     val lost = if (was.readsAnyName && !event.untold) !now.readsAnyName else now.closed && !was.closed
     if (lost) {
-        val reason = "records may hold names beside the properties of ${now.type}, whose values are lost without a word"
+        val holds = "${event.held.who} may ${event.held.hold}"
+        val reason = "$holds names beside the properties of ${now.type}, whose values are lost without a word"
         changes += event.refusal("$path{}", reason)
     }
     val pair = ObjectPair(event, was, now)
@@ -308,5 +347,5 @@ private const val TAKE_OVER = ", or list it as the @JsonAlias of the one new pro
 private const val NOT_PLAIN = "Jackson does not read plainly (a @JsonUnwrapped member, @JsonIncludeProperties, " +
     "@JsonAppend, an any-setter, a reader or converter of its own, or names in @JsonIgnoreProperties on the property that " +
     "holds it), so an older node may leave its value out without a word"
-private const val RULE = "is not read as it was: at one revision a stored name is read as before, given up by name, or " +
-    "taken over by one new property of the same type (@JsonAlias)"
+private const val RULE = "a stored name is read as before, given up by name (@JsonIgnoreProperties), or taken over by " +
+    "one new property of the same type (@JsonAlias)"

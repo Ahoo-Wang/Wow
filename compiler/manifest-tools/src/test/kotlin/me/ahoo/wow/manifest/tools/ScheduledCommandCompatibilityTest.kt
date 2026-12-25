@@ -40,16 +40,20 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.context
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
 import me.ahoo.wow.manifest.tools.compat.Baseline
+import me.ahoo.wow.manifest.tools.compat.StoredCommand
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import java.io.File
 
 /**
  * Scheduled commands persisted in `wow.schedule.ScheduleSet`, snapshot schedules and timer rows (#8482): removing a
  * command the baseline schedules, dropping one of its aliases, or narrowing its stored body schema leaves pending
- * timers unreadable ([ChangeKind.UNREADABLE]), refused on every line and version.
+ * timers unreadable ([ChangeKind.UNREADABLE]), refused on every line and version. So does a field its class no longer
+ * reads and does not name (#10338), which no flag records either; [ScheduledCommandReadsTest] holds that rule on classes.
  */
 class ScheduledCommandCompatibilityTest {
     private val owner = "project ':shop-server'"
@@ -214,10 +218,12 @@ class ScheduledCommandCompatibilityTest {
         ManifestCompatibility.compare(setBaseline, setToList).unreadable.assert().isEmpty()
     }
 
-    @Test
-    @Suppress("LongMethod")
-    fun `removing a field, adding an optional field or tightening a constraint on a scheduled command should not be UNREADABLE`() {
-        val fieldRemoved = scheduledBaseline.def(
+    /**
+     * [scheduledBaseline] with `AddItem`'s `note` gone, and [added] beside what is left, its class [reading] so
+     * (`x-wow-given-up`, `x-wow-json-alias`).
+     */
+    private fun withoutNote(vararg added: Pair<String, Any?>, reading: Map<String, Any?> = emptyMap()): Manifest =
+        scheduledBaseline.def(
             "shop.AddItem",
             schema(
                 "productId" to STRING,
@@ -225,14 +231,85 @@ class ScheduledCommandCompatibilityTest {
                 "kind" to enumAB,
                 "at" to offsetTime,
                 "label" to STRING,
+                *added,
                 required = listOf("productId"),
-            ),
+            ) + (CLASS_KEYWORD to "shop.AddItem") + reading,
         )
-        ManifestCompatibility.compare(scheduledBaseline, fieldRemoved).let { report ->
+
+    private fun Manifest.unscheduled(): Manifest = cart { it.copyWith(schedules = null) }
+
+    /** How timers come to hold `AddItem`'s body: the release scheduled it, an earlier one did, or this one stops. */
+    enum class Held(internal val words: String) {
+        SCHEDULED("pending timers holding shop.cart.AddItem"),
+        ONCE_SCHEDULED("timers stored while it was scheduled, which may still be pending, holding shop.cart.AddItem"),
+        LEAVING_SCHEDULES("pending timers holding shop.cart.AddItem"),
+    }
+
+    private fun Held.baseline(line: Int = 10, generatorRevision: Int = SchemaIntrospector.REVISION): Baseline =
+        if (this == Held.ONCE_SCHEDULED) {
+            val entry = mapOf("shop.cart.AddItem" to StoredCommand())
+            Baseline.of(scheduledBaseline.unscheduled(), line, generatorRevision, storedCommands = entry)
+        } else {
+            Baseline.of(scheduledBaseline, line, generatorRevision)
+        }
+
+    private fun Held.built(manifest: Manifest): Manifest =
+        if (this == Held.SCHEDULED) manifest else manifest.unscheduled()
+
+    private fun Held.compare(manifest: Manifest): CompatibilityReport = baseline().let {
+        ManifestCompatibility.compare(
+            it.manifest,
+            built(manifest),
+            emptyList(),
+            "baseline",
+            "current",
+            storedCommands = it.storedCommands,
+        )
+    }
+
+    /** A timer's body is read with what its class lacks dropped, and no upgrade: its value is lost without a word. */
+    @ParameterizedTest
+    @EnumSource(Held::class)
+    fun `a field a stored command's class no longer reads should be UNREADABLE, removed or renamed in place`(
+        held: Held,
+    ) {
+        listOf(withoutNote(), withoutNote("remark" to nullableString)).forEach { manifest ->
+            val report = held.compare(manifest)
+            report.breaking.map { it.path }.assert().contains("$cmdPath.schema.note")
+            report.unreadable.map { it.path }.assert().containsExactly("$cmdPath.schema.note")
+            report.unreadable.single().let { change ->
+                change.pinned.assert().isTrue()
+                // The two ways to name it, and a new command: a command has no revision to raise.
+                change.description.assert()
+                    .contains("'note'", held.words, "\"note\" in @JsonIgnoreProperties", "@JsonAlias")
+                    .containsIgnoringCase("new command")
+                    .doesNotContain("@Revision", "@Upgrade")
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Held::class)
+    fun `a field a stored command's class names should not be UNREADABLE, given up or renamed whole`(held: Held) {
+        listOf(
+            withoutNote(reading = GIVEN_UP),
+            withoutNote("note" to INTEGER + ("readOnly" to true), reading = GIVEN_UP),
+            withoutNote("remark" to nullableString, reading = RENAMED),
+        ).forEach { held.compare(it).unreadable.assert().describedAs("$held").isEmpty() }
+    }
+
+    @Test
+    fun `a field a command no timer holds no longer reads should break its callers alone`() {
+        val never = scheduledBaseline.unscheduled()
+        ManifestCompatibility.compare(never, withoutNote().unscheduled()).let { report ->
             report.unreadable.assert().isEmpty()
             report.breaking.map { it.path }.assert().containsExactly("$cmdPath.schema.note")
         }
+    }
 
+    /** #10339's question, not this rule's: a node of the release before may drop the field of a timer it reads. */
+    @Test
+    fun `adding an optional field or tightening a constraint on a scheduled command should not be UNREADABLE`() {
         val optionalNonNull = scheduledBaseline.def(
             "shop.AddItem",
             schema(
@@ -462,9 +539,18 @@ class ScheduledCommandCompatibilityTest {
         val recordReport = File(directory, "build/report/baseline.txt")
 
         Baseline.of(scheduledBaseline, 10).write(baseline)
+        // One field retyped, the others kept: a field lost is what no flag records (below).
         val broken = scheduledBaseline.def(
             "shop.AddItem",
-            schema("productId" to INTEGER, required = listOf("productId")),
+            schema(
+                "productId" to INTEGER,
+                "quantity" to int64,
+                "kind" to enumAB,
+                "note" to nullableString,
+                "at" to offsetTime,
+                "label" to STRING,
+                required = listOf("productId"),
+            ),
         )
 
         listOf("10.1.0", "10.0.0-SNAPSHOT", "11.0.0", "11.0.0-SNAPSHOT").forEach { version ->
@@ -492,5 +578,139 @@ class ScheduledCommandCompatibilityTest {
             discardHistory = true
         )
         ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
+    }
+
+    /** One build over a baseline: the check's end of the gate and the record's, with both flags. */
+    private inner class Gate(directory: File) {
+        private val file = File(directory, "manifest/baseline.json")
+        private val current = File(directory, "build/manifest.json")
+        private val report = File(directory, "build/report.txt")
+
+        fun given(baseline: Baseline, built: Manifest, version: String = "11.0.0") {
+            baseline.write(file)
+            ManifestJson.write(built.copyWith(service = ServiceInfo("shop-service", version)), current)
+        }
+
+        fun check() = ManifestTools.checkCompatibility(file, current, report, owner)
+
+        fun record() = ManifestTools.recordBaseline(
+            current,
+            file,
+            allowBreaking = true,
+            report,
+            owner,
+            discardHistory = true,
+        )
+
+        fun recorded(): Baseline = Baseline.read(file)
+
+        /** Neither end lets the build pass, each naming [path]; the baseline stays as it was. */
+        fun shouldRefuse(path: String, vararg ends: () -> Unit = arrayOf({ check() }, { record() })) {
+            val before = recorded()
+            ends.forEach { end ->
+                assertThrows<IllegalStateException> { end() }.message.assert()
+                    .contains("which no version and no flag allows", "  - $path: ")
+                    .doesNotContain("discardHistory")
+            }
+            recorded().assert().isEqualTo(before)
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Held::class)
+    fun `no version and no flag should let a stored command lose a field`(held: Held, @TempDir directory: File) {
+        val gate = Gate(directory)
+        listOf("10.1.0", "10.0.0-SNAPSHOT", "11.0.0", "11.0.0-SNAPSHOT").forEach { version ->
+            gate.given(held.baseline(), held.built(withoutNote()), version)
+            gate.shouldRefuse("$cmdPath.schema.note")
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Held::class)
+    fun `a stored command that names the field it lost should be recorded, and pass from then on`(
+        held: Held,
+        @TempDir directory: File,
+    ) {
+        val gate = Gate(directory)
+        listOf(
+            withoutNote(reading = GIVEN_UP),
+            withoutNote("remark" to nullableString, reading = RENAMED),
+        ).forEach { manifest ->
+            gate.given(held.baseline(), held.built(manifest))
+            repeat(2) {
+                gate.record()
+                gate.check().assert().isZero()
+            }
+        }
+    }
+
+    /** An earlier Wow let a scheduled command lose a field and kept it in the baseline: the timers hold it all the same. */
+    @ParameterizedTest
+    @EnumSource(Held::class, names = ["SCHEDULED", "ONCE_SCHEDULED"])
+    fun `a field the baseline records as lost should be refused until its class names it`(
+        held: Held,
+        @TempDir directory: File,
+    ) {
+        fun recorded(manifest: Manifest) = Baseline.of(
+            held.built(manifest),
+            11,
+            storedCommands = mapOf("shop.cart.AddItem" to StoredCommand(mapOf("note" to nullableString))),
+        )
+        val gate = Gate(directory)
+        gate.given(recorded(withoutNote()), held.built(withoutNote()))
+        gate.shouldRefuse("$cmdPath.schema.note")
+
+        gate.given(recorded(withoutNote()), held.built(withoutNote(reading = GIVEN_UP)))
+        gate.record()
+        gate.check().assert().isZero()
+    }
+
+    /** What the update records passes from then on: it refuses at once what the next build, unchanged, would be refused for. */
+    @Test
+    fun `the update should refuse a value held again that lost a field of its own while timers held it`(
+        @TempDir directory: File,
+    ) {
+        val pair = mapOf("type" to listOf("object", "null"), "properties" to mapOf("sku" to STRING))
+        val lost = StoredCommand(mapOf("pair" to pair, "pair.extra" to STRING))
+        val gate = Gate(directory)
+        gate.given(
+            Baseline.of(scheduledBaseline, 11, storedCommands = mapOf("shop.cart.AddItem" to lost)),
+            scheduledBaseline.def("shop.AddItem", withPair(pair)),
+        )
+        gate.shouldRefuse("$cmdPath.schema.pair.extra", { gate.record() })
+    }
+
+    private fun withPair(pair: Map<String, Any?>) = schema(
+        "productId" to STRING,
+        "quantity" to int64,
+        "kind" to enumAB,
+        "note" to nullableString,
+        "at" to offsetTime,
+        "label" to STRING,
+        "pair" to pair,
+        required = listOf("productId"),
+    ) + (CLASS_KEYWORD to "shop.AddItem")
+
+    /** A baseline of generator revision 1 does not say how a class is read, but which fields it had. */
+    @ParameterizedTest
+    @EnumSource(Held::class)
+    fun `a field lost over a baseline of the generator before should be refused, an unchanged class recorded`(
+        held: Held,
+        @TempDir directory: File,
+    ) {
+        val gate = Gate(directory)
+        gate.given(held.baseline(generatorRevision = 1), held.built(scheduledBaseline))
+        gate.record()
+        gate.check().assert().isZero()
+
+        gate.given(held.baseline(generatorRevision = 1), held.built(withoutNote()))
+        gate.shouldRefuse("$cmdPath.schema.note", { gate.record() })
+    }
+
+    private companion object {
+        /** As a class says it: `@JsonIgnoreProperties("note")`, and `@JsonAlias("note")` on `remark`. */
+        val GIVEN_UP = mapOf("x-wow-given-up" to listOf("note"))
+        val RENAMED = mapOf("x-wow-json-alias" to mapOf("remark" to listOf("note")))
     }
 }

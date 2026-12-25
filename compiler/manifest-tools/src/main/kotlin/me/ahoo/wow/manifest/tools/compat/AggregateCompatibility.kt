@@ -390,10 +390,11 @@ private fun Changes.compareEvent(
     same: (String, String) -> Boolean,
 ) {
     compareEventAliases("$path.aliases", baseline.aliases, current.aliases, retired, same)
-    val tombstone = eventTombstones["$scope.${baseline.name}"]
-    val recorded = schemas.recordedNames("$path.schema", baseline, current, tombstone, untold)
-    val event = EventRead(baseline.revision, recorded, untold).takeIf { current.revision == baseline.revision }
     val (old, new) = baseline.schema to current.schema
+    val lost = eventTombstones["$scope.${baseline.name}"]?.takeIf { it.revision == baseline.revision }
+        ?.let { LostFields(it.fields, it.defs) }
+    val event = reads("$path.schema", old, new, lost, HeldBy.records(baseline.revision))
+        .takeIf { current.revision == baseline.revision }
     val schemaChanges = schemas.compare("$path.schema", old, new, direction = SchemaDirection.STORED, event = event)
     val readers = exposure.events.joinToString(" and ")
     val own = when {

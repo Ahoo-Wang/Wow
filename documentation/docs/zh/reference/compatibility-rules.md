@@ -34,7 +34,7 @@ outline: deep
 | --- | --- | --- |
 | **增量（Additive）** | 新增上下文、聚合、命令、事件或服务路由；新增可选字段（命令上仅限默认值为 `null` 的可空字段）；新增计算属性（`readOnly`）；放宽命令校验约束或拓宽数值范围；收紧状态/事件校验约束；用 `@Alias` 重命名命令（旧 HTTP 路由移除仍属破坏性）；移除 `requires` 标记；将独立 Saga 处理器合并进全新的共享订阅 | 失败，直到运行 `updateWowManifestBaseline` 记录 |
 | **破坏性（Breaking）** | 移除上下文、聚合、命令、订阅或定时作业命令；新增必填字段；命令新增带非 `null` 默认值的字段；移除、改类型或收窄字段；收紧命令校验约束；状态/事件在任意修订号下移除、改类型、拓宽或改为必填字段；放宽状态/事件校验约束；移动或移除命令的 `@AggregateId`（`idProperty`）；重命名状态字段（即使带 `@QueryAlias`）；重命名事件（即使带 `@Alias`）；同修订号下为已发布流的事件新增/修改 `@Sensitive` 或 `writeOnly`；提高已发布事件类可升级的最早修订号；修改聚合归属或移除/重命名/改类型/改单多值的 `@Access` 属性；重命名或互换服务路由路径变量；响应/状态/事件的封闭对象变为开放，或命令/请求/事件/状态的开放对象变为封闭；新增 `requires` 标记；将 Saga 处理器移入*已存在*的共享订阅或移出共享订阅 | 同主版本线内失败；需升级下一主版本（或使用 `-Pwow.manifest.allowBreaking`） |
-| **不可读（Unreadable）** | 移除事件却未将其名称列入 `@AggregateRoot(retiredEvents)`；移除 `@Alias` 或取消退役名称；降低事件 `@Revision`；同修订号下事件字段改类型、收窄、改为必填或新增必填字段；同修订号下移除枚举值或变更字符串对应的类型（如 `OffsetDateTime` 改为 `LocalDateTime`，含 Map 键）；同修订号下事件类不再读取已存字段却未用 `@JsonIgnoreProperties` 放弃或 `@JsonAlias` 重命名；同修订号下向非普通 Jackson 类新增事件字段；移除/收窄定时（或曾定时）命令或删除其别名；复用已移除字段（墓碑）名称且类型不兼容；移除或重命名聚合或上下文 | **任何版本和主版本线均失败**；仅在明确放弃历史数据时用 `-Pwow.manifest.discardHistory` 放行 |
+| **不可读（Unreadable）** | 移除事件却未将其名称列入 `@AggregateRoot(retiredEvents)`；移除 `@Alias` 或取消退役名称；降低事件 `@Revision`；同修订号下事件字段改类型、收窄、改为必填或新增必填字段；同修订号下移除枚举值或变更字符串对应的类型（如 `OffsetDateTime` 改为 `LocalDateTime`，含 Map 键）；同修订号下事件类不再读取已存字段却未用 `@JsonIgnoreProperties` 放弃或 `@JsonAlias` 重命名；同修订号下向非普通 Jackson 类新增事件字段；移除/收窄定时（或曾定时）命令、删除其别名，或它不再读取已存字段却未如此放弃或重命名；复用已移除字段（墓碑）名称且类型不兼容；移除或重命名聚合或上下文 | **任何版本和主版本线均失败**；仅在明确放弃历史数据时用 `-Pwow.manifest.discardHistory` 放行，但改变存储的事件或定时器持有的命令读取什么的除外 |
 
 ### 方向反转：命令 vs 状态与事件 {#polarity-reversal-commands-vs-states-and-events}
 
@@ -47,7 +47,7 @@ outline: deep
 - 服务主版本号与 `baseline.json` 的 `line` 相同时，`checkWowManifest` 拦截破坏性变更，`updateWowManifestBaseline` 拒绝写入。
 - 服务主版本号高于 `line`（包括新主版本的首个预发布版，如 `11.0.0-beta.1`）时，`updateWowManifestBaseline` 会记录破坏性变更并推进 `line`。
 - `-Pwow.manifest.allowBreaking` 允许在同主版本线内记录破坏性变更，**但绝不放行不可读变更**。
-- `-Pwow.manifest.discardHistory` 允许在任意版本记录不可读变更（适用于尚未部署或主动清库场景），**但绝不放行同线破坏性变更**。
+- `-Pwow.manifest.discardHistory` 允许在任意版本记录不可读变更（适用于尚未部署或主动清库场景），**但绝不放行同线破坏性变更**，也不放行对存储的事件在其修订号下、或定时器持有的命令读取什么的改变：这需要放弃、重命名、新修订号或新命令。
 - 覆盖已损坏/无法解析的基线文件需同时传入两个标志。
 
 ## 命令的滚动升级规则 {#command-rollout-rules}
@@ -64,10 +64,10 @@ outline: deep
 
 在相同 `@Revision` 下，Wow 的 JSON 会静默忽略类里不存在的字段，因此直接删除或重命名已存字段属于**不可读**。仅允许通过以下两种显式标注在同修订号下处理（事件本身或其嵌套值类均适用）：
 
-- **放弃字段**：在类上标注 `@JsonIgnoreProperties("note")`（若保留为计算属性，则写 `allowGetters = true`）。`ignoreUnknown = true` 未指名字段，不满足要求。放弃后该字段名在本修订号内不可再复用。（若命令共用该值类，调用方继续传该字段仍会被拒绝。）
+- **放弃字段**：在类上标注 `@JsonIgnoreProperties("note")`（若保留为计算属性，则写 `allowGetters = true`）。`ignoreUnknown = true` 未指名字段，不满足要求。放弃后该字段名在本修订号内不可再复用。（放弃名称只对存储的事件和持有它的定时器有效：若命令共用该值类，调用方继续传该字段仍会以 `unknown-property` 被拒绝。）
 - **重命名字段**：在普通 Jackson 类的新属性（类型必须完全一致）上标注 `@JsonAlias("note")`（保留旧 getter 供内部调用时标 `@get:JsonIgnore`）。设定后在本修订号内不可移除、移动、回退或二次重命名。
 
-若 Jackson 会忽略已声明的存储名（如 `@JsonIncludeProperties` 漏列旧名、在 Map 或 `@JsonAnySetter` 类上使用 `@JsonIncludeProperties`，或 `@JsonIgnore` getter 遮蔽旧名），构建将直接报错。将 Map/开放对象改为封闭类，或将 `@JsonAnySetter` 属性改为未放弃的计算属性，必须提升 `@Revision`。
+事件或命令（无论是否定时）里 Manifest 说会读取的名称，若 Jackson 或它的某个版本会略过（如 `@JsonIncludeProperties` 漏列旧名、在 Map 或 `@JsonAnySetter` 类上使用 `@JsonIncludeProperties`，或 `@JsonIgnore` getter 遮蔽旧名），构建将直接报错。将 Map/开放对象改为封闭类，或将 `@JsonAnySetter` 属性改为未放弃的计算属性，必须提升 `@Revision`。
 
 ### 滚动升级期间新增事件字段 {#adding-fields-during-rolling-upgrades}
 
@@ -121,6 +121,6 @@ outline: deep
 不可读变更会导致已存事件日志或定时器无法加载，任何主版本升级都无法自动恢复：
 
 - **聚合名与上下文名**：无别名机制（直接作为存储键），移除或改名属于**不可读**（请用 `@Name` / `@BoundedContext(name)` 保持存储名）。
-- **定时命令（`storedCommands`）**：定时器存储的命令体无修订号、无 `@Upgrade`，因此移除定时命令、删除其 `@Alias` 或收窄命令体属于**不可读**。即使命令不再出现在 `schedules` 中，`baseline.json` 仍会将其保留在 `storedCommands` 中以保护尚未触发的历史定时器，直到确认无待触发定时器后通过 `-Pwow.manifest.discardHistory` 清理。
-- **已移除字段墓碑（`eventTombstones` 与 `storedCommands`）**：`baseline.json` 记录事件（当前修订号）或定时命令曾经移除的每个字段及其最后 schema。若后来以不兼容类型复用同名字段（如字符串改为对象），属于**不可读**；请改用新字段名，或提升事件 `@Revision` 并编写 `@Upgrade`（提升修订号会清空 `eventTombstones`；定时命令无修订号，存在期间始终保留墓碑）。
+- **定时命令（`storedCommands`）**：定时器存储的命令体无修订号、无 `@Upgrade`，因此移除定时命令、删除其 `@Alias` 或收窄命令体属于**不可读**。它读取什么也是固定的，规则与存储的事件相同，而且一直有效：类不再读取的字段，要么由类点名放弃（`@JsonIgnoreProperties("note")`，字段改为计算属性时加上 `allowGetters = true`），要么由唯一一个同类型的新属性接管（`@JsonAlias("note")`）；其他改变已存名称读法的做法，都需要为新的结构使用一个新命令。没有标志能以别的方式记录它；较早的 Wow 没有要求点名的已删除字段，即基线列在 `storedCommands` 下的，也会被拒绝，直到它的类点名。这条规则不判定给这种命令新增的字段。即使命令不再出现在 `schedules` 中，`baseline.json` 仍会将其保留在 `storedCommands` 中以保护尚未触发的历史定时器，并且只要命令还在，就把它当作曾被调度的命令按以上全部规则判定；出路是为新的结构使用一个新命令，并在确认没有定时器持有旧命令后，带上 `-Pwow.manifest.discardHistory` 删除旧命令。
+- **已移除字段墓碑（`eventTombstones` 与 `storedCommands`）**：`baseline.json` 记录事件（当前修订号）或定时命令曾经移除的每个字段及其最后 schema。若后来以不兼容类型复用同名字段（如字符串改为对象），属于**不可读**；请改用新字段名，或提升事件 `@Revision` 并编写 `@Upgrade`（提升修订号会清空 `eventTombstones`；定时命令无修订号，存在期间始终保留墓碑）。类放弃的名称则完全不能再用，按原来的类型也不行：事件是在该修订号下，定时命令是只要命令还在。
 - **多态墓碑**：`@JsonTypeInfo` 子类型中移除的字段按类型标识记录（`payment.anyOf[kind="card"].number`），新增兄弟子类型不会释放该名称，其他子类型可自由使用同名字段。单子类型（或单值枚举类型）扩展为多子类型时，原墓碑归属该子类型（除非另一子类型是 `defaultImpl`）；无法归属特定子类型的墓碑在全部子类型中保持占用。为多态类型新增子类型对日志可读，但对同主版本线的事件读取方仍属**破坏性**。

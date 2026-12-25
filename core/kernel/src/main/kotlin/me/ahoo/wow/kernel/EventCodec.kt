@@ -79,10 +79,7 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
      * not told either.
      */
     internal fun read(model: AggregateModel<*>, record: EventRecord): Any {
-        val type = model.eventType(record.name)
-        check(record.revision <= type.revision) {
-            "${record.name} revision ${record.revision} is newer than revision ${type.revision} this model reads."
-        }
+        val type = typeOf(model, record)
         if (record.revision == type.revision) {
             return leftOutFields.read(model, type, record.body)
         }
@@ -94,6 +91,29 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         // Bound from its text, as a record of the current revision is, so the upgrade path reads every value the same
         // way, whatever nodes an upgrade put in the tree.
         return readerFor(type.type).readValue(writeJsonText(payload))
+    }
+
+    /** The type [model] reads [record] as, which knows its revision. */
+    private fun typeOf(model: AggregateModel<*>, record: EventRecord): EventType {
+        val type = model.eventType(record.name)
+        check(record.revision <= type.revision) {
+            "${record.name} revision ${record.revision} is newer than revision ${type.revision} this model reads."
+        }
+        return type
+    }
+
+    /**
+     * The fields of [record] whose values [decode] loses without a word: those its class, or one it holds, neither knows nor
+     * names in `@JsonIgnoreProperties` (`ignoreUnknown = true` names none). Unlike a load, which [read]s, it tells what an
+     * upgrade leaves over in a record of an older revision too ([current]). It fails where [decode] does, and gives none
+     * of a record whose name [model] retired ([decodeUnlessRetired]).
+     *
+     * Jackson does not tell two kinds: a value stored under a property its class computes, and, in a class read through
+     * its constructor, a field beside an `@JsonUnwrapped` member.
+     */
+    fun unreadFields(model: AggregateModel<*>, record: EventRecord): Set<UnreadField> {
+        val now = current(model, record) ?: return emptySet()
+        return leftOutFields.unread(typeOf(model, now), now.body)
     }
 
     /**

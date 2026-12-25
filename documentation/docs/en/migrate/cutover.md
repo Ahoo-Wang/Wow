@@ -125,7 +125,7 @@ Never begin writes with an unknown writer, unknown owner, or untested backup.
 
 Run an end-to-end rehearsal on isolated targets using production-sized data copies and record six pieces of evidence:
 
-1. `check` and `check --decode` passing on the production map (every 9.x event decodes under V10 models);
+1. `check` and `check --decode` passing on the production map (every 9.x event decodes under V10 models, and each field it warns of is read or named by its class);
 2. Interrupted `import` resumed without duplicates, plus a no-op second run;
 3. `compare` output with every difference kind explained and signed off;
 4. V10 services booted cleanly (isolated env with no inherited shared-infra vars, matching 9.x `TZ` if domain code uses local zone, all partitions acquired and held): verified command append at next version, state reads, queries, rebuilt projections, and imported parked entries;

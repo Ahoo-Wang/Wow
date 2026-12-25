@@ -25,6 +25,7 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.addItem
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.cart
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.context
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.givingUp
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.subscription
 import me.ahoo.wow.manifest.tools.compat.Baseline
@@ -45,17 +46,22 @@ import java.io.File
  * the body (`wow.schedule.ScheduleSet`, the snapshot's schedules, the timer row) and reads it when it fires, with no
  * revision and no `@Upgrade`, so a field removed in one release and added back at another shape in a later one leaves
  * every timer stored before the removal holding a value of the former shape. Each row is a sequence of releases, each
- * recorded and passing the gate but the last, which the gate refuses or passes.
+ * recorded and passing the gate but the last, which the gate refuses or passes. The class that loses a field gives it up
+ * by name, and then never reads it again, at its former type either (#10338); [Release.before] is one that did not.
  */
 class StoredCommandsTest {
     /** Who schedules `AddItem` in a release: the cart's decide functions, a saga of the context, or nobody. */
     enum class Scheduler { AGGREGATE, SAGA, NONE }
 
-    /** One release: who schedules the command, its name, and its body's properties besides `productId`. */
+    /**
+     * One release: who schedules the command, its name, and its body's properties besides `productId`, one of no schema a
+     * field it gives up; recorded as a Wow of [before] #10338 did, which asked no class to name the field it lost.
+     */
     class Release(
         val by: Scheduler,
         vararg val properties: Pair<String, Any?>,
         val name: String = ADD_ITEM,
+        val before: Boolean = false,
     ) {
         override fun toString(): String = "$name by $by ${properties.map { it.first }}"
     }
@@ -72,7 +78,7 @@ class StoredCommandsTest {
             .subscription { it.copyWith(schedules = reference.takeIf { by == Scheduler.SAGA }) }
             .def(
                 "shop.AddItem",
-                schema("productId" to STRING, *properties, required = listOf("productId")) +
+                givingUp("productId" to STRING, *properties, required = listOf("productId")) +
                     (CLASS_KEYWORD to "shop.AddItem"),
             )
             .copyWith(service = ServiceInfo("shop-service", version))
@@ -90,8 +96,12 @@ class StoredCommandsTest {
     private fun releases(directory: File, releases: List<Release>): Build {
         val build = Build(directory)
         releases.forEachIndexed { index, release ->
-            ManifestJson.write(release.manifest(VERSIONS[index]), build.current)
-            if (index < releases.lastIndex) {
+            val manifest = release.manifest(VERSIONS[index])
+            ManifestJson.write(manifest, build.current)
+            if (release.before) {
+                val lost = StoredCommands.next(Baseline.read(build.baseline), manifest, emptyList())
+                Baseline.of(manifest, 10 + index, storedCommands = lost).write(build.baseline)
+            } else if (index < releases.lastIndex) {
                 ManifestTools.recordBaseline(build.current, build.baseline, false, build.recordReport, owner)
                 ManifestTools.checkCompatibility(build.baseline, build.current, build.report, owner).assert().isZero()
             }
@@ -131,11 +141,39 @@ class StoredCommandsTest {
         assertThrows<IllegalStateException> { build.record() }.message.assert().contains(refused.first())
     }
 
+    /** At its former type too, which a value stored before would read: what is given up is never read again. */
+    @Test
+    fun `a field given up is refused back whatever its type, and no flag records it`(@TempDir directory: File) {
+        listOf(NULLABLE_STRING, NOTE_OBJECT).forEachIndexed { index, type ->
+            val build = releases(
+                File(directory, "$index"),
+                listOf(Release(AGG, NOTE to NULLABLE_STRING), GIVEN_UP, Release(AGG, NOTE to type)),
+            )
+            val recorded = build.baseline.readText()
+            listOf(
+                { ManifestTools.checkCompatibility(build.baseline, build.current, build.report, owner) },
+                { build.record(discardHistory = true) },
+            ).forEach { run ->
+                assertThrows<IllegalStateException> { run() }.message.assert().contains(
+                    "read, which no version and no flag allows",
+                    "$CART.commands[AddItem].schema.note: 'note' of shop.AddItem is not read as it was, though pending " +
+                        "timers holding $KEY may store it",
+                    "add a new command",
+                )
+            }
+            build.baseline.readText().assert().isEqualTo(recorded)
+        }
+    }
+
     @Test
     fun `a field back at its former type leaves its command's entry with no field`(@TempDir directory: File) {
         val build = releases(
             directory,
-            listOf(Release(AGG, NOTE to NULLABLE_STRING), Release(AGG), Release(AGG, NOTE to NULLABLE_STRING)),
+            listOf(
+                Release(AGG, NOTE to NULLABLE_STRING),
+                Release(AGG, before = true),
+                Release(AGG, NOTE to NULLABLE_STRING),
+            ),
         )
         Baseline.read(build.baseline).storedCommands.assert().isEqualTo(
             mapOf(KEY to StoredCommand(mapOf(NOTE to NULLABLE_STRING))),
@@ -150,7 +188,11 @@ class StoredCommandsTest {
     fun `discardHistory should record a field back at another type and clear it`(@TempDir directory: File) {
         val build = releases(
             directory,
-            listOf(Release(AGG, NOTE to NULLABLE_STRING), Release(AGG), Release(AGG, NOTE to NOTE_OBJECT)),
+            listOf(
+                Release(AGG, NOTE to NULLABLE_STRING),
+                Release(AGG, before = true),
+                Release(AGG, NOTE to NOTE_OBJECT),
+            ),
         )
         build.record(discardHistory = true)
         ManifestTools.checkCompatibility(build.baseline, build.current, build.report, owner).assert().isZero()
@@ -172,9 +214,9 @@ class StoredCommandsTest {
     fun `a scheduled command with an entry removed is refused as its timers no longer decode`(
         @TempDir directory: File,
     ) {
-        val build = releases(directory, listOf(Release(AGG, NOTE to NULLABLE_STRING), Release(AGG), Release(AGG)))
+        val build = releases(directory, listOf(Release(AGG, NOTE to NULLABLE_STRING), GIVEN_UP, GIVEN_UP))
         ManifestJson.write(
-            Release(AGG).manifest(VERSIONS[2]).cart { cart ->
+            GIVEN_UP.manifest(VERSIONS[2]).cart { cart ->
                 cart.copyWith(commands = cart.commands.filter { it.system }, schedules = null)
             },
             build.current,
@@ -263,7 +305,7 @@ class StoredCommandsTest {
     ) {
         val build = releases(
             directory,
-            listOf(Release(AGG, NOTE to NULLABLE_STRING), Release(AGG), Release(AGG)),
+            listOf(Release(AGG, NOTE to NULLABLE_STRING), GIVEN_UP, GIVEN_UP),
         )
         val beforeUpgrade = Baseline.read(build.baseline)
         beforeUpgrade.storedCommands.assert().isEqualTo(mapOf(KEY to StoredCommand(mapOf(NOTE to NULLABLE_STRING))))
@@ -285,7 +327,7 @@ class StoredCommandsTest {
 
         // Renaming the command via @Alias across a generator revision upgrade carries its storedCommands entry.
         Baseline.read(build.baseline).copy(generatorRevision = SchemaIntrospector.REVISION + 1).write(build.baseline)
-        ManifestJson.write(Release(AGG, name = "PutItem").manifest(VERSIONS[3]), build.current)
+        ManifestJson.write(Release(AGG, NOTE to null, name = "PutItem").manifest(VERSIONS[3]), build.current)
         ManifestTools.recordBaseline(build.current, build.baseline, false, build.recordReport, owner)
         Baseline.read(build.baseline).storedCommands.assert().isEqualTo(
             mapOf("shop.cart.PutItem" to StoredCommand(mapOf(NOTE to NULLABLE_STRING))),
@@ -300,6 +342,7 @@ class StoredCommandsTest {
         private const val REF = "\$ref"
         private const val UNREADABLE = "leave the service's own stored history unreadable, which no version allows"
         private val AGG = Scheduler.AGGREGATE
+        private val GIVEN_UP = Release(AGG, NOTE to null)
 
         // Each release a new major: what a field back at another shape breaks of the contract a major allows.
         private val VERSIONS = listOf("10.1.0", "11.0.0", "12.0.0", "13.0.0", "14.0.0")
@@ -335,29 +378,29 @@ class StoredCommandsTest {
                 "#8837: removed, then back at another type",
                 listOf(NOTE_NARROWED),
                 Release(AGG, NOTE to NULLABLE_STRING),
-                Release(AGG),
+                GIVEN_UP,
                 Release(AGG, NOTE to NOTE_OBJECT),
             ),
             row(
                 "removed as the command was renamed by @Alias, then back at another type",
                 listOf(narrowed("PutItem", NOTE, "[null, string]", "[null, object]")),
                 Release(AGG, NOTE to NULLABLE_STRING),
-                Release(AGG, name = "PutItem"),
+                Release(AGG, NOTE to null, name = "PutItem"),
                 Release(AGG, NOTE to NOTE_OBJECT, name = "PutItem"),
             ),
             row(
                 "removed in the release that stops scheduling it, then back at another type",
                 listOf(NOTE_NARROWED),
                 Release(AGG, NOTE to NULLABLE_STRING),
-                Release(Scheduler.NONE),
+                Release(Scheduler.NONE, NOTE to null),
                 Release(Scheduler.NONE, NOTE to NOTE_OBJECT),
             ),
             row(
                 "removed, kept through a release that stops scheduling it, then back at another type",
                 listOf(NOTE_NARROWED),
                 Release(AGG, NOTE to NULLABLE_STRING),
-                Release(AGG),
-                Release(Scheduler.NONE),
+                GIVEN_UP,
+                Release(Scheduler.NONE, NOTE to null),
                 Release(Scheduler.NONE, NOTE to NOTE_OBJECT),
             ),
         )
@@ -368,31 +411,31 @@ class StoredCommandsTest {
                 "removed, kept through a later rename by @Alias, then back at another type",
                 listOf(narrowed("PutItem", NOTE, "[null, string]", "[null, object]")),
                 Release(AGG, NOTE to NULLABLE_STRING),
-                Release(AGG),
-                Release(AGG, name = "PutItem"),
+                GIVEN_UP,
+                Release(AGG, NOTE to null, name = "PutItem"),
                 Release(AGG, NOTE to NOTE_OBJECT, name = "PutItem"),
             ),
             row(
                 "removed, back at its type, removed again, then back at another type",
                 listOf(NOTE_NARROWED),
                 Release(AGG, NOTE to NULLABLE_STRING),
-                Release(AGG),
+                Release(AGG, before = true),
                 Release(AGG, NOTE to NULLABLE_STRING),
-                Release(AGG),
+                GIVEN_UP,
                 Release(AGG, NOTE to NOTE_OBJECT),
             ),
             row(
                 "scheduled by a saga: removed, then back at another type",
                 listOf(NOTE_NARROWED),
                 Release(Scheduler.SAGA, NOTE to NULLABLE_STRING),
-                Release(Scheduler.SAGA),
+                Release(Scheduler.SAGA, NOTE to null),
                 Release(Scheduler.SAGA, NOTE to NOTE_OBJECT),
             ),
             row(
                 "a nested field removed, then back at another type",
                 listOf(narrowed(ADD_ITEM, "line.price", "[null, number]", "[null, string]")),
                 Release(AGG, "line" to schema("price" to nullable("number"), "sku" to STRING)),
-                Release(AGG, "line" to schema("sku" to STRING)),
+                Release(AGG, "line" to givingUp("price" to null, "sku" to STRING)),
                 Release(AGG, "line" to schema("price" to NULLABLE_STRING, "sku" to STRING)),
             ),
             row(
@@ -402,7 +445,7 @@ class StoredCommandsTest {
                         "removed from AddItem, so timers stored before its removal",
                 ),
                 Release(AGG, "line" to schema("sku" to STRING)),
-                Release(AGG),
+                Release(AGG, "line" to null),
                 Release(AGG, "line" to nullableObject("sku" to STRING, "price" to STRING, required = listOf("price"))),
             ),
             row(
@@ -413,7 +456,7 @@ class StoredCommandsTest {
                     "$CART.commands[AddItem].schema.line: field added with a default that is not null",
                 ),
                 Release(AGG, "line" to schema("sku" to STRING)),
-                Release(AGG),
+                Release(AGG, "line" to null),
                 Release(AGG, "line" to schema("sku" to STRING, "price" to STRING, required = listOf("price"))),
             ),
         )
@@ -424,22 +467,22 @@ class StoredCommandsTest {
                 "control: back at a wider type",
                 null,
                 Release(AGG, NOTE to NULLABLE_STRING),
-                Release(AGG),
+                Release(AGG, before = true),
                 Release(AGG, NOTE to mapOf("type" to listOf("string", "integer", "null"))),
             ),
             row(
                 "control: back at its former type",
                 null,
                 Release(AGG, NOTE to NULLABLE_STRING),
-                Release(AGG),
+                Release(AGG, before = true),
                 Release(AGG, NOTE to NULLABLE_STRING),
             ),
             row(
                 "control: a new field name at another type",
                 null,
                 Release(AGG, NOTE to NULLABLE_STRING),
-                Release(AGG),
-                Release(AGG, "memo" to NOTE_OBJECT),
+                GIVEN_UP,
+                Release(AGG, NOTE to null, "memo" to NOTE_OBJECT),
             ),
             row(
                 "control: a command never scheduled",

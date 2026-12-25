@@ -41,6 +41,10 @@ CI 校验的兼容、破坏与不可读变更完整清单，见[兼容性规则�
 
 一旦声明，被放弃的名称不得复用，别名在该修订版内不得撤回或挪动；后续如需再改请升 `@Revision` + `@Upgrade`。完整的 Jackson 扫描与墓碑规则见[Schema 与序列化参考](../reference/schema-and-serialization)和[兼容性规则参考](../reference/compatibility-rules)。
 
+聚合或 Saga 调度的命令同样只有这两种方式，因为定时器存储着它的命令体；但命令没有修订号：声明之后，只要命令还在就一直有效，其他任何改变的出路都是为新的结构使用一个新命令（[Manifest 与兼容](./manifest#the-compatibility-check)）。
+
+事件或命令里有的名称，若 Manifest 说会读取，而 Jackson 或它的某个版本会略过，构建同样会停下（[兼容性规则参考](../reference/compatibility-rules#giving-up-or-renaming-an-event-field-at-the-same-revision)）。
+
 ### 旧节点遇到新字段时会发生什么 {#what-an-older-node-does-with-a-new-field}
 
 滚动升级期间，旧节点读到新节点写出的新字段时会忽略它、记录一条 `WARN`，并在写出的快照 `schemaFingerprint` 上打上 ` without <Event>:<class>.<field>` 标记（[快照协议](../reference/protocols#snapshot)）。

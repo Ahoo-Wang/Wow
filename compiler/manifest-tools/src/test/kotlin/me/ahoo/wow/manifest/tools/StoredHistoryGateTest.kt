@@ -108,7 +108,7 @@ class StoredHistoryGateTest {
             ).forEach { (lead, run) ->
                 assertThrows<IllegalStateException> { run() }.message.assert().contains(
                     lead,
-                    " change(s) to what its stored events read at their revision, which no version and no flag allows:\n",
+                    " change(s) to what its stored events and scheduled commands read, which no version and no flag allows:\n",
                     "  - ${row.path}: ",
                     row.fix,
                 ).doesNotContain("discardHistory")
