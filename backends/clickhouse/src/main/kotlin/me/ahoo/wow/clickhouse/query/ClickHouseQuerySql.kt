@@ -128,7 +128,9 @@ internal const val MAX_PARAMETERS_URI_BYTES: Int = 1_048_576 - 16_384
 /**
  * A finite double as SQL text; the query protocol already rejects NaN and the infinities. A subnormal double, a non-zero
  * one below [java.lang.Double.MIN_NORMAL], is refused (`storage-unsupported`): ClickHouse reads it in no form, a plain
- * or an exponent literal being a syntax error and a string `0` (#7009).
+ * or an exponent literal being a syntax error and a string `0` (#7009). Normal doubles use compact exponent form
+ * (`Double.toString`) rather than plain decimal, since ClickHouse rejects numeric literals longer than 319 characters
+ * (`Code: 62 Syntax error`), which small normal doubles (`e-303` to `e-308`) exceed in plain form (#10817).
  */
 internal fun Double.sqlLiteral(): String {
     check(isFinite()) { "SQL constant must be finite." }
@@ -137,7 +139,8 @@ internal fun Double.sqlLiteral(): String {
             "a subnormal double constant: ClickHouse reads no double below ${java.lang.Double.MIN_NORMAL}",
         ).rejection()
     }
-    return "toFloat64(${toBigDecimal().toPlainString()})"
+    val canonical = if (this == 0.0) 0.0 else this
+    return "toFloat64($canonical)"
 }
 
 /**

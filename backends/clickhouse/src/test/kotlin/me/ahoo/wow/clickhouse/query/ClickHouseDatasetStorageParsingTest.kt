@@ -162,9 +162,18 @@ class ClickHouseDatasetStorageParsingTest {
     @Test
     fun `sql constants and time zones should be rendered from validated values`() {
         1.5.sqlLiteral().assert().isEqualTo("toFloat64(1.5)")
+        1.0.sqlLiteral().assert().isEqualTo("toFloat64(1.0)")
         assertThrows<IllegalStateException> { Double.NaN.sqlLiteral() }
+        assertThrows<IllegalStateException> { Double.POSITIVE_INFINITY.sqlLiteral() }
+        assertThrows<IllegalStateException> { Double.NEGATIVE_INFINITY.sqlLiteral() }
         // A subnormal double is refused, the least normal one and 0 written (#7009).
-        listOf(Double.MIN_VALUE, -Double.MIN_VALUE, java.lang.Double.MIN_NORMAL / 2).forEach { subnormal ->
+        listOf(
+            Double.MIN_VALUE,
+            -Double.MIN_VALUE,
+            java.lang.Double.MIN_NORMAL / 2,
+            Math.nextDown(java.lang.Double.MIN_NORMAL),
+            -Math.nextDown(java.lang.Double.MIN_NORMAL),
+        ).forEach { subnormal ->
             val refused = assertThrows<QuerySchemaValidationException> { subnormal.sqlLiteral() }
             refused.violation.assert().isInstanceOf(QueryViolation.StorageUnsupported::class.java)
             refused.violation!!.code.assert().isEqualTo(QueryErrorCodes.STORAGE_UNSUPPORTED)
@@ -172,8 +181,16 @@ class ClickHouseDatasetStorageParsingTest {
                 .contains("a subnormal double constant")
                 .doesNotContain(subnormal.toString())
         }
-        java.lang.Double.MIN_NORMAL.sqlLiteral().assert().startsWith("toFloat64(0.0000")
+        // Small and large normal doubles stay in compact exponent form well within ClickHouse's 319-char limit (#10817).
+        java.lang.Double.MIN_NORMAL.sqlLiteral().assert().isEqualTo("toFloat64(2.2250738585072014E-308)")
+        (-java.lang.Double.MIN_NORMAL).sqlLiteral().assert().isEqualTo("toFloat64(-2.2250738585072014E-308)")
+        1.234567890123456e-306.sqlLiteral().assert().isEqualTo("toFloat64(1.234567890123456E-306)")
+        (-1.234567890123456e-306).sqlLiteral().assert().isEqualTo("toFloat64(-1.234567890123456E-306)")
+        Double.MAX_VALUE.sqlLiteral().assert().isEqualTo("toFloat64(1.7976931348623157E308)")
+        (-Double.MAX_VALUE).sqlLiteral().assert().isEqualTo("toFloat64(-1.7976931348623157E308)")
+        1.0e308.sqlLiteral().assert().isEqualTo("toFloat64(1.0E308)")
         0.0.sqlLiteral().assert().isEqualTo("toFloat64(0.0)")
+        (-0.0).sqlLiteral().assert().isEqualTo("toFloat64(0.0)")
         "Asia/Shanghai".clickHouseTimeZone().assert().isEqualTo(ClickHouseTimeZone.Named("'Asia/Shanghai'"))
         "Z".clickHouseTimeZone().assert().isEqualTo(ClickHouseTimeZone.Named("'UTC'"))
         "UTC".clickHouseTimeZone().assert().isEqualTo(ClickHouseTimeZone.Named("'UTC'"))
