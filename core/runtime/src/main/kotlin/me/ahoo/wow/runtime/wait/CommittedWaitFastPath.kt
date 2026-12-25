@@ -51,6 +51,7 @@ internal class CommittedWaitFastPath(
     private val origin: Origin,
     private val executeHere: suspend (AggregateModel<*>, Command<*>, WaitContext?) -> Settlement,
     private val accepted: AcceptedCommands,
+    private val unsettled: UnsettledCommands,
 ) {
     /**
      * Fast path for a local non-streamed wait whose only hop is COMMITTED: no subscription ever signals it, so it
@@ -141,9 +142,9 @@ internal class CommittedWaitFastPath(
 
     /**
      * Executes [command] detached from any waiter (for ACCEPTED-only plans), retrying transient failures and parking
-     * unrecovered ones as `skipOnly` entries via [accepted] (#10414).
+     * unrecovered ones as `skipOnly` entries via [accepted] (#10414). It is [unsettled] until the last of them ended.
      */
-    suspend fun runDetached(model: AggregateModel<*>, command: Command<*>) {
+    suspend fun runDetached(model: AggregateModel<*>, command: Command<*>) = unsettled.retrying(command) {
         accepted.run(model, command) { router.route(model, command, null) { executeHere(model, command, null) } }
     }
 

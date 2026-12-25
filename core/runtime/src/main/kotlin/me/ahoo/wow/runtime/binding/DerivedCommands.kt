@@ -72,7 +72,7 @@ import me.ahoo.wow.spi.wait.WaitContext
  * - **Validation**: a command of its own context is checked by the node's validators ([admission]) before it runs, as the gateway
  *   checks an admitted one: one they find violations in is rejected as
  *   [FrameworkCodes.COMMAND_INVALID], listing them, and no aggregate
- *   decides it, unless an earlier execution of the same commit committed it: then it is committed still (#10852). One to another context is checked there, at the target's intake.
+ *   decides it, unless an earlier execution of the same commit committed it, or may commit it still: then it is committed (#10852, #11058). One to another context is checked there, at the target's intake.
  * - **Rejections** are business outcomes: a rejected command does not stop the others. The result lists each one
  *   ([Executed.rejected]), in the order the saga derived them, and each goes to the saga's `@OnRejected` handler on its
  *   own ([SagaReceipts]), as the receipt of a rejection by another context does; nothing is retried for it.

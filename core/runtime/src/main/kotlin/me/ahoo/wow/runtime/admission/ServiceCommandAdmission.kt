@@ -57,7 +57,8 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  *    the gateway refuses a request naming them.
  * 3. The node's [validators] (the gateway's) check its body, sent to its aggregate in that tenant: one they find
  *    violations in is refused as [FrameworkCodes.COMMAND_INVALID], listing them ([invalid]), unless its request already
- *    committed: then it goes on, to be answered by that commit, never as refused ([RefusedRetries], #10852).
+ *    committed: then it goes on, to be answered by that commit, never as refused ([RefusedRetries], #10852). So does
+ *    one this node sent before whose outcome is not known, as it was admitted then (#11058).
  * 4. One that names no aggregate whose id is its owner's, and has no owner, or whose owner is an id admission refuses,
  *    is refused as admission refuses its request; so is one that names no aggregate and does not create one, as
  *    [FrameworkCodes.COMMAND_MALFORMED], "`<command type>` needs an aggregate id.", the gateway's words
@@ -120,8 +121,8 @@ internal class ServiceCommandAdmission(
      * with its aggregate id, for [coordinator] to run. [onRefused] answers what is refused, by 1 to 4 or because the
      * request of a creation that names no aggregate was voided ([CreationIds.voided]), as the caller's path answers it.
      *
-     * One the validators refuse whose request committed is admitted all the same, to be answered by its commit
-     * ([RefusedRetries]). A store that cannot be read, for that or for an id, refuses nothing: its failure is thrown.
+     * One the validators refuse whose request committed, or may commit still, is admitted all the same, to be answered
+     * by its commit ([RefusedRetries]). A store that cannot be read, for that or for an id, refuses nothing: its failure is thrown.
      *
      * It suspends only for those reads: a command refused by 1, 2 or 4 is answered before its caller's first suspension.
      * The intake has asked [callerRefusalOf] first, whose authorizer may have suspended.
@@ -140,7 +141,7 @@ internal class ServiceCommandAdmission(
             return when (val retry = refusedRetries.of(model, sent, coordinator)) {
                 null -> onRefused(invalid)
                 is RefusedRetry.Voided -> onRefused(retry.error)
-                is RefusedRetry.Committed -> retry.command
+                is RefusedRetry.Admitted -> retry.command
             }
         }
         // One that names none and cannot be given one (no owner to take it from, or no creation) is the sender's mistake.

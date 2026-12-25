@@ -74,7 +74,7 @@ data class AddBasketItem(
 )
 ```
 
-- **Enforced everywhere before deciding:** HTTP routes, in-process `CommandClient`, sagas, timers, and peer commands all pass through validation (`400 wow.command.invalid` with field-level `violations`). Already-committed retries still return their duplicate commit even if a time-sensitive constraint has since expired (except peer relays and sharded schedule jobs).
+- **Enforced everywhere before deciding:** HTTP routes, in-process `CommandClient`, sagas, timers, and peer commands all pass through validation (`400 wow.command.invalid` with field-level `violations`). Already-committed retries still return their duplicate commit even if a time-sensitive constraint has since expired (except peer relays and sharded schedule jobs), and a retry of a command the same node still has in flight waits for that attempt.
 - **Part of the contract:** constraints become JSON Schema keywords in the Manifest and OpenAPI (`exclusiveMinimum`, `minLength`, etc.), so generated clients and Swagger UI validate before sending. Tightening a constraint is a breaking change ([Manifest Compatibility Rules](../reference/compatibility-rules)).
 - **State-dependent rules stay in `onCommand`:** anything needing aggregate state, caller claims, or cross-field business invariants belongs in `onCommand` via `reject(code, message)` ([Rejections and Error Codes](./rejections)).
 

@@ -159,7 +159,7 @@ import kotlin.time.Duration.Companion.seconds
  * which no result or receipt can name, is settled with one WARN line and nothing answered. A command whose body the
  * node's validators (the gateway's) find violations in is rejected as
  * [FrameworkCodes.COMMAND_INVALID], listing them, the same way and before any aggregate decides it ([ServiceCommandAdmission]), as the
- * gateway refuses an admitted one, unless its request committed: that commit answers it, a duplicate (#10852). So is a command that names no aggregate and cannot be given one, as
+ * gateway refuses an admitted one, unless its request committed, or may commit still: that commit answers it, a duplicate (#10852, #11058). So is a command that names no aggregate and cannot be given one, as
  * [FrameworkCodes.COMMAND_MALFORMED]: one that does not create its aggregate ("`<command type>` needs an aggregate
  * id.", as the gateway refuses its request), or one to an aggregate whose id is its owner's that has no owner.
  *
