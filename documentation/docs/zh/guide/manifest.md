@@ -74,7 +74,7 @@ wow {
 - **标记敏感字段**：若自定义序列化器输出中包含敏感值，必须在声明的 schema 中以 `x-wow-sensitive` 显式标记。
 - **同步维护**：`checkWowManifest` 校验的是你声明的 schema，而非序列化器的运行时输出——改动两者时务必放在同一次提交中。
 - **自动支持的常见类型**：Java/Kotlin 标准日期时间、`kotlin.time.Duration` 与 `java.time.Duration`、`Year`、`YearMonth`、`MonthDay`、`Currency`、`Locale`、`URL`、`ByteArray`、`Optional<X>`、`AtomicReference<X>` 以及 Jackson 3 `ObjectNode`/`ArrayNode`/`JsonNode` 均无需额外声明（见[JSON 值](../reference/json-values)）。
-- **需调整模型的受限结构**：Jackson 2 `com.fasterxml.jackson.databind.JsonNode`、包装无符号整数（`UInt`/`ULong`/`UShort`/`UByte`）的 Kotlin `value class`、任何[读不回原值的值类](../reference/schema-and-serialization#a-value-class-that-does-not-read-back)（`value class Box<T>(val value: T)` 的 `Box<Item>`）、可空的 `@JsonUnwrapped` 成员、无 `@JsonTypeInfo` 的抽象/接口/密封应用类型、在 `@JsonSubTypes.Type` 中使用 `names`（即使只有一个标识而未写 `name`）或同一类以两个名称列出的子类型——只保留一个 `name`以及非标量 Map 键会中止构建。完整清单与修复方案见[Schema 内省与序列化规则](../reference/schema-and-serialization#custom-serializers-value-types-and-unsupported-shapes)。
+- **需调整模型的受限结构**：Jackson 2 `com.fasterxml.jackson.databind.JsonNode`、包装无符号整数（`UInt`/`ULong`/`UShort`/`UByte`）的 Kotlin `value class`、任何[读不回原值的值类](../reference/schema-and-serialization#a-value-class-that-does-not-read-back)（`value class Box<T>(val value: T)` 的 `Box<Item>`）、可空的 `@JsonUnwrapped` 成员、无 `@JsonTypeInfo` 的抽象/接口/密封应用类型、在 `@JsonSubTypes.Type` 中使用 `names`（即使只有一个标识而未写 `name`）或同一类以两个名称列出的子类型（只保留一个 `name`）以及非标量 Map 键会中止构建。完整清单与修复方案见[Schema 内省与序列化规则](../reference/schema-and-serialization#custom-serializers-value-types-and-unsupported-shapes)。
 
 ## 对端获得它们所需的部分 {#peers-get-their-part}
 

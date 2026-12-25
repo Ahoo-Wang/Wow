@@ -93,19 +93,58 @@ internal object WrittenTypeIdParity {
         }
     }.distinct()
 
-    /** Flattens nested `anyOf`/`oneOf` alternatives (e.g. a two-level `@JsonSubTypes` hierarchy) without cycling. */
+    /** Flattens nested `anyOf`/`oneOf` and single-element `allOf` union wrappers without cycling. */
     fun flatAlternatives(
         walk: WrittenSchemaParity.Walk,
         schema: Map<String, Any?>,
         seen: MutableSet<Map<String, Any?>> = java.util.Collections.newSetFromMap(IdentityHashMap()),
+        seenRefs: Set<String> = emptySet(),
     ): List<Map<String, Any?>> {
-        val direct = walk.alternativesOf(schema)
-        if (direct.isEmpty()) return emptyList()
-        return direct.flatMap { alt ->
-            if (!seen.add(alt)) return@flatMap listOf(alt)
-            val nested = flatAlternatives(walk, alt, seen)
-            if (nested.isNotEmpty()) nested else listOf(alt)
+        val rawBranches = ((schema["anyOf"] ?: schema["oneOf"]) as? List<*>)?.mapNotNull { it.asSchema() }
+            ?.filterNot { it["type"] == "null" && it.size == 1 }.orEmpty()
+        if (rawBranches.isNotEmpty()) {
+            return rawBranches.flatMap { rawAlt ->
+                val ref = rawAlt[REF] as? String
+                val resolved = walk.resolve(rawAlt, seenRefs)
+                if ((ref != null && ref in seenRefs) || !seen.add(resolved)) {
+                    listOf(resolved)
+                } else {
+                    unwrapAlternative(walk, resolved, seen, if (ref != null) seenRefs + ref else seenRefs)
+                }
+            }
         }
+        val unwrapped = unwrapSingleAllOf(walk, schema, seenRefs) ?: return emptyList()
+        return flatAlternatives(walk, unwrapped.first, seen, unwrapped.second)
+    }
+
+    private fun unwrapAlternative(
+        walk: WrittenSchemaParity.Walk,
+        alt: Map<String, Any?>,
+        seen: MutableSet<Map<String, Any?>>,
+        seenRefs: Set<String>,
+    ): List<Map<String, Any?>> {
+        val nested = flatAlternatives(walk, alt, seen, seenRefs)
+        if (nested.isNotEmpty()) return nested
+        val unwrapped = unwrapSingleAllOf(walk, alt, seenRefs) ?: return listOf(alt)
+        val deeper = flatAlternatives(walk, unwrapped.first, seen, unwrapped.second)
+        return deeper.ifEmpty { listOf(unwrapped.first) }
+    }
+
+    private fun unwrapSingleAllOf(
+        walk: WrittenSchemaParity.Walk,
+        schema: Map<String, Any?>,
+        seenRefs: Set<String>,
+    ): Pair<Map<String, Any?>, Set<String>>? {
+        val ref = schema[REF] as? String
+        if (ref != null && ref in seenRefs) return null
+        val nextRefs = if (ref != null) seenRefs + ref else seenRefs
+        val resolved = walk.unwrapNullable(walk.resolve(schema, seenRefs))
+        if (PROPERTIES in resolved || "type" in resolved) return null
+        val single = (resolved["allOf"] as? List<*>)?.singleOrNull().asSchema() ?: return null
+        val singleRef = single[REF] as? String
+        if (singleRef != null && singleRef in nextRefs) return null
+        val finalRefs = if (singleRef != null) nextRefs + singleRef else nextRefs
+        return walk.resolve(single, nextRefs) to finalRefs
     }
 
     /** Matches [branch] against [alternatives] and records a mismatch when its described type id disagrees. */
@@ -271,7 +310,7 @@ internal object WrittenTypeIdParity {
                 }
                 is Node.Reference -> check(model, node.content, rawSchema, path, inWriteOnly, null, false, contentTyped)
                 is Node.Union -> checkUnion(model, node, schema, path, inWriteOnly)
-                else -> Unit
+                is Node.Object, is Node.Scalar, is Node.Enum, is Node.Tree, is Node.Declared, is Node.Unknown -> Unit
             }
         }
 

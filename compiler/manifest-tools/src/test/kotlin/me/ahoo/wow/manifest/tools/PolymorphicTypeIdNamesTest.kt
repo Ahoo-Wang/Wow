@@ -28,6 +28,9 @@ import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import me.ahoo.wow.manifest.tools.probe.WrittenModels
+import me.ahoo.wow.manifest.tools.probe.WrittenSchemaParity
+import me.ahoo.wow.manifest.tools.probe.WrittenTypeIdParity
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -349,6 +352,78 @@ class PolymorphicTypeIdNamesTest {
         @field:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val item: ValidTwoLevelRoot,
     )
 
+    // 1-subtype `Root` -> `Mid` -> two leaves using `names` alone (M1: single-element `allOf` wrapper must be opened).
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(value = SingleMidWrongMid::class, name = "mid"))
+    interface SingleMidWrongRoot
+
+    @JsonSubTypes(
+        JsonSubTypes.Type(value = SingleMidWrongL1::class, names = ["l1"]),
+        JsonSubTypes.Type(value = SingleMidWrongL2::class, names = ["l2"]),
+    )
+    interface SingleMidWrongMid : SingleMidWrongRoot
+    data class SingleMidWrongL1(val a: Int) : SingleMidWrongMid
+    data class SingleMidWrongL2(val b: String) : SingleMidWrongMid
+    data class SingleMidWrongState(val item: SingleMidWrongRoot)
+    data class SingleMidWrongWriteOnlyCmd(
+        @field:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val item: SingleMidWrongRoot,
+    )
+
+    // Valid 1-leaf `Mid` under WRAPPER_OBJECT, WRAPPER_ARRAY, and 3-level PROPERTY (M2).
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
+    @JsonSubTypes(
+        JsonSubTypes.Type(value = ValidWrapObjMid::class, name = "mid"),
+        JsonSubTypes.Type(value = ValidWrapObjDir::class, name = "dir"),
+    )
+    interface ValidWrapObjRoot
+
+    @JsonSubTypes(JsonSubTypes.Type(value = ValidWrapObjLeaf::class, name = "leaf"))
+    interface ValidWrapObjMid : ValidWrapObjRoot
+
+    @JsonTypeName("leaf")
+    data class ValidWrapObjLeaf(val a: Int) : ValidWrapObjMid
+    data class ValidWrapObjDir(val b: Int) : ValidWrapObjRoot
+    data class ValidWrapObjTwoLevelState(val item: ValidWrapObjRoot)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_ARRAY)
+    @JsonSubTypes(
+        JsonSubTypes.Type(value = ValidWrapArrMid::class, name = "mid"),
+        JsonSubTypes.Type(value = ValidWrapArrDir::class, name = "dir"),
+    )
+    interface ValidWrapArrRoot
+
+    @JsonSubTypes(JsonSubTypes.Type(value = ValidWrapArrLeaf::class, name = "leaf"))
+    interface ValidWrapArrMid : ValidWrapArrRoot
+
+    @JsonTypeName("leaf")
+    data class ValidWrapArrLeaf(val a: Int) : ValidWrapArrMid
+    data class ValidWrapArrDir(val b: Int) : ValidWrapArrRoot
+    data class ValidWrapArrTwoLevelState(val item: ValidWrapArrRoot)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+    @JsonSubTypes(
+        JsonSubTypes.Type(value = ThreeLevelMid::class, name = "mid"),
+        JsonSubTypes.Type(value = ThreeLevelDir::class, name = "dir"),
+    )
+    interface ThreeLevelRoot
+
+    @JsonSubTypes(JsonSubTypes.Type(value = ThreeLevelLow::class, name = "low"))
+    interface ThreeLevelMid : ThreeLevelRoot
+
+    @JsonSubTypes(
+        JsonSubTypes.Type(value = ThreeLevelL1::class, name = "l1"),
+        JsonSubTypes.Type(value = ThreeLevelL2::class, name = "l2"),
+    )
+    interface ThreeLevelLow : ThreeLevelMid
+
+    @JsonTypeName("l1")
+    data class ThreeLevelL1(val a: Int) : ThreeLevelLow
+
+    @JsonTypeName("l2")
+    data class ThreeLevelL2(val b: String) : ThreeLevelLow
+    data class ThreeLevelDir(val c: Int) : ThreeLevelRoot
+    data class ThreeLevelState(val item: ThreeLevelRoot)
+
     // Concrete sibling subtype whose sibling uses `names` (H2): `cash` builds, `card` directly is refused.
     data class SiblingCashState(val cash: NamesOnlyCash)
     data class CardDirectState(val card: NamesOnlyCard)
@@ -471,6 +546,7 @@ class PolymorphicTypeIdNamesTest {
             SingleWrapObjState::class.java to "card",
             SingleWrapArrState::class.java to "card",
             MiddleState::class.java to "leaf",
+            SingleMidWrongState::class.java to "l1",
             GenOutcomeReq::class.java to "ok",
         ).forEach { (stateType, expectedWritten) ->
             val failure = assertThrows<IllegalStateException> {
@@ -490,6 +566,15 @@ class PolymorphicTypeIdNamesTest {
         assertThrows<IllegalStateException> {
             completeState(MultiWrapObjState::class.java, mapOf(MultiWrapObjCard::class.java.name to cardOverride))
         }.message.orEmpty().assert().contains("its type id is written as 'card'")
+        val leafOverride =
+            """{"type":"object","properties":{"v":{"type":"integer","format":"int32"}},"required":["v"]}"""
+        assertThrows<IllegalStateException> {
+            completeState(TwoLevelState::class.java, mapOf(TwoLevelLeaf::class.java.name to leafOverride))
+        }.message.orEmpty().assert().contains("its type id is written as 'leaf'")
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(javaClass.classLoader, mapOf(TwoLevelLeaf::class.java.name to leafOverride))
+                .complete(routeRequestFragment(TwoLevelState::class.java))
+        }.message.orEmpty().assert().contains("its type id is written as 'leaf'")
     }
 
     @Test
@@ -500,6 +585,7 @@ class PolymorphicTypeIdNamesTest {
             WriteOnlySingleCmd::class.java to "its type id is written as 'card'",
             WriteOnlyNestedCmd::class.java to "more than one type id",
             WriteOnlyUnwrappedCmd::class.java to "its type id is written as 'card'",
+            SingleMidWrongWriteOnlyCmd::class.java to "its type id is written as 'l1'",
         ).forEach { (cmdType, expected) ->
             val failure = assertThrows<IllegalStateException> {
                 SchemaIntrospector(javaClass.classLoader).complete(commandFragment(cmdType))
@@ -524,7 +610,8 @@ class PolymorphicTypeIdNamesTest {
             RequestContainers::class.java to "its type id is written as 'card'",
             WriteOnlySingleCmd::class.java to "its type id is written as 'card'",
             GenOutcomeReq::class.java to "its type id is written as 'ok'",
-            TwoLevelState::class.java to "missing from schema alternatives",
+            SingleMidWrongState::class.java to "its type id is written as 'l1'",
+            TwoLevelState::class.java to "its type id is written as 'leaf'",
         ).forEach { (requestType, expected) ->
             val failure = assertThrows<IllegalStateException> {
                 SchemaIntrospector(javaClass.classLoader).complete(routeRequestFragment(requestType))
@@ -569,24 +656,36 @@ class PolymorphicTypeIdNamesTest {
         // Valid two-level hierarchy builds as state, route request, and write-only command with exact ids (H1).
         describedConsts(completeState(ValidTwoLevelState::class.java), ValidTwoLevelState::class.java, "item", "kind")
             .assert().containsExactlyInAnyOrder("dir", "l1", "l2")
+    }
+
+    @Test
+    fun `valid multi-level hierarchies, cyclic schemas, and explicit base or property overrides build cleanly`() {
         describedConsts(
             SchemaIntrospector(javaClass.classLoader).complete(routeRequestFragment(ValidTwoLevelState::class.java)),
             ValidTwoLevelState::class.java,
             "item",
             "kind",
         ).assert().containsExactlyInAnyOrder("dir", "l1", "l2")
-        SchemaIntrospector(javaClass.classLoader)
-            .complete(commandFragment(ValidTwoLevelWriteOnlyCmd::class.java))
-            .defs.assert().isNotEmpty()
+        describedConsts(
+            SchemaIntrospector(javaClass.classLoader)
+                .complete(commandFragment(ValidTwoLevelWriteOnlyCmd::class.java)),
+            ValidTwoLevelWriteOnlyCmd::class.java,
+            "item",
+            "kind",
+        ).assert().containsExactlyInAnyOrder("dir", "l1", "l2")
 
-        // Declaring schemaOverrides on an unmatched two-level leaf exempts it in both state and route request.
-        val leafOverride =
-            """{"type":"object","properties":{"v":{"type":"integer","format":"int32"}},"required":["v"]}"""
-        completeState(TwoLevelState::class.java, mapOf(TwoLevelLeaf::class.java.name to leafOverride))
-            .defs.assert().isNotEmpty()
-        SchemaIntrospector(javaClass.classLoader, mapOf(TwoLevelLeaf::class.java.name to leafOverride))
-            .complete(routeRequestFragment(TwoLevelState::class.java))
-            .defs.assert().isNotEmpty()
+        // Valid 1-subtype intermediate hierarchies build across WRAPPER_OBJECT, WRAPPER_ARRAY, and 3-level PROPERTY (M2).
+        listOf(
+            ValidWrapObjTwoLevelState::class.java,
+            ValidWrapArrTwoLevelState::class.java,
+            ThreeLevelState::class.java,
+        ).forEach { type ->
+            completeState(type).defs.assert().describedAs("${type.simpleName} state").isNotEmpty()
+            SchemaIntrospector(javaClass.classLoader).complete(routeRequestFragment(type))
+                .defs.assert().describedAs("${type.simpleName} request").isNotEmpty()
+        }
+        describedConsts(completeState(ThreeLevelState::class.java), ThreeLevelState::class.java, "item", "kind")
+            .assert().containsExactlyInAnyOrder("dir", "l1", "l2")
 
         completeState(UnwrappedWrapperState::class.java).defs.assert().isNotEmpty()
         SchemaIntrospector(javaClass.classLoader)
@@ -597,6 +696,38 @@ class PolymorphicTypeIdNamesTest {
             .defs.assert().isNotEmpty()
         completeState(NamesOnlyState::class.java, mapOf("${NamesOnlyState::class.java.name}#pay" to payOverride))
             .defs.assert().isNotEmpty()
+    }
+
+    @Test
+    fun `cyclic union schemas terminate and omitted alternatives honor schemaOverrides`() {
+        // Self-referential anyOf/allOf with sibling keywords terminates cleanly without StackOverflowError (L1).
+        val badAnyOf = mapOf<String, Any?>("anyOf" to listOf(mapOf("\$ref" to "#/\$defs/Bad", "title" to "loop")))
+        val badAllOf = mapOf<String, Any?>("allOf" to listOf(mapOf("\$ref" to "#/\$defs/BadAllOf", "title" to "loop")))
+        val cyclicWalk = WrittenSchemaParity.Walk(mapOf("Bad" to badAnyOf, "BadAllOf" to badAllOf), emptySet())
+        WrittenTypeIdParity.flatAlternatives(cyclicWalk, badAnyOf).assert().isNotEmpty()
+        WrittenTypeIdParity.flatAlternatives(cyclicWalk, badAllOf).assert().isEmpty()
+
+        // Omitted subtype alternative is reported on type-id walk unless declared in schemaOverrides.
+        val cashOnly = mapOf<String, Any?>(
+            "type" to "object",
+            "properties" to mapOf("kind" to mapOf("const" to "cash"), "amount" to mapOf("type" to "integer")),
+            "x-wow-class" to SingleInNamesCash::class.java.name,
+        )
+        val omittedDefs = mapOf<String, Any?>(
+            SingleInNamesState::class.java.name to mapOf(
+                "type" to "object",
+                "properties" to mapOf("pay" to mapOf("anyOf" to listOf(cashOnly))),
+            ),
+        )
+        val omittedRoots = mapOf(SingleInNamesState::class.java.name to SingleInNamesState::class.java)
+        WrittenTypeIdParity.typeIdProblems(omittedRoots, omittedDefs, emptySet(), WrittenModels())
+            .single().assert().contains("missing from schema alternatives")
+        WrittenTypeIdParity.typeIdProblems(
+            omittedRoots,
+            omittedDefs,
+            setOf(SingleInNamesCard::class.java.name),
+            WrittenModels(),
+        ).assert().isEmpty()
     }
 
     private fun describedConsts(manifest: Manifest, owner: Class<*>, prop: String, typeIdProp: String): List<String> {
