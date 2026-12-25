@@ -378,4 +378,16 @@ class ClickHouseTableSupportsFinalTest {
                 ).assert().describedAs(localEngine).isEqualTo(DistributedFinal.Verdict.Direct)
             }
     }
+
+    @Test
+    fun `Merge, Buffer, and Alias tables should be refused as Unsupported rather than Direct`() {
+        listOf("Merge", "Buffer", "Alias").forEach { engine ->
+            val t = table(engine, "$engine('db', 'orders_.*')")
+            t.supportsFinal.assert().describedAs(engine).isFalse()
+            val verdict = t.finalVerdict
+            verdict.assert().describedAs(engine).isInstanceOf(DistributedFinal.Verdict.Unsupported::class.java)
+            (verdict as DistributedFinal.Verdict.Unsupported).reason.assert()
+                .contains("[$engine]", "underlying storage cannot be verified", "read the table behind it instead")
+        }
+    }
 }

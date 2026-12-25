@@ -141,6 +141,7 @@ object CatalogTrust {
                 !sameTable -> "the row is of the table ${row.tableUuid}, not ${table.uuid}"
                 row.columns.isEmpty() -> "the row lists no columns"
                 !matchesColumns(row, actual) -> "the row expects other columns than the table has"
+                row.pathTypesProblem != null -> row.pathTypesProblem
                 else -> null
             }
             if (problem != null) {

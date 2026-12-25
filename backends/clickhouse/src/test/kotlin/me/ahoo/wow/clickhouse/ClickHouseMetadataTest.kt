@@ -70,9 +70,9 @@ class ClickHouseMetadataTest {
         json.format.assert().isEqualTo(ClickHouseFormat.JSONEachRow)
         serverSettingsOf(json).assert().containsAllEntriesOf(ClickHouseMetadata.READ_SETTINGS)
 
-        val catalogJson = ClickHouseCatalogProtocol.querySettings(ClickHouseFormat.JSONEachRow)
-        catalogJson.format.assert().isEqualTo(ClickHouseFormat.JSONEachRow)
-        serverSettingsOf(catalogJson).assert().containsAllEntriesOf(ClickHouseCatalogProtocol.READ_SETTINGS)
+        val catalogSettings = ClickHouseCatalogProtocol.querySettings()
+        catalogSettings.format.assert().isNull()
+        serverSettingsOf(catalogSettings).assert().containsAllEntriesOf(ClickHouseCatalogProtocol.READ_SETTINGS)
 
         ClickHouseMetadata.tableParams("analytics", "orders").assert()
             .isEqualTo(mapOf("database" to "analytics", "table" to "orders"))

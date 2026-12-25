@@ -20,6 +20,7 @@ import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.clickhouse.ClickHouseJsonRows
 import me.ahoo.wow.clickhouse.ClickHouseMetadata
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
 import me.ahoo.wow.clickhouse.DistributedFinal
@@ -27,7 +28,6 @@ import me.ahoo.wow.clickhouse.FinalReads
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.clickhouse
 import me.ahoo.wow.spi.VirtualThreads
-import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.node.ObjectNode
 import java.io.OutputStream
 
@@ -189,18 +189,12 @@ internal class ClientStatements(
         if (refs.isEmpty()) {
             return emptyList()
         }
-        return dispatcher.clickhouse {
-            val rows = ArrayList<ObjectNode>(refs.size)
-            refs.chunked(STATE_READ_BATCH).forEach { chunk ->
-                val (sql, params) = stateRowsQuery(database, name, chunk)
-                client.query(sql, params, STATE_QUERY_SETTINGS).awaitResponse().use { response ->
-                    response.inputStream.bufferedReader(Charsets.UTF_8).lineSequence()
-                        .filter(String::isNotBlank)
-                        .forEach { line -> rows += parseStateRow(line) }
-                }
-            }
-            rows
+        val rows = ArrayList<ObjectNode>(refs.size)
+        refs.chunked(STATE_READ_BATCH).forEach { chunk ->
+            val (sql, params) = stateRowsQuery(database, name, chunk)
+            rows += ClickHouseJsonRows.list(client, sql, params, STATE_QUERY_SETTINGS, dispatcher)
         }
+        return rows
     }
 
     override suspend fun engine(database: String, name: String): ClickHouseEngine? = dispatcher.clickhouse {
@@ -415,13 +409,11 @@ internal class ClientStatements(
         private val STATE_COLUMNS_SQL: String =
             ClickHouseSinkSchema.STATE_COLUMNS.joinToString(", ") { ClickHouseSql.identifier(it.name) }
 
-        internal val STATE_QUERY_SETTINGS: QuerySettings = QuerySettings()
-            .setFormat(ClickHouseFormat.JSONEachRow)
-            .serverSetting("output_format_json_quote_64bit_integers", "0")
-            .serverSetting("date_time_output_format", "simple")
-            .serverSetting("http_write_exception_in_output_format", "0")
-            .serverSetting("cancel_http_readonly_queries_on_client_close", "1")
-            .apply { FinalReads.SETTINGS.forEach { (name, value) -> serverSetting(name, value) } }
+        internal val STATE_QUERY_SETTINGS: Map<String, String> = FinalReads.SETTINGS + ClickHouseJsonRows.SETTINGS + mapOf(
+            "output_format_json_quote_64bit_integers" to "0",
+            "date_time_output_format" to "simple",
+            "cancel_http_readonly_queries_on_client_close" to "1",
+        )
 
         /** Parameterized `SELECT ... FINAL` statement reading [ClickHouseSinkSchema.STATE_COLUMNS] for [refs]. */
         internal fun stateRowsQuery(
@@ -445,13 +437,6 @@ internal class ClientStatements(
             }
             return "SELECT $STATE_COLUMNS_SQL FROM $qualified FINAL " +
                 "WHERE (tenant_id, aggregate_id) IN ($tuples)" to params
-        }
-
-        /** Parses one `JSONEachRow` line returned by [stateRows], rejecting mid-stream server error text. */
-        internal fun parseStateRow(line: String): ObjectNode {
-            check(line.startsWith('{')) { "Unexpected ClickHouse state row: $line" }
-            return WowJson.mapper.readTree(line) as? ObjectNode
-                ?: error("Unexpected ClickHouse state row: $line")
         }
     }
 }

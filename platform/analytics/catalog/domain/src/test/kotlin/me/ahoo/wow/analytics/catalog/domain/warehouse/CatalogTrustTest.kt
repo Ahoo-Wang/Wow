@@ -137,6 +137,47 @@ class CatalogTrustTest {
     }
 
     @Test
+    fun `malformed path_types row is refused per-row without blocking valid rows or policy claims`() {
+        val malformedTrusted = stateRow(fingerprint = "fp-bad-pt", writtenAt = "2026-10-19 11:00:00.000")
+            .copy(
+                pathTypesProblem = "Invalid wow_catalog column [path_types] for [analytics.shop__order__state] written by [wow_sink]: is not valid JSON."
+            )
+        val validTrusted = stateRow(fingerprint = "fp-good", writtenAt = "2026-10-19 10:00:00.000")
+        val malformedUntrusted = stateRow(
+            writer = "rogue",
+            fingerprint = "fp-rogue",
+            writtenAt = "2026-10-19 12:00:00.000",
+            access = "policy",
+        ).copy(
+            pathTypesProblem = "Invalid wow_catalog column [path_types] for [analytics.shop__order__state] written by [rogue]: is not valid JSON."
+        )
+
+        // Trusted malformed row alone becomes Verdict.Refused with refusedTrusted entry (never adopted).
+        val onlyBad = CatalogTrust.evaluate(STATE_TABLE, listOf(malformedTrusted), writers)
+            as CatalogTrust.Verdict.Refused
+        onlyBad.reasons.single().assert().contains("fp-bad-pt", "path_types", "wow_sink")
+        onlyBad.refusedTrusted.single().row.assert().isEqualTo(malformedTrusted)
+
+        // Alongside a valid trusted row, the valid row is adopted while the malformed trusted row stays in refusedTrusted.
+        val mixed = CatalogTrust.evaluate(
+            STATE_TABLE,
+            listOf(validTrusted, malformedTrusted, malformedUntrusted),
+            writers
+        )
+            as CatalogTrust.Verdict.Trusted
+        mixed.row.assert().isEqualTo(validTrusted)
+        mixed.refusedTrusted.map { it.row }.assert().containsExactly(malformedTrusted)
+
+        // An untrusted writer's malformed row carrying a policy claim is still honored by governedBy.
+        CatalogTrust.governedBy(
+            STATE_TABLE.database,
+            STATE_TABLE.name,
+            STATE_TABLE.uuid,
+            listOf(validTrusted, malformedUntrusted),
+        ).single().assert().contains("rogue", "access policy")
+    }
+
+    @Test
     fun `no warehouse should have no table`(): Unit = runBlocking {
         val none = WarehouseCatalog.NONE
         none.connection.assert().isEqualTo("none")

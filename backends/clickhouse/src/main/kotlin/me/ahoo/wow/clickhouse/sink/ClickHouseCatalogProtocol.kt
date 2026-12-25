@@ -14,7 +14,6 @@
 package me.ahoo.wow.clickhouse.sink
 
 import com.clickhouse.client.api.query.QuerySettings
-import com.clickhouse.data.ClickHouseFormat
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseMetadata
 import me.ahoo.wow.clickhouse.DistributedFinal
@@ -96,9 +95,8 @@ object ClickHouseCatalogProtocol {
         "output_format_json_named_tuples_as_objects" to "1",
     )
 
-    /** Builds a [QuerySettings] carrying every entry in [READ_SETTINGS], and optionally setting [format]. */
-    fun querySettings(format: ClickHouseFormat? = null): QuerySettings =
-        ClickHouseMetadata.querySettings(format, READ_SETTINGS)
+    /** Builds a [QuerySettings] carrying every entry in [READ_SETTINGS]. */
+    fun querySettings(): QuerySettings = ClickHouseMetadata.querySettings(settings = READ_SETTINGS)
 
     internal const val MATERIALIZED: String = ClickHouseMetadata.MATERIALIZED
     internal const val WRITER_EXPRESSION: String = "currentUser()"

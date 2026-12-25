@@ -33,6 +33,7 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.PageWindow
@@ -57,6 +58,7 @@ import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.MICROS
 import me.ahoo.wow.query.tck.DatasetTable
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.SUBNORMAL_REFUSED
 import me.ahoo.wow.query.tck.SnapshotMatrixCases.Companion.LONG_LIST_REFUSED
+import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -327,6 +329,48 @@ class ClickHouseDatasetQueryBackendTest : DatasetQueryBackendSpec() {
             f32.count(EqualFilter(score, Float.MIN_VALUE)).assert().isEqualTo(1L)
             assertThrows<QuerySchemaValidationException> { f32.count(EqualFilter(score, 1e39)) }
             assertThrows<QuerySchemaValidationException> { f32.count(EqualFilter(score, BigDecimal("1e-50"))) }
+        }
+
+    @Test
+    fun `mid-stream throwIf preserves code 395 and mid-stream sleepEachRow translates to StorageTimeoutException`(): Unit =
+        runBlocking {
+            val executor = ClickHouseExecutor(ClickHouseContainers.client)
+            val pad = "concat(hex(sipHash128(number)), hex(sipHash128(number + 1)), " +
+                "hex(sipHash128(number + 2)), hex(sipHash128(number + 3)))"
+            val streamSettings = mapOf(
+                "max_threads" to "1",
+                "max_block_size" to "1000",
+                "wait_end_of_query" to "0",
+            )
+
+            var seenBeforeThrow = 0
+            val throwErr = assertThrows<Exception> {
+                executor.rows(
+                    ClickHouseStatement(
+                        "SELECT number, $pad AS pad, throwIf(number >= 30000, 'late-boom') AS x FROM numbers(40000)",
+                    ),
+                    extraSettings = streamSettings,
+                ).collect { seenBeforeThrow++ }
+            }
+            seenBeforeThrow.assert().describedAs("rows streamed before mid-stream throwIf").isGreaterThan(0)
+            ClickHouseFailures.codeOf(throwErr).assert().isEqualTo(ClickHouseExecutor.THROW_IF_TRIGGERED)
+
+            var seenBeforeTimeout = 0
+            val timeout = Duration.ofSeconds(1)
+            val timeoutErr = assertThrows<StorageTimeoutException> {
+                executor.rows(
+                    ClickHouseStatement(
+                        "SELECT number, $pad AS pad, if(number >= 30000, sleepEachRow(0.05), 0) AS s " +
+                            "FROM numbers(40000)",
+                    ),
+                    timeout = timeout,
+                    extraSettings = streamSettings,
+                ).collect { seenBeforeTimeout++ }
+            }
+            seenBeforeTimeout.assert().describedAs("rows streamed before mid-stream timeout").isGreaterThan(0)
+            timeoutErr.timeout.assert().isEqualTo(timeout)
+            ClickHouseFailures.codeOf(timeoutErr).assert()
+                .isIn(ClickHouseExecutor.TIMEOUT_EXCEEDED, ClickHouseExecutor.TOO_SLOW)
         }
 
     private companion object {

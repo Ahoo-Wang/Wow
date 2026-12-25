@@ -14,7 +14,6 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import com.clickhouse.client.api.Client
-import com.clickhouse.data.ClickHouseFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,9 +23,10 @@ import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompiler
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouse
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.clickhouse.ClickHouseJsonRows
 import me.ahoo.wow.clickhouse.ClickHouseMetadata
+import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
-import me.ahoo.wow.spi.json.WowJson
 
 /**
  * The datasets' views on a ClickHouse server, over the host's client-v2 [client]: a publication
@@ -58,12 +58,8 @@ class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse 
      * answer from the view's own metadata), and reads its columns' names and types from the result's header.
      */
     override suspend fun describe(select: String): List<SourceColumn>? = try {
-        val header = rows(
-            "SELECT * FROM ($select) LIMIT 0",
-            emptyMap(),
-            ClickHouseFormat.JSONCompactEachRowWithNamesAndTypes,
-        )
-        if (header.size < 2) {
+        val header = header("SELECT * FROM ($select) LIMIT 0")
+        if (header.size != 2 || header[0].size() != header[1].size()) {
             null
         } else {
             val names = header[0].values().map { it.asString() }
@@ -78,44 +74,32 @@ class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse 
         views.forEach { execute("DROP VIEW IF EXISTS ${quote(database)}.${quote(it)}") }
     }
 
-    private suspend fun columns(database: String, view: String): List<SourceColumn> = rows(
-        ClickHouseMetadata.COLUMNS_SQL,
-        ClickHouseMetadata.tableParams(database, view),
-    ).map { SourceColumn(it["name"].asString(), it["type"].asString()) }
+    private suspend fun columns(database: String, view: String): List<SourceColumn> = warehouseCall {
+        ClickHouseJsonRows.list(
+            client,
+            ClickHouseMetadata.COLUMNS_SQL,
+            ClickHouseMetadata.tableParams(database, view),
+            ClickHouseCatalogProtocol.READ_SETTINGS,
+        )
+    }.map { SourceColumn(it["name"].asString(), it["type"].asString()) }
 
-    private suspend fun rows(
-        sql: String,
-        parameters: Map<String, Any>,
-        format: ClickHouseFormat = ClickHouseFormat.JSONEachRow,
-    ) = withContext(Dispatchers.IO) {
-        try {
-            val settings = ClickHouseCatalogProtocol.querySettings(format)
-            client.query(sql, parameters, settings).awaitResponse().use { response ->
-                response.inputStream.bufferedReader().lineSequence().filter(String::isNotBlank)
-                    .map { WowJson.mapper.readTree(it) }
-                    .toList()
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // The client raises the server's refusal as any exception.
-            failed: Exception,
-        ) {
-            throw DatasetWarehouseException(failed.message ?: failed.javaClass.name, failed)
-        }
+    private suspend fun header(sql: String) = warehouseCall {
+        ClickHouseJsonRows.header(client, sql, ClickHouseCatalogProtocol.READ_SETTINGS)
     }
 
     private suspend fun execute(sql: String) = withContext(Dispatchers.IO) {
-        try {
-            client.execute(sql).awaitResponse().close()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // The client raises the server's refusal as any exception.
-            failed: Exception,
-        ) {
-            throw DatasetWarehouseException(failed.message ?: failed.javaClass.name, failed)
-        }
+        warehouseCall { client.execute(sql).awaitResponse().close() }
+    }
+
+    private suspend fun <T> warehouseCall(block: suspend () -> T): T = try {
+        block()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // The client raises the server's refusal as any exception.
+        failed: Exception,
+    ) {
+        throw DatasetWarehouseException(failed.message ?: failed.javaClass.name, failed)
     }
 
     private fun quote(name: String): String = "`${name.replace("\\", "\\\\").replace("`", "\\`")}`"
