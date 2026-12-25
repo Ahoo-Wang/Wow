@@ -16,7 +16,7 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
-import me.ahoo.wow.analytics.catalog.domain.source.SourceSensitivity
+import me.ahoo.wow.api.query.annotation.SensitivityLevel
 
 /** Whether a published version still protects what it serves as its sources ask today, and still reads what they hold. */
 internal object DatasetExposure {
@@ -203,9 +203,9 @@ internal object DatasetExposure {
 
     /** Whether [was] shows more of a value than [now] does. */
     private fun loosens(now: DatasetSensitivity?, was: DatasetSensitivity?): Boolean {
-        val rank = SourceSensitivity.rank(now?.level)
+        val rank = SensitivityLevel.rankOf(now?.level)
         if (now == null || rank == 0) return false
-        if (was == null || SourceSensitivity.rank(was.level) < rank) return true
+        if (was == null || SensitivityLevel.rankOf(was.level) < rank) return true
         return was.keepPrefix > now.keepPrefix || was.keepSuffix > now.keepSuffix
     }
 }

@@ -32,6 +32,7 @@ import me.ahoo.wow.query.schema.Reference
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.TimeSpan
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
 import java.util.concurrent.TimeUnit
 
@@ -71,13 +72,20 @@ class CatalogDatasetPublicationsSemanticTest {
             ),
         ).assert().isEqualTo(Reference("shop", "order", tenantField = "tenant_id"))
 
-        // Invalid / incomplete semantics return null cleanly without throwing.
+        // Invalid / incomplete semantics return null cleanly without throwing; unknown timeUnit is refused.
         CatalogDatasetPublications.toQuerySemanticType(CatalogDatasetPublications.Semantic("UNKNOWN")).assert().isNull()
         CatalogDatasetPublications.toQuerySemanticType(CatalogDatasetPublications.Semantic("DECIMAL")).assert().isNull()
         CatalogDatasetPublications.toQuerySemanticType(CatalogDatasetPublications.Semantic("MONEY")).assert().isNull()
-        CatalogDatasetPublications.toQuerySemanticType(
-            CatalogDatasetPublications.Semantic("DURATION", timeUnit = "BAD"),
-        ).assert().isNull()
+        assertThrows<IllegalArgumentException> {
+            CatalogDatasetPublications.toQuerySemanticType(
+                CatalogDatasetPublications.Semantic("TEMPORAL_EPOCH", timeUnit = "BAD"),
+            )
+        }.message.assert().contains("BAD")
+        assertThrows<IllegalArgumentException> {
+            CatalogDatasetPublications.toQuerySemanticType(
+                CatalogDatasetPublications.Semantic("DURATION", timeUnit = "BAD"),
+            )
+        }.message.assert().contains("BAD")
         CatalogDatasetPublications.toQuerySemanticType(
             CatalogDatasetPublications.Semantic("REFERENCE", contextName = "shop"),
         ).assert().isNull()
@@ -137,7 +145,7 @@ class CatalogDatasetPublicationsSemanticTest {
             quantile = 0.95,
             filter = eqFilter,
         ).toAggregationMetric()
-        (p95 as AggregationMetric.Percentile).percentile.assert().isEqualTo(0.95)
+        (p95 as AggregationMetric.Percentile).percentile.assert().isEqualTo(95.0)
 
         // Invalid metric declarations return null cleanly.
         CatalogDatasetPublications.Metric(name = "", metric = "count").toAggregationMetric().assert().isNull()
@@ -151,6 +159,17 @@ class CatalogDatasetPublicationsSemanticTest {
             metric = "count",
             filter = CatalogDatasetPublications.MetricFilter(field = ""),
         ).toAggregationMetric().assert().isNull()
+    }
+
+    @Test
+    fun `percentile KPI converts quantile by exact decimal shift without binary drift`() {
+        val p7 = CatalogDatasetPublications.Metric(
+            name = "p7",
+            metric = "percentile",
+            field = "amount",
+            quantile = 0.07,
+        ).toAggregationMetric()
+        (p7 as AggregationMetric.Percentile).percentile.assert().isEqualTo(7.0)
     }
 
     @Test
@@ -201,7 +220,7 @@ class CatalogDatasetPublicationsSemanticTest {
         )
         val dataset = CatalogDatasetPublications.toQueryDataset(descriptor)
         dataset.description.assert().isEqualTo("Wide order metrics table")
-        dataset.tags.assert().containsExactly("sales", "kpi")
+        dataset.tags.assert().containsExactly("kpi", "sales")
         dataset.fieldGroups.assert().isEqualTo(mapOf(QueryField("amount") to "finance"))
         dataset.exactNumbers.assert().isEqualTo(mapOf(QueryField("amount") to true))
         dataset.metrics.map { it.name to it.group }.assert().containsExactly("gmv" to "revenue")
@@ -213,9 +232,9 @@ class CatalogDatasetPublicationsSemanticTest {
         (statusDecl.enumValues as DeclarationValue.Set).value!!.map { it.asString() }.assert().containsExactly("PAID")
     }
 
-    /** The WARN and higher events of [CatalogDatasetPublications]' log while [block] runs. */
+    /** The WARN and higher events of [DatasetPublicationCodec]'s log while [block] runs. */
     private fun logged(block: () -> Unit): List<ILoggingEvent> {
-        val logger = LoggerFactory.getLogger(CatalogDatasetPublications::class.java) as Logger
+        val logger = LoggerFactory.getLogger(DatasetPublicationCodec::class.java) as Logger
         val appender = ListAppender<ILoggingEvent>().apply { start() }
         logger.addAppender(appender)
         return try {

@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
+import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetDescriptor
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.dsl.listQuery
@@ -70,6 +71,7 @@ class DatasetPublicationWatcher(
     private data class AppliedPublication(
         val version: Int,
         val tags: Set<String>,
+        val withheld: Boolean = false,
     )
 
     private val applied = HashMap<AggregateType, AppliedPublication>()
@@ -149,36 +151,46 @@ class DatasetPublicationWatcher(
                 false
             }
         }
+        val resolved = resolveTarget(state) ?: return clearOrRemove(name)
+        if (applied[name] == resolved.target) {
+            clearRefused(name)
+            return false
+        }
+        if (applied[name] == resolved.target.copy(withheld = true)) return false
+        return put(
+            name = name,
+            serving = resolved.artifact,
+            target = resolved.target,
+            revision = resolved.revision,
+            problems = state.problemsOf(resolved.artifact),
+            eventTime = row.lastEventTime,
+            now = now,
+            measured = measured,
+        )
+    }
+
+    private data class ResolvedTarget(
+        val artifact: DatasetArtifact,
+        val target: AppliedPublication,
+        val revision: Boolean,
+    )
+
+    private fun resolveTarget(state: DatasetState): ResolvedTarget? {
         // A dataset not retired that serves its published version no more is served unavailable.
         val revision = state.status != DatasetStatus.RETIRED && state.serving() == null
-        val serving = state.serving()
+        val artifact = state.serving()
             ?: state.resolvedVersion(DatasetDistribution.STABLE_CHANNEL)?.artifact?.takeIf { revision }
+            ?: return null
         // Served unavailable as a version of its own, never one a publication has.
-        val version = serving?.version?.let { if (revision) -it else it }
-        val target = version?.let { AppliedPublication(it, state.distribution.targets.tags) }
-        return when {
-            serving == null && name in applied -> remove(name)
-            serving == null -> {
-                clearRefused(name)
-                false
-            }
+        val version = if (revision) -artifact.version else artifact.version
+        return ResolvedTarget(artifact, AppliedPublication(version, state.distribution.targets.tags), revision)
+    }
 
-            applied[name] == target -> {
-                clearRefused(name)
-                false
-            }
-
-            else -> put(
-                name = name,
-                serving = serving,
-                target = checkNotNull(target),
-                revision = revision,
-                problems = state.problemsOf(serving),
-                eventTime = row.lastEventTime,
-                now = now,
-                measured = measured,
-            )
-        }
+    private fun clearOrRemove(name: AggregateType): Boolean = if (name in applied) {
+        remove(name)
+    } else {
+        clearRefused(name)
+        false
     }
 
     @Suppress("LongParameterList") // Carries the row's resolved state into one isolated put.
@@ -191,26 +203,69 @@ class DatasetPublicationWatcher(
         eventTime: Long,
         now: Long,
         measured: Boolean,
-    ): Boolean = try {
-        val dataset = datasetOf(serving, target.tags).let { if (revision) it.withUnavailable(NEEDS_REVISION) else it }
-        datasets.put(dataset)
-        applied[name] = target
-        clearRefused(name)
-        if (revision) {
-            logger.warn { "$name needs revision, its queries refused: $problems" }
-        } else {
-            if (measured) lag = Duration.ofMillis((now - eventTime).coerceAtLeast(0))
-            logger.info { "$name serves version ${serving.version} from ${serving.database}.${serving.view}." }
+    ): Boolean {
+        val descriptor = PublishedDatasetDescriptors.fromArtifact(
+            artifact = serving,
+            unavailable = NEEDS_REVISION.takeIf { revision },
+            tags = target.tags,
+        )
+        val dataset = when (val decoded = PublishedDatasetDescriptors.decode(descriptor)) {
+            is DecodedPublication.Servable -> decoded.dataset
+            is DecodedPublication.Withheld -> {
+                recordRefused(name, target.version, decoded.reason, decoded.cause)
+                return withhold(name, descriptor, target, revision)
+            }
         }
-        true
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (
-        @Suppress("TooGenericExceptionCaught") // One dataset's refusal must not stop the others from syncing.
-        failure: Exception,
-    ) {
-        recordRefused(name, target.version, failure)
-        false
+        return try {
+            datasets.put(dataset)
+            applied[name] = target
+            clearRefused(name)
+            if (revision) {
+                logger.warn { "$name needs revision, its queries refused: $problems" }
+            } else {
+                if (measured) lag = Duration.ofMillis((now - eventTime).coerceAtLeast(0))
+                logger.info { "$name serves version ${serving.version} from ${serving.database}.${serving.view}." }
+            }
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // One dataset's refusal must not stop the others from syncing.
+            failure: Exception,
+        ) {
+            recordRefused(name, target.version, failure)
+            false
+        }
+    }
+
+    /**
+     * Replaces any active dataset under [name] with an unavailable placeholder so the node serves the newest
+     * publication or withholds the dataset, falling back to removal if putting the unavailable dataset also fails.
+     */
+    private fun withhold(
+        name: AggregateType,
+        descriptor: PublishedDatasetDescriptor,
+        target: AppliedPublication,
+        revision: Boolean,
+    ): Boolean {
+        val unavailableReason = if (revision) NEEDS_REVISION else UNREADABLE_PROTECTION
+        val placeholder = datasets[name]?.withUnavailable(unavailableReason)
+            ?: PublishedDatasetDescriptors.unavailableDataset(descriptor, unavailableReason)
+        return try {
+            datasets.put(placeholder)
+            applied[name] = target.copy(withheld = true)
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Fallback to removal when putting the unavailable dataset fails.
+            failure: Exception,
+        ) {
+            val removed = runCatching { datasets.remove(name) }.getOrDefault(false)
+            applied.remove(name)
+            logger.warn(failure) { "Dataset $name cannot be served unavailable and has been withdrawn." }
+            removed
+        }
     }
 
     private fun remove(name: AggregateType): Boolean = try {
@@ -230,6 +285,10 @@ class DatasetPublicationWatcher(
 
     private fun recordRefused(name: AggregateType, version: Int, failure: Exception) {
         val reason = failure.message?.takeIf { it.isNotBlank() } ?: failure::class.simpleName.orEmpty()
+        recordRefused(name, version, reason, failure)
+    }
+
+    private fun recordRefused(name: AggregateType, version: Int, reason: String, cause: Throwable?) {
         val entry = version to reason
         if (refusedVersions[name] != entry) {
             refusedVersions[name] = entry
@@ -239,7 +298,7 @@ class DatasetPublicationWatcher(
                 version < 0 -> "needs-revision version ${-version}"
                 else -> "version $version"
             }
-            logger.warn(failure) { "Dataset $name ($detail) was refused by this node and skipped: $reason" }
+            logger.warn(cause) { "Dataset $name ($detail) was refused by this node and skipped: $reason" }
         }
     }
 
@@ -284,6 +343,9 @@ class DatasetPublicationWatcher(
     companion object {
         /** Why a dataset that needs revision is unavailable, as its queries are answered: fixed words. */
         const val NEEDS_REVISION: String = "needs revision"
+
+        /** Why a dataset whose latest publication this node cannot decode is unavailable: fixed words. */
+        const val UNREADABLE_PROTECTION: String = "this node cannot read its protection"
 
         /**
          * How far before the newest change seen a read starts, the watcher's and the publication feed's: the clocks of

@@ -428,4 +428,47 @@ class PublishedDatasetDescriptorsTest {
                 ).assert().isTrue()
         }
     }
+
+    @Test
+    @OptIn(InternalWowApi::class)
+    fun `golden publication produces equal QueryDataset on catalog node and remote host`() {
+        val descriptor = me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetDescriptor(
+            name = "shop.rich",
+            context = "shop",
+            dataset = "rich",
+            channel = "stable",
+            catalogVersion = 1,
+            etag = "e1",
+            status = DatasetStatus.PUBLISHED,
+            title = "Rich",
+            description = "Rich semantic dataset",
+            tags = setOf("sales"),
+            scope = DatasetScope(tenant = "tenant_id"),
+            storage = PublishedDatasetStorage("clickhouse", "wow_datasets.ds_shop_rich_v1"),
+            metrics = listOf(
+                PublishedDatasetMetric(
+                    name = "p95",
+                    metric = "percentile",
+                    field = "d_money",
+                    quantile = 0.95,
+                ),
+            ),
+            schema = me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSchema(richDescriptorFields()),
+        )
+        val catalogDataset = PublishedDatasetDescriptors.toQueryDataset(descriptor)
+        val hostDataset = CatalogDatasetPublications.toQueryDataset(
+            WowJson.mapper.readValue(
+                WowJson.mapper.writeValueAsBytes(descriptor),
+                CatalogDatasetPublications.Descriptor::class.java,
+            ),
+        )
+        catalogDataset.name.assert().isEqualTo(hostDataset.name)
+        catalogDataset.scope.assert().isEqualTo(hostDataset.scope)
+        catalogDataset.storage.assert().isEqualTo(hostDataset.storage)
+        catalogDataset.declaration.assert().isEqualTo(hostDataset.declaration)
+        catalogDataset.metrics.assert().isEqualTo(hostDataset.metrics)
+        catalogDataset.tags.assert().isEqualTo(hostDataset.tags)
+        catalogDataset.fieldGroups.assert().isEqualTo(hostDataset.fieldGroups)
+        catalogDataset.exactNumbers.assert().isEqualTo(hostDataset.exactNumbers)
+    }
 }

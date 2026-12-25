@@ -37,7 +37,7 @@ internal fun fieldProtection(
     val levels = sources.mapNotNull { (namespace, source) ->
         schema.protectedSources.protection(namespace, source.toPathTemplate().segments)
     }
-    return levels.maxOrNull()
+    return levels.reduceOrNull(SensitivityLevel::stricterOf)
 }
 
 /**
@@ -261,11 +261,11 @@ internal class QueryProtectedSources(schema: QueryModelSchema) {
                 QueryPathSegment.Item -> SourcePart.Item
             }
         }.withoutItems()
-        return when {
-            protected.any(namespace, candidate) { it == SensitivityLevel.CONFIDENTIAL } -> SensitivityLevel.CONFIDENTIAL
-            protected.any(namespace, candidate) { true } -> SensitivityLevel.DISPLAY
-            else -> null
-        }
+        return LEVELS_DESCENDING.firstOrNull { level -> protected.any(namespace, candidate) { it == level } }
+    }
+
+    private companion object {
+        val LEVELS_DESCENDING: List<SensitivityLevel> = SensitivityLevel.entries.sortedByDescending { it.rank }
     }
 }
 

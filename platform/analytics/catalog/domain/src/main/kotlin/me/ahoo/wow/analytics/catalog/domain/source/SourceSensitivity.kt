@@ -31,7 +31,7 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
  */
 internal object SourceSensitivity {
     /** The order of the levels: not sensitive, then [SensitivityLevel.DISPLAY], then [SensitivityLevel.CONFIDENTIAL]. */
-    fun rank(level: SensitivityLevel?): Int = level?.let { it.ordinal + 1 } ?: 0
+    fun rank(level: SensitivityLevel?): Int = SensitivityLevel.rankOf(level)
 
     /**
      * Whether replacing [was] with [now] weakens protection: lowering or removing the sensitivity level, clearing or
@@ -39,7 +39,7 @@ internal object SourceSensitivity {
      */
     fun loosens(was: FieldSensitivity, now: FieldSensitivity?): Boolean {
         if (was.level == null) return false
-        if (now == null || rank(now.level) < rank(was.level)) return true
+        if (now == null || SensitivityLevel.rankOf(now.level) < SensitivityLevel.rankOf(was.level)) return true
         if (was.strategy != null && now.strategy != was.strategy) return true
         return now.keepPrefix > was.keepPrefix || now.keepSuffix > was.keepSuffix
     }
@@ -51,7 +51,9 @@ internal object SourceSensitivity {
         val raw = sensitive.filter { '.' in it.path }
             .groupBy { it.path.substringBefore('.') }
             .filterKeys { it in names && it !in listed }
-            .map { (column, values) -> FieldSensitivity(column, values.maxBy { rank(it.level) }.level) }
+            .map { (column, values) ->
+                FieldSensitivity(column, values.mapNotNull { it.level }.reduceOrNull(SensitivityLevel::stricterOf))
+            }
         return sensitive + raw
     }
 

@@ -13,12 +13,15 @@
 
 package me.ahoo.wow.query.policy
 
+import me.ahoo.wow.api.query.AggregateIdFilter
+import me.ahoo.wow.api.query.AggregateIdsFilter
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationGroupScope
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.DeletionFilter
 import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.ExpressionFilter
@@ -27,6 +30,8 @@ import me.ahoo.wow.api.query.FilterCapable
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.IdFilter
 import me.ahoo.wow.api.query.IdsFilter
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
@@ -159,6 +164,7 @@ internal fun collectMetric(metric: AggregationMetric, refs: QueryReferences, sco
 private fun collectFilter(filter: FilterExpression, refs: QueryReferences, scope: String?) {
     val dataset = refs.dataset
     when (filter) {
+        MatchAllFilter, MatchNoneFilter -> Unit
         is AndFilter -> filter.operands.forEach { collectFilter(it, refs, scope) }
         is OrFilter -> filter.operands.forEach { collectFilter(it, refs, scope) }
         is NorFilter -> filter.operands.forEach { collectFilter(it, refs, scope) }
@@ -174,7 +180,8 @@ private fun collectFilter(filter: FilterExpression, refs: QueryReferences, scope
         is TenantIdFilter -> refs.addImplied(dataset.scope.tenant, "the tenant filter")
         is OwnerIdFilter -> refs.addImplied(dataset.scope.owner, "the owner filter")
         is SpaceIdFilter -> refs.addImplied(dataset.scope.space, "the space filter")
-        else -> Unit
+        // Datasets carry no aggregate id or deletion column (DatasetQueryModelProfile.systemField returns null).
+        is AggregateIdFilter, is AggregateIdsFilter, is DeletionFilter -> Unit
     }
 }
 

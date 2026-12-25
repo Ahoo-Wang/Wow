@@ -70,6 +70,8 @@ import me.ahoo.wow.query.dataset.DatasetQueryModelProfile
 import me.ahoo.wow.query.filter.predicateField
 import me.ahoo.wow.query.filter.requiredCapability
 import me.ahoo.wow.query.filter.withPredicateField
+import me.ahoo.wow.query.policy.requireAggregatable
+import me.ahoo.wow.query.policy.requireComparable
 import me.ahoo.wow.query.schema.BuiltInQueryModelProfile
 import me.ahoo.wow.query.schema.EventsQueryModelProfile
 import me.ahoo.wow.query.schema.QueryCapability
@@ -249,16 +251,12 @@ internal class QueryResolver(
     )
 
     /** A field whose raw value is compared; callers may not compare a protected field, admission itself may. */
-    private fun compared(reference: Reference, at: At): Reference = reference.also {
-        val allowed = if (at.aggregation) it.definition.aggregationFilterable else it.definition.comparable
-        requireValid(at.trusted || allowed) { QueryViolation.ProtectedComparison(it.logical) }
-    }
+    private fun compared(reference: Reference, at: At): Reference =
+        reference.also { it.definition.requireComparable(at.trusted, at.aggregation, it.logical) }
 
     /** A field whose values are aggregated; a protected field never is. */
     internal fun aggregated(field: QueryField<*>, scope: Scope, capabilities: List<QueryCapability>): Reference =
-        reference(field, scope, capabilities).also {
-            requireValid(!it.effective.protected) { QueryViolation.ProtectedAggregation(it.logical) }
-        }
+        reference(field, scope, capabilities).also { it.definition.requireAggregatable(it.logical) }
 
     internal fun aggregated(field: QueryField<*>, scope: Scope, capability: QueryCapability): Reference =
         aggregated(field, scope, listOf(capability))

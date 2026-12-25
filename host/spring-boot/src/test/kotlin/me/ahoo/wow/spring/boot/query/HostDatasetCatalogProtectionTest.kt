@@ -192,7 +192,7 @@ class HostDatasetCatalogProtectionTest {
         }
 
     @Test
-    fun `any other refusal leaves the version served before, and an unavailable dataset a listener refuses is not served`() {
+    fun `listener refusals leave the version served before, while undecodable publications withhold or drop it`() {
         for (refusal in listOf<(String) -> Throwable>(::IllegalArgumentException, ::IllegalStateException)) {
             val datasets = QueryDatasets()
             datasets.listen(
@@ -210,15 +210,23 @@ class HostDatasetCatalogProtectionTest {
             val unservable = simpleDescriptor("orders").copy(title = "unservable", catalogVersion = 2)
             val unnamed = simpleDescriptor("orders").copy(catalogVersion = 3, identity = "undeclared")
             val readable = simpleDescriptor("orders")
-            val subscriber = following(datasets, readable, unservable, unnamed, unreadable(), readable)
+            val subscriber = following(datasets, readable, unservable, unnamed, readable, unreadable(), readable)
             runBlocking {
                 subscriber.sync()
                 val served = datasets[orders]!!
-                repeat(2) {
-                    subscriber.sync()
-                    datasets[orders].assert().isSameAs(served)
-                    subscriber.refused.keys.assert().containsExactly(orders)
-                }
+                // Listener refusal on datasets.put leaves the previously served version intact.
+                subscriber.sync()
+                datasets[orders].assert().isSameAs(served)
+                subscriber.refused.keys.assert().containsExactly(orders)
+                // Undecodable publication (undeclared identity) is withheld and dropped when unavailable is also refused.
+                subscriber.sync()
+                datasets[orders].assert().isNull()
+                subscriber.refused.keys.assert().containsExactly(orders)
+                // Readable publication restores serving.
+                subscriber.sync()
+                datasets[orders]!!.unavailable.assert().isNull()
+                subscriber.refused.assert().isEmpty()
+                // Unreadable protection is also withheld and dropped when unavailable is refused.
                 subscriber.sync()
                 datasets[orders].assert().isNull()
                 subscriber.refused.keys.assert().containsExactly(orders)

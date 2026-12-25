@@ -55,6 +55,7 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.dataset.RoutingDatasetBindings
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
@@ -153,7 +154,7 @@ class DatasetKeepsNullTest {
     private fun queried(artifact: DatasetArtifact, queries: Collection<FilterExpression>): List<List<String>> {
         val dataset = DatasetPublicationWatcher.datasetOf(artifact)
         val datasets = QueryDatasets(listOf(dataset))
-        val bindings = ClickHouseDatasetBindings(client)
+        val bindings = RoutingDatasetBindings.of(mapOf("clickhouse" to ClickHouseDatasetBindings(client)))
         val schemas = QuerySchemaCatalog(
             storages = QueryBackendStorages(datasetBindings = bindings, datasets = datasets),
             compiler = QueryModelCompiler.of(datasets = datasets),

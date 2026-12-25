@@ -1,0 +1,421 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.query.dataset
+
+import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.InFilter
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications.AccessSource
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications.DEDUPLICATE_NONE
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Descriptor
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Field
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Metric
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Scope
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Semantic
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications.Storage
+import me.ahoo.wow.query.dataset.CatalogDatasetPublications.UnreadableProtectionException
+import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
+import me.ahoo.wow.query.policy.AccessRuleJson
+import me.ahoo.wow.query.schema.NumericFormat
+import me.ahoo.wow.query.schema.QueryFieldDeclarationBuilder
+import me.ahoo.wow.query.schema.QueryMask
+import me.ahoo.wow.query.schema.QuerySemanticType
+import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.Reference
+import me.ahoo.wow.query.schema.Temporal
+import me.ahoo.wow.query.schema.TimeSpan
+import me.ahoo.wow.spi.json.WowJson
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.node.ObjectNode
+import java.math.BigDecimal
+import java.util.concurrent.TimeUnit
+
+/**
+ * Single publication decoder shared by the catalog node and remote host subscribers.
+ *
+ * A node serves the newest publication or withholds the dataset: any publication whose protection, time units,
+ * percentile quantiles, or structure cannot be decoded returns [Decoded.Withheld] so callers withhold the dataset
+ * rather than serving an older version.
+ */
+@InternalWowApi
+@OptIn(WowSpi::class)
+object DatasetPublicationCodec {
+    private const val DECLARATIVE = "declarative"
+    private val logger = KotlinLogging.logger {}
+
+    /** The access policy modes a governed aggregate exports: none, `declarative` with its rule, `delegated`. */
+    private val POLICY_MODES = setOf("", DECLARATIVE, "delegated")
+
+    private val VALUE_TYPES: Map<String, QueryValueType> = listOf(
+        QueryValueType.STRING,
+        QueryValueType.INTEGER,
+        QueryValueType.DECIMAL,
+        QueryValueType.BOOLEAN,
+    ).associateBy { it.value }
+
+    private val NUMERIC_FUNCTIONS: Map<String, AggregationFunction> = mapOf(
+        "sum" to AggregationFunction.SUM,
+        "avg" to AggregationFunction.AVG,
+        "min" to AggregationFunction.MIN,
+        "max" to AggregationFunction.MAX,
+        "stddev" to AggregationFunction.STDDEV,
+        "variance" to AggregationFunction.VARIANCE,
+    )
+
+    /** Result of decoding a storage-neutral catalog publication. */
+    @InternalWowApi
+    sealed interface Decoded {
+        /** A publication decoded into a servable [dataset], along with any unreadable non-critical [skippedKpis]. */
+        @InternalWowApi
+        class Servable(
+            val dataset: QueryDataset,
+            val skippedKpis: List<String>,
+        ) : Decoded
+
+        /** A publication this node cannot decode cleanly; any previously served version must also be withheld. */
+        @InternalWowApi
+        class Withheld(
+            val reason: String,
+            val cause: Throwable?,
+        ) : Decoded
+    }
+
+    /** Decodes raw publication JSON bytes using the same wire contract as remote host subscribers. */
+    fun decode(json: ByteArray): Decoded {
+        val descriptor = try {
+            WowJson.mapper.readValue(json, Descriptor::class.java)
+        } catch (unreadable: JacksonException) {
+            return Decoded.Withheld(unreadable.message ?: "Unreadable publication JSON.", unreadable)
+        }
+        return decode(descriptor)
+    }
+
+    /** Decodes a storage-neutral publication [publication] into either [Decoded.Servable] or [Decoded.Withheld]. */
+    fun decode(publication: Descriptor): Decoded {
+        try {
+            requireProtectionRead(publication)
+        } catch (unreadable: IllegalArgumentException) {
+            val wrapped = UnreadableProtectionException(unreadable)
+            return Decoded.Withheld(wrapped.message ?: "Unreadable publication protection.", wrapped)
+        }
+        return try {
+            val skippedKpis = mutableListOf<String>()
+            val dataset = QueryDataset.of(publication.aggregateType) {
+                applyScope(this, publication.scope)
+                publication.identity?.takeIf(String::isNotBlank)?.let(::identity)
+                publication.eventTime?.takeIf(String::isNotBlank)?.let(::eventTime)
+                publication.title?.let(::title)
+                publication.description?.takeIf(String::isNotBlank)?.let(::description)
+                if (publication.tags.isNotEmpty()) tags(publication.tags.toSortedSet())
+                storage(buildStorageNode(publication.storage))
+                // Trusted catalog endpoint boundary: catalog compiled protection from wow_catalog lineage.
+                lineage(QueryDatasetLineage.DECLARED)
+                publication.accessSources.forEach { source -> accessSource(toQueryAccessSource(source)) }
+                applyFields(this, publication.schema.fields)
+                applyMetrics(this, publication, skippedKpis)
+            }
+            val resolved = publication.unavailable?.takeIf(String::isNotBlank)
+                ?.let(dataset::withUnavailable)
+                ?: dataset
+            Decoded.Servable(resolved, skippedKpis.toList())
+        } catch (failure: IllegalArgumentException) {
+            Decoded.Withheld(failure.message ?: "Unreadable publication.", failure)
+        }
+    }
+
+    /**
+     * Builds a dataset of [publication]'s name that answers every query with [reason] ([QueryDataset.unavailable]),
+     * holding nothing else of the publication but its storage. Declares a tenant, owner, and space so any caller who
+     * could see the dataset is told it is unavailable.
+     */
+    fun unavailableOf(publication: Descriptor, reason: String): QueryDataset =
+        QueryDataset.of(publication.aggregateType) {
+            storage(buildStorageNode(publication.storage))
+            lineage(QueryDatasetLineage.DECLARED)
+            listOf("tenant_id" to ::tenant, "owner_id" to ::owner, "space_id" to ::space).forEach { (name, declare) ->
+                field(name) {}
+                declare(name)
+            }
+        }.withUnavailable(reason)
+
+    /** Builds an unavailable [QueryDataset] from raw publication JSON bytes. */
+    fun unavailableOf(json: ByteArray, reason: String): QueryDataset =
+        unavailableOf(WowJson.mapper.readValue(json, Descriptor::class.java), reason)
+
+    /**
+     * Converts a catalog quantile in `(0, 1)` to a `(0, 100)` percentile by exact decimal shift
+     * (`0.95 -> 95.0`; avoids binary multiplication drift such as `0.07 * 100 = 7.000000000000001`).
+     */
+    internal fun percentileOf(quantile: Double): Double {
+        require(quantile.isFinite() && quantile > 0.0 && quantile < 1.0) {
+            "Percentile quantile must be finite and within (0, 1), got [$quantile]."
+        }
+        val percentile = BigDecimal.valueOf(quantile).movePointRight(2).toDouble()
+        require(percentile.isFinite() && percentile > 0.0 && percentile < 100.0) {
+            "Percentile must be finite and within (0, 100), got [$percentile] from quantile [$quantile]."
+        }
+        return percentile
+    }
+
+    /** Compiles a publication KPI [metric] into a `wow-query-api` [AggregationMetric], or `null` if skipped. */
+    internal fun toAggregationMetric(metric: Metric, strictQuantile: Boolean = false): AggregationMetric? {
+        if (metric.name.isBlank()) return null
+        val metricFilter = resolveFilter(metric.filter) ?: return null
+        val normalized = metric.metric.lowercase()
+        NUMERIC_FUNCTIONS[normalized]?.let { fn ->
+            val f = metric.field?.takeIf(String::isNotBlank) ?: return null
+            return AggregationMetric.Numeric.of(
+                fn,
+                AggregationExpression.Field.of(QueryField(f)),
+                metric.name,
+                metricFilter,
+            )
+        }
+        return when (normalized) {
+            "count" -> AggregationMetric.Count.of(metric.name, metricFilter)
+            "distinct_count", "distinct-count" -> metric.field?.takeIf(String::isNotBlank)?.let {
+                AggregationMetric.DistinctCount.of(
+                    AggregationExpression.Field.of(QueryField(it)),
+                    metric.name,
+                    metricFilter,
+                )
+            }
+            "percentile" -> resolvePercentile(metric, metricFilter, strictQuantile)
+            else -> null
+        }
+    }
+
+    /** Translates a wire [Semantic] into its runtime [QuerySemanticType], refusing unrecognized time units. */
+    fun toQuerySemanticType(semantic: Semantic?): QuerySemanticType? {
+        if (semantic == null) return null
+        return when (semantic.type.uppercase()) {
+            "TEMPORAL_DATE", "TEMPORAL-DATE" -> Temporal.Date
+            "TEMPORAL_EPOCH", "TEMPORAL-EPOCH" -> decodeEpoch(semantic)
+            "TEMPORAL_FORMATTED", "TEMPORAL-FORMATTED" ->
+                semantic.pattern?.takeIf(String::isNotBlank)?.let(Temporal.Formatted::of)
+            "DECIMAL" -> semantic.scale?.let(NumericFormat::Decimal)
+            "MONEY" -> decodeMoney(semantic)
+            "DURATION" -> semantic.timeUnit?.let { TimeSpan(requireTimeUnit(it, "DURATION")) }
+            "REFERENCE" -> decodeReference(semantic)
+            else -> null
+        }
+    }
+
+    private fun decodeEpoch(semantic: Semantic): Temporal.Epoch =
+        Temporal.Epoch.of(semantic.timeUnit?.let { requireTimeUnit(it, "TEMPORAL_EPOCH") } ?: TimeUnit.MILLISECONDS)
+
+    private fun decodeMoney(semantic: Semantic): NumericFormat.Money? = runCatching {
+        NumericFormat.Money.of(
+            currency = semantic.currency?.takeIf(String::isNotBlank),
+            currencyField = semantic.currencyField?.takeIf(String::isNotBlank),
+            scale = semantic.scale,
+        )
+    }.getOrNull()
+
+    private fun decodeReference(semantic: Semantic): Reference? {
+        val contextName = semantic.contextName?.takeIf(String::isNotBlank) ?: return null
+        val aggregateName = semantic.aggregateName?.takeIf(String::isNotBlank) ?: return null
+        return Reference(
+            contextName = contextName,
+            aggregateName = aggregateName,
+            tenantField = semantic.tenantField?.takeIf(String::isNotBlank),
+        )
+    }
+
+    private fun applyMetrics(
+        builder: QueryDatasetBuilder,
+        publication: Descriptor,
+        skippedKpis: MutableList<String>,
+    ) {
+        publication.metrics.forEach { m ->
+            val agg = toAggregationMetric(m, strictQuantile = true)
+            if (agg == null) {
+                skippedKpis += m.name
+                logger.warn {
+                    "Dataset [${publication.name}] skipped unreadable KPI [${m.name}] (metric=${m.metric})."
+                }
+            } else {
+                builder.metric(
+                    SemanticMetricDescriptor.of(
+                        name = m.name,
+                        metric = agg,
+                        title = m.title,
+                        description = m.description,
+                        semantic = toQuerySemanticType(m.semantic),
+                        group = m.group?.takeIf(String::isNotBlank),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun resolveFilter(filter: CatalogDatasetPublications.MetricFilter?): FilterExpression? {
+        val f = filter ?: return MatchAllFilter
+        if (f.field.isBlank()) return null
+        return when {
+            f.value != null -> EqualFilter(QueryField(f.field), f.value)
+            f.values.isNotEmpty() -> InFilter(QueryField(f.field), f.values)
+            else -> null
+        }
+    }
+
+    private fun resolvePercentile(
+        metric: Metric,
+        metricFilter: FilterExpression,
+        strictQuantile: Boolean,
+    ): AggregationMetric? {
+        val f = metric.field?.takeIf(String::isNotBlank) ?: return null
+        val q = metric.quantile ?: return null
+        val percentile = if (strictQuantile) {
+            percentileOf(q)
+        } else {
+            runCatching { percentileOf(q) }.getOrNull() ?: return null
+        }
+        return AggregationMetric.Percentile.of(
+            AggregationExpression.Field.of(QueryField(f)),
+            percentile,
+            metric.name,
+            metricFilter,
+        )
+    }
+
+    /** Reads all that protects [descriptor]'s rows and values, before the rest of it: what fails here is its protection. */
+    private fun requireProtectionRead(descriptor: Descriptor) {
+        val fields = descriptor.schema.fields
+        requireScope(descriptor.scope)
+        listOfNotNull(descriptor.scope.tenant, descriptor.scope.owner, descriptor.scope.space)
+            .firstOrNull { it.isNotBlank() && it !in fields }
+            ?.let { throw IllegalArgumentException("The publication's scope names the undeclared field [$it].") }
+        QueryDatasetScope.of(tenantless = true, accessSources = descriptor.accessSources.map(::toQueryAccessSource))
+        val sensitive = fields.filterValues { maskOf(it) != null }.keys
+        listOfNotNull(descriptor.identity, descriptor.eventTime).forEach { key ->
+            require(sensitive.none { it == key || key.startsWith("$it.") || it.startsWith("$key.") }) {
+                "The publication's identity or event time [$key] is sensitive, and is compared raw."
+            }
+        }
+    }
+
+    private fun requireScope(scope: Scope) {
+        val tenant = scope.tenant?.takeIf(String::isNotBlank)
+        require((tenant == null) == scope.tenantless) {
+            "The publication's scope names a tenant column only when it is not tenantless: " +
+                "this one names ${if (tenant == null) "none and is not" else "one and is"} tenantless."
+        }
+    }
+
+    private fun applyScope(builder: QueryDatasetBuilder, scope: Scope) {
+        scope.tenant?.takeIf(String::isNotBlank)?.let(builder::tenant) ?: builder.tenantless()
+        scope.owner?.takeIf(String::isNotBlank)?.let(builder::owner)
+        scope.space?.takeIf(String::isNotBlank)?.let(builder::space)
+    }
+
+    private fun buildStorageNode(storage: Storage): ObjectNode = WowJson.mapper.createObjectNode().apply {
+        storage.backend.takeIf(String::isNotBlank)?.let { put(QueryDataset.STORAGE_BACKEND, it) }
+        storage.table.takeIf(String::isNotBlank)?.let { put("table", it) }
+        if (storage.deduplicate.isNotBlank() && storage.deduplicate != DEDUPLICATE_NONE) {
+            put("deduplicate", storage.deduplicate)
+        }
+    }
+
+    private fun applyFields(builder: QueryDatasetBuilder, fields: Map<String, Field>) {
+        fields.forEach { (fieldName, declared) ->
+            builder.field(fieldName) { declareField(this, declared) }
+            declared.group?.takeIf(String::isNotBlank)?.let { builder.fieldGroup(fieldName, it) }
+            declared.exactNumber?.let { builder.exactNumber(fieldName, it) }
+            maskOf(declared)?.let { (level, mask) -> builder.sensitive(fieldName, level, mask) }
+        }
+    }
+
+    /** How [declared] is protected; null when it is not. */
+    private fun maskOf(declared: Field): Pair<SensitivityLevel, QueryMask>? {
+        val sensitive = declared.sensitive ?: return null
+        val level = SensitivityLevel.fromWireNameOrConfidential(sensitive.level) ?: return null
+        return level to QueryMask.Keep.of(sensitive.keepPrefix, sensitive.keepSuffix)
+    }
+
+    private fun declareField(builder: QueryFieldDeclarationBuilder, declared: Field) {
+        declared.kind?.let(::parseKind)?.let(builder::kind)
+        val types = declared.types.mapNotNull { VALUE_TYPES[it.lowercase()] }
+        if (types.isNotEmpty()) builder.types(*types.toTypedArray())
+        declared.nullable?.let(builder::nullable)
+        declared.title?.let(builder::title)
+        declared.description?.let(builder::description)
+        declared.enumValues.forEach { builder.enumValue(it.value, it.description) }
+        declared.items?.let { item -> builder.items { declareField(this, item) } }
+        toQuerySemanticType(declared.semantic)?.let(builder::semantic)
+    }
+
+    private fun requireTimeUnit(raw: String, semanticType: String): TimeUnit =
+        raw.trim().uppercase().takeIf(String::isNotEmpty)?.let { runCatching { TimeUnit.valueOf(it) }.getOrNull() }
+            ?: throw IllegalArgumentException("Unknown timeUnit [$raw] for $semanticType.")
+
+    private fun parseKind(raw: String): QueryValueKind? =
+        WireNames.entryOf<QueryValueKind>(raw.lowercase())
+            ?: QueryValueKind.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+
+    private fun toQueryAccessSource(source: AccessSource): QueryDatasetAccessSource {
+        require(source.alias.isNotBlank() && source.context.isNotBlank() && source.aggregate.isNotBlank()) {
+            "An access source of the publication has no alias, context or aggregate."
+        }
+        val declarative = source.policyMode == DECLARATIVE
+        require(source.policyMode in POLICY_MODES && declarative == source.policyRule.isNotBlank()) {
+            "Access source [${source.alias}] has a policy this node cannot apply: a declarative policy carries its " +
+                "rule, and no other does."
+        }
+        val role = parseAccessRole(source.role, source.joinKind)
+        val mode = parseAccessMode(source.accessMode)
+        val ownership = WireNames.entryOf<Ownership>(source.ownership) ?: Ownership.OWNER
+        val rule = source.policyRule.takeIf { declarative }?.let(AccessRuleJson::fromJson)
+        return QueryDatasetAccessSource.of(
+            alias = source.alias,
+            aggregate = AggregateType(source.context, source.aggregate),
+            role = role,
+            mode = mode,
+            allowUnmatched = source.allowUnmatched,
+            accessColumnPrefix = source.accessColumnPrefix,
+            rawAccessColumn = source.rawAccessColumn,
+            dependentColumns = source.dependentColumns.toSet(),
+            accessRule = rule,
+            ownership = ownership,
+            service = source.service.takeIf(String::isNotBlank),
+        )
+    }
+
+    private fun parseAccessRole(rawRole: String, joinKind: String): DatasetAccessSourceRole =
+        WireNames.entryOf<DatasetAccessSourceRole>(rawRole.lowercase())
+            ?: DatasetAccessSourceRole.entries.firstOrNull { it.name.equals(rawRole, ignoreCase = true) }
+            ?: if (joinKind.equals("LEFT", ignoreCase = true)) {
+                DatasetAccessSourceRole.LEFT
+            } else {
+                DatasetAccessSourceRole.INNER
+            }
+
+    private fun parseAccessMode(rawMode: String): DatasetJoinAccessMode =
+        WireNames.entryOf<DatasetJoinAccessMode>(rawMode.lowercase())
+            ?: DatasetJoinAccessMode.entries.firstOrNull { it.name.equals(rawMode, ignoreCase = true) }
+            ?: DatasetJoinAccessMode.RESTRICT
+}

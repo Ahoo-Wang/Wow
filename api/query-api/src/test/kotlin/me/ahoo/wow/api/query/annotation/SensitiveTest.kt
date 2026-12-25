@@ -81,6 +81,45 @@ class SensitiveTest {
             .assert().isEqualTo("yyyy-MM-dd")
     }
 
+    @Test
+    fun `sensitivity level defines a total protection order and wire-name resolution`() {
+        SensitivityLevel.rankOf(null).assert().isEqualTo(0)
+        SensitivityLevel.rankOf(SensitivityLevel.DISPLAY).assert().isEqualTo(1)
+        SensitivityLevel.rankOf(SensitivityLevel.CONFIDENTIAL).assert().isEqualTo(2)
+        SensitivityLevel.DISPLAY.isLooserThan(SensitivityLevel.CONFIDENTIAL).assert().isTrue()
+        SensitivityLevel.CONFIDENTIAL.isLooserThan(SensitivityLevel.DISPLAY).assert().isFalse()
+        SensitivityLevel.DISPLAY.isLooserThan(SensitivityLevel.DISPLAY).assert().isFalse()
+
+        SensitivityLevel.DISPLAY.stricterOf(SensitivityLevel.CONFIDENTIAL).assert()
+            .isEqualTo(SensitivityLevel.CONFIDENTIAL)
+        SensitivityLevel.CONFIDENTIAL.stricterOf(SensitivityLevel.DISPLAY).assert()
+            .isEqualTo(SensitivityLevel.CONFIDENTIAL)
+        SensitivityLevel.stricterOf(null, null).assert().isNull()
+        SensitivityLevel.stricterOf(null, SensitivityLevel.DISPLAY).assert().isEqualTo(SensitivityLevel.DISPLAY)
+        SensitivityLevel.stricterOf(SensitivityLevel.DISPLAY, null).assert().isEqualTo(SensitivityLevel.DISPLAY)
+        SensitivityLevel.stricterOf(SensitivityLevel.DISPLAY, SensitivityLevel.CONFIDENTIAL).assert()
+            .isEqualTo(SensitivityLevel.CONFIDENTIAL)
+
+        SensitivityLevel.parseOrNull(null).assert().isNull()
+        SensitivityLevel.parseOrNull(" ").assert().isNull()
+        SensitivityLevel.parseOrNull("display").assert().isEqualTo(SensitivityLevel.DISPLAY)
+        SensitivityLevel.parseOrNull("CONFIDENTIAL").assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)
+        SensitivityLevel.parseOrNull("sealed").assert().isNull()
+
+        SensitivityLevel.fromWireNameOrConfidential(null).assert().isNull()
+        SensitivityLevel.fromWireNameOrConfidential("  ").assert().isNull()
+        SensitivityLevel.fromWireNameOrConfidential("display").assert().isEqualTo(SensitivityLevel.DISPLAY)
+        SensitivityLevel.fromWireNameOrConfidential("confidential").assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)
+        SensitivityLevel.fromWireNameOrConfidential("sealed").assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)
+
+        SensitivityLevel.rankOfWireName(null).assert().isEqualTo(0)
+        SensitivityLevel.rankOfWireName("").assert().isEqualTo(0)
+        SensitivityLevel.rankOfWireName("display").assert().isEqualTo(1)
+        SensitivityLevel.rankOfWireName("confidential").assert().isEqualTo(2)
+        SensitivityLevel.rankOfWireName("future-level").assert().isEqualTo(SensitivityLevel.UNKNOWN_WIRE_RANK)
+        (SensitivityLevel.rankOfWireName("future-level") > SensitivityLevel.CONFIDENTIAL.rank).assert().isTrue()
+    }
+
     private data class Fixture(
         @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
         val password: String,

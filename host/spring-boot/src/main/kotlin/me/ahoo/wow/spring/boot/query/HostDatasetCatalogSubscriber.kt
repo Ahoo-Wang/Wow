@@ -245,23 +245,29 @@ class HostDatasetCatalogSubscriber internal constructor(
         return serve(descriptor)
     }
 
-    /** Serves [descriptor]'s dataset, or refuses it: whether what the node serves changed. */
+    /** Serves [descriptor]'s dataset, or withholds/refuses it: whether what the node serves changed. */
     private fun serve(descriptor: CatalogDatasetPublications.Descriptor): Boolean {
         val name = descriptor.aggregateType
-        try {
-            datasets.put(CatalogDatasetPublications.toQueryDataset(descriptor))
-        } catch (unreadable: CatalogDatasetPublications.UnreadableProtectionException) {
-            return withhold(descriptor, unreadable)
-        } catch (refused: IllegalArgumentException) {
-            return refuse(name, refused)
-        } catch (refused: IllegalStateException) {
-            return refuse(name, refused)
-        }
-        applied[name] = descriptor
-        withheld.remove(name)
-        unreadable.remove(name)
-        if (refusedByName.remove(name) != null) publishRefused()
-        return true
+        return CatalogDatasetPublications.decode(
+            descriptor,
+            onServable = { dataset ->
+                try {
+                    datasets.put(dataset)
+                } catch (refused: IllegalArgumentException) {
+                    return@decode refuse(name, refused)
+                } catch (refused: IllegalStateException) {
+                    return@decode refuse(name, refused)
+                }
+                applied[name] = descriptor
+                withheld.remove(name)
+                unreadable.remove(name)
+                if (refusedByName.remove(name) != null) publishRefused()
+                true
+            },
+            onWithheld = { reason, cause ->
+                withhold(descriptor, cause as? RuntimeException ?: IllegalArgumentException(reason, cause))
+            },
+        )
     }
 
     /**
