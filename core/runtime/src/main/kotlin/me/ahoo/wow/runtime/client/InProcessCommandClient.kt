@@ -127,7 +127,11 @@ class InProcessCommandClient @InternalWowApi constructor(
                     "is unknown: a peer is newer than this node, so upgrade it."
             } else {
                 val error = checkNotNull(result.error) { "A result that did not succeed has an error." }
-                "${result.ref} did not take the command: ${error.code} ${error.message}"
+                if (error.code == FrameworkCodes.COMMAND_UNKNOWN) {
+                    "${result.ref}: ${error.code} ${error.message}"
+                } else {
+                    "${result.ref} did not take the command: ${error.code} ${error.message}"
+                }
             }
             val problem = problemOf(result, message)
             val status = statusOf(problem.code, result.ref.type.context) ?: return problem

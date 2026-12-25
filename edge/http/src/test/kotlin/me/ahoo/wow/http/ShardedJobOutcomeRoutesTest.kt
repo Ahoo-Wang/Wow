@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.http
 
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.caller.Caller
@@ -94,8 +95,11 @@ class ShardedJobOutcomeRoutesTest {
         retried.body!!["duplicate"].asBoolean().assert().isFalse()
         runBlocking {
             (0 until 4).forEach { p ->
-                val state = sharded.reads.latest(ScheduleJobModel.shardRef(CONTEXT, sweep.name, p, 4))!!.state
+                val ref = ScheduleJobModel.shardRef(CONTEXT, sweep.name, p, 4)
+                val state = sharded.reads.latest(ref)!!.state
                 state["rule"]["expression"].asString().assert().isEqualTo("0 */15 * * * *")
+                // Shards 0..2 deduplicated the retry (enable + first reschedule = 2 streams); shard 3 committed once.
+                sharded.log.read(ref).toList().size.assert().isEqualTo(2)
             }
         }
     }

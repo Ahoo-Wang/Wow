@@ -63,6 +63,6 @@ Requires `wow-observability` (`wow.observability.enabled: true` by default).
 
 - `504 wow.wait.timeout`: wait expired; **command may have committed** — retry with the **same** `Wow-Request-Id` and inspect lagging/parked subscriptions in the wait chain.
 - `504 wow.command.decide-timeout`: decision exceeded `wow.executor.decide-timeout` (2 m default); **nothing committed** — check WARN log for slow query or call inside decide.
-- `503 wow.command.unknown`: commit outcome unknown (forward/broker/store timeout, or a newer node's status this one does not know: finish the upgrade) — safe to retry with the **same** `Wow-Request-Id`.
+- `503 wow.command.unknown`: commit outcome unknown (forward/broker/store timeout, a `SHARDED` job command only some instances took with `taken`/`total` extensions and reasons in `detail`, or a newer node's status this one does not know: finish the upgrade) — safe to retry with the **same** `Wow-Request-Id`.
 - Structured loggers: `wow.command.rejection` (rejections at INFO, admission refusals at DEBUG) and `wow.saga.rejection` (accepted saga rejections at INFO).
 - **OTel Collector sizing:** Always place `memory_limiter` first in every Collector pipeline and size memory for rolling-upgrade peaks (new + old node series overlap; e.g., 1.5 GiB limit for an 8-service 2-node cluster prevents OOM metric gaps).

@@ -46,6 +46,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.cluster.TopicRouter
 import me.ahoo.wow.runtime.wait.LocalSignalSender
@@ -407,44 +408,111 @@ class ShardedJobsStreamTest {
         }
 
     @Test
-    fun `partial reasons cap at three distinct causes and report the remainder`(): Unit = runBlocking {
-        val shards = (0 until 8).map { ScheduleJobModel.shardRef("shop", sweep.name, it, 8) }
-        val capped = gateway(
-            partitions = 8,
-            router = CommandRouter { _, command, _, local ->
-                when (command.ref) {
-                    shards[0], shards[1], shards[2], shards[3] -> local()
-                    shards[4] -> Settlement(
-                        shardResult(command, CommandResult.Status.REJECTED, FrameworkCodes.AGGREGATE_NOT_FOUND, "One."),
-                    )
-                    shards[5] -> Settlement(
-                        shardResult(
-                            command,
-                            CommandResult.Status.REJECTED,
-                            FrameworkCodes.SCHEDULE_JOB_INVALID,
-                            "Two.",
-                        ),
-                    )
-                    shards[6] -> Settlement(
-                        shardResult(
-                            command,
-                            CommandResult.Status.FAILED,
-                            FrameworkCodes.STORAGE_UNAVAILABLE,
-                            "Three.",
-                        ),
-                    )
-                    else -> Settlement(shardResult(command, CommandResult.Status.UNKNOWN))
-                }
-            },
-        ).execute(request())
-        capped.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
-        capped.error!!.extensions.assert().isEqualTo(mapOf("taken" to 4, "total" to 8))
-        capped.error!!.message.assert()
-            .contains("4 of 8")
-            .contains(FrameworkCodes.AGGREGATE_NOT_FOUND)
-            .contains(FrameworkCodes.SCHEDULE_JOB_INVALID)
-            .contains(FrameworkCodes.STORAGE_UNAVAILABLE)
-            .contains("and 1 more reason")
+    fun `partial reasons rank unknown and failure causes before rejections when capping at three`(): Unit =
+        runBlocking {
+            val shards = (0 until 8).map { ScheduleJobModel.shardRef("shop", sweep.name, it, 8) }
+            val capped = gateway(
+                partitions = 8,
+                router = CommandRouter { _, command, _, local ->
+                    when (command.ref) {
+                        shards[0], shards[1], shards[2], shards[3] -> local()
+                        shards[4] -> Settlement(
+                            shardResult(
+                                command,
+                                CommandResult.Status.REJECTED,
+                                FrameworkCodes.AGGREGATE_NOT_FOUND,
+                                "One.",
+                            ),
+                        )
+                        shards[5] -> Settlement(
+                            shardResult(
+                                command,
+                                CommandResult.Status.REJECTED,
+                                FrameworkCodes.SCHEDULE_JOB_INVALID,
+                                "Two.",
+                            ),
+                        )
+                        shards[6] -> Settlement(
+                            shardResult(
+                                command,
+                                CommandResult.Status.FAILED,
+                                FrameworkCodes.STORAGE_UNAVAILABLE,
+                                "Three.",
+                            ),
+                        )
+                        else -> Settlement(shardResult(command, CommandResult.Status.UNKNOWN))
+                    }
+                },
+            ).execute(request())
+            capped.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+            capped.error!!.extensions.assert().isEqualTo(mapOf("taken" to 4, "total" to 8))
+            // Unknown (shards[7]) and failure (shards[6]) outrank rejections so they stay in the top 3; shards[5]
+            // (the second rejection) moves into "and 1 more reason".
+            capped.error!!.message.assert()
+                .contains("4 of 8")
+                .contains(FrameworkCodes.COMMAND_UNKNOWN)
+                .contains(FrameworkCodes.STORAGE_UNAVAILABLE)
+                .contains(FrameworkCodes.AGGREGATE_NOT_FOUND)
+                .doesNotContain(FrameworkCodes.SCHEDULE_JOB_INVALID)
+                .contains("and 1 more reason")
+            val problem = InProcessCommandClient.problemOf(capped)
+            problem.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+            problem.message.assert().contains("4 of 8").doesNotContain("did not take the command")
+        }
+
+    @Test
+    fun `failed and rejected results at a HANDLED hop count as taken rather than partial`(): Unit = runBlocking {
+        val parent = Command(
+            id = "parent-1",
+            requestId = "req-1",
+            ref = AggregateType("shop", ScheduleJobs.AGGREGATE).ref(Caller.DEFAULT_TENANT, sweep.name),
+            body = EnableJob(sweep.name),
+            caller = Caller.of(Caller.DEFAULT_TENANT, subject = "operator"),
+        )
+        val entry = ShardedJobs.of(mapOf("shop" to listOf(sweep)), mapOf("shop" to 2)).find("shop", sweep.name)!!
+        val shards = ShardedJobs.shardCommands(parent, entry) { "cmd-${parent.id}" }
+        val function = FunctionInfo(FunctionKind.COMMAND, "shop", ScheduleJobs.AGGREGATE, "EnableJob")
+        val handledHop = Hop.handled("projection.run", "shop")
+
+        val parked = ShardedJobs.aggregate(
+            parent,
+            shards,
+            function,
+            listOf(
+                shardResult(shards[0], CommandResult.Status.SUCCEEDED, hop = handledHop, version = 1),
+                shardResult(
+                    shards[1],
+                    CommandResult.Status.FAILED,
+                    FrameworkCodes.SUBSCRIPTION_PARKED,
+                    "Subscription parked.",
+                    hop = handledHop,
+                ),
+            ),
+            now = 1L,
+        )
+        parked.status.assert().isEqualTo(CommandResult.Status.FAILED)
+        parked.error!!.code.assert().isEqualTo(FrameworkCodes.SUBSCRIPTION_PARKED)
+        parked.error!!.extensions.assert().isEmpty()
+
+        val handledRejected = ShardedJobs.aggregate(
+            parent,
+            shards,
+            function,
+            listOf(
+                shardResult(shards[0], CommandResult.Status.SUCCEEDED, hop = handledHop, version = 1),
+                shardResult(
+                    shards[1],
+                    CommandResult.Status.REJECTED,
+                    "shop.downstream.refused",
+                    "Downstream rejected.",
+                    hop = handledHop,
+                ),
+            ),
+            now = 1L,
+        )
+        handledRejected.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+        handledRejected.error!!.code.assert().isEqualTo("shop.downstream.refused")
+        handledRejected.error!!.extensions.assert().isEmpty()
     }
 
     @Test

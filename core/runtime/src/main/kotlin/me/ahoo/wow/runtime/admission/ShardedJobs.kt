@@ -294,8 +294,7 @@ class ShardedJobs private constructor(
                         if (NodeFatals.isFatal(failure)) throw failure
                         currentCoroutineContext().ensureActive()
                         logger.warn(failure) {
-                            "Sharded job command ${parent.id} on ${parent.ref} failed on shard ${shard.ref} after " +
-                                "it was accepted."
+                            "Sharded job command ${parent.id} on ${parent.ref} failed on shard ${shard.ref}."
                         }
                         val failed = failedAfterAcceptance(shard, function, failure, clock.millis())
                         if (failed.hop == fallbackHop) failed else failed.copyWith(hop = fallbackHop)
@@ -328,15 +327,19 @@ class ShardedJobs private constructor(
             taken: Int,
             total: Int,
         ): String {
-            val reasons = entries
-                .filterNot { (_, result) -> result.took }
-                .map { (shard, result) -> reasonOf(parent, shard, result) }
-                .groupingBy { it }
-                .eachCount()
-                .entries
-                .toList()
-            val shown = reasons.take(MAX_PARTIAL_REASONS).joinToString("; ") { (reason, count) ->
-                "${reason.first} ($count): ${reason.second.trimEnd('.')}"
+            val grouped = LinkedHashMap<Pair<String, String>, Pair<Int, Int>>()
+            entries.filterNot { (_, result) -> result.took }.forEach { (shard, result) ->
+                val reason = reasonOf(parent, shard, result)
+                val existing = grouped[reason]
+                grouped[reason] = if (existing == null) {
+                    result.rank to 1
+                } else {
+                    minOf(existing.first, result.rank) to (existing.second + 1)
+                }
+            }
+            val reasons = grouped.entries.sortedBy { it.value.first }
+            val shown = reasons.take(MAX_PARTIAL_REASONS).joinToString("; ") { (reason, info) ->
+                "${reason.first} (${info.second}): ${reason.second.trimEnd('.')}"
             }
             val hidden = reasons.size - MAX_PARTIAL_REASONS
             val suffix = if (hidden > 0) {
@@ -354,12 +357,8 @@ class ShardedJobs private constructor(
             if (result.status == CommandResult.Status.UNKNOWN) {
                 FrameworkCodes.COMMAND_UNKNOWN to UNKNOWN_STATUS_REASON
             } else {
-                val error = result.error
-                if (error == null) {
-                    FrameworkCodes.COMMAND_UNKNOWN to "outcome unknown"
-                } else {
-                    error.code to sanitizeText(error.message, parent, shard, result.ref)
-                }
+                val error = checkNotNull(result.error) { "A result that did not succeed has an error." }
+                error.code to sanitizeText(error.message, parent, shard, result.ref)
             }
 
         private fun sanitizeError(
