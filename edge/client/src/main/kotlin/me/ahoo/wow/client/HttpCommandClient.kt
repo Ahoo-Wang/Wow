@@ -550,13 +550,13 @@ internal class HttpCommandClient(
                     invalid,
                 ),
             )
-        } catch (unsupported: IllegalArgumentException) {
+        } catch (unreadable: IllegalArgumentException) {
             throw peer.failure(
                 PeerProblem.of(
                     FrameworkCodes.COMMAND_UNKNOWN,
-                    "The answer holds a result of a format this client does not read (${unsupported.message}): " +
-                        "whether the command committed is unknown.",
-                    unsupported,
+                    "The answer holds no result this client reads (${unreadable.message}): whether the command " +
+                        "committed is unknown.",
+                    unreadable,
                 ),
             )
         }

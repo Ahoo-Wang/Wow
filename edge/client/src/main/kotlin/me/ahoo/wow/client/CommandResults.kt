@@ -22,8 +22,8 @@ import tools.jackson.databind.JsonNode
 @InternalWowApi
 object CommandResults {
     /**
-     * The result [body] holds; a [JacksonException] when it holds none, or an [IllegalArgumentException] when it is of
-     * a format this client does not read ([CommandResult.FORMAT]).
+     * The result [body] holds; a [JacksonException] when it holds none, or an [IllegalArgumentException] when it is
+     * JSON `null`, or of a format this client does not read ([CommandResult.FORMAT]).
      */
     fun read(body: ByteArray): CommandResult = checked(ClientJson.mapper.readValue(body, CommandResult::class.java))
 
@@ -45,9 +45,12 @@ object CommandResults {
         null
     }
 
-    private fun checked(result: CommandResult): CommandResult = result.also {
-        require(it.format == CommandResult.FORMAT) {
-            "A command result is of format ${it.format}; this client reads format ${CommandResult.FORMAT}."
+    /** [result], null where Jackson read JSON `null`, once it is one this client reads. */
+    private fun checked(result: CommandResult?): CommandResult {
+        requireNotNull(result) { "JSON null is no command result." }
+        require(result.format == CommandResult.FORMAT) {
+            "A command result is of format ${result.format}; this client reads format ${CommandResult.FORMAT}."
         }
+        return result
     }
 }
