@@ -28,6 +28,7 @@ import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.tck.EventQueryBackendSpec
+import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import org.bson.Document
@@ -58,7 +59,8 @@ class MongoEventQueryBackendTest : EventQueryBackendSpec() {
         from: Int,
         until: Int,
     ): Boolean {
-        MongoLogFixture.log(PARTITIONS, type.context, listOf(type.name)).stamp(ref, access, asOf, from, until)
+        MongoLogFixture.log(PARTITIONS, type.context, listOf(type.name))
+            .stamp(AccessStamp(ref, access, asOf, epoch = 0, from = from, until = until))
         return true
     }
 

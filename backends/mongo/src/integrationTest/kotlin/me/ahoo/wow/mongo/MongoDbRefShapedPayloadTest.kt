@@ -146,7 +146,7 @@ class MongoDbRefShapedPayloadTest {
                     firstEventTime = 1_000L,
                     lastEventTime = 2_000L,
                 ),
-            ).assert().isTrue()
+            ).written.assert().isTrue()
 
             val loaded = snapshots.load(ref)!!
             loaded.state.assert().isEqualTo(state)

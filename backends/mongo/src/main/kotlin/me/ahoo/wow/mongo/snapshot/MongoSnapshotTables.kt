@@ -118,75 +118,64 @@ internal class MongoSnapshotTables(
         return tableOf(marked, store)
     }
 
-    /** Claims [structure]'s table as [MongoSnapshotStore.claim] says; its record after. */
-    fun claim(structure: String, revision: Int, fill: SnapshotFill, lower: Boolean): SnapshotTable {
-        try {
-            tables.insertOne(
-                Document(ID, structure).append(REVISION, revision).append(REBUILDING, revision != 1)
-                    .append(BACKFILLED, false).append(FILL, WireNames.of(fill)).append(GENERATION, 1),
-            )
-        } catch (failure: MongoWriteException) {
-            if (!failure.isDuplicateKey()) {
-                throw failure
-            }
-            val changes = if (lower) Filters.ne(REVISION, revision) else Filters.lt(REVISION, revision)
-            tables.updateOne(
-                Filters.and(Filters.eq(ID, structure), changes),
-                Updates.combine(Updates.set(REVISION, revision), Updates.set(REBUILDING, true)),
-            )
-        }
-        return tableOf(checkNotNull(tables.find(Filters.eq(ID, structure)).first()), store)
-    }
-
     /**
-     * Renews [structure]'s table as [MongoSnapshotStore.renew] says: while its record's generation is below
-     * [generation], [make] makes its collection and owner index, then the record is reset while it still is; its
-     * record after, or null when it has none.
+     * Atomically replaces [structure]'s table record when every field equals [before] (or inserts [after] when
+     * [before] is null and no record exists); returns whether it did. Unknown fields stored by a later version are
+     * preserved because updates use `$set` on known fields only.
      */
-    fun renew(structure: String, generation: Int, make: () -> Unit): SnapshotTable? {
-        val recorded = tables.find(Filters.eq(ID, structure)).first()?.let { tableOf(it, store) } ?: return null
-        if (recorded.generation >= generation) {
-            return recorded
+    fun replace(structure: String, before: SnapshotTable?, after: SnapshotTable): Boolean {
+        if (before == null) {
+            return try {
+                tables.insertOne(documentOf(structure, after))
+                true
+            } catch (failure: MongoWriteException) {
+                if (!failure.isDuplicateKey()) {
+                    throw failure
+                }
+                false
+            }
         }
-        // The collection before the record: a reset record never stands over a missing collection.
-        make()
-        tables.updateOne(
-            Filters.and(Filters.eq(ID, structure), Filters.lt(GENERATION, generation)),
-            Updates.combine(
-                Updates.set(BACKFILLED, false),
-                Updates.set(FILL, WireNames.of(SnapshotFill.BACKFILL)),
-                Updates.set(REMOVED, false),
-                Updates.set(GENERATION, generation),
-            ),
-        )
-        return tables.find(Filters.eq(ID, structure)).first()?.let { tableOf(it, store) }
-    }
-
-    /** Marks [structure]'s table backfilled while it is at [revision] and [generation]; its record after, or null. */
-    fun markBackfilled(structure: String, revision: Int, generation: Int): SnapshotTable? = tables.findOneAndUpdate(
-        Filters.and(Filters.eq(ID, structure), Filters.eq(REVISION, revision), Filters.eq(GENERATION, generation)),
-        Updates.set(BACKFILLED, true),
-        FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER),
-    )?.let { tableOf(it, store) }
-
-    /** Marks [structure]'s table as [MongoSnapshotStore.mark] says; its record after, or null. */
-    fun mark(structure: String, revision: Int, rebuilding: Boolean?, backfilled: Boolean?): SnapshotTable? {
-        val filter = Filters.and(Filters.eq(ID, structure), Filters.eq(REVISION, revision))
-        val changes = listOfNotNull(
-            rebuilding?.let { Updates.set(REBUILDING, it) },
-            backfilled?.let { Updates.set(BACKFILLED, it) },
-        )
-        val marked = if (changes.isEmpty()) {
-            tables.find(filter).first()
+        val removedFilter = if (before.removed) {
+            Filters.eq(REMOVED, true)
         } else {
-            tables.findOneAndUpdate(
-                filter,
-                Updates.combine(changes),
-                FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER),
-            )
+            Filters.or(Filters.eq(REMOVED, false), Filters.exists(REMOVED, false))
         }
-        return marked?.let { tableOf(it, store) }
+        val filter = Filters.and(
+            Filters.eq(ID, structure),
+            Filters.eq(REVISION, before.revision),
+            Filters.eq(ACCESS_SCHEMA, before.accessSchema),
+            Filters.eq(EPOCH, before.epoch),
+            Filters.eq(REBUILDING, before.rebuilding),
+            Filters.eq(BACKFILLED, before.backfilled),
+            Filters.eq(FILL, WireNames.of(before.fill)),
+            removedFilter,
+            Filters.eq(GENERATION, before.generation),
+            Filters.eq(MARKS, before.marks),
+        )
+        val update = Updates.combine(
+            Updates.set(REVISION, after.revision),
+            Updates.set(ACCESS_SCHEMA, after.accessSchema),
+            Updates.set(EPOCH, after.epoch),
+            Updates.set(REBUILDING, after.rebuilding),
+            Updates.set(BACKFILLED, after.backfilled),
+            Updates.set(FILL, WireNames.of(after.fill)),
+            Updates.set(REMOVED, after.removed),
+            Updates.set(GENERATION, after.generation),
+            Updates.set(MARKS, after.marks),
+        )
+        return tables.updateOne(filter, update).matchedCount == 1L
     }
+
+    private fun documentOf(structure: String, table: SnapshotTable): Document = Document(ID, structure)
+        .append(REVISION, table.revision)
+        .append(ACCESS_SCHEMA, table.accessSchema)
+        .append(EPOCH, table.epoch)
+        .append(REBUILDING, table.rebuilding)
+        .append(BACKFILLED, table.backfilled)
+        .append(FILL, WireNames.of(table.fill))
+        .append(GENERATION, table.generation)
+        .append(MARKS, table.marks)
+        .also { if (table.removed) it.append(REMOVED, true) }
 
     companion object {
         /** The store's own: these lines moved from it, and an operator's filter names it. */
@@ -213,6 +202,8 @@ internal class MongoSnapshotTables(
             val fill = record.required<String>(FILL, store)
             return SnapshotTable(
                 revision = record.required(REVISION, store),
+                accessSchema = record.required(ACCESS_SCHEMA, store),
+                epoch = record.required(EPOCH, store),
                 rebuilding = record.required(REBUILDING, store),
                 backfilled = record.required(BACKFILLED, store),
                 fill = checkNotNull(WireNames.entryOf<SnapshotFill>(fill)) {
@@ -220,6 +211,7 @@ internal class MongoSnapshotTables(
                 },
                 removed = record.read(REMOVED, store) ?: false,
                 generation = record.required(GENERATION, store),
+                marks = record.required(MARKS, store),
             )
         }
 
@@ -250,10 +242,13 @@ internal class MongoSnapshotTables(
 
         private const val NAME = "name"
         private const val REVISION = "revision"
+        private const val ACCESS_SCHEMA = "access_schema"
+        private const val EPOCH = "epoch"
         private const val REBUILDING = "rebuilding"
         private const val BACKFILLED = "backfilled"
         private const val FILL = "fill"
         private const val REMOVED = "removed"
         private const val GENERATION = "generation"
+        private const val MARKS = "marks"
     }
 }

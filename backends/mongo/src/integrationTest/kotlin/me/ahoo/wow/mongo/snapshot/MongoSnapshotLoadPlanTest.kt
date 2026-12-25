@@ -48,7 +48,7 @@ class MongoSnapshotLoadPlanTest {
             )
             try {
                 val store = MongoSnapshotStore(MongoLogFixture.client, dbName, context)
-                store.save(record).assert().isTrue()
+                store.save(record).written.assert().isTrue()
                 val collectionName = MongoSnapshotStore.collectionName(context, "order")
                 val collection = database.getCollection(collectionName)
                 if (MongoLogFixture.sharded) {

@@ -79,6 +79,7 @@ import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.store.StoreConfig
 import org.bson.Document
 import org.bson.conversions.Bson
@@ -173,7 +174,7 @@ class MongoSnapshotQueryStorageTest {
     @Test
     fun `the snapshot queries may read from a secondary (review R3-4-2)`(): Unit = runBlocking {
         val type = newType()
-        store(type).save(QueryFixtures.snapshot(type, "a", """{"status":"NEW"}""")).assert().isTrue()
+        store(type).save(QueryFixtures.snapshot(type, "a", """{"status":"NEW"}""")).written.assert().isTrue()
         val secondary = checkNotNull(
             MongoSnapshotQueryStorage(
                 MongoLogFixture.client,
@@ -293,7 +294,20 @@ class MongoSnapshotQueryStorageTest {
                 type.name,
                 QueryIndexPlan.of(schema(type), listOf(STATUS_INDEX))
             )
-            store(type).claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
+            val snapshots = store(type)
+            snapshots.prepare(type)
+            snapshots.replace(
+                type,
+                before = null,
+                after = SnapshotTable(
+                    1,
+                    "",
+                    1,
+                    rebuilding = false,
+                    backfilled = false,
+                    fill = SnapshotFill.SUBSCRIPTION
+                ),
+            ).assert().isTrue()
             database.getCollection(MongoSnapshotStore.collectionName(type.context, type.name)).drop()
             storage(type).manageIndexes(type.name, indexes).assert().isEqualTo(QueryIndexReport.NONE)
             database.listCollectionNames().toList().assert()
@@ -309,7 +323,13 @@ class MongoSnapshotQueryStorageTest {
             type.name,
             QueryIndexPlan.of(schema(type), listOf(STATUS_INDEX)),
         )
-        store(type).claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
+        val snapshots = store(type)
+        snapshots.prepare(type)
+        snapshots.replace(
+            type,
+            before = null,
+            after = SnapshotTable(1, "", 1, rebuilding = false, backfilled = false, fill = SnapshotFill.SUBSCRIPTION),
+        ).assert().isTrue()
         database.getCollection(MongoSnapshotStore.collectionName(type.context, type.name))
             .dropIndex(MongoSnapshotStore.OWNER_INDEX)
         // Indexed, it would get its owner index too, and what was removed would be answered from again.
@@ -347,7 +367,7 @@ class MongoSnapshotQueryStorageTest {
             .assert().isEqualTo(report(missing = names))
         storage(type).manageIndexes(type.name, indexes).assert().isEqualTo(report(created = names, missing = names))
         // auto made sure of the collection as the store does, so the store opens it.
-        store(type).save(QueryFixtures.snapshot(type, "a", """{"status":"NEW"}""")).assert().isTrue()
+        store(type).save(QueryFixtures.snapshot(type, "a", """{"status":"NEW"}""")).written.assert().isTrue()
         storage(type).manageIndexes(type.name, indexes).assert().isEqualTo(QueryIndexReport.NONE)
         storage(type, MongoQueryOptions(Ddl.VALIDATE)).manageIndexes(type.name, indexes)
             .assert().isEqualTo(QueryIndexReport.NONE)

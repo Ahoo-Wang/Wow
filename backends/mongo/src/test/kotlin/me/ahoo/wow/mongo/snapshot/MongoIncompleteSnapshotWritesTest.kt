@@ -46,8 +46,12 @@ class MongoIncompleteSnapshotWritesTest {
 
     @Test
     fun `a batch should write an incomplete snapshot over a marked document, and a complete one over none`() {
-        MongoSnapshotWrites.unmarkedGuardOf(incomplete).assert().isEqualTo(MongoSnapshotWrites.guardOf(incomplete))
-        MongoSnapshotWrites.unmarkedGuardOf(complete).assert().containsKey(STALE_VERSION)
+        val incompleteGuard = MongoSnapshotWrites.unmarkedGuardOf(incomplete)
+        incompleteGuard.assert().doesNotContainKey(STALE_VERSION)
+        incompleteGuard.assert().containsKey(MongoSnapshotStore.CLAIM_EPOCH)
+        val completeGuard = MongoSnapshotWrites.unmarkedGuardOf(complete)
+        completeGuard.assert().containsKey(STALE_VERSION)
+        completeGuard.assert().containsKey(MongoSnapshotStore.CLAIM_EPOCH)
     }
 
     @Test

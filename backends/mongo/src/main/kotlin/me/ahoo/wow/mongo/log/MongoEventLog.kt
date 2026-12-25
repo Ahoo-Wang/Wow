@@ -26,6 +26,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -34,7 +35,7 @@ import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoNames
-import me.ahoo.wow.mongo.MongoShards
+import me.ahoo.wow.mongo.MongoTopology
 import me.ahoo.wow.mongo.isDuplicateKey
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.VirtualThreads
@@ -152,10 +153,12 @@ class MongoEventLog(
     private val database = MongoDatabases.of(client, databaseName, options.operationTimeout)
 
     /**
-     * Whether the server is a mongos (asked once as the log is built under every DDL mode, #7619), and whether this
-     * log shards its collections: a server that cannot answer fails the start, never a first write under a lock.
+     * Topology probed once as the log is built under every DDL mode (#7619): whether the server is a mongos, whether
+     * it is a standalone development mongod (no linearizable reads), and whether this log shards its collections.
      */
-    private val mongos: Boolean = MongoShards.isMongos(client)
+    private val hello: Document = MongoTopology.hello(client)
+    private val mongos: Boolean = MongoTopology.isMongos(hello)
+    private val standalone: Boolean = MongoTopology.standalone(hello)
     private val sharded: Boolean = options.sharding.shards(ddl, mongos)
     private val countersName = MongoNames.of(PARTITIONS_PREFIX, context)
     private val counters: MongoCollection<Document> = database.getCollection(countersName)
@@ -219,10 +222,10 @@ class MongoEventLog(
 
     /** The reads of one aggregate's streams. */
     private val aggregateReads =
-        MongoAggregateReads(dispatcher, collections, documents, lookups, lastSequences, partitions)
+        MongoAggregateReads(client, standalone, dispatcher, collections, documents, lookups, lastSequences, partitions)
 
     /** The access attributes of the streams, and the walks of the aggregate types. */
-    private val logAccess = MongoLogAccess(dispatcher, collections, lookups, walks, partitions)
+    private val logAccess = MongoLogAccess(client, standalone, dispatcher, collections, lookups, walks, partitions)
 
     /** Other nodes' blocks the counters list, against those the last probe saw, and this node's they overtake. */
     private val foreignBlocks = MongoForeignBlocks(committedCounters, sequencer, placeholders, context, partitions)
@@ -427,8 +430,7 @@ class MongoEventLog(
         aggregateReads.read(ref, fromVersion, toVersion)
 
     @InternalWowApi
-    override suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int): Int =
-        logAccess.stamp(ref, access, asOf, from, until)
+    override suspend fun stamp(stamp: AccessStamp): Int = logAccess.stamp(stamp)
 
     @InternalWowApi
     override suspend fun stampAll(stamps: List<AccessStamp>): Int = logAccess.stampAll(stamps)
@@ -440,16 +442,13 @@ class MongoEventLog(
 
     override suspend fun walk(type: AggregateType): AccessWalk? = logAccess.walk(type)
 
-    override suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean =
-        logAccess.claim(type, walk, expected)
+    override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean =
+        logAccess.replace(type, before, after)
 
-    override suspend fun advance(
-        type: AggregateType,
-        expected: AccessWalk,
-        cursor: String?,
-        walked: Long,
-        completed: Boolean,
-    ): Boolean = logAccess.advance(type, expected, cursor, walked, completed)
+    override suspend fun <T> afterClaim(type: AggregateType, block: suspend (AccessWalk?) -> T): T {
+        val (walk, point) = logAccess.claimPoint(type)
+        return if (point == null) block(walk) else withContext(point) { block(walk) }
+    }
 
     override fun serve(schemas: Map<AggregateType, String>) {
         collections.served = schemas.filterKeys { it.context == context }.mapKeys { (type, _) -> type.name }
@@ -642,17 +641,20 @@ class MongoEventLog(
         const val OPERATOR = "operator"
         const val ACCESS = "access"
         const val ACCESS_VERSION = "access_version"
+        const val ACCESS_AS_OF_EPOCH = "access_as_of_epoch"
 
         /** The tenant-scoped keys of a stream's built-in access attributes ([me.ahoo.wow.mongo.MongoAccess.keys]). */
         const val ACCESS_KEY = "access_key"
 
-        /** A registry document's access walk: `{schema, heads: {partition: head}, cursor, walked, completed}`. */
+        /** A registry document's access walk: `{schema, epoch, heads: {partition: head}, cursor, walked, completed, crossings}`. */
         const val ACCESS_WALK = "access_walk"
         const val SCHEMA = "schema"
+        const val EPOCH = "epoch"
         const val HEADS = "heads"
         const val CURSOR = "cursor"
         const val WALKED = "walked"
         const val COMPLETED = "completed"
+        const val CROSSINGS = "crossings"
         const val TRANSPORT = "transport"
         const val CONTEXT = "context"
         const val EVENTS = "events"

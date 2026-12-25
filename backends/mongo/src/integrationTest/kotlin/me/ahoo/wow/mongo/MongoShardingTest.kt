@@ -183,11 +183,11 @@ class MongoShardingTest {
         val refA1 = tenantARefs.getValue(initialShard)[0]
         val refA2 = tenantARefs.getValue(initialShard)[1]
         val refAOther = tenantARefs.getValue(otherShard)[0]
-        store.save(snapshot(refA1, 1)).assert().isTrue()
-        store.save(snapshot(refA1, 1)).assert().isFalse()
-        store.save(snapshot(refA2, 1)).assert().isTrue()
-        store.save(snapshot(refAOther, 1)).assert().isTrue()
-        store.save(snapshot(refZ1, 1)).assert().isTrue()
+        store.save(snapshot(refA1, 1)).written.assert().isTrue()
+        store.save(snapshot(refA1, 1)).written.assert().isFalse()
+        store.save(snapshot(refA2, 1)).written.assert().isTrue()
+        store.save(snapshot(refAOther, 1)).written.assert().isTrue()
+        store.save(snapshot(refZ1, 1)).written.assert().isTrue()
         store.load(refA1)?.version.assert().isEqualTo(1)
 
         val sameShardRefs = listOf(refA1, refA2)

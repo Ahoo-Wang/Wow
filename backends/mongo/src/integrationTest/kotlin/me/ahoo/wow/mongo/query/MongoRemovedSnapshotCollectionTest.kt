@@ -101,7 +101,7 @@ class MongoRemovedSnapshotCollectionTest : RemovedSnapshotTableSpec() {
             val recorded = record(type)
             remove(type)
             // MongoDB makes the collection again on any insert, without the owner index.
-            node.snapshots(type.context).save(orders().first()).assert().isTrue()
+            node.snapshots(type.context).save(orders().first()).written.assert().isTrue()
             database.getCollection(collection(type)).countDocuments().assert().isEqualTo(1L)
             refused(queries, "made again by a write") { record(type).assert().describedAs(it).isEqualTo(recorded) }
         }
@@ -121,7 +121,10 @@ class MongoRemovedSnapshotCollectionTest : RemovedSnapshotTableSpec() {
                 .assert().contains(MongoSnapshotStore.OWNER_INDEX)
             refused(queries, "put back, recorded removed")
             // Raising the generation is what serves it again.
-            checkNotNull(rebuilds.renew(type, 2)).removed.assert().isFalse()
+            val current = checkNotNull(rebuilds.table(type))
+            rebuilds.prepare(type)
+            rebuilds.replace(type, current, current.renewed(2)).assert().isTrue()
+            checkNotNull(rebuilds.table(type)).removed.assert().isFalse()
             queries.list(ListQuery()).assert().isEmpty()
         }
     }

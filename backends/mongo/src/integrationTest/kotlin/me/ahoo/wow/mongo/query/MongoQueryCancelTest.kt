@@ -167,7 +167,7 @@ class MongoQueryCancelTest {
         val snapshots = MongoSnapshotStore(client, DATABASE, CONTEXT).also { it.createCollection(type.name) }
         repeat(ROWS) { index ->
             snapshots.save(QueryFixtures.snapshot(type, "o-$index", """{"status":"NEW","amount":$index}"""))
-                .assert().isTrue()
+                .written.assert().isTrue()
         }
         val log = MongoEventLog(client, DATABASE, CONTEXT, PARTITIONS).also {
             it.createSchema()

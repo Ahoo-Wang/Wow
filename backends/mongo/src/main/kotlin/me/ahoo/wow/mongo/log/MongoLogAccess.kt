@@ -14,6 +14,8 @@
 package me.ahoo.wow.mongo.log
 
 import com.mongodb.MongoException
+import com.mongodb.ReadConcern
+import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.BulkWriteOptions
 import com.mongodb.client.model.Filters
@@ -27,12 +29,15 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoAccess
 import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ACCESS
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ACCESS_AS_OF_EPOCH
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ACCESS_KEY
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ACCESS_VERSION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ACCESS_WALK
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.AGGREGATE_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.COMPLETED
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.CROSSINGS
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.CURSOR
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.EPOCH
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.HEADS
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.PARTITION
@@ -46,61 +51,56 @@ import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
+import org.bson.BsonDocument
+import org.bson.BsonInt32
 import org.bson.Document
 import org.bson.conversions.Bson
 
 /**
  * The access attributes of a context's log on MongoDB and the walks that stamp them ([AccessWalks]): the guarded
  * stamps of a range of an aggregate's streams, a type's aggregates paged partition by partition, and each aggregate
- * type's walk, claimed and advanced in its registry document with majority writes and reads ([walks]).
+ * type's walk, linearly read and atomically replaced in its registry document ([walks]).
  *
- * Claiming and advancing a walk needs `update` on the registry, and every stamp, the walk's and the follower's, needs
- * `update` on the log collection of its type. A store whose account lacks either for a type its node walks is refused
- * at its start ([verifyWalkGrant]), and a claim or an advance refused later, the grant taken away under a running node,
- * fails naming the registry, the grant and the type ([granted]).
+ * Replacing a walk needs `update` on the registry, and every stamp, the walk's and the follower's, needs `update` on
+ * the log collection of its type. A store whose account lacks either for a type its node walks is refused at its start
+ * ([verifyWalkGrant]), and a replace refused later fails naming the registry, the grant and the type ([granted]).
  */
 internal class MongoLogAccess(
+    private val client: MongoClient,
+    private val standalone: Boolean,
     private val dispatcher: CoroutineDispatcher,
     private val collections: MongoLogCollections,
     private val lookups: MongoLogLookups,
-    /** The registry the access walks are claimed in and read from: majority writes and reads, as the counters'. */
+    /** The registry the access walks are replaced in and read from: majority writes and linearizable reads. */
     private val walks: MongoCollection<Document>,
     private val partitions: Int,
 ) {
     /**
-     * One update of the range by the version key, on the streams not stamped as of a later version. A stream not
-     * stamped has no `access_version`, which `$lte` does not match, so the guard names its absence too; the count is of
-     * the streams it matched, as a stamp that writes the same attributes again still counts them. Attributes MongoDB
-     * can never take, or that would grow a stream past its size limit, are refused for good
-     * ([MongoFailures.refusing]): the follower parks the aggregate, and the walk skips it, rather than trying again.
+     * One update of the range by the version key, on the streams whose stored `(access_version, access_as_of_epoch)`
+     * is absent or lexicographically `<= (asOf, epoch)` (treating missing `access_as_of_epoch` as 0). Always writes
+     * even when attributes match so `access_as_of_epoch` advances.
      */
-    suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int): Int {
-        if (from >= until) return 0
+    suspend fun stamp(stamp: AccessStamp): Int {
+        if (stamp.from >= stamp.until) return 0
         return dispatcher.mongo {
-            val log = collections.of(ref.type).log
-            MongoFailures.refusing("the access stamp of $ref") {
-                log.updateMany(stampFilter(ref, asOf, from, until), stamped(ref.tenantId, access, asOf))
+            val log = collections.of(stamp.ref.type).log
+            MongoFailures.refusing("the access stamp of ${stamp.ref}") {
+                log.updateMany(stampFilter(stamp), stamped(stamp))
             }.matchedCount.toInt()
         }
     }
 
     /**
      * One unordered `bulkWrite` of the stamps' guarded `updateMany`s per aggregate type, each as [stamp] writes one:
-     * each guard holds on the document it writes, so stamps that overlap leave the later version's attributes, in
-     * whatever order the server applies them. One MongoDB can never take refuses the call for good, as [stamp]'s, the
-     * others written or not: a stamp written again writes the same.
+     * each guard holds on the document it writes, so stamps that overlap leave the later `(asOf, epoch)` attributes, in
+     * whatever order the server applies them.
      */
     suspend fun stampAll(stamps: List<AccessStamp>): Int {
         val ranges = stamps.filter { it.from < it.until }
         if (ranges.isEmpty()) return 0
         return dispatcher.mongo {
             ranges.groupBy { it.ref.type }.entries.sumOf { (type, group) ->
-                val updates = group.map {
-                    UpdateManyModel<Document>(
-                        stampFilter(it.ref, it.asOf, it.from, it.until),
-                        stamped(it.ref.tenantId, it.access, it.asOf),
-                    )
-                }
+                val updates = group.map { UpdateManyModel<Document>(stampFilter(it), stamped(it)) }
                 val log = collections.of(type).log
                 MongoFailures.refusing("the access stamps of $type") {
                     log.bulkWrite(updates, BulkWriteOptions().ordered(false))
@@ -109,53 +109,73 @@ internal class MongoLogAccess(
         }
     }
 
-    /** The update that stamps a stream of [tenantId] with [access] as of [asOf], its tenant-scoped keys with it. */
-    private fun stamped(tenantId: String, access: Map<String, Any?>, asOf: Int): Bson {
-        val keys = MongoAccess.keys(tenantId, access)
+    /** The update that stamps a stream with [stamp]'s attributes, tenant-scoped keys, version, and claim epoch. */
+    private fun stamped(stamp: AccessStamp): Bson {
+        val keys = MongoAccess.keys(stamp.ref.tenantId, stamp.access)
         return Updates.combine(
-            Updates.set(ACCESS, MongoAccess.log(access)),
+            Updates.set(ACCESS, MongoAccess.log(stamp.access)),
             if (keys.isEmpty()) Updates.unset(ACCESS_KEY) else Updates.set(ACCESS_KEY, keys),
-            Updates.set(ACCESS_VERSION, asOf),
+            Updates.set(ACCESS_VERSION, stamp.asOf),
+            Updates.set(ACCESS_AS_OF_EPOCH, stamp.epoch),
         )
     }
 
-    /** The streams of [ref] from [from] until [until] not stamped as of a later version than [asOf]. */
-    private fun stampFilter(ref: AggregateRef, asOf: Int, from: Int, until: Int): Bson = Filters.and(
-        lookups.refFilter(ref),
-        Filters.gte(VERSION, from),
-        Filters.lt(VERSION, until),
-        Filters.or(Filters.exists(ACCESS_VERSION, false), Filters.lte(ACCESS_VERSION, asOf)),
+    /**
+     * The streams of `stamp.ref` from `stamp.from` until `stamp.until` carrying no stamp or whose stored
+     * `(access_version, access_as_of_epoch) <= (asOf, epoch)` (missing `access_as_of_epoch` treated as 0 via
+     * `$not: {$gt: epoch}`).
+     */
+    private fun stampFilter(stamp: AccessStamp): Bson = Filters.and(
+        lookups.refFilter(stamp.ref),
+        Filters.gte(VERSION, stamp.from),
+        Filters.lt(VERSION, stamp.until),
+        Filters.or(
+            Filters.eq(ACCESS_VERSION, null),
+            Filters.lt(ACCESS_VERSION, stamp.asOf),
+            Filters.and(
+                Filters.eq(ACCESS_VERSION, stamp.asOf),
+                BsonDocument(ACCESS_AS_OF_EPOCH, BsonDocument("\$not", BsonDocument("\$gt", BsonInt32(stamp.epoch)))),
+            ),
+        ),
     )
 
     /**
      * Partition by partition, each by the version key (its aggregates' first streams); the cursor is the partition,
-     * then [AggregatePage.cursorOf] within it.
+     * then [AggregatePage.cursorOf] within it. Consumes [MongoReadPoint] from the coroutine context when present so
+     * reads inside [MongoEventLog.afterClaim] are causally ordered after the linearizable claim read.
      */
     suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage {
         require(limit > 0) { "A page holds at least one aggregate." }
         return dispatcher.mongo {
-            val log = collections.existing(type)?.log ?: return@mongo AggregatePage(emptyList(), null)
+            val existing = collections.existing(type) ?: return@mongo AggregatePage(emptyList(), null)
             var partition = after?.substringBefore(CURSOR_PARTITION)?.toInt() ?: 0
             var key = after?.substringAfter(CURSOR_PARTITION)?.let(AggregatePage::keyOf)
             val refs = ArrayList<AggregateRef>(limit)
-            while (partition < partitions) {
-                val filters = mutableListOf(Filters.eq(PARTITION, partition), Filters.eq(VERSION, 1))
-                key?.let { (id, tenant) ->
-                    filters += Filters.or(
-                        Filters.gt(AGGREGATE_ID, id),
-                        Filters.and(Filters.eq(AGGREGATE_ID, id), Filters.gt(TENANT_ID, tenant)),
-                    )
+            coroutineContext.readingAfter(client, standalone) { session ->
+                while (partition < partitions) {
+                    val filters = mutableListOf(Filters.eq(PARTITION, partition), Filters.eq(VERSION, 1))
+                    key?.let { (id, tenant) ->
+                        filters += Filters.or(
+                            Filters.gt(AGGREGATE_ID, id),
+                            Filters.and(Filters.eq(AGGREGATE_ID, id), Filters.gt(TENANT_ID, tenant)),
+                        )
+                    }
+                    val filter = Filters.and(filters)
+                    val found = if (session == null) {
+                        existing.log.find(filter)
+                    } else {
+                        existing.committed.find(session, filter)
+                    }
+                    found.sort(Sorts.ascending(AGGREGATE_ID, TENANT_ID))
+                        .projection(AGGREGATE_KEY_PROJECTION)
+                        .limit(limit - refs.size)
+                        .forEach { refs += type.ref(it.getString(TENANT_ID), it.getString(AGGREGATE_ID)) }
+                    if (refs.size == limit) {
+                        break
+                    }
+                    partition++
+                    key = null
                 }
-                log.find(Filters.and(filters))
-                    .sort(Sorts.ascending(AGGREGATE_ID, TENANT_ID))
-                    .projection(AGGREGATE_KEY_PROJECTION)
-                    .limit(limit - refs.size)
-                    .forEach { refs += type.ref(it.getString(TENANT_ID), it.getString(AGGREGATE_ID)) }
-                if (refs.size == limit) {
-                    break
-                }
-                partition++
-                key = null
             }
             val last = refs.takeIf { it.size == limit }?.last()
             AggregatePage(refs, last?.let { "$partition$CURSOR_PARTITION${AggregatePage.cursorOf(it)}" })
@@ -166,11 +186,12 @@ internal class MongoLogAccess(
     suspend fun holds(type: AggregateType): Boolean = dispatcher.mongo { collections.existing(type) != null }
 
     /**
-     * The registry document of [type]'s collection, its `access_walk` ([walkOf]); majority read. None before the
-     * collection's first append: the read creates no collection.
+     * Linearizable read of [type]'s `access_walk` ([walkOf]); falls back to a plain primary read on a standalone
+     * development server (which supports no linearizable read concern). Creates no collection.
      */
     suspend fun walk(type: AggregateType): AccessWalk? = dispatcher.mongo {
-        walks.find(collections.registryOf(type))
+        val source = if (standalone) walks else walks.withReadConcern(ReadConcern.LINEARIZABLE)
+        source.find(collections.registryOf(type))
             .projection(WALK_PROJECTION)
             .first()
             ?.get(ACCESS_WALK, Document::class.java)
@@ -178,13 +199,35 @@ internal class MongoLogAccess(
     }
 
     /**
+     * Linearizable read of [type]'s `access_walk` capturing an immutable [MongoReadPoint] from a short-lived causal
+     * session; returns a null read point on a standalone development server.
+     */
+    suspend fun claimPoint(type: AggregateType): Pair<AccessWalk?, MongoReadPoint?> = dispatcher.mongo {
+        if (standalone) {
+            val walk = walks.find(collections.registryOf(type))
+                .projection(WALK_PROJECTION)
+                .first()
+                ?.get(ACCESS_WALK, Document::class.java)
+                ?.let(::walkOf)
+            return@mongo walk to null
+        }
+        val linearizable = walks.withReadConcern(ReadConcern.LINEARIZABLE)
+        client.startSession(MongoReadPoint.CAUSAL_SESSION).use { session ->
+            val walk = linearizable.find(session, collections.registryOf(type))
+                .projection(WALK_PROJECTION)
+                .first()
+                ?.get(ACCESS_WALK, Document::class.java)
+                ?.let(::walkOf)
+            walk to MongoReadPoint(client, session.clusterTime, session.operationTime)
+        }
+    }
+
+    /**
      * Verifies, writing nothing, that this store's account may record and stamp the walks of [aggregates], the types of
      * [context] the node walks: one update of the registry, then one of each type's log collection, each with a filter
      * that matches no document, which MongoDB authorizes as any update and refuses as `Unauthorized` when the account
      * lacks `update` there. An update that matches nothing creates no collection, so a type before its first append is
-     * checked too (#7474: the log collections went unchecked, so an account allowed only to append to them started and
-     * then could stamp no stream). Refused, it fails naming the collection, the grant and the types ([refusal],
-     * [logRefusal]); a node that walks none of the context's types verifies nothing.
+     * checked too (#7474).
      */
     fun verifyWalkGrant(context: String, aggregates: Collection<String>) {
         if (aggregates.isEmpty()) return
@@ -203,46 +246,28 @@ internal class MongoLogAccess(
     }
 
     /**
-     * One conditional update of the registry document, majority written: concurrent claims serialize on it. A type
-     * whose collection does not exist has no registry document, and the update matches none.
+     * Whole-record compare-and-set over [type]'s `access_walk` in the registry, majority written: matches every field
+     * of [before] (or absence when [before] is null) and writes [after]. Returns false without creating anything when
+     * [type] has no registry document.
      */
-    suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean = dispatcher.mongo {
-        val recorded = if (expected == null) Filters.eq(ACCESS_WALK, null) else Filters.eq(WALK_SCHEMA, expected)
-        granted(listOf(type)) {
-            walks.updateOne(
-                Filters.and(collections.registryOf(type), recorded),
-                Updates.set(ACCESS_WALK, documentOf(walk)),
+    suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean = dispatcher.mongo {
+        val filter = if (before == null) {
+            Filters.and(collections.registryOf(type), Filters.eq(ACCESS_WALK, null))
+        } else {
+            Filters.and(
+                collections.registryOf(type),
+                Filters.eq("$ACCESS_WALK.$SCHEMA", before.schema),
+                Filters.eq("$ACCESS_WALK.$EPOCH", before.epoch),
+                Filters.eq("$ACCESS_WALK.$HEADS", headsOf(before.heads)),
+                Filters.eq("$ACCESS_WALK.$CURSOR", before.cursor),
+                Filters.eq("$ACCESS_WALK.$WALKED", before.walked),
+                Filters.eq("$ACCESS_WALK.$COMPLETED", before.completed),
+                Filters.eq("$ACCESS_WALK.$CROSSINGS", before.crossings),
             )
-        }.matchedCount == 1L
-    }
-
-    suspend fun advance(
-        type: AggregateType,
-        expected: AccessWalk,
-        cursor: String?,
-        walked: Long,
-        completed: Boolean,
-    ): Boolean {
-        if (expected.completed) return false
-        return dispatcher.mongo {
-            granted(listOf(type)) {
-                walks.updateOne(
-                    Filters.and(
-                        collections.registryOf(type),
-                        Filters.eq(WALK_SCHEMA, expected.schema),
-                        Filters.eq("$ACCESS_WALK.$HEADS", headsOf(expected.heads)),
-                        Filters.eq("$ACCESS_WALK.$CURSOR", expected.cursor),
-                        Filters.eq("$ACCESS_WALK.$WALKED", expected.walked),
-                        Filters.eq("$ACCESS_WALK.$COMPLETED", false),
-                    ),
-                    Updates.combine(
-                        Updates.set("$ACCESS_WALK.$CURSOR", cursor),
-                        Updates.set("$ACCESS_WALK.$WALKED", walked),
-                        Updates.set("$ACCESS_WALK.$COMPLETED", completed),
-                    ),
-                )
-            }.matchedCount == 1L
         }
+        granted(listOf(type)) {
+            walks.updateOne(filter, Updates.set(ACCESS_WALK, documentOf(after)))
+        }.matchedCount == 1L
     }
 
     /** [write], an update of the walks of [types], its `Unauthorized` refusal thrown as the [refusal] naming them. */
@@ -264,8 +289,6 @@ internal class MongoLogAccess(
         /** Projection for [walk]: `access_walk` alone without `_id` or collection metadata. */
         val WALK_PROJECTION: Bson =
             Projections.fields(Projections.include(ACCESS_WALK), Projections.excludeId())
-
-        private const val WALK_SCHEMA = "$ACCESS_WALK.$SCHEMA"
 
         /**
          * The document [verifyWalkGrant]'s updates name: no collection, marker or record of the registry, and no
@@ -300,18 +323,22 @@ internal class MongoLogAccess(
             Document(heads.toSortedMap().mapKeys { (partition, _) -> partition.toString() })
 
         fun documentOf(walk: AccessWalk): Document = Document(SCHEMA, walk.schema)
+            .append(EPOCH, walk.epoch)
             .append(HEADS, headsOf(walk.heads))
             .append(CURSOR, walk.cursor)
             .append(WALKED, walk.walked)
             .append(COMPLETED, walk.completed)
+            .append(CROSSINGS, walk.crossings)
 
         fun walkOf(document: Document): AccessWalk = AccessWalk(
             schema = document.getString(SCHEMA),
+            epoch = (document[EPOCH] as Number).toInt(),
             heads = document.get(HEADS, Document::class.java).entries
                 .associate { (partition, head) -> partition.toInt() to (head as Number).toLong() },
             cursor = document.getString(CURSOR),
             walked = (document[WALKED] as Number).toLong(),
             completed = document.getBoolean(COMPLETED),
+            crossings = (document[CROSSINGS] as Number).toInt(),
         )
     }
 }

@@ -93,7 +93,7 @@ class MongoHistogramDoubleEdgesTest {
                 firstEventTime = 1L,
                 lastEventTime = 1L,
             )
-            store.save(exactRecord).assert().isTrue()
+            store.save(exactRecord).written.assert().isTrue()
 
             val collection = storage.collectionOf(type)
             collection.find(Document("aggregate_id", "exact")).first()!!

@@ -114,6 +114,9 @@
     "access_version" : {
       "$numberInt" : "2"
     },
+    "access_as_of_epoch" : {
+      "$numberInt" : "3"
+    },
     "transport" : {
       "$binary" : {
         "base64" : "eyJ0cmFjZSI6eyJ0cmFjZXBhcmVudCI6IjAwLWFiYy0wMSJ9fQ==",
@@ -153,6 +156,9 @@
   },
   "access_walk" : {
     "schema" : "v2-schema",
+    "epoch" : {
+      "$numberInt" : "2"
+    },
     "heads" : {
       "0" : {
         "$numberLong" : "41"
@@ -165,7 +171,10 @@
     "walked" : {
       "$numberLong" : "1200"
     },
-    "completed" : false
+    "completed" : false,
+    "crossings" : {
+      "$numberInt" : "1"
+    }
   },
   "snapshot" : {
     "id" : {
@@ -205,6 +214,13 @@
       "state_revision" : {
         "$lte" : {
           "$numberInt" : "2"
+        }
+      },
+      "claim_epoch" : {
+        "$not" : {
+          "$gt" : {
+            "$numberInt" : "3"
+          }
         }
       },
       "stale_version" : {
@@ -263,6 +279,9 @@
         "state_revision" : {
           "$numberInt" : "2"
         },
+        "claim_epoch" : {
+          "$numberInt" : "3"
+        },
         "access_null" : [ "missingAttr" ]
       }
     },
@@ -271,11 +290,18 @@
       "revision" : {
         "$numberInt" : "2"
       },
+      "access_schema" : "region:string",
+      "epoch" : {
+        "$numberInt" : "1"
+      },
       "rebuilding" : true,
       "backfilled" : false,
       "fill" : "backfill",
       "generation" : {
         "$numberInt" : "1"
+      },
+      "marks" : {
+        "$numberLong" : "0"
       }
     }
   },
