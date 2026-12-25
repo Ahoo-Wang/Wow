@@ -142,8 +142,10 @@ fun jobStateOf(
  * - `wow.schedule.TickJob`, sent by the schedule: commits `wow.schedule.JobTicked(slot)` when the slot is newer than the last one it
  *   ran, of the same timer or a later one; an older or repeated slot, or a disabled instance, changes nothing. The tick
  *   also reschedules an instance whose rule is no longer its job's default under its override: one that did not
- *   override a part follows a change of the default from its next tick. A tick of a job the node no longer has
- *   disables the instance.
+ *   override a part follows a change of the default from its next tick. A tick of a [JobScope.SHARDED] job the node
+ *   no longer has disables the instance (the next node that declares it enables it again on partition acquisition); a
+ *   tick of an unknown non-sharded job commits nothing and fails with [UnknownScheduleJobException] so the instance
+ *   stays enabled across rollbacks and rolling upgrades (#10420).
  *
  * An Enable that names an unknown job, a job of another scope (a SYSTEM or a SHARDED job outside the default tenant),
  * another instance's id, or an invalid rule, and a Reschedule of an instance that is not enabled, are rejected with
@@ -327,8 +329,11 @@ object ScheduleJobModel {
         }
         val job = jobs[state.job]
         if (job == null) {
-            cancelSchedule(ScheduleJobs.TICK_KEY)
-            return Decision.events(JobDisabled())
+            if (state.partition != null) {
+                cancelSchedule(ScheduleJobs.TICK_KEY)
+                return Decision.events(JobDisabled())
+            }
+            throw UnknownScheduleJobException(command.ref, checkNotNull(state.job))
         }
         val ticked = JobTicked(slot.timer, slot.slot, slot.due, slot.skipped)
         val rule = ruleOf(job, state.override, fires = false).getOrNull()

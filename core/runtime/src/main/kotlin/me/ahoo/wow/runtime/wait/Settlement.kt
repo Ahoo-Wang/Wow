@@ -17,9 +17,13 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.kernel.CommandOutcome
+import me.ahoo.wow.kernel.schedule.ScheduleJobModel
+import me.ahoo.wow.kernel.schedule.UnknownScheduleJobException
 import me.ahoo.wow.runtime.CommandBusyException
+import me.ahoo.wow.runtime.timer.UnknownJobTickException
 import me.ahoo.wow.spi.wait.WaitContext
 
 /**
@@ -87,3 +91,19 @@ internal fun Settlement.busyOf(command: Command<*>): CommandBusyException? =
     committed.error?.takeIf { committed.status == CommandResult.Status.FAILED && it.code == ResultCodes.BUSY }?.let {
         CommandBusyException(command.ref, command.id, it.message)
     }
+
+/**
+ * The unknown-job failure [command] met when this settlement says the node that decided a job tick does not declare
+ * the job (FAILED with [FrameworkCodes.SCHEDULE_JOB_INVALID], #10420). Never matches REJECTED or UNKNOWN.
+ */
+internal fun Settlement.unknownJobOf(command: Command<*>): UnknownJobTickException? =
+    committed.error
+        ?.takeIf {
+            committed.status == CommandResult.Status.FAILED &&
+                it.code == FrameworkCodes.SCHEDULE_JOB_INVALID
+        }
+        ?.let { error ->
+            val local = cause as? UnknownScheduleJobException
+            val job = local?.job ?: ScheduleJobModel.jobOf(command.ref.id)
+            UnknownJobTickException(command.ref, job, decidedHere = local != null, message = error.message)
+        }

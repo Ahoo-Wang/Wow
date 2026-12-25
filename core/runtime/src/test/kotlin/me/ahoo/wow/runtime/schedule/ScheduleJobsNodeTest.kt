@@ -48,9 +48,13 @@ import me.ahoo.wow.runtime.binding.SubscriptionBindings
 import me.ahoo.wow.runtime.cluster.ClusterOptions
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.cluster.fastOptions
+import me.ahoo.wow.runtime.health.HealthStatus
+import me.ahoo.wow.runtime.health.NodeHealth
+import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SubscriptionFactory
 import me.ahoo.wow.runtime.node.fastNodeOptions
+import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.timer.SHOP
@@ -108,6 +112,7 @@ class ScheduleJobsNodeTest {
         handlers: List<ProcessorBinding<*>> = jobs.map { handler(it) },
         subscription: SubscriptionOptions = fastNodeOptions().subscription,
         cluster: ClusterOptions = fastNodeOptions().cluster,
+        timers: TimerOptions = DEFAULT_TIMERS,
     ): ServiceNode = ServiceNode(
         SHOP_SERVICE,
         name,
@@ -118,7 +123,7 @@ class ScheduleJobsNodeTest {
         channel,
         options = fastNodeOptions().copyWith(
             cluster = cluster,
-            timers = TimerOptions(pollInterval = 20.milliseconds, lookahead = 2.seconds, claimTtl = 1.seconds),
+            timers = timers,
             schedules = schedules,
             subscription = subscription,
         ),
@@ -440,15 +445,15 @@ class ScheduleJobsNodeTest {
     }
 
     @Test
-    fun `the instance of a job removed with the last handler is disabled at its next tick, its schedule cancelled`():
+    fun `the instance of a sharded job removed with the last handler is disabled at its next tick, its schedule cancelled`():
         Unit = runBlocking {
         val backends = TimedBackends(partitions = 1)
-        val ref = ScheduleJobModel.refOf(SHOP, EVERY_SECOND_SYSTEM.name)
+        val ref = ScheduleJobModel.shardRef(SHOP, SHARDED.name, 0, 1)
         val stores = backends.backends(SHOP)
-        val old = node("old", backends, listOf(EVERY_SECOND_SYSTEM)).also { it.start() }
+        val old = node("old", backends, listOf(SHARDED)).also { it.start() }
         eventually { old.tickTimer(ref) != null }
         old.stop()
-        // The next version declares no job at all.
+        // The next version declares no job at all: a SHARDED instance keeps its clean-up.
         val next = node("next", backends, emptyList()).also { it.start() }
         eventually { next.tickTimer(ref)?.status == TimerStatus.CANCELLED }
         stores.log.read(ref).toList().flatMap { it.events }.map { it.name }.assert()
@@ -457,43 +462,157 @@ class ScheduleJobsNodeTest {
     }
 
     @Test
-    fun `a leftover tick forwarded to the node that owns the instance disables it there`(): Unit = runBlocking {
+    fun `a leftover forwarded tick disables a sharded job and fails without disabling a non-sharded job`():
+        Unit = runBlocking {
         val backends = TimedBackends(partitions = 2)
-        val ref = ScheduleJobModel.refOf(SHOP, YEARLY.name)
-        val old = node("old", backends, listOf(YEARLY)).also { it.start() }
-        eventually { old.tickTimer(ref) != null }
-        val timer = checkNotNull(old.tickTimer(ref))
+        val shardRef = ScheduleJobModel.shardRef(SHOP, SHARDED.name, 0, 2)
+        val systemRef = ScheduleJobModel.refOf(SHOP, YEARLY.name)
+        val old = node("old", backends, listOf(SHARDED, YEARLY)).also { it.start() }
+        eventually { old.tickTimer(shardRef) != null && old.tickTimer(systemRef) != null }
+        val shardTimer = checkNotNull(old.tickTimer(shardRef))
+        val systemTimer = checkNotNull(old.tickTimer(systemRef))
         old.stop()
         // Two nodes of the next version, which declares no job, share the partitions. A forward waits for the owner's
-        // reply until the command's own deadline, as a node's does by default: the owner loads the instance, decides
-        // and appends before it answers, which the fast options' one second does not bound on a loaded machine (#7408).
+        // reply until the command's own deadline, as a node's does by default (#7408).
         val forwards = fastOptions(forwardTimeout = WaitPlan.DEFAULT_TIMEOUT)
         val one = node("one", backends, emptyList(), cluster = forwards).also { it.start() }
         val two = node("two", backends, emptyList(), cluster = forwards).also { it.start() }
-        val partition = Partitioner.partitionOf(ref, 2)
         eventually {
             val owned = one.context(SHOP).ownership.owned + two.context(SHOP).ownership.owned
             owned == setOf(0, 1) && one.context(SHOP).ownership.owned.intersect(two.context(SHOP).ownership.owned).isEmpty()
         }
-        val sender = if (partition in one.context(SHOP).ownership.owned) two else one
-        // A tick of the instance's timer, for a slot due now, sent from the node that does not own its partition, as
-        // a hand-off may send it.
-        val model = checkNotNull(sender.registry.find(ScheduleJobs.typeOf(SHOP)))
-        val slot = ScheduleContext(timer.id, ScheduleJobs.TICK_KEY, 1, System.currentTimeMillis(), 0)
-        val tick =
-            Command(
-                timer.requestId,
-                timer.requestId,
-                ref,
-                TickJob(),
-                headers = slot.headers(),
-                wait = WaitPlan.COMMITTED
-            )
-        sender.context(SHOP).coordinator.execute(model, tick).status.assert()
+        fun nonOwner(ref: AggregateRef): ServiceNode =
+            if (Partitioner.partitionOf(ref, 2) in one.context(SHOP).ownership.owned) two else one
+
+        // Non-sharded forwarded tick fails with SCHEDULE_JOB_INVALID and commits no JobDisabled (#10420).
+        val systemSender = nonOwner(systemRef)
+        val systemModel = checkNotNull(systemSender.registry.find(ScheduleJobs.typeOf(SHOP)))
+        val systemSlot = ScheduleContext(systemTimer.id, ScheduleJobs.TICK_KEY, 1, System.currentTimeMillis(), 0)
+        val systemTick = Command(
+            systemTimer.requestId,
+            systemTimer.requestId,
+            systemRef,
+            TickJob(),
+            headers = systemSlot.headers(),
+            wait = WaitPlan.COMMITTED,
+        )
+        val failed = systemSender.context(SHOP).coordinator.execute(systemModel, systemTick)
+        failed.status.assert().isEqualTo(CommandResult.Status.FAILED)
+        failed.error?.code.assert().isEqualTo(FrameworkCodes.SCHEDULE_JOB_INVALID)
+        backends.backends(SHOP).log.read(systemRef).toList().flatMap { it.events }.map { it.name }.assert()
+            .doesNotContain(ScheduleJobs.JOB_DISABLED)
+        systemSender.tickTimer(systemRef)?.status.assert().isEqualTo(TimerStatus.PENDING)
+
+        // Sharded forwarded tick still disables the instance on its owner.
+        val shardSender = nonOwner(shardRef)
+        val shardModel = checkNotNull(shardSender.registry.find(ScheduleJobs.typeOf(SHOP)))
+        val shardSlot = ScheduleContext(shardTimer.id, ScheduleJobs.TICK_KEY, 1, System.currentTimeMillis(), 0)
+        val shardTick = Command(
+            shardTimer.requestId,
+            shardTimer.requestId,
+            shardRef,
+            TickJob(),
+            headers = shardSlot.headers(),
+            wait = WaitPlan.COMMITTED,
+        )
+        shardSender.context(SHOP).coordinator.execute(shardModel, shardTick).status.assert()
             .isEqualTo(CommandResult.Status.SUCCEEDED)
-        eventually { sender.tickTimer(ref)?.status == TimerStatus.CANCELLED }
-        backends.backends(SHOP).log.read(ref).toList().flatMap { it.events }.map { it.name }.assert()
+        eventually { shardSender.tickTimer(shardRef)?.status == TimerStatus.CANCELLED }
+        backends.backends(SHOP).log.read(shardRef).toList().flatMap { it.events }.map { it.name }.assert()
             .contains(ScheduleJobs.JOB_DISABLED)
+    }
+
+    @Test
+    fun `a tenant job stays enabled and never parks while a rolled-back node without it ticks, then ticks once back`():
+        Unit = runBlocking {
+        // #10420: a release adds a TENANT job, a tenant enables it, the service rolls back to a node without the job
+        // past the timer's retry attempts, then the release comes back: the instance must still tick.
+        val backends = TimedBackends(partitions = 1)
+        val ref = ScheduleJobModel.refOf(SHOP, EVERY_SECOND_TENANT.name, "acme")
+        val stores = backends.backends(SHOP)
+        val fastTimers = TimerOptions(
+            pollInterval = 20.milliseconds,
+            lookahead = 2.seconds,
+            claimTtl = 1.seconds,
+            retry = RetryPolicy(maxAttempts = 2, initialBackoff = 50.milliseconds, maxBackoff = 100.milliseconds),
+        )
+        val first = node("first", backends, listOf(EVERY_SECOND_TENANT), timers = fastTimers)
+        first.start()
+        first.send(ref, EnableJob(EVERY_SECOND_TENANT.name)).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        eventually { ticks.any { it.tenantId == "acme" && it.job == EVERY_SECOND_TENANT.name } }
+        val beforeRollback = ticks.last().slot
+        first.stop()
+
+        // Roll back to a node without the job and let several retry rounds pass (well past maxAttempts = 2).
+        val rolledBack = node("rolled-back", backends, emptyList(), timers = fastTimers).also { it.start() }
+        val health = NodeHealth(rolledBack, NodeSampler(rolledBack))
+        eventually {
+            health.health().component(NodeHealth.SCHEDULES)?.let {
+                it.status == HealthStatus.DEGRADED && it.details["unknownJobs"] == listOf("$SHOP.report")
+            } == true
+        }
+        health.readiness().status.assert().isEqualTo(HealthStatus.UP)
+        health.liveness().status.assert().isEqualTo(HealthStatus.UP)
+        delay(500.milliseconds)
+        rolledBack.tickTimer(ref)?.status.assert().isEqualTo(TimerStatus.PENDING)
+        stores.log.read(ref).toList().flatMap { it.events }.map { it.name }.assert()
+            .doesNotContain(ScheduleJobs.JOB_DISABLED)
+        stores.ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), ref).assert().isNull()
+        health.close()
+        rolledBack.stop()
+
+        // The release with the job returns: the instance ticks again with a newer slot.
+        node("restored", backends, listOf(EVERY_SECOND_TENANT), timers = fastTimers).also { it.start() }
+        eventually { ticks.any { it.tenantId == "acme" && it.slot > beforeRollback } }
+    }
+
+    @Test
+    fun `disabling a permanently removed non-sharded job clears it from schedules health`(): Unit = runBlocking {
+        val backends = TimedBackends(partitions = 1)
+        val acme = ScheduleJobModel.refOf(SHOP, EVERY_SECOND_TENANT.name, "acme")
+        val globex = ScheduleJobModel.refOf(SHOP, EVERY_SECOND_TENANT.name, "globex")
+        val fastTimers = TimerOptions(
+            pollInterval = 20.milliseconds,
+            lookahead = 2.seconds,
+            claimTtl = 1.seconds,
+            retry = RetryPolicy(maxAttempts = 2, initialBackoff = 50.milliseconds, maxBackoff = 100.milliseconds),
+        )
+        val first = node("first", backends, listOf(EVERY_SECOND_TENANT), timers = fastTimers)
+        first.start()
+        first.send(acme, EnableJob(EVERY_SECOND_TENANT.name)).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        val enabledGlobex = first.send(globex, EnableJob(EVERY_SECOND_TENANT.name))
+        enabledGlobex.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        eventually { first.tickTimer(acme) != null && first.tickTimer(globex) != null }
+        first.stop()
+
+        // A node without the job reports it in health until every enabled tenant disables its instance.
+        val without = node("without", backends, emptyList(), timers = fastTimers).also { it.start() }
+        val health = NodeHealth(without, NodeSampler(without))
+        try {
+            eventually {
+                health.health().component(NodeHealth.SCHEDULES)?.let {
+                    it.status == HealthStatus.DEGRADED && it.details["unknownJobs"] == listOf("$SHOP.report")
+                } == true
+            }
+            // Wait until both tenants have been tried at least once so both are tracked in health.
+            eventually {
+                listOf(acme, globex).all {
+                    without.tickTimer(it)?.outcome?.contains(FrameworkCodes.SCHEDULE_JOB_INVALID) == true
+                }
+            }
+            without.send(acme, DisableJob()).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            eventually { without.tickTimer(acme)?.status == TimerStatus.CANCELLED }
+            health.health().component(NodeHealth.SCHEDULES)!!.status.assert().isEqualTo(HealthStatus.DEGRADED)
+
+            without.send(globex, DisableJob()).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            eventually {
+                health.health().component(NodeHealth.SCHEDULES)?.let {
+                    it.status == HealthStatus.UP && it.details.isEmpty()
+                } == true
+            }
+        } finally {
+            health.close()
+        }
     }
 
     /**
@@ -510,6 +629,7 @@ class ScheduleJobsNodeTest {
     }
 
     private companion object {
+        val DEFAULT_TIMERS = TimerOptions(pollInterval = 20.milliseconds, lookahead = 2.seconds, claimTtl = 1.seconds)
         val OUTCOME_DELAY = 300.milliseconds
         val EVERY_SECOND_SYSTEM = ScheduleJob("heartbeat", ScheduleRule.Cron("* * * * * *"))
         val EVERY_SECOND_TENANT = ScheduleJob("report", ScheduleRule.Cron("* * * * * *"), JobScope.TENANT)

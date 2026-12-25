@@ -235,8 +235,9 @@ internal class NodeAssembly(
     /**
      * The models the node runs: the [models] of the Manifest, the built-in job aggregate of each context, and the
      * built-in rebuild aggregate of each context that keeps snapshots. A context without [jobs] gets its job aggregate
-     * too, deciding for none: the instances of the jobs it ran before outlive their handlers, and the next tick of each
-     * disables it and cancels its schedule, as for any job the node no longer declares.
+     * too, deciding for none: its sharded instances are disabled on their next tick, while non-sharded instances stay
+     * enabled and report their unknown job in node health until a node with the job takes over or an operator disables
+     * them (#10420).
      */
     private val served: List<AggregateModel<*>> =
         models.toList() + opened.keys.map { context -> ScheduleJobModel.model(context, jobs[context].orEmpty()) } +

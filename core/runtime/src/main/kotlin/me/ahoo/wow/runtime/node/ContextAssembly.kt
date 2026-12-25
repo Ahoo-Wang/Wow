@@ -452,15 +452,12 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             discarded = refreshes::offer,
         )
 
-    /**
-     * The scheduled commands of one log group of [context], when its [group] has a timer
-     * store: the `timers` subscription writes the timers of the group's aggregates there, and the runner sends them
-     * through the node's [timerLoop].
-     */
+    /** The scheduled commands of one log group of [context]: its `timers` subscription and [TimerRunner]. */
     private fun timersOf(context: String, group: GroupParts, firer: TimerFirer): ContextTimers? =
         group.timers?.let { store ->
             val runner = TimerRunner(context, store, group.ledger, firer, timerLoop, classification)
-            ContextTimers(TimersSubscription(context, store, group.log.partitions, runner::offer), runner)
+            val sub = TimersSubscription(context, store, group.log.partitions, runner::cancelled, runner::offer)
+            ContextTimers(sub, runner)
         }
 
     /**

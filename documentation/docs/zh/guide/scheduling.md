@@ -96,7 +96,7 @@ fun onSchedule(tick: ScheduleTick): List<CommandRequest<ReceiveStock>> {
 }
 ```
 
-`ScheduleTick` 提供 `tenantId`、`job`、`slot`（从 1 计数的槽位号）、`due`（应触发毫秒时间戳）、`skipped`（错过的槽位数）与 `partition`（仅 `SHARDED` 任务）。每个任务由内置的 `<context>.schedule` 聚合驱动，经标准订阅交付给处理函数，天然具备确定性派生命令 ID、重试与停放。
+`ScheduleTick` 提供 `tenantId`、`job`、`slot`（从 1 计数的槽位号）、`due`（应触发毫秒时间戳）、`skipped`（错过的槽位数）与 `partition`（仅 `SHARDED` 任务）。每个任务由内置的 `<context>.schedule` 聚合驱动，经标准订阅交付给处理函数，天然具备确定性派生命令 ID、重试与停放。滚动升级或回滚期间，节点未声明的 `SHARDED` 任务会在下次触发时自动停用（待声明该任务的节点接手分区后再启用），而未声明的 `SYSTEM` 或 `TENANT` 任务会保持启用、按退避重试其触发定时器而不停放，并在 `schedules` 健康组件中报告为 `DEGRADED`，直到声明该任务的节点接手或运维发送 `disable-job`（永久移除上下文的最后一个任务前，请先趁其 HTTP 路由仍在时停用它）。
 
 | `@OnSchedule` 配置 | 含义 |
 | --- | --- |

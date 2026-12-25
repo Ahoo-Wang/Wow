@@ -78,6 +78,8 @@ import kotlin.time.Duration.Companion.seconds
  *   ([SubscriptionPauses], each runtime's systemic pauses), those it stalled in, those it cannot read, and those it
  *   waits idle behind a log head in ([SubscriptionsHealth]). Never `DOWN`: a subscription that falls behind does not
  *   stop the node from serving.
+ * - `schedules`: unknown non-sharded `@OnSchedule` jobs whose ticks this node keeps retrying (`unknownJobs`,
+ *   `<context>.<job>`, [SchedulesHealth]); `DEGRADED` while any is present, never `DOWN` and never part of readiness.
  * - `executor`: the commands in flight against `wow.executor.max-in-flight`, and per context the
  *   executor's commands, appends queued, and detached `accepted` counts (`retrying`, `waitingForLedger`, `overflow`);
  *   `DEGRADED` at [HealthOptions.executorSaturation] or whenever `waitingForLedger > 0` or `overflow > 0`.
@@ -246,6 +248,7 @@ class NodeHealth(
             secondaryStores(),
             topics(),
             subscriptions(),
+            schedules(),
             executor(),
             liveness()
         ),
@@ -481,6 +484,8 @@ class NodeHealth(
 
     private fun subscriptions(): ComponentHealth = subscriptionsHealth.of(node.runtimes, lastSample)
 
+    private fun schedules(): ComponentHealth = SchedulesHealth.of(node)
+
     private fun executor(): ComponentHealth {
         val limit = node.inFlight
         val saturated = limit.inFlight >= limit.max * options.executorSaturation
@@ -546,6 +551,7 @@ class NodeHealth(
         const val SECONDARY_STORES: String = "secondaryStores"
         const val TOPICS: String = "topics"
         const val SUBSCRIPTIONS: String = "subscriptions"
+        const val SCHEDULES: String = "schedules"
         const val EXECUTOR: String = "executor"
         const val LEASE_STORE: String = "leaseStore"
 

@@ -96,7 +96,7 @@ fun onSchedule(tick: ScheduleTick): List<CommandRequest<ReceiveStock>> {
 }
 ```
 
-`ScheduleTick` provides `tenantId`, `job`, `slot` (1-based sequence), `due` (epoch ms), `skipped` (missed slots), and `partition` (for `SHARDED` jobs). Every job is backed by the built-in `<context>.schedule` aggregate and delivers ticks through a standard subscription (with deterministic derived command IDs, retries, and parking).
+`ScheduleTick` provides `tenantId`, `job`, `slot` (1-based sequence), `due` (epoch ms), `skipped` (missed slots), and `partition` (for `SHARDED` jobs). Every job is backed by the built-in `<context>.schedule` aggregate and delivers ticks through a standard subscription (with deterministic derived command IDs, retries, and parking). During rolling upgrades or rollbacks, a node that does not declare a `SHARDED` job disables its instances at their next tick (re-enabled when a node with the job acquires the partition), whereas an undeclared `SYSTEM` or `TENANT` job stays enabled with its tick timer retrying on backoff without parking and is reported (`DEGRADED`) in the `schedules` health component until a node declaring it takes over or an operator sends `disable-job` (before removing a context's last job, disable it while its HTTP routes still exist).
 
 | `@OnSchedule` setting | Purpose |
 | --- | --- |

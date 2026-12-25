@@ -32,6 +32,7 @@ Endpoints (with Spring Boot Actuator): `/actuator/health/readiness`, `/actuator/
 | `ownership` | Lease store down, or node owns none of its share past `wow.health.ownership.handover-grace` (1 m) | Unbalanced share, recent lease failure, or `steppedOut` |
 | `topics` | Peer topic still joining (when `wow.health.topics.required: true`) | Joining with `wow.health.topics.required: false` |
 | `subscriptions` | Never fails readiness | Lag >= `10,000`, parked >= `100` or rising, paused partition, or stalled attempt (`stalled-after` 1 m) |
+| `schedules` | Never fails readiness | Undeclared `SYSTEM`/`TENANT` job ticks retrying on this node (`unknownJobs`: `<context>.<job>`); clears on hand-off or `disable-job` |
 | `sinks` | Never fails readiness | Present when the node runs sinks: failed startup preparation, unwritten `wow_catalog` rows (names tables + missing columns or exception class; absent `wow_catalog` stays `UP`), or superseded `_state_flat` view lacking expected columns (not part of readiness) |
 | `executor` | — | Running at >= 90% of `max-in-flight` |
 | `liveness` | **Fails liveness alone:** stuck for `wow.health.liveness.stall-timeout` (3 m), fatal JVM error, or an ended internal loop. Never fails for a store outage or drain | — |

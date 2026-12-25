@@ -138,6 +138,9 @@ class TimerRunner(
     /** What this runner works out from a timer's rule before the claim, and logs when it cannot read the rule. */
     internal val ruleReading = TimerRuleReading(loop)
 
+    /** Retries and health tracking for ticks of non-sharded jobs this node does not declare (#10420). */
+    internal val unknownJobs = UnknownJobTicks(this)
+
     /** Synchronous operator actions (`fireNow`, parked `retry` and `skip`) sharing this runner's partition tracking. */
     private val operatorActions = TimerOperatorActions(this)
 
@@ -288,9 +291,7 @@ class TimerRunner(
      */
     internal suspend fun flush() {
         val batch = generateSequence { settling.poll() }.toList()
-        if (batch.isEmpty()) {
-            return
-        }
+        if (batch.isEmpty()) return
         try {
             quietly("write the outcomes of ${batch.size} timers") { store.settle(batch.map { it.change }) }
         } finally {
@@ -307,22 +308,22 @@ class TimerRunner(
      * the store does not hold so is not sent.
      */
     internal fun offer(timer: Timer) {
-        if (timer.status != TimerStatus.PENDING) {
-            return
-        }
+        if (timer.status != TimerStatus.PENDING) return
         val part = parts[timer.partition] ?: return
-        if (timer.dueAt > loop.clock.millis() + options.lookahead.inWholeMilliseconds) {
-            return
-        }
+        if (timer.dueAt > loop.clock.millis() + options.lookahead.inWholeMilliseconds) return
         synchronized(part) {
-            if (timer.id in part.sending) {
-                return
-            }
+            if (timer.id in part.sending) return
             part.wheel.removeIf { it.id == timer.id }
             part.wheel.add(timer)
         }
         loop.wakeUp()
     }
+
+    /** Clears unknown-job tracking when [owner]'s tick timer (or all its timers when [key] is null) is cancelled. */
+    internal fun cancelled(owner: AggregateRef, key: String?) = unknownJobs.cancelled(parts.values, owner, key)
+
+    /** The unknown jobs this runner's owned partitions met on their latest tries, sorted and distinct. */
+    internal fun unknownJobNames(): Set<String> = unknownJobs.names(parts.values)
 
     /** How many timers of [partition] are loaded and not sent yet. */
     internal fun loaded(partition: Int): Int = parts[partition]?.let { synchronized(it) { it.wheel.size } } ?: 0
@@ -384,6 +385,10 @@ class TimerRunner(
         val claimed = claim(part, timer, current, now) ?: return
         val outcome = try {
             firer.fire(claimed)
+        } catch (unknown: UnknownJobTickException) {
+            currentCoroutineContext().ensureActive()
+            unknownJobs.retry(part, current, claimed, unknown, loop.clock.millis())
+            return
         } catch (failure: Throwable) {
             if (NodeFatals.isFatal(failure)) {
                 throw failure
@@ -396,6 +401,7 @@ class TimerRunner(
             return
         }
         part.busy.remove(claimed.id)
+        part.unknown.clear(claimed.owner)
         settle(part, claimed, fired(claimed, outcome, loop.clock.millis(), slots.next))
     }
 
@@ -548,6 +554,7 @@ class TimerRunner(
 
         /** How many times in a row each timer's target refused it as busy, by timer id. */
         val busy = ConcurrentHashMap<String, Int>()
+        val unknown = UnknownJobTicks.PartState()
         val permits = Semaphore(options.parallelism)
 
         /** The time between two sends at the partition's rate, none without one. */

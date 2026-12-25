@@ -35,6 +35,7 @@ import me.ahoo.wow.runtime.node.TriggeredCommand
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.busyOf
+import me.ahoo.wow.runtime.wait.unknownJobOf
 import me.ahoo.wow.spi.json.BodyAggregateIds
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.observation.Observer
@@ -219,16 +220,8 @@ internal class ContextTimerFirer(
                 ),
             )
         }
-        // A busy node is backpressure: the runner sends it again without counting an attempt.
-        settlement.busyOf(command)?.let { busy ->
-            return failedResult(
-                command,
-                timer,
-                settlement,
-                settlement.committed.error ?: ErrorInfo(FrameworkCodes.COMMAND_FAILED, busy.message ?: "Busy"),
-                busy,
-            )
-        }
+        // A busy node or an undeclared non-sharded job (#10420): retried without counting an attempt.
+        retryableFailure(command, timer, settlement)?.let { return it }
         if (settlement.failed) {
             val problem = failureOf(timer, settlement)
             return failedResult(
@@ -255,6 +248,26 @@ internal class ContextTimerFirer(
                 status,
                 version = settlement.committed.version,
             ),
+        )
+    }
+
+    private fun retryableFailure(
+        command: me.ahoo.wow.api.decide.Command<*>,
+        timer: Timer,
+        settlement: Settlement,
+    ): TimerFireResult? {
+        val retryable = settlement.busyOf(command) ?: settlement.unknownJobOf(command) ?: return null
+        val code = if (retryable is UnknownJobTickException) {
+            FrameworkCodes.SCHEDULE_JOB_INVALID
+        } else {
+            FrameworkCodes.COMMAND_FAILED
+        }
+        return failedResult(
+            command,
+            timer,
+            settlement,
+            settlement.committed.error ?: ErrorInfo(code, retryable.message ?: "Busy"),
+            retryable,
         )
     }
 
