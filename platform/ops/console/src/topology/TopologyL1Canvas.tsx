@@ -30,7 +30,8 @@ import {
   type TopologyFilters,
   type TopologyRecord,
 } from "./topologyGraph.ts";
-import type { TopologyContextRead } from "./topologyService.ts";
+import { TopologyL1CardHeader } from "./TopologyReadStatus.tsx";
+import { EMPTY_FRESHNESS, type TopologyFreshness } from "./topologyService.ts";
 import type { TopologyWords } from "./topologyWords.ts";
 import type { TopologySelection } from "./types.ts";
 
@@ -40,8 +41,7 @@ interface Props {
   filters: TopologyFilters;
   zoom: number;
   selection: TopologySelection | null;
-  readByContext?: ReadonlyMap<string, TopologyContextRead> | null;
-  readsUnavailable?: boolean;
+  freshness?: TopologyFreshness;
   words: TopologyWords;
   onSelect: (sel: TopologySelection | null) => void;
   onDrill: (contextName: string) => void;
@@ -108,8 +108,7 @@ export const TopologyL1Canvas = memo(function TopologyL1Canvas({
   filters,
   zoom,
   selection,
-  readByContext = null,
-  readsUnavailable = false,
+  freshness = EMPTY_FRESHNESS,
   words,
   onSelect,
   onDrill,
@@ -490,19 +489,6 @@ export const TopologyL1Canvas = memo(function TopologyL1Canvas({
         const isSelected =
           selection?.type === "context" && selection.id === ctx.name;
         const isDimmed = activeCtxSet !== null && !activeCtxSet.has(ctx.name);
-        const readState = !ctx.placeholder ? readByContext?.get(ctx.name) : undefined;
-        const cardBadge =
-          ctx.placeholder || (readByContext === null && !readsUnavailable)
-            ? null
-            : readsUnavailable
-              ? { label: words.readUnknownShort, failed: false }
-              : !readState
-                ? { label: words.notListedShort, failed: false }
-                : readState.failure
-                  ? { label: words.readFailedShort, failed: true }
-                  : readState.lastReadAt === null
-                    ? { label: words.readUnknownShort, failed: false }
-                    : null;
 
         return (
           <div
@@ -521,49 +507,13 @@ export const TopologyL1Canvas = memo(function TopologyL1Canvas({
               ctx.placeholder ? "border-dashed topo-tint-external" : "border-border"
             } ${isSelected ? "topo-highlighted" : ""} ${isDimmed ? "topo-dimmed" : ""}`}
           >
-            <div
-              className={`flex items-start justify-between gap-2 border-b border-border ${
-                compactCards ? "px-2.5 py-2" : "px-3.5 py-2.5"
-              }`}
-            >
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <div title={ctx.name} className="truncate font-mono text-sm font-bold">
-                    {ctx.name}
-                  </div>
-                  {cardBadge ? (
-                    <span
-                      data-testid={`topology-card-status-${ctx.name}`}
-                      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                        cardBadge.failed
-                          ? "bg-destructive/15 text-destructive"
-                          : "bg-muted text-muted-foreground"
-                      }`}
-                    >
-                      {cardBadge.label}
-                    </span>
-                  ) : null}
-                </div>
-                <div
-                  title={ctx.placeholder ? words.placeholderContext : ctx.service}
-                  className="mt-0.5 truncate text-xs text-muted-foreground"
-                >
-                  {ctx.placeholder ? words.placeholderContext : ctx.service}
-                </div>
-              </div>
-              {!ctx.placeholder ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDrill(ctx.name);
-                  }}
-                  className="shrink-0 rounded-md bg-secondary px-2 py-1 text-xs font-medium text-secondary-foreground transition-colors hover:bg-primary hover:text-primary-foreground"
-                >
-                  {words.expandInside}
-                </button>
-              ) : null}
-            </div>
+            <TopologyL1CardHeader
+              ctx={ctx}
+              compactCards={compactCards}
+              freshness={freshness}
+              words={words}
+              onDrill={onDrill}
+            />
 
             {!ctx.placeholder ? (
               <div className={compactCards ? "space-y-1.5 p-2.5" : "space-y-2.5 p-3"}>

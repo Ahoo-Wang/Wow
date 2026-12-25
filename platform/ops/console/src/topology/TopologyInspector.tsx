@@ -20,7 +20,8 @@ import {
   type CrossContextLink,
   type TopologyRecord,
 } from "./topologyGraph.ts";
-import type { TopologyContextRead } from "./topologyService.ts";
+import { TopologyContextMeta } from "./TopologyReadStatus.tsx";
+import { EMPTY_FRESHNESS, type TopologyFreshness } from "./topologyService.ts";
 import type { TopologyWords } from "./topologyWords.ts";
 import type { TopologySelection } from "./types.ts";
 
@@ -29,10 +30,7 @@ interface Props {
   activeContext: string | null;
   records: readonly TopologyRecord[];
   crossLinks: readonly CrossContextLink[];
-  /** Latest per-context Manifest read freshness (omitted for local imported preview). */
-  readByContext?: ReadonlyMap<string, TopologyContextRead> | null;
-  /** True when the freshness endpoint could not be read. */
-  readsUnavailable?: boolean;
+  freshness?: TopologyFreshness;
   /** Set when the estate was read cut: what the counts are the first of (#9105). */
   ofFirst?: string | null;
   selection: TopologySelection | null;
@@ -51,8 +49,7 @@ export const TopologyInspector = memo(function TopologyInspector({
   activeContext,
   records,
   crossLinks,
-  readByContext = null,
-  readsUnavailable = false,
+  freshness = EMPTY_FRESHNESS,
   ofFirst = null,
   selection,
   canRemove,
@@ -85,48 +82,9 @@ export const TopologyInspector = memo(function TopologyInspector({
     title = ctx.name;
     content = (
       <>
-        {ctx.description ? (
-          <p className="leading-relaxed text-muted-foreground">{ctx.description}</p>
-        ) : null}
-        {ctx.version ? (
-          <div className="font-mono text-xs text-muted-foreground">
-            {words.versionLabel}: {ctx.version}
-          </div>
-        ) : null}
-        {!ctx.placeholder && (readByContext !== null || readsUnavailable) ? (
-          <div
-            data-testid="topology-freshness"
-            className={`font-mono text-xs ${
-              readByContext?.get(ctx.name)?.failure
-                ? "text-destructive"
-                : "text-muted-foreground"
-            }`}
-          >
-            {words.lastReadLabel}:{" "}
-            {(() => {
-              if (readsUnavailable) return words.freshnessUnavailable;
-              const read = readByContext?.get(ctx.name);
-              if (!read) return words.freshnessNotListed;
-              const formatted =
-                read.lastReadAt !== null
-                  ? new Date(read.lastReadAt).toISOString()
-                  : null;
-              if (read.failure) {
-                return formatted
-                  ? `${words.freshnessFailed} (${read.failure}) · ${formatted}`
-                  : `${words.freshnessFailed} (${read.failure})`;
-              }
-              return formatted ?? words.freshnessUnknown;
-            })()}
-          </div>
-        ) : null}
+        <TopologyContextMeta ctx={ctx} freshness={freshness} words={words} />
         {level === "L1" && !ctx.placeholder ? (
-          <Button
-            type="button"
-            size="sm"
-            className="w-full"
-            onClick={() => onDrill(ctx.name)}
-          >
+          <Button type="button" size="sm" className="w-full" onClick={() => onDrill(ctx.name)}>
             {words.expandInside}
           </Button>
         ) : null}

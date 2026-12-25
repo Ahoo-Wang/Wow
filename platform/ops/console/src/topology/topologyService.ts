@@ -102,3 +102,31 @@ export function topologyService(fetcher: Fetcher): TopologyService {
     },
   };
 }
+
+export interface TopologyFreshness {
+  readonly readByContext: ReadonlyMap<string, TopologyContextRead> | null;
+  readonly readsUnavailable: boolean;
+  readonly failingReads: readonly TopologyContextRead[];
+}
+
+export const EMPTY_FRESHNESS: TopologyFreshness = {
+  readByContext: null,
+  readsUnavailable: false,
+  failingReads: [],
+};
+
+export function topologyFreshnessOf(
+  imported: boolean,
+  reads: readonly TopologyContextRead[],
+  readsUnavailable: boolean,
+): TopologyFreshness {
+  if (imported) return EMPTY_FRESHNESS;
+  return {
+    readByContext:
+      reads.length === 0 && !readsUnavailable
+        ? null
+        : new Map(reads.map((read) => [read.context, read])),
+    readsUnavailable,
+    failingReads: reads.filter((read) => read.failure !== null),
+  };
+}

@@ -16,6 +16,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { TopologyInspector } from "./TopologyInspector.tsx";
+import { topologyFreshnessOf } from "./topologyService.ts";
 import {
   buildCrossContextLinks,
   buildL2Model,
@@ -547,18 +548,17 @@ describe("TopologyInspector", () => {
           activeContext={null}
           records={RECORDS}
           crossLinks={[]}
-          readByContext={
-            new Map([
-              [
-                "eshop-ordering",
-                {
-                  context: "eshop-ordering",
-                  lastReadAt: Date.UTC(2026, 11, 24, 10, 0, 0),
-                  failure: null,
-                },
-              ],
-            ])
-          }
+          freshness={topologyFreshnessOf(
+            false,
+            [
+              {
+                context: "eshop-ordering",
+                lastReadAt: Date.UTC(2026, 11, 24, 10, 0, 0),
+                failure: null,
+              },
+            ],
+            false,
+          )}
           selection={orderingSelection}
           canRemove={false}
           removing={false}
@@ -580,18 +580,17 @@ describe("TopologyInspector", () => {
           activeContext={null}
           records={RECORDS}
           crossLinks={[]}
-          readByContext={
-            new Map([
-              [
-                "eshop-ordering",
-                {
-                  context: "eshop-ordering",
-                  lastReadAt: Date.UTC(2026, 11, 24, 9, 0, 0),
-                  failure: "unreachable",
-                },
-              ],
-            ])
-          }
+          freshness={topologyFreshnessOf(
+            false,
+            [
+              {
+                context: "eshop-ordering",
+                lastReadAt: Date.UTC(2026, 11, 24, 9, 0, 0),
+                failure: "unreachable",
+              },
+            ],
+            false,
+          )}
           selection={orderingSelection}
           canRemove={false}
           removing={false}
@@ -613,14 +612,13 @@ describe("TopologyInspector", () => {
           activeContext={null}
           records={RECORDS}
           crossLinks={[]}
-          readByContext={
-            new Map([
-              [
-                "eshop-ordering",
-                { context: "eshop-ordering", lastReadAt: null, failure: null },
-              ],
-            ])
-          }
+          freshness={topologyFreshnessOf(
+            false,
+            [
+              { context: "eshop-ordering", lastReadAt: null, failure: null },
+            ],
+            false,
+          )}
           selection={orderingSelection}
           canRemove={false}
           removing={false}
@@ -642,7 +640,11 @@ describe("TopologyInspector", () => {
           activeContext={null}
           records={RECORDS}
           crossLinks={[]}
-          readByContext={new Map()}
+          freshness={{
+            readByContext: new Map(),
+            readsUnavailable: false,
+            failingReads: [],
+          }}
           selection={orderingSelection}
           canRemove={false}
           removing={false}
@@ -664,7 +666,7 @@ describe("TopologyInspector", () => {
           activeContext={null}
           records={RECORDS}
           crossLinks={[]}
-          readsUnavailable
+          freshness={topologyFreshnessOf(false, [], true)}
           selection={orderingSelection}
           canRemove={false}
           removing={false}
