@@ -26,6 +26,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionStart
 import me.ahoo.wow.runtime.subscription.TimedEntry
 import me.ahoo.wow.runtime.subscription.UndecodableMessage
 import me.ahoo.wow.runtime.subscription.UnrecoverableException
+import me.ahoo.wow.runtime.subscription.requireHeld
 import me.ahoo.wow.runtime.subscription.requireIncarnationOf
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventRecord
@@ -156,11 +157,7 @@ internal class TopicEntries(
         val fromPosition = parked.fromPosition
             ?: throw UnrecoverableException("Its ledger entry records no offset of $topic to re-scan from.")
         val offsets = source.offsets(topic, partition)
-        if (offsets.start > fromPosition) {
-            throw UnrecoverableException(
-                "Partition $partition of $topic no longer retains offset $fromPosition; it starts at ${offsets.start}.",
-            )
-        }
+        requireHeld(topic, partition, fromPosition, offsets)
         val key = ref.toString()
         return source.read(topic, partition, fromPosition, offsets.end)
             .filter { it.key == key }

@@ -33,7 +33,8 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
     /**
      * Whether [retry], just popped from its [lane], went back behind the live entries queued there before the one it
      * is parked from: they are handled first, as everything of the aggregate before a retry is (#10759). None comes
-     * later, since the retry was queued once the source was read up to that entry ([SubscriptionWorker.hasReadTo]).
+     * later, since the retry was queued once the source was read up to that entry ([SubscriptionWorker.hasReadTo]), or
+     * holds it no more: that retry is refused, and handles nothing.
      * Asked at each pop, since a run may put its entries back in the lane behind the retry ([LaneOps.settle]). On a
      * worker abandoned meanwhile, whose lanes were emptied, the retry is answered as stopped.
      */

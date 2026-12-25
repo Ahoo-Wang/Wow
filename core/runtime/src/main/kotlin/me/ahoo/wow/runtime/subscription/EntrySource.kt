@@ -161,10 +161,15 @@ internal interface EntrySource {
 
     /**
      * The sequence, in its partition, of the entry [parked] is parked from; null when the source holds none: a version
-     * the log does not have, or an offset past the partition's end, which is asked for one after [read] alone.
+     * the log does not have, or an offset the topic's retention dropped, or past the partition's end. A topic is asked
+     * what it holds for an offset after [read] alone, and each time, since its retention goes on (#10793).
      */
-    suspend fun sequenceOf(parked: ParkedAggregate, read: Long): Long? =
-        parked.fromPosition?.let { it + 1 }?.takeIf { it <= read || it <= headOf(parked.partition) }
+    suspend fun sequenceOf(parked: ParkedAggregate, read: Long): Long? {
+        val offset = parked.fromPosition ?: return null
+        if (offset < read) return offset + 1
+        val held = offsetsOf(listOf(parked.partition)).getValue(parked.partition)
+        return (offset + 1).takeIf { offset in held.start until held.end }
+    }
 
     /**
      * The entries of [parked]'s aggregate from where it is parked on, as they stand now, for a retry: streamed by
@@ -227,6 +232,23 @@ internal fun EntrySource.anotherIncarnationOf(parked: ParkedAggregate): String =
     "Its position is an offset of an earlier incarnation of topic $topic " +
         "(${parked.fromIncarnation ?: "none named"}), " +
         "not of the topic it is now ($incarnation): it can only be skipped, and its skip drops nothing read since."
+
+/**
+ * Fails with an [UnrecoverableException] unless [partition] of [topic], which holds [held] now, holds [offset]: its
+ * retention dropped it, or the partition ends before it, cut short by its broker.
+ */
+internal fun requireHeld(topic: String, partition: Int, offset: Long, held: PartitionOffsets) {
+    if (offset < held.start) {
+        throw UnrecoverableException(
+            "Partition $partition of $topic no longer retains offset $offset; it starts at ${held.start}.",
+        )
+    }
+    if (offset >= held.end) {
+        throw UnrecoverableException(
+            "Partition $partition of $topic does not hold offset $offset; it ends at ${held.end}.",
+        )
+    }
+}
 
 /**
  * Fails with an [UnrecoverableException] when [parked]'s aggregate maps to [partition] of [topic] now, not to the
