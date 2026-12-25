@@ -80,7 +80,8 @@ interface DecideScope {
     ): Nothing = me.ahoo.wow.api.decide.reject(code, message, events, extensions)
 
     /**
-     * Registers [compensation] to run when this attempt's events are surely not appended.
+     * Registers [compensation] to run when this attempt's events are surely not appended, latest first: one that a
+     * running compensation registers runs next; one registered from [afterAppend] does not run.
      *
      * An act it undoes is keyed on this attempt alone: a Wow call sent with `requestId = attemptKey()`, a third-party
      * call with [attemptKey] as its idempotency key. A call keyed on the command, as a Wow client keys a call it sends
@@ -103,7 +104,11 @@ interface DecideScope {
      */
     fun attemptKey(): String
 
-    /** Registers [action] to run once this attempt's events are appended. A failure of it is logged, not raised. */
+    /**
+     * Registers [action] to run once this attempt's events are appended, in the order registered: one that a running
+     * action registers runs after those already registered; one registered from [onAppendFailure] does not run. A
+     * failure of it is logged, not raised.
+     */
     fun afterAppend(action: suspend () -> Unit)
 
     /**
@@ -124,7 +129,8 @@ interface DecideScope {
      *
      * [key] itself is stored nowhere: the log and the reservations hold a digest of it alone, as it is often an e-mail
      * address or a user name and the log is never erased. A key that is empty, or no well-formed text (half of a
-     * surrogate pair), fails the command.
+     * surrogate pair), fails the command. Calling [reserve] after the attempt has settled (from [afterAppend] or
+     * [onAppendFailure]) fails with [Misuse.State].
      */
     suspend fun reserve(
         namespace: String,
@@ -143,7 +149,8 @@ interface DecideScope {
      * as if it had never been reserved.
      *
      * Deleting an aggregate releases none of its keys, so a restored aggregate still holds them: its delete command
-     * releases the keys it should give up.
+     * releases the keys it should give up. Calling [release] after the attempt has settled (from [afterAppend] or
+     * [onAppendFailure]) fails with [Misuse.State].
      */
     fun release(namespace: String, key: String, tenancy: ReservationTenancy = ReservationTenancy.TENANT)
 
