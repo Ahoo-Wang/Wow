@@ -25,30 +25,26 @@ function failureLabel(code: string, words: TopologyWords): string {
 }
 
 export function TopologyStatusBanners({
-  hasError,
-  errorTitle,
-  errorDetail,
+  errors,
   cutAt,
   freshness,
   words,
 }: {
-  hasError: boolean;
-  errorTitle: string;
-  errorDetail: string;
+  errors: readonly { title: string; detail: string }[];
   cutAt: number | null;
   freshness: TopologyFreshness;
   words: TopologyWords;
 }) {
   return (
     <>
-      {hasError ? (
-        <div className="shrink-0 px-4 pt-3">
+      {errors.map((entry, index) => (
+        <div key={`${entry.title}:${index}`} className="shrink-0 px-4 pt-3">
           <Alert variant="destructive">
-            <AlertTitle>{errorTitle}</AlertTitle>
-            <AlertDescription>{errorDetail}</AlertDescription>
+            <AlertTitle>{entry.title}</AlertTitle>
+            <AlertDescription>{entry.detail}</AlertDescription>
           </Alert>
         </div>
-      ) : null}
+      ))}
 
       {cutAt !== null ? (
         <div className="shrink-0 px-4 pt-3" data-testid="topology-cut">

@@ -11,13 +11,20 @@
  * limitations under the License.
  */
 
+import { mayHaveCommitted } from "@ahoo-wang/wow-client";
+import {
+  isUnknownOutcome,
+  problemText,
+  textKeys,
+  unknownOutcome,
+  type Words,
+} from "@ahoo-wang/wow-console-kit";
 import type {
   ActionInput,
   Availability,
   RecordRow,
 } from "@ahoo-wang/wow-view-engine";
-import { isVersionConflict, problemText } from "./catalogCommands.ts";
-import { textKeys, type Words } from "@ahoo-wang/wow-console-kit";
+import { isVersionConflict } from "./catalogCommands.ts";
 
 /** The words of a decision that was not carried out, per language. */
 export const DECISION_WORDS = {
@@ -25,10 +32,13 @@ export const DECISION_WORDS = {
     moved:
       "The record changed since it was read, so nothing was done. Look at it again and decide anew.",
     unread: "The row holds no version to decide over.",
+    unanswered:
+      "No answer came back that could be read, so the command may have been carried out.",
   },
   "zh-CN": {
     moved: "此记录读取后已被修改，未执行任何操作。请重新查看后再决定。",
     unread: "此行没有记录的版本，无法据以决定。",
+    unanswered: "没有收到可读的答复，命令可能已经执行。",
   },
 } satisfies Words;
 
@@ -81,6 +91,19 @@ export function stateOf(row: RecordRow): Record<string, unknown> {
 }
 
 /**
+ * What the engine receives when a command rejects: an unknown outcome stays
+ * unknown (an answer the engine already knows as unknown is thrown as it came;
+ * an unanswered or unreadable call becomes a `wow.command.unknown` problem so
+ * the engine neither calls a cut 2xx a failure nor leaks the request URL), and
+ * a known failure is put into the service's own words and code.
+ */
+function toldOf(error: unknown): unknown {
+  if (!isUnknownOutcome(error))
+    return new Error(problemText(error), { cause: error });
+  return mayHaveCommitted(error) ? error : unknownOutcome(t.unanswered, error);
+}
+
+/**
  * Sends `command` for `row` with the version the row showed, which the
  * catalog refuses once the record moved on. A row that holds none is not
  * sent: without it the command would act on whatever the record holds when
@@ -95,6 +118,7 @@ export async function decided<T>(
   try {
     return await command(idOf(row), seen);
   } catch (error) {
+    if (isUnknownOutcome(error)) throw toldOf(error);
     throw new Error(isVersionConflict(error) ? t.moved : problemText(error), {
       cause: error,
     });
@@ -129,12 +153,13 @@ export function textOf(input: ActionInput, name: string): string | undefined {
 
 /**
  * The service's refusal as the engine reports it: its problem's words and
- * code rather than the client's wording of the request.
+ * code rather than the client's wording of the request. An outcome left
+ * unknown stays unknown so the engine does not report it as failed.
  */
 export async function said<T>(command: Promise<T>): Promise<T> {
   try {
     return await command;
   } catch (error) {
-    throw new Error(problemText(error), { cause: error });
+    throw toldOf(error);
   }
 }

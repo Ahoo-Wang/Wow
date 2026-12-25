@@ -15,11 +15,12 @@
 
 import { useCallback, useId, useState, type ReactNode } from "react";
 import { useCaller } from "@/app/services.tsx";
+import { problemText } from "@ahoo-wang/wow-console-kit";
 import { Button } from "@ahoo-wang/wow-console-kit/ui";
 import { useI18n } from "@/i18n.tsx";
 import { isEditor } from "@/services/caller.ts";
 import type { CommandResult } from "@ahoo-wang/wow-client";
-import { isVersionConflict, problemText } from "@/views/catalogCommands.ts";
+import { isVersionConflict } from "@/views/catalogCommands.ts";
 import type { DefinitionError } from "./datasetRecord.ts";
 
 export function Section({

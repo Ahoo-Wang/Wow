@@ -12,7 +12,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { problemText } from "@/views/parkedCommands.ts";
+import { problemText } from "@ahoo-wang/wow-console-kit";
 import type { TopologyRecord } from "./topologyGraph.ts";
 import type { TopologyContextRead, TopologyService } from "./topologyService.ts";
 

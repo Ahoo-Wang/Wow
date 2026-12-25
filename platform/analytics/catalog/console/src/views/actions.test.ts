@@ -11,10 +11,18 @@
  * limitations under the License.
  */
 
-import { WowProblemError } from "@ahoo-wang/wow-client";
-import { text, type RecordRow } from "@ahoo-wang/wow-view-engine";
+import { Fetcher } from "@ahoo-wang/fetcher";
+import {
+  CommandResultStatus,
+  Stage,
+  WowProblemError,
+} from "@ahoo-wang/wow-client";
+import { commandResultOf } from "@ahoo-wang/wow-client/testing";
+import { text, type RecordActions, type RecordRow } from "@ahoo-wang/wow-view-engine";
+import { useRecordActions } from "@ahoo-wang/wow-view-engine/react";
 import { actionHarness } from "@ahoo-wang/wow-view-engine/testing";
-import { describe, expect, it } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { commandsStub, SETTINGS } from "@/app/testing.tsx";
 import { translate } from "@/i18n.tsx";
 import {
@@ -23,6 +31,8 @@ import {
   EDITOR_ROLE,
   VIEWER_ROLE,
 } from "@/services/caller.ts";
+import { DECISION_WORDS } from "./actionSupport.ts";
+import { catalogCommands } from "./catalogCommands.ts";
 import { DATASET_ACTION_WORDS, datasetActions } from "./datasetActions.ts";
 import { SOURCE_ACTION_WORDS, sourceActions } from "./sourceActions.ts";
 
@@ -531,6 +541,154 @@ describe("the actions on a dataset", () => {
     const harness = actionHarness(datasetActions(sent, { roles: ALL }), DATASETS);
     await expect(harness.run("publish", "draft", {})).rejects.toThrow(
       "nothing is not a column. (analytics.catalog.definition-invalid)",
+    );
+  });
+});
+
+describe("catalog action outcomes through the client (#10658)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const commands = () =>
+    catalogCommands(new Fetcher({ baseURL: "http://catalog.test" }));
+
+  async function runBulk(
+    declared: RecordActions,
+    actionId: string,
+    target: RecordRow,
+  ) {
+    const { result, unmount } = renderHook(() =>
+      useRecordActions({
+        actions: declared,
+        table: {
+          rows: DATASETS,
+          selection: [target.key],
+          selectedRows: [target],
+          select: vi.fn(),
+          refresh: vi.fn(),
+        },
+      }),
+    );
+    try {
+      act(() => result.current.start(actionId, "bulk"));
+      act(() => result.current.confirm());
+      await waitFor(() => expect(result.current.outcome).not.toBeNull());
+      return result.current.outcome!;
+    } finally {
+      unmount();
+    }
+  }
+
+  it.each([
+    [
+      "cut 200 (wow.command.unknown)",
+      async () =>
+        new Response("{", {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    ],
+    [
+      "504 wow.wait.timeout",
+      async () =>
+        new Response(
+          JSON.stringify({
+            type: "urn:wow:error:wow.wait.timeout",
+            title: "Gateway Timeout",
+            status: 504,
+            detail: "Snapshot wait timed out.",
+            code: "wow.wait.timeout",
+          }),
+          {
+            status: 504,
+            headers: { "Content-Type": "application/problem+json" },
+          },
+        ),
+    ],
+    [
+      "dropped connection",
+      async () => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+  ])(
+    "leaves an unknown decision outcome (%s) unknown to the view engine",
+    async (_what, respond) => {
+      vi.stubGlobal("fetch", vi.fn(respond));
+      const outcome = await runBulk(
+        datasetActions(commands(), { roles: ALL }),
+        "approve",
+        DATASETS[3],
+      );
+      expect(outcome.failed).toEqual([]);
+      expect(outcome.unknown).toHaveLength(1);
+      expect(outcome.kept).toEqual([]);
+    },
+  );
+
+  it("does not report a later-handler version mismatch as 'nothing was done'", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              type: "urn:wow:error:wow.aggregate.version-mismatch",
+              title: "Precondition Failed",
+              status: 412,
+              detail: "A downstream aggregate changed version.",
+              code: "wow.aggregate.version-mismatch",
+              result: commandResultOf(
+                {
+                  type: { context: "analytics-catalog", name: "dataset" },
+                  tenantId: "(platform)",
+                  id: "requested",
+                },
+                {
+                  status: CommandResultStatus.REJECTED,
+                  hop: { stage: Stage.HANDLED, context: "analytics-catalog" },
+                  error: {
+                    code: "wow.aggregate.version-mismatch",
+                    message: "A downstream aggregate changed version.",
+                  },
+                },
+              ),
+            }),
+            {
+              status: 412,
+              headers: { "Content-Type": "application/problem+json" },
+            },
+          ),
+      ),
+    );
+    const outcome = await runBulk(
+      datasetActions(commands(), { roles: ALL }),
+      "approve",
+      DATASETS[3],
+    );
+    expect(outcome.failed).toEqual([]);
+    expect(outcome.unknown).toHaveLength(1);
+    expect(outcome.unknown[0].reason).not.toBe(text("decisions.moved"));
+    expect(outcome.kept).toEqual([]);
+  });
+
+  it("formats a 404 without reason phrase as HTTP 404 (HTTP/2)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 404, statusText: "" })),
+    );
+    const outcome = await runBulk(
+      datasetActions(commands(), { roles: ALL }),
+      "publish",
+      DATASETS[0],
+    );
+    expect(outcome.unknown).toEqual([]);
+    expect(outcome.failed).toEqual([{ key: "draft", reason: "HTTP 404" }]);
+    expect(outcome.kept).toEqual(["draft"]);
+  });
+
+  it("has matching EN and ZH keys for DECISION_WORDS", () => {
+    expect(Object.keys(DECISION_WORDS["zh-CN"]).sort()).toEqual(
+      Object.keys(DECISION_WORDS.en).sort(),
     );
   });
 });

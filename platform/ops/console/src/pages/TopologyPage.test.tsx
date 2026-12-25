@@ -12,6 +12,7 @@
  */
 
 import { Fetcher } from "@ahoo-wang/fetcher";
+import { WowProblemError } from "@ahoo-wang/wow-client";
 import { MemoryViewStore } from "@ahoo-wang/wow-view-engine";
 import { memorySource } from "@ahoo-wang/wow-view-engine/testing";
 import { render, screen } from "@testing-library/react";
@@ -867,4 +868,182 @@ describe("TopologyPage", () => {
       expect(screen.getByTestId("topology-layers-off")).toHaveTextContent("1");
     },
   );
+
+  it.each([
+    ["en", "Remove from topology", "Confirm remove", "Removal of eshop-basket: outcome unknown", "Refresh"],
+    ["zh-CN", "从拓扑中移除", "确认移除", "移除 eshop-basket：结果未知", "刷新"],
+  ] as const)(
+    "reports an unknown removal outcome as unknown, keeps the banner across reload, clears selection, and clears on refresh (%s) (#10658)",
+    async (locale, removeLabel, confirmLabel, unknownTitle, refreshLabel) => {
+      let resolveReload!: (read: TopologyRead) => void;
+      let calls = 0;
+      const listMock = vi.fn(async (): Promise<TopologyRead> => {
+        calls += 1;
+        if (calls === 2) {
+          return await new Promise<TopologyRead>((resolve) => {
+            resolveReload = resolve;
+          });
+        }
+        return { records: RECORDS, cut: false };
+      });
+      const removeMock = vi.fn(async () => {
+        throw new WowProblemError({
+          type: "urn:wow:error:wow.command.unknown",
+          title: "Command outcome unknown",
+          status: 503,
+          detail: "Answer cut off.",
+          code: "wow.command.unknown",
+        });
+      });
+      renderTopology(RECORDS, { locale, listMock, removeMock });
+      expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
+      await userEvent.click(screen.getAllByText("eshop-basket")[0]);
+      await userEvent.click(
+        await screen.findByRole("button", { name: removeLabel }),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: confirmLabel }),
+      );
+
+      // Banner stays visible while reload is pending and selection is cleared.
+      expect(await screen.findByText(unknownTitle)).toBeVisible();
+      expect(
+        screen.getByText("Answer cut off. (wow.command.unknown)"),
+      ).toBeVisible();
+      expect(listMock).toHaveBeenCalledTimes(2);
+      expect(
+        screen.queryByRole("button", { name: removeLabel }),
+      ).not.toBeInTheDocument();
+
+      // Banner remains visible after reload settles.
+      resolveReload({ records: [RECORDS[1]], cut: false });
+      expect(await screen.findByText(unknownTitle)).toBeVisible();
+      expect(screen.queryByText("eshop-basket")).not.toBeInTheDocument();
+
+      // Clicking Refresh clears the action banner and reloads.
+      await userEvent.click(screen.getByRole("button", { name: refreshLabel }));
+      expect(screen.queryByText(unknownTitle)).not.toBeInTheDocument();
+      expect(listMock).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it("shows both banners when an unknown removal's follow-up reload also fails (#10658)", async () => {
+    let calls = 0;
+    const listMock = vi.fn(async (): Promise<TopologyRead> => {
+      calls += 1;
+      if (calls === 1) return { records: RECORDS, cut: false };
+      throw new Error("read timed out");
+    });
+    const removeMock = vi.fn(async () => {
+      throw new WowProblemError({
+        type: "urn:wow:error:wow.wait.timeout",
+        title: "Gateway Timeout",
+        status: 504,
+        detail: "Wait timed out.",
+        code: "wow.wait.timeout",
+      });
+    });
+    renderTopology(RECORDS, { listMock, removeMock });
+    expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
+    await userEvent.click(screen.getAllByText("eshop-basket")[0]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Remove from topology" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Confirm remove" }),
+    );
+
+    expect(
+      await screen.findByText("Removal of eshop-basket: outcome unknown"),
+    ).toBeVisible();
+    expect(
+      await screen.findByText("Could not load static topology"),
+    ).toBeVisible();
+    expect(screen.getByText("Wait timed out. (wow.wait.timeout)")).toBeVisible();
+    expect(screen.getByText("read timed out")).toBeVisible();
+  });
+
+  it.each([
+    [
+      "403 refusal",
+      new WowProblemError({
+        type: "urn:wow:error:wow.auth.forbidden",
+        title: "Forbidden",
+        status: 403,
+        detail: "Needs ops.operator.",
+        code: "wow.auth.forbidden",
+      }),
+      "Needs ops.operator. (wow.auth.forbidden)",
+    ],
+    [
+      "busy 429",
+      new WowProblemError({
+        type: "urn:wow:error:wow.command.busy",
+        title: "Too Many Requests",
+        status: 429,
+        detail: "Node is busy.",
+        code: "wow.command.busy",
+        retry: "same-request",
+      }),
+      "Node is busy. (wow.command.busy)",
+    ],
+  ])(
+    "keeps a definite removal refusal (%s) as failed without reloading (#10658)",
+    async (_what, failure, expectedDetail) => {
+      const listMock = vi.fn(
+        async (): Promise<TopologyRead> => ({ records: RECORDS, cut: false }),
+      );
+      const removeMock = vi.fn(async () => {
+        throw failure;
+      });
+      renderTopology(RECORDS, { listMock, removeMock });
+      expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
+      await userEvent.click(screen.getAllByText("eshop-basket")[0]);
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Remove from topology" }),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Confirm remove" }),
+      );
+
+      expect(
+        await screen.findByText("Could not remove context from topology"),
+      ).toBeVisible();
+      expect(screen.getByText(expectedDetail)).toBeVisible();
+      expect(listMock).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("ignores an unknown removal settling after unmount (#10658)", async () => {
+    let rejectRemove!: (err: unknown) => void;
+    const listMock = vi.fn(
+      async (): Promise<TopologyRead> => ({ records: RECORDS, cut: false }),
+    );
+    const removeMock = vi.fn(
+      () =>
+        new Promise<object>((_, reject) => {
+          rejectRemove = reject;
+        }),
+    );
+    const { unmount } = renderTopology(RECORDS, { listMock, removeMock });
+    expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
+    await userEvent.click(screen.getAllByText("eshop-basket")[0]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Remove from topology" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Confirm remove" }),
+    );
+    unmount();
+    rejectRemove(
+      new WowProblemError({
+        type: "urn:wow:error:wow.command.unknown",
+        title: "Command outcome unknown",
+        status: 503,
+        code: "wow.command.unknown",
+      }),
+    );
+    await Promise.resolve();
+    expect(listMock).toHaveBeenCalledTimes(1);
+  });
 });
