@@ -18,6 +18,8 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
@@ -30,8 +32,14 @@ import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.function.ThrowingSupplier
 import org.slf4j.LoggerFactory
+import tools.jackson.core.JsonParser
+import tools.jackson.core.JsonToken
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
 import java.time.Duration
@@ -251,5 +259,108 @@ class CommandBodiesTest {
         val problem = bodies.bodyProblem(CommandBody.Value(Unwritable()))
         problem.assert().isNotNull()
         problem!!.assert().contains("is not written as JSON").doesNotContain("secret-value-12a4")
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+    @JsonSubTypes(
+        JsonSubTypes.Type(DecimalCustom::class, name = "decimal"),
+        JsonSubTypes.Type(NumberCustom::class, name = "number"),
+        JsonSubTypes.Type(ExactCustom::class, name = "exact"),
+        JsonSubTypes.Type(BigIntCustom::class, name = "bigint"),
+        JsonSubTypes.Type(TreeCustom::class, name = "tree"),
+        JsonSubTypes.Type(PlainDouble::class, name = "double"),
+        JsonSubTypes.Type(BuggyCustom::class, name = "buggy"),
+    )
+    sealed interface PolyBody
+
+    @JsonDeserialize(using = DecimalCustomDeserializer::class)
+    data class DecimalCustom(val value: String) : PolyBody
+
+    @JsonDeserialize(using = NumberCustomDeserializer::class)
+    data class NumberCustom(val value: String) : PolyBody
+
+    @JsonDeserialize(using = ExactCustomDeserializer::class)
+    data class ExactCustom(val value: String) : PolyBody
+
+    @JsonDeserialize(using = BigIntCustomDeserializer::class)
+    data class BigIntCustom(val value: String) : PolyBody
+
+    @JsonDeserialize(using = TreeCustomDeserializer::class)
+    data class TreeCustom(val value: String) : PolyBody
+
+    data class PlainDouble(val value: Double) : PolyBody
+
+    @JsonDeserialize(using = BuggyCustomDeserializer::class)
+    data class BuggyCustom(val value: Int) : PolyBody
+
+    data class PolyHolder(val payload: PolyBody)
+
+    abstract class FieldDeserializer<T>(
+        private val read: (JsonParser, DeserializationContext) -> Any,
+        private val wrap: (String) -> T,
+    ) : ValueDeserializer<T>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): T {
+            var seen = ""
+            var token = if (p.currentToken() == JsonToken.START_OBJECT) p.nextToken() else p.currentToken()
+            while (token != null && token != JsonToken.END_OBJECT) {
+                val field = p.currentName()
+                p.nextToken()
+                if (field == "value") seen = read(p, ctxt).toString() else p.skipChildren()
+                token = p.nextToken()
+            }
+            return wrap(seen)
+        }
+    }
+
+    class DecimalCustomDeserializer : FieldDeserializer<DecimalCustom>({ p, _ -> p.decimalValue }, ::DecimalCustom)
+    class NumberCustomDeserializer : FieldDeserializer<NumberCustom>({ p, _ -> p.numberValue }, ::NumberCustom)
+    class ExactCustomDeserializer : FieldDeserializer<ExactCustom>({ p, _ -> p.numberValueExact }, ::ExactCustom)
+    class BigIntCustomDeserializer : FieldDeserializer<BigIntCustom>({ p, _ -> p.bigIntegerValue }, ::BigIntCustom)
+    class TreeCustomDeserializer : FieldDeserializer<TreeCustom>({ p, ctxt -> ctxt.readTree(p) }, ::TreeCustom)
+
+    class BuggyCustomDeserializer : ValueDeserializer<BuggyCustom>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): BuggyCustom {
+            var seen = 0
+            var token = if (p.currentToken() == JsonToken.START_OBJECT) p.nextToken() else p.currentToken()
+            while (token != null && token != JsonToken.END_OBJECT) {
+                val field = p.currentName()
+                p.nextToken()
+                if (field == "value") seen = p.string.toInt() else p.skipChildren()
+                token = p.nextToken()
+            }
+            return BuggyCustom(seen)
+        }
+    }
+
+    @Test
+    fun `polymorphic TokenBuffer replay with custom ValueDeserializer refuses overflowing exponents (#11151)`() {
+        val literals = listOf("1e2147483648", "-1e2147483648", "1e-2147483648", "1e999999999999")
+        val kinds = listOf("decimal", "number", "exact", "bigint", "tree")
+        for (kind in kinds) {
+            for (literal in literals) {
+                val kindLast = """{"value":$literal,"kind":"$kind"}"""
+                val decoded = bodies.decode(CommandBody.Bytes(kindLast.toByteArray()), PolyBody::class.java)
+                decoded.assert().describedAs(kindLast).isInstanceOf(Undecodable::class.java)
+                (decoded as Undecodable).violations.assert().describedAs(kindLast).isEmpty()
+            }
+        }
+        // Controls: discriminator first, and nested inside a holder object.
+        val kindFirst = """{"kind":"decimal","value":1e2147483648}"""
+        bodies.decode(CommandBody.Bytes(kindFirst.toByteArray()), PolyBody::class.java)
+            .assert().isInstanceOf(Undecodable::class.java)
+        val nested = """{"payload":{"value":1e2147483648,"kind":"decimal"}}"""
+        bodies.decode(CommandBody.Bytes(nested.toByteArray()), PolyHolder::class.java)
+            .assert().isInstanceOf(Undecodable::class.java)
+
+        // Plain Double subtype preserves documented Infinity reading even with discriminator last.
+        val plainDouble = """{"value":1e2147483648,"kind":"double"}"""
+        (bodies.decode(CommandBody.Bytes(plainDouble.toByteArray()), PolyBody::class.java) as Decoded)
+            .value.assert().isEqualTo(PlainDouble(Double.POSITIVE_INFINITY))
+
+        // A custom deserializer's own NumberFormatException on well-formed JSON still escapes.
+        val buggy = """{"value":"abc","kind":"buggy"}"""
+        assertThrows<NumberFormatException> {
+            bodies.decode(CommandBody.Bytes(buggy.toByteArray()), PolyBody::class.java)
+        }
     }
 }

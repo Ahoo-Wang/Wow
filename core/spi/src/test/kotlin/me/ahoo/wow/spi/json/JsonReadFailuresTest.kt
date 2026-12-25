@@ -19,6 +19,7 @@ import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonTypeName
 import com.fasterxml.jackson.annotation.JsonUnwrapped
@@ -433,6 +434,67 @@ class JsonReadFailuresTest {
         assertThrows<JacksonException> {
             failures.requestReader.forType(UnwrappedAmount::class.java)
                 .readValue<UnwrappedAmount>("""{"sku":"a","value":1e2147483648}""")
+        }
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+    @JsonSubTypes(
+        JsonSubTypes.Type(CustomDecimalAmount::class, name = "decimal"),
+        JsonSubTypes.Type(BuggyStringAmount::class, name = "buggy"),
+    )
+    sealed interface CustomPoly
+
+    @JsonDeserialize(using = CustomDecimalAmountDeserializer::class)
+    data class CustomDecimalAmount(val value: BigDecimal) : CustomPoly
+
+    @JsonDeserialize(using = BuggyStringAmountDeserializer::class)
+    data class BuggyStringAmount(val value: Int) : CustomPoly
+
+    class CustomDecimalAmountDeserializer : ValueDeserializer<CustomDecimalAmount>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): CustomDecimalAmount {
+            var value = BigDecimal.ZERO
+            var token = if (p.currentToken() == JsonToken.START_OBJECT) p.nextToken() else p.currentToken()
+            while (token != null && token != JsonToken.END_OBJECT) {
+                val field = p.currentName()
+                p.nextToken()
+                if (field == "value") value = p.decimalValue else p.skipChildren()
+                token = p.nextToken()
+            }
+            return CustomDecimalAmount(value)
+        }
+    }
+
+    class BuggyStringAmountDeserializer : ValueDeserializer<BuggyStringAmount>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): BuggyStringAmount {
+            var value = 0
+            var token = if (p.currentToken() == JsonToken.START_OBJECT) p.nextToken() else p.currentToken()
+            while (token != null && token != JsonToken.END_OBJECT) {
+                val field = p.currentName()
+                p.nextToken()
+                if (field == "value") value = p.string.toInt() else p.skipChildren()
+                token = p.nextToken()
+            }
+            return BuggyStringAmount(value)
+        }
+    }
+
+    @Test
+    fun `readRequest turns TokenBuffer NumberFormatException into StreamReadException without masking user bugs`() {
+        val plainFailures = JsonReadFailures(JsonMapper.builder().build())
+        val bad = """{"value":1e2147483648,"kind":"decimal"}""".toByteArray()
+        val error = assertThrows<StreamReadException> {
+            failures.readRequest<CustomPoly>(failures.requestReader.forType(CustomPoly::class.java), bad)
+        }
+        error.suppressed.single().assert().isInstanceOf(NumberFormatException::class.java)
+        assertThrows<StreamReadException> {
+            plainFailures.readRequest<CustomPoly>(plainFailures.requestReader.forType(CustomPoly::class.java), bad)
+        }
+        val good = """{"value":12.5,"kind":"decimal"}""".toByteArray()
+        failures.readRequest<CustomPoly>(failures.requestReader.forType(CustomPoly::class.java), good)
+            .assert().isEqualTo(CustomDecimalAmount(BigDecimal("12.5")))
+        val buggy = """{"value":"abc","kind":"buggy"}""".toByteArray()
+        assertThrows<NumberFormatException> {
+            failures.readRequest<CustomPoly>(failures.requestReader.forType(CustomPoly::class.java), buggy)
         }
     }
 
