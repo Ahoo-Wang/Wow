@@ -13,12 +13,19 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
@@ -119,5 +126,99 @@ class ParkedNotifierTest {
     fun `a notifier's fatal error is thrown as it is`(): Unit = runBlocking {
         val fatal = OutOfMemoryError("heap")
         runCatching { ParkedNotifier { throw fatal }.notifyQuietly(notice) }.exceptionOrNull().assert().isSameAs(fatal)
+    }
+
+    @Test
+    fun `a failing child launched on currentCoroutineContext in a notifier does not cancel its caller or sibling notifiers (#11061)`():
+        Unit = runBlocking {
+        var callerContinued = false
+        val single = ParkedNotifier {
+            CoroutineScope(currentCoroutineContext()).launch(start = CoroutineStart.UNDISPATCHED) {
+                yield()
+                throw IllegalStateException("single child boom")
+            }
+        }
+        runCatching {
+            coroutineScope {
+                single.notifyQuietly(notice)
+                yield()
+                callerContinued = true
+            }
+        }.exceptionOrNull().assert().isNull()
+        callerContinued.assert().isTrue()
+
+        val heard = CopyOnWriteArrayList<String>()
+        val chain = ParkedNotifier.of(
+            listOf(
+                ParkedNotifier {
+                    CoroutineScope(currentCoroutineContext()).launch(start = CoroutineStart.UNDISPATCHED) {
+                        yield()
+                        throw IllegalStateException("chain child boom")
+                    }
+                },
+                ParkedNotifier {
+                    CoroutineScope(currentCoroutineContext()).launch(start = CoroutineStart.UNDISPATCHED) {
+                        yield()
+                        throw StackOverflowError("chain child soe")
+                    }
+                },
+                ParkedNotifier {
+                    yield()
+                    heard += "third"
+                },
+            ),
+        )
+        runCatching { coroutineScope { chain.notifyQuietly(notice) } }.exceptionOrNull().assert().isNull()
+        heard.assert().containsExactly("third")
+    }
+
+    @Test
+    fun `a notifier cancelling its own context while the caller is active still lets sibling notifiers run (#11061)`():
+        Unit = runBlocking {
+        val heard = CopyOnWriteArrayList<String>()
+        val chain = ParkedNotifier.of(
+            listOf(
+                ParkedNotifier { currentCoroutineContext().cancel() },
+                ParkedNotifier {
+                    yield()
+                    heard += "second"
+                },
+            ),
+        )
+        runCatching { coroutineScope { chain.notifyQuietly(notice) } }.exceptionOrNull().assert().isNull()
+        heard.assert().containsExactly("second")
+    }
+
+    @Test
+    fun `a fatal error from a notifier child, direct or suppressed behind another failure, is thrown as the same instance (#11061)`():
+        Unit = runBlocking {
+        val directFatal = OutOfMemoryError("direct child oom")
+        val direct = ParkedNotifier {
+            CoroutineScope(currentCoroutineContext()).launch(start = CoroutineStart.UNDISPATCHED) {
+                yield()
+                throw directFatal
+            }
+        }
+        runCatching { direct.notifyQuietly(notice) }.exceptionOrNull()
+            .assert().isSameAs(directFatal)
+
+        val suppressedFatal = OutOfMemoryError("suppressed child oom")
+        val suppressed = ParkedNotifier {
+            val armed = CompletableDeferred<Unit>()
+            CoroutineScope(currentCoroutineContext()).launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    armed.complete(Unit)
+                    awaitCancellation()
+                } catch (_: CancellationException) {
+                    throw suppressedFatal
+                }
+            }
+            CoroutineScope(currentCoroutineContext()).launch(start = CoroutineStart.UNDISPATCHED) {
+                armed.await()
+                throw IllegalStateException("first child failure")
+            }
+        }
+        runCatching { suppressed.notifyQuietly(notice) }.exceptionOrNull()
+            .assert().isSameAs(suppressedFatal)
     }
 }

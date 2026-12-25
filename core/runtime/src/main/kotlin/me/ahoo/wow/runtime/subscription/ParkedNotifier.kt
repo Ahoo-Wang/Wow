@@ -16,11 +16,12 @@ package me.ahoo.wow.runtime.subscription
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.kernel.isolatedFailure
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
@@ -150,28 +151,24 @@ class ParkedNotice @InternalWowApi constructor(
 }
 
 /**
- * Tells [notice] to this notifier, logging a failure instead of throwing it: whatever it throws but a fatal error
- * ([NodeFatals.isFatal]), an [Error] included (#7537). Only the caller's own cancellation passes: a cancellation the
- * notifier throws while its caller is still active is its own (a `withTimeout` inside it), a failure like any other.
+ * Tells [notice] to this notifier in its own coroutine scope so a failing child launched on `currentCoroutineContext()`
+ * cannot cancel the caller or sibling notifiers (#11061), logging a failure instead of throwing it: whatever it throws
+ * but a fatal error ([NodeFatals.isFatal]), an [Error] included (#7537). Only the caller's own cancellation passes: a
+ * cancellation the notifier throws while its caller is still active is its own (a `withTimeout` inside it, or
+ * cancelling its own scope), a failure like any other.
  */
-@Suppress("TooGenericExceptionCaught") // A notification is best effort: whatever fails, the subscription goes on.
 internal suspend fun ParkedNotifier.notifyQuietly(notice: ParkedNotice) {
     if (this === ParkedNotifier.NONE) {
         return
     }
-    try {
-        notify(notice)
-    } catch (cancelled: CancellationException) {
-        if (!currentCoroutineContext().isActive) {
-            throw cancelled
-        }
-        failed(notice, cancelled)
-    } catch (failure: Throwable) {
-        if (NodeFatals.isFatal(failure)) {
-            throw failure
-        }
-        failed(notice, failure)
+    val failure = isolatedFailure { notify(notice) } ?: return
+    if (NodeFatals.isFatal(failure)) {
+        throw failure
     }
+    if (failure is CancellationException) {
+        currentCoroutineContext().ensureActive()
+    }
+    failed(notice, failure)
 }
 
 private fun failed(notice: ParkedNotice, failure: Throwable) {

@@ -98,7 +98,7 @@ internal class Appends(
             requests.committed(stream, evolved)
             val rejection = stream.rejection
             if (rejection == null) {
-                withContext(NonCancellable) { attempt.afterAppend() }
+                attempt.afterAppend()
             } else {
                 // The refused decision's reservations are released, as for a rejection that writes nothing.
                 attempt.compensate()
