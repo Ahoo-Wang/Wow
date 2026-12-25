@@ -725,6 +725,38 @@ describe('an outcome nobody knows', () => {
         'failed',
       ],
       [
+        'shape-only newer-service status stays unknown',
+        Object.assign(new Error('Deferred'), {
+          problem: {
+            status: 422,
+            code: 'shop.later',
+            result: {
+              status: 'deferred',
+              hop: { stage: 'committed' },
+              commandId: 'c-1',
+              correlationId: 'c-1',
+            },
+          },
+        }),
+        'unknown',
+      ],
+      [
+        'shape-only derived saga command rejection stays unknown',
+        Object.assign(new Error('Derived failed'), {
+          problem: {
+            status: 409,
+            code: 'shop.exists',
+            result: {
+              status: 'rejected',
+              hop: { stage: 'committed' },
+              commandId: 'c-2',
+              correlationId: 'c-1',
+            },
+          },
+        }),
+        'unknown',
+      ],
+      [
         'wrapped dual-install wow.subscription.parked',
         Object.assign(new Error('Wrapped'), {
           cause: Object.assign(new Error('Parked'), {

@@ -275,14 +275,6 @@ export function foldOther(
   };
 }
 
-function finiteTerm(value: number | `${number}`): number | undefined {
-  return typeof value === 'number'
-    ? Number.isFinite(value)
-      ? value
-      : undefined
-    : finiteNumberOf(value);
-}
-
 /**
  * What the whole leaves once the parts are taken from it, as the decimal it
  * stands for: the difference in exact decimals over the numbers as written
@@ -305,33 +297,18 @@ function remainder(
   // nothing is left of a double's residue to clamp (#9906).
   const taken = exactDecimalSum(parts);
   const exact = taken === null ? null : exactDecimalDiff(total, taken);
-  const whole = finiteTerm(total);
-  let rest: number | undefined;
-  if (exact !== null) {
-    rest = finiteNumberOf(exact);
-    if (rest === undefined) return null;
-  } else {
-    if (whole === undefined) return null;
-    let left = whole;
-    for (const part of parts) {
-      const value = finiteTerm(part);
-      if (value === undefined) return null;
-      left -= value;
-    }
-    if (!Number.isFinite(left)) return null;
-    rest = left;
-  }
+  const rest = exact === null ? undefined : finiteNumberOf(exact);
+  if (rest === undefined) return null;
   // A whole the row holds as exact text carries no residue. One a double
   // sum gave carries that sum's: a few units in the last place of the
   // largest number in it, never a rest anyone measured (#9906).
-  if (typeof total === 'string' || whole === undefined) return rest;
-  let scale = Math.abs(whole);
-  for (const part of parts) {
-    const value = finiteTerm(part);
-    if (value === undefined) return rest;
-    scale = Math.max(scale, Math.abs(value));
-  }
-  return Math.abs(rest) <= scale * Number.EPSILON * (parts.length + 1)
+  if (typeof total === 'string') return rest;
+  const scale = Math.max(
+    Math.abs(total),
+    ...parts.map(part => Math.abs(Number(part))),
+  );
+  return Number.isFinite(scale) &&
+    Math.abs(rest) <= scale * Number.EPSILON * (parts.length + 1)
     ? 0
     : rest;
 }

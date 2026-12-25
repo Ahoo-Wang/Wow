@@ -348,8 +348,27 @@ describe('309-digit exact text never leaks Infinity, NaN, wrong 0, or undefined'
 
   it('metricMath (changeOf, deltaOf, derived expressions) never emits Infinity, NaN, or wrong 0', () => {
     expect(changeOf(big310a, big309)).toEqual({ delta: 1, ratio: null });
+    expect(changeOf(5, 0)).toEqual({ delta: 5, ratio: null });
+    expect(changeOf(1e308, -1e308)).toBeNull();
+    expect(changeOf(1e308, 1e-308)).toEqual({ delta: 1e308, ratio: null });
+    expect(
+      changeOf(`1${'0'.repeat(308)}` as `${number}`, '1e-308' as `${number}`),
+    ).toBeNull();
+    expect(deltaOf(10, 5, 'delta')).toBe(5);
+    expect(deltaOf(10, 5, 'percent')).toBe(1);
+    expect(deltaOf(10, 0, 'percent')).toBeNull();
     expect(deltaOf(big310b, big309, 'percent')).toBeNull();
     expect(deltaOf(big310a, big309, 'percent')).toBeNull();
+    expect(deltaOf(1e308, -1e308, 'delta')).toBeNull();
+    expect(deltaOf(1e308, 1e-308, 'percent')).toBeNull();
+    expect(deltaOf(big309, '1', 'percent')).toBeNull();
+    expect(
+      deltaOf(
+        `1${'0'.repeat(308)}` as `${number}`,
+        `0.${'0'.repeat(307)}1` as `${number}`,
+        'percent',
+      ),
+    ).toBeNull();
 
     const config: AnalysisViewConfig = analysisConfig({
       groups: [],
@@ -365,6 +384,46 @@ describe('309-digit exact text never leaks Infinity, NaN, wrong 0, or undefined'
         },
         { alias: 'cnt', type: AggregationMetricTypes.COUNT },
         {
+          alias: 'nonExactAdd',
+          type: AggregationMetricTypes.DERIVED,
+          expression: {
+            type: DerivedExpressionTypes.BINARY,
+            operator: AggregationExpressionOperators.ADD,
+            left: { type: DerivedExpressionTypes.CONSTANT, value: 1e308 },
+            right: { type: DerivedExpressionTypes.CONSTANT, value: 1e308 },
+          },
+        },
+        {
+          alias: 'nonExactAddOk',
+          type: AggregationMetricTypes.DERIVED,
+          expression: {
+            type: DerivedExpressionTypes.BINARY,
+            operator: AggregationExpressionOperators.ADD,
+            left: { type: DerivedExpressionTypes.CONSTANT, value: 3 },
+            right: { type: DerivedExpressionTypes.CONSTANT, value: 4 },
+          },
+        },
+        {
+          alias: 'nonExactSub',
+          type: AggregationMetricTypes.DERIVED,
+          expression: {
+            type: DerivedExpressionTypes.BINARY,
+            operator: AggregationExpressionOperators.SUBTRACT,
+            left: { type: DerivedExpressionTypes.CONSTANT, value: 1e308 },
+            right: { type: DerivedExpressionTypes.CONSTANT, value: -1e308 },
+          },
+        },
+        {
+          alias: 'nonExactSubOk',
+          type: AggregationMetricTypes.DERIVED,
+          expression: {
+            type: DerivedExpressionTypes.BINARY,
+            operator: AggregationExpressionOperators.SUBTRACT,
+            left: { type: DerivedExpressionTypes.CONSTANT, value: 9 },
+            right: { type: DerivedExpressionTypes.CONSTANT, value: 4 },
+          },
+        },
+        {
           alias: 'div',
           type: AggregationMetricTypes.DERIVED,
           expression: {
@@ -375,12 +434,52 @@ describe('309-digit exact text never leaks Infinity, NaN, wrong 0, or undefined'
           },
         },
         {
+          alias: 'divZero',
+          type: AggregationMetricTypes.DERIVED,
+          expression: {
+            type: DerivedExpressionTypes.BINARY,
+            operator: AggregationExpressionOperators.DIVIDE,
+            left: { type: DerivedExpressionTypes.METRIC_REF, metric: 'cnt' },
+            right: { type: DerivedExpressionTypes.CONSTANT, value: 0 },
+          },
+        },
+        {
+          alias: 'divOverflow',
+          type: AggregationMetricTypes.DERIVED,
+          expression: {
+            type: DerivedExpressionTypes.BINARY,
+            operator: AggregationExpressionOperators.DIVIDE,
+            left: { type: DerivedExpressionTypes.CONSTANT, value: 1e308 },
+            right: { type: DerivedExpressionTypes.CONSTANT, value: 1e-308 },
+          },
+        },
+        {
           alias: 'mul',
           type: AggregationMetricTypes.DERIVED,
           expression: {
             type: DerivedExpressionTypes.BINARY,
             operator: AggregationExpressionOperators.MULTIPLY,
             left: { type: DerivedExpressionTypes.METRIC_REF, metric: 'big' },
+            right: { type: DerivedExpressionTypes.CONSTANT, value: 2 },
+          },
+        },
+        {
+          alias: 'mulRight',
+          type: AggregationMetricTypes.DERIVED,
+          expression: {
+            type: DerivedExpressionTypes.BINARY,
+            operator: AggregationExpressionOperators.MULTIPLY,
+            left: { type: DerivedExpressionTypes.CONSTANT, value: 2 },
+            right: { type: DerivedExpressionTypes.METRIC_REF, metric: 'big' },
+          },
+        },
+        {
+          alias: 'mulOverflow',
+          type: AggregationMetricTypes.DERIVED,
+          expression: {
+            type: DerivedExpressionTypes.BINARY,
+            operator: AggregationExpressionOperators.MULTIPLY,
+            left: { type: DerivedExpressionTypes.CONSTANT, value: 1e308 },
             right: { type: DerivedExpressionTypes.CONSTANT, value: 2 },
           },
         },
@@ -407,8 +506,16 @@ describe('309-digit exact text never leaks Infinity, NaN, wrong 0, or undefined'
       ['big'],
     );
     expect(projected.big).toBe(`1${'9'.repeat(307)}8`);
+    expect(projected.nonExactAdd).toBeNull();
+    expect(projected.nonExactAddOk).toBe(7);
+    expect(projected.nonExactSub).toBeNull();
+    expect(projected.nonExactSubOk).toBe(5);
     expect(projected.div).toBeNull();
+    expect(projected.divZero).toBeNull();
+    expect(projected.divOverflow).toBeNull();
     expect(projected.mul).toBeNull();
+    expect(projected.mulRight).toBeNull();
+    expect(projected.mulOverflow).toBeNull();
     expect(projected.ratio).toBeNull();
   });
 
@@ -457,6 +564,36 @@ describe('309-digit exact text never leaks Infinity, NaN, wrong 0, or undefined'
       readOff,
     );
     expect(result.points[0]?.values[OTHER_SERIES_KEY]).toBeNull();
+
+    // Cancelling 309-digit parts leave a finite rest without clamping against an infinite scale.
+    const cancellingReadOff = new Map([
+      ['s0', new Map([['2026-01-01', { day: '2026-01-01', sum: big309 }]])],
+      [
+        's1',
+        new Map([
+          [
+            '2026-01-01',
+            { day: '2026-01-01', sum: `-${big309}` as `${number}` },
+          ],
+        ]),
+      ],
+    ]);
+    const cancelled = foldOther(
+      {
+        type: 'cartesian',
+        chart: 'bar',
+        series,
+        points: [{ x: '2026-01-01', values }],
+      },
+      config,
+      [{ day: '2026-01-01', sum: 1000 }],
+      ['sum'],
+      cancellingReadOff,
+    );
+    expect(cancelled.points[0]?.values[OTHER_SERIES_KEY]).toBe(
+      1000 -
+        (count - 2 + (count - 3) + (count - 4) + (count - 5) + (count - 6)),
+    );
   });
 
   it('numberFieldKind.describe returns blank when a BETWEEN bound is unreadable on a non-exact field', () => {

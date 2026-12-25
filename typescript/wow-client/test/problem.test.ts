@@ -22,6 +22,7 @@ import {
   type Problem,
   type RetryAdvice,
   isProblem,
+  mayHaveCommitted,
   readProblem,
   retryOf,
   toWowProblemError,
@@ -907,6 +908,8 @@ describe('problems', () => {
       ).result,
     ).toBeDefined();
     for (const invalid of [
+      { ...base, hop: { stage: 123 } },
+      { ...base, derived: [123] },
       { ...base, transformedFrom: 'bad' },
       {
         ...base,
@@ -921,5 +924,27 @@ describe('problems', () => {
       expect(p.result).toBeUndefined();
       expect(p.resultUnreadable).toBe(true);
     }
+
+    // Without a nested result, parked subscriptions stay open and request-voided settles.
+    expect(
+      mayHaveCommitted(
+        new WowProblemError({
+          type: 'urn:wow:error:wow.subscription.parked',
+          title: 'Parked',
+          status: 500,
+          code: 'wow.subscription.parked',
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      mayHaveCommitted(
+        new WowProblemError({
+          type: 'urn:wow:error:wow.command.request-voided',
+          title: 'Voided',
+          status: 409,
+          code: 'wow.command.request-voided',
+        }),
+      ),
+    ).toBe(false);
   });
 });

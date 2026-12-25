@@ -190,9 +190,7 @@ function reduceRows(
       const sum = exactDecimalSum(values);
       if (sum === null) return null;
       const total = finiteNumberOf(sum);
-      if (total === undefined) return null;
-      const avg = total / values.length;
-      return Number.isFinite(avg) ? avg : null;
+      return total === undefined ? null : total / values.length;
     }
     case AggregationFunctions.MIN:
       return values.reduce((best, value) =>
