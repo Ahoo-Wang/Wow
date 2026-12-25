@@ -139,6 +139,20 @@ class FailureReasonsTest {
         val timeout = HandlerTimeoutException("Board.onOrder", order, 1, 2.seconds)
         reasons.reasonOf(timeout).assert()
             .isEqualTo("me.ahoo.wow.kernel.HandlerTimeoutException: timed out after 2000 ms")
+        val newerRev = EventRevisionException("shop.order.Placed", found = 3, known = 2)
+        reasons.reasonOf(newerRev).assert().isEqualTo(
+            "me.ahoo.wow.kernel.EventRevisionException: event 'shop.order.Placed' revision 3 " +
+                "is newer than revision 2 this model reads",
+        )
+        val unknownEvent = UnknownEventException(AggregateType("shop", "order"), "shop.order.Frozen")
+        reasons.reasonOf(unknownEvent).assert().isEqualTo(
+            "me.ahoo.wow.kernel.UnknownEventException: event 'shop.order.Frozen' is unknown in 'shop.order'",
+        )
+        reasons.reasonOf(UnreadableEventException(order, 2, "shop.order.Placed", 3, newerRev)).assert().isEqualTo(
+            "me.ahoo.wow.kernel.UnreadableEventException: event 'shop.order.Placed' revision 3 not readable; " +
+                "caused by me.ahoo.wow.kernel.EventRevisionException: event 'shop.order.Placed' revision 3 " +
+                "is newer than revision 2 this model reads",
+        )
     }
 
     @Test

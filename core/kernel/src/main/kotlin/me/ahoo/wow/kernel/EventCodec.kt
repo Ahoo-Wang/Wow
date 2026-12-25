@@ -138,8 +138,8 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
     /** The type [model] reads [record] as, which knows its revision. */
     private fun typeOf(model: AggregateModel<*>, record: EventRecord): EventType {
         val type = model.eventType(record.name)
-        check(record.revision <= type.revision) {
-            "${record.name} revision ${record.revision} is newer than revision ${type.revision} this model reads."
+        if (record.revision > type.revision) {
+            throw EventRevisionException(record.name, record.revision, type.revision)
         }
         return type
     }
@@ -475,3 +475,25 @@ class EventCodec(val mapper: JsonMapper = DEFAULT_MAPPER) {
         val DEFAULT_MAPPER: JsonMapper = StateJson.mapper
     }
 }
+
+/**
+ * A stored event [name] at revision [found], newer than revision [known] this node's model reads, as an older node
+ * meets during a rolling upgrade (#11074). Its aggregate's own recoverable failure ([AggregateOwnFailure]): classified
+ * recoverable before any handler `@Retry` list or application classifier, and never counted toward a partition pause,
+ * so the aggregate parks and retries automatically once the node upgrades while the rest of the partition continues.
+ */
+@InternalWowApi
+class EventRevisionException(val name: String, val found: Int, val known: Int) :
+    IllegalStateException("$name revision $found is newer than revision $known this model reads."),
+    AggregateOwnFailure
+
+/**
+ * A stored event [name] that [aggregate]'s model does not know (and has not retired), as an older node meets during a
+ * rolling upgrade when a newer node introduces an event (#11074). Its aggregate's own recoverable failure
+ * ([AggregateOwnFailure]): classified recoverable before any handler `@Retry` list or application classifier, and never
+ * counted toward a partition pause, so the aggregate parks and retries automatically once the node upgrades.
+ */
+@InternalWowApi
+class UnknownEventException(val aggregate: AggregateType, val name: String) :
+    IllegalArgumentException("$aggregate has no event named $name."),
+    AggregateOwnFailure

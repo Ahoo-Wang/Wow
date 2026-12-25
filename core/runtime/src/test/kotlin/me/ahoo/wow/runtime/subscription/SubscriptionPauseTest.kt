@@ -16,9 +16,16 @@ package me.ahoo.wow.runtime.subscription
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.ledger.Recoverable
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.HandlerRetry
+import me.ahoo.wow.kernel.UnreadableEventException
+import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.contract.PeerRevisionException
@@ -28,6 +35,7 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.FailureClass
@@ -357,6 +365,73 @@ class SubscriptionPauseTest {
         eventually { (1..4).all { ledger.parked(SubscriptionId("shop", "projection"), cart("bad-$it")) != null } }
         eventually { handled.versionsOf("good") == listOf(1) }
         runtime.stop()
+
+        pauses.events.assert().isEmpty()
+    }
+
+    private fun ownLogDecodeFailureShapes(): List<Pair<String, (AggregateRef) -> Throwable>> {
+        val codec = EventCodec()
+        val model = aggregate<String>("shop", "cart") {
+            initial { "" }
+            evolve<String> { }
+        }
+        val newerRecord = EventRecord("shop.cart.String", 2, "\"v2\"")
+        val unknownRecord = EventRecord("shop.cart.AddedLater", 1, "{}")
+        val bareNewer =
+            checkNotNull(runCatching { codec.decode(model, newerRecord) }.exceptionOrNull()) as RuntimeException
+        val bareUnknown =
+            checkNotNull(runCatching { codec.decode(model, unknownRecord) }.exceptionOrNull()) as RuntimeException
+        fun problemOf(unreadable: UnreadableEventException) = WowProblemException(
+            FrameworkCodes.COMMAND_FAILED,
+            500,
+            RetryAdvice.NONE,
+            null,
+            "failed",
+            cause = unreadable,
+        )
+        return listOf(
+            "bare-newer" to { bareNewer },
+            "bare-unknown" to { bareUnknown },
+            "unreadable-newer" to { ref -> UnreadableEventException(ref, 1, newerRecord.name, 2, bareNewer) },
+            "unreadable-unknown" to { ref -> UnreadableEventException(ref, 1, unknownRecord.name, 1, bareUnknown) },
+            "problem-newer" to { ref -> problemOf(UnreadableEventException(ref, 1, newerRecord.name, 2, bareNewer)) },
+            "problem-unknown" to { ref ->
+                problemOf(UnreadableEventException(ref, 1, unknownRecord.name, 1, bareUnknown))
+            },
+        )
+    }
+
+    @Test
+    fun `own-log newer-revision and unknown-event decode failures park each aggregate without pausing the partition`():
+        Unit = runBlocking {
+        // #11074: rolling-upgrade own-log decode failures (bare, wrapped in UnreadableEventException, or wrapped in a
+        // local command WowProblemException) park each failing aggregate without pausing the partition, even when
+        // @Retry(systemic) names IllegalStateException and IllegalArgumentException.
+        ownLogDecodeFailureShapes().forEach { (label, failureFor) ->
+            val handled = Handled()
+            val subName = "projection-$label"
+            val projection = Subscription(
+                subName,
+                SubscriptionFilter("shop"),
+                retry = HandlerRetry(
+                    systemic = listOf(IllegalStateException::class.java, IllegalArgumentException::class.java),
+                ),
+            ) { entry ->
+                if (entry.ref.id.startsWith("$label-bad-")) {
+                    throw failureFor(entry.ref)
+                }
+                handled.record(entry)
+            }
+            val runtime = runtime(projection)
+            (1..4).forEach { appender.append("$label-bad-$it") }
+            appender.append("$label-good")
+            runtime.start(setOf(0))
+            eventually {
+                (1..4).all { ledger.parked(SubscriptionId("shop", subName), cart("$label-bad-$it")) != null }
+            }
+            eventually { handled.versionsOf("$label-good") == listOf(1) }
+            runtime.stop()
+        }
 
         pauses.events.assert().isEmpty()
     }
