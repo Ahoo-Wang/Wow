@@ -16,6 +16,7 @@ package me.ahoo.wow.clickhouse.sink
 import com.clickhouse.client.api.Client
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.ClickHouseMetadata
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
@@ -174,8 +175,61 @@ class ClickHouseMetadataProfileIntegrationTest {
             table.finalVerdict.assert().isInstanceOf(DistributedFinal.Verdict.Unsupported::class.java)
         }
 
+    @Test
+    fun `locked http_write_exception_in_output_format 0 passes while 1 keeps Sink binary metadata working and refuses JSON reads with 452`(): Unit =
+        runBlocking {
+            WowContainers.newClickHouse().withEnv("CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT", "1").use { isolated ->
+                isolated.start()
+                fun connect(user: String, password: String): Client = Client.Builder()
+                    .addEndpoint(isolated.httpUrl)
+                    .setUsername(user)
+                    .setPassword(password)
+                    .build()
+                connect(isolated.username, isolated.password).use { root ->
+                    fun exec(sql: String) = root.execute(sql).get(1, TimeUnit.MINUTES).close()
+                    exec("CREATE DATABASE lock_db")
+                    val stateCols = ClickHouseSinkSchema.STATE_COLUMNS.joinToString(", ") {
+                        "${ClickHouseSql.identifier(it.name)} ${it.type}"
+                    }
+                    exec(
+                        "CREATE TABLE lock_db.shop__order__state ($stateCols) " +
+                            "ENGINE = ReplacingMergeTree(version) ORDER BY (tenant_id, aggregate_id)",
+                    )
+                    exec("CREATE SETTINGS PROFILE lock_exc_0 SETTINGS http_write_exception_in_output_format = 0 CONST")
+                    exec("CREATE SETTINGS PROFILE lock_exc_1 SETTINGS http_write_exception_in_output_format = 1 CONST")
+                    exec("CREATE USER u_lock0 IDENTIFIED BY 'pw0' SETTINGS PROFILE 'lock_exc_0'")
+                    exec("CREATE USER u_lock1 IDENTIFIED BY 'pw1' SETTINGS PROFILE 'lock_exc_1'")
+                    exec("GRANT SELECT ON *.* TO u_lock0, u_lock1")
+
+                    val ref = AggregateType("shop", "order").ref("t1", "o1")
+                    connect("u_lock0", "pw0").use { c0 ->
+                        val statements = ClientStatements(c0)
+                        statements.columns("lock_db", "shop__order__state").assert().isNotEmpty()
+                        statements.stateRows("lock_db", "shop__order__state", listOf(ref)).assert().isEmpty()
+                        ClickHouseExecutor(c0).table("lock_db", "shop__order__state").columns.assert().isNotEmpty()
+                    }
+                    connect("u_lock1", "pw1").use { c1 ->
+                        val statements = ClientStatements(c1)
+                        // Binary Sink metadata reads do not send http_write_exception_in_output_format.
+                        statements.columns("lock_db", "shop__order__state").assert().isNotEmpty()
+                        statements.snapshot("lock_db", listOf("shop__order__state"))
+                            .columns("shop__order__state").assert().isNotEmpty()
+                        val stateErr = assertThrows<Exception> {
+                            runBlocking { statements.stateRows("lock_db", "shop__order__state", listOf(ref)) }
+                        }
+                        ClickHouseFailures.codeOf(stateErr).assert().isEqualTo(SETTING_CONSTRAINT_VIOLATION_CODE)
+                        val execErr = assertThrows<Exception> {
+                            runBlocking { ClickHouseExecutor(c1).table("lock_db", "shop__order__state") }
+                        }
+                        ClickHouseFailures.codeOf(execErr).assert().isEqualTo(SETTING_CONSTRAINT_VIOLATION_CODE)
+                    }
+                }
+            }
+        }
+
     private companion object {
         const val TOO_MANY_ROWS_CODE = 396
+        const val SETTING_CONSTRAINT_VIOLATION_CODE = 452
         const val DATABASE = "wow_meta_profile_it"
         const val OTHER_DB = "wow_meta_profile_other_it"
         const val EMPTY_DB_LOCAL = "wow_empty_db_orders_local"

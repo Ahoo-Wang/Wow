@@ -14,8 +14,6 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import com.clickhouse.client.api.Client
-import com.clickhouse.client.api.ServerException
-import com.clickhouse.data.ClickHouseFormat
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -26,11 +24,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.clickhouse.ClickHouseFailures
+import me.ahoo.wow.clickhouse.ClickHouseJsonRows
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalog
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
-import me.ahoo.wow.spi.json.WowJson
 import org.springframework.context.SmartLifecycle
 import tools.jackson.databind.JsonNode
 import java.time.Duration
@@ -160,9 +158,7 @@ class CatalogInserterWatcher(
 
     /** Whether the server refused [failure]'s read for want of a privilege. */
     private fun denied(failure: Throwable): Boolean =
-        generateSequence(
-            failure
-        ) { it.cause }.take(MAX_CAUSES).any { it is ServerException && it.code == ACCESS_DENIED }
+        ClickHouseFailures.codeOf(failure) == ClickHouseFailures.ACCESS_DENIED_CODE
 
     private fun warning(database: String, accounts: Map<String, InsertGrants.Access>): String {
         fun of(access: InsertGrants.Access) = accounts.filterValues { it == access }.keys
@@ -178,14 +174,8 @@ class CatalogInserterWatcher(
     }
 
     private suspend fun rows(sql: String, parameters: Map<String, Any> = emptyMap()): List<JsonNode> =
-        withContext(Dispatchers.IO) {
-            // A profile that cut the list short would leave an account out.
-            val settings = ClickHouseCatalogProtocol.querySettings(ClickHouseFormat.JSONEachRow)
-            client.query(sql, parameters, settings).awaitResponse().use { response ->
-                response.inputStream.bufferedReader().lineSequence().filter(String::isNotBlank)
-                    .map { WowJson.mapper.readTree(it) }.toList()
-            }
-        }
+        // A profile that cut the list short would leave an account out.
+        ClickHouseJsonRows.list(client, sql, parameters, ClickHouseCatalogProtocol.READ_SETTINGS)
 
     /** The text of [field], null when the row has none. */
     private fun JsonNode.name(field: String): String? = get(field)?.takeUnless { it.isNull }?.asString()
@@ -213,9 +203,7 @@ class CatalogInserterWatcher(
         /** How often the grants are read. */
         @JvmField
         val DEFAULT_INTERVAL: Duration = Duration.ofMinutes(5)
-        private const val ACCESS_DENIED = 497
         private const val ACCESS_DENIED_CODE = "ACCESS_DENIED"
-        private const val MAX_CAUSES = 10
         private const val TABLE = ClickHouseCatalog.TABLE
         private val logger = KotlinLogging.logger {}
     }

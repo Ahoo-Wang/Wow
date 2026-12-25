@@ -356,7 +356,7 @@ class ClickHouseSinkAccessStampTest {
     /** What the sink decides by is the current row: no profile of the server's user may cut the read or cache it. */
     @Test
     fun `the read of current state rows fails over a limit and takes no faster form or cached answer`() {
-        ClientStatements.STATE_QUERY_SETTINGS.allSettings.mapKeys { it.key.substringAfterLast("clickhouse_setting_") }
+        ClientStatements.STATE_QUERY_SETTINGS
             .assert()
             .containsEntry("use_skip_indexes_if_final", "0")
             .containsEntry("do_not_merge_across_partitions_select_final", "0")
@@ -364,10 +364,11 @@ class ClickHouseSinkAccessStampTest {
             .containsEntry("use_query_cache", "0")
             .containsEntry("read_overflow_mode", "throw")
             .containsEntry("timeout_overflow_mode", "throw")
+            .containsEntry("http_write_exception_in_output_format", "0")
     }
 
     @Test
-    fun `ClientStatements builds parameterized FINAL state queries and rejects non-object rows`() {
+    fun `ClientStatements builds parameterized FINAL state queries`() {
         val r1 = ORDER.ref("t-1", "o-1")
         val r2 = ORDER.ref("t-2", "o-2")
 
@@ -383,16 +384,6 @@ class ClickHouseSinkAccessStampTest {
         multiParams.assert()
             .containsEntry("t0", "t-1").containsEntry("a0", "o-1")
             .containsEntry("t1", "t-2").containsEntry("a1", "o-2")
-
-        val parsed = ClientStatements.parseStateRow("""{"tenant_id":"t-1","aggregate_id":"o-1","version":1}""")
-        parsed.get("version").intValue().assert().isEqualTo(1)
-
-        assertThrows<IllegalStateException> {
-            ClientStatements.parseStateRow("Code: 159. DB::Exception: Timeout exceeded")
-        }
-        assertThrows<IllegalStateException> {
-            ClientStatements.parseStateRow("[1, 2, 3]")
-        }
     }
 
     @Test

@@ -14,11 +14,7 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.suspendCancellableCoroutine
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionException
-import kotlin.coroutines.resumeWithException
 
 /** Lightweight table metadata captured during a batched `system.tables` scan for read-mode evaluation. */
 internal data class ScannedTableMeta(
@@ -86,23 +82,3 @@ internal object ClickHouseWarehouseSpreads {
         return listing + said.mapValues { (table, others) -> (listOfNotNull(listing[table]) + others).joinToString("|") }
     }
 }
-
-/**
- * Waits for the client's response, which the caller closes; one that arrives after the wait was cancelled is closed
- * here, since nothing else holds it, which releases its HTTP connection to the client's pool (#5796, #9303).
- *
- * The client's future is not cancelled: cancelled, it would drop the response its request still returns. A client
- * with synchronous operations (client-v2's default) answers with a future already completed, so the response is the
- * caller's at once.
- */
-internal suspend fun <R : AutoCloseable> CompletableFuture<R>.awaitResponse(): R =
-    suspendCancellableCoroutine { continuation ->
-        whenComplete { response, failure ->
-            if (failure == null) {
-                // Nobody waits for a late response: closing it is cleanup, never a failure of its own.
-                continuation.resume(response) { _, late, _ -> runCatching { late.close() } }
-            } else {
-                continuation.resumeWithException((failure as? CompletionException)?.cause ?: failure)
-            }
-        }
-    }

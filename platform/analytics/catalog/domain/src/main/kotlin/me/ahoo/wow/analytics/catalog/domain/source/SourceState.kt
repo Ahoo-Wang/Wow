@@ -158,19 +158,23 @@ class SourceState {
 
     /**
      * Effective read mode for dataset compilation: the warehouse-evaluated [tableReadMode] when recorded, otherwise
-     * inferred from [tableEngine] (fail-closed to [TableReadMode.UNSUPPORTED] for unverified `Distributed` tables).
+     * inferred from [tableEngine] (fail-closed to [TableReadMode.UNSUPPORTED] for unverified `Distributed` tables and
+     * `Merge`/`Buffer`/`Alias` forwarding tables).
      */
     internal fun effectiveReadMode(): TableReadMode = tableReadMode ?: when {
         MERGING_ENGINE.matches(tableEngine) -> TableReadMode.FINAL
-        tableEngine == DISTRIBUTED_ENGINE -> TableReadMode.UNSUPPORTED
+        tableEngine == DISTRIBUTED_ENGINE || tableEngine in FORWARDING_ENGINES -> TableReadMode.UNSUPPORTED
         else -> TableReadMode.DIRECT
     }
 
     /** Refusal message when this source cannot be read safely by a dataset view, or null when readable. */
     internal fun unsupportedReadProblem(id: String): String? {
         if (effectiveReadMode() != TableReadMode.UNSUPPORTED) return null
-        val reason = tableReadProblem
-            ?: "is a Distributed table whose local table and sharding key alignment have not been verified"
+        val reason = tableReadProblem ?: if (tableEngine in FORWARDING_ENGINES) {
+            "is a [$tableEngine] table, whose underlying storage cannot be verified; read the table behind it instead"
+        } else {
+            "is a Distributed table whose local table and sharding key alignment have not been verified"
+        }
         return "The source $id ($database.$table) cannot be read by a dataset: table [$table] $reason."
     }
 
@@ -315,6 +319,7 @@ class SourceState {
 
     private companion object {
         const val DISTRIBUTED_ENGINE = "Distributed"
+        val FORWARDING_ENGINES: Set<String> = setOf("Merge", "Buffer", "Alias")
         val MERGING_ENGINE = Regex(
             "^(Replicated|Shared)?(Replacing|Collapsing|VersionedCollapsing|Aggregating|Summing|Coalescing)MergeTree$",
         )

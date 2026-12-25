@@ -20,13 +20,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import me.ahoo.wow.clickhouse.query.ClickHouseStreamException
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageUnavailableException
-import java.net.ConnectException
-import java.net.NoRouteToHostException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
+import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import kotlin.coroutines.resumeWithException
@@ -37,14 +34,15 @@ import kotlin.coroutines.resumeWithException
  * exception.
  *
  * Unavailable are a connection the client could not open, which it reports as a [ConnectionInitiationException]
- * (refused, timed out, no answer, an unknown host), a socket timeout, an HTTP 502 or 503 (which it turns into a
- * [ConnectException]), the server's codes for overload, lost Keeper, full disk, unreachable shards and lost replicas
- * ([UNAVAILABLE_CODES]), and [MEMORY_LIMIT_EXCEEDED_CODE] (241) when the server hit its total memory limit (`(total)`);
- * of those, a server at its capacity ([BUSY_CODES]) is a [StorageBusyException]. A statement that ran past its own
- * `max_execution_time` is that statement's timeout, and a statement past a query's or user's memory limit stays that
- * statement's failure, not the store's.
+ * (refused, timed out, no answer, an unknown host), any [IOException] in the cause chain (socket timeouts, HTTP
+ * 502/503 connect failures, connection resets, and premature stream ends), the server's codes for overload, lost
+ * Keeper, full disk, unreachable shards and lost replicas ([UNAVAILABLE_CODES]), and [MEMORY_LIMIT_EXCEEDED_CODE]
+ * (241) when the server hit its total memory limit (`(total)`); of those, a server at its capacity ([BUSY_CODES]) is a
+ * [StorageBusyException]. A statement that ran past its own `max_execution_time` is that statement's timeout, and a
+ * statement past a query's or user's memory limit stays that statement's failure, not the store's.
  */
-internal object ClickHouseFailures {
+@InternalWowApi
+object ClickHouseFailures {
     /** The server codes of a ClickHouse that cannot take the statement now, whatever the statement. */
     val UNAVAILABLE_CODES: Set<Int> = setOf(
         202, // TOO_MANY_SIMULTANEOUS_QUERIES
@@ -80,11 +78,7 @@ internal object ClickHouseFailures {
 
     /** Whether [failure], or one of its causes, says ClickHouse cannot be reached or cannot take a statement now. */
     fun isUnavailable(failure: Throwable): Boolean = causes(failure).any {
-        it is ConnectionInitiationException ||
-            it is ConnectException ||
-            it is NoRouteToHostException ||
-            it is UnknownHostException ||
-            it is SocketTimeoutException
+        it is ConnectionInitiationException || it is IOException
     } || isUnavailableServerFailure(failure)
 
     private fun isUnavailableServerFailure(failure: Throwable): Boolean {
@@ -106,6 +100,7 @@ internal object ClickHouseFailures {
      * [StorageUnavailableException] when it [isUnavailable], else as it is.
      */
     fun translate(failure: Exception): Exception = when {
+        failure is StorageUnavailableException -> failure
         codeOf(failure) in BUSY_CODES -> StorageBusyException("ClickHouse is at its capacity; retry later.", failure)
         isUnavailable(failure) -> StorageUnavailableException("ClickHouse is unavailable; retry later.", failure)
         else -> failure
@@ -123,7 +118,8 @@ internal object ClickHouseFailures {
  * with synchronous operations (client-v2's default) answers with a future already completed, so the response is the
  * caller's at once.
  */
-internal suspend fun <R : AutoCloseable> CompletableFuture<R>.awaitResponse(): R =
+@InternalWowApi
+suspend fun <R : AutoCloseable> CompletableFuture<R>.awaitResponse(): R =
     suspendCancellableCoroutine { continuation ->
         whenComplete { response, failure ->
             if (failure == null) {

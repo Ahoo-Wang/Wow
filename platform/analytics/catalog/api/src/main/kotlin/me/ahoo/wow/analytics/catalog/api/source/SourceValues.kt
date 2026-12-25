@@ -51,8 +51,9 @@ enum class TableReadMode {
     FINAL,
 
     /**
-     * `Distributed` table whose local table cannot be inspected or whose merging local engine has a missing,
-     * disallowed, or misaligned sharding key; refused for dataset reads.
+     * Table that cannot be safely read for datasets: a `Merge`, `Buffer`, or `Alias` forwarding table whose underlying
+     * storage cannot be verified, or a `Distributed` table whose local table cannot be inspected or whose merging
+     * local engine has a missing, disallowed, or misaligned sharding key.
      */
     UNSUPPORTED,
 }

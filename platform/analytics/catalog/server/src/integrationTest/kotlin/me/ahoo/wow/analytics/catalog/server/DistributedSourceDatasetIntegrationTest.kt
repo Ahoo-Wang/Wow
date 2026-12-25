@@ -57,6 +57,14 @@ class DistributedSourceDatasetIntegrationTest {
         )
         execute("CREATE TABLE $DATABASE.shop__invoice__state $STATE")
         execute(
+            "CREATE TABLE $DATABASE.shop__merged__state AS $DATABASE.shop__invoice__state " +
+                "ENGINE = Merge('$DATABASE', '^shop__invoice__state\$')",
+        )
+        execute(
+            "CREATE TABLE $DATABASE.shop__buffered__state AS $DATABASE.shop__invoice__state " +
+                "ENGINE = Buffer('$DATABASE', 'shop__invoice__state', 1, 10, 100, 10000, 1000000, 10000000, 100000000)",
+        )
+        execute(
             "CREATE TABLE $DATABASE.wow_catalog (`format` UInt32, `database` String, `table` String, " +
                 "`table_uuid` UUID, `role` LowCardinality(String), `service` String, `context` String, " +
                 "`aggregate` String, `ownership` LowCardinality(String), `tenant_column` String, " +
@@ -92,7 +100,7 @@ class DistributedSourceDatasetIntegrationTest {
             )
         }
         val catalog = ClickHouseWarehouseCatalog(client, "warehouse", listOf(DATABASE))
-        listOf("order", "misaligned", "invoice").forEach { aggregate ->
+        listOf("order", "misaligned", "invoice", "merged", "buffered").forEach { aggregate ->
             val name = "shop__${aggregate}__state"
             val table = checkNotNull(runBlocking { catalog.table(DATABASE, name) })
             val hash = CatalogTrust.columnsHash(table.columns)
@@ -196,6 +204,32 @@ class DistributedSourceDatasetIntegrationTest {
             )
             response.status.assert().isEqualTo(BAD_REQUEST)
             response.text.assert().contains("shop__misaligned__state", "sipHash64(id)", "outside the local sorting key")
+        }
+    }
+
+    @Test
+    fun `a dataset over a real Merge or Buffer table over ReplacingMergeTree should be refused by name`() {
+        startNode().use { node ->
+            listOf("merged" to "Merge", "buffered" to "Buffer").forEach { (aggregate, engine) ->
+                val tableName = "shop__${aggregate}__state"
+                val source = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, tableName)
+                eventually("the $engine table adopted") {
+                    node.get("/analytics-catalog/source/$source/state", Who.VIEWER).status == OK
+                }
+                val id = AnalyticsCatalogContext.datasetIdOf("shop", "${aggregate}_quantity")
+                val definition = """{"sources":[{"alias":"s","sourceId":"$source"}],"subject":"s","columns":[""" +
+                    """{"name":"order_id","from":"s.aggregate_id"},{"name":"quantity","from":"s.quantity"}],""" +
+                    """"identity":"order_id"}"""
+                val response = node.datasetCommand(
+                    id,
+                    "draft-dataset",
+                    """{"context":"shop","name":"${aggregate}_quantity","definition":$definition}""",
+                    Who.EDITOR,
+                )
+                response.status.assert().describedAs(engine).isEqualTo(BAD_REQUEST)
+                response.text.assert().describedAs(engine)
+                    .contains(tableName, "[$engine]", "read the table behind it instead")
+            }
         }
     }
 

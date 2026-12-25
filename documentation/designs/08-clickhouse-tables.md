@@ -70,9 +70,9 @@ ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样
 
 ### `Distributed` 表带 `FINAL` 要求分片键对齐本地排序键
 
-ClickHouse 的 `FINAL` 在每个分片内按本地表的排序键合并。因此 Sink、数据集查询后端与分析目录共用同一条判定（`DistributedFinal`）：`Distributed` 表的本地表在当前节点可查且为合并引擎（如 `ReplacingMergeTree`）时，分片键必须是纯确定性表达式且只引用本地排序键的列，才按 `FINAL` 读；本地表为普通存储引擎（如 `MergeTree`）时直接读；其余 `Distributed` 表（本地表不可查、套在非普通存储引擎上、无分片键、含非确定性表达式或引用排序键之外的列）以及底层 `_state` 不满足条件的 `_state_flat` 一律拒绝。
+`FINAL` 按本地表排序键在各分片内合并，Sink、查询后端与分析目录共用 `DistributedFinal` 判定：本地表可查且为合并引擎时，分片键须为纯确定性表达式且仅引本地排序键列，方按 `FINAL` 读；普通存储引擎直接读；`Merge`/`Buffer`/`Alias` 转发类表、其余 `Distributed` 表及底层 `_state` 不合格的 `_state_flat` 一律拒绝。
 
-- 没取：对任意 `Distributed` 表照常拼 `FINAL` 或跳过本地表核对，分片键与排序键不一致时合并结果不完整
+- 没取：对任意 `Distributed` 或转发类表照常读/拼 `FINAL`，分片键与排序键不一致或底层引擎未知时结果不完整
 - 守住：`ClickHouseTableSupportsFinalTest` `ClickHouseSinkEngineTest` `DistributedSourceDatasetIntegrationTest`
 
 ### 数据集半连接与分析目录表连接一律带 `GLOBAL`

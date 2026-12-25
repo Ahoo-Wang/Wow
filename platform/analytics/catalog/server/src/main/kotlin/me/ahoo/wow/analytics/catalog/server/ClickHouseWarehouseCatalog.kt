@@ -14,11 +14,8 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import com.clickhouse.client.api.Client
-import com.clickhouse.data.ClickHouseFormat
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.warehouse.BatchedWarehouseCatalog
@@ -31,6 +28,7 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.clickhouse.ClickHouseJsonRows
 import me.ahoo.wow.clickhouse.ClickHouseMetadata
 import me.ahoo.wow.clickhouse.DistributedFinal
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalog
@@ -55,8 +53,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   makes a row say who inserted it, which the trust rules read. A `wow_catalog` of another shape is refused, naming
  *   it ([catalogRows]).
  *
- * Each statement's result is read as `JSONEachRow` on [Dispatchers.IO], under settings that keep the ClickHouse user's
- * profile from leaving rows out, answering earlier ones or writing them otherwise
+ * Each statement's result is read as `JSONEachRow` through [ClickHouseJsonRows.list], under settings that keep the
+ * ClickHouse user's profile from leaving rows out, answering earlier ones or writing them otherwise
  * ([ClickHouseCatalogProtocol.READ_SETTINGS]): a row left out may be the
  * one that says an access policy decides a table's rows.
  */
@@ -525,12 +523,8 @@ class ClickHouseWarehouseCatalog(
         }
     }
 
-    private suspend fun rows(sql: String, parameters: Map<String, Any>): List<JsonNode> = withContext(Dispatchers.IO) {
-        val settings = ClickHouseCatalogProtocol.querySettings(ClickHouseFormat.JSONEachRow)
-        client.query(sql, parameters, settings).awaitResponse().use { response ->
-            response.inputStream.bufferedReader().lineSequence().filter(String::isNotBlank).map(json::readTree).toList()
-        }
-    }
+    private suspend fun rows(sql: String, parameters: Map<String, Any>): List<JsonNode> =
+        ClickHouseJsonRows.list(client, sql, parameters, ClickHouseCatalogProtocol.READ_SETTINGS)
 
     override fun toString(): String = "ClickHouseWarehouseCatalog($connection, $databases)"
 

@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.clickhouse.ClickHouseFailures
+import me.ahoo.wow.clickhouse.ClickHouseJsonRows
 import me.ahoo.wow.clickhouse.ClickHouseMetadata
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
 import me.ahoo.wow.clickhouse.FinalReads
@@ -39,7 +40,6 @@ import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.VirtualThreads
-import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
 import java.time.temporal.ChronoUnit
@@ -111,8 +111,8 @@ internal class ClickHouseExecutor(
                     querySettings(queryId, timeout, statement.settings + extraSettings)
                 ).awaitResponse()
                 response.use { open ->
-                    open.inputStream.bufferedReader().lineSequence().filter(String::isNotBlank).forEach { line ->
-                        emit(row(line).withFloats(statement.floats))
+                    ClickHouseJsonRows.objects(open.inputStream).forEach { row ->
+                        emit(row.withFloats(statement.floats))
                     }
                 }
                 finished.set(true)
@@ -128,16 +128,6 @@ internal class ClickHouseExecutor(
             }
         }
     }.flowOn(dispatcher)
-
-    /**
-     * One `JSONEachRow` line as its row. A failure after the server sent the first rows ends the body with the
-     * error's text (`http_write_exception_in_output_format=0`), which is never a JSON object: it fails the read, so a
-     * cut-off result is never taken for a whole one.
-     */
-    private fun row(line: String): ObjectNode {
-        if (!line.startsWith('{')) throw ClickHouseStreamException(line)
-        return WowJson.mapper.readTree(line) as? ObjectNode ?: throw ClickHouseStreamException(line)
-    }
 
     /**
      * This row with each `NaN` and infinity of [floats], which the server writes as text, as a double that is not
@@ -272,6 +262,11 @@ internal class ClickHouseExecutor(
         /** ClickHouse's error code of a query that ran past `max_execution_time`. */
         const val TIMEOUT_EXCEEDED: Int = 159
 
+        /** ClickHouse's error code of a query stopped by `max_estimated_execution_time` or `min_execution_speed` (`TOO_SLOW`). */
+        const val TOO_SLOW: Int = 160
+
+        private val TIMEOUT_CODES: Set<Int> = setOf(TIMEOUT_EXCEEDED, TOO_SLOW)
+
         /** ClickHouse's error code of `throwIf` when its condition holds (`FUNCTION_THROW_IF_VALUE_IS_NON_ZERO`). */
         const val THROW_IF_TRIGGERED: Int = 395
 
@@ -307,7 +302,7 @@ internal class ClickHouseExecutor(
         private val DATE_SETTINGS: Map<String, String> = mapOf("enable_extended_results_for_datetime_functions" to "1")
 
         /** How every statement writes its rows: plain JSON numbers, ISO-8601 instants, no number as `null`. */
-        private val OUTPUT_SETTINGS: Map<String, String> = mapOf(
+        private val OUTPUT_SETTINGS: Map<String, String> = ClickHouseJsonRows.SETTINGS + mapOf(
             "output_format_json_quote_64bit_integers" to "0",
             "output_format_json_quote_decimals" to "0",
             // A NaN or an infinity comes as text ([ClickHouseStatement.floats]); unquoted it would be a null.
@@ -316,8 +311,6 @@ internal class ClickHouseExecutor(
             // A Decimal is its value, 2.5, without the zeros that fill its column's scale: an exact one's has 38.
             "output_format_decimal_trailing_zeros" to "0",
             "cancel_http_readonly_queries_on_client_close" to "1",
-            // A failure while rows stream is written as its text, not as a JSON object a row could be taken for.
-            "http_write_exception_in_output_format" to "0",
         )
 
         /** `max_execution_time` of [timeout] in whole seconds, rounded up and at least 1, since `0` means unlimited. */
@@ -350,25 +343,15 @@ internal class ClickHouseExecutor(
         }
 
         /**
-         * A server's `TIMEOUT_EXCEEDED` under [timeout] as the statement's timeout ([StorageTimeoutException]), a
-         * guarded non-finite refusal as its named [QueryExecutionException], ClickHouse being unavailable as such
-         * ([ClickHouseFailures]), anything else as it is.
+         * A server's `TIMEOUT_EXCEEDED` (159) or `TOO_SLOW` (160) under [timeout] as the statement's timeout
+         * ([StorageTimeoutException]), a guarded non-finite refusal as its named [QueryExecutionException], ClickHouse
+         * being unavailable as such ([ClickHouseFailures]), anything else as it is.
          */
         fun translate(error: Exception, timeout: Duration?): Exception = when {
-            timeout != null && ClickHouseFailures.codeOf(error) == TIMEOUT_EXCEEDED ->
+            timeout != null && ClickHouseFailures.codeOf(error) in TIMEOUT_CODES ->
                 StorageTimeoutException(timeout, error)
             else -> nonFiniteMessageOf(error)?.let { QueryExecutionException(it, error) }
                 ?: ClickHouseFailures.translate(error)
         }
-    }
-}
-
-/** A statement that failed on the server after its first rows were sent: the [message] is the server's error text. */
-internal class ClickHouseStreamException(message: String) : RuntimeException(message) {
-    /** The ClickHouse error code the text starts with (`Code: 159. DB::Exception: ...`), when it does. */
-    val code: Int? = CODE.find(message)?.groupValues?.get(1)?.toIntOrNull()
-
-    private companion object {
-        val CODE = Regex("^Code: (\\d+)\\.")
     }
 }

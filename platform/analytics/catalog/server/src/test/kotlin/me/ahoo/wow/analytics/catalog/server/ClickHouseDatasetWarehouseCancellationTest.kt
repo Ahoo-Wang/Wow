@@ -35,6 +35,8 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.clickhouse.ClickHouseJsonRows
+import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -103,6 +105,10 @@ class ClickHouseDatasetWarehouseCancellationTest {
 
         every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns
             responseOf("""["id"]""" + "\n")
+        warehouse.describe("SELECT 1").assert().isNull()
+
+        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns
+            responseOf("""["id","amount"]""" + "\n" + """["String"]""" + "\n")
         warehouse.describe("SELECT 1").assert().isNull()
 
         every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns
@@ -247,6 +253,7 @@ class ClickHouseDatasetWarehouseCancellationTest {
             }
         }
 
+    @OptIn(InternalWowApi::class)
     @Test
     fun `awaitResponse closes late response silently on close failure and unwraps CompletionException`(): Unit =
         runBlocking {
@@ -362,7 +369,9 @@ class ClickHouseDatasetWarehouseCancellationTest {
             )
             executed.none { it.startsWith("DROP VIEW") }.assert().isTrue()
             capturedSettings.single().allSettings.mapKeys { it.key.substringAfterLast("clickhouse_setting_") }
-                .assert().containsAllEntriesOf(ClickHouseCatalogProtocol.READ_SETTINGS)
+                .assert()
+                .containsAllEntriesOf(ClickHouseCatalogProtocol.READ_SETTINGS)
+                .containsAllEntriesOf(ClickHouseJsonRows.SETTINGS)
 
             every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns
                 columnsResponse(

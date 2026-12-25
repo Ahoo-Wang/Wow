@@ -15,10 +15,12 @@ package me.ahoo.wow.analytics.catalog.domain.source
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
+import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourcePathType
 import me.ahoo.wow.analytics.catalog.api.source.SyncSource
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentLost
+import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentRefused
 import me.ahoo.wow.analytics.catalog.domain.FakeCatalog
 import me.ahoo.wow.analytics.catalog.domain.SourceFixtures
 import me.ahoo.wow.analytics.catalog.domain.SourceFixtures.STATE
@@ -27,6 +29,7 @@ import me.ahoo.wow.analytics.catalog.domain.SourceFixtures.STATE_TABLE
 import me.ahoo.wow.analytics.catalog.domain.SourceFixtures.stateRow
 import me.ahoo.wow.analytics.catalog.domain.warehouse.KnownAggregates
 import me.ahoo.wow.analytics.catalog.domain.warehouse.TrustedWriters
+import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.test.AggregateSpec
 import me.ahoo.wow.test.aggregateSpec
 import org.junit.jupiter.api.Test
@@ -106,6 +109,43 @@ class SourcePathTypesSpec {
             whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) {
                 expectEventTypes(WowEnrichmentAdopted::class)
                 expectState { pathTypes.assert().isEqualTo(this@SourcePathTypesSpec.pathTypes) }
+            }
+        }
+    }
+
+    @Test
+    fun `malformed path_types row from trusted writer becomes RefusedRow tightening sensitivity while untrusted malformed row does not block policy claims`() {
+        catalog.put(STATE_TABLE)
+        val valid = stateRow(fingerprint = "fp-valid", writtenAt = "2026-01-01 00:01:00")
+            .copy(declaredPaths = declared, pathTypes = pathTypes, access = "default")
+        val malformedTrusted = stateRow(
+            fingerprint = "fp-bad-trusted",
+            writtenAt = "2026-01-01 00:02:00",
+            sensitive = listOf(FieldSensitivity("state.phone", SensitivityLevel.CONFIDENTIAL)),
+        ).copy(
+            pathTypesProblem = "Invalid wow_catalog column [path_types] for [analytics.shop__order__state] written by [wow_sink]: is not valid JSON.",
+        )
+        val malformedUntrustedPolicy = stateRow(
+            writer = "rogue",
+            fingerprint = "fp-rogue",
+            writtenAt = "2026-01-01 00:03:00",
+            access = "policy",
+        ).copy(
+            pathTypesProblem = "Invalid wow_catalog column [path_types] for [analytics.shop__order__state] written by [rogue]: is not valid JSON.",
+        )
+        catalog.rows += listOf(valid, malformedTrusted, malformedUntrustedPolicy)
+
+        sourceSpec {
+            whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) {
+                expectEventTypes(WowEnrichmentAdopted::class, WowEnrichmentRefused::class)
+                expectState {
+                    // Valid trusted row adopted with its pathTypes, malformed trusted row recorded as refusal and
+                    // tightens sensitivity, and untrusted policy claim still governs the source.
+                    pathTypes.assert().isEqualTo(this@SourcePathTypesSpec.pathTypes)
+                    refusals.single().assert().contains("fp-bad-trust", "path_types", "wow_sink")
+                    sensitivityOf("state.phone")?.level.assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)
+                    governedBy.single().assert().contains("rogue", "access policy")
+                }
             }
         }
     }

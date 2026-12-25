@@ -22,6 +22,8 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
@@ -147,8 +149,56 @@ class ClickHouseDatasetWarehouseProfileIntegrationTest {
                 .contains(WarehouseTableName(SHOP_DB, EMPTY_DB_LOCAL))
         }
 
+    @OptIn(InternalWowApi::class)
+    @Test
+    fun `locked http_write_exception_in_output_format 0 passes catalog and warehouse reads while 1 fails with code 452`(): Unit =
+        runBlocking {
+            WowContainers.newClickHouse().withEnv("CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT", "1").use { isolated ->
+                isolated.start()
+                fun connect(user: String, password: String): Client = Client.Builder()
+                    .addEndpoint(isolated.httpUrl)
+                    .setUsername(user)
+                    .setPassword(password)
+                    .build()
+                connect(isolated.username, isolated.password).use { root ->
+                    fun exec(sql: String) = root.execute(sql).get(1, TimeUnit.MINUTES).close()
+                    exec("CREATE DATABASE lock_shop")
+                    exec("CREATE TABLE lock_shop.orders (id String) ENGINE = MergeTree ORDER BY id")
+                    exec("CREATE SETTINGS PROFILE lock_cat_0 SETTINGS http_write_exception_in_output_format = 0 CONST")
+                    exec("CREATE SETTINGS PROFILE lock_cat_1 SETTINGS http_write_exception_in_output_format = 1 CONST")
+                    exec("CREATE USER cat_lock0 IDENTIFIED BY 'pw0' SETTINGS PROFILE 'lock_cat_0'")
+                    exec("CREATE USER cat_lock1 IDENTIFIED BY 'pw1' SETTINGS PROFILE 'lock_cat_1'")
+                    exec(
+                        "GRANT SELECT, INSERT, CREATE TABLE, CREATE DATABASE, CREATE VIEW, DROP VIEW, DROP TABLE ON *.* " +
+                            "TO cat_lock0, cat_lock1",
+                    )
+
+                    connect("cat_lock0", "pw0").use { c0 ->
+                        val catalog = ClickHouseWarehouseCatalog(c0, "warehouse", listOf("lock_shop"))
+                        catalog.tables("lock_shop").map { it.name }.assert().containsExactly("orders")
+                        val warehouse = ClickHouseDatasetWarehouse(c0)
+                        val cols = warehouse.create(artifact("v_lock0", "SELECT 'a' AS id"))
+                        cols.map { it.name }.assert().containsExactly("id")
+                        checkNotNull(warehouse.describe("SELECT 'a' AS id")).map { it.name }.assert()
+                            .containsExactly("id")
+                    }
+                    connect("cat_lock1", "pw1").use { c1 ->
+                        val catalog = ClickHouseWarehouseCatalog(c1, "warehouse", listOf("lock_shop"))
+                        val catalogErr = assertThrows<Exception> { runBlocking { catalog.tables("lock_shop") } }
+                        ClickHouseFailures.codeOf(catalogErr).assert().isEqualTo(SETTING_CONSTRAINT_VIOLATION_CODE)
+                        val warehouse = ClickHouseDatasetWarehouse(c1)
+                        val createErr = assertThrows<DatasetWarehouseException> {
+                            runBlocking { warehouse.create(artifact("v_lock1", "SELECT 'a' AS id")) }
+                        }
+                        ClickHouseFailures.codeOf(createErr).assert().isEqualTo(SETTING_CONSTRAINT_VIOLATION_CODE)
+                    }
+                }
+            }
+        }
+
     private companion object {
         const val TOO_MANY_ROWS_CODE = 396
+        const val SETTING_CONSTRAINT_VIOLATION_CODE = 452
         const val VIEWS_DB = "wow_ds_warehouse_profile_it"
         const val SHOP_DB = "wow_ds_warehouse_shop_it"
         const val EMPTY_DB_LOCAL = "wow_cat_empty_db_orders_local"
