@@ -12,7 +12,7 @@
  */
 
 import type { DatasetAccessDescriptor } from '@ahoo-wang/wow-client/dsl';
-import type { FieldDefinition } from '../../model/index.js';
+import { maskedColumnsOf, type FieldDefinition } from '../../model/index.js';
 import { useViewMessages } from './MessagesProvider.js';
 import { StatusStrip } from './StatusStrip.js';
 
@@ -33,10 +33,7 @@ export function DatasetAccessStrip({
   if (!access) return null;
   const masked = access.maskedColumns ?? [];
   const joinMasks = access.joinMasks ?? [];
-  const maskedCount = new Set([
-    ...masked,
-    ...joinMasks.flatMap(entry => entry.columns),
-  ]).size;
+  const maskedCount = maskedColumnsOf(access).size;
   if (!access.scoped && maskedCount === 0) return null;
 
   const labelFor = (path: string) => {

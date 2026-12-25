@@ -913,11 +913,11 @@ describe('memorySource', () => {
 
   describe('first and last', () => {
     const rows = [
-      { eventTime: 3, placed: 30, price: 12, shop: 'a' },
-      { eventTime: 1, placed: 40, price: 10, shop: 'a' },
-      { eventTime: 2, placed: 10, price: 15, shop: 'a' },
-      { eventTime: 4, placed: 20, price: null, shop: 'a' },
-      { eventTime: null, placed: 5, price: 99, shop: 'b' },
+      { lastEventTime: 3, placed: 30, price: 12, shop: 'a' },
+      { lastEventTime: 1, placed: 40, price: 10, shop: 'a' },
+      { lastEventTime: 2, placed: 10, price: 15, shop: 'a' },
+      { lastEventTime: 4, placed: 20, price: null, shop: 'a' },
+      { lastEventTime: null, placed: 5, price: 99, shop: 'b' },
     ];
     const edge = (
       type:
@@ -952,6 +952,24 @@ describe('memorySource', () => {
         { shop: 'a', open: 10, close: 12 },
         { shop: 'b', open: null, close: null },
       ]);
+    });
+
+    it('falls back to commitTime when ordering event-stream records without orderBy', async () => {
+      const streams = [
+        { commitTime: 30, price: 12, shop: 'a' },
+        { commitTime: 10, price: 10, shop: 'a' },
+        { commitTime: 20, price: 15, shop: 'a' },
+      ];
+      const { rows: answer } = await memoryRecords(streams).aggregate(
+        query(
+          [
+            edge(AggregationMetricType.FIRST, 'open'),
+            edge(AggregationMetricType.LAST, 'close'),
+          ],
+          { groupBy: [terms('shop')] },
+        ),
+      );
+      expect(answer).toEqual([{ shop: 'a', open: 10, close: 12 }]);
     });
 
     it('orders by the field it names, under its own condition', async () => {

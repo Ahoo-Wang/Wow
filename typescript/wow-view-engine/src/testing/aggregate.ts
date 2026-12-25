@@ -46,6 +46,7 @@ import {
   compareValues,
   extremeField,
   instantOf,
+  orderInstantOf,
   sumField,
   valueAt,
 } from './values.js';
@@ -292,9 +293,8 @@ function rowOf(
  * - `DISTINCT_COUNT` counts the distinct values, null aside; an array field
  *   contributes each of its elements.
  * - `ANY` answers the greatest value, null aside, as `wow-mongo`'s `$max`.
- * - `FIRST` / `LAST` answer the value on the earliest / latest record by
- *   `orderBy` (the model's `eventTime` when it names none); only a record
- *   with both a value and a time counts, and the first of a tie is kept.
+ * - `FIRST` / `LAST` order by `orderBy`, or `lastEventTime` / `commitTime`
+ *   when omitted; records need both value and time, keeping the first of a tie.
  */
 function metricOf(
   metric: AggregationMetric,
@@ -357,7 +357,7 @@ function metricOf(
       const first = metric.type === AggregationMetricType.FIRST;
       let best: { at: number; value: unknown } | undefined;
       for (const unit of members) {
-        const at = instantOf(valueAt(unit, metric.orderBy ?? 'eventTime'));
+        const at = orderInstantOf(unit, metric.orderBy);
         const value = valueAt(unit, metric.field);
         if (at === null || value === null || value === undefined) continue;
         if (!best || (first ? at < best.at : at > best.at))

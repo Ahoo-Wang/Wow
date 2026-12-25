@@ -21,6 +21,7 @@ import {
 } from '@ahoo-wang/wow-client/dsl';
 import { toToolJsonValue } from '../core/budget.js';
 import type { ToolJsonObject } from '../core/contract.js';
+import { elementScopesOf } from '../core/elementScope.js';
 import {
   isSimpleFilterTree,
   qualifyField,
@@ -180,17 +181,24 @@ export function buildVisualSuggestion(
   );
   const definitionId = resolveDefinitionId ? resolveDefinitionId(target) : null;
   const filterTree = toFilterTree(admitted.filter, lookup, descriptor);
-  let currentScope: string | undefined;
-  const elements = admitted.elements?.map(elem => {
-    currentScope = qualifyField(elem.path, currentScope);
-    return elem.filter !== undefined
+  const elementScopes = elementScopesOf(admitted.elements);
+  const elements = admitted.elements?.map((elem, index) =>
+    elem.filter !== undefined
       ? {
           ...elem,
-          filter: toFilterTree(elem.filter, lookup, descriptor, currentScope),
+          filter: toFilterTree(
+            elem.filter,
+            lookup,
+            descriptor,
+            elementScopes[index],
+          ),
         }
-      : elem;
-  });
-  const innerScope = currentScope;
+      : elem,
+  );
+  const innerScope =
+    elementScopes.length > 0
+      ? elementScopes[elementScopes.length - 1]
+      : undefined;
   const defaultTimeZone = descriptor.timeZone || 'UTC';
   const groups = rawGroups.map(group =>
     suggestGroup(group, innerScope, defaultTimeZone),

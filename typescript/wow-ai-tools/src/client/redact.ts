@@ -11,14 +11,11 @@
  * limitations under the License.
  */
 
-import {
-  type QueryModelDescriptor,
-  SensitivityLevel,
-} from '@ahoo-wang/wow-client/dsl';
+import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 
 import type { ToolJsonValue } from '../core/contract.js';
 import { maskConditions, type WithholdsPath } from '../core/maskConditions.js';
-import { buildFieldLookup } from './fieldLookup.js';
+import { buildFieldLookup, isConfidentialSensitivity } from './fieldLookup.js';
 
 export {
   FORBIDDEN_OVERRIDE_KEYS,
@@ -28,8 +25,15 @@ export {
 } from '../core/redact.js';
 
 /**
- * Collects all logical field paths (and their aliases) marked confidential or
- * masked by `descriptor`.
+ * Collects all logical field paths (and their aliases) redacted on tool rows:
+ * every field with a sensitivity level other than `'display'` (a sensitivity
+ * level a reader does not know is read as `confidential`), plus every column
+ * in `access.maskedColumns` (and any field/alias under a masked column).
+ *
+ * `access.joinMasks` is intentionally not folded into row redaction: join
+ * masks apply per row based on the joined source's access policy and are
+ * already applied by the server before rows arrive. `withholdsOf` still
+ * includes `joinMasks` when masking metric conditions and lookups.
  */
 export function confidentialPathsOf(
   descriptor: QueryModelDescriptor,
@@ -37,10 +41,7 @@ export function confidentialPathsOf(
   const paths = new Set<string>();
   const { isMasked } = buildFieldLookup(descriptor);
   for (const field of descriptor.fields) {
-    if (
-      field.sensitivity?.level === SensitivityLevel.CONFIDENTIAL ||
-      isMasked(field.path)
-    ) {
+    if (isConfidentialSensitivity(field.sensitivity) || isMasked(field.path)) {
       paths.add(field.path);
       for (const alias of field.aliases) {
         paths.add(alias);
@@ -66,7 +67,7 @@ function withholdsOf(descriptor: QueryModelDescriptor): WithholdsPath {
   );
   return path => {
     const field = lookup.resolve(path);
-    const names = field ? [field.path, ...field.aliases] : [path];
+    const names = field ? [path, field.path, ...field.aliases] : [path];
     return (
       lookup.isMasked(path) ||
       field?.sensitivity !== undefined ||

@@ -129,7 +129,7 @@ describe('a key from outside is matched and copied only as an own key', () => {
     expect(sent()).toEqual([]);
   });
 
-  it('refuses a route parameter the route does not declare, and passes any to a route that declares none', async () => {
+  it('refuses a route parameter the route does not declare, including on a parameterless route', async () => {
     serve();
     const tools = toolsOf({
       crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST },
@@ -148,9 +148,23 @@ describe('a key from outside is matched and copied only as an own key', () => {
         JSON.stringify(extra),
       ).toMatchObject({ allowed: false });
     }
+    const parameterlessExtras: readonly ToolJsonObject[] = [
+      { query: { any: 'a' } },
+      { pathParams: { any: 'a' } },
+      { query: { constructor: 'c' } },
+    ];
+    for (const extra of parameterlessExtras) {
+      expect(
+        await tools.route.precheck!(
+          { context: 'crm', route: 'syncWebhook', ...extra },
+          { signal },
+        ),
+        JSON.stringify(extra),
+      ).toMatchObject({ allowed: false });
+    }
     expect(
       await tools.route.precheck!(
-        { context: 'crm', route: 'syncWebhook', query: { any: 'a' } },
+        { context: 'crm', route: 'syncWebhook', body: { target: 'a' } },
         { signal },
       ),
     ).toEqual({ allowed: true });

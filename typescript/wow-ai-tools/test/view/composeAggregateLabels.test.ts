@@ -1108,4 +1108,78 @@ describe('composeWowTools wow_aggregate resolveLabels (5a)', () => {
 
     engine.dispose();
   });
+
+  it('resolves group labels across 2-level nested elements[] cumulative scope (TB-3)', async () => {
+    const nestedDef: DataViewDefinition = {
+      ...ordersDefinition({ id: 'shop.order', source: 'shop.order' }),
+      fields: [
+        { name: 'id', label: 'ID', kind: 'string', sortable: true },
+        {
+          name: 'orders',
+          label: 'Orders',
+          kind: 'elementMatch',
+          elements: [
+            {
+              name: 'items',
+              label: 'Items',
+              kind: 'elementMatch',
+              elements: [
+                {
+                  name: 'tier',
+                  label: 'Tier',
+                  kind: 'enum',
+                  options: [
+                    { value: 'GOLD', label: 'Gold Tier' },
+                    { value: 'SILVER', label: 'Silver Tier' },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const engine = new ViewEngine({
+      resources: [{ definition: nestedDef, source: memorySource([]) }],
+      store: new MemoryViewStore(),
+    });
+    const registry = createViewToolRegistry();
+    registry.setHostContext({ engine });
+
+    vi.restoreAllMocks();
+    mockAggregateFetch(() => [{ t: 'GOLD', cnt: 3 }]);
+
+    const composed = composeWowTools({
+      viewEngine: { registry, profile: 'readonly' },
+      wowClient: {
+        services: {
+          shop: {
+            fetcher: new Fetcher({ baseURL: 'http://localhost' }),
+            manifest: AGGREGATE_MANIFEST,
+            allowManifestFetch: false,
+          },
+        },
+        defaultService: 'shop',
+      },
+    });
+    const aggTool = composed.find(t => t.name === 'wow_aggregate')!;
+    const out = (await aggTool.execute(
+      {
+        target: { kind: 'snapshot', context: 'shop', name: 'order' },
+        elements: [{ path: 'orders' }, { path: 'items' }],
+        groupBy: [
+          { type: AggregationGroupType.TERMS, field: 'tier', alias: 't' },
+        ],
+        metrics: [{ type: AggregationMetricType.COUNT, alias: 'cnt' }],
+        suggestChart: false,
+        resolveLabels: true,
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+
+    expect(out.ok).toBe(true);
+    expect(out.resolvedLabels).toEqual({ t: { GOLD: 'Gold Tier' } });
+
+    engine.dispose();
+  });
 });

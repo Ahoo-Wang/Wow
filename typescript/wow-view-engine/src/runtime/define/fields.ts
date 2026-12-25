@@ -35,6 +35,7 @@ import {
   TimeUnits,
   readsAsNames,
   text,
+  tightenSensitivity,
   type FieldDefinition,
   type FieldKindId,
   type FieldOption,
@@ -205,17 +206,6 @@ function buildField(
   }
   const reference = referenceOf(described.semantic);
   if (reference) field.reference = reference;
-  if (described.sensitivity)
-    field.sensitivity = {
-      level: described.sensitivity.level,
-      comparable: described.sensitivity.comparable,
-      ...(described.sensitivity.aggregatable === undefined
-        ? {}
-        : { aggregatable: described.sensitivity.aggregatable }),
-      ...(described.sensitivity.mask === undefined
-        ? {}
-        : { mask: described.sensitivity.mask }),
-    };
   if (kind === 'number' && described.exactNumber === true) {
     field.exactNumbers =
       described.types.length > 0 &&
@@ -248,6 +238,11 @@ function buildField(
   if (spec.timePrecision !== undefined)
     field.timePrecision = spec.timePrecision;
   Object.assign(field, spec.more);
+  if (described.sensitivity)
+    field.sensitivity = tightenSensitivity(
+      field.sensitivity,
+      described.sensitivity,
+    );
   return {
     field,
     described,

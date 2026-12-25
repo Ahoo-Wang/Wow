@@ -11,10 +11,7 @@
  * limitations under the License.
  */
 
-import {
-  type QueryModelDescriptor,
-  SensitivityLevel,
-} from '@ahoo-wang/wow-client/dsl';
+import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 import type { ToolJsonObject } from '../core/contract.js';
 import { hasOwnKey } from '../core/ownKeys.js';
 import {
@@ -28,6 +25,7 @@ import {
   PROBLEM_CODE_HINTS,
   VIOLATION_HINTS,
 } from './errorHintCatalog.js';
+import { isConfidentialSensitivity } from './fieldLookup.js';
 import type { WowToolErrorOutput } from './types.js';
 
 export {
@@ -135,9 +133,7 @@ function suggestProjectableFor(
 ): string {
   if (!descriptor || !path) return VIOLATION_HINTS['not-projectable'];
   const allProjectable = descriptor.fields
-    .filter(
-      f => f.sensitivity?.level !== SensitivityLevel.CONFIDENTIAL && f.project,
-    )
+    .filter(f => !isConfidentialSensitivity(f.sensitivity) && f.project)
     .map(f => f.path);
   const projectableSet = new Set(allProjectable);
   const ancestors: string[] = [];

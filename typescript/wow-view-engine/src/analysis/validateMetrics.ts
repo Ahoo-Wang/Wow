@@ -19,6 +19,7 @@ import {
   dateDiffUnitsOf,
   isFieldlessKind,
   isValueMetric,
+  isWithheldField,
   type AnalysisMetric,
   type AnalysisViewConfig,
   type DataViewDefinition,
@@ -94,8 +95,9 @@ export function allowsMetricFilterField(
     return false;
   const declared = scope.fields.get(field);
   return (
-    declared?.sensitivity?.mask === undefined &&
-    declared?.sensitivity?.aggregatable !== false
+    declared?.sensitivity === undefined ||
+    declared.sensitivity.aggregatable === true ||
+    (!isWithheldField(declared) && declared.sensitivity.aggregatable !== false)
   );
 }
 
