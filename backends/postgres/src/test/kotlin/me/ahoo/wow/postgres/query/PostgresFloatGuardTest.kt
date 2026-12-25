@@ -22,6 +22,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
@@ -38,6 +39,7 @@ import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
@@ -77,6 +79,7 @@ class PostgresFloatGuardTest {
         columns = listOf(
             PostgresDatasetColumn("id", "text", NOT_NULL),
             PostgresDatasetColumn("tenant_id", "text", NOT_NULL),
+            PostgresDatasetColumn("qty", "int4", NOT_NULL),
             PostgresDatasetColumn("score", "float8", NOT_NULL),
             PostgresDatasetColumn("right_score", "float8", NULLABLE),
             PostgresDatasetColumn("started_at", "timestamptz", NOT_NULL),
@@ -118,6 +121,10 @@ class PostgresFloatGuardTest {
         }
         field("tenant_id") {
             types(QueryValueType.STRING)
+            nullable(false)
+        }
+        field("qty") {
+            types(QueryValueType.INTEGER)
             nullable(false)
         }
         field("score") {
@@ -320,7 +327,7 @@ class PostgresFloatGuardTest {
         val params = SqlParameters()
         val viewPlan = PostgresDatasetAccessPlan.of(dataset, admitted, viewTable, params, admitted.query.filter)
         viewPlan.fromSource.assert().contains(
-            "SELECT \"id\", \"tenant_id\", \"score\", \"right_score\", \"started_at\", \"right_valid_to\" " +
+            "SELECT \"id\", \"tenant_id\", \"qty\", \"score\", \"right_score\", \"started_at\", \"right_valid_to\" " +
                 "FROM \"analytics\".\"scores_wide\" WHERE ",
             "OFFSET 0) AS _wow_view",
         )
@@ -372,6 +379,103 @@ class PostgresFloatGuardTest {
         plan.where.assert().contains("NOT isfinite(_wow_masked.\"right_valid_to\")")
         (plan.fromSource + plan.where).count { it == '?' }.assert().isEqualTo(
             params.statement("").parameters.size,
+        )
+    }
+
+    @Test
+    fun `fenced plans keep parameter counts exact on denied sources and MatchNoneFilter`() {
+        val span = AggregationExpression.DateDiff(
+            QueryField("started_at"),
+            QueryField("right_valid_to"),
+            DateDiffUnit.DAY,
+        )
+        val viewTable = PostgresDatasetTable(table.schema, table.name, table.columns.values.toList(), isView = true)
+
+        val deniedAdmitted = admitList(
+            AndFilter(listOf(EqualFilter(QueryField("id"), "s1"), ExpressionFilter(span, ComparisonOperator.GT, 30.0))),
+            AndFilter(
+                listOf(
+                    DatasetAccess.sourceRestriction("ord", MatchNoneFilter),
+                    DatasetAccess.sourceRestriction("cust", EqualFilter(QueryField("region"), "east")),
+                ),
+            ),
+        )
+        val deniedParams = SqlParameters()
+        val deniedPlan = PostgresDatasetAccessPlan.of(
+            dataset,
+            deniedAdmitted,
+            viewTable,
+            deniedParams,
+            deniedAdmitted.query.filter,
+        )
+        (deniedPlan.fromSource + deniedPlan.where).count { it == '?' }.assert().isEqualTo(
+            deniedParams.statement("").parameters.size,
+        )
+
+        val matchNoneAdmitted = admitList(
+            AndFilter(listOf(MatchNoneFilter, ExpressionFilter(span, ComparisonOperator.GT, 30.0))),
+            AndFilter(
+                listOf(
+                    DatasetAccess.sourceRestriction("ord", EqualFilter(QueryField("department"), "sales")),
+                    DatasetAccess.sourceRestriction("cust", EqualFilter(QueryField("region"), "east")),
+                ),
+            ),
+        )
+        val noneParams = SqlParameters()
+        val nonePlan = PostgresDatasetAccessPlan.of(
+            dataset,
+            matchNoneAdmitted,
+            table,
+            noneParams,
+            matchNoneAdmitted.query.filter,
+        )
+        (nonePlan.fromSource + nonePlan.where).count { it == '?' }.assert().isEqualTo(
+            noneParams.statement("").parameters.size,
+        )
+    }
+
+    @Test
+    fun `fenced plans keep expression filters outside OFFSET 0`() {
+        val span = AggregationExpression.DateDiff(
+            QueryField("started_at"),
+            QueryField("right_valid_to"),
+            DateDiffUnit.DAY
+        )
+        val nonFloatExpr = ExpressionFilter(
+            AggregationExpression.Binary(
+                AggregationExpressionOperator.MULTIPLY,
+                AggregationExpression.Field(QueryField("qty")),
+                AggregationExpression.Constant(1e308),
+            ),
+            ComparisonOperator.GT,
+            0.0,
+        )
+        val viewTable = PostgresDatasetTable(table.schema, table.name, table.columns.values.toList(), isView = true)
+        val exprFilter = AndFilter(
+            listOf(
+                EqualFilter(QueryField("id"), "s1"),
+                nonFloatExpr,
+                ExpressionFilter(span, ComparisonOperator.GT, 30.0)
+            ),
+        )
+        fun assertOutside(admitted: AdmittedQuery<ListQuery>) {
+            val params = SqlParameters()
+            val plan = PostgresDatasetAccessPlan.of(dataset, admitted, viewTable, params, admitted.query.filter)
+            plan.fromSource.assert().doesNotContain(" * ")
+            plan.where.assert().contains(" * ")
+            (plan.fromSource + plan.where).count { it == '?' }.assert().isEqualTo(params.statement("").parameters.size)
+        }
+        assertOutside(QueryAdmission.Trusted.list(ListQuery(exprFilter), schema()))
+        assertOutside(
+            admitList(
+                exprFilter,
+                AndFilter(
+                    listOf(
+                        DatasetAccess.sourceRestriction("ord", MatchAllFilter),
+                        DatasetAccess.sourceRestriction("cust", EqualFilter(QueryField("region"), "east")),
+                    ),
+                ),
+            ),
         )
     }
 }

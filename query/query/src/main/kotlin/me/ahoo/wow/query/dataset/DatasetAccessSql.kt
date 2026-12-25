@@ -103,9 +103,8 @@ object DatasetAccessSql {
         return byAlias to remaining
     }
 
-    /** Combines SQL boolean predicates with `AND`, short-circuiting on [SqlAccessDialect.falseLiteral]. */
+    /** Combines SQL boolean predicates with `AND`, keeping non-trivial parts so bound `?` parameters stay intact. */
     fun combineAnd(parts: List<String>, dialect: SqlAccessDialect): String {
-        if (parts.any { it == dialect.falseLiteral }) return dialect.falseLiteral
         val meaningful = parts.filter { it != dialect.trueLiteral }
         return when (meaningful.size) {
             0 -> dialect.trueLiteral

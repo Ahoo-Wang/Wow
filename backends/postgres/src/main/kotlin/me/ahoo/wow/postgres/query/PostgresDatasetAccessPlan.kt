@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.postgres.query
 
-import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.EqualFilter
@@ -57,8 +56,8 @@ internal typealias PostgresPostFloatGuards =
  * `__access_<a>__raw` and `__access_<a>_<attr>` columns:
  * - For `PRIMARY`, `INNER`, and `LEFT + RESTRICT` sources, pushes predicates directly against `__access_<a>_*` and
  *   `__access_<a>__raw` with zero outer semi-join.
- * - For `LEFT + MASK_COLUMNS` sources with active masking, retains only row-level policies in the inner `WHERE` (so
- *   main-table metrics stay intact), wraps every column depending on the masked alias in
+ * - For `LEFT + MASK_COLUMNS` sources with active masking, keeps row-level policies (plus unmasked non-expression
+ *   conjuncts when fenced with `OFFSET 0`) in the inner `WHERE`, wraps every column depending on the masked alias in
  *   `CASE WHEN COALESCE(guard, FALSE) THEN col ELSE NULL END` (or `ARRAY[]::text[]` for `text[]` arrays), and
  *   evaluates outer `WHERE`, `GROUP BY`, `ORDER BY`, and aggregation metrics over the masked projection so
  *   unauthorized right-side values behave indistinguishably from `NULL` (blocking probing).
@@ -169,12 +168,13 @@ internal class PostgresDatasetAccessPlan(
                 )
             }
             // OFFSET 0 prevents PostgreSQL from inlining an ordinary view and pushing raising non-finite guards below
-            // the view's JOIN / WHERE onto excluded base rows, while keeping row-access and non-float filters inside
-            // the view scan so tenant isolation and base indexes still push down (#11163).
+            // the view's JOIN / WHERE onto excluded base rows, while keeping row-access and non-expression filters
+            // inside the view scan so tenant isolation and base indexes still push down (#11163).
+            val (innerFilter, outerNonFloat) = splitInnerConjuncts(nonFloatFilter, admitted)
             val innerCompiler = PostgresDatasetFilterCompiler(admitted, table, parameters)
             val innerParts = buildList {
                 compileRowConditions?.invoke()?.let(::addAll)
-                if (nonFloatFilter !== MatchAllFilter) add(innerCompiler.compile(nonFloatFilter))
+                if (innerFilter !== MatchAllFilter) add(innerCompiler.compile(innerFilter))
             }
             val innerWhere = if (innerParts.isEmpty()) {
                 ""
@@ -185,8 +185,9 @@ internal class PostgresDatasetAccessPlan(
             val alias = tableAlias ?: "_wow_view"
             val fromSource = "(SELECT $projections FROM ${table.qualifiedName}$innerWhere OFFSET 0) AS $alias"
             val outerCompiler = PostgresDatasetFilterCompiler(admitted, table, parameters, alias)
+            val outerFilter = combineAnd(listOf(outerNonFloat, floatFilter).filter { it !== MatchAllFilter })
             val where = outerCompiler.compileGuarded(
-                floatFilter,
+                outerFilter,
                 compileRowConditions = null,
                 postConditions = postConditions,
                 postGuards = probeGuards,
@@ -240,7 +241,7 @@ internal class PostgresDatasetAccessPlan(
             // a row-access restriction or ordinary view join/filter (which would leak hidden/excluded rows as 500s).
             val fenced = hasFloatGuards && (rowConditions.isNotEmpty() || table.isView)
             val (innerFilter, outerNonFloat) = if (fenced) {
-                splitUnmaskedConjuncts(nonFloatFilter, admitted, maskedFields)
+                splitInnerConjuncts(nonFloatFilter, admitted, maskedFields)
             } else {
                 MatchAllFilter to nonFloatFilter
             }
@@ -263,14 +264,14 @@ internal class PostgresDatasetAccessPlan(
             return PostgresDatasetAccessPlan(fromSource, effectiveTable, outerWhere, hasMaskedColumns = true)
         }
 
-        private fun splitUnmaskedConjuncts(
+        private fun splitInnerConjuncts(
             filter: FilterExpression,
             admitted: AdmittedQuery<*>,
-            maskedFields: Set<String>,
+            maskedFields: Set<String> = emptySet(),
         ): Pair<FilterExpression, FilterExpression> {
             val conjuncts = ArrayList<FilterExpression>()
             flattenAnd(filter, conjuncts)
-            val (outer, inner) = conjuncts.partition { referencesMasked(it, admitted, maskedFields) }
+            val (outer, inner) = conjuncts.partition { staysOutsideFence(it, admitted, maskedFields) }
             return combineAnd(inner) to combineAnd(outer)
         }
 
@@ -288,35 +289,20 @@ internal class PostgresDatasetAccessPlan(
             else -> AndFilter(operands)
         }
 
-        private fun referencesMasked(
+        private fun staysOutsideFence(
             filter: FilterExpression,
             admitted: AdmittedQuery<*>,
             maskedFields: Set<String>,
         ): Boolean = when (filter) {
             MatchAllFilter, MatchNoneFilter -> false
-            is AndFilter -> filter.operands.any { referencesMasked(it, admitted, maskedFields) }
-            is OrFilter -> filter.operands.any { referencesMasked(it, admitted, maskedFields) }
-            is NorFilter -> filter.operands.any { referencesMasked(it, admitted, maskedFields) }
+            is AndFilter -> filter.operands.any { staysOutsideFence(it, admitted, maskedFields) }
+            is OrFilter -> filter.operands.any { staysOutsideFence(it, admitted, maskedFields) }
+            is NorFilter -> filter.operands.any { staysOutsideFence(it, admitted, maskedFields) }
             is IdFilter, is IdsFilter, is TenantIdFilter, is OwnerIdFilter, is SpaceIdFilter ->
                 admitted.systemPath(filter) in maskedFields
-            is ExpressionFilter -> expressionReferencesMasked(filter.expression, admitted, maskedFields)
+            is ExpressionFilter -> true
             is FieldPredicate -> admitted.physicalPath(filter.field) in maskedFields
             else -> true
-        }
-
-        private fun expressionReferencesMasked(
-            expression: AggregationExpression,
-            admitted: AdmittedQuery<*>,
-            maskedFields: Set<String>,
-        ): Boolean = when (expression) {
-            is AggregationExpression.Field -> admitted.physicalPath(expression.field) in maskedFields
-            is AggregationExpression.Binary ->
-                expressionReferencesMasked(expression.left, admitted, maskedFields) ||
-                    expressionReferencesMasked(expression.right, admitted, maskedFields)
-            is AggregationExpression.DateDiff ->
-                admitted.physicalPath(expression.from) in maskedFields ||
-                    admitted.physicalPath(expression.to) in maskedFields
-            is AggregationExpression.Constant -> false
         }
 
         private fun compileMaskGuard(

@@ -90,11 +90,15 @@ class DatasetAccessSqlTest {
         DatasetAccessSql.combineAnd(listOf("TRUE", "a = 1"), SqlAccessDialect.POSTGRES).assert().isEqualTo("a = 1")
         DatasetAccessSql.combineAnd(listOf("a = 1", "b = 2"), SqlAccessDialect.POSTGRES)
             .assert().isEqualTo("(a = 1 AND b = 2)")
-        DatasetAccessSql.combineAnd(listOf("a = 1", "FALSE"), SqlAccessDialect.POSTGRES).assert().isEqualTo("FALSE")
+        DatasetAccessSql.combineAnd(listOf("a = 1", "FALSE"), SqlAccessDialect.POSTGRES)
+            .assert().isEqualTo("(a = 1 AND FALSE)")
+        DatasetAccessSql.combineAnd(listOf("TRUE", "FALSE"), SqlAccessDialect.POSTGRES).assert().isEqualTo("FALSE")
 
         DatasetAccessSql.combineAnd(emptyList(), SqlAccessDialect.CLICKHOUSE).assert().isEqualTo("1")
         DatasetAccessSql.combineAnd(listOf("1", "a = 1"), SqlAccessDialect.CLICKHOUSE).assert().isEqualTo("a = 1")
-        DatasetAccessSql.combineAnd(listOf("a = 1", "0"), SqlAccessDialect.CLICKHOUSE).assert().isEqualTo("0")
+        DatasetAccessSql.combineAnd(listOf("a = 1", "0"), SqlAccessDialect.CLICKHOUSE)
+            .assert().isEqualTo("(a = 1 AND 0)")
+        DatasetAccessSql.combineAnd(listOf("1", "0"), SqlAccessDialect.CLICKHOUSE).assert().isEqualTo("0")
     }
 
     @Test

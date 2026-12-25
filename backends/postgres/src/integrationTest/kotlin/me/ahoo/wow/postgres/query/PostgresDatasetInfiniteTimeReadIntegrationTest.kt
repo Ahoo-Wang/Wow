@@ -596,8 +596,13 @@ class PostgresDatasetInfiniteTimeReadIntegrationTest {
                     override suspend fun schema(): QueryModelSchema = modelSchema
                 },
                 policies = listOf(
-                    QueryPolicy { _, _ ->
-                        DatasetAccess.sourceRestriction("cust", EqualFilter(QueryField("region"), region))
+                    QueryPolicy { caller, _ ->
+                        AndFilter(
+                            listOf(
+                                TenantIdFilter(checkNotNull(caller.tenantId)),
+                                DatasetAccess.sourceRestriction("cust", EqualFilter(QueryField("region"), region)),
+                            ),
+                        )
                     },
                 ),
             )
@@ -611,10 +616,18 @@ class PostgresDatasetInfiniteTimeReadIntegrationTest {
                             AggregationDateUnit.MONTH,
                         ),
                     ),
-                    metrics = listOf(AggregationMetric.Numeric(AggregationFunction.MIN, span, "span")),
+                    metrics = listOf(
+                        AggregationMetric.Numeric(
+                            AggregationFunction.SUM,
+                            AggregationExpression.Field(QueryField("amount")),
+                            "total",
+                        ),
+                        AggregationMetric.Numeric(AggregationFunction.MIN, span, "span"),
+                    ),
                 ),
                 alice,
             ).toList()
+            agg.single().path("total").decimalValue().compareTo(java.math.BigDecimal.TEN).assert().isEqualTo(0)
             agg.single().path("span").doubleValue().assert().isEqualTo(151.0)
             val bob = QueryCaller.of(Caller.of(subject = "bob", tenantId = "t1"))
             assertVisibleInfiniteComputationsFail(maskGateway("west"), bob, span)
