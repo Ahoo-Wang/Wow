@@ -49,9 +49,12 @@ import me.ahoo.wow.spi.log.RequestLookup
  *    sender's, or another command's, finds nothing there, and keeps the refusal, as in 2.
  *
  * A lookup that fails is thrown, never answered as the refusal: whether the request committed is not known. What is in
- * flight is known to the node that sent it alone: a retry on another node, or after a restart, is refused while the
- * first attempt is in flight. Outside clients keep the request id until `settlesCommand` is true; a saga, an intake and
- * a timer whose partition moved between the two attempts take that refusal as final.
+ * flight is known to the node that sent it alone, and for a time ([me.ahoo.wow.runtime.wait.UnsettledCommands]): a
+ * retry on another node, or after a restart, is refused while the first attempt is in flight. Outside clients keep the
+ * request id until `settlesCommand` is true; a saga, an intake and a timer whose partition moved between the two
+ * attempts take that refusal as final. So does the saga of another service whose `context.call` was not answered in
+ * time, where this service has several replicas: its next attempt goes to another of them, which knows nothing of the
+ * first, and its `@OnRejected` handler runs though the first may commit still.
  *
  * Admission asks here for its validators' refusals alone; what a transformer makes of a request, a refusal too, is
  * [TransformedRetries]' to look up, which finds a request here that a transformer sent elsewhere before. What admission

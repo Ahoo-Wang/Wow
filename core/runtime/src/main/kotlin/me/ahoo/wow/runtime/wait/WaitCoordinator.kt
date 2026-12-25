@@ -461,7 +461,7 @@ class WaitCoordinator(
         val topic = topicRouter?.takeIf { it.routes(command.ref.type) }
         if (topic == null) {
             // In the admission's trace, which the detached execution continues.
-            scope.launch(currentCoroutineContext().traceContext) { committedFastPath.runDetached(model, command) }
+            committedFastPath.launchDetached(model, command, scope, currentCoroutineContext().traceContext)
             return reachedResult(command, function, hop, clock.millis())
         }
         val deadline = clock.millis() + minOf(command.wait.timeout, options.maxTimeout).inWholeMilliseconds

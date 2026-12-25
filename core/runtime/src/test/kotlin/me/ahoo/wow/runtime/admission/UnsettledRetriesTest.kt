@@ -20,7 +20,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
@@ -37,13 +39,16 @@ import me.ahoo.wow.runtime.wait.HeldLog
 import me.ahoo.wow.runtime.wait.RemoteOwner
 import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.runtime.wait.Settlement
+import me.ahoo.wow.runtime.wait.StreamedWait
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.commandFunction
 import me.ahoo.wow.runtime.wait.failed
 import me.ahoo.wow.runtime.wait.reachedResult
+import me.ahoo.wow.spi.log.RequestLookup
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -130,11 +135,52 @@ class UnsettledRetriesTest : CommandGatewayFixtures() {
             answers.second.commandId.assert().isNotEqualTo(answers.first.commandId)
         }
 
+    /** An event stream's wait is not the direct one of a plan that ends at COMMITTED: it routes its command itself. */
     @Test
     fun `an event stream sent again after its wait timed out is answered by the attempt in flight`(): Unit =
         runBlocking {
             val adding = request(requestId = "r-1", wait = short)
-            retried({ send(adding).last() }, { send(adding.copyWith(wait = long)).last() }).assertAnsweredByTheFirst()
+            val streams = AtomicInteger()
+            suspend fun CommandGateway.streamed(request: ServerCommandRequest) =
+                withContext(StreamedWait { streams.incrementAndGet() }) { send(request).last() }
+
+            val answers = retried({ streamed(adding) }, { streamed(adding.copyWith(wait = long)) })
+
+            answers.first.error!!.code.assert().isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
+            answers.assertAnsweredByTheFirst()
+            streams.get().assert().isEqualTo(2)
+        }
+
+    /** The log is read before the first attempt commits, and its answer comes once that attempt has settled. */
+    @Test
+    fun `a request whose first attempt settles while the retry looks it up is answered by that commit`(): Unit =
+        runBlocking {
+            val deciding = CompletableDeferred<Unit>().also { hold = it }
+            val lookedUp = CompletableDeferred<Unit>()
+            val answering = CompletableDeferred<Unit>()
+            val coordinator = coordinator(executor = Executor(Kernel(log)))
+            val gateway = gateway(
+                validators = listOf(RefusingLater(AddItem::class.java)),
+                coordinator = coordinator,
+                committed = object : CommittedRequests by CommittedRequests.of(log) {
+                    override suspend fun find(ref: AggregateRef, requestId: String): RequestLookup? =
+                        log.findByRequestId(ref, requestId).also {
+                            lookedUp.complete(Unit)
+                            answering.await()
+                        }
+                },
+            )
+            val adding = request(requestId = "r-1", wait = short)
+            gateway.execute(adding).error!!.code.assert().isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
+
+            val retry = async(Dispatchers.Default) { gateway.execute(adding.copyWith(wait = long)) }
+            lookedUp.await()
+            deciding.complete(Unit)
+            coordinator.join()
+            coordinator.unsettled.size.assert().isEqualTo(0)
+            answering.complete(Unit)
+
+            (retry.await() to retry.await()).assertAnsweredByTheFirst()
         }
 
     @Test

@@ -30,6 +30,7 @@ import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.wait.HeldLog
 import me.ahoo.wow.runtime.wait.RemoteOwner
+import me.ahoo.wow.spi.auth.Authorization
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
@@ -46,7 +47,11 @@ class UnsettledRetriesSecurityTest : CommandGatewayFixtures() {
 
     @Volatile
     private var refusing = false
+
+    @Volatile
+    private var denying = false
     private val gateway = gateway(
+        authorizer = { _, _ -> if (denying) Authorization.Denied("Not any more.") else Authorization.Allowed },
         validators = listOf(CommandValidator { if (refusing) listOf(RefusingLater.VIOLATION) else emptyList() }),
         coordinator = RemoteOwner.coordinatorOf("node-1", executor, owner),
         committed = CommittedRequests.of(log),
@@ -137,6 +142,23 @@ class UnsettledRetriesSecurityTest : CommandGatewayFixtures() {
         toldNothing { request(caller = bob, aggregateId = null, requestId = it) }
         toldNothing { request(aggregateId = "cart-2", requestId = it) }
     }
+
+    /** Authorized before it is validated: its own command in flight is no way around an authorizer that says no by now. */
+    @Test
+    fun `the sender of the command in flight whom the authorizer denies by now is denied, and nothing is sent`(): Unit =
+        runBlocking {
+            inFlight()
+            denying = true
+            val unused = gateway.execute(request(requestId = "r-unused", wait = wait))
+            unused.assertRefused(FrameworkCodes.AUTH_FORBIDDEN)
+            gateway.execute(request(requestId = USED, wait = wait)).told().assert().isEqualTo(unused.told())
+            owner.received.assert().hasSize(1)
+
+            // The control: allowed again, it is answered by the command in flight.
+            denying = false
+            held.gate.complete(Unit)
+            gateway.execute(request(requestId = USED, wait = wait)).duplicate.assert().isTrue()
+        }
 
     /** What they send under its request id, refused or run, neither takes its place nor ends its memory. */
     @Test

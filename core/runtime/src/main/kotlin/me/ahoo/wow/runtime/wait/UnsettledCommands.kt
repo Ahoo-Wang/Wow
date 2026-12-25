@@ -14,12 +14,19 @@
 package me.ahoo.wow.runtime.wait
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
+import java.util.function.BiFunction
+import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * The commands this coordinator sent whose outcome is not known yet, as they were admitted (#11058): one running here
@@ -29,26 +36,40 @@ import java.util.concurrent.ConcurrentHashMap
  * The retry is then run as the command admitted before, which waits in its aggregate's lane behind the first attempt
  * and is its duplicate, or commits what was admitted when that attempt ended without a commit.
  *
- * - **Whose** ([Key]): only the sender of the very command finds it. The whole of what tells senders and commands apart
- *   is the key, not a check on what was found, so another's command under the same request id neither finds this one nor
- *   takes its place.
+ * - **Whose** ([Key]): only the sender of the very command finds it. The whole of what tells senders and commands
+ *   apart is the key, not a check on what was found, so another's command under the same request id neither finds this
+ *   one nor takes its place. Anonymous callers of one tenant and scope are equal, so one that sends the same command
+ *   under the same request id is taken for the other, as it is once that command committed: the kernel answers a
+ *   duplicate to whoever the scope and the access policy let reach the aggregate, and no policy tells equal callers
+ *   apart.
  * - **How long**: until none of its attempts runs and none is in doubt ([End]). An attempt that settles ends the doubt
  *   about those before it: the kernel looked the request id up. One that failed for sure (busy, contended, closing)
- *   says so of itself alone.
+ *   says so of itself alone. A doubt no attempt settles lapses [doubtTtl] after the last attempt that left one, never
+ *   while an attempt runs: from then on a retry its validators refuse is refused, not run with a body of long ago.
  * - **How many**: those running are bounded by what the node runs at once. Of those in doubt the last [capacity] are
- *   kept, whose senders may never ask again; the oldest is forgotten first, with a WARN line, at most one a minute.
+ *   kept; the oldest is forgotten first, with a WARN line, at most one a minute. What lapsed goes without a word, as
+ *   the next commands are sent.
  *
  * It is this node's memory: a retry on another node, or after a restart, does not find the command, nor one sent
- * through a command topic, whose intake runs it. That retry is refused, as it was before.
+ * through a command topic, whose intake runs it. That holds for the `context.call` of another service's saga too: where
+ * this service has several replicas, the caller goes through them in turn and passes over the one that did not answer
+ * in time, so its retry mostly comes to a replica that knows nothing of the first attempt. Such a retry is refused, as
+ * it was before, and a saga takes that for a rejection though the first attempt may commit still.
  */
 internal class UnsettledCommands(
     private val clock: Clock = Clock.systemUTC(),
     private val capacity: Int = DEFAULT_CAPACITY,
+    private val doubtTtl: Duration = DEFAULT_DOUBT_TTL,
 ) {
+    /** Each command under itself, as its [Key]. */
     private val sent = ConcurrentHashMap<Key, Sent>()
 
-    /** Those of [sent] in doubt, the oldest first; its own lock, never taken while an entry of [sent] is computed. */
-    private val doubts = LinkedHashSet<Sent>()
+    /** The doubts about them, the oldest first; its own lock, never taken while an entry of [sent] is computed. */
+    private val doubts = LinkedHashSet<Doubt>()
+
+    /** When the first of [doubts] lapses: all a command reads of them, so while there is none, no lock and no clock. */
+    @Volatile
+    private var firstLapse = NEVER
     private var forgotten = 0L
     private var warnedAt: Long? = null
 
@@ -57,14 +78,32 @@ internal class UnsettledCommands(
 
     /** [router], each command it routes remembered until its outcome is known. */
     fun remembering(router: CommandRouter): CommandRouter = CommandRouter { model, command, wait, local ->
-        during(command, ::endOf) { router.route(model, command, wait, local) }
+        val entry = began(command)
+        var end = End.IN_DOUBT
+        try {
+            router.route(model, command, wait, local).also { end = endOf(it) }
+        } finally {
+            ended(entry, end)
+        }
     }
 
     /**
-     * Runs [block], which tries [command] any number of times through a [remembering] router: it is remembered between
-     * two attempts as well, however the first one ended.
+     * Launches [block] in [scope], which tries [command] any number of times through a [remembering] router: from before
+     * this returns, the command is remembered until [block] ended, between two attempts as well, however one ended. A
+     * [block] that never runs, its scope cancelled or its dispatcher refusing it, leaves nothing.
      */
-    suspend fun retrying(command: Command<*>, block: suspend () -> Unit) = during(command, { End.NOTHING }, block)
+    fun launchRetrying(
+        command: Command<*>,
+        scope: CoroutineScope,
+        context: CoroutineContext,
+        block: suspend CoroutineScope.() -> Unit,
+    ) {
+        val entry = began(command)
+        // Started once it is watched: a coroutine that never runs has no finally of its own.
+        val job = scope.launch(context, CoroutineStart.LAZY, block)
+        job.invokeOnCompletion { ended(entry, End.NOTHING) }
+        job.start()
+    }
 
     /**
      * What was admitted of [retry]'s request before and may commit still, null when nothing is known of it, or when it
@@ -72,72 +111,95 @@ internal class UnsettledCommands(
      * command id and wait plan, since its sender waits for this attempt.
      */
     fun <C : Any> admitted(retry: Command<C>): Command<C>? {
-        val key = Key(retry)
-        val command = sent[key]?.command
+        val command = known(Key(retry))
             // A retry may name the aggregate admission chose, which the first attempt's answer told its sender.
-            ?: sent[Key(retry, named = null)]?.command?.takeIf { it.ref == retry.ref }
+            ?: known(Key(retry, named = null))?.takeIf { it.ref == retry.ref }
             ?: return null
         @Suppress("UNCHECKED_CAST") // The key holds the body's class.
         return (command as Command<C>).copyWith(id = retry.id, wait = retry.wait)
     }
 
-    private suspend fun <T> during(command: Command<*>, endOf: (T) -> End, block: suspend () -> T): T {
-        val entry = sent.compute(Key(command)) { key, known ->
-            (known ?: Sent(key, command)).also { it.running++ }
-        }!!
-        var end = End.IN_DOUBT
-        try {
-            return block().also { end = endOf(it) }
-        } finally {
-            ended(entry, end)
+    private fun known(request: Key): Command<*>? {
+        lapse(sent[request] ?: return null)
+        return sent[request]?.command
+    }
+
+    /** An attempt of [command] begins: its entry, that of the attempts before it when there is one. */
+    private fun began(command: Command<*>): Sent {
+        if (firstLapse != NEVER && firstLapse <= clock.millis()) {
+            synchronized(doubts) { prune() }
         }
+        val fresh = Sent(command)
+        lapse(sent.putIfAbsent(fresh, fresh) ?: return fresh)
+        return sent.compute(fresh) { _, entry -> entry?.apply { running++ } ?: fresh }!!
     }
 
     private fun ended(entry: Sent, end: End) {
-        var doubted = false
-        sent.computeIfPresent(entry.key) { _, _ ->
-            doubted = entry.inDoubt
-            entry.running--
-            when (end) {
-                End.SETTLED -> entry.inDoubt = false
-                End.IN_DOUBT -> entry.inDoubt = true
-                End.NOTHING -> Unit
+        when (end) {
+            // Nearly every command ends in one of these two: they capture nothing, and are given as the BiFunction
+            // they are, since Kotlin allocates an adapter for a lambda.
+            End.SETTLED -> sent.computeIfPresent(entry, BiFunction { _, held -> held.settled() })
+            End.NOTHING -> sent.computeIfPresent(entry, BiFunction { _, held -> held.left() })
+            End.IN_DOUBT -> {
+                val doubt = Doubt(entry, clock.millis() + doubtTtl.inWholeMilliseconds)
+                var before: Doubt? = null
+                sent.computeIfPresent(entry) { _, held ->
+                    before = held.doubt
+                    held.doubted(doubt)
+                }
+                before?.let(::count)
             }
-            entry.takeIf { it.running > 0 || it.inDoubt }
         }
-        if (doubted || end == End.IN_DOUBT) {
-            bound(entry)
+        entry.doubt?.let(::count)
+    }
+
+    /** Counts [doubt] among [doubts] while it is not over. */
+    private fun count(doubt: Doubt) = synchronized(doubts) {
+        // By what it is now, not by what its caller made it: whoever ends it, or replaces it, comes here after this.
+        if (doubt.over) doubts.remove(doubt) else doubts.add(doubt)
+        prune()
+    }
+
+    /** Ends the doubt about [entry] if it lapsed, wherever it stands: a clock set back puts one behind a later one. */
+    private fun lapse(entry: Sent) {
+        val doubt = entry.doubt ?: return
+        if (doubt.lapsesAt <= clock.millis()) {
+            forget(doubt)
+            count(doubt)
         }
     }
 
-    /** Counts [entry] among the [doubts] if it is one by now, and forgets the oldest past [capacity]. */
-    private fun bound(entry: Sent) = synchronized(doubts) {
-        // By what it is now, not by what its caller made it: whoever changes it next comes here after this.
-        if (!entry.inDoubt) {
-            doubts.remove(entry)
-        } else if (doubts.add(entry) && doubts.size > capacity) {
+    /** Forgets those of [doubts], whose lock is held, that lapsed, then the oldest past [capacity]. */
+    private fun prune() {
+        val now = clock.millis()
+        while (doubts.isNotEmpty() && doubts.first().lapsesAt <= now) {
             forget(doubts.removeFirst())
         }
+        if (doubts.size > capacity) {
+            val oldest = doubts.removeFirst()
+            forget(oldest)
+            warnForgotten(oldest.about.command, now)
+        }
+        firstLapse = doubts.firstOrNull()?.lapsesAt ?: NEVER
     }
 
-    private fun forget(oldest: Sent) {
-        sent.computeIfPresent(oldest.key) { _, now ->
-            if (now === oldest) {
-                oldest.inDoubt = false
-                oldest.takeIf { it.running > 0 }
-            } else {
-                // It settled a moment ago, and its request was sent anew.
-                now
-            }
+    /** Ends [doubt], and forgets its command unless an attempt of it runs. */
+    private fun forget(doubt: Doubt) {
+        sent.computeIfPresent(doubt.about) { _, entry ->
+            doubt.over = true
+            // Another entry, which stays, when the one in doubt settled a moment ago and its request was sent anew.
+            entry.remembered()
         }
+    }
+
+    private fun warnForgotten(oldest: Command<*>, now: Long) {
         forgotten++
-        val time = clock.millis()
-        if (warnedAt.let { it == null || time - it >= WARN_INTERVAL_MILLIS }) {
-            warnedAt = time
+        if (warnedAt.let { it == null || now - it >= WARN_INTERVAL_MILLIS }) {
+            warnedAt = now
             logger.warn {
                 "The outcome of more than $capacity commands sent by this node is not known; it has forgotten " +
-                    "$forgotten of them, the oldest first, now command ${oldest.command.id} (request " +
-                    "${oldest.command.requestId}) on ${oldest.command.ref}. A retry of one that its validators " +
+                    "$forgotten of them, the oldest first, now command ${oldest.id} (request " +
+                    "${oldest.requestId}) on ${oldest.ref}. A retry of one that its validators " +
                     "refuse by now is answered as refused, though the command may commit still."
             }
         }
@@ -155,13 +217,11 @@ internal class UnsettledCommands(
         NOTHING,
     }
 
-    /** One request's command, as it was first admitted; its fields change only while its entry is computed. */
-    private class Sent(val key: Key, val command: Command<*>) {
-        var running = 0
-
-        /** Read outside it too ([bound]). */
+    /** That an attempt of [about] may have committed, or may commit still, until [lapsesAt] or it is [over]. */
+    private class Doubt(val about: Sent, val lapsesAt: Long) {
+        /** Settled, lapsed, forgotten or followed by a later one: set once, while its entry is computed. */
         @Volatile
-        var inDoubt = false
+        var over = false
     }
 
     /**
@@ -170,13 +230,13 @@ internal class UnsettledCommands(
      * alone would not do: moved to its target, a caller of one tenant equals the same subject's of another, whom only
      * the operator tells apart, and a command a service made has no caller but a causation.
      */
-    private class Key(
-        private val command: Command<*>,
+    private open class Key(
+        val command: Command<*>,
         private val named: String? = command.ref.id.takeIf { command.ref.isAssigned && !command.assigned },
     ) {
-        override fun hashCode(): Int = command.requestId.hashCode()
+        final override fun hashCode(): Int = command.requestId.hashCode()
 
-        override fun equals(other: Any?): Boolean = this === other || other is Key && isOf(other)
+        final override fun equals(other: Any?): Boolean = this === other || other is Key && isOf(other)
 
         private fun isOf(other: Key): Boolean = command.requestId == other.command.requestId &&
             named == other.named &&
@@ -189,9 +249,52 @@ internal class UnsettledCommands(
             command.causation == other.command.causation
     }
 
+    /**
+     * One request's command, as it was first admitted, and what became of its attempts, which changes only while its
+     * entry is computed. It is its own key, so that a command allocates one object here, not two.
+     */
+    private class Sent(command: Command<*>) : Key(command) {
+        /** The attempts of it that run, the one it was made for the first. */
+        var running = 1
+
+        /** The last doubt an attempt left, over or not; read outside too ([count]). */
+        @Volatile
+        var doubt: Doubt? = null
+
+        /** This entry while an attempt of it runs or is in doubt, else null: it is forgotten. */
+        fun remembered(): Sent? = takeIf { running > 0 || doubt?.over == false }
+
+        fun left(): Sent? {
+            running--
+            return remembered()
+        }
+
+        fun settled(): Sent? {
+            doubt?.over = true
+            return left()
+        }
+
+        fun doubted(doubt: Doubt): Sent? {
+            this.doubt?.over = true
+            this.doubt = doubt
+            return left()
+        }
+    }
+
     companion object {
         /** As many as a node runs at once by default ([me.ahoo.wow.runtime.ExecutorOptions.maxInFlight]). */
         const val DEFAULT_CAPACITY: Int = 4_096
+
+        /**
+         * How long an attempt whose answer was lost may commit still, by the defaults, with time to spare: it waits in
+         * its owner's lane until its wait ends (a minute at most, [WaitOptions.DEFAULT_MAX_TIMEOUT]), then decides (two
+         * minutes at most, [me.ahoo.wow.runtime.Executor.DEFAULT_DECIDE_TIMEOUT]) and appends. Shorter, and a refusal
+         * could be false again; longer, and a request nothing came of would run with a body no validator takes any
+         * more. One that takes longer all the same (a longer bound configured, a command without a wait in a long lane)
+         * has its retry refused, as before #11058.
+         */
+        val DEFAULT_DOUBT_TTL: Duration = 5.minutes
+        private const val NEVER = Long.MAX_VALUE
         private const val WARN_INTERVAL_MILLIS = 60_000L
         private val logger = KotlinLogging.logger {}
 

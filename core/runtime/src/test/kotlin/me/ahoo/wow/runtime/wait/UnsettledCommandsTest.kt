@@ -14,10 +14,15 @@
 package me.ahoo.wow.runtime.wait
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -42,18 +47,29 @@ import me.ahoo.wow.runtime.binding.ORDER
 import me.ahoo.wow.runtime.binding.Place
 import me.ahoo.wow.runtime.binding.TENANT
 import me.ahoo.wow.runtime.binding.cartModel
+import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.timer.TestClock
 import org.junit.jupiter.api.Test
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
  * How long [UnsettledCommands] remembers a command (#11058): while an attempt of it runs or is in doubt, and no longer;
- * of those in doubt, the last ones. What a retry is answered then is the tests' of the paths it comes by.
+ * of those in doubt, the last ones, each for a time. What a retry is answered then is the tests' of the paths it comes
+ * by.
  */
 class UnsettledCommandsTest {
     private val model = cartModel()
     private val clock = TestClock()
-    private val unsettled = UnsettledCommands(clock, capacity = 2)
+    private val unsettled = UnsettledCommands(clock, capacity = 2, doubtTtl = TTL)
 
     private fun adding(
         request: String = "r-1",
@@ -254,17 +270,196 @@ class UnsettledCommandsTest {
     }
 
     @Test
+    fun `one in doubt is forgotten once its doubt lapsed, without a word`(): Unit = runBlocking {
+        LoggedEvents.of<UnsettledCommands>().use { logged ->
+            unsettled.doubt(adding())
+            clock.advance(TTL - 1.milliseconds)
+            unsettled.admitted(adding()).assert().isNotNull()
+
+            clock.advance(1.milliseconds)
+
+            unsettled.admitted(adding()).assert().isNull()
+            unsettled.size.assert().isEqualTo(0)
+            // As one never sent before: the next attempt is remembered as it is admitted then, not as the first was.
+            unsettled.attempt(adding(item = "pear")) {
+                unsettled.admitted(adding())!!.body.items.assert().containsExactly("pear")
+                ended(CommandResult.Status.SUCCEEDED)(it)
+            }
+            logged.messages.assert().isEmpty()
+        }
+    }
+
+    @Test
+    fun `a doubt lapses by the last attempt that left one`(): Unit = runBlocking {
+        unsettled.doubt(adding())
+        clock.advance(TTL / 2)
+        unsettled.doubt(adding(id = "c-2"))
+        clock.advance(TTL / 2)
+        unsettled.admitted(adding()).assert().isNotNull()
+        // An attempt that did nothing leaves no doubt of its own.
+        unsettled.attempt(adding(id = "c-3"), failed(ResultCodes.BUSY))
+        clock.advance(TTL / 2)
+        unsettled.admitted(adding()).assert().isNull()
+    }
+
+    @Test
+    fun `one that runs never lapses, whatever an attempt before it left in doubt`(): Unit = runBlocking {
+        unsettled.attempt(adding("r-1")) {
+            clock.advance(TTL * 2)
+            unsettled.admitted(adding("r-1")).assert().isNotNull()
+            ended(CommandResult.Status.SUCCEEDED)(it)
+        }
+
+        unsettled.doubt(adding("r-2"))
+        unsettled.attempt(adding("r-2")) {
+            clock.advance(TTL * 2)
+            // Another command, and a retry, each meet the doubt that lapsed.
+            unsettled.attempt(adding("r-3"), ended(CommandResult.Status.SUCCEEDED))
+            repeat(2) { unsettled.admitted(adding("r-2")).assert().isNotNull() }
+            failed(ResultCodes.BUSY)(it)
+        }
+        // The doubt lapsed meanwhile, and the attempt left none.
+        unsettled.size.assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `the commands sent next clear those that lapsed, which count toward no capacity`(): Unit = runBlocking {
+        LoggedEvents.of<UnsettledCommands>().use { logged ->
+            (1..2).forEach { unsettled.doubt(adding("r-$it")) }
+            clock.advance(TTL)
+            unsettled.attempt(adding("r-3"), ended(CommandResult.Status.SUCCEEDED))
+            unsettled.size.assert().isEqualTo(0)
+
+            (4..5).forEach { unsettled.doubt(adding("r-$it")) }
+            // They lapse while this one runs, which is in doubt then.
+            unsettled.attempt(adding("r-6")) {
+                clock.advance(TTL)
+                failed(ResultCodes.UNKNOWN)(it)
+            }
+            unsettled.size.assert().isEqualTo(1)
+            unsettled.admitted(adding("r-6")).assert().isNotNull()
+            logged.messages.assert().isEmpty()
+        }
+    }
+
+    /** The clock set back: the doubt that lapses first is behind another among those in doubt. */
+    @Test
+    fun `a doubt lapses in its own time, behind one that lapses later`(): Unit = runBlocking {
+        listOf<suspend () -> Unit>(
+            { unsettled.admitted(adding("r-2")).assert().isNull() },
+            {
+                unsettled.attempt(adding("r-2", item = "pear")) {
+                    unsettled.admitted(adding("r-2"))!!.body.items.assert().containsExactly("pear")
+                    ended(CommandResult.Status.SUCCEEDED)(it)
+                }
+            },
+        ).forEach { meets ->
+            unsettled.doubt(adding("r-1"))
+            clock.advance(-TTL / 2)
+            unsettled.doubt(adding("r-2"))
+            clock.advance(TTL)
+            meets()
+            unsettled.admitted(adding("r-1")).assert().isNotNull()
+            unsettled.size.assert().isEqualTo(1)
+            unsettled.attempt(adding("r-1"), ended(CommandResult.Status.SUCCEEDED))
+        }
+    }
+
+    @Test
+    fun `while nothing is in doubt a command reads no clock, and none again once the doubts ended`(): Unit =
+        runBlocking {
+            val reads = AtomicInteger()
+            val counting = object : Clock() {
+                override fun millis(): Long = clock.millis().also { reads.incrementAndGet() }
+                override fun instant(): Instant = Instant.ofEpochMilli(millis())
+                override fun getZone(): ZoneId = ZoneOffset.UTC
+                override fun withZone(zone: ZoneId): Clock = this
+            }
+            val unsettled = UnsettledCommands(counting)
+            suspend fun readsOfAll(): Int {
+                val before = reads.get()
+                unsettled.attempt(adding("r-1"), ended(CommandResult.Status.SUCCEEDED))
+                unsettled.attempt(adding("r-1"), failed(ResultCodes.BUSY))
+                unsettled.attempt(adding("r-1")) {
+                    unsettled.attempt(adding("r-1"), ended(CommandResult.Status.SUCCEEDED))
+                    ended(CommandResult.Status.SUCCEEDED)(it)
+                }
+                return reads.get() - before
+            }
+            readsOfAll().assert().isEqualTo(0)
+
+            unsettled.doubt(adding("r-2"))
+            readsOfAll().assert().isGreaterThan(0)
+
+            unsettled.attempt(adding("r-2"), ended(CommandResult.Status.SUCCEEDED))
+            readsOfAll().assert().isEqualTo(0)
+        }
+
+    @Test
     fun `a command tried several times is remembered between two attempts, and not once it was given up`(): Unit =
         runBlocking {
             val command = adding()
-            unsettled.retrying(command) {
-                repeat(2) {
-                    unsettled.attempt(command, failed(ResultCodes.BUSY))
-                    unsettled.admitted(command).assert().isNotNull()
+            coroutineScope {
+                unsettled.launchRetrying(command, this, EmptyCoroutineContext) {
+                    repeat(2) {
+                        unsettled.attempt(command, failed(ResultCodes.BUSY))
+                        unsettled.admitted(command).assert().isNotNull()
+                    }
                 }
             }
             unsettled.size.assert().isEqualTo(0)
         }
+
+    /** What is dispatched waits in [queued], as on a pool whose threads are all busy, until the test runs it. */
+    private class HeldDispatcher : CoroutineDispatcher() {
+        val queued = ArrayDeque<Runnable>()
+        override fun dispatch(context: CoroutineContext, block: Runnable) = queued.addLast(block)
+    }
+
+    @Test
+    fun `a command answered at accepted is remembered before its execution started, until it ended`(): Unit =
+        runBlocking {
+            val coordinator = RemoteOwner.coordinatorOf("node-1", Executor(Kernel(InMemoryEventLog())))
+            val held = HeldDispatcher()
+            val accepting = adding().copyWith(wait = WaitPlan.ACCEPTED)
+
+            coordinator.accept(model, accepting, CoroutineScope(held)).hop.assert().isEqualTo(Hop.accepted("shop"))
+
+            // Its sender may send it again as soon as it has that answer; the execution waits for its thread still.
+            held.queued.assert().hasSize(1)
+            coordinator.unsettled.admitted(accepting.copyWith(id = "c-2")).assert().isNotNull()
+            eventually {
+                held.queued.removeFirstOrNull()?.run()
+                coordinator.unsettled.size == 0
+            }
+            coordinator.execute(model, adding().copyWith(wait = WaitPlan.COMMITTED.within(20.seconds)))
+                .duplicate.assert().isTrue()
+            coordinator.close()
+        }
+
+    @Test
+    fun `a command whose execution can never start is forgotten`(): Unit = runBlocking {
+        val coordinator = RemoteOwner.coordinatorOf("node-1", Executor(Kernel(InMemoryEventLog())))
+        val accepting = adding().copyWith(wait = WaitPlan.ACCEPTED)
+
+        // The node stopped before it was launched, and while it waited for its thread.
+        coordinator.accept(model, accepting, CoroutineScope(Job().apply { cancel() }))
+        coordinator.unsettled.size.assert().isEqualTo(0)
+        val held = HeldDispatcher()
+        val stopping = CoroutineScope(held)
+        coordinator.accept(model, accepting, stopping)
+        stopping.cancel()
+        while (held.queued.isNotEmpty()) held.queued.removeFirst().run()
+        coordinator.unsettled.size.assert().isEqualTo(0)
+
+        val refusing = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) = error("No thread is left.")
+        }
+        runCatching { coordinator.accept(model, accepting, CoroutineScope(refusing)) }
+            .exceptionOrNull().assert().isNotNull()
+        coordinator.unsettled.size.assert().isEqualTo(0)
+        coordinator.close()
+    }
 
     /** Eight lanes at once, over seven requests that end in every way. */
     private suspend fun UnsettledCommands.storm() = withContext(Dispatchers.Default) {
@@ -303,6 +498,16 @@ class UnsettledCommandsTest {
             unsettled.size.assert().isEqualTo(0)
         }
 
+    /** Certain as above: a doubt that lapses beside an attempt that runs is no more than one that is forgotten there. */
+    @Test
+    fun `attempts ending at once while doubts lapse never lose one that runs, and leave nothing`(): Unit =
+        runBlocking {
+            val unsettled = UnsettledCommands(capacity = 16, doubtTtl = 1.milliseconds)
+            unsettled.storm()
+            unsettled.settleTheStorm()
+            unsettled.size.assert().isEqualTo(0)
+        }
+
     /**
      * Certain too: seven requests in doubt and the eight attempts that end never pass this capacity, so the oldest is
      * forgotten only if one that settled is counted still.
@@ -325,5 +530,9 @@ class UnsettledCommandsTest {
         coordinator.execute(model, waited).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         coordinator.join()
         coordinator.unsettled.size.assert().isEqualTo(0)
+    }
+
+    private companion object {
+        val TTL = 5.minutes
     }
 }
