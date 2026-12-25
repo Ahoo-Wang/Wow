@@ -22,7 +22,6 @@ import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventType
 import me.ahoo.wow.kernel.StartFrom
-import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.state.SerializedState
 import me.ahoo.wow.runtime.state.SharedStateReader
 import me.ahoo.wow.runtime.subscription.EntryDecoder
@@ -33,6 +32,7 @@ import me.ahoo.wow.runtime.subscription.SinkPreparation
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
@@ -204,9 +204,7 @@ internal class SinkSubscription(
                     withContext(item.context) { recordOf(item.entry) }
                 }
             } catch (failure: Throwable) {
-                if (NodeFatals.isFatal(failure)) {
-                    throw failure
-                }
+                Fatals.fatalIn(failure)?.let { throw it }
                 currentCoroutineContext().ensureActive()
                 built = index
                 unbuilt = failure
@@ -219,9 +217,7 @@ internal class SinkSubscription(
         }
         val written = checkNotNull(writes) { "A sink of maxBatch 1 runs no run." }.write(records)
         val failure = written.failure ?: return RunHandled(built, unbuilt)
-        if (NodeFatals.isFatal(failure)) {
-            throw failure
-        }
+        Fatals.fatalIn(failure)?.let { throw it }
         return RunHandled(owners[written.done], failure)
     }
 

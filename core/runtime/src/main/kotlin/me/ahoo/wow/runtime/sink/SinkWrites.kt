@@ -16,8 +16,8 @@ package me.ahoo.wow.runtime.sink
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.subscription.LeaderBatches
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
@@ -92,7 +92,7 @@ internal class SinkWrites(
     /** Writes [batch] with one [Sink.write], and ends its runs. */
     @Suppress("TooGenericExceptionCaught") // Whatever the sink throws ends the runs of the batch, never the leader.
     override suspend fun writeBatch(batch: List<Run>) {
-        // The leader's own cancellation puts the batch back (ensureActive); anything else is the sink's failure.
+        // Fatal errors abort immediately before cancellation checks; the leader's own cancellation puts the batch back.
         try {
             sink.write(recordsOf(batch))
             for (i in batch.indices) {
@@ -100,6 +100,7 @@ internal class SinkWrites(
                 run.end(Written(run.records.size, null))
             }
         } catch (failure: Throwable) {
+            Fatals.fatalIn(failure)?.let { throw it }
             currentCoroutineContext().ensureActive()
             handleBatchFailure(batch, failure)
         }
@@ -137,8 +138,7 @@ internal class SinkWrites(
             failure is SinkDestinationRemovedException ||
             failure is SinkRefusedException ||
             failure is StorageUnavailableException ||
-            failure is TransportUnavailableException ||
-            NodeFatals.isFatal(failure)
+            failure is TransportUnavailableException
 
     private fun recordsOf(batch: List<Run>): List<StateEventRecord> {
         if (batch.size == 1) {
@@ -161,6 +161,7 @@ internal class SinkWrites(
         sink.write(records)
         Written(records.size, null)
     } catch (failure: Throwable) {
+        Fatals.fatalIn(failure)?.let { throw it }
         currentCoroutineContext().ensureActive()
         if (isBatchFailure(failure)) Written(0, failure) else recordByRecord(records, failure)
     }
@@ -178,6 +179,7 @@ internal class SinkWrites(
             try {
                 sink.write(listOf(record))
             } catch (own: Throwable) {
+                Fatals.fatalIn(own)?.let { throw it }
                 currentCoroutineContext().ensureActive()
                 return Written(index, own)
             }

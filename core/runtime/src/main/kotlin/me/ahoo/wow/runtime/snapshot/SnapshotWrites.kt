@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.runtime.subscription.LeaderBatches
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
@@ -236,15 +237,15 @@ internal class SnapshotWrites(
     private suspend fun saved(writes: List<Write>, marks: StoreCallMarks?): List<SnapshotSaveOutcome> = try {
         val snapshots = writes.map { it.snapshot }
         if (marks == null) store.saveAll(snapshots) else withContext(marks) { store.saveAll(snapshots) }
-    } catch (unavailable: StorageUnavailableException) {
+    } catch (failure: Throwable) {
+        Fatals.fatalIn(failure)?.let { throw it }
         // The leader's own cancellation puts the batch back (ensureActive); anything else is the store's failure.
         currentCoroutineContext().ensureActive()
-        writes.map { SnapshotSaveOutcome.Failed(unavailable) }
-    } catch (failure: Exception) {
-        currentCoroutineContext().ensureActive()
-        if (writes.size > 1) alone(writes) else listOf(SnapshotSaveOutcome.Failed(failure))
-    } catch (failure: Throwable) {
-        writes.map { SnapshotSaveOutcome.Failed(failure) }
+        when (failure) {
+            is StorageUnavailableException -> writes.map { SnapshotSaveOutcome.Failed(failure) }
+            is Exception -> if (writes.size > 1) alone(writes) else listOf(SnapshotSaveOutcome.Failed(failure))
+            else -> writes.map { SnapshotSaveOutcome.Failed(failure) }
+        }
     }
 
     /** Each of [writes] saved alone, as it asks or after the batch's call failed: a failure is then the snapshot's own. */
@@ -253,6 +254,7 @@ internal class SnapshotWrites(
         try {
             store.save(write.snapshot)
         } catch (failure: Throwable) {
+            Fatals.fatalIn(failure)?.let { throw it }
             currentCoroutineContext().ensureActive()
             SnapshotSaveOutcome.Failed(failure)
         }

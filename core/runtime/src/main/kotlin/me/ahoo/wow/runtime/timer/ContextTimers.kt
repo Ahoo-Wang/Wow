@@ -194,7 +194,7 @@ internal class ContextTimerFirer(
     private fun refusedResult(timer: Timer, wire: CommandWire, error: ErrorInfo): TimerFireResult {
         logger.info {
             "The timer ${timer.id} sent ${timer.commandType} to ${timer.target}, which was refused before any " +
-                "aggregate decided it: ${error.code} ${error.message} ${error.violations}"
+                "aggregate decided it: ${error.code}."
         }
         return TimerFireResult(
             outcome = ObservedOutcome.REJECTED,
@@ -212,7 +212,7 @@ internal class ContextTimerFirer(
         settlement.rejection?.let { rejection ->
             logger.info {
                 "The timer ${timer.id} sent ${timer.commandType} to ${timer.target}, which rejected it: " +
-                    "${rejection.code} ${rejection.message}"
+                    "${rejection.code}."
             }
             return TimerFireResult(
                 outcome = ObservedOutcome.REJECTED,

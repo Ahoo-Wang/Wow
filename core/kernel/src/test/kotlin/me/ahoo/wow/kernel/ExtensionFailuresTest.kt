@@ -66,14 +66,17 @@ class ExtensionFailuresTest {
     }
 
     @Test
-    fun `each failure is logged at debug with the throwable in full, held back or not`() {
+    fun `each failure is logged at debug with its redacted stack trace, never the message, held back or not`() {
         val debug = events {
             repeat(3) { extensions.consulted(throwing) { it.classify(RuntimeException()) } }
         }.filter { it.level == Level.DEBUG }
         debug.assert().hasSize(3)
         debug.forEach {
-            it.throwableProxy.className.assert().isEqualTo("kotlin.NotImplementedError")
-            it.throwableProxy.message.assert().isEqualTo("secret-value")
+            it.formattedMessage.assert()
+                .contains(throwing.javaClass.name, "kotlin.NotImplementedError")
+                .doesNotContain("secret-value")
+            it.throwableProxy.message.assert().isEqualTo("kotlin.NotImplementedError")
+            it.throwableProxy.stackTraceElementProxyArray.assert().isNotEmpty()
         }
     }
 

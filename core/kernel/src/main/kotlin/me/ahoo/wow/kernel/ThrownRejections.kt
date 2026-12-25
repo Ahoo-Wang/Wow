@@ -185,8 +185,9 @@ internal object ThrownRejections {
             else -> null
         }
         if (rejection != null) {
-            logger.debug(thrown) {
-                "A decide function or an after hook refused the command by throwing: ${rejection.code}."
+            logger.debug {
+                "A decide function or an after hook refused the command by throwing ${thrown.javaClass.name}: " +
+                    "${rejection.code}."
             }
         }
         return rejection

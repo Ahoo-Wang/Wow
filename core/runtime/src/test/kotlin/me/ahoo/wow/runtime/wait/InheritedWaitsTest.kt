@@ -30,6 +30,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -44,6 +45,7 @@ import me.ahoo.wow.runtime.ExecutorBusyException
 import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandRouter
+import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
@@ -270,4 +272,32 @@ class InheritedWaitsTest {
         result.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
         held.complete(Unit)
     }
+
+    @Test
+    fun `a call rejected after its caller had gone logs only the error code, never the rejection message`(): Unit =
+        runBlocking {
+            val marker = "secret-inherited-rejection-marker"
+            val held = CompletableDeferred<Unit>()
+            val executing = CompletableDeferred<Unit>()
+            outcome = {
+                executing.complete(Unit)
+                held.await()
+                CommandOutcome.Rejected(Rejection("shop.order.denied", marker))
+            }
+            LoggedEvents.of(WaitCoordinator::class.java.name).use { logged ->
+                val answer = async { inherited.call(model, command, null) }
+                withTimeout(5.seconds) { executing.await() }
+                deadlines.pass()
+                val result = withTimeout(5.seconds) { answer.await() }
+                result.error!!.code.assert().isEqualTo(ResultCodes.WAIT_TIMEOUT)
+                held.complete(Unit)
+                eventually {
+                    logged.messages.any {
+                        "Call ${command.id} on ${command.ref} settled REJECTED after its caller had gone: " +
+                            "shop.order.denied" == it
+                    }
+                }
+                logged.messages.joinToString("\n").assert().doesNotContain(marker)
+            }
+        }
 }

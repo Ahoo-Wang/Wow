@@ -555,7 +555,7 @@ class WaitCoordinator(
             val committed = settlement.committed
             logger.info {
                 "Command ${command.id} on ${command.ref} settled ${committed.status} after its waiter had gone: " +
-                    (committed.error?.toString() ?: "version ${committed.version}")
+                    (committed.error?.code ?: "version ${committed.version}")
             }
         }
         return settlement

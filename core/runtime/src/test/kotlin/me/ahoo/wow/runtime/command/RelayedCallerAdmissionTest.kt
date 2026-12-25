@@ -310,8 +310,9 @@ class RelayedCallerAdmissionTest {
         LoggedEvents.of<CommandIntake>().use { logged ->
             val accepted = gateway.execute(request(WaitPlan.ACCEPTED))
             accepted.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-            val line = "Command ${accepted.commandId} (stock.item.Reserve) on $ref is refused: $code $message"
+            val line = "Command ${accepted.commandId} (stock.item.Reserve) on $ref is refused: $code."
             eventually { line in logged.messages }
+            logged.messages.joinToString("\n").assert().doesNotContain(message)
         }
         topics.messages(COMMANDS).assert().hasSize(2)
         stock.decided.assert().isEmpty()

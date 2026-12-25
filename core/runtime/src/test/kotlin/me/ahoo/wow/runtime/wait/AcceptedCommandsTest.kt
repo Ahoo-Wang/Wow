@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.runtime.wait
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +52,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -560,5 +565,54 @@ class AcceptedCommandsTest {
             job.join()
             job.isCancelled.assert().isTrue()
             slow.stats().retrying.assert().isEqualTo(0)
+        }
+
+    @Test
+    fun `detached command rejection logs code and identity without the rejection message on first and retried attempts`(): Unit =
+        runBlocking {
+            val markerFirst = "MARKER-DETACHED-FIRST-8811"
+            val markerRetry = "MARKER-DETACHED-RETRY-8822"
+            val ledger = InMemoryFailureLedger()
+            val accepted = AcceptedCommands("vault", { SkipLedger(ledger, 2) }, options = fastOptions(5.seconds))
+            val c1 = command("rej-log-1", ref = ref("v-rej-log-1"))
+            val c2 = command("rej-log-2", ref = ref("v-rej-log-2"))
+
+            fun rejectedSettlement(cmd: Command<*>, code: String, message: String) = Settlement(
+                CommandResult(
+                    commandId = cmd.id,
+                    requestId = cmd.requestId,
+                    correlationId = cmd.id,
+                    ref = cmd.ref,
+                    hop = Hop.committed("vault"),
+                    function = FunctionInfo(FunctionKind.COMMAND, "vault", "item", "SecretPayload"),
+                    status = CommandResult.Status.REJECTED,
+                    error = ErrorInfo(code, message),
+                    signalTime = 1L,
+                ),
+            )
+
+            val logger = LoggerFactory.getLogger(AcceptedCommands::class.java) as Logger
+            val previous = logger.level
+            val appender = ListAppender<ILoggingEvent>().apply { start() }
+            logger.level = Level.DEBUG
+            logger.addAppender(appender)
+            try {
+                accepted.run(model, c1) { rejectedSettlement(c1, "vault.denied", "Secret: $markerFirst") }
+                val attempts = AtomicInteger()
+                accepted.run(model, c2) {
+                    if (attempts.incrementAndGet() == 1) {
+                        failedSettlement(c2, FrameworkCodes.STORAGE_UNAVAILABLE)
+                    } else {
+                        rejectedSettlement(c2, "vault.locked", "Secret: $markerRetry")
+                    }
+                }
+            } finally {
+                logger.detachAppender(appender)
+                logger.level = previous
+            }
+            val messages = appender.list.map { it.formattedMessage }
+            messages.assert().hasSize(2)
+            messages[0].assert().contains(c1.id, "${c1.ref}", "vault.denied").doesNotContain(markerFirst)
+            messages[1].assert().contains(c2.id, "${c2.ref}", "vault.locked").doesNotContain(markerRetry)
         }
 }

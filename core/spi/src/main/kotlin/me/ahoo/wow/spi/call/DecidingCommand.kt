@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Misuse
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.json.CommandBodyJson
 import tools.jackson.databind.JsonNode
@@ -168,9 +169,8 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
         @Suppress("TooGenericExceptionCaught") // A custom serializer or getter may throw anything, an Error included.
         private fun treeOrNull(body: Any): JsonNode? = try {
             CommandBodyJson.tree(body)
-        } catch (failure: VirtualMachineError) {
-            throw failure
-        } catch (_: Throwable) {
+        } catch (failure: Throwable) {
+            Fatals.fatalIn(failure)?.let { throw it }
             null
         }
 

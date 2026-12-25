@@ -23,6 +23,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -189,7 +190,11 @@ internal class ParkedAtStart(
                         throw cancelled
                     }
                 } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
-                    probe.result.completeExceptionally(failure)
+                    val fatal = Fatals.fatalIn(failure)
+                    probe.result.completeExceptionally(fatal ?: failure)
+                    if (fatal != null) {
+                        throw fatal
+                    }
                 }
                 current = nextPendingProbe()
             }

@@ -34,6 +34,7 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.RejectedException
 import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.StorageTimeoutException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertTimeoutPreemptively
@@ -182,7 +183,7 @@ class FailureOfTest {
                 failureOf(active, equalOuter).assert().isSameAs(oom)
 
                 // Direct single-root fatal fast path and pathological getCause() generating fresh instances.
-                fatalIn(oom).assert().isSameAs(oom)
+                Fatals.fatalIn(oom).assert().isSameAs(oom)
                 class FreshCause : RuntimeException("fresh") {
                     override val cause: Throwable
                         get() = FreshCause()

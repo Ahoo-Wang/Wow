@@ -37,12 +37,15 @@ import me.ahoo.wow.query.observe.QueryLogObserver
 import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.observe.audits
 import me.ahoo.wow.query.observe.isolated
-import me.ahoo.wow.query.observe.redacted
+import me.ahoo.wow.query.observe.started
 import me.ahoo.wow.query.policy.ReadDeniedException
+import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.state.InvalidStateReadException
 import me.ahoo.wow.query.state.StateNotFoundException
+import me.ahoo.wow.spi.observation.Observation
+import me.ahoo.wow.spi.redacted
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
@@ -134,6 +137,16 @@ class QueryObserversTest {
                 throw OutOfMemoryError("exhausted")
         }
         assertThrows<OutOfMemoryError> { exhausted.isolated { onComplete(aggregate, QueryType.LIST) } }
+
+        val overflowing = object : QueryObserver {
+            override fun start(aggregateType: AggregateType, queryType: QueryType, model: QueryModel): Observation =
+                throw StackOverflowError("deep")
+
+            override fun onComplete(aggregateType: AggregateType, queryType: QueryType) =
+                throw StackOverflowError("deep")
+        }
+        overflowing.started(aggregate, QueryType.LIST, QueryModel.SNAPSHOT).assert().isSameAs(Observation.NONE)
+        overflowing.isolated { onComplete(aggregate, QueryType.LIST) }
     }
 
     @Test
@@ -248,16 +261,22 @@ class QueryObserversTest {
                 QueryExecutionException("Query storage failed.", secret)
             )
             QueryLogObserver().onError(aggregate, QueryType.LIST, QueryExecutionException("Backend count failed."))
-            QueryLogObserver().onError(aggregate, QueryType.LIST, IllegalStateException("unexpected"))
+            QueryLogObserver().onError(aggregate, QueryType.LIST, IllegalStateException("MARKER-QUERY-SECRET"))
         }
         errors.map { it.formattedMessage }.assert()
-            .containsExactly("Query storage failed.", "Backend count failed.", "unexpected")
+            .containsExactly(
+                "Query storage failed.",
+                "Backend count failed.",
+                "Query [$aggregate/LIST] failed with java.lang.IllegalStateException.",
+            )
         val cause = errors.first().throwableProxy
         cause.message.assert().isEqualTo(IllegalStateException::class.java.name)
         cause.cause.message.assert().isEqualTo(IllegalArgumentException::class.java.name)
         errors.first().throwableProxy.stackTraceElementProxyArray.assert().isNotEmpty()
         errors[1].throwableProxy.assert().isNull()
-        errors[2].throwableProxy.message.assert().isEqualTo("unexpected")
+        errors[2].throwableProxy.message.assert().isEqualTo(IllegalStateException::class.java.name)
+        errors[2].throwableProxy.stackTraceElementProxyArray.assert().isNotEmpty()
+        errors[2].formattedMessage.assert().doesNotContain("MARKER-QUERY-SECRET")
     }
 
     @Test

@@ -29,12 +29,14 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.command.MessageEntries
+import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.source.ORDER
 import me.ahoo.wow.runtime.source.order
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -356,6 +358,51 @@ class ParkedAtStartTest {
             // Calling after scope is already cancelled fails immediately without hanging.
             assertThrows<CancellationException> {
                 runBlocking { cancellableStart.parkedIn(subs, listOf(2)) }
+            }
+        }
+
+    @Test
+    fun `a fatal error during a coalesced probe cancels queued probes and records on NodeFatals`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog(partitions = 4)
+            val other = Subscription("other", SubscriptionFilter(ORDER.context, setOf(ORDER.name))) {}
+            val subs = listOf(subscription, other)
+            val fatals = NodeFatals("node-probe")
+            val fatalScope = CoroutineScope(
+                SupervisorJob() + fatals.contextOf(ObservedEvent.Fatal.Component.SUBSCRIPTION, "sales"),
+            )
+            val entered = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+            val oom = OutOfMemoryError("probe heap")
+            val fatalLedger = object : FailureLedger by ledger {
+                override suspend fun parkedSubscriptions(
+                    subscriptions: Collection<SubscriptionId>,
+                ): Set<SubscriptionId> {
+                    entered.complete(Unit)
+                    gate.await()
+                    throw IllegalStateException("wrapped probe failure", oom)
+                }
+            }
+            try {
+                val start = ParkedAtStart(LogSource(log), fatalLedger, fatalScope)
+                val first = async(start = CoroutineStart.UNDISPATCHED) {
+                    runCatching { start.parkedIn(subs, listOf(0)) }
+                }
+                entered.await()
+                val queued = async(start = CoroutineStart.UNDISPATCHED) {
+                    runCatching { start.parkedIn(subs, listOf(1)) }
+                }
+                gate.complete(Unit)
+                val firstErr = first.await().exceptionOrNull()
+                val queuedErr = queued.await().exceptionOrNull()
+                firstErr.assert().isInstanceOf(OutOfMemoryError::class.java)
+                queuedErr.assert().isInstanceOf(OutOfMemoryError::class.java)
+                (firstErr === oom || firstErr?.cause === oom).assert().isTrue()
+                (queuedErr === oom || queuedErr?.cause === oom).assert().isTrue()
+                eventually { fatals.isFatal }
+                fatals.first!!.error.assert().isEqualTo(OutOfMemoryError::class.java.name)
+            } finally {
+                fatalScope.cancel()
             }
         }
 

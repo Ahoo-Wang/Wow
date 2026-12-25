@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.runtime.command
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
@@ -45,6 +49,7 @@ import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import tools.jackson.databind.node.ObjectNode
 import kotlin.time.Duration.Companion.seconds
 
@@ -365,4 +370,41 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
             (stockBackends.backends(STOCK).ledger.parked(INTAKE, ref) != null).assert().isFalse()
             node.context(STOCK).intake.assert().isNotNull()
         }
+
+    @Test
+    fun `an intake refusal warns with code and identity without logging the error message`(): Unit = runBlocking {
+        val marker = "MARKER-INTAKE-REFUSE-6611"
+        val node = stockNode(
+            admission = me.ahoo.wow.runtime.node.AdmissionPlugins(
+                validators = listOf(
+                    me.ahoo.wow.runtime.admission.CommandValidator {
+                        listOf(me.ahoo.wow.api.result.Violation("quantity", "invalid", "Secret: $marker"))
+                    },
+                ),
+            ),
+        ).also { it.start() }
+        val ref = ITEM.ref(TENANT, "i-refuse-log")
+        val partition = Partitioner.partitionOf(ref, PARTITIONS)
+        val wire = ClusterCodec.wire(
+            "stock.item.Reserve",
+            Command("c-refuse-log", "r-c-refuse-log", ref, Reserve(1)),
+        )
+        val logger = LoggerFactory.getLogger(CommandIntake::class.java) as Logger
+        val previous = logger.level
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.level = Level.DEBUG
+        logger.addAppender(appender)
+        try {
+            topics.send(COMMANDS, CommandMessages.command(wire, partition))
+            eventually { checkpoint(node, ref) == 1L }
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = previous
+        }
+        val warn = appender.list.filter { it.level == Level.WARN && "c-refuse-log" in it.formattedMessage }
+        warn.assert().hasSize(1)
+        warn.single().formattedMessage.assert()
+            .contains("wow.command.invalid", "$ref")
+            .doesNotContain(marker)
+    }
 }

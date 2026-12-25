@@ -48,17 +48,16 @@ object RejectionLog {
     private val logger = KotlinLogging.logger(CATEGORY)
     private val accepting = KotlinLogging.logger(ACCEPTED_CATEGORY)
 
-    /** [command] on [ref] rejected by its decision with [code] and [message]; [withEvents] if its events committed. */
+    /** [command] on [ref] rejected by its decision with [code]; [withEvents] if its events committed. */
     fun rejected(
         ref: AggregateRef,
         command: String,
         code: String,
         requestId: String,
         withEvents: Boolean,
-        message: String
     ) {
         logger.atInfo {
-            this.message = "Rejected $command on $ref with $code (requestId=$requestId, withEvents=$withEvents): $message"
+            message = "Rejected $command on $ref with $code (requestId=$requestId, withEvents=$withEvents)."
             payload = fields(ref, command, code, requestId) + (WITH_EVENTS to withEvents)
         }
     }
@@ -124,6 +123,5 @@ internal fun Observer.rejected(
         rejection.code,
         command.requestId,
         withEvents,
-        rejection.message
     )
 }

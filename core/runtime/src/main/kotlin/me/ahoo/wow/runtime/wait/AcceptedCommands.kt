@@ -94,7 +94,9 @@ class AcceptedCommands internal constructor(
             when (val first = attempt(execute)) {
                 is AttemptOutcome.Succeeded -> return
                 is AttemptOutcome.Rejected -> {
-                    logger.debug { "Detached command ${command.id} on ${command.ref} was rejected: ${first.error}" }
+                    logger.debug {
+                        "Detached command ${command.id} on ${command.ref} was rejected: ${first.error?.code}."
+                    }
                     return
                 }
 
@@ -141,7 +143,7 @@ class AcceptedCommands internal constructor(
                     is AttemptOutcome.Succeeded -> return null
                     is AttemptOutcome.Rejected -> {
                         logger.debug {
-                            "Detached command ${command.id} on ${command.ref} was rejected: ${next.error}"
+                            "Detached command ${command.id} on ${command.ref} was rejected: ${next.error?.code}."
                         }
                         return null
                     }
