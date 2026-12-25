@@ -67,7 +67,10 @@ interface EventLog {
 
     /**
      * The access-walk capability of this log, or null when this log keeps no access walks. Returns the same instance on
-     * every call. Exposing it on [EventLog] lets delegating wrappers (`EventLog by inner`) forward it without downcasts.
+     * every call. Exposing it on [EventLog] lets non-transforming delegating wrappers (`EventLog by inner`) forward it
+     * without downcasts; a wrapper that transforms or intercepts [read] or [positionOf] must either wrap [accessWalks]
+     * so [me.ahoo.wow.spi.access.ClaimedLog] routes through it, return null, or implement [EventLog] explicitly rather
+     * than delegating with `by`.
      */
     @InternalWowApi
     val accessWalks: AccessWalks? get() = null

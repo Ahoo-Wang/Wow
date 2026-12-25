@@ -29,6 +29,7 @@ import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.BsonDocument
 import org.bson.BsonTimestamp
 import org.junit.jupiter.api.Test
+import org.testcontainers.mongodb.MongoDBContainer
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -85,30 +86,15 @@ class MongoClaimedLogWireTest : MongoLogFixtures() {
             val type = AggregateType(context, "order")
             val expectedCollection = collection(context, "order")
             val recorder = FindRecorder(expectedCollection)
-            val settings = MongoClientSettings.builder()
-                .applyConnectionString(ConnectionString(WowContainers.mongoUrl))
-                .addCommandListener(recorder)
-                .build()
-            MongoClients.create(settings).use { client ->
-                val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, partitions = 2)
-                log.createSchema()
-                val ref = type.ref("tenant", "o-1")
-                log.append(
-                    stream("o-1", 1, aggregate = type)
-                ).assert().isInstanceOf(AppendOutcome.Committed::class.java)
-                log.append(
-                    stream("o-1", 2, aggregate = type)
-                ).assert().isInstanceOf(AppendOutcome.Committed::class.java)
-                val walk = AccessWalk.first("region:string", mapOf(0 to 2L, 1 to 2L))
-                log.accessWalks.replace(type, before = null, after = walk).assert().isTrue()
-                val directPos = checkNotNull(log.positionOf(ref, 2))
+            MongoClients.create(settingsOf(WowContainers.mongoUrl, recorder)).use { client ->
+                val seeded = seed(client, context, type)
 
                 recorder.capture = true
-                log.accessWalks.afterClaim(type) { claimed ->
-                    claimed.walk.assert().isEqualTo(walk)
-                    claimed.aggregates(after = null, limit = 10).refs.assert().containsExactly(ref)
-                    claimed.read(ref).toList().map { it.version }.assert().containsExactly(1, 2)
-                    claimed.positionOf(ref, 2).assert().isEqualTo(directPos)
+                seeded.log.accessWalks.afterClaim(type) { claimed ->
+                    claimed.walk.assert().isEqualTo(seeded.walk)
+                    claimed.aggregates(after = null, limit = 10).refs.assert().containsExactly(seeded.ref)
+                    claimed.read(seeded.ref).toList().map { it.version }.assert().containsExactly(1, 2)
+                    claimed.positionOf(seeded.ref, 2).assert().isEqualTo(seeded.directPos)
                 }
                 recorder.capture = false
 
@@ -116,19 +102,93 @@ class MongoClaimedLogWireTest : MongoLogFixtures() {
                 claimFinds.assert().hasSize(1)
                 claimFinds.single().level.assert().isEqualTo("linearizable")
                 recorder.claimOpTimes.assert().hasSize(1)
-                val claimOpTime = recorder.claimOpTimes.single()
-                assertMajorityFinds(recorder.started, expectedCollection, minAfterClusterTime = claimOpTime)
+                assertMajorityFinds(
+                    recorder.started,
+                    expectedCollection,
+                    minAfterClusterTime = recorder.claimOpTimes.single()
+                )
 
                 recorder.started.clear()
                 recorder.capture = true
-                log.accessWalks.aggregates(type, after = null, limit = 10).refs.assert().containsExactly(ref)
-                log.read(ref).toList().map { it.version }.assert().containsExactly(1, 2)
-                log.positionOf(ref, 2).assert().isEqualTo(directPos)
+                seeded.log.accessWalks.aggregates(type, after = null, limit = 10).refs.assert()
+                    .containsExactly(seeded.ref)
+                seeded.log.read(seeded.ref).toList().map { it.version }.assert().containsExactly(1, 2)
+                seeded.log.positionOf(seeded.ref, 2).assert().isEqualTo(seeded.directPos)
                 recorder.capture = false
 
                 assertMajorityFinds(recorder.started, expectedCollection, minAfterClusterTime = null)
             }
         }
+
+    @Test
+    fun `standalone mongod runs afterClaim and majority aggregates without sessions`(): Unit =
+        runBlocking {
+            MongoDBContainer(WowContainers.MONGO_IMAGE).use { standalone ->
+                standalone.start()
+                val context = MongoLogFixture.newContext("claimed-standalone")
+                val type = AggregateType(context, "order")
+                val expectedCollection = collection(context, "order")
+                val recorder = FindRecorder(expectedCollection)
+                MongoClients.create(settingsOf(standalone.connectionString, recorder)).use { client ->
+                    val seeded = seed(client, context, type)
+
+                    recorder.capture = true
+                    seeded.log.accessWalks.afterClaim(type) { claimed ->
+                        claimed.walk.assert().isEqualTo(seeded.walk)
+                        claimed.aggregates(after = null, limit = 10).refs.assert().containsExactly(seeded.ref)
+                        claimed.read(seeded.ref).toList().map { it.version }.assert().containsExactly(1, 2)
+                        claimed.positionOf(seeded.ref, 2).assert().isEqualTo(seeded.directPos)
+                    }
+                    recorder.capture = false
+
+                    val claimFinds = recorder.started.filter { it.collection == MongoEventLog.REGISTRY }
+                    claimFinds.assert().hasSize(1)
+                    claimFinds.single().level.assert().isNotEqualTo("linearizable")
+                    assertMajorityFinds(recorder.started, expectedCollection, minAfterClusterTime = null)
+
+                    recorder.started.clear()
+                    recorder.capture = true
+                    seeded.log.accessWalks.aggregates(type, after = null, limit = 10).refs.assert()
+                        .containsExactly(seeded.ref)
+                    recorder.capture = false
+
+                    val directAgg = recorder.started.filter { it.collection == expectedCollection }
+                    directAgg.assert().hasSize(2)
+                    directAgg.forEach { cmd ->
+                        cmd.level.assert().isEqualTo("majority")
+                        cmd.afterClusterTime.assert().isNull()
+                    }
+                }
+            }
+        }
+
+    private data class Seeded(
+        val log: MongoEventLog,
+        val ref: me.ahoo.wow.api.aggregate.AggregateRef,
+        val walk: AccessWalk,
+        val directPos: me.ahoo.wow.spi.log.LogPosition,
+    )
+
+    private fun settingsOf(url: String, recorder: FindRecorder): MongoClientSettings =
+        MongoClientSettings.builder()
+            .applyConnectionString(ConnectionString(url))
+            .addCommandListener(recorder)
+            .build()
+
+    private suspend fun seed(
+        client: com.mongodb.client.MongoClient,
+        context: String,
+        type: AggregateType,
+    ): Seeded {
+        val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, partitions = 2)
+        log.createSchema()
+        val ref = type.ref("tenant", "o-1")
+        log.append(stream("o-1", 1, aggregate = type)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        log.append(stream("o-1", 2, aggregate = type)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        val walk = AccessWalk.first("region:string", mapOf(0 to 2L, 1 to 2L))
+        log.accessWalks.replace(type, before = null, after = walk).assert().isTrue()
+        return Seeded(log, ref, walk, checkNotNull(log.positionOf(ref, 2)))
+    }
 
     private fun assertMajorityFinds(
         started: List<FindCommand>,

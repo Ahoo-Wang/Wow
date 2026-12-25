@@ -27,6 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -51,6 +52,12 @@ internal class BoundedEventLog(
     private val timeout: Duration,
     private val timeSource: TimeSource = TimeSource.Monotonic,
 ) : EventLog by log {
+    /**
+     * Never forwarded: [BoundedEventLog] bounds [read] and [positionOf] for command and `/state` paths, whereas
+     * [AccessWalks.afterClaim] reads directly from the underlying log without these timeouts.
+     */
+    override val accessWalks: AccessWalks? get() = null
+
     override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
         boundedFlow("reading streams of $ref") { log.read(ref, fromVersion, toVersion) }
 

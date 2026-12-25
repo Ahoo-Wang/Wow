@@ -54,7 +54,7 @@ class OptionalCapabilitiesTest {
     }
 
     @Test
-    fun `an event log carries no optional access capability unless it implements it`() {
+    fun `an event log leaves accessWalks null unless it provides one`() {
         val log: EventLog = Required
         log.accessWalks.assert().isNull()
         (log is AccessStamps).assert().isFalse()

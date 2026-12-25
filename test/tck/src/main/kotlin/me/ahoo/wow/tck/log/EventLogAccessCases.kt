@@ -280,6 +280,7 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
             val walks = log.accessWalks
             Assumptions.assumeTrue(walks != null, "This log keeps no walks.")
             checkNotNull(walks)
+            (log.accessWalks === walks).assert().isTrue()
             val walk = AccessWalk.first("", mapOf(0 to 1L))
             walks.holds(type).assert().isFalse()
             walks.walk(type).assert().isNull()

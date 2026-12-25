@@ -22,14 +22,17 @@ import kotlin.time.Duration.Companion.seconds
 
 class BoundedEventLogAccessWalksTest {
     @Test
-    fun `BoundedEventLog forwards EventLog accessWalks and InMemoryEventLog is not an AccessWalks subtype`() {
+    fun `BoundedEventLog hides accessWalks while plain delegation forwards InMemoryEventLog accessWalks`() {
         val memory: EventLog = InMemoryEventLog(partitions = 2)
         (memory is AccessWalks).assert().isFalse()
         val walks = checkNotNull(memory.accessWalks)
         (memory.accessWalks === walks).assert().isTrue()
 
+        val delegating: EventLog = object : EventLog by memory {}
+        (delegating.accessWalks === walks).assert().isTrue()
+
         val bounded: EventLog = BoundedEventLog(memory, 1.seconds)
         (bounded is AccessWalks).assert().isFalse()
-        (bounded.accessWalks === walks).assert().isTrue()
+        bounded.accessWalks.assert().isNull()
     }
 }
