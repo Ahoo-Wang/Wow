@@ -84,7 +84,14 @@ internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
         return unfolded(join(outer, key.removePrefix("$inner.")))
     }
 
-    private fun walk(root: Any?, key: String, at: String, into: MutableMap<String, Property>) {
+    /** [beside]: [root] is the one alternative beside `null`, whose one subtype is compared in its place. */
+    private fun walk(
+        root: Any?,
+        key: String,
+        at: String,
+        into: MutableMap<String, Property>,
+        beside: Boolean = false,
+    ) {
         if (refers(root)) {
             val outer = seen.putIfAbsent(root, key)
             if (outer != null) {
@@ -101,13 +108,15 @@ internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
                 TombstoneAlternatives.idsOf(sole, defs).takeIf { it.isNotEmpty() }?.let { lone[key] = it }
                 // An object's members are compared as the type's own, an array (a `WRAPPER_ARRAY`'s) as a member.
                 val merged = SchemaShapes.residualMembers(resolved, defs).isEmpty()
-                walk(sole, key, if (merged) at else join(at, "${SchemaShapes.ALL_OF}[0]"), into)
+                walk(sole, key, if (merged || beside) at else join(at, "${SchemaShapes.ALL_OF}[0]"), into)
             }
             else -> {
                 val alternatives = TombstoneAlternatives.of(resolved, defs)
                 walkObject(resolved, key, at, into, told = alternatives.isNotEmpty())
                 walkItems(resolved, key, at, into)
-                alternatives.forEach { walk(it.schema, join(key, it.key), join(at, it.at), into) }
+                alternatives.forEach {
+                    walk(it.schema, join(key, it.key), join(at, it.at), into, beside = it.key.isEmpty())
+                }
             }
         }
         if (refers(root)) seen.remove(root)

@@ -13,9 +13,11 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonAlias
 import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonTypeName
 import me.ahoo.test.asserts.assert
@@ -52,6 +54,11 @@ class ComputedLaterTest {
         val lines: List<LineLess> get() = listOf(line)
         val by: Map<String, LineLess> get() = mapOf(id to line)
         val pack: Pack get() = Pack(line)
+    }
+
+    data class ComputesLine(val id: String) {
+        val line: Line get() = Line(id)
+        val lines: List<Line> get() = listOf(line)
     }
 
     @JsonIgnoreProperties(value = ["line"], allowGetters = true)
@@ -98,6 +105,34 @@ class ComputedLaterTest {
 
     data class PaidLess(val pay: PayLess)
 
+    /** One subtype, in an array beside its type id. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_ARRAY)
+    sealed interface Boxed {
+        @JsonTypeName("card")
+        data class Card(val id: String) : Boxed {
+            val line: LineLess get() = LineLess(id)
+        }
+    }
+
+    data class BoxedMaybe(val pay: Boxed? = null)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_ARRAY)
+    sealed interface BoxedLine {
+        @JsonTypeName("card")
+        data class Card(val line: LineLess) : BoxedLine
+    }
+
+    data class BoxedLineMaybe(val pay: BoxedLine? = null)
+
+    data class Dotted(val id: String) {
+        @get:JsonProperty("a.b")
+        val line: LineLess get() = LineLess(id)
+    }
+
+    data class PartOfPart(val id: String, @JsonAlias("part") val piece: Part? = null)
+    data class Parts(val id: String, val part: List<Part> = emptyList())
+    data class PartKept(val id: String, val part: Part? = null)
+
     private fun completed(type: Class<*>): Manifest =
         SchemaIntrospector(javaClass.classLoader).complete(eventFragment(type))
 
@@ -137,6 +172,10 @@ class ComputedLaterTest {
         Triple(Paid::class.java, "pay.anyOf[kind=\"card\"].line.qty", ".pay.anyOf[0].line: records hold 'line'"),
         // Of the one that stores it, as before: the object within is asked for the field it lost.
         Triple(Paid::class.java, "pay.anyOf[kind=\"cash\"].line.qty", ".pay.anyOf[1].line.qty: records hold 'qty'"),
+        // Of a nullable value's one subtype, where the comparison reports it.
+        Triple(BoxedMaybe::class.java, "pay[1].line.qty", ".pay.anyOf[1][1].line: records hold 'line'"),
+        Triple(BoxedLineMaybe::class.java, "pay[1].line.qty", ".pay.anyOf[1][1].line.qty: records hold 'qty'"),
+        Triple(Dotted::class.java, "a.b.qty", ".a.b: records hold 'a.b'"),
         // Of one that has it no more, whatever another subtype computes by that name.
         Triple(PaidLess::class.java, "pay.anyOf[kind=\"cash\"].line.qty", ".pay.anyOf[1].line: records hold 'line'"),
     ).mapIndexed { index, (type, lost, refusal) ->
@@ -144,6 +183,33 @@ class ComputedLaterTest {
             Service(File(directory, "$index"), type, 1, lost).refused(type).assert()
                 .contains("shop refuses to record 1 change(s)", "events[Noted].schema$refusal", "allowGetters = true")
         }
+    }
+
+    /** The last release removed the object that holds the computed one, so only the build that holds it again can ask. */
+    @TestFactory
+    fun `an object computed now should be asked for in one that the first build holds again`(
+        @TempDir directory: File,
+    ): List<DynamicTest> = listOf(
+        Triple(PartKept::class.java, "part.line.qty", ".part.line: records hold 'line'"),
+        Triple(PartOfPart::class.java, "part.line.qty", ".piece.line: records hold 'line'"),
+        Triple(Parts::class.java, "part[].line.qty", ".part[].line: records hold 'line'"),
+    ).map { (type, lost, refusal) ->
+        dynamicTest(type.simpleName) {
+            Service(File(directory, type.simpleName), Bare::class.java, 1, lost).refused(type).assert()
+                .contains("shop refuses to record 1 change(s)", "events[Noted].schema$refusal")
+        }
+    }
+
+    @Test
+    fun `the refusal should say what the baseline does not, and offer no alias that would be refused`(
+        @TempDir directory: File,
+    ) {
+        Service(File(directory, "computed"), Computes::class.java, 1, "line.qty").refused(Computes::class.java).assert()
+            .contains("unless ${Computes::class.java.name} always computed it: then nothing is lost")
+            .contains("allowGetters = true")
+            .doesNotContain("@JsonAlias")
+        Service(File(directory, "stored"), Stored::class.java, 2).refused(Bare::class.java).assert()
+            .contains("@JsonAlias").doesNotContain("always computed")
     }
 
     @Test
@@ -170,6 +236,8 @@ class ComputedLaterTest {
         @TempDir directory: File,
     ) {
         Service(File(directory, "nothing"), Computes::class.java, 1).record(Computes::class.java)
+        // Computed before and after: what it loses now is told by the two builds themselves.
+        Service(File(directory, "now"), ComputesLine::class.java, 1).record(Computes::class.java)
         val told = Service(File(directory, "told"), Computes::class.java, 2, "line.qty", "lines[].qty")
         told.record(Computes::class.java)
     }
