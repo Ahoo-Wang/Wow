@@ -277,14 +277,25 @@ class WowContainersTest {
         seenAliases.assert().containsExactly("ch1", "ch2")
         cluster.first.assert().isSameAs(first)
         cluster.second.assert().isSameAs(second)
+        cluster.network.assert().isSameAs(network)
         attempts.assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `ClickHouseCluster default node factory configures ch1 and ch2 and cleans up on startup failure`() {
+        val defaultConfigured = ClickHouseCluster.start(
+            startBoth = { _, _ -> },
+            query = { _, sql -> if ("cluster('two_shards'" in sql) "2\n" else "" },
+        )
+        defaultConfigured.first.networkAliases.assert().contains("ch1")
+        defaultConfigured.second.networkAliases.assert().contains("ch2")
+        defaultConfigured.first.network.assert().isSameAs(defaultConfigured.network)
 
         assertThrows<IllegalStateException> {
             ClickHouseCluster.awaitReady(
-                first = first,
-                second = second,
+                first = defaultConfigured.first,
+                second = defaultConfigured.second,
                 query = { _, _ -> error("dns not ready") },
-                sleep = {},
                 maxAttempts = 2,
             )
         }.message.assert().contains("did not become ready after 2 attempts")
@@ -304,6 +315,45 @@ class WowContainersTest {
         verify(exactly = 1) { failFirst.stop() }
         verify(exactly = 1) { failSecond.stop() }
         verify(exactly = 1) { failNetwork.close() }
+    }
+
+    @Test
+    fun `ClickHouseCluster queryHttp posts authenticated SQL and fails on non-200 status`() {
+        var status = 200
+        var body = "2\n"
+        var seenUser: String? = null
+        var seenKey: String? = null
+        var seenSql: String? = null
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            seenUser = exchange.requestHeaders.getFirst("X-ClickHouse-User")
+            seenKey = exchange.requestHeaders.getFirst("X-ClickHouse-Key")
+            seenSql = exchange.requestBody.bufferedReader().readText()
+            val bytes = body.toByteArray()
+            exchange.sendResponseHeaders(status, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val container = object : org.testcontainers.clickhouse.ClickHouseContainer(WowContainers.CLICKHOUSE_IMAGE) {
+                override fun getHttpUrl(): String = "http://127.0.0.1:${server.address.port}/"
+                override fun getUsername(): String = "ch_user"
+                override fun getPassword(): String = "ch_secret"
+            }
+
+            ClickHouseCluster.queryHttp(container, "SELECT 2").assert().isEqualTo("2\n")
+            seenUser.assert().isEqualTo("ch_user")
+            seenKey.assert().isEqualTo("ch_secret")
+            seenSql.assert().isEqualTo("SELECT 2")
+
+            status = 500
+            body = "Code: 60. Unknown table"
+            assertThrows<IllegalStateException> {
+                ClickHouseCluster.queryHttp(container, "SELECT * FROM missing")
+            }.message.assert().contains("ClickHouse query failed (500): Code: 60. Unknown table")
+        } finally {
+            server.stop(0)
+        }
     }
 
     @Suppress("DEPRECATION") // GenericContainer.stop() delegates to the deprecated two-arg ResourceReaper overload.

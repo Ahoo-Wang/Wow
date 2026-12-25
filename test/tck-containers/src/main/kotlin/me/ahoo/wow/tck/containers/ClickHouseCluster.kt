@@ -118,7 +118,7 @@ class ClickHouseCluster internal constructor(
             )
         }
 
-        private fun queryHttp(container: ClickHouseContainer, sql: String): String {
+        internal fun queryHttp(container: ClickHouseContainer, sql: String): String {
             val client = HttpClient.newBuilder().connectTimeout(HTTP_TIMEOUT).build()
             val request = HttpRequest.newBuilder(URI.create(container.httpUrl))
                 .timeout(HTTP_TIMEOUT)
