@@ -166,12 +166,18 @@ class DatasetPolicyLayersWiringTest {
         attributes: Map<String, Any> = emptyMap(),
         exp: Long = Instant.now().epochSecond + 300,
     ): String {
+        val claims = attributes.mapValues { (_, value) ->
+            when (value) {
+                is Iterable<*> -> value.joinToString(",")
+                else -> value
+            }
+        }
         val payload = linkedMapOf<String, Any>(
             "v" to 1,
             "sub" to subject,
             "tenant" to tenant,
             "roles" to roles,
-            "attributes" to attributes,
+            "claims" to claims,
             "auth" to mapOf("exp" to exp),
         )
         val json = WowJson.mapper.writeValueAsString(payload)

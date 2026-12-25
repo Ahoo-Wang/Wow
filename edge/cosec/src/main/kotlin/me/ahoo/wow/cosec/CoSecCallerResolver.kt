@@ -14,7 +14,6 @@
 package me.ahoo.wow.cosec
 
 import me.ahoo.cosec.api.context.SecurityContext
-import me.ahoo.cosec.api.principal.CoSecPrincipal
 import me.ahoo.cosec.webflux.ServerWebExchanges.securityContextOrNull
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
@@ -99,33 +98,22 @@ class CoSecCallerResolver(private val options: CoSecCallerOptions = CoSecCallerO
             return null
         }
         val scope = context.scope
-        val tenantLevel = scope.roles.any { it in options.tenantRoles }
-        val tenantId = tenantOf(context, options.defaultTenant)
-        return Caller(
-            tenantId = tenantId,
-            scope = Scope(
-                ownerId = principal.id.takeUnless { tenantLevel },
-                spaceId = scope.spaceId.trim().ifEmpty { null },
-            ),
-            subject = principal.id,
-            // Even where no edge stands in front: a cross-scope role outside the platform tenant grants nothing.
-            crossScope = tenantId == Caller.PLATFORM_TENANT && scope.roles.any { it in options.crossScopeRoles },
-            attributes = attributesOf(scope.roles, principal) + scope.appId.trim().ifEmpty { null }?.let {
-                mapOf(Caller.APP to listOf(it))
-            }.orEmpty(),
-        )
-    }
-
-    private fun attributesOf(roles: List<String>, principal: CoSecPrincipal): Map<String, List<String>> {
-        val attributes = LinkedHashMap<String, List<String>>()
-        roles.takeIf { it.isNotEmpty() }?.let { attributes[Caller.ROLES] = it.distinct().sorted() }
+        val claims = LinkedHashMap<String, List<String>>()
         principal.attributes.forEach { (key, value) ->
             val values = valuesOf(value)
-            if (key.isNotBlank() && key !in RESERVED && values.isNotEmpty()) {
-                attributes[key] = values
+            if (values.isNotEmpty()) {
+                claims[key] = values
             }
         }
-        return attributes
+        return buildCaller(
+            options = options,
+            rawTenant = context.tenantId,
+            subject = principal.id,
+            rawRoles = scope.roles,
+            rawApp = scope.appId,
+            rawSpace = scope.spaceId,
+            claims = claims,
+        )
     }
 
     companion object {
@@ -162,7 +150,48 @@ class CoSecCallerResolver(private val options: CoSecCallerOptions = CoSecCallerO
 
         /** The Wow tenant of [context]: its CoSec tenant, CoSec's default one being [defaultTenant]. */
         internal fun tenantOf(context: SecurityContext, defaultTenant: String): String =
-            context.tenantId.takeUnless { it == SecurityContext.DEFAULT_TENANT_ID } ?: defaultTenant
+            tenantOf(context.tenantId, defaultTenant)
+
+        internal fun tenantOf(rawTenant: String, defaultTenant: String): String =
+            rawTenant.takeUnless { it == CoSecIdentity.DEFAULT_TENANT } ?: defaultTenant
+
+        internal fun buildCaller(
+            options: CoSecCallerOptions,
+            rawTenant: String,
+            subject: String,
+            rawRoles: Iterable<String>,
+            rawApp: String?,
+            rawSpace: String?,
+            claims: Map<String, List<String>>,
+        ): Caller {
+            val tenantId = tenantOf(rawTenant, options.defaultTenant)
+            val roles = rawRoles.mapNotNull { it.trim().ifEmpty { null } }.distinct().sorted()
+            val app = rawApp?.trim()?.ifEmpty { null }
+            val space = rawSpace?.trim()?.ifEmpty { null }
+            val tenantLevel = roles.any { it in options.tenantRoles }
+            // Even where no edge stands in front: a cross-scope role outside the platform tenant grants nothing.
+            val crossScope = tenantId == Caller.PLATFORM_TENANT && roles.any { it in options.crossScopeRoles }
+            val attributes = LinkedHashMap<String, List<String>>()
+            if (roles.isNotEmpty()) {
+                attributes[Caller.ROLES] = roles
+            }
+            claims.forEach { (key, values) ->
+                if (key.isNotBlank() && key !in RESERVED && values.isNotEmpty()) {
+                    attributes[key] = values
+                }
+            }
+            if (app != null) {
+                attributes[Caller.APP] = listOf(app)
+            }
+            return Caller(
+                tenantId = tenantId,
+                scope = Scope(ownerId = subject.takeUnless { tenantLevel }, spaceId = space),
+                subject = subject,
+                crossScope = crossScope,
+                attributes = attributes,
+                service = false,
+            )
+        }
 
         internal fun valuesOf(value: Any?): List<String> = when (value) {
             null -> emptyList()

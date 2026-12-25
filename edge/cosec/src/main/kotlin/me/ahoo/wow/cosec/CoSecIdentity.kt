@@ -67,7 +67,7 @@ class CoSecIdentity(
             "rid" to UUID.randomUUID().toString(),
         )
         if (attributes.isNotEmpty()) {
-            identity["attributes"] = attributes
+            identity["claims"] = attributes.mapValues { (_, values) -> values.joinToString(",") }
         }
         return Base64.getUrlEncoder().withoutPadding().encodeToString(WowJson.mapper.writeValueAsBytes(identity))
     }

@@ -129,7 +129,7 @@ class AccessResolvePeerDiscoveryTest {
             "sub" to subject,
             "tenant" to "t1",
             "roles" to listOf("analyst"),
-            "attributes" to mapOf("region" to listOf(region)),
+            "claims" to mapOf("region" to region),
             "auth" to mapOf("exp" to Instant.now().epochSecond + 300),
         )
         val json = WowJson.mapper.writeValueAsString(payload)

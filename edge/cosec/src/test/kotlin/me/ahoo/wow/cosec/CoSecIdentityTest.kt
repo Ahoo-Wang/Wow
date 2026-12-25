@@ -81,13 +81,24 @@ class CoSecIdentityTest {
             app = "shop",
             space = "east",
             ttl = Duration.ofMinutes(5),
+            attributes = mapOf(
+                "departments" to listOf("sales", "finance"),
+                "org" to listOf("/acme/east"),
+            ),
         ).header()
+        val raw = WowJson.mapper.readTree(Base64.getUrlDecoder().decode(header))
+        raw.has("claims").assert().isTrue()
+        raw.has("attributes").assert().isFalse()
+
         val identity = IdentityCodec.decode(header)
         identity.tenant.assert().isEqualTo("acme")
         identity.subject.assert().isEqualTo("alice")
         identity.app.assert().isEqualTo("shop")
         identity.space.assert().isEqualTo("east")
         identity.roles.assert().containsExactly("buyer", "auditor")
+        identity.claims.assert().isEqualTo(
+            mapOf("departments" to "sales,finance", "org" to "/acme/east"),
+        )
         identity.credential.method.assert().isEqualTo(Identity.Method.JWT)
         // IDN-44: a person's, which CoSec reads only from auth.kind; without it the credential is a workload's.
         identity.credential.kind.assert().isEqualTo(Identity.Credential.Kind.PERSON)

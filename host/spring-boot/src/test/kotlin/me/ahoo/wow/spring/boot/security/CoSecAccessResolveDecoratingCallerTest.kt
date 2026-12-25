@@ -365,7 +365,7 @@ class CoSecAccessResolveDecoratingCallerTest {
             payload["scope"] = mapOf("app" to app)
         }
         if (attributes.isNotEmpty()) {
-            payload["attributes"] = attributes
+            payload["claims"] = attributes.mapValues { (_, values) -> values.joinToString(",") }
         }
         val bytes = WowJson.mapper.writeValueAsBytes(payload)
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
