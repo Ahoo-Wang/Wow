@@ -25,7 +25,7 @@ Wow 不认证终端用户。登录、令牌、限流、CORS 与对外的 TLS 归
 
 - 公开端口上由谁授权，服务自己配（`CommandAuthorizer`、`ReadAuthorizer`、`ServiceRouteAuthorizer`）；谁能碰整个租户，由解析器说。两样都要写明，不靠默认，见[准则](principles.md)第五条。
 - 执行命令或 `@ServiceRoute` 的 `POST` 必须写明 JSON 类型，没有正文也一样，否则 415。浏览器跨站发请求，不先预检的只有简单类型与没写类型的，防跨站靠的就是这一道。
-- 这一道和三个请求头的 403，只管 Wow 自己的路由。应用另写的路由要自己防跨站；`@RestController` 的方法要了 `Caller` 参数，身份才照公开端口的规矩查。
+- 这一道和三个请求头的 403，只管 Wow 自己的路由。应用另写的路由要自己防跨站；控制器里要了 `Caller` 参数，或过滤器与自定义路由向宿主的 `PublicCallers` 问调用方，身份才照公开端口的规矩查。
 
 ### 系统内部不要凭据，边界是网络
 
@@ -58,6 +58,14 @@ Wow 不认证终端用户。登录、令牌、限流、CORS 与对外的 TLS 归
 - 没取：绑在回环地址就算开发（原来的做法）：边车后面的生产节点、主机名解析成 `127.0.1.1` 的机器都会中招
 - 守住：`HostCallerResolverRequiredTest` `HostResolvedLoopbackTest` `HostTransportTest`
 - 来历：D301 D481 D485 #6972
+
+### 应用代码向 `PublicCallers` 问调用方，不直接调 `CallerResolver`
+
+`CallerResolver` 只做应用实现的端口，本身不拦服务身份、保留前缀、跨租户平台角色或空间不符。应用自己的控制器、`WebFilter` 与自定义路由要认调用方，都向宿主提供的 `PublicCallers`（`callerOf` / `callerOrNull`）问，由 `verifyCaller` 一处守住与 Wow 路由相同的 401/403 规矩；`CallerArgumentResolver` 只是它的适配。`CallerResolver.resolve(exchange)` 扩展不进公开 API。
+
+- 没取：在 `CallerResolver.resolve` 上加 `@OptIn` 标记，会把标记压到每个实现该端口的应用上
+- 守住：`CallerFunnelRules` `PublicCallersParityTest` `PublicCallersTest`
+- 来历：#10499
 
 ### 平台角色只在平台租户里算数
 

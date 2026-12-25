@@ -14,7 +14,6 @@
 package me.ahoo.wow.http.caller
 
 import kotlinx.coroutines.reactor.ReactorContext
-import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
@@ -34,7 +33,7 @@ import reactor.util.context.Context
 import java.util.Optional
 import kotlin.coroutines.coroutineContext
 
-/** [CallerResolver.resolve] on `ServerWebExchange` and [CallerArgumentResolver]. */
+/** [CallerArgumentResolver] adapting [PublicCallers] for WebFlux controller parameters. */
 class CallerArgumentResolverTest {
     private class SampleHandlers {
         fun required(caller: Caller): Caller = caller
@@ -59,21 +58,6 @@ class CallerArgumentResolverTest {
         val request = MockServerHttpRequest.get("/custom/items")
         headers.forEach { (name, value) -> request.header(name, value) }
         return MockServerWebExchange.from(request)
-    }
-
-    @Test
-    fun `CallerResolver resolve with ServerWebExchange delegates headers and exchange attributes`() = runTest {
-        val resolver = CallerResolver { request ->
-            val user = request.headers().firstHeader("X-User") ?: return@CallerResolver null
-            val tenant = request.exchange().attributes["tenant"] as String
-            Caller.of(tenant, Scope(ownerId = user), subject = user)
-        }
-        val ex = exchange("X-User" to "alice").apply { attributes["tenant"] = "acme" }
-        val caller = resolver.resolve(ex)
-        caller.assert().isEqualTo(Caller.of("acme", Scope(ownerId = "alice"), subject = "alice"))
-
-        resolver.resolve(exchange()).assert().isNull()
-        CallerResolver.ANONYMOUS.resolve(exchange()).assert().isEqualTo(Caller.ANONYMOUS)
     }
 
     @Test

@@ -59,8 +59,10 @@ public abstract interface class me/ahoo/wow/http/caller/CallerResolver {
 public final class me/ahoo/wow/http/caller/CallerResolver$Companion {
 }
 
-public final class me/ahoo/wow/http/caller/CallerResolverKt {
-	public static final fun resolve (Lme/ahoo/wow/http/caller/CallerResolver;Lorg/springframework/web/server/ServerWebExchange;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+public final class me/ahoo/wow/http/caller/PublicCallers {
+	public final fun callerOf (Lorg/springframework/web/reactive/function/server/ServerRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun callerOf (Lorg/springframework/web/server/ServerWebExchange;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun callerOrNull (Lorg/springframework/web/server/ServerWebExchange;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class me/ahoo/wow/http/internal/InternalPort {
