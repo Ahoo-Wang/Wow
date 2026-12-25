@@ -34,6 +34,7 @@ import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -52,6 +53,7 @@ internal class CommittedWaitFastPath(
     private val origin: Origin,
     private val executeHere: suspend (AggregateModel<*>, Command<*>, WaitContext?) -> Settlement,
     private val accepted: AcceptedCommands,
+    private val unsettled: UnsettledCommands,
 ) {
     /**
      * Fast path for a local non-streamed wait whose only hop is COMMITTED: no subscription ever signals it, so it
@@ -142,10 +144,16 @@ internal class CommittedWaitFastPath(
     }
 
     /**
-     * Executes [command] detached from any waiter (for ACCEPTED-only plans), retrying transient failures and parking
-     * unrecovered ones as `skipOnly` entries via [accepted] (#10414).
+     * Executes [command] in [scope] and [context], detached from any waiter (for ACCEPTED-only plans), retrying
+     * transient failures and parking unrecovered ones as `skipOnly` entries via [accepted] (#10414). It is [unsettled]
+     * from before this returns, so before its sender is answered, until the last of them ended.
      */
-    suspend fun runDetached(model: AggregateModel<*>, command: Command<*>) {
+    fun launchDetached(
+        model: AggregateModel<*>,
+        command: Command<*>,
+        scope: CoroutineScope,
+        context: CoroutineContext,
+    ) = unsettled.launchRetrying(command, scope, context) {
         accepted.run(model, command) { router.route(model, command, null) { executeHere(model, command, null) } }
     }
 

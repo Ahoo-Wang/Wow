@@ -48,11 +48,19 @@
 
 ### 校验不过，先查这个请求提交过没有
 
-校验会变：日期过了，规则收紧了。提交过的命令再发，答“无效”会让 Saga 的 `@OnRejected` 撤掉已生效的事。四条入口（网关、命令主题、Saga 派生、定时）校验不过时先查请求 ID（只查不占位）；内核会当重复答（`Kernel.retries`）才送去，否则照答“无效”，查不出算故障。更早的拒绝（授权、许可、格式拒收）、转给对端与分片作业不查，见 [10](10-security.md#准入拒绝时不凭请求-id-泄露提交)。查询在车道外读日志，在途未提交的首次尝试看不到（客户端凭 `settlesCommand` 保留 ID，Saga/主题/定时仍作终局）。
+校验会变：日期过了，规则收紧了。提交过的命令再发，答“无效”会让 Saga 的 `@OnRejected` 撤掉已生效的事。四条入口（网关、命令主题、Saga 派生、定时）校验不过时先查请求 ID（只查不占位）；内核会当重复答（`Kernel.retries`）才送去，否则照答“无效”，查不出算故障。更早的拒绝（授权、许可、格式拒收）、转给对端与分片作业不查，见 [10](10-security.md#准入拒绝时不凭请求-id-泄露提交)。在途的见下一节。
 
 - 没取：校验前就查，每条多一次读；挪到去重后，无效命令占车道
 - 守住：`RefusedRetriesTest` `IntakeRefusedRetryTest` `DerivedRefusedRetryTest` `TimerCommandValidationTest`
 - 来历：#10852
+
+### 结果未定的请求再发，送当初准入的命令
+
+首次尝试在途时日志里还没有它，答“无效”，Saga 就先撤掉随后提交的事。所以发出命令的节点记着结果未定的（`UnsettledCommands`）：校验不过、日志里也没有，就送当初准入的，排在首次后面答作重复；首次没提交就照它提交。认谁见 [10](10-security.md#结果未定的命令只认原发送方)。未定的留 5 分钟（够等完再决定），最多 4,096 条。只在内存：换节点、重启后仍答“无效”，命令主题的不记；目标有多个副本时，`context.call` 重试多半落到另一个副本，也是。
+
+- 没取：内部调用方不把“无效”当终局，真无效的永不了结；跨节点问，要新的集群调用，没定 ID 的创建也不知问谁
+- 守住：`UnsettledCommandsTest` `UnsettledRetriesTest` `DerivedUnsettledRetryTest` `IntakeUnsettledRetryTest` `TimerUnsettledRetryTest`
+- 来历：#11058
 
 ### 转换换了结果，先查这个输入提交过没有
 

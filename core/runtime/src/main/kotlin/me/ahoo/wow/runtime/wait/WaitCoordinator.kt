@@ -118,12 +118,13 @@ class WaitCoordinator(
     private val registry: WaitRegistry,
     private val directory: SubscriptionDirectory,
     private val signals: SignalSender,
-    origin: Origin,
+    /** This node, as wait contexts name it: its service and node id, never its internal address (#7856). */
+    val origin: Origin,
     /** The tuning of the waits started here. */
     val options: WaitOptions = WaitOptions(),
     internal val clock: Clock = Clock.systemUTC(),
     private val waitIds: () -> String = GlobalIdGenerator.UUID_V7::next,
-    private val router: CommandRouter = CommandRouter.LOCAL,
+    router: CommandRouter = CommandRouter.LOCAL,
     private val executionContext: CoroutineContext = Dispatchers.Default,
     /** The topic router of the context's types configured for it; none by default. */
     private val topicRouter: TopicRouter? = null,
@@ -137,23 +138,24 @@ class WaitCoordinator(
     /** Where the commands of [stream] execute, apart from their waits. */
     private val executions = CoroutineScope(SupervisorJob() + executionContext)
 
-    /** This node, as wait contexts name it: its service and node id, never its internal address (#7856). */
-    val origin: Origin = origin
-
     /** What this node answers for a command it runs itself. */
     private val local = LocalExecution(executor, directory, observer, clock) { origin }
+
+    /** The commands sent from here whose outcome is not known yet; every one goes through [routing]. */
+    internal val unsettled = UnsettledCommands(clock)
+    private val routing = unsettled.remembering(router)
 
     /** The sends of the commands a command topic takes, within their waits' deadlines. */
     private val relayed = RelayedSends(clock, executions, registry, options.maxRegistered, observer)
 
     /** The commands that inherit a wait instead of starting one, run in `executions`. */
     private val inherited =
-        InheritedWaits(router, local, signals, directory, deadlines, options, clock, observer, executions)
+        InheritedWaits(routing, local, signals, directory, deadlines, options, clock, observer, executions)
 
     /** Fast path for local COMMITTED-only waits and detached ACCEPTED executions. */
     private val committedFastPath = CommittedWaitFastPath(
         registry,
-        router,
+        routing,
         options,
         clock,
         observer,
@@ -162,12 +164,11 @@ class WaitCoordinator(
         origin,
         ::executeHere,
         accepted,
+        unsettled,
     )
 
     /** Wakes sleeping detached retries and ledger waits during node shutdown. */
-    internal fun stopDetached() {
-        accepted.stop()
-    }
+    internal fun stopDetached() = accepted.stop()
 
     /**
      * The commands executing, or sent to a command topic, in this coordinator's scope, their waits ended or not; of the
@@ -191,9 +192,7 @@ class WaitCoordinator(
     }
 
     /** Cancels what still executes in this coordinator's scope; a stopping node calls it after [join]. */
-    fun close() {
-        executions.cancel()
-    }
+    fun close() = executions.cancel()
 
     /**
      * Executes [command] on [model]'s aggregate and returns the result it ends its wait with: the last one [stream]
@@ -462,7 +461,7 @@ class WaitCoordinator(
         val topic = topicRouter?.takeIf { it.routes(command.ref.type) }
         if (topic == null) {
             // In the admission's trace, which the detached execution continues.
-            scope.launch(currentCoroutineContext().traceContext) { committedFastPath.runDetached(model, command) }
+            committedFastPath.launchDetached(model, command, scope, currentCoroutineContext().traceContext)
             return reachedResult(command, function, hop, clock.millis())
         }
         val deadline = clock.millis() + minOf(command.wait.timeout, options.maxTimeout).inWholeMilliseconds
@@ -542,7 +541,7 @@ class WaitCoordinator(
             } else if (wait.deadline <= clock.millis()) {
                 committedFastPath.notStarted(model, command)
             } else {
-                router.route(model, command, wait) { executeHere(model, command, wait) }
+                routing.route(model, command, wait) { executeHere(model, command, wait) }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

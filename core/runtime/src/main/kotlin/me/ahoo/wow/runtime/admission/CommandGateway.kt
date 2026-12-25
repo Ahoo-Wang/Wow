@@ -142,7 +142,7 @@ import kotlin.time.Duration
  * 6. Validate the [CommandCandidate] with [validators]: their violations, together, are [FrameworkCodes.COMMAND_INVALID].
  *    A request that may have been sent before, under the request id it names, is looked up in [committed] first: one that
  *    committed, which the kernel would answer as its duplicate, is no refused command but that commit's retry, and goes
- *    on to be answered by it (#10852, [RefusedRetries]).
+ *    on to be answered by it (#10852, [RefusedRetries]); one still in flight goes on as it was admitted (#11058).
  * 7. Give a creation that names no aggregate its id: the id of the aggregate its request id already created in
  *    [committed], within the caller's scope, else a new one from [ids]' generator of the aggregate type, so a retry
  *    keeps it ([CreationIds]). Admission reads a store for a request here and in steps 5 and 6 alone, each at most once
@@ -652,7 +652,7 @@ class CommandGateway @InternalWowApi constructor(
             return when (val retry = refusedRetries.of(command.model, drafted, coordinator)) {
                 null -> refused
                 is RefusedRetry.Voided -> facts.refuse(retry.error.code, retry.error.message)
-                is RefusedRetry.Committed -> {
+                is RefusedRetry.Admitted -> {
                     facts.ref = retry.command.ref
                     Admission.Admitted(command.model, retry.command, facts.transformedFrom, call)
                 }

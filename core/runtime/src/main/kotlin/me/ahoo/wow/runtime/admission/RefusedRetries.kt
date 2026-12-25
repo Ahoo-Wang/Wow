@@ -28,9 +28,9 @@ import me.ahoo.wow.spi.log.RequestLookup
 
 /**
  * What admission finds of a command its validators refuse, before it answers the refusal (#10852): a request that
- * committed is sent again, once a validator refuses its body: a rule of the time (`@Future`), or one a release
- * tightened. "Refused" is then false, and its sender acts on it: a saga's `@OnRejected` handler undoes what stands, a
- * client that takes a new request id commits twice. So [CommandGateway] (a request's command and a `context.call`'s) and
+ * committed, or may commit still (#11058), is sent again, once a validator refuses its body: a rule of the time
+ * (`@Future`), or one a release tightened. "Refused" is then false, or will be, and its sender acts on it: a saga's
+ * `@OnRejected` handler undoes what stands, a client that takes a new request id commits twice. So [CommandGateway] (a request's command and a `context.call`'s) and
  * [ServiceCommandAdmission] (a command from the command topic, a saga's and a timer's) ask here, each once.
  *
  * 1. The request is looked up where an append of the command would meet its key: in the partition of the aggregate it
@@ -42,11 +42,19 @@ import me.ahoo.wow.spi.log.RequestLookup
  *    goes on, to the aggregate its request created when it names none, and the kernel answers it. Any other keeps the
  *    validators' refusal, word for word what an unused request id gets: it tells no caller of another's commit.
  * 3. A request that was voided is refused for good, as every attempt of it is ([CreationIds.voided]).
+ * 4. One the log does not hold may be in flight still: the lookup reads the log outside the aggregate's lane. When this
+ *    node admitted the very same command before and its outcome is not known ([WaitCoordinator.unsettled]), that
+ *    command goes on, its body the one admitted then, not the one refused now. It waits in the lane behind the first
+ *    attempt, whose duplicate it is, or commits what was admitted when that attempt committed nothing. Another
+ *    sender's, or another command's, finds nothing there, and keeps the refusal, as in 2.
  *
- * A lookup that fails is thrown, never answered as the refusal: whether the request committed is not known. The lookup
- * reads the log outside the aggregate's lane, so a first attempt that is still in flight has not yet committed and is
- * not seen here; outside clients keep the request id until `settlesCommand` is true, while sagas, intake, and timers
- * still take a validator's refusal while the first attempt is in flight as final.
+ * A lookup that fails is thrown, never answered as the refusal: whether the request committed is not known. What is in
+ * flight is known to the node that sent it alone, and for a time ([me.ahoo.wow.runtime.wait.UnsettledCommands]): a
+ * retry on another node, or after a restart, is refused while the first attempt is in flight. Outside clients keep the
+ * request id until `settlesCommand` is true; a saga, an intake and a timer whose partition moved between the two
+ * attempts take that refusal as final. So does the saga of another service whose `context.call` was not answered in
+ * time, where this service has several replicas: its next attempt goes to another of them, which knows nothing of the
+ * first, and its `@OnRejected` handler runs though the first may commit still.
  *
  * Admission asks here for its validators' refusals alone; what a transformer makes of a request, a refusal too, is
  * [TransformedRetries]' to look up, which finds a request here that a transformer sent elsewhere before. What admission
@@ -69,12 +77,14 @@ internal class RefusedRetries(private val creations: CreationIds) {
         }
         val owned = !command.ref.isAssigned && model.idSource == AggregateIdSource.OWNER
         val sent = (if (owned) AdmissionIdentity.toItsOwners(command) else command) ?: return null
+        // Before the log is read: an attempt that settles between the two is in the log by then.
+        val unsettled = coordinator.unsettled.admitted(sent)
         return when (val held = findOrUnknown { creations.find(sent.ref, sent.requestId) }) {
-            null -> null
+            null -> unsettled?.let { RefusedRetry.Admitted(it) }
             RequestLookup.Voided -> RefusedRetry.Voided(CreationIds.voided(sent.requestId))
             is EventStreamRecord -> {
                 val retry = if (sent.ref.isAssigned) sent else sent.copyWith(ref = held.ref, assigned = true)
-                if (coordinator.executor.retries(model, retry, held)) RefusedRetry.Committed(retry) else null
+                if (coordinator.executor.retries(model, retry, held)) RefusedRetry.Admitted(retry) else null
             }
         }
     }
@@ -100,8 +110,12 @@ internal suspend fun findOrUnknown(find: suspend () -> RequestLookup?): RequestL
 
 /** What a command its validators refuse is, when its request was used before ([RefusedRetries.of]). */
 internal sealed interface RefusedRetry<out C : Any> {
-    /** The retry of a request that committed: [command], to the aggregate it committed on, which the kernel answers. */
-    class Committed<C : Any>(val command: Command<C>) : RefusedRetry<C>
+    /**
+     * The retry of a request that was admitted before: [command], for the kernel to answer, sent as it is, neither
+     * validated nor given an id again. It goes to the aggregate its request committed on, or is the command admitted
+     * then, whose outcome is not known.
+     */
+    class Admitted<C : Any>(val command: Command<C>) : RefusedRetry<C>
 
     /** An attempt of a request that was voided, refused with [error]. */
     class Voided(val error: ErrorInfo) : RefusedRetry<Nothing>
