@@ -241,23 +241,23 @@ class MongoEventLog(
      * [MongoLogAccess.verifyWalkGrant]), and a listed collection of such a type that differs ([MongoLogCollections.ensureServed]).
      */
     fun createSchema() {
+        MongoFormat.checkRecorded(database, countersName, FORMAT)
+        MongoFormat.checkRecorded(database, REGISTRY, FORMAT)
         val existingIds = counters.find().projection(Projections.include(ID))
             .mapTo(HashSet()) { it.getInteger(ID) }
         val missing = (0 until partitions).filter { it !in existingIds }
-        // A log without counters, with missing counters, or without its partition-count marker is told apart from a
-        // fresh or smaller log before anything is written or answered with a missing-format ddl refusal (#8736, #11102,
-        // #11108). A healthy log whose counters and partition-count marker are present never lists the catalog.
+        // Tell a damaged log apart from a fresh or smaller one before writing or raising a missing-format ddl refusal
+        // (#8736, #11102, #11108). A healthy log whose counters and partition-count marker exist never lists the catalog.
         val recordedCount = if (existingIds.isEmpty()) {
             collections.checkNoSurvivingEntries(counters)
             null
         } else {
             collections.recordedPartitionsOrNull().also { marker ->
-                collections.checkNoSurvivingEntries(
-                    counters,
-                    missing,
-                    beyond = partitions.takeIf { marker == null },
-                    existing = existingIds,
-                )
+                val top = if (marker == null) maxOf(partitions, existingIds.max() + 1) else partitions
+                val gaps = if (top == partitions) missing else (0 until top).filter { it !in existingIds }
+                if (marker != null || top == partitions || gaps.isNotEmpty()) {
+                    collections.checkNoSurvivingEntries(counters, gaps, beyond = top.takeIf { marker == null })
+                }
             }
         }
         MongoFormat.claim(database, countersName, FORMAT, ddl)
@@ -265,7 +265,7 @@ class MongoEventLog(
         // Every step is idempotent, so nodes creating a new log at once all succeed. The partition count
         // is recorded before any counter, so a node that finds counters also finds the count the log was created with
         // and refuses another one before it adds a counter.
-        val count = if (existingIds.isNotEmpty()) maxOf(existingIds.size, existingIds.max() + 1) else partitions
+        val count = if (existingIds.isNotEmpty()) existingIds.max() + 1 else partitions
         val recorded = recordedCount ?: if (count != partitions) count else collections.recordedPartitions(count)
         check(recorded == partitions) {
             "The log of $context has $recorded partitions, not $partitions: changing it is a repartition."

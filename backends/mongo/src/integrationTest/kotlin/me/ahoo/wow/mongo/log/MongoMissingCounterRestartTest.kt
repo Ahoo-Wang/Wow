@@ -22,6 +22,7 @@ import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.Partitioner
+import org.bson.Document
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -231,7 +232,14 @@ class MongoMissingCounterRestartTest : MongoLogFixtures() {
         before.keys.assert().isEqualTo(setOf(0))
 
         Ddl.entries.forEach { ddl ->
-            refusedStart(type.context, ddl, collectionOf(type), "partition 1", partitions = 1)
+            refusedStart(
+                type.context,
+                ddl,
+                collectionOf(type),
+                "partition 1",
+                partitions = 1,
+                refusal = "refusing to start with 1 partitions",
+            )
             registry().find(Filters.eq("_id", marker(type.context))).first().assert().describedAs("$ddl").isNull()
         }
         sequences(type.context).assert().isEqualTo(before)
@@ -250,10 +258,58 @@ class MongoMissingCounterRestartTest : MongoLogFixtures() {
         db.getCollection(countersCollection(type.context)).deleteOne(Filters.eq("_id", 1)).deletedCount.assert().isOne()
 
         listOf(Ddl.VALIDATE, Ddl.NONE, Ddl.AUTO).forEach { ddl ->
-            refusedStart(type.context, ddl, collectionOf(type), "partition 1", partitions = 1, database = database)
+            refusedStart(
+                type.context,
+                ddl,
+                collectionOf(type),
+                "partition 1",
+                partitions = 1,
+                database = database,
+                refusal = "refusing to start with 1 partitions",
+            )
             db.getCollection(MongoEventLog.REGISTRY).find(Filters.eq("_id", marker(type.context))).first()
                 .assert().describedAs("$ddl").isNull()
         }
+    }
+
+    @Test
+    fun `start with intact counters and lost marker refuses a lower partition count as repartition`() {
+        val type = AggregateType(MongoLogFixture.newContext("intact-no-marker"), ORDER)
+        MongoLogFixture.log(4, type.context)
+        registry().deleteOne(Filters.eq("_id", marker(type.context))).deletedCount.assert().isOne()
+
+        val restarted = MongoEventLog(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context, 2)
+        assertThrows<IllegalStateException> { restarted.createSchema() }.message.assert()
+            .contains(type.context, "4 partitions, not 2")
+        registry().find(Filters.eq("_id", marker(type.context))).first().assert().isNull()
+    }
+
+    @Test
+    fun `start checks recorded format of counters and registry before reading them`() {
+        val database = MongoLogFixture.newContext("future_fmt")
+        val db = MongoLogFixture.client.getDatabase(database)
+        val countersOnly = MongoLogFixture.newContext("future-ctrs")
+        MongoEventLog(MongoLogFixture.client, database, countersOnly, 1).createSchema()
+        val countersName = countersCollection(countersOnly)
+        db.getCollection(MongoFormat.COLLECTION).replaceOne(
+            Filters.eq("_id", countersName),
+            Document("_id", countersName).append("version", MongoEventLog.FORMAT + 1),
+        )
+        assertThrows<IllegalStateException> {
+            MongoEventLog(MongoLogFixture.client, database, countersOnly, 1).createSchema()
+        }.message.assert().contains("$countersName is stored in format 2")
+
+        val registryFuture = MongoLogFixture.newContext("future-reg")
+        val registryDb = MongoLogFixture.newContext("future_reg_db")
+        val regDb = MongoLogFixture.client.getDatabase(registryDb)
+        MongoEventLog(MongoLogFixture.client, registryDb, registryFuture, 1).createSchema()
+        regDb.getCollection(MongoFormat.COLLECTION).replaceOne(
+            Filters.eq("_id", MongoEventLog.REGISTRY),
+            Document("_id", MongoEventLog.REGISTRY).append("version", MongoEventLog.FORMAT + 1),
+        )
+        assertThrows<IllegalStateException> {
+            MongoEventLog(MongoLogFixture.client, registryDb, registryFuture, 1).createSchema()
+        }.message.assert().contains("${MongoEventLog.REGISTRY} is stored in format 2")
     }
 
     @Test
@@ -376,11 +432,12 @@ class MongoMissingCounterRestartTest : MongoLogFixtures() {
         said: String,
         partitions: Int = 1,
         database: String = MongoLogFixture.DATABASE,
+        refusal: String = "refusing to recreate the counter at sequence 0",
     ) {
         val options = MongoEventLogOptions(ddl = ddl)
         val log = MongoEventLog(MongoLogFixture.client, database, context, partitions, options = options)
         assertThrows<IllegalStateException>("$context under $ddl") { log.createSchema() }.message.assert()
-            .contains(context, collection, said, "refusing to recreate the counter at sequence 0")
+            .contains(context, collection, said, refusal)
             .doesNotContain("ddl auto")
     }
 

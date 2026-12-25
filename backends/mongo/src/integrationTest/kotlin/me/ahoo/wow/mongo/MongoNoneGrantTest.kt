@@ -112,13 +112,45 @@ class MongoNoneGrantTest {
             fun refusal(): String =
                 assertThrows<IllegalStateException> { log(client, database.name, Ddl.NONE, partitions = 1) }.message!!
 
-            refusal().assert().contains(CONTEXT, counters, "code 13, Unauthorized", "listCollections")
+            refusal().assert()
+                .contains(CONTEXT, counters, MongoEventLog.REGISTRY, "code 13, Unauthorized", "listCollections")
+                .contains("refusing to start with 1 partitions")
+                .doesNotContain("lacks partition counters")
             database.change("grantPrivilegesToRole", "", "listCollections")
-            refusal().assert().contains(CONTEXT, counters, "partition 1", collection, "sequence 1")
+            refusal().assert()
+                .contains(CONTEXT, counters, "partition 1", collection, "sequence 1")
+                .contains("refusing to start with 1 partitions")
             database.change("revokePrivilegesFromRole", collection, "find")
-            refusal().assert().contains(CONTEXT, counters, "code 13, Unauthorized", "find on $collection")
+            refusal().assert()
+                .contains(CONTEXT, counters, MongoEventLog.REGISTRY, "code 13, Unauthorized", "find on $collection")
+                .contains("refusing to start with 1 partitions")
 
             database.getCollection(MongoEventLog.REGISTRY).find(Document("_id", marker)).first().assert().isNull()
+        }
+
+    @Test
+    fun `a start with intact counters and a missing partition marker checks grants only when counts match`() =
+        withAccount("wow_none_grant_marker", partitions = 4) { database, client ->
+            val counters = MongoNames.of(MongoEventLog.PARTITIONS_PREFIX, CONTEXT)
+            val marker = "$counters${MongoEventLog.PARTITIONS_MARKER}"
+            database.getCollection(MongoEventLog.REGISTRY).deleteOne(Document("_id", marker)).deletedCount.assert()
+                .isOne()
+
+            // Intact counters {0..3} with a misconfigured lower count refuse as repartition without listCollections.
+            assertThrows<IllegalStateException> { log(client, database.name, Ddl.NONE, partitions = 2) }.message!!
+                .assert().contains(CONTEXT, "4 partitions, not 2")
+            database.getCollection(MongoEventLog.REGISTRY).find(Document("_id", marker)).first().assert().isNull()
+
+            // Matching count with only the marker missing still checks beyond 4 and needs listCollections first.
+            assertThrows<IllegalStateException> { log(client, database.name, Ddl.NONE, partitions = 4) }.message!!
+                .assert()
+                .contains(CONTEXT, counters, MongoEventLog.REGISTRY, "code 13, Unauthorized", "listCollections")
+                .contains("refusing to start with 4 partitions")
+                .doesNotContain("lacks partition counters")
+            database.change("grantPrivilegesToRole", "", "listCollections")
+            log(client, database.name, Ddl.NONE, partitions = 4)
+            database.getCollection(MongoEventLog.REGISTRY).find(Document("_id", marker)).first()!!
+                .getInteger(MongoEventLog.PARTITIONS).assert().isEqualTo(4)
         }
 
     /** Runs [block] with the database [name], as root has it, and the client of its account. */
