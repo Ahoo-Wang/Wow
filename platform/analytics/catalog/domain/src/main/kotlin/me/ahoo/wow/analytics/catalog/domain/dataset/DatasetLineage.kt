@@ -124,23 +124,26 @@ internal object DatasetLineage {
     }
 
     /**
-     * Checks [ref] against [source] and records any problem into [problems]. A column physically present on a Wow
-     * table but not listed by its adopted `wow_catalog` row is recorded as a hard refusal (not an absence) so an
-     * existing dataset reading that column stops serving immediately.
+     * Checks [ref] against [source] and returns a [Resolution.Refused], or null when valid. A column physically
+     * present on a Wow table but not listed by its adopted `wow_catalog` row is a hard refusal (`absent = false`) so
+     * an existing dataset reading that column stops serving immediately.
      */
+    fun refusal(source: SourceState, ref: DatasetExpression.Ref, prefix: String): Resolution.Refused? {
+        val message = problem(source, ref) ?: return null
+        val present = source.columns.any { it.name == ref.column }
+        val unlistedWow = present && source.kind == SourceKind.WOW && !isDescribed(source, ref.column)
+        return Resolution.Refused("$prefix: $message", absent = !unlistedWow)
+    }
+
+    /** Checks [ref] against [source] and records any refusal into [problems]. */
     fun recordProblem(
         problems: DatasetProblems,
         source: SourceState,
         ref: DatasetExpression.Ref,
         prefix: String,
     ): Boolean {
-        val message = problem(source, ref) ?: return false
-        val present = source.columns.any { it.name == ref.column }
-        if (present && source.kind == SourceKind.WOW && !isDescribed(source, ref.column)) {
-            problems += "$prefix: $message"
-        } else {
-            problems.absent("$prefix: $message")
-        }
+        val refused = refusal(source, ref, prefix) ?: return false
+        problems.record(refused)
         return true
     }
 

@@ -425,9 +425,9 @@ internal object DatasetRollupBinder {
             when {
                 innerScope.relationOf(ref.alias) != null -> {
                     when (val outcome = innerScope.resolve(ref, innerVisible, what)) {
-                        is Resolution.Value -> Unit
+                        Resolution.Value -> Unit
                         is Resolution.Refused -> {
-                            if (outcome.absent) problems.absent(outcome.problem) else problems += outcome.problem
+                            problems.record(outcome)
                             ok = false
                         }
                         Resolution.Unbound -> ok = false
@@ -475,9 +475,9 @@ internal object DatasetRollupBinder {
             return null
         }
         return when (val outcome = innerScope.resolve(expr, innerVisible, what)) {
-            is Resolution.Value -> expr
+            Resolution.Value -> expr
             is Resolution.Refused -> {
-                if (outcome.absent) problems.absent(outcome.problem) else problems += outcome.problem
+                problems.record(outcome)
                 null
             }
             Resolution.Unbound -> null

@@ -333,6 +333,9 @@ class RelationScopeTest {
         val scope = partialScope()
         val visible = setOf("o", "item")
 
+        scope.resolve(DatasetExpression.Ref("o", "aggregate_id"), visible, "The column x")
+            .assert().isEqualTo(Resolution.Value)
+
         val unknown = scope.resolve(DatasetExpression.Ref("ghost", "id"), visible, "The column x") as Resolution.Refused
         unknown.absent.assert().isFalse()
         unknown.problem.assert().contains("not an alias of the sources")

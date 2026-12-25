@@ -13,9 +13,7 @@
 
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
-import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourcePathType
-import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 
 /**
  * Typed JSON extraction SQL rendering and join-key empty-string guards (`nullIf(..., '')`) over a [RelationScope].
@@ -148,8 +146,4 @@ internal object DatasetJsonExtraction {
             is Relation.Table -> ref.path.isNotEmpty() && !DatasetValueTypes.isJson(scope.physicalType(rel.source, ref.column))
             is Relation.Totals, null -> false
         }
-
-    /** Delegates to [DatasetTypedReads.allDeclaredPathColumnsOf]. */
-    fun allDeclaredPathColumnsOf(id: String, state: SourceState?): List<SourceColumn> =
-        DatasetTypedReads.allDeclaredPathColumnsOf(id, state)
 }

@@ -18,7 +18,6 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
-import me.ahoo.wow.analytics.catalog.api.source.SourceKind
 
 /** A relation addressable by alias inside a dataset or subquery scope: a table, an unnest, or a rollup. */
 internal sealed interface Relation {
@@ -38,7 +37,6 @@ internal data class Origin(
     val source: BoundSource,
     val ref: DatasetExpression.Ref,
     val exact: Boolean,
-    val depth: Int,
 )
 
 /** A reference resolved against a [RelationScope], carrying its relation, origins, type, nullability, and lineage. */
@@ -54,7 +52,7 @@ internal class ResolvedRef(
 
 /** The outcome of resolving a single [DatasetExpression.Ref] against a [RelationScope]. */
 internal sealed interface Resolution {
-    data class Value(val value: ResolvedRef) : Resolution
+    data object Value : Resolution
 
     data class Refused(val problem: String, val absent: Boolean) : Resolution
 
@@ -63,8 +61,9 @@ internal sealed interface Resolution {
 }
 
 /**
- * Single source of truth for alias -> [Relation] dispatch across binding, typing, lineage, and SQL compilation.
- * Replaces ad-hoc `(aliases, unnests, rollups)` lookups and synthetic [BoundDataset] instances.
+ * Single source of truth for alias -> [Relation] dispatch across binding, typing, lineage, and SQL compilation:
+ * resolves table, unnest, and rollup aliases to their origins, ClickHouse types, nullability, sensitivity, and
+ * aggregate references in one place.
  */
 internal class RelationScope private constructor(
     private val relations: Map<String, Relation>,
@@ -112,9 +111,8 @@ internal class RelationScope private constructor(
                 relation.unnest.depth,
                 ref,
                 what,
-                relation
             )
-            is Relation.Table -> checkOrigin(relation.source, ref, 0, ref, what, relation)
+            is Relation.Table -> checkOrigin(relation.source, ref, 0, ref, what)
             is Relation.Totals -> when {
                 ref.path.isNotEmpty() ->
                     Resolution.Refused("$what reads $ref: rollup column ${ref.column} has no sub-path.", absent = false)
@@ -122,7 +120,7 @@ internal class RelationScope private constructor(
                     "$what reads $ref: ${ref.column} is not an output of rollup ${relation.rollup.alias}.",
                     absent = false,
                 )
-                else -> Resolution.Value(buildResolved(ref, relation))
+                else -> Resolution.Value
             }
         }
     }
@@ -137,9 +135,9 @@ internal class RelationScope private constructor(
         var resolved = true
         expression.refs().forEach { ref ->
             when (val outcome = resolve(ref, visible, what)) {
-                is Resolution.Value -> Unit
+                Resolution.Value -> Unit
                 is Resolution.Refused -> {
-                    if (outcome.absent) problems.absent(outcome.problem) else problems += outcome.problem
+                    problems.record(outcome)
                     resolved = false
                 }
                 Resolution.Unbound -> resolved = false
@@ -199,26 +197,18 @@ internal class RelationScope private constructor(
     /** Underlying source origins of [ref] without resolving its warehouse column type. */
     fun originsOf(ref: DatasetExpression.Ref): List<Origin> = originsOf(ref, relations.getValue(ref.alias))
 
-    @Suppress("LongParameterList")
     private fun checkOrigin(
         source: BoundSource,
         target: DatasetExpression.Ref,
         depth: Int,
         shown: DatasetExpression.Ref,
         what: String,
-        relation: Relation,
     ): Resolution {
-        val message = DatasetLineage.problem(source.state, target)
-        if (message != null) {
-            val present = source.state.columns.any { it.name == target.column }
-            val unlistedWow = present && source.state.kind == SourceKind.WOW &&
-                !DatasetLineage.isDescribed(source.state, target.column)
-            return Resolution.Refused("$what reads $shown: $message", absent = !unlistedWow)
-        }
+        DatasetLineage.refusal(source.state, target, "$what reads $shown")?.let { return it }
         DatasetPathTypes.refDepthProblem(source.state, target, depth, what, shown)?.let {
             return Resolution.Refused(it, absent = false)
         }
-        return Resolution.Value(buildResolved(shown, relation))
+        return Resolution.Value
     }
 
     private fun resolveKnown(ref: DatasetExpression.Ref): ResolvedRef? {
@@ -250,24 +240,15 @@ internal class RelationScope private constructor(
     }
 
     private fun originsOf(ref: DatasetExpression.Ref, relation: Relation): List<Origin> = when (relation) {
-        is Relation.Table -> listOf(Origin(relation.source, ref, exact = true, depth = 0))
-        is Relation.Elements -> listOf(
-            Origin(relation.source, relation.unnest.expand(ref), exact = true, depth = relation.unnest.depth),
-        )
+        is Relation.Table -> listOf(Origin(relation.source, ref, exact = true))
+        is Relation.Elements -> listOf(Origin(relation.source, relation.unnest.expand(ref), exact = true))
         is Relation.Totals -> {
             val rollup = relation.rollup
             val key = rollup.keyByName(ref.column)
             val metric = rollup.metricByName(ref.column)
             when {
-                key != null -> listOf(
-                    Origin(
-                        source = rollup.source,
-                        ref = key.expandedRef,
-                        exact = true,
-                        depth = rollup.unnestsByAlias[key.ref.alias]?.depth ?: 0,
-                    ),
-                )
-                metric != null -> metric.expandedRefs.map { Origin(rollup.source, it, exact = false, depth = 0) }
+                key != null -> listOf(Origin(rollup.source, key.expandedRef, exact = true))
+                metric != null -> metric.expandedRefs.map { Origin(rollup.source, it, exact = false) }
                 else -> emptyList()
             }
         }

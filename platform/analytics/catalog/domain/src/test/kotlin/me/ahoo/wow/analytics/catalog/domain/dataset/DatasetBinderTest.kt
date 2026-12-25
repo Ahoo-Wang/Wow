@@ -385,7 +385,7 @@ class DatasetBinderTest {
     }
 
     @Test
-    fun `governed source with physical access columns but missing access_attributes metadata emits actionable diagnostic`() {
+    fun `governed source with missing access_attributes or missing physical access columns emits the right refusal`() {
         fun governedMembers(
             extraColumns: List<SourceColumn>,
             accessAttributes: List<me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute> = emptyList(),
@@ -433,7 +433,8 @@ class DatasetBinderTest {
             columns = listOf(DatasetColumn("id", from = "m.id")),
         )
 
-        // Case 1: Physical access / access_* columns exist, but owning service has not synced access_attributes yet.
+        // Case 1: Physical access / access_* columns exist, but wow_catalog has no access_attributes metadata:
+        // falls through to the owning-service refusal.
         val missingMetadata = governedMembers(
             extraColumns = listOf(
                 SourceColumn("access", "String"),

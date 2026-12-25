@@ -203,9 +203,8 @@ object DatasetCompiler {
                 join.preUnnested.forEach { appendUnnestsFor(it) }
             }
             if (dataset.filters.isNotEmpty()) {
-                append(
-                    "\nWHERE "
-                ).append(dataset.filters.joinToString(" AND ") { "(${expression(it, relationScope)})" })
+                val where = dataset.filters.joinToString(" AND ") { "(${expression(it, relationScope)})" }
+                append("\nWHERE ").append(where)
             }
             if (dataset.joins.any { it.kind == DatasetJoinKind.LEFT }) {
                 append("\nSETTINGS join_use_nulls = 1")
