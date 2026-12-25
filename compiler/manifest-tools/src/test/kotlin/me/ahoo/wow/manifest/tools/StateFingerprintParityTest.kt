@@ -148,6 +148,22 @@ class StateFingerprintParityTest {
             .isEqualTo(StateJson.fingerprint(Boxed::class.java))
     }
 
+    class PaymentList : ArrayList<Payment>()
+    class HoldsPaymentList(val payments: PaymentList)
+
+    /** A parameterless container subclass (#11050) reports the same polymorphic element type ids in both. */
+    @Test
+    fun `a parameterless list subclass over a polymorphic element agrees in both`() {
+        val manifest = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(HoldsPaymentList::class.java))
+        val ids = discriminators(HoldsPaymentList::class.java, "payments", "kind")
+        val shape = StateJson.shape(HoldsPaymentList::class.java)
+            .removeSurrounding("{payments:${PaymentList::class.java.name}<", ">}")
+        Shape.of(shape).typeId.assert().isEqualTo("kind")
+        Shape.of(shape).ids.assert().containsExactlyInAnyOrderElementsOf(ids)
+        manifest.contexts.single().aggregates.single().state.fingerprint.assert()
+            .isEqualTo(StateJson.fingerprint(HoldsPaymentList::class.java))
+    }
+
     /** Jackson also finds the subclass this sealed type does not list. */
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
     @JsonSubTypes(JsonSubTypes.Type(Partial.Listed::class, name = "listed"))

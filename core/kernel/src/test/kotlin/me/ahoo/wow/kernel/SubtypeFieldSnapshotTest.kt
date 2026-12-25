@@ -15,6 +15,7 @@ package me.ahoo.wow.kernel
 
 import com.fasterxml.jackson.annotation.JsonEnumDefaultValue
 import com.fasterxml.jackson.annotation.JsonFormat
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
@@ -263,10 +264,65 @@ class SubtypeFieldSnapshotTest {
         order({ Order() }, { Paid(Card("1", it.coupon)) }, { payment = it.payment }, { it.payment }),
     )
 
+    /** A concrete container subclass with no type arguments of its own (#11050). */
+    class CardLines : ArrayList<Card>()
+
+    class LinesOrder {
+        var lines: CardLines = CardLines()
+    }
+
+    abstract class CardWithoutCoupon {
+        @get:JsonIgnore
+        abstract val coupon: String?
+    }
+
     /** #11157: the subtype is held by a value class, in a list. */
     @Test
     fun `a snapshot is discarded for a field its subtype within a value class in a list lacks`() =
         goesOnFromItsOwnAlone(oldTenderOrder(), tenderOrder())
+
+    /** #11050: the element class gains an omitted-at-default field behind a parameterless list subclass. */
+    @Test
+    fun `a snapshot is discarded when an element behind a parameterless list subclass gains a field`() = runTest {
+        val log = CountingLog(InMemoryEventLog(partitions = 1))
+        val newer = order(
+            { LinesOrder() },
+            { KnownPaid("1", it.coupon) },
+            { lines.add(Card(it.number, it.note)) },
+            { it.lines },
+        )
+        val ref = newer.type.ref("t", "o-1")
+        Kernel(log).execute(newer, Command("c-0", "r-0", ref, Pay("C10")))
+        val streams = log.read(ref).toList()
+
+        val olderMapper = me.ahoo.wow.spi.json.StateJson.mapper.rebuild()
+            .addMixIn(Card::class.java, CardWithoutCoupon::class.java)
+            .build()
+        val olderCodec = EventCodec(mapper = olderMapper)
+        val newerCodec = EventCodec()
+        val (first, last) = streams.first() to streams.last()
+        val replayed = Kernel(InMemoryEventLog()).replayed(newer, first.ref, streams)!!
+        val state = replayed.state as LinesOrder
+        val oldSnapshot = olderCodec.snapshotOf(
+            newer,
+            first.ref,
+            olderCodec.stateText(state),
+            last.version,
+            last.scope,
+            first.commitTime,
+            last.commitTime,
+            operator = last.operator,
+            firstOperator = first.operator,
+            access = olderCodec.accessOf(newer, state),
+            leftOut = emptySet(),
+        )
+        val newFingerprint = newerCodec.stateSchemaFingerprint(newer)
+        oldSnapshot.schemaFingerprint.assert().isNotEqualTo(newFingerprint)
+        // Replaying on the newer node discards the stale snapshot and restores coupon=C10 from the log.
+        val kernel = Kernel(log, snapshots = InMemorySnapshotStore().also { it.save(oldSnapshot) })
+        val outcome = kernel.execute(newer, Command("c-1", "r-1", ref, Look("from log")))
+        (outcome as CommandOutcome.Committed).stream.events.single().body.assert().contains("coupon=C10")
+    }
 
     /** The one of the same subtypes is read instead of the log; the older release's costs the whole of it. */
     private fun <O : Any, N : Any> goesOnFromItsOwnAlone(

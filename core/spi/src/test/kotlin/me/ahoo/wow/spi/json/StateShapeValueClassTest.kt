@@ -124,8 +124,9 @@ class StateShapeValueClassTest {
         LinesAll::class.java to "{held:java.util.List<java.util.List<$TYPED>>}",
         ByNames::class.java to "{held:java.util.List<java.util.Map<java.lang.String,$TYPED>>}",
         Eaches::class.java to "{held:java.util.List<java.util.List<$TYPED>>}",
-        // Jackson writes what it contains, which is not what it holds.
-        WordsAll::class.java to "{held:java.util.List<${ValueClassContainersTest.Words::class.java.name}>}",
+        // Jackson writes what it contains (a list of strings), which is not what it holds.
+        WordsAll::class.java to
+            "{held:java.util.List<${ValueClassContainersTest.Words::class.java.name}<java.lang.String>>}",
     )
 
     // One that is a subtype.

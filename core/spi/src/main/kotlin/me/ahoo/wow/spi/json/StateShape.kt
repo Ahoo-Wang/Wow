@@ -28,6 +28,7 @@ import tools.jackson.databind.jsontype.TypeSerializer
 import tools.jackson.databind.jsontype.impl.ClassNameIdResolver
 import tools.jackson.databind.jsontype.impl.SimpleNameIdResolver
 import tools.jackson.databind.jsontype.impl.TypeNameIdResolver
+import tools.jackson.databind.type.ResolvedRecursiveType
 import java.lang.reflect.Modifier
 import java.util.TreeMap
 import java.util.TreeSet
@@ -73,6 +74,9 @@ internal class StateShape(private val mapper: JsonMapper) {
     }
 
     private fun describeClass(type: JavaType, within: List<Place>): String {
+        if (type.isReferenceType && !hasOwnSerializer(type)) {
+            return type.rawClass.name
+        }
         val visitor = visit(type)
         return when {
             visitor.isObject -> visitor.properties.entries.joinToString(",", "{", "}") { (name, property) ->
@@ -84,45 +88,61 @@ internal class StateShape(private val mapper: JsonMapper) {
         }
     }
 
-    /** Whether [type] is known by its class name and its arguments, not by what the class holds. */
-    private fun isNamed(type: JavaType): Boolean =
-        type.isPrimitive || type.isContainerType || StateJson.isPlatform(type.rawClass)
+    /**
+     * Whether [type] is known by its class name and its parts, not by what the class holds: primitives, platform
+     * classes, and domain container classes that Jackson writes as containers (not by a serializer, converter,
+     * `@JsonValue`, or POJO format of their own).
+     */
+    private fun isNamed(type: JavaType): Boolean = type.isPrimitive ||
+        StateJson.isPlatform(type.rawClass) ||
+        type.isContainerType && !isWrittenByItself(type) && !visit(type).isObject
 
     /**
-     * The place of a value of [type] at [position], a part of values of the types [around] it, outermost first.
+     * The place of a value of [declared] at [position], a part of values of the types [around] it, outermost first.
      *
-     * A value class is what it is written as ([ValueClasses.writtenAs]), and no level of its own. One may so hold itself,
-     * in a container, or through a generic value class ([unwrapping]): the same type is then the place around it, or its
-     * class name where no container stood between. Their positions tell nothing apart, since what a property's
-     * annotations speak of is held by no value class that comes back to itself.
+     * A value class is what it is written as ([ValueClasses.writtenAs]), and no level of its own; a domain reference
+     * subclass is likewise what it refers to. One may so hold itself, in a container, or through a generic value class
+     * ([unwrapping]): the same type is then the place around it, or its class name where no container stood between.
+     * Their positions tell nothing apart, since what a property's annotations speak of is held by no value class that
+     * comes back to itself.
      */
     private fun placeOf(
-        type: JavaType,
+        declared: JavaType,
         position: Position,
         around: List<JavaType> = emptyList(),
         unwrapping: Set<JavaType> = emptySet(),
     ): Place {
-        if (position.isWhole) {
-            return Place(type, union = null, partsOf(type, position))
-        }
-        if (type !in unwrapping) {
+        val type = (declared as? ResolvedRecursiveType)?.selfReferencedType ?: declared
+        if (!position.isWhole && type !in unwrapping) {
             ValueClasses.writtenAs(type, context)?.let {
                 return placeOf(it, position.held, around, unwrapping + type)
+            }
+            if (type.isReferenceType && !StateJson.isPlatform(type.rawClass) && !hasOwnSerializer(type)) {
+                return placeOf(type.contentType, position.content, around, unwrapping + type)
             }
         }
         val level = around.lastIndexOf(type)
         return if (level >= 0) {
             Place(type, union = null, parts = emptyList(), levelsUp = around.size - level)
         } else {
-            Place(type, unionOf(type, position.holder), partsOf(type, position, around + type))
+            val union = if (position.isWhole) null else unionOf(type, position.holder)
+            Place(type, union, partsOf(type, position, around + type))
         }
     }
 
-    /** What a value of [type] at [position] holds: an array's elements, or a value of each type argument. */
+    /**
+     * What a value of [type] at [position] holds: an array's elements, a platform class's type arguments, or a domain
+     * container's key and element types regardless of whether the subclass declares type parameters of its own
+     * (#11050).
+     */
     private fun partsOf(type: JavaType, position: Position, around: List<JavaType> = emptyList()): List<Place> = when {
         type.isArrayType -> listOf(placeOf(type.contentType, position.content, around))
         isNamed(type) -> {
-            val arguments = type.bindings.typeParameters
+            val arguments = if (StateJson.isPlatform(type.rawClass)) {
+                type.bindings.typeParameters
+            } else {
+                listOfNotNull(type.keyType, type.contentType)
+            }
             val content = arguments.lastIndexOf(type.contentType)
             arguments.mapIndexed { index, argument ->
                 val part = when {
@@ -167,7 +187,7 @@ internal class StateShape(private val mapper: JsonMapper) {
         val id = alternative.id?.let { escaped(it) + ":" }.orEmpty()
         val held = ValueClasses.writtenAs(type, context)
         val shape = if (held == null) {
-            describeType(Place(type, union = null, partsOf(type, Position.PLAIN)), within)
+            describeType(Place(type, union = null, partsOf(type, Position.PLAIN, listOf(type))), within)
         } else {
             // The type id is the value class's: no annotation of a property speaks of what it holds.
             describe(placeOf(held, Position.PLAIN), within)
@@ -208,16 +228,27 @@ internal class StateShape(private val mapper: JsonMapper) {
         return Union(if (ids == null) "" else whereOf(serializer, typeInfo), alternatives)
     }
 
+    /** Whether [type] declares a serializer or converter of its own (which precedes reference serializers). */
+    private fun hasOwnSerializer(
+        type: JavaType,
+        annotated: AnnotatedClass = context.introspectClassAnnotations(type),
+    ): Boolean = introspector.findSerializer(config, annotated) != null ||
+        introspector.findSerializationConverter(config, annotated) != null
+
+    /** Whether [type] writes itself by a serializer, converter or `@JsonValue` of its own. */
+    private fun isWrittenByItself(
+        type: JavaType,
+        annotated: AnnotatedClass = context.introspectClassAnnotations(type),
+    ): Boolean = hasOwnSerializer(type, annotated) ||
+        context.introspectBeanDescription(type, annotated).findJsonValueAccessor() != null
+
     /**
      * Whether a value declared as [type] and written without a type id is an object of its own class's properties. A
      * concrete [type] is read back as itself. An abstract one may say itself what each of its values is written as, by
      * a serializer, a converter or a `@JsonValue` of its own: a scalar, or an object that no subtype tells.
      */
-    private fun isWrittenAsSubtype(type: JavaType, annotated: AnnotatedClass): Boolean = type.isAbstract &&
-        introspector.findSerializer(config, annotated) == null &&
-        introspector.findSerializationConverter(config, annotated) == null &&
-        context.introspectBeanDescription(type, annotated).findJsonValueAccessor() == null &&
-        visit(type).isObject
+    private fun isWrittenAsSubtype(type: JavaType, annotated: AnnotatedClass): Boolean =
+        type.isAbstract && !isWrittenByItself(type, annotated) && visit(type).isObject
 
     /** [type] and the subtypes [mapper] knows of it: by its class unless that is a platform one, and by [holder]. */
     private fun subtypesOf(type: JavaType, annotated: AnnotatedClass, holder: AnnotatedMember?): List<Class<*>> {

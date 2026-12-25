@@ -508,8 +508,9 @@ class StateShapePolymorphicTest {
         // Sealed, and the platform's.
         ZoneId::class.java to "java.time.ZoneId",
         JavaTransport.Bike::class.java to "enum(CARGO,CITY)",
-        // A container without type arguments tells nothing of its elements.
-        Lines::class.java to Lines::class.java.name,
+        // A container without type arguments still describes its element type (#11050).
+        Lines::class.java to "${Lines::class.java.name}<oneOf(PROPERTY type;" +
+            "dog:{name:java.lang.String},none:{},sparrow:{wingspan:int},tag:${Animal.Tag::class.java.name})>",
     )
 
     private fun shapes(vararg expected: Pair<Class<*>, String>) =
