@@ -115,7 +115,9 @@ import java.util.Locale
  *
  * The streamed answers (`text/event-stream`) are produced in [scope], apart from their requests: the host passes one
  * it cancels as the node stops, so no producer outlives the node. `GET /wow/openapi` declares the [securitySchemes] the
- * caller resolver accepts, the same as the document the host merges into springdoc's ([wowOpenApi]).
+ * caller resolver accepts, the same as the document the host merges into springdoc's ([wowOpenApi]). Whenever
+ * [routes] carries a `commands` client, [commandNames] must be provided (e.g. `NodeRouteCommandNames`) so service-route
+ * derived request ids resolve commands with the same models and contracts as that client.
  */
 @InternalWowApi
 fun wowRoutes(

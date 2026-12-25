@@ -81,6 +81,8 @@ import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.ModelRegistry
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
 import me.ahoo.wow.runtime.client.InProcessCommandClient
+import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.node.NodeRouteCommandNames
 import me.ahoo.wow.runtime.snapshot.SnapshotRebuildModel
 import me.ahoo.wow.runtime.state.KernelStateReads
 import me.ahoo.wow.runtime.wait.LocalSignalSender
@@ -426,6 +428,7 @@ class CoSecNode(
                 callerResolver = callers,
                 options = options,
                 routes = ServiceRoutes(handlers, routeAuthorizers, commands = InProcessCommandClient(gateway)),
+                commandNames = NodeRouteCommandNames(models, ContractDirectory(manifest)),
             ),
         )
         .webFilter<WebTestClient.RouterFunctionSpec>(CoSecTestBindings.filter(cosec.pipeline))

@@ -201,4 +201,16 @@ class NodeRouteCommandNamesTest {
         names.nameOf(cartType, DecidedAndMounted::class.java).assert().isEqualTo("shop.cart.OldDecided")
         names.nameOf(orderType, DecidedAndMounted::class.java).assert().isEqualTo("shop.order.OldMounted")
     }
+
+    @Test
+    fun `local models are authoritative for local contexts and do not fall back to local manifest contracts`() {
+        val names = NodeRouteCommandNames(
+            ModelRegistry(listOf(orderModel)),
+            ContractDirectory(localManifest),
+        )
+        // shop.cart is declared in localManifest (local context "shop"), but absent from ModelRegistry:
+        // both explicit target (isLocal guard in nameOf) and untyped lookup (isLocal guard in aggregatesOf) return null.
+        names.nameOf(cartType, AddItem::class.java).assert().isNull()
+        names.nameOf(null, AddItem::class.java).assert().isNull()
+    }
 }

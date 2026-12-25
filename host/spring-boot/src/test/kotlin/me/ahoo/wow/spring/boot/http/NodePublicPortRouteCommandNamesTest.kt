@@ -23,6 +23,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.client.wait
+import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.problem.ProblemMapper
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.result.CommandResult
@@ -34,6 +35,7 @@ import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Dependencies
 import me.ahoo.wow.kernel.ModelProvider
+import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.route.RouteRequest
 import me.ahoo.wow.kernel.route.ServiceRouteHandler
 import me.ahoo.wow.manifest.AggregateManifest
@@ -67,7 +69,15 @@ import java.util.stream.Stream
 
 /** Verifies [NodePublicPort.wowRouterFunction] wires [me.ahoo.wow.runtime.node.NodeRouteCommandNames] with peer contracts (#11094). */
 class NodePublicPortRouteCommandNamesTest {
+    private data class CartState(val id: String)
+    private data class LocalCheckout(val note: String)
     private data class ReservePeerStock(val sku: String)
+
+    private val localCartModel = aggregate<CartState>("shop", "cart") {
+        initial { CartState(it.id) }
+        decide<LocalCheckout> { _, _ -> Decision.NoOp }
+        alias<LocalCheckout>("shop.cart.CloseCart")
+    }
 
     private fun <T : Any> providerOf(value: T? = null): ObjectProvider<T> = object : ObjectProvider<T> {
         override fun getObject(vararg args: Any?): T = checkNotNull(value)
@@ -142,6 +152,7 @@ class NodePublicPortRouteCommandNamesTest {
                 override val name: String = "reservePeer"
                 override suspend fun handle(call: RouteCall, request: RouteRequest): Any {
                     val id = request.path("id", String::class)
+                    call.commands.wait(LocalCheckout(id), id)
                     call.commands.wait(ReservePeerStock(id), id)
                     return mapOf("ok" to true)
                 }
@@ -149,8 +160,20 @@ class NodePublicPortRouteCommandNamesTest {
         )
     }
 
+    private fun expectedRouteId(request: CommandRequest<*>, stableName: String): String =
+        RouteCallRequests.requestIdOf(
+            "shop.reservePeer",
+            "t1",
+            "alice",
+            null,
+            "r-peer-1",
+            request,
+            0,
+            RouteCommandNames { _, _ -> stableName },
+        )
+
     @Test
-    fun `wowRouterFunction resolves peer command aliases from ServiceNode contracts for service-route request ids`() {
+    fun `wowRouterFunction resolves local model and peer contract aliases for service-route request ids`() {
         val local = localManifest()
         val contracts = ContractDirectory(local, listOf(ManifestFragment("peer", peerManifest())))
         val gateway: CommandGateway = mockk {
@@ -159,7 +182,7 @@ class NodePublicPortRouteCommandNamesTest {
         }
         val node: ServiceNode = mockk {
             every { this@mockk.gateway } returns gateway
-            every { registry } returns ModelRegistry(emptyList())
+            every { registry } returns ModelRegistry(listOf(localCartModel))
             every { this@mockk.contracts } returns contracts
         }
         val derivedIds = CopyOnWriteArrayList<String?>()
@@ -189,18 +212,15 @@ class NodePublicPortRouteCommandNamesTest {
                 .exchange()
                 .expectStatus().isOk
 
-            val request = CommandRequest.of(ReservePeerStock("sku-1"), "sku-1")
-            val expected = RouteCallRequests.requestIdOf(
-                "shop.reservePeer",
-                "t1",
-                "alice",
-                null,
-                "r-peer-1",
-                request,
-                0,
-                RouteCommandNames { _, _ -> "inventory.stock.OldReserveStock" },
+            val expectedLocal = expectedRouteId(
+                CommandRequest.of(LocalCheckout("sku-1"), "sku-1"),
+                "shop.cart.CloseCart",
             )
-            derivedIds.single().assert().isEqualTo(expected)
+            val expectedPeer = expectedRouteId(
+                CommandRequest.of(ReservePeerStock("sku-1"), "sku-1"),
+                "inventory.stock.OldReserveStock",
+            )
+            derivedIds.assert().containsExactly(expectedLocal, expectedPeer)
         } finally {
             routesScope.stop()
         }

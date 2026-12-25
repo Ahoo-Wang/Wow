@@ -37,7 +37,9 @@ import kotlin.coroutines.CoroutineContext
  * again: as a decide function's calls ([DecidingCommand]). Commands to different targets are told apart whatever their
  * order, so a handler may send requests that name different aggregates concurrently. Commands of one type to one
  * aggregate, and of one type naming no aggregate in their request (one whose body names it, one a `CommandTransformer`
- * finds it for, or a creation), are told apart by their order alone, so the handler sends those in a fixed order.
+ * finds it for, or a creation), are told apart by their order alone, so the handler sends those in a fixed order. Two
+ * peer commands whose derived names collide across independent peers (one's dotted `@Alias` matching another's current
+ * name) share an index sequence when sent untyped with the same or no aggregate id.
  *
  * A retry is the same only while each request names the aggregate it named in the first call, or again names none, and
  * sends the same command type (#10899). The aggregate a request names, or that it names none, is part of its id, as

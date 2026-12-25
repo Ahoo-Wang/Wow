@@ -43,6 +43,8 @@ class RouteCallRequestsTest {
 
     data class Unlisted(val sku: String)
 
+    data class OtherUnlisted(val sku: String)
+
     private val mary = Caller.of(tenantId = "t1", subject = "mary")
     private val type = AggregateType("inventory", "stock")
     private val cart = AggregateType("shop", "cart")
@@ -95,15 +97,17 @@ class RouteCallRequestsTest {
     }
 
     @Test
-    fun `a command no namer names returns null from CommandNamer and falls back to class prefix when unresolved`() {
+    fun `a command no namer names returns null from CommandNamer and falls back to distinct class keys when unresolved`() {
         CommandNamer.nameOf(Reserve("mug")).assert().isNull()
         val withNames = id(CommandRequest.of(Unlisted("mug"), "mug", type), resolver = names)
         val withNone = id(CommandRequest.of(Unlisted("mug"), "mug", type), resolver = RouteCommandNames.NONE)
         withNames.assert().isEqualTo(withNone)
-        // A resolved wire name never collides with the class: fallback even if the class were unresolved.
+        // Distinct unresolved classes take distinct class:<binary name> keys and never collide with resolved names.
+        val otherUnlisted = id(CommandRequest.of(OtherUnlisted("mug"), "mug", type), resolver = RouteCommandNames.NONE)
+        withNone.assert().isNotEqualTo(otherUnlisted)
         id(
             reserve("mug"),
-            resolver = names
+            resolver = names,
         ).assert().isNotEqualTo(id(reserve("mug"), resolver = RouteCommandNames.NONE))
     }
 
@@ -131,6 +135,9 @@ class RouteCallRequestsTest {
             .assert().isEqualTo("wow:d1206885-9f00-3cf1-9287-5aea0e17eecd")
         id(CommandRequest.of(Release("p"), "m-1", member), index = 0, resolver = addNames)
             .assert().isEqualTo("wow:31424e9e-f84a-30b2-8cb9-95e6e63af60d")
+        // Unresolved command falls back to class:<binary name>.
+        id(CommandRequest.of(Unlisted("mug"), "c-1", cart), index = 0, resolver = addNames)
+            .assert().isEqualTo("wow:d7fb3be7-6ef8-3d94-848e-c05d2e0ea0b6")
     }
 
     @Test
