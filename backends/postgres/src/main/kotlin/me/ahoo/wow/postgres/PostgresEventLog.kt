@@ -143,7 +143,8 @@ class PostgresEventLog(
     private val logAccess = PostgresLogAccess(dataSource, dispatcher, context, catalog, tables)
 
     /**
-     * Creates the partition counters and the registry when missing; refuses a different partition count, a log
+     * Creates the partition counters and the registry when missing; refuses a different partition count, missing or
+     * out-of-range partition counters, surviving entries in missing or higher partitions ([PostgresLogCatalog]), a log
      * recorded in another format version ([PostgresFormat]), under a `ddl` that checks, a listed table of a type its
      * node serves ([serve]) that differs, and an account that may not update the registry or an existing log table of
      * a type its node walks ([PostgresLogAccess.verifyWalkGrant]). The other aggregate tables are made sure of on

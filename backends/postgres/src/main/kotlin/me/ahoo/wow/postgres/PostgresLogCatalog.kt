@@ -19,6 +19,7 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.log.Partitioner
 import org.postgresql.util.PSQLException
+import org.slf4j.LoggerFactory
 import java.sql.Connection
 import java.sql.SQLException
 import java.util.concurrent.ConcurrentHashMap
@@ -165,9 +166,14 @@ internal class PostgresLogCatalog(
      */
     private fun checkNoSurvivingEntries(connection: Connection) {
         for (table in logTables(connection)) {
-            val (partition, sequence) = highestEntry(connection, table, minPartition = 0, skipDenied = false) { msg ->
+            val (partition, sequence) = highestEntry(connection, table, minPartition = 0, skipDenied = false) { e ->
+                val remedy = if (e.sqlState == INSUFFICIENT_PRIVILEGE) {
+                    "refusing to initialize counters at sequence 0. Grant the store's account SELECT on $table."
+                } else {
+                    refusedCounters
+                }
                 "The log of $context has no partition counters (${tables.partitionsBase} is empty or missing), and " +
-                    "$table, a log table of it by its name, could not be read for entries ($msg): $refusedCounters"
+                    "$table, a log table of it by its name, could not be read for entries (${e.message}): $remedy"
             } ?: continue
             error(
                 "The log of $context has no partition counters (${tables.partitionsBase} is empty or missing), while " +
@@ -179,17 +185,22 @@ internal class PostgresLogCatalog(
     /**
      * Refuses to start with [partitions] partitions while any log table of [context] ([logTables]) still holds entries
      * in [missing] counters or at or above [beyond] (#11138). When [missing] is empty (all `0 until partitions`
-     * counters are present), a `42501` privilege refusal on an individual table is skipped so per-type append-time
-     * grant refusals (#8088) keep working while readable tables are still checked.
+     * counters are present), a `42501` privilege refusal on an individual table is logged as a warning and skipped so
+     * per-type append-time grant refusals (#8088) keep working while readable tables are still checked.
      */
     private fun checkNoSurvivingEntries(connection: Connection, missing: List<Int>, beyond: Int?) {
         val skipDenied = missing.isEmpty()
         for (table in logTables(connection)) {
-            val unreadable: (String?) -> String = { msg ->
+            val unreadable: (SQLException) -> String = { failure ->
+                val remedy = if (failure.sqlState == INSUFFICIENT_PRIVILEGE) {
+                    "Grant the store's account SELECT on $table."
+                } else {
+                    "Restore a complete backup, which holds ${tables.partitionsBase} and " +
+                        "${PostgresEventLogTables.REGISTRY} with the log's tables."
+                }
                 "The log of $context could not verify $table for surviving entries beyond or outside its counters " +
-                    "in ${tables.partitionsBase} ($msg): refusing to start with $partitions partitions. Restore a " +
-                    "complete backup, which holds ${tables.partitionsBase} and ${PostgresEventLogTables.REGISTRY} " +
-                    "with the log's tables."
+                    "in ${tables.partitionsBase} (${failure.message}): refusing to start with $partitions " +
+                    "partitions. $remedy"
             }
             val found = missing.takeIf { it.isNotEmpty() }?.let {
                 highestMissingEntry(connection, table, it, unreadable)
@@ -207,38 +218,32 @@ internal class PostgresLogCatalog(
     }
 
     /**
-     * The names of [context]'s log tables in the current schema (or visible on `search_path` under `ddl: none`), found
-     * by their shape ([PostgresIdentifiers.matchesContext]) whether or not the registry lists them. One it lists for
-     * another context is left out: cut and hashed within the context, the names of two long contexts' tables are of one
-     * shape. Without its row such a table cannot be told from this context's own, and counts as one.
+     * The names of [context]'s log tables visible on `search_path`, found by their shape
+     * ([PostgresIdentifiers.matchesContext]) whether or not the registry lists them (#10550, #11145). One it lists
+     * for another context is left out: cut and hashed within the context, the names of two long contexts' tables are of
+     * one shape. Without its row such a table cannot be told from this context's own, and counts as one.
      */
     private fun logTables(connection: Connection): List<String> {
-        val sql = if (ddl.checks) TABLES_NAMED else VISIBLE_TABLES_NAMED
-        val named = connection.prepareStatement(sql).use { query ->
+        val named = connection.prepareStatement(TABLES_NAMED).use { query ->
             query.setString(1, PostgresIdentifiers.scanPrefix(PostgresEventLogTables.PREFIX, context))
             query.executeQuery().use { rows -> rows.map { it.getString(1) } }
         }.filter { PostgresIdentifiers.matchesContext(PostgresEventLogTables.PREFIX, context, it) }
-        val hasRegistry = if (ddl.checks) {
-            PostgresFormat.tableExists(connection, PostgresEventLogTables.REGISTRY)
-        } else {
-            PostgresFormat.finds(connection, PostgresEventLogTables.REGISTRY)
-        }
-        if (named.isEmpty() || !hasRegistry) return named
+        if (named.isEmpty() || !PostgresFormat.finds(connection, PostgresEventLogTables.REGISTRY)) return named
         return named.filter { table -> holderOf(connection, table).let { it == null || it.first == context } }
     }
 
     /**
      * The highest stream position in [table] at or above [minPartition], partition and sequence, null when it holds
      * none; voids (`partition = -1`) are ignored. A table PostgreSQL does not let this read as a log's, by its columns
-     * or its grants (unless [skipDenied] skips `42501`), is refused. Any other failure is thrown as it is, a lock wait
-     * that ran out to be tried again.
+     * or its grants (unless [skipDenied] warns and skips `42501`), is refused. Any other failure is thrown as it is
+     * (retried when called inside the creation transaction, or propagated to the caller).
      */
     private fun highestEntry(
         connection: Connection,
         table: String,
         minPartition: Int,
         skipDenied: Boolean,
-        unreadable: (String?) -> String,
+        unreadable: (SQLException) -> String,
     ): Pair<Int, Long>? = try {
         connection.prepareStatement(
             "SELECT partition, sequence FROM ${PostgresQueryIndexes.quoteIdentifier(table)} WHERE partition >= ? " +
@@ -248,9 +253,20 @@ internal class PostgresLogCatalog(
             query.executeQuery().use { rows -> if (rows.next()) rows.getInt(1) to rows.getLong(2) else null }
         }
     } catch (failure: SQLException) {
-        if (skipDenied && failure.sqlState == INSUFFICIENT_PRIVILEGE) return null
+        if (skipDenied && failure.sqlState == INSUFFICIENT_PRIVILEGE) {
+            log.warn(
+                "Skipped higher-partition entry check on {} for context {}: the store's account lacks SELECT on {} " +
+                    "({}). Grant SELECT on {} so startup can verify no higher-partition entries survive.",
+                table,
+                context,
+                table,
+                failure.message,
+                table,
+            )
+            return null
+        }
         if (failure.sqlState?.startsWith(ACCESS_RULE_VIOLATION_CLASS) != true) throw failure
-        throw IllegalStateException(unreadable(failure.message), failure)
+        throw IllegalStateException(unreadable(failure), failure)
     }
 
     /** The first surviving stream position in [table] among [missing] partitions (highest partition first), or null. */
@@ -258,7 +274,7 @@ internal class PostgresLogCatalog(
         connection: Connection,
         table: String,
         missing: List<Int>,
-        unreadable: (String?) -> String,
+        unreadable: (SQLException) -> String,
     ): Pair<Int, Long>? = try {
         val quoted = PostgresQueryIndexes.quoteIdentifier(table)
         connection.prepareStatement(
@@ -271,7 +287,7 @@ internal class PostgresLogCatalog(
         }
     } catch (failure: SQLException) {
         if (failure.sqlState?.startsWith(ACCESS_RULE_VIOLATION_CLASS) != true) throw failure
-        throw IllegalStateException(unreadable(failure.message), failure)
+        throw IllegalStateException(unreadable(failure), failure)
     }
 
     private val refusedCounters: String
@@ -517,6 +533,8 @@ internal class PostgresLogCatalog(
     }
 
     internal companion object {
+        private val log = LoggerFactory.getLogger(PostgresEventLog::class.java)
+
         /** SQLSTATE `42P01`: a table the statement names does not exist; the statement ran nothing. */
         const val UNDEFINED_TABLE = "42P01"
 
@@ -529,17 +547,11 @@ internal class PostgresLogCatalog(
         /** SQLSTATE `42501`: the account lacks the privilege a statement asks for. */
         private const val INSUFFICIENT_PRIVILEGE = "42501"
 
-        /** The tables of the current schema whose names begin with a prefix, those the account may not read included. */
+        /** The tables visible on `search_path` whose names begin with a prefix, those the account may not read included. */
         private const val TABLES_NAMED =
-            "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
-                "WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND starts_with(c.relname, ?) " +
+            "SELECT c.relname FROM pg_class c " +
+                "WHERE pg_table_is_visible(c.oid) AND c.relkind IN ('r', 'p') AND starts_with(c.relname, ?) " +
                 "ORDER BY c.relname"
-
-        /** The tables visible on `search_path` whose names begin with a prefix, used under `ddl: none`. */
-        private const val VISIBLE_TABLES_NAMED =
-            "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
-                "WHERE pg_table_is_visible(c.oid) AND n.nspname NOT LIKE 'pg_%' AND n.nspname <> 'information_schema' " +
-                "AND c.relkind IN ('r', 'p') AND starts_with(c.relname, ?) ORDER BY c.relname"
 
         private val VERSION_KEY_COLUMNS = AggregateLogTable.VERSION_KEY.toSet()
         private val REQUEST_KEY_COLUMNS = AggregateLogTable.REQUEST_KEY.toSet()

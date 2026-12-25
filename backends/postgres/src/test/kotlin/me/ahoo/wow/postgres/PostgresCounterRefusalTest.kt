@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.postgres
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.mockk.every
 import io.mockk.mockk
 import me.ahoo.test.asserts.assert
@@ -27,6 +31,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.postgresql.util.PSQLException
 import org.postgresql.util.PSQLState
+import org.slf4j.LoggerFactory
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
@@ -303,22 +308,46 @@ class PostgresCounterRefusalTest {
             )
         }
 
-        // Intact counters: 42501 on an individual table is skipped (per-type #8088), 42703 refuses, 57014 rethrows.
-        catalogWith("42501", existingIds = listOf(0), partitions = 1).createSchema()
+        // Intact counters: 42501 warns and skips (per-type #8088), 42703 refuses, 57014 rethrows.
+        val logger = LoggerFactory.getLogger(PostgresEventLog::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            catalogWith("42501", existingIds = listOf(0), partitions = 1).createSchema()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        appender.list.filter { it.level == Level.WARN && tableName in it.formattedMessage }
+            .single().formattedMessage.assert().contains(context, tableName, "SELECT")
+
         assertThrows<IllegalStateException> {
             catalogWith("42703", existingIds = listOf(0), partitions = 1).createSchema()
-        }.message.assert().contains(context, tableName, "refusing to start with 1 partitions")
+        }.message.assert().contains(context, tableName, "refusing to start with 1 partitions", "Restore a complete")
         assertThrows<SQLException> {
             catalogWith("57014", existingIds = listOf(0), partitions = 1).createSchema()
         }.sqlState.assert().isEqualTo("57014")
 
-        // Missing counters: 42501 refuses and 57014 rethrows as-is.
+        // Missing counters: 42501 advises granting SELECT (not restore backup) and 57014 rethrows as-is.
         assertThrows<IllegalStateException> {
             catalogWith("42501", existingIds = listOf(0, 2), partitions = 4).createSchema()
-        }.message.assert().contains(context, tableName, "refusing to start with 4 partitions")
+        }.message.assert()
+            .contains(context, tableName, "refusing to start with 4 partitions", "Grant the store's account SELECT")
+            .doesNotContain("Restore a complete backup")
         assertThrows<SQLException> {
             catalogWith("57014", existingIds = listOf(0, 2), partitions = 4).createSchema()
         }.sqlState.assert().isEqualTo("57014")
+
+        // Empty counters: 42501 advises granting SELECT rather than restoring a backup.
+        assertThrows<IllegalStateException> {
+            catalogWith("42501", existingIds = emptyList(), partitions = 1).createSchema()
+        }.message.assert()
+            .contains(
+                context,
+                tableName,
+                "refusing to initialize counters at sequence 0",
+                "Grant the store's account SELECT",
+            )
+            .doesNotContain("Restore a complete backup")
     }
 
     @Test

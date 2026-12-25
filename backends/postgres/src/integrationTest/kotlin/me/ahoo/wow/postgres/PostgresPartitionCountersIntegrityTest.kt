@@ -217,7 +217,7 @@ class PostgresPartitionCountersIntegrityTest : PostgresLogFixtures() {
 
             val restarted = PostgresEventLog(PostgresFixture.dataSource, ctx, 1)
             assertThrows<IllegalStateException>("partition=$invalid") { restarted.createSchema() }.message.assert()
-                .contains(ctx, tables.partitionsBase)
+                .contains(ctx, tables.partitionsBase, "invalid partition counters")
         }
     }
 
@@ -270,19 +270,61 @@ class PostgresPartitionCountersIntegrityTest : PostgresLogFixtures() {
                     .contains(ctx, tables.partitionsBase, tables.aggregate(ORDER).base, "partition 1", "sequence 1")
                     .contains("refusing to start with 1 partitions")
 
-                // Emptying all counters in the later schema also refuses surviving entries under ddl none (#11145).
+                // Emptying all counters in the later schema also refuses surviving entries under ddl none and auto (#11145).
                 back.connection.use { connection ->
                     connection.createStatement().use { it.execute("DELETE FROM ${tables.partitions}") }
                 }
-                assertThrows<IllegalStateException> { restarted.createSchema() }.message.assert()
-                    .contains(ctx, tables.partitionsBase, tables.aggregate(ORDER).base, "partition 1", "sequence 1")
-                    .contains("refusing to initialize counters at sequence 0")
-                    .doesNotContain("ddl auto writes them")
+                listOf(Ddl.NONE, Ddl.AUTO).forEach { ddl ->
+                    val logOnFront = PostgresEventLog(front, ctx, 1, options = PostgresEventLogOptions(ddl = ddl))
+                    assertThrows<IllegalStateException>("$ddl") { logOnFront.createSchema() }.message.assert()
+                        .contains(ctx, tables.partitionsBase, tables.aggregate(ORDER).base, "partition 1", "sequence 1")
+                        .contains("refusing to initialize counters at sequence 0")
+                        .doesNotContain("ddl auto writes them")
+                }
+                back.connection.use { connection ->
+                    connection.createStatement().use { stmt ->
+                        stmt.executeQuery("SELECT count(*) FROM ${tables.partitions}").use { rows ->
+                            rows.next()
+                            rows.getInt(1).assert().isZero()
+                        }
+                    }
+                }
             } finally {
                 front.close()
                 back.close()
             }
         }
+
+    @Test
+    fun `start refuses surviving entries in a user schema whose name starts with pg`(): Unit = runBlocking {
+        val pgSchema = PostgresFixture.isolated("pgwow")
+        try {
+            val ctx = PostgresFixture.newContext("pg-prefix")
+            val order = AggregateType(ctx, ORDER)
+            val log = PostgresEventLog(pgSchema, ctx, 2).also { it.createSchema() }
+            log.append(stream(refIn(order, 1, "p1"), 1)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            val tables = PostgresEventLogTables(ctx)
+            pgSchema.connection.use { connection ->
+                connection.createStatement().use {
+                    it.execute("DELETE FROM ${tables.partitions} WHERE partition = 1")
+                }
+            }
+
+            val restarted = PostgresEventLog(pgSchema, ctx, 1, options = PostgresEventLogOptions(ddl = Ddl.NONE))
+            assertThrows<IllegalStateException> { restarted.createSchema() }.message.assert()
+                .contains(ctx, tables.partitionsBase, tables.aggregate(ORDER).base, "partition 1", "sequence 1")
+                .contains("refusing to start with 1 partitions")
+
+            pgSchema.connection.use { connection ->
+                connection.createStatement().use { it.execute("DELETE FROM ${tables.partitions}") }
+            }
+            assertThrows<IllegalStateException> { restarted.createSchema() }.message.assert()
+                .contains(ctx, tables.partitionsBase, tables.aggregate(ORDER).base, "partition 1", "sequence 1")
+                .contains("refusing to initialize counters at sequence 0")
+        } finally {
+            pgSchema.close()
+        }
+    }
 
     @Test
     fun `tail refuses a partition whose counter row is gone, as head does`(): Unit = runBlocking {
