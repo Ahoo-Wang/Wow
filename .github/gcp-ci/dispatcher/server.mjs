@@ -370,6 +370,7 @@ export function buildStartupScript({
   });
   const envLines = [
     `ACTIONS_RUNNER_HOOK_JOB_STARTED=${JOB_GUARD_HOOK_PATH}`,
+    'RUNNER_TOOL_CACHE=/opt/hostedtoolcache',
     `WOW_TEST_MAX_PARALLEL_FORKS=${profile.testMaxParallelForks}`,
     `WOW_GRADLE_PLUGIN_TEST_MAX_PARALLEL_FORKS=${profile.gradlePluginTestMaxParallelForks}`,
     `WOW_INTEGRATION_TEST_MAX_PARALLEL_FORKS=${profile.integrationTestMaxParallelForks ?? 1}`,
