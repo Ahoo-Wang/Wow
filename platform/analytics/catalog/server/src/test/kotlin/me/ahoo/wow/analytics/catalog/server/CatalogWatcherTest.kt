@@ -19,8 +19,6 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContract
 import me.ahoo.wow.analytics.catalog.api.source.SyncSource
-import me.ahoo.wow.analytics.catalog.domain.warehouse.BatchedWarehouseCatalog
-import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogRow
 import me.ahoo.wow.analytics.catalog.domain.warehouse.DatabaseWatchSnapshot
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableInfo
@@ -59,8 +57,12 @@ class CatalogWatcherTest {
         override val connection: String = "ch"
         override val databases: List<String> = listOf("db")
 
-        override suspend fun tables(database: String): List<WarehouseTableInfo> =
-            listOf("ok", "bad", "down").map { WarehouseTableInfo(it, "u-$it", "MergeTree", "0") }
+        override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> = mapOf(
+            "db" to DatabaseWatchSnapshot(
+                listOf("ok", "bad", "down").map { WarehouseTableInfo(it, "u-$it", "MergeTree", "0") },
+                emptyMap(),
+            ),
+        )
     }
 
     @Test
@@ -94,8 +96,12 @@ class CatalogWatcherTest {
             override val databases: List<String> = listOf("db")
 
             // The metadata time stays the same second: only the columns' fingerprint tells the ALTER.
-            override suspend fun tables(database: String): List<WarehouseTableInfo> =
-                listOf(WarehouseTableInfo("ok", "u-ok", "MergeTree", "2026-10-20 10:00:00", fingerprint))
+            override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> = mapOf(
+                "db" to DatabaseWatchSnapshot(
+                    listOf(WarehouseTableInfo("ok", "u-ok", "MergeTree", "2026-10-20 10:00:00", fingerprint)),
+                    emptyMap(),
+                ),
+            )
         }
         val watcher = CatalogWatcher(altered, { commands }, Duration.ofSeconds(1), NONE)
         watcher.look().assert().isEqualTo(1)
@@ -113,8 +119,12 @@ class CatalogWatcherTest {
                 override val connection: String = "ch"
                 override val databases: List<String> = listOf("db")
 
-                override suspend fun tables(database: String): List<WarehouseTableInfo> =
-                    listed.map { WarehouseTableInfo(it, "u-$it", "MergeTree", "0") }
+                override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> = mapOf(
+                    "db" to DatabaseWatchSnapshot(
+                        listed.map { WarehouseTableInfo(it, "u-$it", "MergeTree", "0") },
+                        emptyMap(),
+                    ),
+                )
             }
             // The catalog holds both sources: the first process synced them.
             val held = mutableListOf<Pair<String, String>>()
@@ -170,8 +180,12 @@ class CatalogWatcherTest {
             override val connection: String = "ch"
             override val databases: List<String> = listOf("db")
 
-            override suspend fun tables(database: String): List<WarehouseTableInfo> =
-                listOf(WarehouseTableInfo("down", "u-down", "MergeTree", "0"))
+            override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> = mapOf(
+                "db" to DatabaseWatchSnapshot(
+                    listOf(WarehouseTableInfo("down", "u-down", "MergeTree", "0")),
+                    emptyMap(),
+                ),
+            )
         }
         val watcher = CatalogWatcher(
             catalog = singleBad,
@@ -234,11 +248,12 @@ class CatalogWatcherTest {
                 override val connection: String = "ch"
                 override val databases: List<String> = listOf("db")
 
-                override suspend fun tables(database: String): List<WarehouseTableInfo> =
-                    listOf(WarehouseTableInfo("down", "u-down", "MergeTree", "0", columnsFingerprint))
-
-                override suspend fun catalogChanges(database: String): Map<String, String> =
-                    mapOf("down" to catalogWrittenAt)
+                override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> = mapOf(
+                    "db" to DatabaseWatchSnapshot(
+                        listOf(WarehouseTableInfo("down", "u-down", "MergeTree", "0", columnsFingerprint)),
+                        mapOf("down" to catalogWrittenAt),
+                    ),
+                )
             }
             val watcher = CatalogWatcher(
                 catalog = dynamicWarehouse,
@@ -290,7 +305,8 @@ class CatalogWatcherTest {
                 override val connection: String = "ch"
                 override val databases: List<String> = listOf("db")
 
-                override suspend fun tables(database: String): List<WarehouseTableInfo> = tables
+                override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> =
+                    mapOf("db" to DatabaseWatchSnapshot(tables, emptyMap()))
             }
             val watcher = CatalogWatcher(
                 catalog = dynamicWarehouse,
@@ -371,7 +387,7 @@ class CatalogWatcherTest {
         runBlocking {
             val commands = commands().also { down = false }
             var snapshotCalls = 0
-            val batched = object : BatchedWarehouseCatalog, WarehouseCatalog by WarehouseCatalog.NONE {
+            val batched = object : WarehouseCatalog by WarehouseCatalog.NONE {
                 override val connection: String = "ch"
                 override val databases: List<String> = listOf("db1", "db2", "db3")
 
@@ -388,15 +404,6 @@ class CatalogWatcherTest {
                         ),
                     )
                 }
-
-                override suspend fun catalogRows(database: String, table: String, tableUuid: String?): List<CatalogRow> =
-                    emptyList()
-
-                override suspend fun tables(database: String): List<WarehouseTableInfo> =
-                    error("tables() must not be called when BatchedWarehouseCatalog is used")
-
-                override suspend fun catalogChanges(database: String): Map<String, String> =
-                    error("catalogChanges() must not be called when BatchedWarehouseCatalog is used")
             }
 
             val watcher = CatalogWatcher(batched, { commands }, Duration.ofSeconds(1), NONE)
@@ -420,7 +427,7 @@ class CatalogWatcherTest {
                 sent.clear()
                 var failBad = false
                 var goodFingerprint = "f-1"
-                val batched = object : BatchedWarehouseCatalog, WarehouseCatalog by WarehouseCatalog.NONE {
+                val batched = object : WarehouseCatalog by WarehouseCatalog.NONE {
                     override val connection: String = "ch"
                     override val databases: List<String> = order
 
@@ -438,9 +445,6 @@ class CatalogWatcherTest {
                             emptyMap(),
                         ),
                     )
-
-                    override suspend fun catalogRows(database: String, table: String, tableUuid: String?): List<CatalogRow> =
-                        emptyList()
                 }
                 val watcher = CatalogWatcher(batched, { commands }, Duration.ofSeconds(1), NONE)
                 watcher.look().assert().isEqualTo(2)
@@ -467,12 +471,14 @@ class CatalogWatcherTest {
             override val connection: String = "ch"
             override val databases: List<String> = listOf("a", "b")
 
-            override suspend fun tables(database: String): List<WarehouseTableInfo> {
-                if (database == "a" && failFirst) {
-                    throw IllegalStateException("secret password in db a error")
-                }
-                return listOf(WarehouseTableInfo("ok", "u-$database", "MergeTree", "0", "f-1"))
-            }
+            override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> = mapOf(
+                "a" to if (failFirst) {
+                    DatabaseWatchSnapshot(emptyList(), emptyMap(), IllegalStateException("secret password in db a error"))
+                } else {
+                    DatabaseWatchSnapshot(listOf(WarehouseTableInfo("ok", "u-a", "MergeTree", "0", "f-1")), emptyMap())
+                },
+                "b" to DatabaseWatchSnapshot(listOf(WarehouseTableInfo("ok", "u-b", "MergeTree", "0", "f-1")), emptyMap()),
+            )
         }
         val sources = CatalogSources { _, database ->
             if (database == "a" && failSourcesForFirst) {
@@ -547,8 +553,12 @@ class CatalogWatcherTest {
                 override val connection: String = "ch"
                 override val databases: List<String> = listOf("a", "b")
 
-                override suspend fun tables(database: String): List<WarehouseTableInfo> =
-                    listOf(WarehouseTableInfo("ok", "u-$database", "MergeTree", "0", "f-1"))
+                override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> = databases.associateWith { db ->
+                    DatabaseWatchSnapshot(
+                        listOf(WarehouseTableInfo("ok", "u-$db", "MergeTree", "0", "f-1")),
+                        emptyMap()
+                    )
+                }
             }
             val sources = CatalogSources { _, database ->
                 if (database == "a" && failFirstSources) throw IOException("sources down for a")
@@ -593,8 +603,12 @@ class CatalogWatcherTest {
                 override val connection: String = "ch"
                 override val databases: List<String> = listOf("db")
 
-                override suspend fun tables(database: String): List<WarehouseTableInfo> =
-                    listOf(WarehouseTableInfo("orders", "u-orders", "MergeTree", "0", listing))
+                override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> = mapOf(
+                    "db" to DatabaseWatchSnapshot(
+                        listOf(WarehouseTableInfo("orders", "u-orders", "MergeTree", "0", listing)),
+                        emptyMap(),
+                    ),
+                )
             }
             val watcher = CatalogWatcher(warehouse, { commands }, Duration.ofMinutes(5), NONE, clock = { nowNanos })
 
@@ -637,8 +651,12 @@ class CatalogWatcherTest {
                 override val connection: String = "ch"
                 override val databases: List<String> = listOf("db")
 
-                override suspend fun tables(database: String): List<WarehouseTableInfo> =
-                    listOf("boom", "after").map { WarehouseTableInfo(it, "u-$it", "MergeTree", "0", "f-1") }
+                override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> = mapOf(
+                    "db" to DatabaseWatchSnapshot(
+                        listOf("boom", "after").map { WarehouseTableInfo(it, "u-$it", "MergeTree", "0", "f-1") },
+                        emptyMap(),
+                    ),
+                )
             }
             val watcher = CatalogWatcher(
                 warehouse,
@@ -681,7 +699,7 @@ class CatalogWatcherTest {
         runBlocking {
             val commands = commands().also { down = false }
             var mode = "throw-all"
-            val batched = object : BatchedWarehouseCatalog, WarehouseCatalog by WarehouseCatalog.NONE {
+            val batched = object : WarehouseCatalog by WarehouseCatalog.NONE {
                 override val connection: String = "ch"
                 override val databases: List<String> = listOf("a", "b")
 
@@ -696,9 +714,6 @@ class CatalogWatcherTest {
                         "b" to DatabaseWatchSnapshot(emptyList(), emptyMap()),
                     )
                 }
-
-                override suspend fun catalogRows(database: String, table: String, tableUuid: String?): List<CatalogRow> =
-                    emptyList()
             }
             val watcher = CatalogWatcher(batched, { commands }, Duration.ofSeconds(1), NONE)
 
@@ -723,31 +738,21 @@ class CatalogWatcherTest {
     @Test
     fun `propagates CancellationException from watchSnapshot, snapshot failure, sources, and sync without recording failures`(): Unit =
         runBlocking {
-            val cancellingSnapshot = object : BatchedWarehouseCatalog, WarehouseCatalog by WarehouseCatalog.NONE {
+            val cancellingSnapshot = object : WarehouseCatalog by WarehouseCatalog.NONE {
                 override val connection: String = "ch"
                 override val databases: List<String> = listOf("a")
                 override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> =
                     throw CancellationException("stop")
-                override suspend fun catalogRows(
-                    database: String,
-                    table: String,
-                    tableUuid: String?,
-                ): List<CatalogRow> = emptyList()
             }
             val w1 = CatalogWatcher(cancellingSnapshot, { commands() }, Duration.ofSeconds(1), NONE)
             assertThrows<CancellationException> { runBlocking { w1.look() } }
             w1.healthSnapshot().failingDatabases.assert().isEmpty()
 
-            val snapshotWithCancel = object : BatchedWarehouseCatalog, WarehouseCatalog by WarehouseCatalog.NONE {
+            val snapshotWithCancel = object : WarehouseCatalog by WarehouseCatalog.NONE {
                 override val connection: String = "ch"
                 override val databases: List<String> = listOf("a")
                 override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> =
                     mapOf("a" to DatabaseWatchSnapshot(emptyList(), emptyMap(), CancellationException("stop")))
-                override suspend fun catalogRows(
-                    database: String,
-                    table: String,
-                    tableUuid: String?,
-                ): List<CatalogRow> = emptyList()
             }
             val w2 = CatalogWatcher(snapshotWithCancel, { commands() }, Duration.ofSeconds(1), NONE)
             assertThrows<CancellationException> { runBlocking { w2.look() } }

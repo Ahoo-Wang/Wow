@@ -14,16 +14,18 @@
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetAccessRole
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReadUse
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
+import me.ahoo.wow.analytics.catalog.api.dataset.showsMoreThan
 import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
-import me.ahoo.wow.analytics.catalog.domain.source.SourceSensitivity
 
 /** Compiled subject scope columns and any sensitive scope fields protected like regular dataset fields. */
 internal class CompiledScope(
@@ -44,7 +46,7 @@ internal data class DatasetProtection(
     val scopeReads: List<String>,
     val accessSources: List<PublishedDatasetAccessSource>,
     val sensitivities: Map<String, DatasetSensitivity>,
-    val approvals: List<String>,
+    val approvals: List<DatasetApproval>,
     val reads: List<String>,
 ) {
     companion object {
@@ -80,7 +82,7 @@ internal data class DatasetProtection(
             maskLineage: DatasetMaskLineage,
             columnExpressions: List<Pair<String, DatasetExpression>>,
             columnSensitivities: Map<String, DatasetSensitivity>,
-            approvals: List<String>,
+            approvals: List<DatasetApproval>,
         ): DatasetProtection {
             val compiledScope = subject?.let(::scopeOf)
             val scopeReads = compiledScope?.columns.orEmpty().map { (name, ref) ->
@@ -263,27 +265,30 @@ internal data class DatasetProtection(
          */
         @Suppress("LongParameterList")
         fun columnSensitivity(
-            what: String,
+            column: String,
             refs: List<DatasetExpression.Ref>,
             computed: Boolean,
             given: DatasetSensitivity?,
             scope: RelationScope,
-            approvals: MutableList<String>,
+            approvals: MutableList<DatasetApproval>,
         ): DatasetSensitivity? {
             val lineage = DatasetLineage.sensitivityOf(scope.known(refs).flatMap { it.origins }, keepMask = !computed)
             val sensitive = scope.sensitive(refs)
             if (computed && sensitive.isNotEmpty()) {
-                approvals += "$what computes from the sensitive values $sensitive."
+                approvals += DatasetApproval.SensitiveRead(
+                    use = DatasetReadUse.COLUMN,
+                    name = column,
+                    values = sensitive,
+                )
             }
             if (given != null && lineage != null) {
-                val givenRank = SourceSensitivity.rank(given.level)
-                val lineageRank = SourceSensitivity.rank(lineage.level)
-                if (givenRank < lineageRank) {
-                    approvals += "$what is given ${given.level ?: "no protection"}, " +
-                        "lower than its lineage's ${lineage.level}."
-                } else if (given.keepPrefix > lineage.keepPrefix || given.keepSuffix > lineage.keepSuffix) {
-                    approvals += "$what keeps more characters (${given.keepPrefix}/${given.keepSuffix}) " +
-                        "than its lineage's (${lineage.keepPrefix}/${lineage.keepSuffix})."
+                val normalizedGiven = if (given.level == null) DatasetSensitivity() else given
+                if (normalizedGiven.showsMoreThan(lineage)) {
+                    approvals += DatasetApproval.ProtectionLowered(
+                        column = column,
+                        given = normalizedGiven,
+                        lineage = lineage,
+                    )
                 }
             }
             return given?.takeUnless { it.level == null } ?: lineage.takeIf { given == null }
@@ -292,7 +297,7 @@ internal data class DatasetProtection(
         private fun readToken(source: BoundSource): String {
             val table = "${DatasetCompiler.quote(source.state.database)}.${DatasetCompiler.quote(source.state.table)}"
             val alias = DatasetCompiler.quote(source.alias)
-            return if (source.state.effectiveReadMode() == TableReadMode.FINAL) {
+            return if (source.state.tableReadMode == TableReadMode.FINAL) {
                 "$table FINAL) AS $alias"
             } else {
                 "$table AS $alias"

@@ -69,7 +69,7 @@ data class DatasetRevisionCleared(val version: Int)
 
 /** Publishing [definition] takes an approver, for [reasons]: it is published once one approves. */
 @Summary("A dataset's publication was requested")
-data class DatasetPublicationRequested(val definition: DatasetDefinition, val reasons: List<String>)
+data class DatasetPublicationRequested(val definition: DatasetDefinition, val reasons: List<DatasetApproval>)
 
 /** The requested publication was refused, for [reason]. */
 @Summary("A dataset's publication was refused")

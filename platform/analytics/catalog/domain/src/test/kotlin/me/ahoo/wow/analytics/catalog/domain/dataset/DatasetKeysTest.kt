@@ -64,6 +64,7 @@ class DatasetKeysTest {
         identity = identity,
         eventTime = eventTime,
         columns = columns,
+        sourceColumns = emptyList(),
     )
 
     private fun spec(

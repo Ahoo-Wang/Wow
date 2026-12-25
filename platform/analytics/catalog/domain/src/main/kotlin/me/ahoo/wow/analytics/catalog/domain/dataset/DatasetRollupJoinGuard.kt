@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
@@ -39,7 +40,7 @@ internal object DatasetRollupJoinGuard {
      * its own source is absent) covers every `groupBy` key unless [DatasetDefinition.identity] is omitted or
      * references every omitted key; when allowed, records a publication approval reason naming any omitted keys.
      */
-    fun checkJoinKeys(context: Context, problems: DatasetProblems, approvals: MutableList<String>) {
+    fun checkJoinKeys(context: Context, problems: DatasetProblems, approvals: MutableList<DatasetApproval>) {
         if (context.join.on.isEmpty() || context.badRollupKeyFound) return
         val (groupBy, joinedOn) = rollupJoinKeys(context.rollup, context.join, context.definition, context.rights)
             ?: return
@@ -63,7 +64,7 @@ internal object DatasetRollupJoinGuard {
                 "rows and breaks unique identity $identity: join on all groupBy keys$advice, " +
                 "remove them from groupBy, or drop identity if finer rows are intended."
         } else if (context.joinBound) {
-            approvals += "${context.what} leaves out the rollup's groupBy keys $omitted, which repeats the subject's rows."
+            approvals += DatasetApproval.RollupKeysOmitted(alias = context.join.alias, keys = omitted)
         }
     }
 

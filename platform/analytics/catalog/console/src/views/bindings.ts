@@ -22,7 +22,6 @@ import {
 } from "@ahoo-wang/wow-view-engine/ui";
 import { datasetDetail } from "@/detail/datasetDetail.tsx";
 import { sourceDetail } from "@/detail/sourceDetail.tsx";
-import type { Locale } from "@/i18n.tsx";
 import type { CatalogCommands } from "./catalogCommands.ts";
 import { datasetActions, type DatasetActionOptions } from "./datasetActions.ts";
 import { BOARDS } from "./boards.ts";
@@ -112,7 +111,7 @@ export function consoleBindings(
   commands: CatalogCommands,
   served: readonly DatasetResource[] = [],
   rowActions: (id: string) => RecordActions | undefined = () => undefined,
-  access: DatasetActionOptions & { locale?: Locale } = {},
+  access: DatasetActionOptions = {},
 ): ViewBinding[] {
   return [
     bind(SOURCES, {

@@ -34,6 +34,7 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceDrafted
 import me.ahoo.wow.analytics.catalog.api.source.SourceReviewed
 import me.ahoo.wow.analytics.catalog.api.source.SourceRevised
 import me.ahoo.wow.analytics.catalog.api.source.SourceSensitivityReviewed
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompilation
@@ -183,6 +184,7 @@ class DatasetViewIntegrationTest {
                     sensitivity = emptyList(),
                     declaredPaths = listOf("state.items", "state.items.sku", "state.items.qty"),
                     describedColumns = advCols,
+                    tableReadMode = TableReadMode.FINAL,
                 ),
             )
         }
@@ -433,6 +435,7 @@ class DatasetViewIntegrationTest {
                         SourceColumn("version", "UInt32"),
                         SourceColumn("state", "String"),
                     ),
+                    tableReadMode = TableReadMode.FINAL,
                 ),
             )
         }
@@ -559,6 +562,7 @@ class DatasetViewIntegrationTest {
                         SourceColumn("version", "UInt32"),
                         SourceColumn("state", "String"),
                     ),
+                    tableReadMode = TableReadMode.FINAL,
                 ),
             )
         }
@@ -603,7 +607,18 @@ class DatasetViewIntegrationTest {
         )
 
         fun analyst(table: String, columns: List<SourceColumn>, tenant: String? = null): SourceState = SourceState().apply {
-            onSourcing(SourceDrafted("warehouse", "clickhouse", DATABASE, table, "u", "MergeTree", columns))
+            onSourcing(
+                SourceDrafted(
+                    "warehouse",
+                    "clickhouse",
+                    DATABASE,
+                    table,
+                    "u",
+                    "MergeTree",
+                    columns,
+                    TableReadMode.DIRECT
+                ),
+            )
             onSourcing(SourceRevised(tenant, tenantless = tenant == null))
             onSourcing(SourceSensitivityReviewed(columns.map { FieldSensitivity(it.name) }))
             onSourcing(SourceReviewed)

@@ -34,6 +34,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourcePathType
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompilation
@@ -501,11 +502,7 @@ class DatasetMaskLineageAccessTest {
                             writer = "w",
                             writtenAt = "t",
                             access = if (governedAttr != null) "policy" else "default",
-                            accessAttributes = if (governedAttr != null) {
-                                listOf(SourceAccessAttribute(governedAttr, "string"))
-                            } else {
-                                emptyList()
-                            },
+                            accessAttributes = listOfNotNull(governedAttr?.let { SourceAccessAttribute(it, "string") }),
                             accessPolicyMode = if (governedAttr != null) "declarative" else "",
                             accessPolicyRule = ruleJson,
                         ),
@@ -513,6 +510,7 @@ class DatasetMaskLineageAccessTest {
                         declaredPaths = pathTypes.map { it.path },
                         describedColumns = allCols,
                         pathTypes = pathTypes,
+                        tableReadMode = TableReadMode.FINAL,
                     ),
                 )
             }

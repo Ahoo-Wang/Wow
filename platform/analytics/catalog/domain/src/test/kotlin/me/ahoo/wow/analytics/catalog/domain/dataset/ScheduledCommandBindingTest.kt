@@ -20,6 +20,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
@@ -74,6 +75,7 @@ class ScheduledCommandBindingTest {
                 ),
                 declaredPaths = listOf("body.command", "body.sku"),
                 describedColumns = COLUMNS.map { SourceColumn(it, "String") },
+                tableReadMode = TableReadMode.DIRECT,
             ),
         )
     }

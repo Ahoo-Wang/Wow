@@ -322,6 +322,7 @@ class ClickHouseDatasetWarehouseCancellationTest {
         scope = DatasetScope(tenantless = true),
         fields = emptyList(),
         sources = listOf("src-1"),
+        sourceColumns = emptyList(),
         accessSources = listOf(
             PublishedDatasetAccessSource(
                 alias = "o",

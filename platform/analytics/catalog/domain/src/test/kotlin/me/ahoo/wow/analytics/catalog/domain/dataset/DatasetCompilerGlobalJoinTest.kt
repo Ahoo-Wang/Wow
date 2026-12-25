@@ -27,6 +27,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourcePathType
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
@@ -157,6 +158,7 @@ class DatasetCompilerGlobalJoinTest {
                     SourcePathType("state.lines.tags", SourcePathType.ARRAY, arrayDepth = 1),
                     SourcePathType("state.lines.tags.code", SourcePathType.SCALAR, "string", arrayDepth = 2),
                 ),
+                tableReadMode = TableReadMode.FINAL,
             ),
         )
     }

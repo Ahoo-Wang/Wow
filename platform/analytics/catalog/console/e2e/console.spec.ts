@@ -73,7 +73,7 @@ async function actFromMenu(page: Page, record: string, name: string) {
 async function datasetState(
   request: APIRequestContext,
   id: string,
-): Promise<{ status: string; current: number; requestReasons: string[] }> {
+): Promise<{ status: string; current: number; requestReasons: unknown[] }> {
   const state = await request.get(
     `/analytics-catalog/dataset/${encodeURIComponent(id)}/state`,
     {
@@ -293,7 +293,6 @@ test("an analyst rolls back to a version the detail lists, the current one first
   const versions = page.getByRole("region", { name: "Versions" });
   await expect(versions.locator("summary").first()).toContainText("v2");
   await expect(versions.locator("summary").first()).toContainText("Current");
-  await expect(page.getByRole("region", { name: "Not served" })).toHaveCount(0);
   await versions.getByRole("button", { name: "Roll back to v1" }).click();
   const asked = versions.getByRole("form", { name: "Roll back to v1" });
   await asked.getByRole("button", { name: "Roll back" }).click();
@@ -303,7 +302,6 @@ test("an analyst rolls back to a version the detail lists, the current one first
     .toBe(1);
   await expect(versions.locator("summary").first()).toContainText("v1");
   await expect(versions.locator("summary").first()).toContainText("Current");
-  await expect(page.getByRole("region", { name: "Not served" })).toHaveCount(0);
 });
 
 test("a viewer reads the catalog, and is offered no change it may not make", async ({

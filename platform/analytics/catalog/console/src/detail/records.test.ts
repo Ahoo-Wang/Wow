@@ -12,14 +12,18 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { FieldSensitivity, SourceState } from "@/generated/index.ts";
+import type {
+  DatasetApproval,
+  FieldSensitivity,
+  SourceState,
+} from "@/generated/index.ts";
 import {
+  approvalText,
   datasetOf,
   definitionText,
   notJsonAt,
   parseDefinition,
   pinsOf,
-  unrecordedVersions,
   versionsInOrder,
 } from "./datasetRecord.ts";
 import {
@@ -245,48 +249,123 @@ describe("a dataset's definition", () => {
     expect(pins()).toEqual([]);
   });
 
-  it("names the versions no query reads for want of the types they read", () => {
-    const at = (version: number, recorded: boolean) => ({
-      artifact: {
-        version,
-        ...(recorded ? { sourceColumns: [] } : { sourceColumns: null }),
-      },
-    });
-    const old = { artifact: { version: 1 } };
-    const of = (state: Record<string, unknown>) =>
-      unrecordedVersions(
-        datasetOf({ state: { status: "PUBLISHED", current: 2, ...state } }),
-      );
-    const stable = { channels: { stable: 1 }, appOverrides: {} };
-    const app = { channels: {}, appOverrides: { shop: 1 } };
-    const v2Lacks = [at(1, true), at(2, false)];
-    const v1Lacks = [old, at(2, true)];
-    // The current one, with no pin.
-    expect(of({ versions: v2Lacks })).toEqual([2]);
-    // A pinned one, by a channel or by an application.
-    expect(of({ versions: v1Lacks, distribution: stable })).toEqual([1]);
-    expect(of({ versions: v1Lacks, distribution: app })).toEqual([1]);
-    // The current one while stable gives another: named, the pinned one not.
-    expect(of({ versions: v2Lacks, distribution: stable })).toEqual([2]);
-    // One neither current nor pinned is history.
-    expect(of({ versions: v1Lacks })).toEqual([]);
-    // Both, each once (even when pinned by both a channel and an application).
-    expect(
-      of({
-        versions: [old, at(2, false)],
-        distribution: { channels: { stable: 1 }, appOverrides: { shop: 1 } },
-      }),
-    ).toEqual([2, 1]);
-    // A list's row holds no versions, which says nothing against them.
-    expect(of({})).toEqual([]);
-    expect(of({ versions: [] })).toEqual([]);
-    // Kept from before the record existed, though it is said to serve.
-    const revising = { status: "NEEDS_REVISION", versions: v2Lacks };
-    expect(of({ ...revising, stillServing: true })).toEqual([2]);
-    // Said already: by the row above the problems, or by the status.
-    expect(of({ ...revising, stillServing: false })).toEqual([]);
-    expect(
-      of({ status: "RETIRED", stillServing: true, versions: v2Lacks }),
-    ).toEqual([]);
+  it("renders every DatasetApproval kind and SensitiveRead use in English and Chinese", () => {
+    const phone = [{ ref: "o.phone", level: "display" as const }];
+    const card = [{ ref: "m.card", level: "confidential" as const }];
+    const cases: [DatasetApproval, string, string][] = [
+      [
+        { kind: "sensitive-read", use: "JOIN_KEY", name: "m", values: phone },
+        "The join of m keys on sensitive values (o.phone (display)).",
+        "连接 m 使用了敏感值作为连接键（o.phone (脱敏显示)）。",
+      ],
+      [
+        { kind: "sensitive-read", use: "GROUP_KEY", name: "k", values: phone },
+        "groupBy k reads sensitive values (o.phone (display)).",
+        "分组键 k 读取了敏感值（o.phone (脱敏显示)）。",
+      ],
+      [
+        {
+          kind: "sensitive-read",
+          use: "GROUP_KEY",
+          name: "k",
+          rollup: "p",
+          values: phone,
+        },
+        "Rollup p groupBy k reads sensitive values (o.phone (display)).",
+        "预聚合 p 的分组键 k 读取了敏感值（o.phone (脱敏显示)）。",
+      ],
+      [
+        { kind: "sensitive-read", use: "COLUMN", name: "p", values: phone },
+        "Column p computes from sensitive values (o.phone (display)).",
+        "列 p 基于敏感值计算（o.phone (脱敏显示)）。",
+      ],
+      [
+        { kind: "sensitive-read", use: "METRIC", name: "m1", values: card },
+        "Metric m1 aggregates sensitive values (m.card (confidential)).",
+        "指标 m1 聚合了敏感值（m.card (机密)）。",
+      ],
+      [
+        {
+          kind: "sensitive-read",
+          use: "METRIC",
+          name: "m1",
+          rollup: "r",
+          values: card,
+        },
+        "Rollup r metric m1 aggregates sensitive values (m.card (confidential)).",
+        "预聚合 r 的指标 m1 聚合了敏感值（m.card (机密)）。",
+      ],
+      [
+        { kind: "sensitive-read", use: "FILTER", name: "1", values: card },
+        "Filter 1 reads sensitive values (m.card (confidential)).",
+        "过滤条件 1 读取了敏感值（m.card (机密)）。",
+      ],
+      [
+        {
+          kind: "sensitive-read",
+          use: "FILTER",
+          name: "1",
+          rollup: "r",
+          values: card,
+        },
+        "Rollup r filter 1 reads sensitive values (m.card (confidential)).",
+        "预聚合 r 的过滤条件 1 读取了敏感值（m.card (机密)）。",
+      ],
+      [
+        { kind: "sensitive-read", use: "UNNEST", name: "u", values: card },
+        "Unnest u expands sensitive values (m.card (confidential)).",
+        "展开 u 展开了敏感值（m.card (机密)）。",
+      ],
+      [
+        {
+          kind: "sensitive-read",
+          use: "UNNEST",
+          name: "u",
+          rollup: "r",
+          values: card,
+        },
+        "Rollup r unnest u expands sensitive values (m.card (confidential)).",
+        "预聚合 r 的展开 u 展开了敏感值（m.card (机密)）。",
+      ],
+      [
+        {
+          kind: "protection-lowered",
+          column: "phone",
+          given: { level: null },
+          lineage: { level: "confidential" },
+        },
+        "Column phone is given none, lower than its lineage's confidential.",
+        "列 phone 的保护级别为无，低于其血缘的机密。",
+      ],
+      [
+        {
+          kind: "protection-lowered",
+          column: "phone",
+          given: { level: "display", keepPrefix: 4, keepSuffix: 2 },
+          lineage: { level: "display", keepPrefix: 3, keepSuffix: 0 },
+        },
+        "Column phone keeps more characters (4/2) than its lineage's (3/0).",
+        "列 phone 保留的字符数（前 4/后 2）多于其血缘（前 3/后 0）。",
+      ],
+      [
+        { kind: "policy-exempted", alias: "m", aggregate: "shop.member" },
+        "The join of m exempts row-level access policy (REFERENCE_ONLY) on shop.member.",
+        "连接 m 豁免了 shop.member 的行级访问策略（REFERENCE_ONLY）。",
+      ],
+      [
+        { kind: "rollup-keys-omitted", alias: "w", keys: ["phone", "region"] },
+        "The join of w omits rollup groupBy keys (phone, region), repeating subject rows.",
+        "连接 w 省略了预聚合分组键（phone, region），会重复主体行。",
+      ],
+      [
+        { kind: "every-publication" },
+        "Every publication takes an approver (wow.analytics.catalog.require-publication-approval).",
+        "此目录的每次发布都需要审批（wow.analytics.catalog.require-publication-approval）。",
+      ],
+    ];
+    for (const [approval, en, zh] of cases) {
+      expect(approvalText(approval, "en")).toBe(en);
+      expect(approvalText(approval, "zh-CN")).toBe(zh);
+    }
   });
 });

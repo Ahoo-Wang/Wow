@@ -569,19 +569,15 @@ describe("a dataset's detail", () => {
         Array.from(facts.querySelectorAll("dt")).find(
           (each) => each.textContent === label,
         )?.nextElementSibling?.textContent,
-      /** The versions said to be served to no query, and why. */
-      notServed: () =>
+      /** The approval reasons shown when a publication awaits an approver. */
+      requestReasons: () =>
         within(versions.parentElement!).queryByRole("region", {
-          name: locale === "zh-CN" ? "未提供服务" : "Not served",
+          name:
+            locale === "zh-CN" ? "需要审批的原因" : "Why it takes an approver",
         })?.textContent,
       page: versions.parentElement!,
     };
   }
-
-  /** The version of a dataset published before a version recorded its types. */
-  const unrecorded = (state: Published, version: number) => {
-    state.versions[version - 1].artifact.sourceColumns = null;
-  };
 
   it.each<[string, (state: Published) => void]>([
     ["is retired", (state) => (state.status = "RETIRED")],
@@ -624,26 +620,19 @@ describe("a dataset's detail", () => {
     expect(fact("固定的版本")).toBe("stable v1, 应用 shop v2");
   });
 
-  it("says nothing of pins or of versions not served of a dataset with neither", async () => {
-    const { fact, notServed } = await reading(() => {});
+  it("says nothing of pins on a dataset with none", async () => {
+    const { fact } = await reading(() => {});
     expect(fact("Pinned versions")).toBeUndefined();
-    expect(notServed()).toBeUndefined();
   });
 
-  it("says a published dataset is not served whose version does not record its types, and to publish it again (#10732)", async () => {
-    const { notServed } = await reading((state) => unrecorded(state, 2));
-    expect(notServed()).toBe(
-      "Not servedNo query reads v2: it was published before a version recorded the types of the source columns it reads. Publish the dataset again.",
+  it("renders structured approval reasons in English and Chinese", async () => {
+    const en = await reading(() => {});
+    expect(en.requestReasons()).toContain(
+      "Column masked_phone computes from sensitive values (c.phone (display)).",
     );
-  });
-
-  it("names an unrecorded pinned version in Chinese as not served (#10732)", async () => {
-    const { notServed } = await reading((state) => {
-      state.distribution.channels = { stable: 1 };
-      unrecorded(state, 1);
-    }, "zh-CN");
-    expect(notServed()).toBe(
-      "未提供服务任何查询都不读取 v1：它发布时，版本尚不记录所读源列的类型。请重新发布此数据集。",
+    const zh = await reading(() => {}, "zh-CN");
+    expect(zh.requestReasons()).toContain(
+      "列 masked_phone 基于敏感值计算（c.phone (脱敏显示)）。",
     );
   });
 

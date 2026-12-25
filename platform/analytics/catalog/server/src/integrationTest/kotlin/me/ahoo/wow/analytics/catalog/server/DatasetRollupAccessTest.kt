@@ -32,6 +32,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompilation
@@ -368,6 +369,7 @@ class DatasetRollupAccessTest {
                         tenantColumn = "tenant_id",
                         sensitivity = emptyList(),
                         describedColumns = allCols,
+                        tableReadMode = TableReadMode.FINAL,
                     ),
                 )
             }

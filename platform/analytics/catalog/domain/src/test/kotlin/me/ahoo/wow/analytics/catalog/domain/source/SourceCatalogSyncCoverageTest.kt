@@ -18,6 +18,7 @@ import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceDrafted
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.FakeCatalog
@@ -71,6 +72,7 @@ internal class SourceCatalogSyncCoverageTest {
                 ownerColumn = ownerColumn,
                 spaceColumn = spaceColumn,
                 describedColumns = describedColumns,
+                tableReadMode = TableReadMode.FINAL,
             ),
         )
     }
@@ -87,6 +89,7 @@ internal class SourceCatalogSyncCoverageTest {
                     "u-1",
                     "MergeTree",
                     listOf(SourceColumn("tenant_id", "String")),
+                    TableReadMode.DIRECT,
                 ),
             )
         }

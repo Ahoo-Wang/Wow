@@ -40,10 +40,13 @@ export interface ConfigureDatasetDistribution {
 }
 
 
+/** - key: `analytics-catalog.DatasetApproval` */
+export type DatasetApproval = ({ name: string; rollup?: string | null; use: 'JOIN_KEY' | 'GROUP_KEY' | 'COLUMN' | 'METRIC' | 'FILTER' | 'UNNEST'; values: { level: SensitivityLevel; ref: string; }[]; } & { kind: 'sensitive-read'; }) | ({ column: string; given: DatasetSensitivity; lineage: DatasetSensitivity; } & { kind: 'protection-lowered'; }) | ({ aggregate: string; alias: string; } & { kind: 'policy-exempted'; }) | ({ alias: string; keys: string[]; } & { kind: 'rollup-keys-omitted'; }) | (Record<string, unknown> & { kind: 'every-publication'; });
+
 /** - key: `analytics-catalog.DatasetArtifact` */
 export interface DatasetArtifact {
   accessSources?: { accessColumnPrefix?: string | null; accessMode?: JoinAccessMode; aggregate: string; alias: string; allowUnmatched?: boolean; attributes?: SourceAccessAttribute[]; context: string; dependentColumns?: string[]; joinKind?: DatasetJoinKind; ownership?: string; policyDigest?: string; policyMode?: string; policyRule?: string; rawAccessColumn?: string | null; role?: 'PRIMARY' | 'INNER' | 'LEFT'; service?: string; }[];
-  approvals?: string[];
+  approvals?: DatasetApproval[];
   columns?: SourceColumn[];
   context: string;
   database: string;
@@ -56,7 +59,7 @@ export interface DatasetArtifact {
   name: string;
   scope: { owner?: string | null; space?: string | null; tenant?: string | null; tenantless?: boolean; };
   select?: string;
-  sourceColumns?: SourceColumn[] | null;
+  sourceColumns: SourceColumn[];
   sources: string[];
   title?: string | null;
   version: number;
@@ -184,7 +187,7 @@ export interface DatasetPublicationRefused {
  */
 export interface DatasetPublicationRequested {
   definition: DatasetDefinition;
-  reasons: string[];
+  reasons: DatasetApproval[];
 }
 
 
@@ -256,7 +259,7 @@ export interface DatasetState {
   readonly exists: boolean;
   name: string;
   problems: string[];
-  requestReasons: string[];
+  requestReasons: DatasetApproval[];
   requested?: null | DatasetDefinition;
   sources: string[];
   status: 'DRAFT' | 'PUBLISHED' | 'RETIRED' | 'NEEDS_REVISION';
@@ -449,7 +452,7 @@ export interface SourceDrafted {
   engine: string;
   table: string;
   tableEngine: string;
-  tableReadMode?: null | TableReadMode;
+  tableReadMode: TableReadMode;
   tableReadProblem?: string | null;
   tableUuid: string;
 }
@@ -531,7 +534,7 @@ export interface SourceState {
   supersededFingerprints: string[];
   table: string;
   tableEngine: string;
-  tableReadMode?: null | TableReadMode;
+  tableReadMode: TableReadMode;
   tableReadProblem?: string | null;
   tableUuid: string;
   tenantColumn?: string | null;
@@ -547,7 +550,7 @@ export interface SourceTableChanged {
   columns: SourceColumn[];
   reopened?: boolean;
   tableEngine: string;
-  tableReadMode?: null | TableReadMode;
+  tableReadMode: TableReadMode;
   tableReadProblem?: string | null;
   tableUuid: string;
 }
@@ -627,7 +630,7 @@ export interface WowEnrichmentAdopted {
   supersededFingerprints?: string[];
   table: string;
   tableEngine: string;
-  tableReadMode?: null | TableReadMode;
+  tableReadMode: TableReadMode;
   tableReadProblem?: string | null;
   tableUuid: string;
   tenantColumn: string;

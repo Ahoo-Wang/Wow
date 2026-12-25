@@ -35,6 +35,7 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceDrafted
 import me.ahoo.wow.analytics.catalog.api.source.SourceReviewed
 import me.ahoo.wow.analytics.catalog.api.source.SourceRevised
 import me.ahoo.wow.analytics.catalog.api.source.SourceSensitivityReviewed
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompilation
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompiler
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
@@ -400,7 +401,18 @@ class DatasetDynamicInTest {
         )
 
         fun sourceOf(table: String, columns: List<SourceColumn>): SourceState = SourceState().apply {
-            onSourcing(SourceDrafted("warehouse", "clickhouse", DATABASE, table, "u-$table", "MergeTree", columns))
+            onSourcing(
+                SourceDrafted(
+                    "warehouse",
+                    "clickhouse",
+                    DATABASE,
+                    table,
+                    "u-$table",
+                    "MergeTree",
+                    columns,
+                    TableReadMode.DIRECT
+                ),
+            )
             onSourcing(SourceRevised("tenant", tenantless = false))
             onSourcing(SourceSensitivityReviewed(columns.map { FieldSensitivity(it.name) }))
             onSourcing(SourceReviewed)

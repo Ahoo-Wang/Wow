@@ -11,7 +11,13 @@
  * limitations under the License.
  */
 
-import type { DatasetDefinition, DatasetState } from "@/generated/index.ts";
+import type {
+  DatasetApproval,
+  DatasetDefinition,
+  DatasetState,
+  SensitivityLevel,
+} from "@/generated/index.ts";
+import { translate, type Locale } from "@/i18n.tsx";
 
 /** A dataset's state as the detail reads it: the whole record's `state`. */
 export function datasetOf(data: Record<string, unknown>): DatasetState {
@@ -57,29 +63,108 @@ export function pinsOf(state: DatasetState): Pin[] {
   ];
 }
 
+function levelRank(level: SensitivityLevel | null | undefined): number {
+  if (level === "confidential") return 2;
+  if (level === "display") return 1;
+  return 0;
+}
+
+function levelWord(
+  level: SensitivityLevel | null | undefined,
+  locale: Locale,
+): string {
+  if (level === "confidential")
+    return translate(locale, "protectionConfidential");
+  if (level === "display") return translate(locale, "protectionDisplay");
+  return translate(locale, "protectionNone");
+}
+
 /**
- * The versions, current or pinned, that do not say which types their source
- * columns had. No query reads such a version, whoever is given it
- * (`DatasetState.serves`), and publishing the dataset again mends each: it
- * gives a new current version, and moves the pins to it. Which of them
- * `stable` gives is the catalog's to say, not asked here. Named only where the
- * page says nothing else against them: a retired dataset, or one that serves
- * no more while it needs revision, says so itself. A list's row holds no
- * versions, so it names none.
+ * Renders a structured `DatasetApproval` into a sentence in `locale`.
+ * Exhaustive on `approval.kind` and `SensitiveRead.use` so new catalog approval
+ * kinds fail compilation until localized.
  */
-export function unrecordedVersions(state: DatasetState): number[] {
-  const mayServe =
-    state.status === "PUBLISHED" ||
-    (state.status === "NEEDS_REVISION" && state.stillServing);
-  if (!mayServe) return [];
-  const named = new Set([
-    state.current,
-    ...pinsOf(state).map(({ version }) => version),
-  ]);
-  return versionsInOrder(state)
-    .filter(({ artifact }) => artifact.sourceColumns == null)
-    .map(({ artifact }) => artifact.version)
-    .filter((version) => named.has(version));
+export function approvalText(
+  approval: DatasetApproval,
+  locale: Locale = "en",
+): string {
+  switch (approval.kind) {
+    case "sensitive-read": {
+      const values = approval.values
+        .map(({ ref, level }) => `${ref} (${levelWord(level, locale)})`)
+        .join(", ");
+      const params = {
+        name: approval.name,
+        rollup: approval.rollup ?? "",
+        values,
+      };
+      switch (approval.use) {
+        case "JOIN_KEY":
+          return translate(locale, "approvalJoinKey", params);
+        case "GROUP_KEY":
+          return translate(
+            locale,
+            approval.rollup ? "approvalRollupGroupKey" : "approvalGroupKey",
+            params,
+          );
+        case "COLUMN":
+          return translate(locale, "approvalColumn", params);
+        case "METRIC":
+          return translate(
+            locale,
+            approval.rollup ? "approvalRollupMetric" : "approvalMetric",
+            params,
+          );
+        case "FILTER":
+          return translate(
+            locale,
+            approval.rollup ? "approvalRollupFilter" : "approvalFilter",
+            params,
+          );
+        case "UNNEST":
+          return translate(
+            locale,
+            approval.rollup ? "approvalRollupUnnest" : "approvalUnnest",
+            params,
+          );
+        default: {
+          const exhaustive: never = approval.use;
+          return exhaustive;
+        }
+      }
+    }
+    case "protection-lowered":
+      if (levelRank(approval.given.level) < levelRank(approval.lineage.level)) {
+        return translate(locale, "approvalProtectionLevel", {
+          column: approval.column,
+          given: levelWord(approval.given.level, locale),
+          lineage: levelWord(approval.lineage.level, locale),
+        });
+      }
+      return translate(locale, "approvalProtectionMask", {
+        column: approval.column,
+        givenPrefix: approval.given.keepPrefix ?? 0,
+        givenSuffix: approval.given.keepSuffix ?? 0,
+        lineagePrefix: approval.lineage.keepPrefix ?? 0,
+        lineageSuffix: approval.lineage.keepSuffix ?? 0,
+      });
+    case "policy-exempted":
+      return translate(locale, "approvalPolicyExempted", {
+        alias: approval.alias,
+        aggregate: approval.aggregate,
+      });
+    case "rollup-keys-omitted":
+      return translate(locale, "approvalRollupKeysOmitted", {
+        alias: approval.alias,
+        keys: approval.keys.join(", "),
+      });
+    case "every-publication":
+      return translate(locale, "approvalEveryPublication");
+    default: {
+      const exhaustive: never = approval;
+      return exhaustive;
+    }
+  }
 }
 
 /** A definition as the editor writes it: indented JSON. */

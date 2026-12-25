@@ -34,11 +34,11 @@ import {
   type Saving,
 } from "./parts.tsx";
 import {
+  approvalText,
   datasetOf,
   definitionText,
   parseDefinition,
   pinsOf,
-  unrecordedVersions,
   versionsInOrder,
 } from "./datasetRecord.ts";
 
@@ -277,11 +277,11 @@ function Version({
 
 /**
  * A dataset read the data owner's way: what it is, its current version and the
- * versions pinned, which of these no query reads and why it needs revision or
- * an approver, its definition revised in place, and the versions published,
- * the current one first, each other one offering the way back to it. Which
- * version a query reads is the catalog's to decide (`DatasetState.serving`):
- * the page says what the state holds, under its names.
+ * versions pinned, why it needs revision or an approver, its definition
+ * revised in place, and the versions published, the current one first, each
+ * other one offering the way back to it. Which version a query reads is the
+ * catalog's to decide (`DatasetState.serving`): the page says what the state
+ * holds, under its names.
  */
 export function DatasetReading({
   row,
@@ -359,19 +359,15 @@ export function DatasetReading({
           [t("sources"), (state.sources ?? []).join(", ")],
         ]}
       />
-      <Lines
-        title={t("notServed")}
-        lines={unrecordedVersions(state).map((version) =>
-          t("unrecorded", { version }),
-        )}
-      />
       <Lines title={t("problems")} lines={state.problems ?? []} />
       {state.requested ? (
         <Lines
           title={t("requestReasons")}
           lines={
             state.requestReasons?.length
-              ? state.requestReasons
+              ? state.requestReasons.map((reason) =>
+                  approvalText(reason, locale),
+                )
               : [t("requested")]
           }
         />

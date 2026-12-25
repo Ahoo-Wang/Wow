@@ -25,6 +25,7 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceDrafted
 import me.ahoo.wow.analytics.catalog.api.source.SourceReviewed
 import me.ahoo.wow.analytics.catalog.api.source.SourceRevised
 import me.ahoo.wow.analytics.catalog.api.source.SourceSensitivityReviewed
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompilation
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompiler
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
@@ -100,7 +101,18 @@ class DatasetIgnoreCaseTest {
         val NOTES_ID = AnalyticsCatalogContext.sourceIdOf("warehouse", DATABASE, "notes")
         val NOTES: SourceState = SourceState().apply {
             val columns = listOf("tenant", "id", "note").map { SourceColumn(it, "String") }
-            onSourcing(SourceDrafted("warehouse", "clickhouse", DATABASE, "notes", "u", "MergeTree", columns))
+            onSourcing(
+                SourceDrafted(
+                    "warehouse",
+                    "clickhouse",
+                    DATABASE,
+                    "notes",
+                    "u",
+                    "MergeTree",
+                    columns,
+                    TableReadMode.DIRECT
+                ),
+            )
             onSourcing(SourceRevised("tenant", tenantless = false))
             onSourcing(SourceSensitivityReviewed(columns.map { FieldSensitivity(it.name) }))
             onSourcing(SourceReviewed)

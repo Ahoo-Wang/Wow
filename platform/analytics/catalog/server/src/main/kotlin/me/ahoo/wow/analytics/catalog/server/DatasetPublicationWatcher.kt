@@ -49,9 +49,9 @@ import java.time.Duration
  *   the clocks of the nodes that commit them), and every [reconcileInterval] all of them, which also catches a
  *   dataset that is gone. A version published is queryable on every node within [interval] and one read.
  * - A dataset that serves a version is put under its name, its version's view as its table; one retired is
- *   removed; one whose version is served no more ([DatasetState.serves]), as it needs revision or does not say which
- *   types its source columns had, is put [unavailable][QueryDataset.unavailable], its queries answered
- *   `wow.query.dataset-unavailable`, and why is logged. A dataset of the same name from a dataset file takes precedence: it is left in place.
+ *   removed; one whose version is served no more ([DatasetState.serves]), as it needs revision, is put
+ *   [unavailable][QueryDataset.unavailable], its queries answered `wow.query.dataset-unavailable`, and why is logged. A
+ *   dataset of the same name from a dataset file takes precedence: it is left in place.
  * - A failed read is logged and tried again at the next one; the datasets keep the versions they have, so queries
  *   go on while the catalog's store is down. A publication this node cannot decode is withheld as unavailable (or
  *   removed if putting unavailable also fails) rather than leaving an older version active, and any per-dataset
@@ -163,7 +163,7 @@ class DatasetPublicationWatcher(
             serving = resolved.artifact,
             target = resolved.target,
             revision = resolved.revision,
-            problems = state.problemsOf(resolved.artifact),
+            problems = state.problems,
             eventTime = row.lastEventTime,
             now = now,
             measured = measured,

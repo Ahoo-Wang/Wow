@@ -17,6 +17,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouse
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogRow
+import me.ahoo.wow.analytics.catalog.domain.warehouse.DatabaseWatchSnapshot
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableInfo
@@ -43,24 +44,38 @@ class MemoryWarehouse(override val connection: String = "warehouse") : Warehouse
         tables["${table.database}.${table.name}"] = table
     }
 
-    override suspend fun tables(database: String): List<WarehouseTableInfo> = tables.values
-        .also { listings.incrementAndGet() }
-        .filter { it.database == database }
-        // A metadata time that never changes: the watcher tells a change by the columns' fingerprint and read state.
-        .map {
-            val readState = listOfNotNull(it.readMode?.name, it.readProblem).joinToString(":")
-            WarehouseTableInfo(it.name, it.uuid, it.tableEngine, "0", it.columns.hashCode().toString(), readState)
+    override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> {
+        listings.incrementAndGet()
+        return databases.associateWith { database ->
+            val dbTables = tables.values
+                .filter { it.database == database }
+                // A metadata time that never changes: the watcher tells a change by the columns' fingerprint and read state.
+                .map {
+                    val readState = listOfNotNull(it.readMode.name, it.readProblem).joinToString(":")
+                    WarehouseTableInfo(
+                        it.name,
+                        it.uuid,
+                        it.tableEngine,
+                        "0",
+                        it.columns.hashCode().toString(),
+                        readState
+                    )
+                }
+            val changes = rows.filter { it.database == database }
+                .groupBy { it.table }
+                .mapValues { (_, list) -> list.maxOf { row -> row.writtenAt } }
+            DatabaseWatchSnapshot(dbTables, changes)
         }
+    }
 
     override suspend fun table(database: String, table: String): WarehouseTable? = tables["$database.$table"]
 
-    override suspend fun catalogRows(database: String, table: String): List<CatalogRow> =
-        rows.filter { it.database == database && it.table == table }
+    override suspend fun catalogRows(database: String, table: String, tableUuid: String?): List<CatalogRow> =
+        rows.filter {
+            it.database == database && (it.table == table || (tableUuid != null && it.tableUuid == tableUuid))
+        }
 
     override suspend fun sameRows(database: String, table: String): List<WarehouseTableName> = emptyList()
-
-    override suspend fun catalogChanges(database: String): Map<String, String> =
-        rows.filter { it.database == database }.groupBy { it.table }.mapValues { (_, it) -> it.maxOf { row -> row.writtenAt } }
 
     companion object {
         const val DATABASE: String = "analytics"

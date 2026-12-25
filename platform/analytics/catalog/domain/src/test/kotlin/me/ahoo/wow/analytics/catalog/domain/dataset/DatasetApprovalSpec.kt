@@ -16,8 +16,11 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRequested
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReadUse
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitiveValue
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset
@@ -72,11 +75,16 @@ class DatasetApprovalSpec {
         givenCommands(DraftDataset("shop", "orders", northern), PublishDataset)
         for (level in listOf(SensitivityLevel.DISPLAY, SensitivityLevel.CONFIDENTIAL)) {
             regionNames(level)
+            val approval = DatasetApproval.SensitiveRead(
+                use = DatasetReadUse.FILTER,
+                name = "1",
+                values = listOf(DatasetSensitiveValue("r.name", level)),
+            )
             val reason = "The filter 1 reads the sensitive values [r.name ($level)]"
             refusedFor("$reason. Publish it again")
             whenCommand(PublishDataset) {
                 expectEventTypes(DatasetPublicationRequested::class)
-                expectState { requestReasons.joinToString().assert().contains(reason) }
+                expectState { requestReasons.assert().contains(approval) }
             }
             whenCommand(PublishDataset) { expectUnchanged() }
         }

@@ -16,6 +16,7 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted
@@ -23,7 +24,9 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRequested
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReadUse
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitiveValue
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
@@ -34,6 +37,7 @@ import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceReference
 import me.ahoo.wow.analytics.catalog.api.source.SourceSensitivityReviewed
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
@@ -94,6 +98,7 @@ class DatasetProtectionTest {
                 claimed = claimed,
                 declaredPaths = declaredPaths,
                 describedColumns = columns,
+                tableReadMode = TableReadMode.FINAL,
             ),
         )
     }
@@ -265,9 +270,18 @@ class DatasetProtectionTest {
         dataset.columns.associate { it.name to it.sensitivity }.assert()
             .isEqualTo(mapOf("cvv" to confidential, "cvv_length" to confidential, "holder" to null))
         dataset.columns.last().reference.assert().isEqualTo(DatasetReference("crm", "member"))
-        dataset.approvals.assert().hasSize(2)
-        dataset.approvals.first().assert().contains("computes from the sensitive values", "(CONFIDENTIAL)")
-        dataset.approvals.last().assert().contains("The filter 1 reads the sensitive values", "(CONFIDENTIAL)")
+        dataset.approvals.assert().containsExactly(
+            DatasetApproval.SensitiveRead(
+                use = DatasetReadUse.COLUMN,
+                name = "cvv_length",
+                values = listOf(DatasetSensitiveValue("m.`card.cvv`", SensitivityLevel.CONFIDENTIAL)),
+            ),
+            DatasetApproval.SensitiveRead(
+                use = DatasetReadUse.FILTER,
+                name = "1",
+                values = listOf(DatasetSensitiveValue("m.`card.cvv`", SensitivityLevel.CONFIDENTIAL)),
+            ),
+        )
     }
 
     @Test
@@ -303,6 +317,8 @@ class DatasetProtectionTest {
 
     @Test
     fun `filters and join keys reading sensitive values should require an approver`() {
+        fun read(use: DatasetReadUse, name: String, vararg values: Pair<String, SensitivityLevel>) =
+            DatasetApproval.SensitiveRead(use, name, values = values.map { DatasetSensitiveValue(it.first, it.second) })
         val stateId = DatasetFixtures.id("crm__member__state")
         val sources = SOURCES + (stateId to memberStateSource())
 
@@ -313,10 +329,10 @@ class DatasetProtectionTest {
             ),
             sources,
         )
-        filtered.approvals.assert().hasSize(2)
-        filtered.approvals[0].assert()
-            .contains("The filter 1 reads the sensitive values [m.state.card.number (CONFIDENTIAL)]")
-        filtered.approvals[1].assert().contains("The filter 2 reads the sensitive values [o.phone (DISPLAY)]")
+        filtered.approvals.assert().containsExactly(
+            read(DatasetReadUse.FILTER, "1", "m.state.card.number" to SensitivityLevel.CONFIDENTIAL),
+            read(DatasetReadUse.FILTER, "2", "o.phone" to SensitivityLevel.DISPLAY),
+        )
 
         // Filter on a map entry inside _state.
         val mapFilter = bound(
@@ -329,7 +345,7 @@ class DatasetProtectionTest {
             sources,
         )
         mapFilter.approvals.single().assert()
-            .contains("The filter 1 reads the sensitive values [m.state.cards.visa (CONFIDENTIAL)]")
+            .isEqualTo(read(DatasetReadUse.FILTER, "1", "m.state.cards.visa" to SensitivityLevel.CONFIDENTIAL))
 
         // Join keyed on a sensitive column (flat column on _state paired with analyst's sensitive phone).
         val joined = bound(
@@ -349,8 +365,14 @@ class DatasetProtectionTest {
             ),
             sources,
         )
-        joined.approvals.single().assert()
-            .contains("The join of m keys on the sensitive values [o.phone (DISPLAY), m.phone (DISPLAY)]")
+        joined.approvals.single().assert().isEqualTo(
+            read(
+                DatasetReadUse.JOIN_KEY,
+                "m",
+                "o.phone" to SensitivityLevel.DISPLAY,
+                "m.phone" to SensitivityLevel.DISPLAY,
+            ),
+        )
     }
 
     @Test
@@ -373,7 +395,13 @@ class DatasetProtectionTest {
             ),
             SOURCES,
         )
-        widened.approvals.single().assert().contains("keeps more characters (12/0) than its lineage's (0/0)")
+        widened.approvals.single().assert().isEqualTo(
+            DatasetApproval.ProtectionLowered(
+                column = "wide_card",
+                given = DatasetSensitivity(SensitivityLevel.CONFIDENTIAL, keepPrefix = 12),
+                lineage = DatasetSensitivity(SensitivityLevel.CONFIDENTIAL),
+            ),
+        )
     }
 
     @Test
@@ -450,8 +478,15 @@ class DatasetProtectionTest {
             whenCommand(PublishDataset) {
                 expectEventTypes(DatasetPublicationRequested::class)
                 expectState {
-                    requestReasons.single().assert()
-                        .contains("The filter 1 reads the sensitive values [m.state.card.number (CONFIDENTIAL)]")
+                    requestReasons.single().assert().isEqualTo(
+                        DatasetApproval.SensitiveRead(
+                            use = DatasetReadUse.FILTER,
+                            name = "1",
+                            values = listOf(
+                                DatasetSensitiveValue("m.state.card.number", SensitivityLevel.CONFIDENTIAL),
+                            ),
+                        ),
+                    )
                 }
             }
             givenCommands(ApproveDatasetPublication)
@@ -577,8 +612,13 @@ class DatasetProtectionTest {
             byName.getValue("phone").sensitivity.assert().isEqualTo(confidential)
             byName.getValue("state").sensitivity.assert().isEqualTo(confidential)
         }
-        after.approvals.single().assert()
-            .contains("The filter 1 reads the sensitive values [m.state.nickname (CONFIDENTIAL)]")
+        after.approvals.single().assert().isEqualTo(
+            DatasetApproval.SensitiveRead(
+                use = DatasetReadUse.FILTER,
+                name = "1",
+                values = listOf(DatasetSensitiveValue("m.state.nickname", SensitivityLevel.CONFIDENTIAL)),
+            ),
+        )
 
         // End-to-end recompilation: a published dataset filtering on `m.state.nickname` moves to NEEDS_REVISION.
         val catalog = mutableMapOf<String, SourceState?>(stateId to displayPhoneState())

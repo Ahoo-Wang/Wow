@@ -16,6 +16,7 @@ package me.ahoo.wow.analytics.catalog.server
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouseConfiguration
@@ -41,7 +42,8 @@ class AnalyticsCatalogPostgresTest {
                     "orders",
                     "u-1",
                     "MergeTree",
-                    listOf(SourceColumn("t", "UInt8"))
+                    listOf(SourceColumn("t", "UInt8")),
+                    TableReadMode.DIRECT,
                 ),
             )
             val id = AnalyticsCatalogContext.sourceIdOf("warehouse", MemoryWarehouse.DATABASE, "orders")

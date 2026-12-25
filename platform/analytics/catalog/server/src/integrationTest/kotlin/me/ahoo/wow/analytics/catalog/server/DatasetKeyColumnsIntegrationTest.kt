@@ -46,6 +46,7 @@ import me.ahoo.wow.analytics.catalog.api.source.SourceReviewed
 import me.ahoo.wow.analytics.catalog.api.source.SourceRevised
 import me.ahoo.wow.analytics.catalog.api.source.SourceSensitivityReviewed
 import me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetCompilation
@@ -447,7 +448,15 @@ class DatasetKeyColumnsIntegrationTest {
             execute("ALTER TABLE $DATABASE.alterable MODIFY COLUMN row_id Nullable(String)")
             val nullableCols = initialCols.map { if (it.name == "row_id") it.copy(type = "Nullable(String)") else it }
             currentSource = analystSource("alterable", initialCols, tenant = "tenant_id").apply {
-                onSourcing(SourceTableChanged("uuid-alterable", "MergeTree", nullableCols, reopened = false))
+                onSourcing(
+                    SourceTableChanged(
+                        "uuid-alterable",
+                        "MergeTree",
+                        nullableCols,
+                        reopened = false,
+                        tableReadMode = TableReadMode.DIRECT,
+                    ),
+                )
             }
 
             whenCommand(RecompileDataset) {
@@ -476,7 +485,18 @@ class DatasetKeyColumnsIntegrationTest {
 
         fun analystSource(table: String, columns: List<SourceColumn>, tenant: String): SourceState =
             SourceState().apply {
-                onSourcing(SourceDrafted("ch", "clickhouse", DATABASE, table, "uuid-$table", "MergeTree", columns))
+                onSourcing(
+                    SourceDrafted(
+                        "ch",
+                        "clickhouse",
+                        DATABASE,
+                        table,
+                        "uuid-$table",
+                        "MergeTree",
+                        columns,
+                        TableReadMode.DIRECT
+                    ),
+                )
                 onSourcing(SourceRevised(tenantColumn = tenant))
                 onSourcing(SourceSensitivityReviewed(columns.map { FieldSensitivity(it.name) }))
                 onSourcing(SourceReviewed)
@@ -512,6 +532,7 @@ class DatasetKeyColumnsIntegrationTest {
                     declaredPaths = paths.map { it.path },
                     describedColumns = columns,
                     pathTypes = paths,
+                    tableReadMode = TableReadMode.DIRECT,
                 ),
             )
         }

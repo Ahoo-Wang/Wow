@@ -19,6 +19,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.testing.MemoryDatasetWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouse
@@ -91,6 +92,7 @@ class DatasetPublicationsServerTest {
                 SourceColumn("created_on", "Date"),
                 SourceColumn("tags", "Array(LowCardinality(String))"),
             ),
+            readMode = TableReadMode.DIRECT,
         )
         warehouse.put(table)
         views.columnTypes["phone"] = "Nullable(String)"

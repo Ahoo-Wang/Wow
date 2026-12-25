@@ -182,10 +182,10 @@ class CatalogTrustTest {
         val none = WarehouseCatalog.NONE
         none.connection.assert().isEqualTo("none")
         none.databases.assert().isEmpty()
-        none.tables("db").assert().isEmpty()
         none.table("db", "t").assert().isNull()
         none.catalogRows("db", "t").assert().isEmpty()
+        none.catalogRows("db", "t", "u").assert().isEmpty()
         none.sameRows("db", "t").assert().isEmpty()
-        none.catalogChanges("db").assert().isEmpty()
+        none.watchSnapshot().assert().isEmpty()
     }
 }

@@ -25,6 +25,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentLost
@@ -105,6 +106,7 @@ class DatasetUndeclaredSubPathTest {
                 claimed = claimed,
                 declaredPaths = declaredPaths,
                 describedColumns = columns,
+                tableReadMode = TableReadMode.FINAL,
             ),
         )
     }
@@ -283,6 +285,7 @@ class DatasetUndeclaredSubPathTest {
                     tenantColumn = "tenant_id",
                     declaredPaths = listOf("body.command", "body.sku"),
                     describedColumns = listOf(SourceColumn("tenant_id", "String"), SourceColumn("body", "String")),
+                    tableReadMode = TableReadMode.FINAL,
                 ),
             )
         }

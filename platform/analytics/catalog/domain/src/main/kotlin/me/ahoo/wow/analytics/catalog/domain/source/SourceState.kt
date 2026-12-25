@@ -33,6 +33,21 @@ import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentLost
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentRefused
 import me.ahoo.wow.analytics.catalog.api.source.keyOf
+import me.ahoo.wow.analytics.catalog.domain.warehouse.AccessRuleSignature
+
+/** Governance attributes of a source whose change withdraws prior [SourceState.approved] status. */
+internal data class SourceGovernance(
+    val service: String?,
+    val context: String?,
+    val aggregate: String?,
+    val role: String?,
+    val ownership: String?,
+    val rule: AccessRuleSignature?,
+    val tenantColumn: String?,
+    val ownerColumn: String?,
+    val spaceColumn: String?,
+    val tenantless: Boolean,
+)
 
 /**
  * One data source of the catalog: a table or view of the warehouse, [connection],
@@ -65,7 +80,7 @@ class SourceState {
         private set
     var tableEngine: String = ""
         private set
-    var tableReadMode: TableReadMode? = null
+    var tableReadMode: TableReadMode = TableReadMode.UNSUPPORTED
         private set
     var tableReadProblem: String? = null
         private set
@@ -156,25 +171,10 @@ class SourceState {
     /** Whether the source exists: it was drafted or adopted. */
     val exists: Boolean get() = table.isNotEmpty()
 
-    /**
-     * Effective read mode for dataset compilation: the warehouse-evaluated [tableReadMode] when recorded, otherwise
-     * inferred from [tableEngine] (fail-closed to [TableReadMode.UNSUPPORTED] for unverified `Distributed` tables and
-     * `Merge`/`Buffer`/`Alias` forwarding tables).
-     */
-    internal fun effectiveReadMode(): TableReadMode = tableReadMode ?: when {
-        MERGING_ENGINE.matches(tableEngine) -> TableReadMode.FINAL
-        tableEngine == DISTRIBUTED_ENGINE || tableEngine in FORWARDING_ENGINES -> TableReadMode.UNSUPPORTED
-        else -> TableReadMode.DIRECT
-    }
-
     /** Refusal message when this source cannot be read safely by a dataset view, or null when readable. */
     internal fun unsupportedReadProblem(id: String): String? {
-        if (effectiveReadMode() != TableReadMode.UNSUPPORTED) return null
-        val reason = tableReadProblem ?: if (tableEngine in FORWARDING_ENGINES) {
-            "is a [$tableEngine] table, whose underlying storage cannot be verified; read the table behind it instead"
-        } else {
-            "is a Distributed table whose local table and sharding key alignment have not been verified"
-        }
+        if (tableReadMode != TableReadMode.UNSUPPORTED) return null
+        val reason = tableReadProblem ?: "cannot be read by a dataset view"
         return "The source $id ($database.$table) cannot be read by a dataset: table [$table] $reason."
     }
 
@@ -253,6 +253,7 @@ class SourceState {
     }
 
     fun onSourcing(event: WowEnrichmentAdopted) {
+        if (governance() != event.governance()) approved = false
         connection = event.connection
         engine = event.engine
         database = event.database
@@ -317,11 +318,29 @@ class SourceState {
         approved = true
     }
 
-    private companion object {
-        const val DISTRIBUTED_ENGINE = "Distributed"
-        val FORWARDING_ENGINES: Set<String> = setOf("Merge", "Buffer", "Alias")
-        val MERGING_ENGINE = Regex(
-            "^(Replicated|Shared)?(Replacing|Collapsing|VersionedCollapsing|Aggregating|Summing|Coalescing)MergeTree$",
-        )
-    }
+    private fun governance(): SourceGovernance = SourceGovernance(
+        service = enrichment?.service.takeIf { kind == SourceKind.WOW },
+        context = enrichment?.context.takeIf { kind == SourceKind.WOW },
+        aggregate = enrichment?.aggregate.takeIf { kind == SourceKind.WOW },
+        role = enrichment?.role.takeIf { kind == SourceKind.WOW },
+        ownership = enrichment?.ownership.takeIf { kind == SourceKind.WOW },
+        rule = enrichment?.takeIf { kind == SourceKind.WOW }?.let(AccessRuleSignature::of),
+        tenantColumn = tenantColumn,
+        ownerColumn = ownerColumn,
+        spaceColumn = spaceColumn,
+        tenantless = tenantless,
+    )
+
+    private fun WowEnrichmentAdopted.governance(): SourceGovernance = SourceGovernance(
+        service = enrichment.service,
+        context = enrichment.context,
+        aggregate = enrichment.aggregate,
+        role = enrichment.role,
+        ownership = enrichment.ownership,
+        rule = AccessRuleSignature.of(enrichment),
+        tenantColumn = tenantColumn,
+        ownerColumn = ownerColumn,
+        spaceColumn = spaceColumn,
+        tenantless = false,
+    )
 }

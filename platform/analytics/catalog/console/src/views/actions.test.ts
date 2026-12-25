@@ -106,7 +106,14 @@ const DATASETS = [
   row("requested", {
     status: "PUBLISHED",
     current: 1,
-    requestReasons: ["c.phone is sensitive: it takes an approver."],
+    requestReasons: [
+      {
+        kind: "sensitive-read",
+        use: "COLUMN",
+        name: "masked_phone",
+        values: [{ ref: "c.phone", level: "display" }],
+      },
+    ],
   }),
   // As the detail reads them: the whole record, its versions with it.
   row("whole", { status: "PUBLISHED", current: 2, versions: versions(1, 2) }),
@@ -441,21 +448,39 @@ describe("the actions on a dataset", () => {
     });
   });
 
-  it("say what a requested publication takes an approver for, before it is decided (#9966)", () => {
-    const harness = actionHarness(datasetActions(commandsStub(), { roles: ALL }), [
-      ...DATASETS,
-      row("requested-2", {
-        status: "DRAFT",
-        requestReasons: ["One.", "Two."],
-      }),
-    ]);
+  it("say what a requested publication takes an approver for, in English and Chinese, before it is decided (#9966)", () => {
+    const requestedTwo = row("requested-2", {
+      status: "DRAFT",
+      requestReasons: [
+        { kind: "policy-exempted", alias: "m", aggregate: "shop.member" },
+        { kind: "every-publication" },
+      ],
+    });
+    const rows = [...DATASETS, requestedTwo];
+    const harness = actionHarness(
+      datasetActions(commandsStub(), { roles: ALL }),
+      rows,
+    );
+    const zhHarness = actionHarness(
+      datasetActions(commandsStub(), { roles: ALL, locale: "zh-CN" }),
+      rows,
+    );
     for (const id of ["approve", "refuse"]) {
       const asked = (place: "row" | "bulk", keys: string[]) =>
         harness.asks(id, place, {}, keys).confirm?.values;
-      expect(asked("row", ["requested-2"])).toEqual({ reasons: "One. Two." });
+      expect(asked("row", ["requested-2"])).toEqual({
+        reasons:
+          "The join of m exempts row-level access policy (REFERENCE_ONLY) on shop.member. Every publication takes an approver (wow.analytics.catalog.require-publication-approval).",
+      });
       expect(asked("bulk", ["requested", "requested-2", "draft"])).toEqual({
         reasons:
-          "requested: c.phone is sensitive: it takes an approver.; requested-2: One. Two.",
+          "requested: Column masked_phone computes from sensitive values (c.phone (display)).; requested-2: The join of m exempts row-level access policy (REFERENCE_ONLY) on shop.member. Every publication takes an approver (wow.analytics.catalog.require-publication-approval).",
+      });
+      expect(
+        zhHarness.asks(id, "row", {}, ["requested-2"]).confirm?.values,
+      ).toEqual({
+        reasons:
+          "连接 m 豁免了 shop.member 的行级访问策略（REFERENCE_ONLY）。 此目录的每次发布都需要审批（wow.analytics.catalog.require-publication-approval）。",
       });
     }
     for (const words of Object.values(DATASET_ACTION_WORDS))

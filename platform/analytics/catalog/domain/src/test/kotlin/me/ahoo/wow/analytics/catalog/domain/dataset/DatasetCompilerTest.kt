@@ -15,6 +15,7 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
@@ -22,11 +23,13 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReadUse
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollup
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitiveValue
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
@@ -111,8 +114,16 @@ class DatasetCompilerTest {
         )
         artifact.ddl.assert().isEqualTo(golden("labels"))
         artifact.approvals.assert().containsExactly(
-            "The column big computes from the sensitive values [o.phone (DISPLAY)].",
-            "The filter 2 reads the sensitive values [o.phone (DISPLAY)].",
+            DatasetApproval.SensitiveRead(
+                use = DatasetReadUse.COLUMN,
+                name = "big",
+                values = listOf(DatasetSensitiveValue("o.phone", SensitivityLevel.DISPLAY)),
+            ),
+            DatasetApproval.SensitiveRead(
+                use = DatasetReadUse.FILTER,
+                name = "2",
+                values = listOf(DatasetSensitiveValue("o.phone", SensitivityLevel.DISPLAY)),
+            ),
         )
     }
 
@@ -617,7 +628,7 @@ class DatasetCompilerTest {
 
     @Test
     fun `a Distributed source should compile with FINAL when verified, directly when non-merging, and fail closed otherwise`() {
-        fun distributedSource(table: String, mode: TableReadMode?, problem: String? = null) =
+        fun distributedSource(table: String, mode: TableReadMode, problem: String? = null) =
             me.ahoo.wow.analytics.catalog.domain.source.SourceState().apply {
                 onSourcing(
                     SourceDrafted(

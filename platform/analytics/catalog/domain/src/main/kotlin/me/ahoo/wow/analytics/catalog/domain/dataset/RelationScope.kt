@@ -17,6 +17,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitiveValue
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 
@@ -183,10 +184,10 @@ internal class RelationScope private constructor(
     fun sensitivityOf(refs: List<DatasetExpression.Ref>, keepMask: Boolean): DatasetSensitivity? =
         DatasetLineage.sensitivityOf(refs.flatMap(::originsOf), keepMask)
 
-    /** Sensitive references among [refs] formatted with their level (`"o.phone (DISPLAY)"`), in encounter order. */
-    fun sensitive(refs: Iterable<DatasetExpression.Ref>): List<String> =
+    /** Sensitive references among [refs] with their level, in encounter order. */
+    fun sensitive(refs: Iterable<DatasetExpression.Ref>): List<DatasetSensitiveValue> =
         refs.distinct().mapNotNull { ref ->
-            resolveKnown(ref)?.sensitivity?.level?.let { level -> "$ref ($level)" }
+            resolveKnown(ref)?.sensitivity?.level?.let { level -> DatasetSensitiveValue(ref.toString(), level) }
         }
 
     /** Underlying source inputs of [ref] as `<source id>/<column>[.<path>]` (or source wildcard for `COUNT`). */

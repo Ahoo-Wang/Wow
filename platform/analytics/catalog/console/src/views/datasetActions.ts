@@ -18,7 +18,9 @@ import {
   type RecordActions,
   type RecordRow,
 } from "@ahoo-wang/wow-view-engine";
-import type { CatalogSettings } from "@/generated/index.ts";
+import type { CatalogSettings, DatasetApproval } from "@/generated/index.ts";
+import { approvalText } from "@/detail/datasetRecord.ts";
+import type { Locale } from "@/i18n.tsx";
 import { ADMIN_ROLE, APPROVER_ROLE, EDITOR_ROLE } from "@/services/caller.ts";
 import type { CatalogCommands } from "./catalogCommands.ts";
 import {
@@ -134,9 +136,9 @@ function published(row: RecordRow): true | string {
 }
 
 /** Why the publication requested takes an approver, kept until it is decided. */
-function reasonsOf(row: RecordRow): readonly string[] {
+function reasonsOf(row: RecordRow): readonly DatasetApproval[] {
   const reasons = stateOf(row).requestReasons;
-  return Array.isArray(reasons) ? (reasons as string[]) : [];
+  return Array.isArray(reasons) ? (reasons as DatasetApproval[]) : [];
 }
 
 /** Whether a publication awaits an approver. */
@@ -145,13 +147,19 @@ function requested(row: RecordRow): true | string {
 }
 
 /** An approver's question: it says what the requested publication takes one for. */
-function deciding(question: ActionConfirm) {
+function deciding(question: ActionConfirm, locale: Locale) {
   return (
     _input: ActionInput,
     rows?: readonly RecordRow[],
   ): ActionConfirm => ({
     ...question,
-    values: { reasons: saidBy(rows, reasonsOf, " ") },
+    values: {
+      reasons: saidBy(
+        rows,
+        (row) => reasonsOf(row).map((reason) => approvalText(reason, locale)),
+        " ",
+      ),
+    },
   });
 }
 
@@ -185,6 +193,8 @@ export interface DatasetActionOptions {
   roles?: CallerRoles;
   /** The catalog's settings once read: whether every publication takes an approver. */
   settings?: CatalogSettings | null;
+  /** The language for rendering structured approval reasons in confirmations. */
+  locale?: Locale;
 }
 
 /**
@@ -198,7 +208,11 @@ export interface DatasetActionOptions {
  */
 export function datasetActions(
   commands: CatalogCommands,
-  { roles = UNKNOWN_ROLES, settings = null }: DatasetActionOptions = {},
+  {
+    roles = UNKNOWN_ROLES,
+    settings = null,
+    locale = "en",
+  }: DatasetActionOptions = {},
 ): RecordActions {
   const editor = () => holds(roles, [EDITOR_ROLE, ADMIN_ROLE], t.editorsOnly);
   const approver = () => holds(roles, [APPROVER_ROLE], t.approversOnly);
@@ -220,7 +234,7 @@ export function datasetActions(
       id: "approve",
       label: t.approve,
       available: (row) => firstRefusal(approver, () => requested(row)),
-      confirm: deciding({ title: t.approveConfirm, body: t.approveBody }),
+      confirm: deciding({ title: t.approveConfirm, body: t.approveBody }, locale),
       run: (row) => decided(row, commands.approvePublication),
     },
     {
@@ -229,7 +243,7 @@ export function datasetActions(
       tone: "danger",
       available: (row) => firstRefusal(approver, () => requested(row)),
       form: { reason: { label: t.reason } },
-      confirm: deciding({ title: t.refuseConfirm, body: t.refuseBody }),
+      confirm: deciding({ title: t.refuseConfirm, body: t.refuseBody }, locale),
       run: (row, input) =>
         decided(row, (id, seen) =>
           commands.refusePublication(id, textOf(input, "reason") ?? "", seen),

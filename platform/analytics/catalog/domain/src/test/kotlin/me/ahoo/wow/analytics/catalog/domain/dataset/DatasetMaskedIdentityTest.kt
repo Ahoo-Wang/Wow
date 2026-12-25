@@ -15,6 +15,7 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
@@ -40,6 +41,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset
 import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourcePathType
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichment
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
@@ -113,6 +115,7 @@ class DatasetMaskedIdentityTest {
                     declaredPaths = paths.map { it.path },
                     describedColumns = base + accessCols,
                     pathTypes = paths,
+                    tableReadMode = TableReadMode.FINAL,
                 ),
             )
         }
@@ -233,7 +236,8 @@ class DatasetMaskedIdentityTest {
                 if (allowed) {
                     (result is DatasetBinder.Result.Bound).assert().describedAs(label).isTrue()
                     if (def.joins.single().accessMode == JoinAccessMode.REFERENCE_ONLY) {
-                        (result as DatasetBinder.Result.Bound).dataset.approvals.any { "REFERENCE_ONLY" in it }
+                        (result as DatasetBinder.Result.Bound).dataset.approvals
+                            .any { it is DatasetApproval.PolicyExempted }
                             .assert().isTrue()
                     }
                 } else {

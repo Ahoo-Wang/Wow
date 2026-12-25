@@ -18,6 +18,7 @@ import com.sun.net.httpserver.HttpServer
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogRow
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogTrust
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
@@ -245,6 +246,7 @@ class ReferenceActionsServerTest {
             "uuid-member-state",
             "ReplacingMergeTree",
             listOf(SourceColumn("tenant_id", "String"), SourceColumn("state", "String")),
+            TableReadMode.FINAL,
         )
 
         val INVOICES = WarehouseTable(
@@ -257,6 +259,7 @@ class ReferenceActionsServerTest {
                 SourceColumn("member_id", "String"),
                 SourceColumn("total", "Int64")
             ),
+            TableReadMode.DIRECT,
         )
 
         private const val DEFS = "#/\$defs/"

@@ -25,6 +25,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContract
 import me.ahoo.wow.analytics.catalog.api.source.SyncSource
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouse
+import me.ahoo.wow.analytics.catalog.domain.warehouse.DatabaseWatchSnapshot
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableInfo
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
@@ -207,7 +208,7 @@ class AnalyticsCatalogConfigurationTest {
         val failing = object : WarehouseCatalog by WarehouseCatalog.NONE {
             override val databases: List<String> = listOf("db")
 
-            override suspend fun tables(database: String): List<WarehouseTableInfo> {
+            override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> {
                 looks++
                 error("the warehouse is down")
             }
@@ -242,10 +243,20 @@ class AnalyticsCatalogConfigurationTest {
                 override val connection: String = "ch"
                 override val databases: List<String> = listOf("db_a", "db_b")
 
-                override suspend fun tables(database: String): List<WarehouseTableInfo> {
-                    if (database == "db_a" && failDbA) throw IllegalStateException("raw db_a secret message")
-                    return listOf("bad", "boom").map { WarehouseTableInfo(it, "u-$it-$database", "MergeTree", rev) }
-                }
+                override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> = mapOf(
+                    "db_a" to if (failDbA) {
+                        DatabaseWatchSnapshot(emptyList(), emptyMap(), IllegalStateException("raw db_a secret message"))
+                    } else {
+                        DatabaseWatchSnapshot(
+                            listOf("bad", "boom").map { WarehouseTableInfo(it, "u-$it-db_a", "MergeTree", rev) },
+                            emptyMap(),
+                        )
+                    },
+                    "db_b" to DatabaseWatchSnapshot(
+                        listOf("bad", "boom").map { WarehouseTableInfo(it, "u-$it-db_b", "MergeTree", rev) },
+                        emptyMap(),
+                    ),
+                )
             }
             val commands = answeringCommandClient { call ->
                 val cmd = call.request.command as SyncSource

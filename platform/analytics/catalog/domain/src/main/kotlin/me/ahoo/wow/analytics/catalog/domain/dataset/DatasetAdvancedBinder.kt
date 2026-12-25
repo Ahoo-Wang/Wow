@@ -13,11 +13,14 @@
 
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricKind
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReadUse
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitiveValue
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import java.time.format.DateTimeFormatter
@@ -56,7 +59,7 @@ internal object DatasetAdvancedBinder {
         rollups: Map<String, BoundRollup>,
         usedGlobalAliases: MutableSet<String>,
         problems: DatasetProblems,
-        approvals: MutableList<String>,
+        approvals: MutableList<DatasetApproval>,
     ): Map<String, BoundUnnest> {
         val bound = linkedMapOf<String, BoundUnnest>()
         val earlierAliases = HashSet<String>()
@@ -99,7 +102,7 @@ internal object DatasetAdvancedBinder {
         bound: MutableMap<String, BoundUnnest>,
         earlierAliases: Set<String>,
         problems: DatasetProblems,
-        approvals: MutableList<String>,
+        approvals: MutableList<DatasetApproval>,
     ) {
         val what = "The unnest ${unnest.alias}"
         val expr = parseUnnestRef(unnest.from, what, problems) ?: return
@@ -142,7 +145,8 @@ internal object DatasetAdvancedBinder {
         rootSource: BoundSource,
         what: String,
         problems: DatasetProblems,
-        approvals: MutableList<String>,
+        approvals: MutableList<DatasetApproval>,
+        rollupAlias: String? = null,
     ): Pair<BoundUnnest, Boolean>? {
         if (rootSource.state.columns.any { it.name == alias }) {
             problems += "$what shadows physical column $alias on " +
@@ -175,7 +179,12 @@ internal object DatasetAdvancedBinder {
         }
         var sensitive = false
         DatasetLineage.arrayLevel(rootSource.state, canonicalRef)?.let { level ->
-            approvals += "$what expands the sensitive values [$canonicalRef ($level)]."
+            approvals += DatasetApproval.SensitiveRead(
+                use = DatasetReadUse.UNNEST,
+                name = alias,
+                rollup = rollupAlias,
+                values = listOf(DatasetSensitiveValue(canonicalRef.toString(), level)),
+            )
             sensitive = true
         }
         val parentPath = if (parentUnnest != null) listOf(expr.column) + expr.path else expr.path
@@ -258,7 +267,7 @@ internal object DatasetAdvancedBinder {
         usedGlobalAliases: MutableSet<String>,
         rollupWhat: String,
         problems: DatasetProblems,
-        approvals: MutableList<String>,
+        approvals: MutableList<DatasetApproval>,
     ): Triple<Map<String, BoundUnnest>, Boolean, Boolean> {
         val bound = linkedMapOf<String, BoundUnnest>()
         val earlierAliases = HashSet<String>()
@@ -319,7 +328,7 @@ internal object DatasetAdvancedBinder {
         earlierAliases: Set<String>,
         what: String,
         problems: DatasetProblems,
-        approvals: MutableList<String>,
+        approvals: MutableList<DatasetApproval>,
     ): Pair<BoundUnnest, Boolean>? {
         val expr = parseUnnestRef(unnest.from, what, problems) ?: return null
         val parentUnnest = bound[expr.alias]
@@ -329,7 +338,7 @@ internal object DatasetAdvancedBinder {
             }
             return null
         }
-        return bindUnnestOnSource(unnest.alias, expr, parentUnnest, source, what, problems, approvals)
+        return bindUnnestOnSource(unnest.alias, expr, parentUnnest, source, what, problems, approvals, source.alias)
     }
 
     fun validateColumnMetadata(column: DatasetColumn, problems: MutableList<String>) {
