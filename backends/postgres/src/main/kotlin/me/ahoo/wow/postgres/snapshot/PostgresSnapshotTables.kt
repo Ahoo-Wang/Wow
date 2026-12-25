@@ -397,11 +397,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
      * `ddl: none` it makes nothing, and refuses a registry recorded in another format, wherever the search path has it.
      */
     fun registry(connection: Connection, ddl: Ddl) {
-        if (ddl.checks) {
-            PostgresFormat.schema(connection, ddl, listOf(TABLES to FORMAT), REGISTRY)
-        } else {
-            PostgresFormat.checkFound(connection, TABLES, FORMAT)
-        }
+        PostgresFormat.schema(connection, ddl, listOf(TABLES to FORMAT), REGISTRY)
     }
 
     /**

@@ -19,10 +19,14 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.postgres.ledger.PostgresFailureLedger
+import me.ahoo.wow.postgres.ledger.PostgresFailureLedgerTables
 import me.ahoo.wow.postgres.reservation.PostgresReservationStore
 import me.ahoo.wow.postgres.reservation.PostgresReservationTables
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
+import me.ahoo.wow.postgres.subscription.PostgresCheckpointStore
+import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.postgres.timer.PostgresTimerStore
 import me.ahoo.wow.postgres.timer.PostgresTimerTables
 import me.ahoo.wow.spi.Ddl
@@ -35,8 +39,11 @@ import me.ahoo.wow.spi.timer.Timer
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.TestInstance
+import org.junit.jupiter.api.assertThrows
+import javax.sql.DataSource
 
 /**
  * A node under `ddl: none` uses a type whose table nobody made yet, which another node then makes in a format this
@@ -46,10 +53,16 @@ import org.junit.jupiter.api.TestInstance
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class PostgresNoneLaterFormatTest {
     private val dataSource: HikariDataSource = PostgresFixture.isolated("later")
+    private val front: HikariDataSource =
+        PostgresFixture.isolated("front", behind = dataSource.connection.use { it.schema })
     private val counted = CountedDataSource(dataSource)
+    private val frontCounted = CountedDataSource(front)
 
     @AfterAll
-    fun close() = dataSource.close()
+    fun close() {
+        front.close()
+        dataSource.close()
+    }
 
     /** A port's table of an aggregate type, how `ddl: auto` makes it with a first write, and the port's [uses] of it. */
     private class Port(
@@ -59,10 +72,15 @@ class PostgresNoneLaterFormatTest {
         val uses: Map<String, suspend () -> Any?>,
     )
 
-    /** The ports of a context of its own, whose registries a store under `auto` made. */
-    private fun ports(): List<Port> {
+    /** The ports of a context of its own, whose registries a store under `auto` made; `none` runs on [noneSource]. */
+    private fun ports(noneSource: DataSource = counted.dataSource): List<Port> {
         val type = AggregateType(PostgresFixture.newContext("later"), "order")
-        return listOf(logPort(type), timerPort(type), reservationPort(type), snapshotPort(type))
+        return listOf(
+            logPort(type, noneSource),
+            timerPort(type, noneSource),
+            reservationPort(type, noneSource),
+            snapshotPort(type, noneSource),
+        )
     }
 
     private fun stream(type: AggregateType, id: String) = EventStreamRecord(
@@ -76,10 +94,10 @@ class PostgresNoneLaterFormatTest {
         scope = Scope.NONE,
     )
 
-    private fun logPort(type: AggregateType): Port {
+    private fun logPort(type: AggregateType, noneSource: DataSource): Port {
         val auto = PostgresEventLog(dataSource, type.context, 1).also { it.createSchema() }
         val none = PostgresEventLog(
-            counted.dataSource,
+            noneSource,
             type.context,
             1,
             options = PostgresEventLogOptions(ddl = Ddl.NONE),
@@ -98,9 +116,9 @@ class PostgresNoneLaterFormatTest {
         )
     }
 
-    private fun timerPort(type: AggregateType): Port {
+    private fun timerPort(type: AggregateType, noneSource: DataSource): Port {
         val auto = PostgresTimerStore(dataSource, type.context).also { it.createSchema() }
-        val none = PostgresTimerStore(counted.dataSource, type.context, ddl = Ddl.NONE).also { it.createSchema() }
+        val none = PostgresTimerStore(noneSource, type.context, ddl = Ddl.NONE).also { it.createSchema() }
         val owner = type.ref("t", "a")
         val timer = Timer(
             id = "$owner#k@1",
@@ -126,11 +144,11 @@ class PostgresNoneLaterFormatTest {
         )
     }
 
-    private fun reservationPort(type: AggregateType): Port {
+    private fun reservationPort(type: AggregateType, noneSource: DataSource): Port {
         val scope = ReservationScope.of(type, "t", "name")
         val digest = scope.digestOf("ahoo")
         suspend fun insert(on: PostgresReservationStore) = on.replace(scope, digest, null, "row")
-        val none = PostgresReservationStore(counted.dataSource, ddl = Ddl.NONE)
+        val none = PostgresReservationStore(noneSource, ddl = Ddl.NONE)
         return Port(
             "the reservations",
             PostgresReservationTables(type.context, type.name).name,
@@ -139,7 +157,7 @@ class PostgresNoneLaterFormatTest {
         )
     }
 
-    private fun snapshotPort(type: AggregateType): Port {
+    private fun snapshotPort(type: AggregateType, noneSource: DataSource): Port {
         val ref = type.ref("t", "a")
         val snapshot = SnapshotRecord.of(
             ref,
@@ -150,7 +168,7 @@ class PostgresNoneLaterFormatTest {
             firstEventTime = 1L,
             lastEventTime = 1L,
         )
-        val none = PostgresSnapshotStore(counted.dataSource, type.context, ddl = Ddl.NONE)
+        val none = PostgresSnapshotStore(noneSource, type.context, ddl = Ddl.NONE)
         return Port(
             "the snapshots",
             PostgresSnapshotTables(type.context, type.name).base,
@@ -159,19 +177,22 @@ class PostgresNoneLaterFormatTest {
         )
     }
 
-    private fun execute(sql: String): Int =
-        dataSource.connection.use { connection -> connection.createStatement().use { it.executeUpdate(sql) } }
+    private fun execute(sql: String, on: DataSource = dataSource): Int =
+        on.connection.use { connection -> connection.createStatement().use { it.executeUpdate(sql) } }
 
-    private fun record(table: String, version: Int) {
-        execute("UPDATE ${PostgresFormat.TABLE} SET version = $version WHERE structure = '$table'")
+    private fun record(table: String, version: Int, on: DataSource = dataSource) {
+        execute("UPDATE ${PostgresFormat.TABLE} SET version = $version WHERE structure = '$table'", on)
             .assert().describedAs("$table's record").isEqualTo(1)
     }
 
-    /** The statements that ask for a format, or for the table, while [use] runs. */
-    private suspend fun formatReads(use: suspend () -> Any?): List<String> {
-        val mark = counted.begin()
+    /** The statements that ask for a format, or for the table, while [use] runs on [counter]. */
+    private suspend fun formatReads(
+        counter: CountedDataSource = counted,
+        use: suspend () -> Any?,
+    ): List<String> {
+        val mark = counter.begin()
         use()
-        return counted.since(mark).filter { PostgresFormat.TABLE in it || "pg_class" in it }
+        return counter.since(mark).filter { PostgresFormat.TABLE in it || "pg_class" in it }
     }
 
     @TestFactory
@@ -193,9 +214,92 @@ class PostgresNoneLaterFormatTest {
                 record(port.table, 1)
                 port.uses.forEach { (use, call) ->
                     call()
-                    formatReads(call).assert().describedAs("$use, once the format was found readable").isEmpty()
+                    formatReads(use = call).assert().describedAs("$use, once the format was found readable").isEmpty()
                 }
             }
+        }
+    }
+
+    @TestFactory
+    fun `a table in a later search_path schema in a later format is refused under none and cached once matching`():
+        List<DynamicTest> = ports(frontCounted.dataSource).map { port ->
+        dynamicTest("${port.name} (later schema)") {
+            runBlocking {
+                // #11070: with an empty schema before Wow's schema on search_path, validateRegistered must still find
+                // wow_format and the table path-wide under ddl: none, refuse a later format, and cache once matching.
+                port.uses.values.forEach { runCatching { it() } }
+                port.make()
+                record(port.table, LATER)
+                port.uses.forEach { (use, call) ->
+                    repeat(2) {
+                        runCatching { call() }.exceptionOrNull().assert().describedAs(use)
+                            .isInstanceOf(IllegalStateException::class.java)
+                            .hasMessageContaining("${port.table} is stored in format $LATER")
+                    }
+                }
+                record(port.table, 1)
+                port.uses.forEach { (use, call) ->
+                    call()
+                    formatReads(frontCounted, call).assert()
+                        .describedAs("$use, once the format was found readable in later schema")
+                        .isEmpty()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `under none a foreign format on operational or registry tables in a later schema is refused`() {
+        val back = PostgresFixture.isolated("opback")
+        val ahead = PostgresFixture.isolated("opfront", behind = back.connection.use { it.schema })
+        try {
+            val ctx = PostgresFixture.newContext("opformat")
+            val ledger = PostgresFailureLedgerTables("wow_failure_ledger")
+            PostgresSnapshotStore(back, ctx).also {
+                it.createSchema()
+                it.createTable("order")
+            }
+            PostgresFailureLedger(back).createSchema()
+            PostgresCheckpointStore(back).createSchema()
+            PostgresLeaseStore(back).also {
+                it.createSchema()
+                it.close()
+            }
+            listOf(
+                PostgresSnapshotTables.TABLES,
+                ledger.name,
+                PostgresCheckpointStore.TABLE,
+                "wow_lease",
+            ).forEach { record(it, LATER, on = back) }
+
+            assertThrows<IllegalStateException> {
+                PostgresSnapshotStore(ahead, ctx, ddl = Ddl.NONE).createTable("order")
+            }.message.assert().contains("${PostgresSnapshotTables.TABLES} is stored in format $LATER")
+            assertThrows<IllegalStateException> {
+                runBlocking {
+                    PostgresSnapshotStore(ahead, ctx, ddl = Ddl.NONE).load(AggregateType(ctx, "order").ref("t", "o-1"))
+                }
+            }.message.assert().contains("${PostgresSnapshotTables.TABLES} is stored in format $LATER")
+            assertThrows<IllegalStateException> {
+                PostgresFailureLedger(ahead, ddl = Ddl.NONE).createSchema()
+            }.message.assert().contains("${ledger.name} is stored in format $LATER")
+            assertThrows<IllegalStateException> {
+                PostgresCheckpointStore(ahead, ddl = Ddl.NONE).createSchema()
+            }.message.assert().contains("${PostgresCheckpointStore.TABLE} is stored in format $LATER")
+            assertThrows<IllegalStateException> {
+                PostgresLeaseStore(ahead, ddl = Ddl.NONE).createSchema()
+            }.message.assert().contains("wow_lease is stored in format $LATER")
+
+            // A non-table relation (view) in a later schema is also refused under ddl: none.
+            execute("CREATE VIEW wow_view_check AS SELECT 1", on = back)
+            assertThrows<IllegalStateException> {
+                ahead.connection.use { c ->
+                    PostgresFormat.validateRegistered(c, Ddl.NONE, listOf("wow_view_check" to 1))
+                }
+            }.message.assert().contains("wow_view_check exists as a view, not a table")
+        } finally {
+            ahead.close()
+            back.close()
         }
     }
 
@@ -209,7 +313,7 @@ class PostgresNoneLaterFormatTest {
                     execute("DELETE FROM ${PostgresFormat.TABLE} WHERE structure = '${port.table}'")
                     port.uses.forEach { (use, call) ->
                         call()
-                        formatReads(call).assert().describedAs("$use of a table without a record").isEmpty()
+                        formatReads(use = call).assert().describedAs("$use of a table without a record").isEmpty()
                     }
                 }
             }

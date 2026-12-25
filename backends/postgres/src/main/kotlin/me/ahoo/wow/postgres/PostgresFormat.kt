@@ -178,10 +178,12 @@ object PostgresFormat {
      * Checks [structures] (name to expected format version), those a registry lists among them, before a store reads or
      * writes them: one recorded at another version is refused under every [ddl], so skipping DDL never lets this
      * version read or write a format it does not know, and an existing table without a record is refused under a ddl
-     * that checks. Returns the structures the caller need not check again: those whose record was present and matched,
-     * and under [Ddl.NONE], whose schema is someone else's, the tables that exist without one. Wow records a table's
-     * format in the transaction that creates it, so such a table is not its own and gets no record later. A structure
-     * that does not exist yet is not among them: it may be made in another format.
+     * that checks. Looks up [TABLE] and each structure across `search_path` ([found], via `to_regclass`), matching the
+     * unqualified statements that run on [connection] (#11070); mixing two separate [TABLE] tables on one `search_path`
+     * is not supported. Returns the structures the caller need not check again: those whose record was present and
+     * matched, and under [Ddl.NONE], whose schema is someone else's, the tables that exist without one. Wow records a
+     * table's format in the transaction that creates it, so such a table is not its own and gets no record later. A
+     * structure that does not exist yet is not among them: it may be made in another format.
      */
     internal fun validateRegistered(
         connection: Connection,
@@ -189,17 +191,17 @@ object PostgresFormat {
         structures: List<Pair<String, Int>>,
     ): Set<String> {
         if (structures.isEmpty()) return emptySet()
-        val stored = if (tableOrMissing(connection, TABLE)) {
+        val stored = if (found(connection, TABLE)) {
             recordedAll(connection, structures.map { it.first })
         } else {
             emptyMap()
         }
         val verified = HashSet<String>(stored.size)
         for ((structure, version) in structures) {
-            val actual = stored[structure] ?: if (tableOrMissing(connection, structure)) {
+            val actual = stored[structure] ?: if (found(connection, structure)) {
                 // Re-read wow_format after observing the table so a concurrent schema-creation transaction that
-                // committed both between recordedAll and tableOrMissing is not mistaken for an unrecorded table.
-                val reread = if (tableOrMissing(connection, TABLE)) recorded(connection, structure) else null
+                // committed both between recordedAll and found is not mistaken for an unrecorded table.
+                val reread = if (found(connection, TABLE)) recorded(connection, structure) else null
                 reread ?: version.also {
                     check(!ddl.checks) {
                         "$structure exists without a format record: Wow did not record its layout, so it is not " +
@@ -213,17 +215,6 @@ object PostgresFormat {
             verified.add(structure)
         }
         return verified
-    }
-
-    /**
-     * Refuses [structure] when it is recorded at another [version] than the caller reads, as a statement on [connection]
-     * finds [TABLE]: in any schema of its search path, where [validateRegistered] looks in the current one alone. For
-     * a read under [Ddl.NONE], whose tables someone else made and may keep in another schema of the path. One without
-     * a record is taken as it is.
-     */
-    internal fun checkFound(connection: Connection, structure: String, version: Int) {
-        val stored = if (finds(connection, TABLE)) recorded(connection, structure) else null
-        if (stored != null) checkVersion(structure, stored, version)
     }
 
     private fun checkVersion(structure: String, stored: Int, version: Int) = check(stored == version) {
@@ -339,24 +330,34 @@ object PostgresFormat {
             }
     }
 
+    /** Whether a statement naming [name] finds it as a table, in any schema of the search path. */
+    private fun found(connection: Connection, name: String): Boolean =
+        isTable(name, relationKind(connection, name, KIND_ON_PATH))
+
     /** Whether [name] exists in the current schema as a table; refuses when another kind of relation holds the name. */
-    private fun tableOrMissing(connection: Connection, name: String): Boolean {
-        val kind = relationKind(connection, name) ?: return false
+    private fun tableOrMissing(connection: Connection, name: String): Boolean =
+        isTable(name, relationKind(connection, name, KIND_IN_CURRENT_SCHEMA))
+
+    private fun isTable(name: String, kind: String?): Boolean {
+        if (kind == null) return false
         check(kind in PostgresSchema.Kind.TABLE.relkinds) {
             "$name exists as ${PostgresSchema.describeKind(kind)}, not a table: Wow cannot use it."
         }
         return true
     }
 
-    /** The `pg_class.relkind` of [name] in the current schema (so an ungranted relation is not hidden), or null. */
-    private fun relationKind(connection: Connection, name: String): String? =
-        connection.prepareStatement(
-            "SELECT c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
-                "WHERE n.nspname = current_schema() AND c.relname = ?",
-        ).use { query ->
+    /** The `pg_class.relkind` of [name] as [sql] looks for it (so an ungranted relation is not hidden), or null. */
+    private fun relationKind(connection: Connection, name: String, sql: String): String? =
+        connection.prepareStatement(sql).use { query ->
             query.setString(1, name)
             query.executeQuery().use { rows -> if (rows.next()) rows.getString(1) else null }
         }
+
+    private const val KIND_IN_CURRENT_SCHEMA =
+        "SELECT c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
+            "WHERE n.nspname = current_schema() AND c.relname = ?"
+
+    private const val KIND_ON_PATH = "SELECT c.relkind::text FROM pg_class c WHERE c.oid = to_regclass(?)"
 
     /** Whether [table] exists in the current schema (from `pg_class`, so an ungranted table is not hidden). */
     internal fun tableExists(connection: Connection, table: String): Boolean =
