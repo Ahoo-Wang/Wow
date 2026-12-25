@@ -23,7 +23,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
  * `maskedBy(B) = {B if B masks} ∪ maskedBy(root of every left join key)`.
  *
  * Built from definition text in join order so an unrelated absent source does not hide row-dropping or
- * masked-identity refusals.
+ * masked-key refusals, and carried onto [BoundDataset] so binding and compilation share one source of truth.
  */
 internal class DatasetMaskLineage private constructor(
     private val roots: Map<String, String>,
@@ -70,6 +70,23 @@ internal class DatasetMaskLineage private constructor(
 
     /** Refuses an `identity` column reading any masked relation, naming transitive hops as `i (through c)`. */
     fun identityProblem(identity: String, refs: List<DatasetExpression.Ref>): String? {
+        val labels = maskedLabels(refs)
+        if (labels.isEmpty()) return null
+        return "The identity column $identity reads $labels, whose columns a LEFT join masks from " +
+            "callers its access policy denies: masked, the key is null, and pages repeat or miss rows. Join it " +
+            "as INNER, or with accessMode RESTRICT and a key that is never null (ifNull), or drop identity."
+    }
+
+    /** Refuses an `eventTime` column reading any masked relation, naming transitive hops as `i (through c)`. */
+    fun eventTimeProblem(eventTime: String, refs: List<DatasetExpression.Ref>): String? {
+        val labels = maskedLabels(refs)
+        if (labels.isEmpty()) return null
+        return "The eventTime column $eventTime reads $labels, whose columns a LEFT join masks from " +
+            "callers its access policy denies: masked, the timestamp is null, and time-ordered aggregations skip " +
+            "masked rows. Join it as INNER, or with accessMode RESTRICT, or drop eventTime."
+    }
+
+    private fun maskedLabels(refs: List<DatasetExpression.Ref>): List<String> {
         val labels = LinkedHashSet<String>()
         refs.forEach { ref ->
             val root = rootOf(ref.alias)
@@ -77,15 +94,15 @@ internal class DatasetMaskLineage private constructor(
                 labels += if (source == root) source else "$source (through $root)"
             }
         }
-        if (labels.isEmpty()) return null
-        return "The identity column $identity reads ${labels.toList()}, whose columns a LEFT join masks from " +
-            "callers its access policy denies: masked, the key is null, and pages repeat or miss rows. Join it " +
-            "as INNER, or with accessMode RESTRICT and a key that is never null (ifNull), or drop identity."
+        return labels.toList()
     }
 
     companion object {
-        fun effectiveMode(join: DatasetJoin): JoinAccessMode = join.accessMode
-            ?: if (join.kind == DatasetJoinKind.LEFT) JoinAccessMode.MASK_COLUMNS else JoinAccessMode.RESTRICT
+        /** Effective [JoinAccessMode] for a join of [kind] with explicit [accessMode] (defaulting `LEFT` to `MASK_COLUMNS`). */
+        fun effectiveMode(kind: DatasetJoinKind, accessMode: JoinAccessMode? = null): JoinAccessMode =
+            accessMode ?: if (kind == DatasetJoinKind.LEFT) JoinAccessMode.MASK_COLUMNS else JoinAccessMode.RESTRICT
+
+        fun effectiveMode(join: DatasetJoin): JoinAccessMode = effectiveMode(join.kind, join.accessMode)
 
         fun of(definition: DatasetDefinition, bound: Map<String, BoundSource>): DatasetMaskLineage {
             val declaredRelations = buildSet {
@@ -105,24 +122,6 @@ internal class DatasetMaskLineage private constructor(
                     .flatMapTo(LinkedHashSet()) { masked[roots[it.alias] ?: it.alias].orEmpty() }
                 if (masks(join, bound[join.alias])) by += join.alias
                 masked.putIfAbsent(join.alias, by)
-            }
-            return DatasetMaskLineage(roots, masked)
-        }
-
-        fun of(dataset: BoundDataset): DatasetMaskLineage {
-            val roots = dataset.unnests.associate { it.alias to it.rootSourceAlias }
-            val masked = HashMap<String, Set<String>>()
-            dataset.joins.forEach { join ->
-                val by = join.on.flatMapTo(LinkedHashSet()) { (left, _) ->
-                    masked[roots[left.alias] ?: left.alias].orEmpty()
-                }
-                if (join.kind == DatasetJoinKind.LEFT &&
-                    join.accessMode == JoinAccessMode.MASK_COLUMNS &&
-                    DatasetSourceChecks.governs(join.source.state)
-                ) {
-                    by += join.source.alias
-                }
-                masked[join.source.alias] = by
             }
             return DatasetMaskLineage(roots, masked)
         }

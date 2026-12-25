@@ -16,6 +16,7 @@ package me.ahoo.wow.analytics.catalog.domain.dataset
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 
@@ -48,7 +49,11 @@ internal object DatasetBinder {
          * Why it does not bind; [absent] when all that is wrong is what is not there for now ([DatasetProblems]), and no
          * source it reads is one the catalog may not read at all.
          */
-        data class Invalid(val problems: List<String>, val absent: Boolean = false) : Result
+        data class Invalid(
+            val problems: List<String>,
+            val absent: Boolean = false,
+            val protection: DatasetProtection = DatasetProtection.NONE,
+        ) : Result
     }
 
     /** [definition] over [sources], each source it names by id as the catalog has it now, or null when it has none. */
@@ -153,8 +158,11 @@ internal object DatasetBinder {
 
         // The columns: each from a source's value or computed from them, its protection from its lineage.
         val columns = mutableListOf<BoundColumn>()
+        val columnExpressions = mutableListOf<Pair<String, DatasetExpression>>()
+        val columnSensitivities = LinkedHashMap<String, DatasetSensitivity>()
         val names = HashSet<String>()
         val identityRefs = mutableListOf<DatasetExpression.Ref>()
+        val eventTimeRefs = mutableListOf<DatasetExpression.Ref>()
         if (definition.columns.isEmpty()) problems += "A dataset shows one column at least."
         definition.columns.forEach { column ->
             val what = "The column ${column.name}"
@@ -164,7 +172,7 @@ internal object DatasetBinder {
                     problems += "$what uses the reserved prefix $HIDDEN_ACCESS_PREFIX."
                 column.name.startsWith(HIDDEN_UNNEST_PREFIX) ->
                     problems += "$what uses the reserved prefix $HIDDEN_UNNEST_PREFIX."
-                column.name in unnests ->
+                unnests[column.name]?.complete == true ->
                     problems += "$what shadows unnest alias ${column.name}; choose a different column name."
                 column.name in SCOPE -> problems += "$what is the subject's scope column, which the dataset has already."
                 !names.add(column.name) -> problems += "$what is declared once only."
@@ -198,22 +206,28 @@ internal object DatasetBinder {
                     ?.also { read += it }
                     ?.let { scope.resolve(it, joined, what, problems) }
             }
+            val parsedExpr = read.singleOrNull()
+            if (parsedExpr != null) columnExpressions += column.name to parsedExpr
             val exempt = read.flatMap(::exempt)
             if (exempt.isNotEmpty() && (column.sensitivity?.level != null || exempt.any { it.sensitivity != null })) {
                 problems += "$what reads a REFERENCE_ONLY source and cannot project sensitive value ${column.name}."
             }
             if (column.name == definition.identity) identityRefs += read.flatMap { it.refs() }
-            expression ?: return@forEach
+            if (column.name == definition.eventTime) eventTimeRefs += read.flatMap { it.refs() }
             val computed = column.from == null
+            val sensitivity = parsedExpr?.let { parsed ->
+                DatasetProtection.columnSensitivity(
+                    what = what,
+                    refs = parsed.refs(),
+                    computed = computed,
+                    given = column.sensitivity,
+                    scope = scope,
+                    approvals = approvals,
+                )
+            }
+            if (sensitivity != null) columnSensitivities[column.name] = sensitivity
+            expression ?: return@forEach
             if (computed) DatasetPathTypes.checkTypeMismatches(expression, what, ::typedNumericOf, problems)
-            val sensitivity = DatasetProtection.columnSensitivity(
-                what = what,
-                expression = expression,
-                computed = computed,
-                given = column.sensitivity,
-                scope = scope,
-                approvals = approvals,
-            )
             val explicitReference = explicitReferenceOf(column.semantic)
             columns += BoundColumn(
                 name = column.name,
@@ -234,12 +248,15 @@ internal object DatasetBinder {
             if (name != null) {
                 when {
                     name !in names -> problems += "$name is not a column of the dataset."
-                    boundByName[name]?.sensitivity != null -> problems += "The $role column $name cannot be sensitive."
+                    columnSensitivities[name] != null -> problems += "The $role column $name cannot be sensitive."
                 }
             }
         }
         definition.identity?.let { identity ->
             maskLineage.identityProblem(identity, identityRefs)?.let { problems += it }
+        }
+        definition.eventTime?.let { eventTime ->
+            maskLineage.eventTimeProblem(eventTime, eventTimeRefs)?.let { problems += it }
         }
         DatasetAdvancedBinder.validateMetrics(definition.metrics, names, boundByName, problems)
 
@@ -252,20 +269,32 @@ internal object DatasetBinder {
             if (exempt.isNotEmpty()) {
                 problems += "$what uses a REFERENCE_ONLY source and cannot filter on sensitive values $exempt."
             }
+            val sensitive = scope.sensitive(parsed.refs())
+            if (sensitive.isNotEmpty()) {
+                approvals += "$what reads the sensitive values $sensitive."
+            }
             scope.resolve(parsed, joined, what, problems)?.also { expression ->
                 DatasetPathTypes.checkTypeMismatches(expression, what, ::typedNumericOf, problems)
-                val sensitive = scope.sensitive(expression.refs())
-                if (sensitive.isNotEmpty()) {
-                    approvals += "$what reads the sensitive values $sensitive."
-                }
             }
         }
-        DatasetPathTypes.checkUnnestCartesian(unnests.values.toList(), joins, filters, "", problems)
+        DatasetPathTypes.checkUnnestCartesian(unnests.values.filter { it.complete }, joins, filters, "", problems)
         if (problems.isEmpty() && !boundCompletely(definition, unnests, rollups, joins, columns, filters)) {
             problems += "The dataset definition did not bind completely."
         }
         if (problems.isNotEmpty() || subject == null) {
-            return Result.Invalid(problems.distinct(), absent = !forbidden && problems.absentOnly)
+            return Result.Invalid(
+                problems = problems.distinct(),
+                absent = !forbidden && problems.absentOnly,
+                protection = DatasetProtection.partial(
+                    definition = definition,
+                    subject = subject,
+                    aliases = aliases,
+                    maskLineage = maskLineage,
+                    columnExpressions = columnExpressions,
+                    columnSensitivities = columnSensitivities,
+                    approvals = approvals,
+                ),
+            )
         }
         return Result.Bound(
             BoundDataset(
@@ -280,6 +309,7 @@ internal object DatasetBinder {
                 rollups = rollups.values.toList(),
                 metrics = definition.metrics,
                 description = definition.description,
+                maskLineage = maskLineage,
             ),
         )
     }
@@ -304,8 +334,8 @@ internal object DatasetBinder {
         joins: List<BoundJoin>,
         columns: List<BoundColumn>,
         filters: List<DatasetExpression>,
-    ): Boolean = unnests.size == definition.unnests.size &&
-        rollups.size == definition.rollups.size &&
+    ): Boolean = unnests.values.count { it.complete } == definition.unnests.size &&
+        rollups.values.count { it.complete } == definition.rollups.size &&
         joins.size == definition.joins.size &&
         columns.size == definition.columns.size &&
         filters.size == definition.filters.size

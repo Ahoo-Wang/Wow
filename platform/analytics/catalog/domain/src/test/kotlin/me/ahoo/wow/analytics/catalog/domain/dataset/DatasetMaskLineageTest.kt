@@ -565,6 +565,56 @@ class DatasetMaskLineageRefusalTest {
     }
 
     @Test
+    fun `masked eventTime is refused directly and transitively while unmasked eventTime is allowed`() {
+        val directEventTime = MaskLineageFixtures.chainDef(identity = "order_id").copy(eventTime = "inv_code")
+        val directInvalid = DatasetBinder.bind(directEventTime, MaskLineageFixtures.catalog())
+            as DatasetBinder.Result.Invalid
+        directInvalid.absent.assert().isFalse()
+        directInvalid.problems.assert().containsExactly(
+            "The eventTime column inv_code reads [i], whose columns a LEFT join masks from callers its " +
+                "access policy denies: masked, the timestamp is null, and time-ordered aggregations skip " +
+                "masked rows. Join it as INNER, or with accessMode RESTRICT, or drop eventTime.",
+        )
+
+        val chainedEventTime = MaskLineageFixtures.chainDef(identity = "order_id").copy(eventTime = "cost_code")
+        val chainedInvalid = DatasetBinder.bind(chainedEventTime, MaskLineageFixtures.catalog())
+            as DatasetBinder.Result.Invalid
+        chainedInvalid.absent.assert().isFalse()
+        chainedInvalid.problems.assert().containsExactly(
+            "The eventTime column cost_code reads [i (through c)], whose columns a LEFT join masks from " +
+                "callers its access policy denies: masked, the timestamp is null, and time-ordered aggregations " +
+                "skip masked rows. Join it as INNER, or with accessMode RESTRICT, or drop eventTime.",
+        )
+
+        val withUnrelatedAbsent = MaskLineageFixtures.chainDef(identity = "order_id", withAbsentSource = true)
+            .copy(eventTime = "cost_code")
+        val absentInvalid = DatasetBinder.bind(withUnrelatedAbsent, MaskLineageFixtures.catalog(withAbsent = true))
+            as DatasetBinder.Result.Invalid
+        absentInvalid.absent.assert().isFalse()
+        absentInvalid.problems.any { "The eventTime column cost_code reads [i (through c)]" in it }.assert().isTrue()
+
+        // Guards: RESTRICT, INNER, ungoverned LEFT, and absent A.
+        (
+            DatasetBinder.bind(
+                MaskLineageFixtures.chainDef(invoiceMode = JoinAccessMode.RESTRICT).copy(eventTime = "cost_code"),
+                MaskLineageFixtures.catalog(),
+            ) is DatasetBinder.Result.Bound
+            ).assert().isTrue()
+        (
+            DatasetBinder.bind(
+                MaskLineageFixtures.chainDef(invoiceKind = DatasetJoinKind.INNER).copy(eventTime = "inv_code"),
+                MaskLineageFixtures.catalog(),
+            ) is DatasetBinder.Result.Bound
+            ).assert().isTrue()
+        val aAbsent = DatasetBinder.bind(
+            chainedEventTime,
+            MaskLineageFixtures.catalog() + (MaskLineageFixtures.invoicesId to null),
+        ) as DatasetBinder.Result.Invalid
+        aAbsent.absent.assert().isTrue()
+        aAbsent.problems.none { "masks from callers" in it }.assert().isTrue()
+    }
+
+    @Test
     fun `when masked source A is absent, bind reports absent true with no mask refusal`() {
         val sources = MaskLineageFixtures.catalog() + (MaskLineageFixtures.invoicesId to null)
         listOf(

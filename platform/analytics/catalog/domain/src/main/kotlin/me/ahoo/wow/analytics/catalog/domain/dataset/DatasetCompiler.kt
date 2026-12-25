@@ -37,10 +37,13 @@ sealed interface DatasetCompilation {
      * value too sensitive now for where it is read, a join that no longer keeps the tenants apart) ends that, whatever
      * its view still gives. [sourceColumns] are the columns its sources have now, named as [DatasetArtifact.sourceColumns].
      */
-    data class Invalid(
+    @ConsistentCopyVisibility
+    data class Invalid internal constructor(
         val problems: List<String>,
         val absent: Boolean = false,
         val sourceColumns: List<SourceColumn> = emptyList(),
+        internal val typedReads: List<SourceColumn> = emptyList(),
+        internal val protection: DatasetProtection = DatasetProtection.NONE,
     ) : DatasetCompilation
 }
 
@@ -104,7 +107,13 @@ object DatasetCompiler {
             val columns = sources.flatMap { (id, state) ->
                 columnsOf(id, state) + DatasetTypedReads.allDeclaredPathColumnsOf(id, state)
             }
-            DatasetCompilation.Invalid(bound.problems, bound.absent, columns)
+            DatasetCompilation.Invalid(
+                problems = bound.problems,
+                absent = bound.absent,
+                sourceColumns = columns,
+                typedReads = DatasetTypedReads.of(definition, sources),
+                protection = bound.protection,
+            )
         }
 
         is DatasetBinder.Result.Bound ->

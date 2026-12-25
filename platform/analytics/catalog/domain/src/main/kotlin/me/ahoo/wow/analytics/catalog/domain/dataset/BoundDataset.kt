@@ -31,7 +31,7 @@ internal data class BoundJoin(
     val source: BoundSource,
     val kind: DatasetJoinKind,
     val on: List<Pair<DatasetExpression.Ref, DatasetExpression.Ref>>,
-    val accessMode: JoinAccessMode = if (kind == DatasetJoinKind.LEFT) JoinAccessMode.MASK_COLUMNS else JoinAccessMode.RESTRICT,
+    val accessMode: JoinAccessMode = DatasetMaskLineage.effectiveMode(kind),
     val allowUnmatched: Boolean = kind == DatasetJoinKind.LEFT,
     val preUnnested: List<String> = emptyList(),
 )
@@ -71,6 +71,7 @@ internal data class BoundDataset(
     val rollups: List<BoundRollup> = emptyList(),
     val metrics: List<DatasetMetric> = emptyList(),
     val description: String? = null,
+    val maskLineage: DatasetMaskLineage,
 ) {
     /** Whether the dataset has no tenant column: its subject is a shared dimension, and it is the default tenant's. */
     val tenantless: Boolean get() = subject.state.tenantless
@@ -85,9 +86,6 @@ internal data class BoundDataset(
 
     /** The relational scope resolving every source, unnest, and rollup alias in this dataset. */
     val scope: RelationScope by lazy { RelationScope.of(this) }
-
-    /** Transitive mask lineage for `LEFT` + `MASK_COLUMNS` governed joins. */
-    val maskLineage: DatasetMaskLineage by lazy { DatasetMaskLineage.of(this) }
 
     /** Every typed JSON text sub-path and JSON array length path read by this dataset. */
     val typedReads: List<SourceColumn> get() = DatasetTypedReads.of(this)

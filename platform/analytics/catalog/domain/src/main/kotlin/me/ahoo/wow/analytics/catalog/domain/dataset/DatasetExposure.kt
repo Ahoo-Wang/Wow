@@ -28,8 +28,13 @@ internal object DatasetExposure {
      * ([retyped]). What says nothing of these (a title, a description) is no reason.
      */
     fun of(published: DatasetArtifact, compiled: DatasetCompilation): List<String> = when (compiled) {
-        is DatasetCompilation.Invalid -> compiled.problems
-        is DatasetCompilation.Compiled -> of(published, compiled.artifact)
+        is DatasetCompilation.Invalid ->
+            compiled.problems + if (compiled.absent) of(published, compiled.protection) else emptyList()
+        is DatasetCompilation.Compiled -> of(
+            published = published,
+            today = DatasetProtection.of(compiled.artifact),
+            viewChanged = readOf(compiled.artifact) != readOf(published),
+        )
     } + retyped(published, compiled)
 
     /**
@@ -45,10 +50,13 @@ internal object DatasetExposure {
      * Whether [published] may no longer be served, for what [compiled] says of its definition today: it protects less
      * or reads a source column of another type ([of]), or the definition does not compile for another reason than what is
      * not there for now, a source gone or under review ([DatasetCompilation.Invalid.absent]), which says nothing of its
-     * protection.
+     * protection while every other bound source is still compared ([DatasetCompilation.Invalid.protection]).
      */
     fun exposed(published: DatasetArtifact, compiled: DatasetCompilation): Boolean = when (compiled) {
-        is DatasetCompilation.Invalid -> !compiled.absent || retyped(published, compiled).isNotEmpty()
+        is DatasetCompilation.Invalid ->
+            !compiled.absent ||
+                of(published, compiled.protection).isNotEmpty() ||
+                retyped(published, compiled).isNotEmpty()
         is DatasetCompilation.Compiled -> of(published, compiled).isNotEmpty()
     }
 
@@ -65,6 +73,10 @@ internal object DatasetExposure {
             is DatasetCompilation.Invalid -> compiled.sourceColumns
             is DatasetCompilation.Compiled -> compiled.artifact.sourceColumns.orEmpty()
         }
+        val typedNow = when (compiled) {
+            is DatasetCompilation.Invalid -> compiled.typedReads
+            is DatasetCompilation.Compiled -> compiled.artifact.sourceColumns.orEmpty()
+        }
         val readMap = read.associate { it.name to it.type }
         val nowMap = nowList.associate { it.name to it.type }
         val problems = LinkedHashSet<String>()
@@ -78,40 +90,25 @@ internal object DatasetExposure {
                     problems += retypedMessage(column.name, column.type, DatasetPathTypes.CH_STRING, published.version)
             }
         }
-        collectNewlyTyped(published, compiled, readMap, nowList, nowMap, problems)
+        collectNewlyTyped(published.version, readMap, typedNow, problems)
         return problems.toList()
+    }
+
+    private fun collectNewlyTyped(
+        version: Int,
+        readMap: Map<String, String>,
+        typedNow: List<me.ahoo.wow.analytics.catalog.api.source.SourceColumn>,
+        problems: MutableSet<String>,
+    ) {
+        typedNow.forEach { column ->
+            if (jsonParentOf(column.name, readMap.keys) != null && matchType(readMap, column.name) == null) {
+                problems += retypedMessage(column.name, DatasetPathTypes.CH_STRING, column.type, version)
+            }
+        }
     }
 
     private fun retypedMessage(name: String, was: String, now: String, version: Int): String =
         "The source column $name was $was when version $version was published and is $now now."
-
-    @Suppress("LongParameterList")
-    private fun collectNewlyTyped(
-        published: DatasetArtifact,
-        compiled: DatasetCompilation,
-        readMap: Map<String, String>,
-        nowList: List<me.ahoo.wow.analytics.catalog.api.source.SourceColumn>,
-        nowMap: Map<String, String>,
-        problems: MutableSet<String>,
-    ) {
-        if (compiled is DatasetCompilation.Compiled) {
-            nowList.forEach { column ->
-                if (jsonParentOf(column.name, readMap.keys) != null && matchType(readMap, column.name) == null) {
-                    problems += retypedMessage(column.name, DatasetPathTypes.CH_STRING, column.type, published.version)
-                }
-            }
-            return
-        }
-        published.fields.flatMap { it.inputs }.distinct().forEach { input ->
-            if (jsonParentOf(input, readMap.keys) != null && matchType(readMap, input) == null) {
-                matchType(nowMap, input)
-                    ?.takeIf { it != DatasetPathTypes.CH_STRING && it != DatasetPathTypes.CH_ARRAY }
-                    ?.let { current ->
-                        problems += retypedMessage(input, DatasetPathTypes.CH_STRING, current, published.version)
-                    }
-            }
-        }
-    }
 
     /** Matches exact `<source>/<path>` first, falling back to the most specific `{key}` wildcard on the same source. */
     private fun matchType(columns: Map<String, String>, name: String): String? {
@@ -167,6 +164,22 @@ internal object DatasetExposure {
         }
     }
 
+    private fun scopeReadsOf(artifact: DatasetArtifact): List<String> {
+        val scope = DatasetBinder.SCOPE.map { ending(DatasetField(it)) }
+        val lines = artifact.ddl.substringAfter(" AS\n").lines()
+        val from = lines.indexOfFirst { it.startsWith("FROM ") }
+        if (from < 0) return emptyList()
+        return lines.take(from).mapNotNull { line ->
+            val column = line.trim().removeSuffix(",")
+            column.takeIf { scope.any(it::endsWith) }?.replace(SHOWN_BY_TEXT, "$1$2")
+        }
+    }
+
+    private fun fromSectionOf(artifact: DatasetArtifact): String =
+        artifact.ddl.substringAfter("\nFROM ", "")
+            .substringBefore("\nWHERE ")
+            .substringBefore("\nSETTINGS ")
+
     private fun ending(field: DatasetField): String = " AS ${DatasetCompiler.quote(field.name)}"
 
     private const val SWITCH_BACK = "Switch the dataset back to it (RollbackDataset), and pin the version that gives."
@@ -177,27 +190,44 @@ internal object DatasetExposure {
      * The reasons [today] takes an approver for that [published] did not ([DatasetReason.covers]): one that names fewer
      * values, or at a lower level, was approved.
      */
-    private fun unapproved(published: DatasetArtifact, today: DatasetArtifact): List<String> {
+    private fun unapproved(published: DatasetArtifact, today: List<String>): List<String> {
         val approved = published.approvals.map(DatasetReason::of)
-        return today.approvals.filterNot { text ->
+        return today.filterNot { text ->
             val reason = DatasetReason.of(text)
             approved.any { it.covers(reason) }
         }
     }
 
-    private fun of(published: DatasetArtifact, today: DatasetArtifact): List<String> {
+    private fun of(
+        published: DatasetArtifact,
+        today: DatasetProtection,
+        viewChanged: Boolean = false,
+    ): List<String> {
         val was = published.fields.associateBy { it.name }
+        val bound = today.bound
+        val publishedAccess = if (bound == null) {
+            published.accessSources
+        } else {
+            published.accessSources.filter { it.alias in bound }
+        }
+        val readsDiffer = viewChanged || (
+            bound != null && (
+                (today.scope != null && today.scopeReads != scopeReadsOf(published)) ||
+                    today.reads.any { it !in fromSectionOf(published) }
+                )
+            )
         return buildList {
-            addAll(unapproved(published, today))
-            if (readOf(today) != readOf(published)) add("Its view reads its sources otherwise now.")
-            if (today.scope != published.scope) add("Its rows are scoped otherwise now.")
-            if (today.accessSources != published.accessSources) {
+            addAll(unapproved(published, today.approvals))
+            if (readsDiffer) add("Its view reads its sources otherwise now.")
+            if (today.scope != null && today.scope != published.scope) add("Its rows are scoped otherwise now.")
+            if (today.accessSources != publishedAccess) {
                 add("The access policies that decide its rows are others now.")
             }
             // A scope's column is a field only while it is protected; any other field published since was not served.
-            today.fields.filter { it.name in was || it.name in DatasetBinder.SCOPE }
-                .filter { loosens(it.sensitivity, was[it.name]?.sensitivity) }
-                .forEach { add("The field ${it.name} is more protected now.") }
+            today.sensitivities
+                .filter { (name, _) -> name in was || name in DatasetBinder.SCOPE }
+                .filter { (name, sensitivity) -> loosens(sensitivity, was[name]?.sensitivity) }
+                .forEach { (name, _) -> add("The field $name is more protected now.") }
         }
     }
 

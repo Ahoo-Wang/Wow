@@ -32,6 +32,7 @@ internal data class BoundUnnest(
     val path: List<String>,
     val parentPath: List<String>,
     val depth: Int = 1,
+    val complete: Boolean = true,
 ) {
     /** Expands a reference against this unnest alias (`<alias>.<field>[.<rest>]`) into a reference on [rootSourceAlias]. */
     fun expand(ref: DatasetExpression.Ref): DatasetExpression.Ref =
@@ -161,13 +162,16 @@ internal object DatasetAdvancedBinder {
             problems.absent("$what reads $expr: ${canonicalRef.column} is ${col.type}, not a JSON column.")
             return null
         }
+        var complete = parentUnnest?.complete ?: true
         if (DatasetLineage.recordProblem(problems, rootSource.state, canonicalRef, "$what reads $expr")) {
-            return null
+            complete = false
         }
         val parentDepth = parentUnnest?.depth ?: 0
-        DatasetPathTypes.unnestProblem(rootSource.state, canonicalRef, parentDepth, what, expr)?.let {
-            problems += it
-            return null
+        if (complete) {
+            DatasetPathTypes.unnestProblem(rootSource.state, canonicalRef, parentDepth, what, expr)?.let {
+                problems += it
+                complete = false
+            }
         }
         var sensitive = false
         DatasetLineage.arrayLevel(rootSource.state, canonicalRef)?.let { level ->
@@ -183,6 +187,7 @@ internal object DatasetAdvancedBinder {
             path = canonicalRef.path,
             parentPath = parentPath,
             depth = parentDepth + 1,
+            complete = complete,
         ) to sensitive
     }
 
@@ -297,6 +302,7 @@ internal object DatasetAdvancedBinder {
                         valid = false
                     } else {
                         bound[unnest.alias] = result.first
+                        if (!result.first.complete) valid = false
                         if (result.second) sensitive = true
                     }
                 }
