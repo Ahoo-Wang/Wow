@@ -174,7 +174,7 @@ internal object BaselineGate {
             storedCommands = StoredCommands.next(carried, recordedBase.manifest, peers),
             eventUpgrades = EventUpgrades.of(recordedBase.manifest, floors),
         )
-        requirePassing(recorded, peers, manifest.name, owner)
+        requirePassing(recorded, carried, peers, manifest.name, owner)
         recorded.write(baseline)
         val revisionNote = revisionChangedNote(existing, recorded, baseline.name)
         revisionNote?.let(warn::accept)
@@ -196,11 +196,28 @@ internal object BaselineGate {
         )
     }
 
-    /** Refuses what the next build, unchanged, is refused for: a field held again whose value lost one of its own. */
-    private fun requirePassing(recorded: Baseline, peers: List<Manifest>, name: String, owner: String) {
+    /**
+     * Refuses what the next build, unchanged, is refused for: a field held again whose value lost one of its own. Over
+     * one that does not say how a class is read ([carried]), also what it recorded below a property computed now, or
+     * below one that was removed with it, which the next build passes, as the record says that the property always was.
+     */
+    private fun requirePassing(
+        recorded: Baseline,
+        carried: Baseline?,
+        peers: List<Manifest>,
+        name: String,
+        owner: String,
+    ) {
         val built = recorded.manifest
-        val lost = ManifestCompatibility.compare(built, built, peers, name, name, recorded.eventTombstones)
-            .unreadable.filter { it.pinned }
+        fun lost(tombstones: Map<String, EventTombstone>, untold: Boolean) =
+            ManifestCompatibility.compare(built, built, peers, name, name, tombstones, untold = untold)
+                .unreadable.filter { it.pinned }
+        val had = carried?.takeIf { it.generatorRevision < JsonReading.SINCE }
+            ?.eventTombstones?.values?.flatMap { it.fields.keys }.orEmpty().toSet()
+        val asked = recorded.eventTombstones
+            .mapValues { (_, event) -> event.copy(fields = event.fields.filterKeys { had.any(it::isUnder) }) }
+            .filterValues { it.fields.isNotEmpty() }
+        val lost = (lost(recorded.eventTombstones, untold = false) + lost(asked, untold = true)).distinctBy { it.path }
         check(lost.isEmpty()) { unreadableText("$owner refuses to record", lost, null) }
     }
 

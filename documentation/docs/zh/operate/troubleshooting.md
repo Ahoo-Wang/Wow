@@ -44,6 +44,8 @@ outline: deep
 | No command transport | Saga 需要跨上下文发命令，但既未配置 Kafka 也未启用内存主题 | 配置 `wow.kafka.bootstrap-servers`，或在开发 profile 下使用进程内主题（`wow.transport`） |
 | A missing topic, or a command topic with the wrong number of partitions | 开启了 `wow.kafka.ddl: validate`，而运维未按日志要求预建主题 | 创建主题，且命令主题分区数必须严格等于 `wow.log.partitions`（[Kafka](./kafka#creating-topics)） |
 | A structure of another format | 表/集合的 `wow_format` 版本不被当前 Wow 版本识别 | 改用写入它的 Wow 版本打开，或从空存储启动；严禁手工修改 `wow_format` |
+| The log of `<type>` is on the store …, but the store … holds its commits | 在类型第一次提交之后改了 `wow.log.store` 或类型自己的 `log.store`：节点会读取空日志，并开始第二份历史 | 重新指定保存这些提交的存储（[多个数据库](./postgresql#several-databases)） |
+| The store … cannot say whether it holds commits of `<type>` | 节点启动时会问其他每个能保存日志的存储，只保存快照的也会被问到：它的账号读不了日志的登记表，或者它没有应答 | 给账号授予日志写明的权限（[PostgreSQL](./postgresql#manage-the-schema)、[MongoDB](./mongodb#several-databases)）；没有应答时，异常的 cause 说明原因，恢复这个存储后再启动 |
 | The contract and the types of its api module are of different versions | 类路径上只包含上下文契约所列类的部分版本（API jar 与 `contract` 分类器版本不一致，常见于 Maven） | 将 API jar 与其 `contract` 分类器对齐到同一版本（[构建因契约失败](#a-build-fails-over-contracts)） |
 | The Manifest fragments could not be read: fragment … refers to schemas it does not hold | 本节点自有的 Manifest 片段引用了其自身 `$defs` 中缺失的 schema（多见于旧版 Wow Gradle 插件遗漏对端事件或定时命令 schema，或手工编辑片段） | 用当前版 Wow Gradle 插件（`me.ahoo.wow`）重新构建，或为手写片段补全所引用的 schema（[Manifest](../guide/manifest)） |
 | The Manifest fragments could not be read: fragment … is not a Manifest: … is not a schema reference | 自有片段中的状态/命令/事件 schema 引用未使用 `#/$defs/<key>` 格式 | 使用 Wow Gradle 插件生成片段，或将引用改写为 `#/$defs/<key>` |

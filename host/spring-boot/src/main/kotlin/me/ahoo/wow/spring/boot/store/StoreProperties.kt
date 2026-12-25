@@ -102,8 +102,9 @@ class LogProperties {
     /**
      * The store of every aggregate's log that `wow.aggregates.[<context>.<aggregate>].log.store` does not name:
      * one of `wow.stores`, the only one when not set. Choose it before the first commit. A later change is not
-     * supported, and the start does not check it: the aggregates then load as absent from the new, empty log, and new
-     * commits begin a second history.
+     * supported: the start is refused while another store of `wow.stores` holds commits of such an aggregate's type. A
+     * store taken out of `wow.stores` in the same change is not asked: the aggregates then load as absent from the
+     * new, empty log, and new commits begin a second history.
      */
     var store: String? = null
 }

@@ -161,6 +161,9 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         // Decided now; the gateway refuses every command until the node is ready to join (#7310).
         gateway.standby = standby
         try {
+            // Before the node creates, joins or admits anything itself: a Spring Boot host has prepared its stores'
+            // schemas and query indexes by now, which commits nothing to a log (#10783).
+            MovedLogs.requireNone(contexts.values)
             // The schemas of what the stores opened, before anything reads or writes them.
             withContext(Dispatchers.IO) { placedStores.forEach(Store::createSchemas) }
             topics?.let {
@@ -238,6 +241,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
             return@withLock activation ?: Activation(node, null, by, reason, activated = false)
         }
         try {
+            MovedLogs.requireNone(contexts.values)
             RestoredLogs.requireNoneBehind(applicationSubscriptions)
             // Ready to join, as a start is: a member of its access walks first (#9779), then the gateway admits (#7413),
             // a command of a partition the node does not own yet going where any node's goes, so its own handlers are

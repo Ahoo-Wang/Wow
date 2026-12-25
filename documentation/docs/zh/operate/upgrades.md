@@ -196,7 +196,7 @@ configurations.matching { it.isCanBeResolved && !it.isCanBeConsumed && it.name !
 
 ### Manifest 与构建 {#the-manifest-and-the-build}
 
-- **重新记录 `manifest/baseline.json`：** 升至 10.0.0 正式版后运行 `updateWowManifestBaseline`（生成器修订号已升至 `2`，补充了 Jackson 读取方式与 Map 键 `propertyNames` 检查）并评审差异。基线 `eventTombstones` 中记录的同修订号已删改事件字段会被拒绝，直至显式退役、由单个同类型 `@JsonAlias` 接管或升级事件修订号（[演进事件](../guide/event-evolution#a-field-given-up-or-renamed)、[Manifest 与兼容](../guide/manifest#the-compatibility-check)）。
+- **重新记录 `manifest/baseline.json`：** 升至 10.0.0 正式版后运行 `updateWowManifestBaseline`（生成器修订号已升至 `2`，补充了 Jackson 读取方式与 Map 键 `propertyNames` 检查）并评审差异。基线 `eventTombstones` 中记录的同修订号已删改事件字段会被拒绝，直至显式退役、由单个同类型 `@JsonAlias` 接管或升级事件修订号（[演进事件](../guide/event-evolution#a-field-given-up-or-renamed)、[Manifest 与兼容](../guide/manifest#the-compatibility-check)）。如果包含该字段的属性现在由类计算得出，构建会要求放弃该计算属性的名字，因为较早的基线没有写明它以前是否存储过（从未存储过的，以 `allowGetters = true` 放弃其名字不会改变任何事）。如果它下面没有记录过任何字段，构建无法分辨也不会要求——记录基线之前，请自行排查事件中是否存在较早版本存储过、现由类计算得出的属性，并放弃其名字。
 - **重新生成客户端与对端 API：** 使用匹配版本的 `@ahoo-wang/wow-generator` 重新生成 TypeScript 客户端并重建对端 `api` 模块，在编译期捕获契约变动。
 - **按编译与测试提示调整：** 对照 [注解](../reference/annotations)、[API 级别](../reference/api-levels) 与 [TypeScript 参考](../reference/typescript/) 修复 Kotlin 或 `wow-test` 编译错误。
 

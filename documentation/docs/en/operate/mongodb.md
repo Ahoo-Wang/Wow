@@ -276,7 +276,12 @@ A secondary may lag the primary; a read that must see a write asks for its versi
 
 ## Several databases
 
-Named store instances place aggregate types on different databases or clusters, as on PostgreSQL: `wow.stores.<name>.type: mongo`, with the `client` bean and the `database` each uses ([PostgreSQL](./postgresql#several-databases)). Two log stores may not share one database.
+Named store instances place aggregate types on different databases or clusters, as on PostgreSQL: `wow.stores.<name>.type: mongo`, with the `client` bean and the `database` each uses ([PostgreSQL](./postgresql#several-databases)). Two log stores may not share one database. [Choose a type's log store before its first commit](./postgresql#several-databases): a start is refused while another store holds the type's commits. To tell, it asks every MongoDB store the type's log is not on, one that keeps snapshots alone too, so the account of each needs, as the built-in `read` and `readWrite` roles grant:
+
+- `find` on `wow_log_aggregate`, whether or not the database has one: MongoDB checks the privilege first;
+- where that registry lists a type the service serves, `find` on its log collection (`wow_log__<context>__<aggregate>`), and `listCollections` on the database, for the collection's UUID.
+
+An account without one of them is refused at the start under every `wow.ddl`, naming the grant. A store whose records of `wow_log_aggregate` were lost is not seen to hold commits.
 
 ## Backups
 
