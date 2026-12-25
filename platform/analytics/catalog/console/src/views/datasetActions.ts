@@ -40,9 +40,9 @@ export const DATASET_ACTION_WORDS = {
     publishConfirm: "Publish {count} datasets?",
     "publishConfirm-one": "Publish {count} dataset?",
     publishBody:
-      "Each is compiled against the catalog as it is now into its next version's view, which queries then read; one that takes an approver awaits one.",
+      "Each is compiled against the catalog as it is now into its next version's view, and that version becomes the current one; one that takes an approver awaits one.",
     publishBodyApproval:
-      "Every publication of this catalog takes an approver: each awaits one, in Awaiting approval, before queries read it.",
+      "Every publication of this catalog takes an approver: each awaits one, in Awaiting approval, before its version becomes the current one.",
     publishDone:
       "{count} published, or awaiting an approver where one is needed",
     "publishDone-one":
@@ -63,12 +63,12 @@ export const DATASET_ACTION_WORDS = {
     rollbackConfirm: "Switch {count} datasets back?",
     "rollbackConfirm-one": "Switch {count} dataset back?",
     rollbackBody:
-      "Queries read the version given again; its view is created again if it is gone. The detail lists the versions published.",
+      "The version given becomes the current one again if its definition compiles today as it was published, its view created again if it is gone; otherwise its definition is published as the next version, or awaits an approver. The detail lists the versions published.",
     version: "Version",
-    alreadyServing: "That version is the one serving.",
+    alreadyCurrent: "That version is the current one.",
     neverPublished:
       "That version was never published: the detail lists those that were.",
-    onlyVersion: "Only the version serving was published.",
+    onlyVersion: "Only the current version was published.",
     retire: "Retire",
     retireConfirm: "Retire {count} datasets?",
     "retireConfirm-one": "Retire {count} dataset?",
@@ -86,9 +86,9 @@ export const DATASET_ACTION_WORDS = {
     publishConfirm: "发布 {count} 个数据集？",
     "publishConfirm-one": "发布 {count} 个数据集？",
     publishBody:
-      "每个都按当前目录编译为下一版本的视图，此后查询读取它；需要审批的会等待审批。",
+      "每个都按目录的现状编译为下一版本的视图，该版本随即成为当前版本；需要审批的会等待审批。",
     publishBodyApproval:
-      "此目录的每次发布都需要审批：每个都在「待审批」中等待审批，批准后查询才读取它。",
+      "此目录的每次发布都需要审批：每个都在「待审批」中等待审批，批准后其版本才成为当前版本。",
     publishDone: "{count} 个已发布，需要审批的等待审批",
     "publishDone-one": "{record} 已发布，如需审批则等待审批",
     publishRequested: "{count} 个等待审批",
@@ -106,11 +106,11 @@ export const DATASET_ACTION_WORDS = {
     rollbackConfirm: "将 {count} 个数据集切回？",
     "rollbackConfirm-one": "将 {count} 个数据集切回？",
     rollbackBody:
-      "查询再次读取所给版本；其视图如已不在会重新创建。已发布的版本列在详情中。",
+      "若所给版本的定义今天编译出的结果与发布时相同，它将重新成为当前版本，其视图如已不在会重新创建；否则其定义将作为下一个版本发布，或等待审批者。已发布的版本列在详情中。",
     version: "版本",
-    alreadyServing: "该版本正在提供。",
+    alreadyCurrent: "该版本就是当前版本。",
     neverPublished: "该版本从未发布：详情中列出了已发布的版本。",
-    onlyVersion: "只发布过正在提供的版本。",
+    onlyVersion: "只发布过当前版本。",
     retire: "下线",
     retireConfirm: "下线 {count} 个数据集？",
     "retireConfirm-one": "下线 {count} 个数据集？",
@@ -157,23 +157,23 @@ function deciding(question: ActionConfirm) {
 
 /**
  * Whether the dataset can be switched back to the version typed: not the
- * one a published dataset serves (a dataset that needs revision gets its
+ * current one of a published dataset (a dataset that needs revision gets its
  * view created again), and, where the row holds the versions (the detail
  * reads the whole record), one that was published.
  */
 function rollsBackTo(row: RecordRow, version: unknown): true | string {
   const state = stateOf(row);
-  const serving = state.status === "PUBLISHED";
+  const settled = state.status === "PUBLISHED";
   const versions = Array.isArray(state.versions)
     ? (state.versions as { artifact?: { version?: unknown } }[]).map(
         (each) => each.artifact?.version,
       )
     : null;
-  if (serving && versions !== null && versions.length <= 1)
+  if (settled && versions !== null && versions.length <= 1)
     return t.onlyVersion;
   if (version === undefined || version === null || version === "") return true;
   const wanted = Number(version);
-  if (serving && wanted === state.current) return t.alreadyServing;
+  if (settled && wanted === state.current) return t.alreadyCurrent;
   return versions === null || versions.includes(wanted)
     ? true
     : t.neverPublished;

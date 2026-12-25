@@ -21,6 +21,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
+import type { Locale } from "@/i18n.tsx";
 import {
   APPROVER,
   catalogEngine,
@@ -449,7 +450,7 @@ describe("a dataset's detail", () => {
     );
   });
 
-  it("lists the versions published, the serving one open with its DDL", async () => {
+  it("lists the versions published, the current one open with its DDL", async () => {
     renderConsole(EDITOR, {
       path: open("datasets", DATASET_ROWS[0].aggregateId),
     });
@@ -458,7 +459,7 @@ describe("a dataset's detail", () => {
       { name: "Versions" },
       FIRST_RENDER,
     );
-    expect(within(versions).getByText("Serving")).toBeVisible();
+    expect(within(versions).getByText("Current")).toBeVisible();
     expect(within(versions).getByText("→ shop.order")).toBeVisible();
     expect(
       within(versions).getByText(
@@ -467,7 +468,7 @@ describe("a dataset's detail", () => {
     ).toBeVisible();
   });
 
-  it("lists the serving version first, and switches back to another", async () => {
+  it("lists the current version first, and switches back to another", async () => {
     const { commands } = renderConsole(EDITOR, {
       path: open("datasets", DATASET_ROWS[2].aggregateId),
     });
@@ -478,7 +479,7 @@ describe("a dataset's detail", () => {
     );
     const listed = Array.from(versions.querySelectorAll("summary"));
     expect(listed.map((summary) => summary.textContent)).toEqual([
-      expect.stringMatching(/^v2 .*Serving$/),
+      expect.stringMatching(/^v2 .*Current$/),
       expect.stringMatching(/^v1 /),
     ]);
     // Only the other one offers the way back to it.
@@ -491,7 +492,7 @@ describe("a dataset's detail", () => {
     const asked = within(versions).getByRole("form", {
       name: "Roll back to v1",
     });
-    expect(asked).toHaveTextContent("Queries will read v1 again");
+    expect(asked).toHaveTextContent("v1 becomes the current version again");
     await userEvent.click(
       within(asked).getByRole("button", { name: "Roll back" }),
     );
@@ -543,6 +544,107 @@ describe("a dataset's detail", () => {
       FIRST_RENDER,
     );
     expect(screen.queryByText("Serving while it needs revision")).toBeNull();
+  });
+
+  type Published = (typeof DATASET_ROWS)[2]["state"];
+
+  /** The detail of the dataset of two versions, changed as `change` says. */
+  async function reading(change: (state: Published) => void, locale?: Locale) {
+    const rows = structuredClone(DATASET_ROWS);
+    change(rows[2].state);
+    renderConsole(EDITOR, {
+      path: open("datasets", rows[2].aggregateId),
+      engine: catalogEngine([], rows),
+      locale,
+    });
+    const versions = await screen.findByRole(
+      "region",
+      { name: locale === "zh-CN" ? "版本" : "Versions" },
+      FIRST_RENDER,
+    );
+    const facts = versions.parentElement!.querySelector("dl")!;
+    return {
+      /** What the detail says of `label`; undefined when it has no such row. */
+      fact: (label: string) =>
+        Array.from(facts.querySelectorAll("dt")).find(
+          (each) => each.textContent === label,
+        )?.nextElementSibling?.textContent,
+      /** The versions said to be served to no query, and why. */
+      notServed: () =>
+        within(versions.parentElement!).queryByRole("region", {
+          name: locale === "zh-CN" ? "未提供服务" : "Not served",
+        })?.textContent,
+      page: versions.parentElement!,
+    };
+  }
+
+  /** The version of a dataset published before a version recorded its types. */
+  const unrecorded = (state: Published, version: number) => {
+    state.versions[version - 1].artifact.sourceColumns = null;
+  };
+
+  it.each<[string, (state: Published) => void]>([
+    ["is retired", (state) => (state.status = "RETIRED")],
+    [
+      "needs revision and serves no more",
+      (state) => {
+        state.status = "NEEDS_REVISION";
+        state.stillServing = false;
+        state.problems = ["default:shop:orders lost its column id."];
+      },
+    ],
+    [
+      "pins stable to an earlier version",
+      (state) => (state.distribution.channels = { stable: 1 }),
+    ],
+  ])(
+    "says no version is served of a dataset that %s (#10657)",
+    async (_what, change) => {
+      const { fact, page } = await reading(change);
+      expect(fact("Current version")).toBe("v2");
+      expect(within(page).getByText("Current")).toBeVisible();
+      expect(within(page).queryByText("Serving")).toBeNull();
+    },
+  );
+
+  it("names the versions pinned, only where one is", async () => {
+    const { fact } = await reading((state) => {
+      state.distribution.channels = { canary: 2, stable: 1 };
+      state.distribution.appOverrides = { shop: 2 };
+    });
+    expect(fact("Pinned versions")).toBe("stable v1, canary v2, app shop v2");
+  });
+
+  it("names the versions pinned in Chinese", async () => {
+    const { fact } = await reading((state) => {
+      state.distribution.channels = { stable: 1 };
+      state.distribution.appOverrides = { shop: 2 };
+    }, "zh-CN");
+    expect(fact("当前版本")).toBe("v2");
+    expect(fact("固定的版本")).toBe("stable v1, 应用 shop v2");
+  });
+
+  it("says nothing of pins or of versions not served of a dataset with neither", async () => {
+    const { fact, notServed } = await reading(() => {});
+    expect(fact("Pinned versions")).toBeUndefined();
+    expect(notServed()).toBeUndefined();
+  });
+
+  it("says a published dataset is not served whose version does not record its types, and to publish it again (#10732)", async () => {
+    const { notServed } = await reading((state) => unrecorded(state, 2));
+    expect(notServed()).toBe(
+      "Not servedNo query reads v2: it was published before a version recorded the types of the source columns it reads. Publish the dataset again.",
+    );
+  });
+
+  it("names an unrecorded pinned version in Chinese as not served (#10732)", async () => {
+    const { notServed } = await reading((state) => {
+      state.distribution.channels = { stable: 1 };
+      unrecorded(state, 1);
+    }, "zh-CN");
+    expect(notServed()).toBe(
+      "未提供服务任何查询都不读取 v1：它发布时，版本尚不记录所读源列的类型。请重新发布此数据集。",
+    );
   });
 
   it("says what awaits an approver", async () => {

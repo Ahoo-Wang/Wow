@@ -18,6 +18,8 @@ import {
   definitionText,
   notJsonAt,
   parseDefinition,
+  pinsOf,
+  unrecordedVersions,
   versionsInOrder,
 } from "./datasetRecord.ts";
 import {
@@ -206,7 +208,7 @@ describe("a dataset's definition", () => {
       expect(notJsonAt(text)).toBeNull();
   });
 
-  it("lists the version serving first, then the newest first", () => {
+  it("lists the current version first, then the newest first", () => {
     const at = (version: number) => ({ artifact: { version } });
     const state = datasetOf({
       state: { current: 2, versions: [at(1), at(2), at(3), at(4)] },
@@ -214,5 +216,77 @@ describe("a dataset's definition", () => {
     expect(
       versionsInOrder(state).map(({ artifact }) => artifact.version),
     ).toEqual([2, 4, 3, 1]);
+  });
+
+  it("names the pins: stable, the other channels, then the applications", () => {
+    const pins = (distribution?: unknown) =>
+      pinsOf(datasetOf({ state: { distribution } })).map(
+        ({ kind, name, version }) => `${kind} ${name} ${version}`,
+      );
+    expect(
+      pins({
+        channels: { canary: 3, beta: 2, stable: 1 },
+        appOverrides: { shop: 2, "10": 1 },
+      }),
+    ).toEqual([
+      "channel stable 1",
+      "channel beta 2",
+      "channel canary 3",
+      "app 10 1",
+      "app shop 2",
+    ]);
+    expect(pins({ channels: { canary: 2 }, appOverrides: {} })).toEqual([
+      "channel canary 2",
+    ]);
+    expect(pins({ channels: null, appOverrides: null })).toEqual([]);
+    expect(pins({ channels: {}, appOverrides: {} })).toEqual([]);
+    expect(pins({})).toEqual([]);
+    // A list's row holds none.
+    expect(pins()).toEqual([]);
+  });
+
+  it("names the versions no query reads for want of the types they read", () => {
+    const at = (version: number, recorded: boolean) => ({
+      artifact: {
+        version,
+        ...(recorded ? { sourceColumns: [] } : { sourceColumns: null }),
+      },
+    });
+    const old = { artifact: { version: 1 } };
+    const of = (state: Record<string, unknown>) =>
+      unrecordedVersions(
+        datasetOf({ state: { status: "PUBLISHED", current: 2, ...state } }),
+      );
+    const stable = { channels: { stable: 1 }, appOverrides: {} };
+    const app = { channels: {}, appOverrides: { shop: 1 } };
+    const v2Lacks = [at(1, true), at(2, false)];
+    const v1Lacks = [old, at(2, true)];
+    // The current one, with no pin.
+    expect(of({ versions: v2Lacks })).toEqual([2]);
+    // A pinned one, by a channel or by an application.
+    expect(of({ versions: v1Lacks, distribution: stable })).toEqual([1]);
+    expect(of({ versions: v1Lacks, distribution: app })).toEqual([1]);
+    // The current one while stable gives another: named, the pinned one not.
+    expect(of({ versions: v2Lacks, distribution: stable })).toEqual([2]);
+    // One neither current nor pinned is history.
+    expect(of({ versions: v1Lacks })).toEqual([]);
+    // Both, each once (even when pinned by both a channel and an application).
+    expect(
+      of({
+        versions: [old, at(2, false)],
+        distribution: { channels: { stable: 1 }, appOverrides: { shop: 1 } },
+      }),
+    ).toEqual([2, 1]);
+    // A list's row holds no versions, which says nothing against them.
+    expect(of({})).toEqual([]);
+    expect(of({ versions: [] })).toEqual([]);
+    // Kept from before the record existed, though it is said to serve.
+    const revising = { status: "NEEDS_REVISION", versions: v2Lacks };
+    expect(of({ ...revising, stillServing: true })).toEqual([2]);
+    // Said already: by the row above the problems, or by the status.
+    expect(of({ ...revising, stillServing: false })).toEqual([]);
+    expect(
+      of({ status: "RETIRED", stillServing: true, versions: v2Lacks }),
+    ).toEqual([]);
   });
 });

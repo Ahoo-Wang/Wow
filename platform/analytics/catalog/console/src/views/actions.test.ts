@@ -16,6 +16,7 @@ import { text, type RecordRow } from "@ahoo-wang/wow-view-engine";
 import { actionHarness } from "@ahoo-wang/wow-view-engine/testing";
 import { describe, expect, it } from "vitest";
 import { commandsStub, SETTINGS } from "@/app/testing.tsx";
+import { translate } from "@/i18n.tsx";
 import {
   ADMIN_ROLE,
   APPROVER_ROLE,
@@ -360,26 +361,26 @@ describe("the actions on a dataset", () => {
     }
   });
 
-  it("roll back to a version published that is not the one serving", () => {
+  it("roll back to a version published that is not the current one", () => {
     const harness = actionHarness(datasetActions(commandsStub(), { roles: ALL }), DATASETS);
     expect(harness.state("rollback", "whole", { version: 1 }).available).toBe(
       true,
     );
     expect(harness.state("rollback", "whole", { version: 2 })).toMatchObject({
-      reason: text("datasetActions.alreadyServing"),
+      reason: text("datasetActions.alreadyCurrent"),
     });
     expect(harness.state("rollback", "whole", { version: 9 })).toMatchObject({
       reason: text("datasetActions.neverPublished"),
     });
-    // A list's row holds no versions: only the serving one is refused.
+    // A list's row holds no versions: only the current one is refused.
     expect(
       harness.state("rollback", "published", { version: 2 }),
-    ).toMatchObject({ reason: text("datasetActions.alreadyServing") });
+    ).toMatchObject({ reason: text("datasetActions.alreadyCurrent") });
     expect(
       harness.state("rollback", "published", { version: 9 }).available,
     ).toBe(true);
     // Nothing to go back to; but a dataset that needs revision gets the
-    // view of the version it serves created again.
+    // view of its current version created again.
     expect(harness.state("rollback", "only")).toMatchObject({
       reason: text("datasetActions.onlyVersion"),
     });
@@ -450,6 +451,26 @@ describe("the actions on a dataset", () => {
     for (const words of Object.values(DATASET_ACTION_WORDS))
       for (const body of [words.approveBody, words.refuseBody])
         expect(body).toContain("{reasons}");
+  });
+
+  it("say what becomes the current version, not what queries read (#10657)", () => {
+    for (const [locale, current, queries] of [
+      ["en", "current", /quer(y|ies)|serv/i],
+      ["zh-CN", "当前版本", /查询|提供/],
+    ] as const) {
+      const words = DATASET_ACTION_WORDS[locale];
+      for (const said of [
+        words.publishBody,
+        words.publishBodyApproval,
+        words.rollbackBody,
+        words.alreadyCurrent,
+        words.onlyVersion,
+        translate(locale, "rollBackAsk", { version: 1 }),
+      ]) {
+        expect(said).toContain(current);
+        expect(said).not.toMatch(queries);
+      }
+    }
   });
 
   it("send each command for the dataset, with what the form says", async () => {

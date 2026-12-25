@@ -37,6 +37,8 @@ import {
   datasetOf,
   definitionText,
   parseDefinition,
+  pinsOf,
+  unrecordedVersions,
   versionsInOrder,
 } from "./datasetRecord.ts";
 
@@ -109,9 +111,9 @@ function DefinitionForm({
 
 /**
  * The way back to `version`, asked first. The catalog compiles its definition
- * against the sources as they are now: queries read it again when it compiles
- * as it was published, its view created again if it is gone; otherwise its
- * definition is published as the next version, or awaits an approver. What
+ * against the sources as they are now: it is the current version again when it
+ * compiles as it was published, its view created again if it is gone; otherwise
+ * its definition is published as the next version, or awaits an approver. What
  * came of it is said above the versions (`RolledBack`), which outlives the
  * list reordered by it.
  */
@@ -173,8 +175,8 @@ function RollBack({
 
 /**
  * What came of the last rollback, from the dataset as it reads now: under way,
- * refused, the version served again, its definition published as the version
- * now served, or awaiting an approver. `from` is the version served when it
+ * refused, the version current again, its definition published as the version
+ * now current, or awaiting an approver. `from` is the version current when it
  * was sent.
  */
 function RolledBack({
@@ -214,26 +216,26 @@ function RolledBack({
 /** A published version: its view, what it reads, its fields and its DDL. */
 function Version({
   artifact,
-  serving,
+  current,
   rollBack,
 }: {
   artifact: DatasetArtifact;
-  serving: boolean;
+  current: boolean;
   /** The way back to this version, where the dataset can be switched to it. */
   rollBack?: ReactNode;
 }) {
   const { t } = useI18n();
   return (
     <div className="flex flex-col gap-2 rounded-lg border p-2 text-sm">
-      <details open={serving}>
+      <details open={current}>
         <summary className="cursor-pointer">
           {t("version", { version: artifact.version })}{" "}
           <span className="font-mono text-xs text-muted-foreground">
             {artifact.database}.{artifact.view}
           </span>
-          {serving ? (
+          {current ? (
             <Badge variant="secondary" className="ml-2">
-              {t("serving")}
+              {t("currentBadge")}
             </Badge>
           ) : null}
         </summary>
@@ -274,10 +276,12 @@ function Version({
 }
 
 /**
- * A dataset read the data owner's way: what it is and whether it is served,
- * why it needs revision or an approver, its definition revised in place, and
- * the versions published, the one serving first, each other one offering
- * the way back to it.
+ * A dataset read the data owner's way: what it is, its current version and the
+ * versions pinned, which of these no query reads and why it needs revision or
+ * an approver, its definition revised in place, and the versions published,
+ * the current one first, each other one offering the way back to it. Which
+ * version a query reads is the catalog's to decide (`DatasetState.serving`):
+ * the page says what the state holds, under its names.
  */
 export function DatasetReading({
   row,
@@ -293,6 +297,7 @@ export function DatasetReading({
   const seen = complete ? versionOf(row.data) : undefined;
   const edition = useEdition(id, seen, refresh);
   const versions = versionsInOrder(state);
+  const pins = pinsOf(state);
   const { commands } = useServices();
   const rolling = useSaving(refresh);
   // The rollback last asked for, of this dataset.
@@ -324,12 +329,25 @@ export function DatasetReading({
             </Badge>,
           ],
           [
-            t("serving"),
+            t("current"),
             state.current > 0 ? t("version", { version: state.current }) : null,
           ],
-          // A dataset that needs revision may have stopped serving. So may a
-          // published one whose version does not say which types its source
-          // columns had, which nothing here tells yet (#10657).
+          ...(pins.length
+            ? [
+                [
+                  t("pinned"),
+                  pins
+                    .map(({ kind, name, version }) =>
+                      t(kind === "app" ? "pinnedApp" : "pinnedChannel", {
+                        name,
+                        version,
+                      }),
+                    )
+                    .join(", "),
+                ] as [string, ReactNode],
+              ]
+            : []),
+          // A dataset that needs revision may have stopped serving.
           ...(state.status === "NEEDS_REVISION"
             ? [
                 [t("stillServing"), yesNo(state.stillServing)] as [
@@ -340,6 +358,12 @@ export function DatasetReading({
             : []),
           [t("sources"), (state.sources ?? []).join(", ")],
         ]}
+      />
+      <Lines
+        title={t("notServed")}
+        lines={unrecordedVersions(state).map((version) =>
+          t("unrecorded", { version }),
+        )}
       />
       <Lines title={t("problems")} lines={state.problems ?? []} />
       {state.requested ? (
@@ -377,14 +401,14 @@ export function DatasetReading({
             </p>
           ) : null}
           {versions.map(({ artifact }) => {
-            const serving = artifact.version === state.current;
+            const current = artifact.version === state.current;
             return (
               <Version
                 key={artifact.version}
                 artifact={artifact}
-                serving={serving}
+                current={current}
                 rollBack={
-                  !rollsBack || serving || seen === undefined ? undefined : !editor ? (
+                  !rollsBack || current || seen === undefined ? undefined : !editor ? (
                     <Button
                       type="button"
                       size="sm"

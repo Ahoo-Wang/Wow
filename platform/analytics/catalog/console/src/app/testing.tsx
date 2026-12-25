@@ -22,6 +22,7 @@ import { memorySource } from "@ahoo-wang/wow-view-engine/testing";
 import { render } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { vi } from "vitest";
+import type { DatasetDistribution, SourceColumn } from "@/generated/index.ts";
 import { I18nProvider, type Locale } from "@/i18n.tsx";
 import { ROUTES } from "@/router.tsx";
 import { CallerStore, type CatalogCaller } from "@/services/caller.ts";
@@ -160,6 +161,21 @@ export const DEFINITION = {
   identity: "id",
 };
 
+/**
+ * What a version records of the source columns it reads. A test that sets it
+ * to `null` has a version published before that record existed.
+ */
+const SOURCE_COLUMNS = [
+  { name: "default:shop:orders/id", type: "String" },
+] as SourceColumn[] | null;
+
+/** A distribution that pins nothing, as the catalog holds one from the draft on. */
+const UNPINNED: DatasetDistribution = {
+  targets: { apps: [], contexts: [], tags: [], catalogHosted: true },
+  channels: {},
+  appOverrides: {},
+};
+
 export const DATASET_ROWS = [
   {
     aggregateId: "shop.order_wide",
@@ -172,6 +188,7 @@ export const DATASET_ROWS = [
       current: 1,
       stillServing: true,
       dropped: false,
+      distribution: UNPINNED,
       definition: DEFINITION,
       problems: ["default:shop:orders lost its column id."],
       requestReasons: [],
@@ -187,6 +204,7 @@ export const DATASET_ROWS = [
             version: 1,
             ddl: "CREATE VIEW wow_datasets.ds_shop_order_wide_b33b301849_v1 AS SELECT o.id AS id FROM shop.orders AS o",
             sources: ["default:shop:orders"],
+            sourceColumns: SOURCE_COLUMNS,
             scope: { tenant: "tenant_id" },
             fields: [
               {
@@ -209,6 +227,7 @@ export const DATASET_ROWS = [
       current: 0,
       stillServing: false,
       dropped: false,
+      distribution: UNPINNED,
       definition: DEFINITION,
       requested: DEFINITION,
       problems: [],
@@ -228,6 +247,7 @@ export const DATASET_ROWS = [
       current: 2,
       stillServing: false,
       dropped: false,
+      distribution: UNPINNED,
       definition: DEFINITION,
       // Revised to compute from a sensitive value: it awaits an approver.
       requested: DEFINITION,
@@ -246,6 +266,7 @@ export const DATASET_ROWS = [
           version,
           ddl: `CREATE VIEW wow_datasets.ds_shop_customer_contacts_4196a76295_v${version} AS SELECT o.id AS id FROM shop.orders AS o`,
           sources: ["default:shop:orders"],
+          sourceColumns: SOURCE_COLUMNS,
           scope: { tenant: "tenant_id" },
           fields: [{ name: "id" }],
         },
