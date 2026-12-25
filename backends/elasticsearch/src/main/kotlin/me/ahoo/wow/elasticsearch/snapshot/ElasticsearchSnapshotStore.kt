@@ -389,7 +389,8 @@ class ElasticsearchSnapshotStore internal constructor(
      * made searchable at least ([SnapshotRebuildStore.pending]). It refreshes whatever this store's own `refresh`: the
      * writes it must see may be another node's, at another `refresh` (a rolling upgrade that sets `wait-for` with a
      * raised revision). The refresh needs the index privilege `maintenance` (or `manage`): refused, it fails naming the
-     * index and the privilege. A refresh or a search that a shard did not answer fails too: its page would end the scan.
+     * index and the privilege. A refresh with a failed shard copy or a search that a shard did not answer fails too:
+     * its page would end the scan.
      */
     override suspend fun pending(
         type: AggregateType,

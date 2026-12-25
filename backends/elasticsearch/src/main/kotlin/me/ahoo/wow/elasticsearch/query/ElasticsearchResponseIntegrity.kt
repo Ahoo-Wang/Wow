@@ -90,7 +90,7 @@ internal fun CountResponse.requireComplete(): CountResponse = apply {
     shards().requireNoFailures("count")
 }
 
-/** Requires that each shard copy of [index] took the refresh: a search would miss the writes of one that did not. */
+/** Requires that no shard copy of [index] failed the refresh: a search would miss the writes of one that failed. */
 internal fun RefreshResponse.requireComplete(index: String) {
     val failed = shards()?.failed()?.toInt() ?: 0
     if (failed > 0) {
