@@ -65,8 +65,9 @@ import java.util.concurrent.ConcurrentHashMap
  *   against `Distributed` tables and views over `Distributed` tables never fail with 288 and never resolve `_state`
  *   against a remote shard's local table. On a view over a `Distributed` table, disabling AST pushdown keeps outer
  *   filters on the initiator (reading all shard rows before filtering); direct `Distributed` tables and local tables
- *   are unaffected. This workaround is needed on ClickHouse 25.3–25.12 and can be retired once upstream
- *   `ReadFromRemote.cpp` rewrites `arguments[1]` for pushed `GLOBAL IN` subqueries.
+ *   are unaffected. This workaround is needed through at least ClickHouse 26.8 LTS (where lazily connected shards
+ *   still call `addFilters(nullptr, ...)` so pushed `GLOBAL IN` behaves as local `IN`) and may go only once the lazy
+ *   shard path also ships the initiator's external table and `ClickHouseShardedAccessTest` B5 passes without it.
  * - Each comparison reads its attribute's column ([state], `_state`'s columns): `EQ` and `IN` hold of a value, or of
  *   an element of a multiple one, `CONTAINS_ALL` of all of them, `STARTS_WITH` of a string, each only of an operand of
  *   the column's type; `IS_NULL` of an attribute holding no value. The built-in `owner` and `space` have their
@@ -210,13 +211,14 @@ internal class ClickHouseDatasetAccess(
             add("access != ''")
             add(AccessPredicates(parameters, stateTable, AccessColumns.PREFIX, RAW_COLUMN).compile(predicate))
         }
-        // ClickHouse 25.3–25.12 pushes outer filters over a View-on-Distributed into ReadFromRemote as raw SQL text
-        // (`HAVING ... GLOBAL IN (SELECT ...)`), which resolves `_state` on each remote shard (losing rows whenever
-        // a shard holds a local table of the same name). Disabling AST pushdown for distributed subqueries keeps
-        // `_state` on the initiator without affecting direct `Distributed` or local-table pruning; the trade-off is
-        // that views over `Distributed` stream unfiltered shard rows to the initiator (measured 1 -> 100 shard
-        // `read_rows` on a 100-row filtered shard). Retire once ClickHouse ships the upstream `ReadFromRemote.cpp`
-        // `arguments[1]` rewrite.
+        // ClickHouse through at least 26.8 LTS pushes outer filters over a View-on-Distributed into ReadFromRemote as
+        // raw SQL text (`HAVING ... GLOBAL IN (SELECT ...)` — even after 26.1's `arguments[1]` rewrite, lazily
+        // connected shards still call `addFilters(nullptr, ...)` where `GLOBAL IN` evaluates as local `IN`), resolving
+        // `_state` on each remote shard and losing rows whenever a shard holds a local table of the same name.
+        // Disabling AST pushdown keeps `_state` on the initiator without affecting direct `Distributed` or local-table
+        // pruning; views over `Distributed` stream unfiltered shard rows to the initiator (measured 1 -> 100 shard
+        // `read_rows` on a 100-row filtered shard). Retire only once lazy shards also ship the initiator's set and B5
+        // passes without this setting.
         parameters.setting(PUSH_PREDICATE_AST_SETTING, "0")
         val where = conditions.joinToString(" AND ")
         return if (tenant == null) {
