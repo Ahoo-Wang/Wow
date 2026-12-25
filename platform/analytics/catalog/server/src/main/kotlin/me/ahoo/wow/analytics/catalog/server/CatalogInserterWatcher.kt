@@ -59,11 +59,17 @@ class CatalogInserterWatcher(
         val grantsError: String? = null,
         /** Configured databases whose `wow_catalog` has untrusted accounts with INSERT access, sorted. */
         val warnedDatabases: List<String> = emptyList(),
+        /** Configured databases whose `wow_catalog` visibility is denied to this account, sorted. */
+        val hiddenCatalogDatabases: List<String> = emptyList(),
     )
+
+    private val presence = ClickHouseCatalogPresence(metadataTtl = Duration.ZERO) { sql, params -> rows(sql, params) }
 
     /** What was last warned of each database, and why the grants could not be read at the last look, if they were not. */
     private val warned = HashMap<String, Map<String, InsertGrants.Access>>()
+    private val warnedHidden = HashSet<String>()
     private var activeWarnedDatabases: List<String> = emptyList()
+    private var activeHiddenDatabases: List<String> = emptyList()
     private var unread: Unread? = null
 
     @Volatile
@@ -79,22 +85,29 @@ class CatalogInserterWatcher(
     /** Looks at the grants once, and answers what it warned of: nothing that it warned of before. */
     suspend fun look(): List<String> {
         if (trusted.isEmpty()) return emptyList()
+        var hiddenWarnings: List<String> = emptyList()
         val said = try {
-            val found = others()
-            if (found == null) {
+            val (presentDatabases, hiddenDatabases) = classifyCatalogDatabases()
+            activeHiddenDatabases = hiddenDatabases.sorted()
+            warnedHidden.retainAll(activeHiddenDatabases.toSet())
+            hiddenWarnings = activeHiddenDatabases.mapNotNull { database ->
+                if (warnedHidden.add(database)) ClickHouseCatalogPresence.hiddenMessage(database) else null
+            }
+            if (presentDatabases.isEmpty()) {
                 unread = null
                 activeWarnedDatabases = emptyList()
                 publishHealth(grantsReadable = null, grantsError = null)
-                emptyList()
+                hiddenWarnings
             } else {
+                val found = others(presentDatabases)
                 activeWarnedDatabases = found.filterValues { it.isNotEmpty() }.keys.sorted()
-                found.mapNotNull { (database, accounts) ->
+                val grantWarnings = found.mapNotNull { (database, accounts) ->
                     val before = warned.put(database, accounts) ?: emptyMap()
                     if (accounts.isEmpty() || accounts == before) null else warning(database, accounts)
-                }.also {
-                    unread = null
-                    publishHealth(grantsReadable = true, grantsError = null)
                 }
+                unread = null
+                publishHealth(grantsReadable = true, grantsError = null)
+                hiddenWarnings + grantWarnings
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -105,14 +118,22 @@ class CatalogInserterWatcher(
             val why = if (denied(failure)) Unread.DENIED else Unread.FAILED
             val error = if (why == Unread.DENIED) ACCESS_DENIED_CODE else failure.javaClass.name
             publishHealth(grantsReadable = false, grantsError = error)
-            if (unread == why) return emptyList()
-            unread = why
-            val needs = "its ClickHouse account needs SELECT on system.grants and system.role_grants"
-            val reason = if (why == Unread.DENIED) needs else "the server did not answer, and it looks again in $interval"
-            listOf(
-                "The analytics catalog cannot check who may insert into $TABLE, and checks nothing: $reason " +
-                    "(${failure.message}).",
-            )
+            val unreadWarning = if (unread == why) {
+                emptyList()
+            } else {
+                unread = why
+                val needs = "its ClickHouse account needs SELECT on system.grants and system.role_grants"
+                val reason = if (why == Unread.DENIED) {
+                    needs
+                } else {
+                    "the server did not answer, and it looks again in $interval"
+                }
+                listOf(
+                    "The analytics catalog cannot check who may insert into $TABLE, and checks nothing: $reason " +
+                        "(${failure.message}).",
+                )
+            }
+            hiddenWarnings + unreadWarning
         }
         said.forEach { logger.warn { it } }
         return said
@@ -123,17 +144,35 @@ class CatalogInserterWatcher(
             grantsReadable = grantsReadable,
             grantsError = grantsError,
             warnedDatabases = activeWarnedDatabases,
+            hiddenCatalogDatabases = activeHiddenDatabases,
         )
     }
 
-    /** By database that has a `wow_catalog`, the accounts that may insert into it and are no trusted writers; null if unchecked. */
-    private suspend fun others(): Map<String, Map<String, InsertGrants.Access>>? {
-        if (databases.isEmpty()) return null
-        val catalogDatabases = rows(
+    /** Partitions [databases] into those with a visible `wow_catalog` and those whose `wow_catalog` is grant-hidden. */
+    private suspend fun classifyCatalogDatabases(): Pair<List<String>, List<String>> {
+        if (databases.isEmpty()) return emptyList<String>() to emptyList()
+        val listed = rows(
             ClickHouseCatalogProtocol.CATALOG_DATABASES_SQL,
             mapOf("databases" to databases),
-        ).mapNotNull { it.name("database") }
-        if (catalogDatabases.isEmpty()) return null
+        ).mapNotNull { it.name("database") }.toSet()
+        val present = mutableListOf<String>()
+        val hidden = mutableListOf<String>()
+        for (database in databases) {
+            try {
+                if (presence.observe(database, database in listed)) {
+                    present += database
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: ClickHouseCatalogHiddenException) {
+                hidden += database
+            }
+        }
+        return present to hidden
+    }
+
+    /** By database that has a visible `wow_catalog`, the accounts that may insert into it and are no trusted writers. */
+    private suspend fun others(catalogDatabases: List<String>): Map<String, Map<String, InsertGrants.Access>> {
         val grants = InsertGrants(
             rows(ClickHouseCatalogProtocol.INSERT_GRANTS_SQL).map {
                 InsertGrants.Grant(

@@ -31,6 +31,7 @@ import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.ClickHouseSql
+import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.BackendPage
 import me.ahoo.wow.query.backend.CursorPosition
@@ -111,9 +112,8 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
             null
         }
         if (backingState != null && resolved.engine == ClickHouseQuerySchemaAdapter.VIEW_ENGINE) {
-            val stateName = resolved.name.removeSuffix(ClickHouseQuerySchemaAdapter.STATE_FLAT_SUFFIX) +
-                ClickHouseQuerySchemaAdapter.STATE_SUFFIX
-            if (access?.targetsState(storage.database, stateName) != true) {
+            val stateName = ClickHouseSinkSchema.backingStateOf(resolved.name)
+            if (stateName != null && access?.targetsState(storage.database, stateName) != true) {
                 val stateTable = try {
                     backingState.table()
                 } catch (missing: ClickHouseTableMissingException) {

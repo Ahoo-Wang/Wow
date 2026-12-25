@@ -47,6 +47,7 @@ class CatalogInserterWatcherTest {
                     when {
                         "system.grants" in sql -> grants
                         "system.role_grants" in sql -> roles
+                        "EXISTS TABLE" in sql -> """{"result":0}"""
                         else -> catalogDatabases
                     },
                 )
@@ -176,8 +177,8 @@ class CatalogInserterWatcherTest {
             val noCatalog = CatalogInserterWatcher(client, listOf("db1", "db2"), setOf("sink"))
             noCatalog.look().assert().isEmpty()
             noCatalog.healthSnapshot().grantsReadable.assert().isNull()
-            seenSql.assert().hasSize(1)
-            seenSql.single().assert().contains("system.tables")
+            seenSql.count { "system.tables" in it }.assert().isEqualTo(1)
+            seenSql.count { "EXISTS TABLE" in it }.assert().isEqualTo(2)
             seenSql.none { "system.grants" in it || "system.role_grants" in it }.assert().isTrue()
         }
 }

@@ -179,9 +179,7 @@ class ClickHouseDatasetBindings @InternalWowApi constructor(
         }
 
     private fun backingStateOf(storage: ClickHouseDatasetStorage): ClickHouseTableMetadata? {
-        if (!storage.table.endsWith(ClickHouseQuerySchemaAdapter.STATE_FLAT_SUFFIX)) return null
-        val stateName = storage.table.removeSuffix(ClickHouseQuerySchemaAdapter.STATE_FLAT_SUFFIX) +
-            ClickHouseQuerySchemaAdapter.STATE_SUFFIX
+        val stateName = ClickHouseSinkSchema.backingStateOf(storage.table) ?: return null
         return ClickHouseTableMetadata(options.metadataTtl) { executor.table(storage.database, stateName) }
     }
 }

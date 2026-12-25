@@ -16,6 +16,7 @@ package me.ahoo.wow.clickhouse
 import com.clickhouse.client.api.query.GenericRecord
 import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
+import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.annotation.InternalWowApi
 import tools.jackson.databind.JsonNode
 
@@ -117,6 +118,52 @@ object ClickHouseMetadata {
     /** Decodes a `JSONEachRow` `system.tables` `(engine, sorting_key)` row into [LocalTableMeta]. */
     fun decodeLocalMeta(row: JsonNode): LocalTableMeta =
         LocalTableMeta(row.get("engine").stringValue(), row.get("sorting_key")?.stringValue().orEmpty())
+
+    /** Builds an `EXISTS TABLE` statement for [database].[name], quoting both identifiers. */
+    fun existsTableSql(database: String, name: String): String =
+        "EXISTS TABLE ${ClickHouseSql.qualified(database, name)}"
+
+    /** Decodes the `result` column of a `JSONEachRow` `EXISTS TABLE` response. */
+    fun decodeExists(rows: List<JsonNode>): Boolean =
+        rows.firstOrNull()?.get("result")?.asInt()?.let { it != 0 } == true
+
+    /**
+     * Classifies an `EXISTS TABLE` probe [exists] into [ObjectLookup.Present] (`result != 0`), [ObjectLookup.Absent]
+     * (`result == 0` or `UNKNOWN_DATABASE` code 81), or [ObjectLookup.Hidden] (`ACCESS_DENIED` code 497). Any other
+     * failure or [CancellationException] is rethrown.
+     */
+    suspend fun existence(exists: suspend () -> Boolean): ObjectLookup<Unit> = try {
+        if (exists()) ObjectLookup.Present(Unit) else ObjectLookup.Absent
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // ClickHouse client surfaces server errors in varying wrapper types.
+        failure: Exception,
+    ) {
+        when (ClickHouseFailures.codeOf(failure)) {
+            ClickHouseFailures.ACCESS_DENIED_CODE -> ObjectLookup.Hidden
+            ClickHouseFailures.UNKNOWN_DATABASE_CODE -> ObjectLookup.Absent
+            else -> throw failure
+        }
+    }
+
+    /**
+     * Distinguishes listed, absent, and grant-hidden ClickHouse objects: reads `system.tables` via [read] first; when
+     * no row is returned, probes `EXISTS TABLE` via [exists] (`0` or code `81` -> [ObjectLookup.Absent], code `497` ->
+     * [ObjectLookup.Hidden], `1` -> re-reads [read] once, returning [ObjectLookup.Present] if found else
+     * [ObjectLookup.Hidden]). Any other failure or [CancellationException] is rethrown.
+     */
+    suspend fun <T : Any> lookup(
+        read: suspend () -> T?,
+        exists: suspend () -> Boolean,
+    ): ObjectLookup<T> {
+        read()?.let { return ObjectLookup.Present(it) }
+        return when (existence(exists)) {
+            ObjectLookup.Absent -> ObjectLookup.Absent
+            ObjectLookup.Hidden -> ObjectLookup.Hidden
+            is ObjectLookup.Present -> read()?.let { ObjectLookup.Present(it) } ?: ObjectLookup.Hidden
+        }
+    }
 
     /**
      * Resolves the local target of a `Distributed` table when [engine] is `Distributed` and [engineFull] names a

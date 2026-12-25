@@ -133,6 +133,9 @@ class InternalOptInTest {
         private const val CATALOG_WAREHOUSE =
             "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
                 "ClickHouseWarehouseCatalog.kt"
+        private const val CATALOG_PRESENCE =
+            "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
+                "ClickHouseCatalogPresence.kt"
         private const val CATALOG_DATASET_WAREHOUSE =
             "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
                 "ClickHouseDatasetWarehouse.kt"
@@ -148,6 +151,8 @@ class InternalOptInTest {
         val CATALOG_PROTOCOL_READERS: Map<String, String> = mapOf(
             "$CATALOG_WAREHOUSE#ClickHouseWarehouseCatalog" to
                 "reads wow_catalog rows and metadata through wow-clickhouse's ClickHouseCatalogProtocol",
+            "$CATALOG_PRESENCE#ClickHouseCatalogPresence" to
+                "checks wow_catalog presence and trustworthiness through wow-clickhouse's ClickHouseMetadata and ClickHouseCatalogProtocol",
             "$CATALOG_DATASET_WAREHOUSE#ClickHouseDatasetWarehouse" to
                 "reads dataset view columns through wow-clickhouse's ClickHouseMetadata and ClickHouseCatalogProtocol",
             "$CATALOG_INSERTER#CatalogInserterWatcher" to

@@ -213,6 +213,7 @@ configurations.matching { it.isCanBeResolved && !it.isCanBeConsumed && it.name !
 - **重建自定义分析视图：** 数仓表重填后，重建分析师建在 Wow 表上的自定义视图（完成小数类型转换），再发布依赖数据集（[重建数仓](./clickhouse#rebuild-the-warehouse)）。
 - **敏感租户/所有者/空间列：** 重新发布后，若主体源将租户、所有者或空间列标为敏感，数据集会对其脱敏（[保护级别](../data/datasets#define-a-dataset)）：禁止按该列过滤、排序或分组，且敏感租户列不支持游标与流续传；按敏感租户关联需经审批人批准。
 - **固定版本：** 固定在预发布版本的通道或应用同样返回 `409`，重新发布数据集后会自动指向新版本（如需固定旧定义，先 `RollbackDataset` 再固定产出版本）。
+- **为每个配置库授予 `wow_catalog` 的 `SELECT` 权限：** 对 `wow.analytics.catalog.databases` 中的每个数据库（含没有 `wow_catalog` 表的库）执行 `GRANT SELECT ON <db>.wow_catalog TO <catalog-account>`。缺少该授权时，该库的同步与写入权限审计会以 `ClickHouseCatalogHiddenException` 拒绝而非将其当作无 `wow_catalog`（其余配置库照常同步）。
 - **CoSec 授权下的控制台角色：** 即使由 CoSec 策略决策命令，控制台界面也只向令牌具备[文档所列角色](./analytics-catalog-console)（共享/系统视图另需 `view-store.shared-writer` 与 `view-store.system-writer`）的用户启用按钮；缺少角色时按钮禁用，但直接调用 API 仍遵循 CoSec 策略。
 
 ### 客户端、配置与部署 {#clients-configuration-and-deployment}

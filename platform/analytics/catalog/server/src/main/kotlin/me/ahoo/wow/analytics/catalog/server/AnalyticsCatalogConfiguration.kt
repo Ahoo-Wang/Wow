@@ -343,13 +343,20 @@ class AnalyticsCatalogConfiguration {
         /** Wow's status between `UP` and `DOWN`: informative without taking readiness or liveness down. */
         val DEGRADED: Status = Status("DEGRADED")
 
+        private fun isInsertersDegraded(inserters: CatalogInserterWatcher.HealthSnapshot?): Boolean =
+            inserters != null && (
+                inserters.grantsReadable == false ||
+                    inserters.warnedDatabases.isNotEmpty() ||
+                    inserters.hiddenCatalogDatabases.isNotEmpty()
+                )
+
         internal fun catalogWatchHealth(
             watch: CatalogWatcher.HealthSnapshot,
             inserters: CatalogInserterWatcher.HealthSnapshot?,
         ): Health {
             val degraded = watch.failingDatabases.isNotEmpty() ||
                 watch.failingTables.isNotEmpty() ||
-                (inserters != null && (inserters.grantsReadable == false || inserters.warnedDatabases.isNotEmpty()))
+                isInsertersDegraded(inserters)
             val builder = if (degraded) Health.status(DEGRADED) else Health.up()
             watch.lastAllSucceededAt?.let { builder.withDetail("lastSuccess", it.toString()) }
             if (watch.failingDatabases.isNotEmpty()) {
@@ -365,6 +372,9 @@ class AnalyticsCatalogConfiguration {
                 }
                 if (inserters.warnedDatabases.isNotEmpty()) {
                     builder.withDetail("untrustedInserterDatabases", inserters.warnedDatabases)
+                }
+                if (inserters.hiddenCatalogDatabases.isNotEmpty()) {
+                    builder.withDetail("hiddenCatalogDatabases", inserters.hiddenCatalogDatabases)
                 }
             }
             return builder.build()

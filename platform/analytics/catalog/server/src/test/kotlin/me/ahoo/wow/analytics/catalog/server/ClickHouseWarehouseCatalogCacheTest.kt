@@ -124,6 +124,9 @@ class ClickHouseWarehouseCatalogCacheTest {
         var present = false
         val client = clientOf { sql, params ->
             when {
+                "EXISTS TABLE" in sql -> responseOf(
+                    if (present) """{"result":1}""" + "\n" else """{"result":0}""" + "\n"
+                )
                 "SELECT name FROM system.tables" in sql ->
                     responseOf(if (present) """{"name":"wow_catalog"}""" + "\n" else "")
                 "SELECT engine FROM system.tables" in sql ->
@@ -145,12 +148,12 @@ class ClickHouseWarehouseCatalogCacheTest {
         catalog.catalogChanges("empty_db").assert().isEmpty()
         catalog.catalogRows("empty_db", "t1").assert().isEmpty()
         catalog.catalogChanges("empty_db").assert().isEmpty()
-        queries.count { (_, db) -> db == "empty_db" }.assert().isEqualTo(1)
+        queries.count { (sql, db) -> db == "empty_db" || "`empty_db`" in sql }.assert().isEqualTo(2)
 
         // Absence discovered via cold catalogRows is reused by subsequent catalogRows within TTL.
         catalog.catalogRows("cold_db", "t1").assert().isEmpty()
         catalog.catalogRows("cold_db", "t2").assert().isEmpty()
-        queries.count { (_, db) -> db == "cold_db" }.assert().isEqualTo(1)
+        queries.count { (sql, db) -> db == "cold_db" || "`cold_db`" in sql }.assert().isEqualTo(2)
 
         // Once TTL expires and wow_catalog appears, catalogRows picks it up.
         present = true
@@ -369,6 +372,7 @@ class ClickHouseWarehouseCatalogCacheTest {
             val db2Change = """{"table":"orders","written_at":"2026-01-01 00:01:00.000","rows":"22"}"""
             val client = clientOf { sql, params ->
                 when {
+                    "EXISTS TABLE" in sql -> responseOf("""{"result":0}""" + "\n")
                     "FROM system.tables LEFT JOIN" in sql -> responseOf("$watchRows\n")
                     "SELECT engine FROM system.tables" in sql ->
                         responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
@@ -383,15 +387,7 @@ class ClickHouseWarehouseCatalogCacheTest {
                 }
             }
             val databases = listOf("db1", "db2", "db3", "db4", "db5")
-            val catalog = ClickHouseWarehouseCatalog(
-                client = client,
-                connection = "ch",
-                databases = databases,
-                metadataTtl = Duration.ofSeconds(60),
-                clock = { nowNanos },
-            )
-
-            // Warm TRUSTWORTHY for db1 before watching to verify watchSnapshot preserves TRUSTWORTHY.
+            val catalog = ClickHouseWarehouseCatalog(client, "ch", databases, Duration.ofSeconds(60), { nowNanos })
             catalog.catalogRows("db1", "part").single().table.assert().isEqualTo("part")
             queries.clear()
 
@@ -401,35 +397,33 @@ class ClickHouseWarehouseCatalogCacheTest {
             snapshots.getValue("db1").changes.assert()
                 .containsEntry("whole", "2026-01-01 00:00:00.000|11")
                 .containsEntry("part", "whole=2026-01-01 00:00:00.000|11")
-            snapshots.getValue("db2").changes.assert()
-                .containsEntry("orders", "2026-01-01 00:01:00.000|22")
-            // Cross-database Distributed table in db3 picks up db1.whole's change token even without db3.wow_catalog.
-            snapshots.getValue("db3").changes.assert()
-                .containsEntry("remote_view", "db1.whole=2026-01-01 00:00:00.000|11")
+            snapshots.getValue("db2").changes.assert().containsEntry("orders", "2026-01-01 00:01:00.000|22")
+            val db3Changes = snapshots.getValue("db3").changes
+            db3Changes.assert().containsEntry("remote_view", "db1.whole=2026-01-01 00:00:00.000|11")
             snapshots.getValue("db4").tables.map { it.name }.assert().containsExactly("plain")
             snapshots.getValue("db5").tables.assert().isEmpty()
 
-            // Exactly 1 system.tables query across all 5 databases, 0 spreads() queries, 0 EXISTS probes, 2 catalogChanges queries.
             queries.count { (sql, _) -> "system.tables" in sql }.assert().isEqualTo(1)
             queries.count { (sql, _) -> "WHERE engine = 'Distributed'" in sql }.assert().isEqualTo(0)
+            queries.count { (sql, _) -> "EXISTS TABLE" in sql }.assert().isEqualTo(3)
             queries.count { (sql, _) -> "max(written_at)" in sql }.assert().isEqualTo(2)
-            queries.assert().hasSize(3)
+            queries.assert().hasSize(6)
             queries.clear()
 
-            // db1 kept TRUSTWORTHY (no re-probe), db3/db4/db5 cached ABSENT (no queries).
+            catalog.watchSnapshot()
+            queries.count { (sql, _) -> "EXISTS TABLE" in sql }.assert().isEqualTo(0)
+            queries.clear()
+
             catalog.catalogRows("db1", "part").single().table.assert().isEqualTo("part")
             catalog.catalogRows("db3", "remote_view").assert().isEmpty()
             queries.count { (sql, _) -> isProbe(sql) }.assert().isEqualTo(0)
             queries.clear()
 
-            // If db1's wow_catalog disappears in a later watchSnapshot, TRUSTWORTHY is replaced with ABSENT immediately.
             watchRows = """{"database":"db1","name":"part","uuid":"u-part","engine":"MergeTree","modified":"0","columns":"fp-1","engine_full":""}"""
             catalog.watchSnapshot().getValue("db1").changes.assert().isEmpty()
             queries.clear()
             catalog.catalogRows("db1", "part").assert().isEmpty()
             queries.assert().isEmpty()
-
-            // Empty database list issues zero queries.
             ClickHouseWarehouseCatalog(client, "ch", emptyList()).watchSnapshot().assert().isEmpty()
             queries.assert().isEmpty()
         }

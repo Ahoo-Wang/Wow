@@ -466,6 +466,17 @@ class ClickHouseSinkSchema(
         /** The name of [type]'s `_state_flat` view, reading `_state FINAL` with access and flat columns. */
         fun stateFlatOf(type: AggregateType): String = nameOf(type, STATE_FLAT)
 
+        /**
+         * The backing `_state` table name of a Sink `_state_flat` view (`<ctx>__<agg>__state_flat` ->
+         * `<ctx>__<agg>__state`), or null when [view] does not carry that suffix.
+         */
+        fun backingStateOf(view: String): String? =
+            if (view.endsWith(STATE_FLAT_SUFFIX) && view.length > STATE_FLAT_SUFFIX.length) {
+                view.removeSuffix(STATE_FLAT_SUFFIX) + STATE_SUFFIX
+            } else {
+                null
+            }
+
         /** The name of [type]'s `_state_events` history table. */
         internal fun stateEventsOf(type: AggregateType): String = nameOf(type, STATE_EVENTS)
 
@@ -496,6 +507,8 @@ class ClickHouseSinkSchema(
         private const val STATE = "state"
         private const val EVENTS = "events"
         private const val STATE_FLAT = "state_flat"
+        private const val STATE_FLAT_SUFFIX = "$SEPARATOR$STATE_FLAT"
+        private const val STATE_SUFFIX = "$SEPARATOR$STATE"
         private const val STATE_MV = "state_mv"
         private const val EVENTS_MV = "events_mv"
         private val SUFFIXES = listOf(STATE_EVENTS, STATE, EVENTS, STATE_FLAT, STATE_MV, EVENTS_MV)
