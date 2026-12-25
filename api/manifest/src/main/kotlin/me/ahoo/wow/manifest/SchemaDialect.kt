@@ -87,10 +87,11 @@ object SchemaDialect {
     /**
      * What puts [schema] outside the Manifest's `$defs` dialect at [place]; empty when [schema] is valid (#10490).
      *
-     * When [later] is null, an unknown `x-wow-*` keyword is refused as a problem (for a node's own fragment, a
-     * declared override, or a build output). When [later] is non-null, an unknown `x-wow-*` keyword is told to [later]
-     * and skipped without walking its value (for a peer's contract or fetched Manifest from a later minor). Unknown
-     * plain JSON Schema keywords and invalid keyword values are always refused.
+     * When [later] is null, unknown `x-wow-*` keywords, enum values, members, and shapes are refused (for a node's own
+     * fragment, a declared override, or a build output). When [later] is non-null, unknown `x-wow-*` keywords and
+     * forward-compatible extensions inside known `x-wow-*` keywords (unknown enum values, extra object properties, or
+     * unrecognized variants) are told to [later] and accepted (for a peer's contract or fetched Manifest from a later
+     * minor). Unknown plain JSON Schema keywords, invalid plain values, and wrong primitive types are always refused.
      */
     fun problems(schema: Any?, place: String = "", later: ((String) -> Unit)? = null): List<String> =
         SchemaDialectCheck.problems(schema, place, later)

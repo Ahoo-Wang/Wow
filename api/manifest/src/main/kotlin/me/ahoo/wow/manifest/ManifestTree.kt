@@ -230,7 +230,8 @@ object ManifestTree {
      * [SchemaDialect] (#10490).
      *
      * Unknown enumeration values from a newer writer leave out what they belong to and tell [warn]; unknown `x-wow-*`
-     * schema keywords warn and are skipped when [warn] is not [REFUSE], and are refused when [warn] is [REFUSE].
+     * schema keywords and forward-compatible `x-wow-*` values/members warn when [warn] is not [REFUSE], and are refused
+     * when [warn] is [REFUSE].
      */
     fun read(tree: Map<*, *>, warn: (String) -> Unit): Manifest =
         readRecorded(tree, warn).also { SchemaDialect.requireValid(it, warn.takeUnless { it === REFUSE }) }

@@ -125,7 +125,12 @@ class SchemaDialectValuesTest {
             mapOf("type" to "string", "x-wow-sensitive" to mapOf("level" to 42)),
             mapOf("type" to "string", "x-wow-mask" to mapOf("keepPrefix" to "two")),
             mapOf("type" to "string", "x-wow-mask" to mapOf("redact" to true, "keepPrefix" to 1)),
+            mapOf("type" to "string", "x-wow-mask" to mapOf("redact" to true, "keepPrefix" to "two")),
+            mapOf("type" to "string", "x-wow-mask" to mapOf("redact" to false, "keepPrefix" to 1)),
+            mapOf("type" to "string", "x-wow-mask" to mapOf("strategy" to 42, "keepSuffix" to 4)),
             mapOf("type" to "string", "x-wow-mask" to emptyMap<String, Any>()),
+            mapOf("type" to "string", "x-wow-temporal" to mapOf("unit" to 42, "pattern" to "yyyy")),
+            mapOf("type" to "string", "x-wow-temporal" to mapOf("unit" to "days", "pattern" to 7)),
             mapOf("type" to "string", "x-wow-text" to true),
         ).forEach { bad ->
             SchemaDialect.problems(bad, later = {}).assert().describedAs("$bad").isNotEmpty()

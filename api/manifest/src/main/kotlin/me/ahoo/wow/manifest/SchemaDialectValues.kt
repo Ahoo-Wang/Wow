@@ -41,7 +41,7 @@ internal object SchemaDialectValues {
         /** JSON Schema 2020-12 describing valid values of this keyword. */
         fun toSchema(): Map<String, Any?>
 
-        /** Appends problems for [value] at [place] to [out], telling unknown `x-wow-*` keywords to [later] when non-null. */
+        /** Appends problems for [value] at [place] to [out]; tells forward-compatible `x-wow-*` extensions to [later]. */
         fun check(value: Any?, place: String, later: ((String) -> Unit)?, out: MutableList<String>)
     }
 
@@ -301,6 +301,8 @@ internal object SchemaDialectValues {
         private val branches: List<ClosedObject>,
         private val shapesDescription: String,
     ) : Value {
+        private val allKnown: Set<String> = branches.flatMapTo(HashSet()) { it.properties.keys }
+
         override fun toSchema(): Map<String, Any?> = linkedMapOf("oneOf" to branches.map { it.toSchema() })
         override fun check(value: Any?, place: String, later: ((String) -> Unit)?, out: MutableList<String>) {
             if (value !is Map<*, *>) {
@@ -308,6 +310,7 @@ internal object SchemaDialectValues {
                 return
             }
             val matched = branches.mapNotNull { branch ->
+                if (hasSiblingBranchKey(value, branch)) return@mapNotNull null
                 val branchWarnings = mutableListOf<String>()
                 val branchErrors = mutableListOf<String>()
                 branch.check(value, place, later?.let { { msg -> branchWarnings += msg } }, branchErrors)
@@ -317,25 +320,21 @@ internal object SchemaDialectValues {
                 matched.single().forEach { later?.invoke(it) }
                 return
             }
-            if (matched.isEmpty() && later != null && isFutureVariant(value, place, later)) {
+            if (matched.isEmpty() && later != null && isFutureVariant(value)) {
                 later("$place: unrecognized shape (known: $shapesDescription)")
                 return
             }
             out += "$place must match one of $shapesDescription"
         }
 
-        private fun isFutureVariant(value: Map<*, *>, place: String, later: (String) -> Unit): Boolean =
-            value.isNotEmpty() && knownKeysValid(value, place, later)
-
-        private fun knownKeysValid(value: Map<*, *>, place: String, later: (String) -> Unit): Boolean {
-            val allKnown = branches.flatMap { it.properties.entries }.associate { it.key to it.value }
-            return value.entries.all { (k, v) ->
-                val spec = allKnown[k.toString()] ?: return@all true
-                val errs = mutableListOf<String>()
-                spec.check(v, "$place.$k", later, errs)
-                errs.isEmpty()
+        private fun hasSiblingBranchKey(value: Map<*, *>, branch: ClosedObject): Boolean =
+            value.keys.any { key ->
+                val name = key.toString()
+                name in allKnown && name !in branch.properties
             }
-        }
+
+        private fun isFutureVariant(value: Map<*, *>): Boolean =
+            value.isNotEmpty() && value.keys.none { it.toString() in allKnown }
     }
 
     class ArrayOf(private val item: Value) : Value {
