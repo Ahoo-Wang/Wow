@@ -209,6 +209,11 @@ class LedgerPublisherTest {
     fun `an entry sent again is the same request, and one back to an earlier content a new one`(): Unit = runBlocking {
         parkAll("x1")
         publisher.scan()
+        // Immediate follow-up scan skips unchanged delivered entry.
+        publisher.scan()
+        sent.size.assert().isEqualTo(1)
+        // Once the 24h drift reconcile period elapses, it re-sends under the same requestId with a new command id.
+        clock.advance(LedgerPublisher.RECONCILE_INTERVAL)
         publisher.scan()
         val (first, again) = sent
         again.requestId.assert().isEqualTo(first.requestId)
@@ -387,10 +392,27 @@ class LedgerPublisherTest {
     @Test
     fun `the reconciliation loop scans until it is stopped, a failed scan logged`(): Unit = runBlocking {
         parkAll("x1")
-        val looping = LedgerPublisher(SERVICE, LedgerPublishing(interval = 10.milliseconds), ops, { sent += it }, clock)
+        val loopScans = AtomicLong()
+        val countingOps = ParkedOps {
+            loopScans.incrementAndGet()
+            listOf(ParkedOps.Scope.of(runtime))
+        }
+        val looping = LedgerPublisher(
+            SERVICE,
+            LedgerPublishing(interval = 10.milliseconds),
+            countingOps,
+            { sent += it },
+            clock,
+        )
         looping.start()
         assertThrownBy<IllegalStateException> { looping.start() }
-        eventually { sent.size >= 2 }
+        eventually { sent.size == 1 }
+        val scansAfterFirst = loopScans.get()
+        // Wait for at least one subsequent scan to pass without duplicating x1, then verify a newly parked entry is picked up.
+        eventually { loopScans.get() >= scansAfterFirst + 2 }
+        sent.size.assert().isEqualTo(1)
+        appender.append("x2")
+        eventually { sent.size == 2 }
         looping.stop()
         looping.stop()
         val scans = AtomicLong()
@@ -497,8 +519,12 @@ class LedgerPublisherTest {
         assertThrownBy<IllegalArgumentException> { LedgerPublishing(interval = Duration.ZERO) }
     }
 
-    /** A clock that moves a millisecond each time it is read. */
+    /** A clock that moves a millisecond each time it is read, and can advance by [Duration]. */
     private class TickingClock(private val now: AtomicLong = AtomicLong(1_000)) : Clock() {
+        fun advance(duration: Duration) {
+            now.addAndGet(duration.inWholeMilliseconds)
+        }
+
         override fun getZone(): ZoneId = ZoneOffset.UTC
 
         override fun withZone(zone: ZoneId): Clock = this

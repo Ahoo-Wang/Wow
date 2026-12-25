@@ -116,7 +116,7 @@ internal class LedgerCommands(
             is RetryParked -> {
                 val outcome = parked.retry(subscription, ref, command.failedAt)
                 if (outcome == ParkedOps.Outcome.STALE) {
-                    return stale(command, command.failedAt, current)
+                    return stale(action, command, command.failedAt, current)
                 }
                 settled(action, outcome, LedgerResolution.RETRIED, command.failedAt ?: held)
             }
@@ -124,7 +124,7 @@ internal class LedgerCommands(
             is SkipParked -> {
                 val outcome = parked.skip(subscription, ref, command.failedAt)
                 if (outcome == ParkedOps.Outcome.STALE) {
-                    return stale(command, command.failedAt, current)
+                    return stale(action, command, command.failedAt, current)
                 }
                 settled(action, outcome, LedgerResolution.SKIPPED, command.failedAt)
             }
@@ -163,19 +163,27 @@ internal class LedgerCommands(
         view: ParkedView?,
     ): ErrorInfo? {
         if (view == null && parked.missed(action.subscription, action.ref, failedAt) == ParkedOps.Outcome.STALE) {
-            return stale(command, failedAt, current)
+            return stale(action, command, failedAt, current)
         }
         amended(action, view, failedAt ?: current?.entry?.failedAt)
         return null
     }
 
     /**
-     * The refusal of a retry or a skip that names a parking ([failedAt]) other than the entry's [current] one
-     * ([ParkedOps.Outcome.STALE]): sent for an entry that was resolved and parked again since, as a command delivered
-     * again, or an operator's action on what the console showed a while ago, would skip events nobody looked at.
+     * The refusal of a retry, skip, mark, or retry spec that names a parking ([failedAt]) other than the entry's
+     * [current] one ([ParkedOps.Outcome.STALE]): sent for an entry that was resolved and parked again since, as a
+     * command delivered again, or an operator's action on what the console showed a while ago, would act on events
+     * nobody looked at. Publishes the current entry so ops refreshes to the newer parking immediately (#10711).
      */
-    private fun stale(command: LedgerCommand, failedAt: Long?, current: ParkedView?): ErrorInfo {
-        val held = current?.entry?.failedAt
+    private suspend fun stale(
+        action: Action,
+        command: LedgerCommand,
+        failedAt: Long?,
+        current: ParkedView?,
+    ): ErrorInfo {
+        val latest = parked.get(action.subscription, action.ref)
+        latest?.let { publisher()?.parked(it, action.id) }
+        val held = (latest ?: current)?.entry?.failedAt
         logger.warn { "Refused the stale ${command.javaClass.simpleName} of ${command.subscription} on ${command.toRef()}." }
         return ErrorInfo(
             FrameworkCodes.LEDGER_STALE,

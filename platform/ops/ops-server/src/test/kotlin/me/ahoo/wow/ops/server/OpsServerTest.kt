@@ -13,14 +13,25 @@
 
 package me.ahoo.wow.ops.server
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.ops.api.OpsContext
 import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.store.HostBackends
 import org.junit.jupiter.api.Test
 
 /** The ops service as its `application.yaml` configures it, on random ports. */
+@OptIn(InternalWowApi::class, WowSpi::class) // Reads host properties and parks a test entry in ops's ledger.
 class OpsServerTest {
     @Test
     fun `the server should run one node of the ops context, and describe its routes`() {
@@ -30,6 +41,11 @@ class OpsServerTest {
             node.service.assert().isEqualTo("ops-service")
             node.isReady.assert().isTrue()
             node.hostedContexts.assert().containsExactly(OpsContext.NAME)
+            // Ops keeps ledger publishing wired (auto) so LedgerCommands can still answer operator actions on
+            // pre-existing ops rows, while LedgerPublisher's context guard prevents self-publishing (#10711).
+            ops.context.getBean(WowProperties::class.java).ops.publish.enabled.assert()
+                .isEqualTo(WowProperties.Switch.AUTO)
+            node.ledgerPublisher.assert().isNotNull()
             val aggregates = ops.context.getBean(Manifest::class.java).contexts.single().aggregates
             aggregates.map { it.name }.assert().containsExactly(OpsContext.PARKED, OpsContext.TOPOLOGY)
             val parked = aggregates.single { it.name == OpsContext.PARKED }
@@ -79,6 +95,28 @@ class OpsServerTest {
             ops.get("/actuator/health/liveness", Who.NOBODY).status.assert().isEqualTo(OK)
             ops.get("/actuator/health/readiness", Who.NOBODY).status.assert().isNotEqualTo(UNAUTHORIZED)
             ops.get("/index.html", Who.NOBODY).status.assert().isNotEqualTo(UNAUTHORIZED)
+        }
+    }
+
+    @Test
+    fun `the ops service never self-publishes its own parked entries into ops parked`() {
+        startOps("wow.ops.publish.enabled" to "true", "wow.ops.publish.interval" to "1h").use { ops ->
+            val node = ops.context.getBean(ServiceNode::class.java)
+            val publisher = checkNotNull(node.ledgerPublisher)
+            val ledger = ops.server.bean<HostBackends>().contexts.getValue(OpsContext.NAME).ledger
+            val sub = SubscriptionId(OpsContext.NAME, "ParkedOperationSaga.onParkedChanged")
+            val ownRef = AggregateType(OpsContext.NAME, OpsContext.PARKED).ref(Caller.PLATFORM_TENANT, "self-1")
+            runBlocking {
+                ParkedAggregates(ledger).park(
+                    ParkedAggregate(sub, ownRef, 0, 1, "simulated ops saga failure", 1_700_000_000_000L),
+                )
+                // Run two deterministic scans with the publisher open: neither may publish ops's own parked entry.
+                publisher.scan()
+                publisher.scan()
+            }
+            ops.topics.messages("wow.ops.commands").assert().isEmpty()
+            ops.post(OpsContract.QUERY, """{"kind":"list","filter":{"op":"match-all"}}""", Who.OPERATOR)
+                .assertOk().ids.assert().isEmpty()
         }
     }
 

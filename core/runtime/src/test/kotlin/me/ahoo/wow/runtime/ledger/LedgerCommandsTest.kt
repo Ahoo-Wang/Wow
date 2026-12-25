@@ -53,8 +53,14 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -95,8 +101,9 @@ class LedgerCommandsTest {
         testOptions(maxAttempts = 1).copyWith(parked = ParkedRetryOptions(spec, scanInterval = 1.hours)),
     )
     private val ops = ParkedOps { listOf(ParkedOps.Scope.of(runtime)) }
+    private val clock = SettableClock()
     private val sent = CopyOnWriteArrayList<CommandWire>()
-    private val publisher = LedgerPublisher("shop-service", LedgerPublishing(), ops, { sent += it })
+    private val publisher = LedgerPublisher("shop-service", LedgerPublishing(), ops, { sent += it }, clock = clock)
     private val commands = LedgerCommands(ops, Ledger.OPS_CONTEXT) { publisher }
 
     private suspend fun parkAll(vararg ids: String, start: Boolean = true) {
@@ -246,8 +253,14 @@ class LedgerCommandsTest {
         answer.record.assert().describedAs("the entry as it was").isEqualTo(applied.record)
         answer.requestId.assert().describedAs("ops takes it as the answer, not a duplicate")
             .isNotEqualTo(applied.requestId)
-        // The scans publish it again under the id of its first publication, which ops passes over.
+        // Immediate scans skip the already-delivered entry; the 24h drift reconciliation sends it again under the
+        // id of its first publication, which ops passes over.
+        val countAfterAnswer = sent.size
         publisher.scan()
+        sent.size.assert().isEqualTo(countAfterAnswer)
+        clock.advance(24.hours)
+        publisher.scan()
+        sent.size.assert().isEqualTo(countAfterAnswer + 1)
         sent.last().requestId.assert().isEqualTo(applied.requestId)
         runtime.stop()
     }
@@ -258,13 +271,14 @@ class LedgerCommandsTest {
         val refuse = AtomicBoolean(false)
         val refused = CopyOnWriteArrayList<CommandWire>()
         val delivered = CopyOnWriteArrayList<CommandWire>()
+        val flakyClock = SettableClock()
         val flakyPublisher = LedgerPublisher("shop-service", LedgerPublishing(), ops, { wire ->
             if (refuse.get()) {
                 refused += wire
                 error("The broker is down.")
             }
             delivered += wire
-        })
+        }, clock = flakyClock)
         val flakyCommands = LedgerCommands(ops, Ledger.OPS_CONTEXT) { flakyPublisher }
         try {
             parkAll("x1")
@@ -288,8 +302,14 @@ class LedgerCommandsTest {
             flakyPublisher.scan()
             delivered.last().requestId.assert().isEqualTo(answerRequestId)
 
-            // Once delivered, subsequent scans revert to the entry's first publication request id.
+            // Once delivered, immediate scans skip the unchanged entry, and drift reconciliation reverts to the
+            // entry's first publication request id.
+            val countAfterDelivery = delivered.size
             flakyPublisher.scan()
+            delivered.size.assert().isEqualTo(countAfterDelivery)
+            flakyClock.advance(24.hours)
+            flakyPublisher.scan()
+            delivered.size.assert().isEqualTo(countAfterDelivery + 1)
             delivered.last().requestId.assert().isEqualTo(applied.requestId)
         } finally {
             runtime.stop()
@@ -303,8 +323,42 @@ class LedgerCommandsTest {
         // The parking the operator saw was resolved, and the aggregate parked again since: its time differs.
         commands.execute(wire(SkipParked.of(NAME, X1, failedAt - 1)))!!.code.assert()
             .isEqualTo(FrameworkCodes.LEDGER_STALE)
+        // A stale refusal also publishes the current entry so ops refreshes to the newer parking immediately (#10711).
+        sent.last().type.assert().isEqualTo("ops.parked.RecordParked")
+        ClusterCodec.mapper.treeToValue(lastRecord(), LedgerEntry::class.java).failedAt.assert().isEqualTo(failedAt)
         commands.execute(wire(RetryParked.of(NAME, X1, failedAt + 1)))!!.code.assert()
             .isEqualTo(FrameworkCodes.LEDGER_STALE)
+        // Stale refusal on an ops-context entry still publishes the refreshed entry via answering != null (F1).
+        val opsLog = InMemoryEventLog(partitions = 1)
+        val opsLedger = InMemoryFailureLedger()
+        val opsSub = Subscription(NAME, SubscriptionFilter(Ledger.OPS_CONTEXT)) { error("ops broken") }
+        val opsRuntime = SubscriptionRuntime(
+            testGroup("ops-group"),
+            opsLog,
+            InMemoryCheckpointStore(),
+            opsLedger,
+            listOf(opsSub),
+            testOptions(maxAttempts = 1).copyWith(parked = ParkedRetryOptions(spec, scanInterval = 1.hours)),
+        )
+        val opsParked = ParkedOps { listOf(ParkedOps.Scope.of(opsRuntime)) }
+        val opsSent = CopyOnWriteArrayList<CommandWire>()
+        val opsPublisher = LedgerPublisher("ops-service", LedgerPublishing(), opsParked, { opsSent += it }, clock)
+        val opsCommands = LedgerCommands(opsParked, Ledger.OPS_CONTEXT) { opsPublisher }
+        try {
+            val opsRef = me.ahoo.wow.api.aggregate.AggregateType(Ledger.OPS_CONTEXT, Ledger.PARKED).ref("t", "o1")
+            Appender(opsLog).append("o1", opsRef.type)
+            opsRuntime.start(setOf(0))
+            val opsSubId = SubscriptionId(Ledger.OPS_CONTEXT, NAME)
+            eventually { opsLedger.list(opsSubId).size == 1 }
+            val opsFailedAt = opsLedger.parked(opsSubId, opsRef)!!.failedAt
+            opsCommands.execute(wire(SkipParked.of(NAME, opsRef, opsFailedAt - 1)))!!.code.assert()
+                .isEqualTo(FrameworkCodes.LEDGER_STALE)
+            opsSent.single().type.assert().isEqualTo("ops.parked.RecordParked")
+            ClusterCodec.mapper.treeToValue(opsSent.single().record, LedgerEntry::class.java)
+                .failedAt.assert().isEqualTo(opsFailedAt)
+        } finally {
+            opsRuntime.stop()
+        }
         (ledger.parked(SubscriptionId("shop", NAME), X1) != null).assert().isTrue()
         // The parking it holds is acted on.
         commands.execute(wire(SkipParked.of(NAME, X1, failedAt))).assert().isNull()
@@ -448,6 +502,18 @@ class LedgerCommandsTest {
         quiet.execute(wire(skipOf(X1))).assert().isNull()
         ledger.parked(SubscriptionId("shop", NAME), cart("x1"))!!.request.assert().isEqualTo(LedgerRequest.SKIP)
         sent.assert().isEmpty()
+    }
+
+    private class SettableClock(private val now: AtomicLong = AtomicLong(1_000)) : Clock() {
+        fun advance(duration: Duration) {
+            now.addAndGet(duration.inWholeMilliseconds)
+        }
+
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+
+        override fun withZone(zone: ZoneId): Clock = this
+
+        override fun instant(): Instant = Instant.ofEpochMilli(now.incrementAndGet())
     }
 
     private companion object {

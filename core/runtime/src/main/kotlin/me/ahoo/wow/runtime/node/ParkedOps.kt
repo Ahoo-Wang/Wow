@@ -190,6 +190,13 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         return scope.runner()?.runs(subscription.name, ref) == true
     }
 
+    /** Zero-read ownership check for an already-listed [view], matching [locate]'s covering-scope-first order. */
+    suspend fun owns(view: ParkedView): Boolean {
+        val holders = scopes().filter { it.group == view.group && it.holds(view.id) }
+        val scope = holders.firstOrNull { it.covers(view.id.name, view.entry.ref.type) } ?: holders.firstOrNull()
+        return scope?.runner()?.runs(view.entry) == true
+    }
+
     /**
      * Marks [subscription]'s parked [ref] [recoverable]: only the parking at [failedAt] ([ParkedAggregate.failedAt],
      * as the operator saw it), checked in the ledger's write, or whichever is there when null. Null when nothing was
@@ -296,6 +303,8 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
      */
     internal interface Runner {
         suspend fun runs(subscription: String, ref: AggregateRef): Boolean
+
+        suspend fun runs(entry: ParkedAggregate): Boolean = runs(entry.subscription.name, entry.ref)
 
         suspend fun acts(subscription: String, ref: AggregateRef): Boolean = runs(subscription, ref)
 
@@ -451,6 +460,8 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
             private fun runnerOf(runtime: SubscriptionRuntime): Runner = object : Runner {
                 override suspend fun runs(subscription: String, ref: AggregateRef): Boolean =
                     runtime.runsPartitionOf(subscription, ref)
+
+                override suspend fun runs(entry: ParkedAggregate): Boolean = runtime.runsPartitionOf(entry)
 
                 override suspend fun retry(subscription: String, ref: AggregateRef, failedAt: Long?): RetryOutcome =
                     runtime.retry(subscription, ref, failedAt)

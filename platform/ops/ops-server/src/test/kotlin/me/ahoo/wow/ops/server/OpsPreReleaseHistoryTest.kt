@@ -116,8 +116,8 @@ class OpsPreReleaseHistoryTest {
     }
 
     @Test
-    fun `an ops service started on an empty store lists the entry again from its service's next scan`() {
-        // The store holds nothing of the entry: the service's ledger still does, and its next scan publishes it.
+    fun `an ops service started on an empty store lists the entry again from its service's reconciliation publish`() {
+        // The store holds nothing of the entry: the service's ledger still does, and drift reconciliation publishes it.
         ops.publish(entry.recordedLater())
         eventually("the entry listed again") {
             val state = ops.get("/ops/parked/$id/state", Who.OPERATOR)

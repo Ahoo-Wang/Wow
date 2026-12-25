@@ -36,8 +36,8 @@ sequenceDiagram
   - 分区属主节点每 10 秒扫描一次到期重试（`wow.subscription.parked.scan-interval`）。
   - 默认策略：最多重试 `10` 次（`max-retries`）、首次退避 `3m`（`initial-backoff`，此后每次翻倍）、认领租期 `2m`（`claim-ttl`，防止分区迁移时重复触发重试，不中断在途执行）。可按订阅覆盖 `wow.subscriptions.[<context>.<processor.function>].parked.*`（[停放的聚合](../guide/failures#parked-aggregates)）。
   - ops 服务本身不执行重试，只负责全局聚合展示与向所属服务下发运维指令。
-- **服务自动向 ops 发布台账。** 服务在聚合停放、重试耗尽、执行运维动作后以及每 30 秒一次的补差扫描（`wow.ops.publish.interval`）中，将条目以命令发往 ops 上下文。
-  - 默认 `wow.ops.publish.enabled: auto`：只要传输层存在 ops 命令主题（启动时及每 `wow.kafka.topics.partition-refresh-interval` 即 30 秒检查一次），即自动开启发布并记录 `ops takes the failure ledger now: <service> publishes it (the ops publication).`（主题消失时记录 `ops does not take the failure ledger: <service> stops publishing it.`）。
+- **服务自动向 ops 发布台账。** 服务在聚合停放、重试耗尽、执行运维动作后以及每 30 秒一次的扫描（`wow.ops.publish.interval`）中补发新增、变更、已解决与未确认条目；新增或变更条目会在 5 分钟后再确认一次（以修复短时跨节点时钟偏差），未变且已送达的条目按 24 小时错峰对账重发。ops 从不自发自身上下文条目，ops 自身的停放条目请直接通过其 `/wow/ops/parked` 路由查看。
+  - 默认 `wow.ops.publish.enabled: auto`：只要传输层存在 ops 命令主题（启动时及每 `wow.kafka.topics.partition-refresh-interval` 即 30 秒检查一次），即自动开启发布并记录 `ops takes the failure ledger now: <service> publishes it (the ops publication).`（主题消失时记录 `ops does not take the failure ledger: <service> stops publishing it.`）。当 `auto` 发现主题缺席后重现时，存量条目会立即重发；若仅重建 ops 数据库或在两次检查间隙重建了主题，自动追平最多需 24 小时，重启所属服务可立即补发。
   - 无主题传输时 `auto` 静默不发；`true` 强制发布（无传输则拒启）；`false` 彻底关闭。
 - **所属服务执行 `wow.ledger.*` 系统命令。** 运维人员在控制台下发动作后，ops Saga 通过所属服务的命令主题投递 `wow.ledger.*` 命令，由所属服务操作本地台账并回传新状态或拒绝结果。
   - 执行完成前条目显示“已请求”；若所属服务已不再持有该次停放，仅将该次停放标为已解决，绝不影响更新的停放。
