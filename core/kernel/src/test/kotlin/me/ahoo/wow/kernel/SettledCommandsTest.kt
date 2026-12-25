@@ -14,10 +14,12 @@
 package me.ahoo.wow.kernel
 
 import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.spi.json.CommandBodyJson
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
 import java.time.Instant
@@ -59,6 +61,33 @@ class SettledCommandsTest {
         @JsonIgnore
         var basket: Basket? = null
     }
+
+    /** Holds a private back-reference with no annotation, which JSON does not write and its constructor sets again. */
+    class PrivateParent(val child: PrivateChild) {
+        init {
+            child.attach(this)
+        }
+    }
+
+    class PrivateChild(val price: BigDecimal) {
+        private var parent: PrivateParent? = null
+
+        fun attach(owner: PrivateParent) {
+            parent = owner
+        }
+
+        fun owner(): PrivateParent? = parent
+    }
+
+    data class Noted(val price: BigDecimal, val note: String? = null)
+
+    class SharedDrop(
+        val first: Noted,
+        @get:JsonIgnoreProperties("note")
+        val second: Noted,
+    )
+
+    class SharedKept(val first: Noted, val second: Noted)
 
     class Untyped(val price: BigDecimal, val value: Any?)
 
@@ -144,6 +173,22 @@ class SettledCommandsTest {
         val basket = settled(Basket(listOf(Item(BigDecimal.ONE), Item(E3))))
         basket.items.last().price.assert().isEqualTo(THOUSAND)
         basket.items.last().basket.assert().isSameAs(basket)
+        val parent = settled(PrivateParent(PrivateChild(E3)))
+        parent.child.price.assert().isEqualTo(THOUSAND)
+        parent.child.owner().assert().isSameAs(parent)
+    }
+
+    @Test
+    fun `a shared instance in two members should check each read copy`() {
+        val shared = Noted(E3, "keep")
+        val raw = codec.mapper.readValue(CommandBodyJson.text(SharedDrop(shared, shared)), SharedDrop::class.java)
+        raw.first.note.assert().isEqualTo("keep")
+        raw.second.note.assert().isNull()
+        // Second member ignores `note`: must not pass by reusing the first member's identity match.
+        decidedAsBuilt(SharedDrop(shared, shared))
+        val kept = settled(SharedKept(shared, shared))
+        kept.first.assert().isEqualTo(Noted(THOUSAND, "keep"))
+        kept.second.assert().isEqualTo(Noted(THOUSAND, "keep"))
     }
 
     @Test

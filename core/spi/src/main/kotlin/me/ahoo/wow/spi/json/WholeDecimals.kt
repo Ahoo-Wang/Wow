@@ -34,8 +34,9 @@ import java.math.BigInteger
  * reads as. PostgreSQL's `jsonb` keeps no exponent, so a value kept with one would not be the value read back, and
  * `BigDecimal.equals` tells the two apart. So is, where nothing says a decimal is meant, one an exponent leaves with no
  * digit after its point: `1.5e1`, and a `Double`'s `1.2345678901234568E16`, whose text comes back as an integer's.
- * Every other scale is kept: `1.0` has a digit there, and stays the decimal it is. So does a tree's decimal of scale 0,
- * a store's average of `2`: its node says a decimal is meant, where a text has its digits alone.
+ * Every other scale is kept: `1.0` has a digit there, and stays the decimal it is. So does a scale-0 decimal read
+ * through a tree parser (`TreeTraversingParser`, such as a store's `DecimalNode` average of `2` or a tree-decoded
+ * body): its node says a decimal is meant, where JSON text has its digits alone.
  *
  * An exponent writes many digits in a few characters, so they are counted before they are made: a write refuses more
  * than PostgreSQL's `numeric` holds before the point ([WowJson.MAX_STORED_INTEGER_DIGITS]), and a read more than its

@@ -13,9 +13,7 @@
 
 package me.ahoo.wow.kernel
 
-import com.fasterxml.jackson.annotation.JsonAutoDetect.Visibility
 import com.fasterxml.jackson.annotation.JsonProperty
-import com.fasterxml.jackson.annotation.PropertyAccessor
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.WowJson
@@ -23,8 +21,8 @@ import tools.jackson.core.JacksonException
 import tools.jackson.databind.ObjectReader
 import tools.jackson.databind.cfg.MapperConfig
 import tools.jackson.databind.introspect.Annotated
-import tools.jackson.databind.introspect.AnnotatedMember
-import tools.jackson.databind.introspect.JacksonAnnotationIntrospector
+import tools.jackson.databind.introspect.NopAnnotationIntrospector
+import tools.jackson.databind.module.SimpleModule
 import java.lang.reflect.Array
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
@@ -66,7 +64,7 @@ internal class SettledCommands(private val readerOf: (Class<*>) -> ObjectReader)
 
     /** Whether two objects are of one class and hold the same in every field, whatever its marks; decimals by value. */
     private class Fields {
-        private val met = Collections.newSetFromMap(IdentityHashMap<Any, Boolean>())
+        private val met = IdentityHashMap<Any, MutableSet<Any>>()
 
         fun areSame(built: Any?, read: Any?): Boolean = when {
             built === read -> true
@@ -85,8 +83,9 @@ internal class SettledCommands(private val readerOf: (Class<*>) -> ObjectReader)
 
         private fun holdSame(built: Any, read: Any): Boolean = when {
             JAVA_PACKAGES.any { built.javaClass.name.startsWith(it) } -> built == read
-            // Met again, as an object its parts refer back to is, it is compared where it was met first.
-            !met.add(built) -> true
+            // Met again as the same pair, as an object its parts refer back to is, it is compared where it was met first.
+            // Keyed on the (built, read) identity pair so a shared instance in two members still checks each read copy.
+            !met.computeIfAbsent(built) { Collections.newSetFromMap(IdentityHashMap()) }.add(read) -> true
             else -> fieldsOf(built.javaClass).all { it.trySetAccessible() && areSame(it.get(built), it.get(read)) }
         }
 
@@ -99,11 +98,10 @@ internal class SettledCommands(private val readerOf: (Class<*>) -> ObjectReader)
         /** What a value is declared as when it is one of these, whichever class of it holds its items. */
         val CONTAINERS = listOf(Map::class.java, List::class.java, Set::class.java)
 
-        /** Finds a decimal wherever a forward writes one: a write-only value, held in a private field too, included. */
+        /** Finds a decimal wherever a forward writes one: write-only properties included, private fields untouched. */
         val heldScales = NegativeScales(
             WowJson.builder()
-                .annotationIntrospector(WriteOnlyToo)
-                .changeDefaultVisibility { it.withVisibility(PropertyAccessor.FIELD, Visibility.ANY) }
+                .addModule(WriteOnlyToo)
                 .build(),
         )
 
@@ -125,12 +123,17 @@ internal class SettledCommands(private val readerOf: (Class<*>) -> ObjectReader)
         fun Class<*>.isLazy(): Boolean = Lazy::class.java.isAssignableFrom(this)
     }
 
-    /** Has a write-only value written as any other, and what a lazy property keeps, which is no value of it, not. */
-    private object WriteOnlyToo : JacksonAnnotationIntrospector() {
-        override fun findPropertyAccess(config: MapperConfig<*>, annotated: Annotated): JsonProperty.Access? =
-            super.findPropertyAccess(config, annotated).takeUnless { it == JsonProperty.Access.WRITE_ONLY }
+    /** Has a write-only property written as any other, matching [CommandBodyJson]'s visibility. */
+    private object WriteOnlyToo : SimpleModule("wow-settled-commands") {
+        override fun setupModule(context: SetupContext) {
+            super.setupModule(context)
+            context.insertAnnotationIntrospector(WriteOnlyAsRead)
+        }
+    }
 
-        override fun hasIgnoreMarker(config: MapperConfig<*>, member: AnnotatedMember): Boolean =
-            member.rawType.isLazy() || super.hasIgnoreMarker(config, member)
+    private object WriteOnlyAsRead : NopAnnotationIntrospector() {
+        override fun findPropertyAccess(config: MapperConfig<*>, ann: Annotated): JsonProperty.Access? =
+            JsonProperty.Access.READ_WRITE
+                .takeIf { ann.getAnnotation(JsonProperty::class.java)?.access == JsonProperty.Access.WRITE_ONLY }
     }
 }

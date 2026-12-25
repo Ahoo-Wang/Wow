@@ -38,9 +38,9 @@ import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Whether an event or a state holds a decimal of negative scale (`1E+3`) where [mapper] writes one (#10418): its JSON
- * has the integer instead, so the object and what its record reads back as differ, and the kernel goes on from the
- * latter ([EventCodec.settledEvents], [EventCodec.settledState]).
+ * Whether a command, an event or a state holds a decimal of negative scale (`1E+3`) where [mapper] writes one
+ * (#10418): its JSON has the integer instead, so the object and what its record reads back as differ, and the kernel
+ * goes on from the latter ([SettledCommands], [EventCodec.settledEvents], [EventCodec.settledState]).
  *
  * It is asked on every commit, so it writes no JSON of the value: it walks the members that can hold a decimal, by
  * [mapper]'s own rules of what is written, and a class that can hold none costs a look into a map. A computed property
