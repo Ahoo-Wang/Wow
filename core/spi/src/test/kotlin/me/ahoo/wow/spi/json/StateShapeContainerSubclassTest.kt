@@ -104,6 +104,10 @@ class StateShapeContainerSubclassTest {
     class JObj : LinkedHashMap<String, JArr>()
     class JArr : ArrayList<JObj>()
 
+    class RefX : AtomicReference<List<RefY>>()
+    class RefY : AtomicReference<List<RefX>>()
+    class HoldsMutualRefs(val x: RefX, val y: RefY, val list: List<RefX>)
+
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
     sealed interface PolyContainer {
         @JsonTypeName("self")
@@ -237,6 +241,22 @@ class StateShapeContainerSubclassTest {
         partialEvictMapper.constructType(JArr::class.java)
         StateJson.shape(JObj::class.java, partialEvictMapper).assert().isEqualTo(expectedJObj)
         StateJson.fingerprint(JObj::class.java, partialEvictMapper).assert().isEqualTo(freshFp)
+
+        // Mutually recursive non-generic reference subclasses must stay deterministic across resolution orders and
+        // cache evictions.
+        val expectedRefX = "java.util.List<java.util.List<^2>>"
+        val expectedMutual = "{list:$expectedRefX,x:$expectedRefX,y:$expectedRefX}"
+        val refXFirst = StateJson.mapper.rebuild().build()
+        StateJson.shape(RefX::class.java, refXFirst).assert().isEqualTo(expectedRefX)
+        StateJson.shape(HoldsMutualRefs::class.java, refXFirst).assert().isEqualTo(expectedMutual)
+
+        val refYFirst = StateJson.mapper.rebuild().build()
+        StateJson.shape(RefY::class.java, refYFirst).assert().isEqualTo(expectedRefX)
+        StateJson.shape(HoldsMutualRefs::class.java, refYFirst).assert().isEqualTo(expectedMutual)
+
+        StateJson.shape(RefY::class.java, tinyCacheMapper).assert().isEqualTo(expectedRefX)
+        StateJson.shape(RefX::class.java, tinyCacheMapper).assert().isEqualTo(expectedRefX)
+        StateJson.shape(HoldsMutualRefs::class.java, tinyCacheMapper).assert().isEqualTo(expectedMutual)
 
         val line = "{note:java.lang.String,x:int}"
         val payment = "oneOf(PROPERTY type;card:{number:java.lang.String},cash:{amount:int})"

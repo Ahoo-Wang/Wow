@@ -341,10 +341,10 @@ internal class StateShape(private val mapper: JsonMapper) {
             return TypeKey(type.rawClass, emptyList(), backRef = seen.size - idx)
         }
         val nextSeen = seen + type
-        val args = if (type.isArrayType) {
-            listOf(typeKey(type.contentType, nextSeen))
-        } else {
-            type.bindings.typeParameters.map { typeKey(it, nextSeen) }
+        val args = when {
+            type.isArrayType -> listOf(typeKey(type.contentType, nextSeen))
+            type.rawClass.typeParameters.isEmpty() -> emptyList()
+            else -> type.bindings.typeParameters.map { typeKey(it, nextSeen) }
         }
         return TypeKey(type.rawClass, args)
     }
