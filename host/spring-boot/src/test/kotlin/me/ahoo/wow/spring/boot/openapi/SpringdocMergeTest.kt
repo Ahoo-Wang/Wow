@@ -67,34 +67,40 @@ class SpringdocMergeTest {
     }
 
     @Test
-    fun `route normalization should respect regex constraints with nested quantifiers and catch-all segments`() {
+    fun `route normalization should erase regex constraints with nested quantifiers while keeping catch-alls distinct`() {
         val constrainedWow = OpenAPI(SpecVersion.V31)
             .info(Info().title("archive-service").version("1"))
             .paths(
                 Paths()
-                    .addPathItem("/archive/{year:[0-9]{4}}/items", PathItem().get(Operation().operationId("byYear")))
+                    .addPathItem(
+                        "/archive/{kind:[a-z]+}/{year:[0-9]{4}}/items",
+                        PathItem().get(Operation().operationId("byYear")),
+                    )
                     .addPathItem("/files/{*rest}", PathItem().get(Operation().operationId("files"))),
             )
 
-        // Same regex constraint with nested quantifier and different variable name conflicts.
-        val nestedConflict = springdoc().path("/archive/{y:[0-9]{4}}/items", PathItem().get(Operation()))
+        // Springdoc strips regex constraints from @RestController paths; conflict must still be detected.
+        val strippedSpringdoc = springdoc().path("/archive/{kind}/{year}/items", PathItem().get(Operation()))
+        assertThrows<IllegalStateException> { SpringdocMerge.merge(strippedSpringdoc, constrainedWow) }
+            .message.assert().contains("GET /archive/{kind:[a-z]+}/{year:[0-9]{4}}/items is a route of both")
+
+        // Same regex constraint with nested quantifier and different variable names also conflicts.
+        val nestedConflict = springdoc().path("/archive/{k:[a-z]+}/{y:[0-9]{4}}/items", PathItem().get(Operation()))
         assertThrows<IllegalStateException> { SpringdocMerge.merge(nestedConflict, constrainedWow) }
-            .message.assert().contains("GET /archive/{year:[0-9]{4}}/items is a route of both")
+            .message.assert().contains("GET /archive/{kind:[a-z]+}/{year:[0-9]{4}}/items is a route of both")
 
         // Same catch-all with different variable name conflicts.
         val catchAllConflict = springdoc().path("/files/{*tail}", PathItem().get(Operation()))
         assertThrows<IllegalStateException> { SpringdocMerge.merge(catchAllConflict, constrainedWow) }
             .message.assert().contains("GET /files/{*rest} is a route of both")
 
-        // Different regex constraint or plain single-segment vs catch-all does not falsely conflict.
+        // Plain single-segment variable vs catch-all does not falsely conflict.
         val distinct = springdoc()
-            .path("/archive/{slug:[a-z]+}/items", PathItem().get(Operation().operationId("bySlug")))
             .path("/files/{id}", PathItem().get(Operation().operationId("singleFile")))
         SpringdocMerge.merge(distinct, constrainedWow)
         distinct.paths.keys.assert().containsAll(
             listOf(
-                "/archive/{slug:[a-z]+}/items",
-                "/archive/{year:[0-9]{4}}/items",
+                "/archive/{kind:[a-z]+}/{year:[0-9]{4}}/items",
                 "/files/{id}",
                 "/files/{*rest}",
             ),

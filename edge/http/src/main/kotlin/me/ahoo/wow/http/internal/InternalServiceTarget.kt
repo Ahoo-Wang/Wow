@@ -34,6 +34,11 @@ import me.ahoo.wow.manifest.Manifest
  * catalog titles, and refusal logs stay identical across WebFlux and direct Reactor Netty handlers.
  */
 internal object InternalServiceTarget {
+    /**
+     * Catalog error statuses without `wow.http.errors` overrides: internal cluster routes keep fixed 401/403/400 wire
+     * statuses because peer callers (`HttpClusterChannel.checkAccepted`) classify literal 401/403 as `unsent = true`,
+     * while caller-facing internal routes (`accessResolveRoutes`) pass their configured [ErrorStatuses].
+     */
     val DEFAULT_STATUSES: ErrorStatuses = ErrorStatuses(Manifest())
 
     fun refusal(

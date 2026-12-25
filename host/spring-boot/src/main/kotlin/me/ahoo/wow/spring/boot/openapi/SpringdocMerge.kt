@@ -80,9 +80,9 @@ internal object SpringdocMerge {
         }
     }
 
-    /** A route: [method] and [path] with its variables unnamed, as a router matches it. */
+    /** A route: [method] and [path] with its variables unnamed and regex constraints erased, as OpenAPI compares them. */
     @OptIn(InternalWowApi::class)
-    private fun route(path: String, method: PathItem.HttpMethod): String = "$method ${RouteTemplate(path).matchForm}"
+    private fun route(path: String, method: PathItem.HttpMethod): String = "$method ${RouteTemplate(path).positionForm}"
 
     private fun mergeComponents(target: OpenAPI, wow: Components?, conflicts: MutableList<String>) {
         if (wow == null) {

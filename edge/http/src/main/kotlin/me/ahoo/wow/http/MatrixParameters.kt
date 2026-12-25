@@ -27,9 +27,9 @@ import reactor.core.publisher.Mono
  * Refuses a path with matrix parameters (`/shop/cart/c-1;x=1/add-item`, 400 `wow.request.malformed`) before any route
  * handles it: Wow defines none, and the router would drop them. Any `;` in a segment counts, one that names no
  * parameter too (`c-1;`, `c-1;=v`), which the path's own parse lists none for and would route as `c-1` (#6816). Both
- * ports refuse them: the public one among what [PublicRequests] refuses, the internal port's call routes by this
- * filter ([callRoutes]). Its cost per request is one pass over the characters of the path's segments, which the router
- * has parsed already.
+ * ports refuse them: the public one among what [PublicRequests] refuses, the internal port's call, peer-read, and
+ * access-resolve routes by this filter ([callRoutes], [peerReadRoutes], [accessResolveRoutes]). Its cost per request is
+ * one pass over the characters of the path's segments, which the router has parsed already.
  */
 internal class MatrixParameters(private val statuses: ErrorStatuses) :
     HandlerFilterFunction<ServerResponse, ServerResponse> {

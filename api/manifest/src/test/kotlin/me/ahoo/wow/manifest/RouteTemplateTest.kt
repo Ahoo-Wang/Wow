@@ -42,6 +42,18 @@ class RouteTemplateTest {
     }
 
     @Test
+    fun `positionForm should erase variable names and regex constraints while keeping catch-alls distinct`() {
+        RouteTemplate("/shop/lookup/{id}").positionForm.assert().isEqualTo("/shop/lookup/{}")
+        RouteTemplate("/shop/entries/{kind:[a-z]+}").positionForm.assert().isEqualTo("/shop/entries/{}")
+        RouteTemplate("/shop/entries/{year:[0-9]{4}}").positionForm.assert().isEqualTo("/shop/entries/{}")
+        RouteTemplate("/shop/entries/{*rest}").positionForm.assert().isEqualTo("/shop/entries/{*}")
+        RouteTemplate("/shop/entries/by-{kind:[a-z]+}").positionForm.assert().isEqualTo("/shop/entries/by-{}")
+        RouteTemplate("/shop/entries/{a}b}c").positionForm.assert().isEqualTo("/shop/entries/{}b}c")
+        RouteTemplate("/shop/entries/x{unclosed").positionForm.assert().isEqualTo("/shop/entries/x{unclosed")
+        RouteTemplate("/").positionForm.assert().isEqualTo("/")
+    }
+
+    @Test
     fun `idVariable should prefer id and fall back to the first plain variable segment`() {
         RouteTemplate("/shop/cart/{id}/open-cart").idVariable.assert().isEqualTo("id")
         RouteTemplate("/shop/cart/{cartId}/open-cart").idVariable.assert().isEqualTo("cartId")

@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.http.internal
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessAttributes
@@ -44,6 +48,7 @@ import me.ahoo.wow.spi.access.AccessPredicateJson
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import org.springframework.http.MediaType
 import org.springframework.test.web.reactive.server.WebTestClient
 
@@ -521,5 +526,29 @@ class AccessResolveRoutesTest {
             .bodyValue(payload)
             .exchange()
             .expectStatus().isEqualTo(422)
+    }
+
+    @Test
+    fun `logs malformed access resolve body at DEBUG without leaking payload values`() {
+        val secret = "secret-resolve-token-9876"
+        val logger = LoggerFactory.getLogger("me.ahoo.wow.http.internal.AccessResolveRoutes") as Logger
+        val previousLevel = logger.level
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.level = Level.DEBUG
+        logger.addAppender(appender)
+        try {
+            testClient().post().uri(InternalHttp.ACCESS_RESOLVE_PATH)
+                .header(WowHeaders.SERVICE, "insights-service")
+                .header("X-Test-Identity", "alice")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("""{"requests": "$secret" """)
+                .exchange()
+                .expectStatus().isBadRequest
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = previousLevel
+        }
+        val logged = appender.list.single { it.formattedMessage.contains("Malformed access resolve body") }
+        logged.formattedMessage.assert().doesNotContain(secret)
     }
 }

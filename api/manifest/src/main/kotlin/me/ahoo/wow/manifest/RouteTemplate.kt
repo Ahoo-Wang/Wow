@@ -43,7 +43,15 @@ class RouteTemplate(val path: String) {
      * `{:[0-9]{4}}`, and catch-all `{*rest}` becomes `{*}`. Literals and unmatched braces stay as written.
      */
     val matchForm: String
-        get() = path.split('/').joinToString("/", transform = ::normalizeSegment)
+        get() = path.split('/').joinToString("/") { normalizeSegment(it, keepConstraints = true) }
+
+    /**
+     * [path] with each template variable's name and regex constraint left out, as OpenAPI compares path templates by
+     * position: plain `{id}` and regex-constrained `{kind:[a-z]+}` / `{year:[0-9]{4}}` all become `{}`, while catch-all
+     * `{*rest}` stays `{*}`. Literals and unmatched braces stay as written.
+     */
+    val positionForm: String
+        get() = path.split('/').joinToString("/") { normalizeSegment(it, keepConstraints = false) }
 
     /**
      * The name of the plain path variable holding the aggregate id in [path], or `null` when [path] names none
@@ -124,7 +132,7 @@ class RouteTemplate(val path: String) {
             return names.toList()
         }
 
-        private fun normalizeSegment(segment: String): String {
+        private fun normalizeSegment(segment: String, keepConstraints: Boolean): String {
             if ('{' !in segment) return segment
             val out = StringBuilder(segment.length)
             var depth = 0
@@ -145,7 +153,7 @@ class RouteTemplate(val path: String) {
                             val colon = body.indexOf(':')
                             when {
                                 body.startsWith("*") -> out.append('*')
-                                colon >= 0 -> out.append(body, colon, body.length)
+                                keepConstraints && colon >= 0 -> out.append(body, colon, body.length)
                             }
                             out.append('}')
                         }

@@ -14,7 +14,6 @@
 package me.ahoo.wow.http.internal
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import io.netty.buffer.ByteBuf
 import io.netty.buffer.Unpooled
 import io.netty.handler.codec.http.HttpHeaderNames
 import io.netty.handler.codec.http.HttpMethod
@@ -38,7 +37,6 @@ import reactor.core.publisher.Mono
 import reactor.netty.http.server.HttpServerRequest
 import reactor.netty.http.server.HttpServerResponse
 import tools.jackson.core.JacksonException
-import java.io.ByteArrayOutputStream
 
 /**
  * Direct Reactor Netty handler for `POST /wow/internal/forward`: bypasses Spring WebFlux's `RouterFunction` /
@@ -123,39 +121,8 @@ class FastForwardHandler(
         }
     }
 
-    private fun readBoundedBody(request: HttpServerRequest, maxMessageSize: Int): Mono<ByteArray> {
-        var single: ByteArray? = null
-        var stream: ByteArrayOutputStream? = null
-        var total = 0L
-        return request.receive()
-            .handle<ByteBuf> { buf, sink ->
-                val readable = buf.readableBytes()
-                if (readable == 0) {
-                    return@handle
-                }
-                total += readable
-                if (total > maxMessageSize) {
-                    sink.error(BodyTooLargeException(maxMessageSize))
-                    return@handle
-                }
-                val chunk = ByteArray(readable)
-                buf.getBytes(buf.readerIndex(), chunk)
-                val first = single
-                if (first == null && stream == null) {
-                    single = chunk
-                } else {
-                    val out = stream ?: ByteArrayOutputStream(
-                        (first!!.size + readable).coerceAtLeast(INITIAL_MULTI_CHUNK_CAPACITY),
-                    ).also {
-                        it.write(first)
-                        single = null
-                        stream = it
-                    }
-                    out.write(chunk)
-                }
-            }
-            .then(Mono.fromSupplier { stream?.toByteArray() ?: single ?: EMPTY_BYTES })
-    }
+    private fun readBoundedBody(request: HttpServerRequest, maxMessageSize: Int): Mono<ByteArray> =
+        request.receive().readBoundedBytes(maxMessageSize, ::BodyTooLargeException)
 
     private fun sendJson(response: HttpServerResponse, bytes: ByteArray): Mono<Void> =
         response.status(HttpResponseStatus.OK)
@@ -176,8 +143,6 @@ class FastForwardHandler(
     private class BodyTooLargeException(limit: Int) : RuntimeException("Exceeded limit on max bytes to buffer : $limit")
 
     private companion object {
-        const val INITIAL_MULTI_CHUNK_CAPACITY = 256
-        val EMPTY_BYTES = ByteArray(0)
         val REFUSED_MALFORMED: ByteArray = ClusterCodec.encode(ForwardReply.refused(Refusal.MALFORMED))
         val REFUSED_TOO_LARGE: ByteArray = ClusterCodec.encode(ForwardReply.refused(Refusal.TOO_LARGE))
         val REFUSED_UNKNOWN_FORMAT: ByteArray = ClusterCodec.encode(ForwardReply.refused(Refusal.UNKNOWN_FORMAT))

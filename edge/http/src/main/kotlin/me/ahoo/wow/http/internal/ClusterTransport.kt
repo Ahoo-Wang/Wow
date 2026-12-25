@@ -27,6 +27,8 @@ import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.runtime.cluster.ClusterChannelException
+import me.ahoo.wow.spi.Fatals
+import reactor.core.Exceptions
 import reactor.core.publisher.Mono
 import reactor.netty.ByteBufFlux
 import reactor.netty.http.HttpProtocol
@@ -47,7 +49,6 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.Flow
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -99,7 +100,7 @@ internal interface ClusterTransport : AutoCloseable {
 }
 
 /** A peer's cluster reply exceeded [ClusterTransport.MAX_REPLY_BYTES]; never an [IOException] or unsent failure. */
-private class ReplyTooLargeException(limit: Int) :
+internal class ReplyTooLargeException(limit: Int) :
     RuntimeException("The peer's reply exceeded the $limit-byte limit.")
 
 /**
@@ -141,6 +142,7 @@ internal class ReactorNettyClusterTransport(
             .responseSingle { _, _ -> Mono.just(Unit) }
             .toFuture()
     } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+        rethrowIfFatal(failure)
         CompletableFuture.failedFuture<Unit>(failure)
     }
 
@@ -188,52 +190,23 @@ internal class ReactorNettyClusterTransport(
                         readBoundedReply(status, content)
                     }
                 }
-                .next()
+                .single()
                 .awaitSingle()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (channel: ClusterChannelException) {
             throw channel
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+            rethrowIfFatal(failure)
             throw mapFailure(action, address, failure, onDisconnect)
         } finally {
             release()
         }
     }
 
-    private fun readBoundedReply(status: Int, content: ByteBufFlux): Mono<RawHttpResponse> {
-        var single: ByteArray? = null
-        var stream: ByteArrayOutputStream? = null
-        var total = 0L
-        return content
-            .handle<ByteBuf> { buf, sink ->
-                val readable = buf.readableBytes()
-                if (readable == 0) {
-                    return@handle
-                }
-                total += readable
-                if (total > maxReplyBytes) {
-                    sink.error(ReplyTooLargeException(maxReplyBytes))
-                    return@handle
-                }
-                val chunk = ByteArray(readable)
-                buf.getBytes(buf.readerIndex(), chunk)
-                val first = single
-                if (first == null && stream == null) {
-                    single = chunk
-                } else {
-                    val out = stream ?: ByteArrayOutputStream(
-                        (first!!.size + readable).coerceAtLeast(INITIAL_MULTI_CHUNK_CAPACITY),
-                    ).also {
-                        it.write(first)
-                        single = null
-                        stream = it
-                    }
-                    out.write(chunk)
-                }
-            }
-            .then(Mono.fromSupplier { RawHttpResponse(status, stream?.toByteArray() ?: single ?: EMPTY_BYTES) })
-    }
+    private fun readBoundedReply(status: Int, content: ByteBufFlux): Mono<RawHttpResponse> =
+        content.readBoundedBytes(maxReplyBytes, ::ReplyTooLargeException)
+            .map { bytes -> RawHttpResponse(status, bytes) }
 
     override fun close() {
         provider.dispose()
@@ -253,7 +226,7 @@ internal class ReactorNettyClusterTransport(
         if (isPoolAcquireFailure(cause)) {
             return ClusterChannelException("$action failed: $cause", cause, unsent = true)
         }
-        if (cause !is ReadTimeoutException) {
+        if (cause !is ReadTimeoutException && cause !is ReplyTooLargeException) {
             onDisconnect(address)
         }
         return ClusterChannelException("$action failed: $cause", cause, unsent = false)
@@ -261,19 +234,24 @@ internal class ReactorNettyClusterTransport(
 
     companion object {
         const val DEFAULT_MAX_CONNECTIONS: Int = 256
-        private const val INITIAL_MULTI_CHUNK_CAPACITY: Int = 256
         private const val PENDING_ACQUIRE_MULTIPLIER: Int = 4
         private val DEFAULT_PENDING_ACQUIRE_TIMEOUT: Duration = 10.seconds
         private val EVICT_INTERVAL: Duration = 30.seconds
-        private val EMPTY_BYTES = ByteArray(0)
         private val POOL_ACQUIRE_NAMES = setOf("PoolAcquireTimeoutException", "PoolAcquirePendingLimitException")
 
         private fun unwrap(failure: Throwable): Throwable {
             var current = failure
-            while (current is CompletionException && current.cause != null) {
-                current = current.cause!!
+            while (true) {
+                val next = if (current is CompletionException && current.cause != null) {
+                    current.cause!!
+                } else {
+                    Exceptions.unwrap(current)
+                }
+                if (next === current) {
+                    return current
+                }
+                current = next
             }
-            return current
         }
 
         private fun isUnsentConnectFailure(failure: Throwable): Boolean {
@@ -334,6 +312,7 @@ internal class JdkClusterTransport(
             }
         }
     } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+        rethrowIfFatal(failure)
         CompletableFuture.failedFuture<Unit>(failure)
     }
 
@@ -357,6 +336,10 @@ internal class JdkClusterTransport(
                 jsonPost(uri, remaining + grace, service, body)
             }
             RawHttpResponse(response.statusCode(), response.body())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (channel: ClusterChannelException) {
+            throw channel
         } catch (unconnected: HttpConnectTimeoutException) {
             onDisconnect(address)
             throw ClusterChannelException("$action failed: $unconnected", unconnected, unsent = true)
@@ -368,8 +351,13 @@ internal class JdkClusterTransport(
         } catch (tooLarge: ReplyTooLargeException) {
             throw ClusterChannelException("$action failed: $tooLarge", tooLarge, unsent = false)
         } catch (failure: IOException) {
+            rethrowIfFatal(failure)
             onDisconnect(address)
             throw ClusterChannelException("$action failed: $failure", failure)
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+            rethrowIfFatal(failure)
+            onDisconnect(address)
+            throw ClusterChannelException("$action failed: $failure", failure, unsent = false)
         }
     }
 
@@ -443,7 +431,61 @@ internal class JdkClusterTransport(
     }
 }
 
-private fun boundedReplyHandler(
+/**
+ * Rethrows the first fatal JVM error ([Fatals.isFatal]) in [failure] or its unwrapped cause chain (including Reactor's
+ * `ReactiveException` and [CompletionException]), so fatal errors never collapse into transport failures.
+ */
+internal fun rethrowIfFatal(failure: Throwable) {
+    var current: Throwable? = failure
+    val seen = HashSet<Throwable>()
+    while (current != null && seen.add(current)) {
+        val unwrapped = Exceptions.unwrap(current)
+        if (Fatals.isFatal(unwrapped)) throw unwrapped
+        current = unwrapped.cause
+    }
+}
+
+private const val INITIAL_MULTI_CHUNK_CAPACITY: Int = 256
+private val EMPTY_BODY_BYTES: ByteArray = ByteArray(0)
+
+/**
+ * Reads a Reactor Netty [ByteBufFlux] into a single [ByteArray] up to [maxBytes], aborting with [onLimitExceeded] as
+ * soon as total bytes exceed [maxBytes] without copying the overflowing chunk. Shared by [ReactorNettyClusterTransport]
+ * and [FastForwardHandler].
+ */
+internal fun ByteBufFlux.readBoundedBytes(maxBytes: Int, onLimitExceeded: (Int) -> Throwable): Mono<ByteArray> {
+    var single: ByteArray? = null
+    var stream: ByteArrayOutputStream? = null
+    var total = 0L
+    return handle<ByteBuf> { buf, sink ->
+        val readable = buf.readableBytes()
+        if (readable == 0) {
+            return@handle
+        }
+        total += readable
+        if (total > maxBytes) {
+            sink.error(onLimitExceeded(maxBytes))
+            return@handle
+        }
+        val chunk = ByteArray(readable)
+        buf.getBytes(buf.readerIndex(), chunk)
+        val first = single
+        if (first == null && stream == null) {
+            single = chunk
+        } else {
+            val out = stream ?: ByteArrayOutputStream(
+                (first!!.size + readable).coerceAtLeast(INITIAL_MULTI_CHUNK_CAPACITY),
+            ).also {
+                it.write(first)
+                single = null
+                stream = it
+            }
+            out.write(chunk)
+        }
+    }.then(Mono.fromSupplier { stream?.toByteArray() ?: single ?: EMPTY_BODY_BYTES })
+}
+
+internal fun boundedReplyHandler(
     maxBytes: Int,
     overflow: AtomicReference<ReplyTooLargeException?>,
 ): HttpResponse.BodyHandler<ByteArray> = HttpResponse.BodyHandler { info ->
@@ -496,21 +538,16 @@ private class BoundedReplySubscriber(
 
     @Volatile
     private var subscription: Flow.Subscription? = null
-    private val cancelled = AtomicBoolean(false)
 
     override fun getBody(): CompletionStage<ByteArray> = result
 
     override fun onSubscribe(subscription: Flow.Subscription) {
         this.subscription = subscription
-        if (cancelled.get()) {
-            subscription.cancel()
-        } else {
-            subscription.request(1)
-        }
+        subscription.request(1)
     }
 
     override fun onNext(items: List<ByteBuffer>) {
-        if (cancelled.get()) {
+        if (overflow.get() != null) {
             subscription?.cancel()
             return
         }
@@ -518,12 +555,10 @@ private class BoundedReplySubscriber(
             val remaining = buffer.remaining()
             if (remaining == 0) continue
             if (remaining > maxBytes - out.size()) {
-                if (cancelled.compareAndSet(false, true)) {
-                    val failure = ReplyTooLargeException(maxBytes)
-                    overflow.compareAndSet(null, failure)
-                    result.completeExceptionally(failure)
-                }
+                val failure = ReplyTooLargeException(maxBytes)
+                overflow.compareAndSet(null, failure)
                 subscription?.cancel()
+                result.completeExceptionally(overflow.get()!!)
                 return
             }
             val chunk = ByteArray(remaining)
@@ -538,6 +573,11 @@ private class BoundedReplySubscriber(
     }
 
     override fun onComplete() {
-        result.complete(out.toByteArray())
+        val exceeded = overflow.get()
+        if (exceeded != null) {
+            result.completeExceptionally(exceeded)
+        } else {
+            result.complete(out.toByteArray())
+        }
     }
 }

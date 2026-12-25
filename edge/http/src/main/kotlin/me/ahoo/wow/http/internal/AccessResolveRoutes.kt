@@ -32,6 +32,7 @@ import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.answering
 import me.ahoo.wow.http.problem.tooLargeProblem
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryEntry
@@ -233,7 +234,7 @@ private class AccessResolveHandler(
         val root = try {
             HttpJson.failures.requestReader.readTree(bytes)
         } catch (ex: JacksonException) {
-            logger.debug { "Malformed access resolve body: ${ex.message}" }
+            logger.debug { "Malformed access resolve body: ${FailureReasons.DEFAULT.reasonOf(ex)}" }
             return ParseOutcome.Failure(malformed("Request body is not valid JSON."))
         }
         val requests = root.get("requests")?.takeIf { it.isArray }
