@@ -552,6 +552,9 @@ const ComparisonOperator: {
 type ComparisonOperator = (typeof ComparisonOperator)[keyof typeof ComparisonOperator];
 
 // @public
+export function computedNames(parts: readonly ManifestSchemaObject[], defs: ManifestSchemaDefs): ReadonlySet<string>;
+
+// @public
 interface ConstantAggregationExpression {
     // (undocumented)
     type: typeof AggregationExpressionType.CONSTANT;
@@ -631,7 +634,6 @@ interface CursorQuery<FIELDS extends string = string> {
 
 // @public
 interface DatasetAccessDescriptor {
-    readonly joinMasks?: readonly DatasetJoinMaskDescriptor[];
     readonly maskedColumns?: readonly string[];
     readonly scoped: boolean;
 }
@@ -659,13 +661,6 @@ export interface DatasetEntry {
     // (undocumented)
     readonly title?: string | null;
     readonly version?: string;
-}
-
-// @public
-interface DatasetJoinMaskDescriptor {
-    readonly columns: readonly string[];
-    readonly mode?: string;
-    readonly source: string;
 }
 
 // @public
@@ -886,6 +881,7 @@ interface DynamicFieldDescriptor {
     nullable: boolean;
     pattern: string;
     semantic?: QuerySemanticType;
+    sensitivity?: SensitivityDescriptor;
     sort: FieldSortDescriptor;
     types: QueryValueType[];
 }
@@ -1391,7 +1387,13 @@ export function isCommandFailedError(error: unknown): error is CommandFailedErro
 export function isCommandRejectedError(error: unknown): error is CommandRejectedError;
 
 // @public
+export function isComputed(schema: unknown, defs: ManifestSchemaDefs, seen?: ReadonlySet<string>): boolean;
+
+// @public
 export function isNotFoundProblem(error: unknown): boolean;
+
+// @public
+export function isNullAlternative(node: unknown): boolean;
 
 // @public
 export function isProblem(value: unknown): value is Problem;
@@ -1479,6 +1481,12 @@ export const MANIFEST_FEATURES: ReadonlySet<string>;
 
 // @public
 export const MANIFEST_FORMAT = 1;
+
+// @public
+export type ManifestSchemaDefs = Readonly<Record<string, ManifestSchemaObject>> | ((key: string) => ManifestSchemaObject | undefined);
+
+// @public
+export type ManifestSchemaObject = Readonly<Record<string, unknown>>;
 
 // @public
 const MAP: unique symbol;
@@ -1936,6 +1944,9 @@ export interface RequestOptions {
 }
 
 // @public
+export function requiredInputNames(part: ManifestSchemaObject, place: readonly ManifestSchemaObject[], defs: ManifestSchemaDefs): string[];
+
+// @public
 export type RetryAdvice = 'none' | 'same-request' | 'new-request';
 
 // @public
@@ -2034,6 +2045,9 @@ export interface ScheduleSet {
 }
 
 // @public
+export function schemaPartsOf(schema: unknown, defs: ManifestSchemaDefs, met?: Set<string>): ManifestSchemaObject[];
+
+// @public
 interface SearchDescriptor {
     fields: string[];
     modes: (SearchMode | (string & {}))[];
@@ -2069,6 +2083,7 @@ interface SemanticMetricDescriptor {
 // @public
 interface SensitivityDescriptor {
     aggregatable?: boolean;
+    aggregationFilterable?: boolean;
     comparable: boolean;
     level: SensitivityLevel | (string & {});
     mask?: string;

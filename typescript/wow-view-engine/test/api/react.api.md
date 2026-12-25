@@ -1952,6 +1952,8 @@ interface FieldSensitivity {
     // (undocumented)
     readonly aggregatable?: boolean;
     // (undocumented)
+    readonly aggregationFilterable?: boolean;
+    // (undocumented)
     readonly comparable: boolean;
     // (undocumented)
     readonly level: string;

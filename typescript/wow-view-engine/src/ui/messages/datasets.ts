@@ -78,7 +78,5 @@ export const datasetMessages = {
   'label.dataset.access.scoped-and-masked-one':
     'Showing data within your access scope; 1 sensitive field is masked.',
   'label.dataset.access.masked-column': 'Masked column: {column}',
-  'label.dataset.access.join-mask':
-    'Related {source} columns masked when outside your scope: {columns}',
   'dataset.read.failed': 'The datasets served could not be read: {reason}',
 } satisfies Record<string, string>;

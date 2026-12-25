@@ -17,6 +17,7 @@
  * `SensitiveSchemas.writeOnly` and the query reader tell it.
  */
 
+import { isNullAlternative, schemaPartsOf } from '@ahoo-wang/wow-client';
 import { type JsonSchema, isObject, schemaKey } from './document';
 
 /** A property's write-only mark, resolved: `mixed` when its alternatives disagree. */
@@ -68,16 +69,6 @@ function markOf(
   return marks.size === 1 ? [...marks][0] : 'mixed';
 }
 
-/** Whether `node` is a null alternative by its `type`: `null`, or a list that names `null` alone. */
-export function isNullAlternative(node: unknown): boolean {
-  if (!isObject(node)) return false;
-  const type = node.type;
-  if (type === 'null') return true;
-  return (
-    Array.isArray(type) && type.length > 0 && type.every(it => it === 'null')
-  );
-}
-
 /**
  * The names of an object that are write-only: those a part of it marks. Its
  * parts are one object, as the reader merges them: its own `properties`, its
@@ -89,26 +80,11 @@ export function writeOnlyNames(
   seen: ReadonlySet<string> = new Set(),
   into: Set<string> = new Set(),
 ): Set<string> {
-  if (!isObject(schema)) return into;
-  if (isObject(schema.properties)) {
-    for (const [name, property] of Object.entries(schema.properties)) {
+  for (const part of schemaPartsOf(schema, definitionOf, new Set(seen))) {
+    if (!isObject(part.properties)) continue;
+    for (const [name, property] of Object.entries(part.properties)) {
       if (isWriteOnly(property, definitionOf)) into.add(name);
     }
-  }
-  if (Array.isArray(schema.allOf)) {
-    for (const part of schema.allOf) {
-      writeOnlyNames(part, definitionOf, seen, into);
-    }
-  }
-  const key =
-    typeof schema.$ref === 'string' ? schemaKey(schema.$ref) : undefined;
-  if (key !== undefined && !seen.has(key)) {
-    writeOnlyNames(
-      definitionOf(key),
-      definitionOf,
-      new Set([...seen, key]),
-      into,
-    );
   }
   return into;
 }
@@ -123,24 +99,9 @@ export function declaredNames(
   seen: ReadonlySet<string> = new Set(),
   into: Set<string> = new Set(),
 ): Set<string> {
-  if (!isObject(schema)) return into;
-  if (isObject(schema.properties)) {
-    Object.keys(schema.properties).forEach(name => into.add(name));
-  }
-  if (Array.isArray(schema.allOf)) {
-    for (const part of schema.allOf) {
-      declaredNames(part, definitionOf, seen, into);
-    }
-  }
-  const key =
-    typeof schema.$ref === 'string' ? schemaKey(schema.$ref) : undefined;
-  if (key !== undefined && !seen.has(key)) {
-    declaredNames(
-      definitionOf(key),
-      definitionOf,
-      new Set([...seen, key]),
-      into,
-    );
+  for (const part of schemaPartsOf(schema, definitionOf, new Set(seen))) {
+    if (!isObject(part.properties)) continue;
+    Object.keys(part.properties).forEach(name => into.add(name));
   }
   return into;
 }

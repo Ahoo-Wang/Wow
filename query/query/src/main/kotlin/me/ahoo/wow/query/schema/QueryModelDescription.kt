@@ -210,15 +210,7 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
                 ?.map { EnumValueDescriptor(it, value.enumDescriptions[it]) },
             title = value.title,
             description = value.description,
-            sensitivity = (value.maskRule?.level ?: field.protection?.takeUnless { value.kind == QueryValueKind.OBJECT })
-                ?.let { level ->
-                    SensitivityDescriptor(
-                        level = level,
-                        comparable = field.comparable,
-                        aggregatable = false,
-                        mask = value.maskRule?.mask?.let(::maskName),
-                    )
-                },
+            sensitivity = sensitivityOf(field),
             project = projectable,
             filter = FieldFilterDescriptor(effective.operators(allowExpensive)),
             sort = sortOf(field, keyset),
@@ -228,6 +220,20 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
             aliases = aliasesByField[field.logicalField].orEmpty(),
             exactNumber = exactNumberOf(field, semantic),
             group = dataset?.fieldGroups?.get(field.logicalField),
+        )
+    }
+
+    private fun sensitivityOf(field: QueryFieldSchema): SensitivityDescriptor? {
+        val value = field.value
+        val level = value.maskRule?.level
+            ?: field.protection?.takeUnless { value.kind == QueryValueKind.OBJECT }
+            ?: return null
+        return SensitivityDescriptor(
+            level = level,
+            comparable = field.comparable,
+            aggregationFilterable = field.aggregationFilterable,
+            aggregatable = false,
+            mask = value.maskRule?.mask?.let(::maskName),
         )
     }
 
@@ -289,6 +295,7 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
             kind = value.kind,
             nullable = value.nullable,
             semantic = value.sharedSemantic(),
+            sensitivity = sensitivityOf(field),
             filter = FieldFilterDescriptor(effective.operators(allowExpensive)),
             sort = sortOf(field, keyset),
             aggregate = aggregate(effective),

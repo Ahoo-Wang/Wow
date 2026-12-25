@@ -286,7 +286,7 @@ class EffectiveDataset private constructor(
         val mask = field.sensitivity?.mask?.takeIf { verdict.shown == ColumnVerdict.Shown.MASKED }
         return field.copy(
             enum = null,
-            sensitivity = SensitivityDescriptor(level, comparable = false, mask = mask),
+            sensitivity = SensitivityDescriptor(level, comparable = false, aggregationFilterable = false, mask = mask),
             filter = FieldFilterDescriptor(emptyList()),
             sort = FieldSortDescriptor(paged = false, cursor = false),
             aggregate = null,

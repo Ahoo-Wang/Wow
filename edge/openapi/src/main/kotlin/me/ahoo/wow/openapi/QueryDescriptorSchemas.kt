@@ -59,7 +59,6 @@ internal object QueryDescriptorSchemas {
     private const val DYNAMIC_FIELD_DESCRIPTOR = "wow.DynamicFieldDescriptor"
     private const val CONSTRAINT_DESCRIPTOR = "wow.ConstraintDescriptor"
     private const val SEMANTIC_METRIC_DESCRIPTOR = "wow.SemanticMetricDescriptor"
-    private const val DATASET_JOIN_MASK_DESCRIPTOR = "wow.DatasetJoinMaskDescriptor"
     private const val DATASET_ACCESS_DESCRIPTOR = "wow.DatasetAccessDescriptor"
     private const val QUERY_SEMANTIC_TYPE = "wow.QuerySemanticType"
     private const val QUERY_DEPRECATION = "wow.QueryDeprecation"
@@ -159,7 +158,6 @@ internal object QueryDescriptorSchemas {
         DYNAMIC_FIELD_DESCRIPTOR to dynamicFieldDescriptor(),
         CONSTRAINT_DESCRIPTOR to constraintDescriptor(),
         SEMANTIC_METRIC_DESCRIPTOR to semanticMetricDescriptor(),
-        DATASET_JOIN_MASK_DESCRIPTOR to datasetJoinMaskDescriptor(),
         DATASET_ACCESS_DESCRIPTOR to datasetAccessDescriptor(),
         QUERY_SEMANTIC_TYPE to querySemanticType(),
         QUERY_DEPRECATION to queryDeprecation(),
@@ -345,10 +343,11 @@ internal object QueryDescriptorSchemas {
         linkedMapOf(
             "level" to open(SENSITIVITY_LEVELS, "How much a sensitive field's raw value is protected."),
             "comparable" to BOOLEAN,
+            "aggregationFilterable" to BOOLEAN,
             "aggregatable" to BOOLEAN,
             "mask" to STRING,
         ),
-        listOf("level", "comparable"),
+        listOf("level", "comparable", "aggregationFilterable"),
     )
 
     private fun fieldFilterDescriptor(): Map<String, Any?> = objectSchema(
@@ -404,6 +403,7 @@ internal object QueryDescriptorSchemas {
             "kind" to open(VALUE_KINDS, "The structural kind of values under this map pattern."),
             "nullable" to BOOLEAN,
             "semantic" to schemaRef(QUERY_SEMANTIC_TYPE),
+            "sensitivity" to schemaRef(SENSITIVITY_DESCRIPTOR),
             "filter" to schemaRef(FIELD_FILTER_DESCRIPTOR),
             "sort" to schemaRef(FIELD_SORT_DESCRIPTOR),
             "aggregate" to schemaRef(FIELD_AGGREGATE_DESCRIPTOR),
@@ -526,21 +526,10 @@ internal object QueryDescriptorSchemas {
         "A predefined business metric (KPI) declared on a dataset.",
     )
 
-    private fun datasetJoinMaskDescriptor(): Map<String, Any?> = objectSchema(
-        linkedMapOf(
-            "source" to STRING,
-            "columns" to array(STRING),
-            "mode" to STRING,
-        ),
-        listOf("source", "columns"),
-        "Per-join conditional column masking summary.",
-    )
-
     private fun datasetAccessDescriptor(): Map<String, Any?> = objectSchema(
         linkedMapOf(
             "scoped" to BOOLEAN,
             "maskedColumns" to array(STRING),
-            "joinMasks" to array(schemaRef(DATASET_JOIN_MASK_DESCRIPTOR)),
         ),
         listOf("scoped"),
         "Caller-scoped row and column access summary for a dataset.",

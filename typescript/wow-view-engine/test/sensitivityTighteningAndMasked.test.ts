@@ -84,14 +84,14 @@ describe('monotonic sensitivity tightening (TB-1)', () => {
     });
   });
 
-  it('drops aggregatable: true when live descriptor omits aggregatable, and adopts unknown stricter levels', () => {
+  it('drops aggregatable: true when live descriptor omits aggregatable, and normalizes unknown or public live levels to confidential (L13)', () => {
     const def = ordersDefinition({
       fields: ordersDefinition().fields.map(field =>
         field.name === 'warehouse'
           ? {
               ...field,
               sensitivity: {
-                level: SensitivityLevel.CONFIDENTIAL,
+                level: SensitivityLevel.DISPLAY,
                 comparable: true,
                 aggregatable: true,
               },
@@ -117,8 +117,30 @@ describe('monotonic sensitivity tightening (TB-1)', () => {
     expect(
       definition.fields.find(f => f.name === 'warehouse')?.sensitivity,
     ).toEqual({
-      level: 'sealed',
+      level: SensitivityLevel.CONFIDENTIAL,
       comparable: false,
+    });
+
+    // A live server level spelled 'public' is unknown on the wire and reads as confidential, never below display.
+    const livePublic: QueryModelDescriptor = {
+      ...base,
+      fields: base.fields.map(entry =>
+        entry.path === 'warehouse'
+          ? describedField('warehouse', {
+              sensitivity: {
+                level: 'public',
+                comparable: true,
+              },
+            })
+          : entry,
+      ),
+    };
+    const { definition: narrowedPublic } = narrow(def, livePublic);
+    expect(
+      narrowedPublic.fields.find(f => f.name === 'warehouse')?.sensitivity,
+    ).toEqual({
+      level: SensitivityLevel.CONFIDENTIAL,
+      comparable: true,
     });
   });
 
@@ -236,15 +258,9 @@ describe('fail-closed sensitivity withholding and masking (TB-2)', () => {
     expect(
       isMaskedField(fieldOf(), { scoped: false, maskedColumns: ['contact'] }),
     ).toBe(true);
-    expect(
-      isMaskedField(fieldOf(), {
-        scoped: false,
-        joinMasks: [{ source: 'crm.c', columns: ['contact'] }],
-      }),
-    ).toBe(true);
   });
 
-  it('refuses metric filters on sensitive fields unless aggregatable === true', () => {
+  it('refuses metric filters on sensitive fields unless aggregationFilterable === true or aggregatable === true', () => {
     const scopeOf = (field: FieldDefinition) => ({
       aggregations: new Map(),
       fields: new Map([[field.name, field]]),
@@ -306,6 +322,47 @@ describe('fail-closed sensitivity withholding and masking (TB-2)', () => {
             comparable: true,
             aggregatable: true,
           } as never),
+        ),
+        'contact',
+      ),
+    ).toBe(false);
+    expect(
+      allowsMetricFilterField(
+        undefined,
+        scopeOf(
+          fieldOf({
+            level: SensitivityLevel.DISPLAY,
+            comparable: true,
+            aggregationFilterable: true,
+            aggregatable: false,
+          }),
+        ),
+        'contact',
+      ),
+    ).toBe(true);
+    expect(
+      allowsMetricFilterField(
+        undefined,
+        scopeOf(
+          fieldOf({
+            level: SensitivityLevel.DISPLAY,
+            comparable: true,
+            aggregationFilterable: false,
+            aggregatable: false,
+          }),
+        ),
+        'contact',
+      ),
+    ).toBe(false);
+    expect(
+      allowsMetricFilterField(
+        undefined,
+        scopeOf(
+          fieldOf({
+            level: SensitivityLevel.CONFIDENTIAL,
+            comparable: true,
+            aggregationFilterable: true,
+          }),
         ),
         'contact',
       ),
@@ -622,23 +679,14 @@ describe('fail-closed sensitivity withholding and masking (TB-2)', () => {
   });
 });
 
-describe('maskedColumnsOf union helper (D8)', () => {
-  it('deduplicates direct maskedColumns and joinMasks columns', () => {
+describe('maskedColumnsOf helper (D8)', () => {
+  it('deduplicates maskedColumns', () => {
     const access = {
       scoped: true,
-      maskedColumns: ['phone', 'email'],
-      joinMasks: [
-        { source: 'crm.customer', columns: ['email', 'tax_id'] },
-        { source: 'crm.org', columns: ['tax_id', 'bank_no'] },
-      ],
+      maskedColumns: ['phone', 'email', 'email', 'tax_id'],
     };
-    expect([...maskedColumnsOf(access)]).toEqual([
-      'phone',
-      'email',
-      'tax_id',
-      'bank_no',
-    ]);
+    expect([...maskedColumnsOf(access)]).toEqual(['phone', 'email', 'tax_id']);
     expect(maskedColumnsOf(undefined).size).toBe(0);
-    expect(datasetMaskedCount(ordersDefinition({ access }))).toBe(4);
+    expect(datasetMaskedCount(ordersDefinition({ access }))).toBe(3);
   });
 });

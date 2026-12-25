@@ -228,7 +228,7 @@ Capabilities left open follow the source at run time (a phrase search on Elastic
 
 ## Protected, deprecated, missing
 
-- A field with `sensitivity` never becomes a dimension, a metric input, an expression operand or a metric filter; a confidential one (`comparable: false`) takes no condition and no sort. The engine enforces both. Decide whether it appears at all; show a masked value only when the audience must, and never add a derived field or condition that reveals it.
+- A field with `sensitivity` never becomes a dimension, a metric input or an expression operand, and becomes a metric filter only when `sensitivity.aggregationFilterable: true` (a `DISPLAY` field with both `comparable` and `aggregationFilterable` enabled by the server); a confidential one (`comparable: false`) takes no condition and no sort. The engine enforces both. Decide whether it appears at all; show a masked value only when the audience must, and never add a derived field or condition that reveals it.
 - A field with `deprecated` is replaced by the path its message names. Keep one only with `deprecated: { message: '…why…' }` and flag it in the report.
 - An alias in the descriptor is not a path: write the canonical `path`.
 

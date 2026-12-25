@@ -267,7 +267,7 @@ export async function loadAssistantTools(
 客户端机制负责让助手少犯错，**真正的权限边界永远在 Wow 服务端**。每次请求都携带宿主 Fetcher 的调用方凭据，租户、所有者、空间与 `AccessPolicy` 均由服务端裁决。
 
 - **防御提示词注入：** 协议工具入参不接受任何认证头、`Wow-Scope`、`Wow-Space` 或租户覆盖参数；返回业务数据的工具结果附带数据边界提示，防止把备注或工单内容当成指令执行；写进仪表盘的链接默认仅限同源应用路径，外域来源必须在 `allowedContentOrigins` 中显式放行。
-- **敏感字段隐去：** 视图工具复用视图引擎的 `isWithheldField` 判定敏感字段并隐去其值（与看板禁用敏感泳道同一规则）；`wow_query` 与 `wow_aggregate` 会在发出前直接拒绝在不可比较或不可聚合的敏感字段上筛选、排序或分组。
+- **敏感字段隐去：** 视图工具复用视图引擎的 `isWithheldField` 判定敏感字段并隐去其值（与看板禁用敏感泳道同一规则）；`wow_query` 与 `wow_aggregate` 会在发出前直接拒绝在不可比较或不可聚合的敏感字段（含动态映射敏感模式，以及聚合过滤中 `sensitivity.aggregationFilterable` 不为 `true` 的字段）上筛选、排序或分组。
 - **字节预算内返回完整 JSON：** 只读工具内置输出预算（默认 24 KB，可通过 `maxOutputBytes` 调整），超限时主动收缩行数并标记 `outputTruncated: true`，避免宿主粗暴截断产生半截 JSON。
 - **结构化错误而非抛异常：** 参数或能力不合规时返回错误码、问题路径与可用字段提示，让模型下一轮自行修正，不破坏用户当前界面状态。
 

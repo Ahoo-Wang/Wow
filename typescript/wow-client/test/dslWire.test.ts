@@ -409,6 +409,8 @@ const DESCRIPTOR_HELPERS = new Set([
   'doubleHolds',
   'finiteNumberOf',
   'isExactNumberText',
+  'fieldLookupOf',
+  'resolveModelField',
 ]);
 
 /** Every builder name the `/dsl` entry offers, as `CASES` spells it. */

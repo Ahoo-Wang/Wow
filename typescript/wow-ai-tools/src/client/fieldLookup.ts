@@ -12,10 +12,8 @@
  */
 
 import {
-  type DynamicFieldDescriptor,
-  type FieldAggregateDescriptor,
-  type FieldDescriptor,
-  type QueryModelDescriptor,
+  type FieldLookup,
+  type ModelField,
   QueryValueKind,
   QueryValueTypes,
   type SensitivityDescriptor,
@@ -30,13 +28,38 @@ export function isNonBlankString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-/** Lookup index built from a {@link QueryModelDescriptor}'s declared fields, aliases, and masked columns. */
-export interface FieldLookup {
-  resolve(path: string, scope?: string): FieldDescriptor | undefined;
-  isMasked(path: string, scope?: string): boolean;
+/**
+ * Qualifies a field `path` written inside element `scope` into its full logical
+ * path (matching Kotlin `QueryField.absoluteTo`).
+ */
+export function scopedFieldPath(path: string, scope?: string): string {
+  if (scope === undefined) return path;
+  return path.startsWith(`${scope}.`) ? path : `${scope}.${path}`;
 }
 
-const KEY_SEGMENT = '{key}';
+/**
+ * Resolves `path` in exact element `scope` (`undefined` for root) without
+ * falling back to root fields when `scope` is supplied.
+ */
+export function resolveScopedField(
+  lookup: FieldLookup,
+  path: string,
+  scope?: string,
+): ModelField | undefined {
+  return lookup.resolve(scopedFieldPath(path, scope), scope);
+}
+
+/**
+ * Whether `path` in `scope` (or an enclosing ancestor) is masked by
+ * `access.maskedColumns`.
+ */
+export function isScopedMasked(
+  lookup: FieldLookup,
+  path: string,
+  scope?: string,
+): boolean {
+  return lookup.isMasked(scopedFieldPath(path, scope));
+}
 
 /**
  * Whether `sensitivity` is confidential under the fail-closed rule: any
@@ -68,9 +91,28 @@ export function isSensitivityComparable(
 }
 
 /**
- * Whether `sensitivity` admits aggregation (grouping, metrics, metric
- * filters): refused unless `aggregatable === true` and the fail-closed level
- * is not `confidential`.
+ * Whether `sensitivity` admits raw-value comparison inside an aggregation
+ * filter (root, element, or metric filter): refused unless the fail-closed
+ * level is `'display'`, `comparable === true`, and either
+ * `aggregationFilterable === true` or `aggregatable === true` (absent
+ * `aggregationFilterable` counts as `false`).
+ */
+export function isSensitivityAggregationFilterable(
+  sensitivity: SensitivityDescriptor | undefined,
+): boolean {
+  if (sensitivity === undefined) return true;
+  return (
+    sensitivityLevelOf(sensitivity.level) === SensitivityLevel.DISPLAY &&
+    sensitivity.comparable === true &&
+    (sensitivity.aggregationFilterable === true ||
+      sensitivity.aggregatable === true)
+  );
+}
+
+/**
+ * Whether `sensitivity` admits aggregation (grouping, metrics, orderBy):
+ * refused unless `aggregatable === true` and the fail-closed level is not
+ * `confidential`.
  */
 export function isSensitivityAggregatable(
   sensitivity: SensitivityDescriptor | undefined,
@@ -80,235 +122,6 @@ export function isSensitivityAggregatable(
     sensitivity.aggregatable === true &&
     sensitivityLevelOf(sensitivity.level) === SensitivityLevel.DISPLAY
   );
-}
-
-function matchAliasPrefix(
-  field: string,
-  aliases: ReadonlyMap<string, string>,
-  used: ReadonlySet<string> | undefined,
-): { readonly key: string; readonly next: string } | undefined {
-  if (!used?.has(field)) {
-    const direct = aliases.get(field);
-    if (direct !== undefined) return { key: field, next: direct };
-  }
-  let end = field.lastIndexOf('.');
-  while (end > 0) {
-    const prefix = field.slice(0, end);
-    if (!used?.has(prefix)) {
-      const target = aliases.get(prefix);
-      if (target !== undefined) {
-        return { key: prefix, next: `${target}${field.slice(end)}` };
-      }
-    }
-    end = field.lastIndexOf('.', end - 1);
-  }
-  return undefined;
-}
-
-function canonicalizePath(
-  path: string,
-  aliases: ReadonlyMap<string, string>,
-): string {
-  if (aliases.size === 0) return path;
-  let current = path;
-  let used: Set<string> | undefined;
-  for (;;) {
-    const matched = matchAliasPrefix(current, aliases, used);
-    if (!matched) return current;
-    used ??= new Set();
-    used.add(matched.key);
-    current = matched.next;
-  }
-}
-
-function matchesDynamicPattern(
-  pattern: string,
-  path: string,
-  excluded: readonly (readonly string[])[] | undefined,
-): boolean {
-  const want = pattern.split('.');
-  const have = path.split('.');
-  if (want.length !== have.length) return false;
-  let slot = 0;
-  for (let i = 0; i < want.length; i += 1) {
-    if (want[i] === KEY_SEGMENT) {
-      const slotExcluded = excluded?.[slot];
-      slot += 1;
-      if (slotExcluded?.includes(have[i])) return false;
-    } else if (want[i] !== have[i]) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function toDynamicFieldDescriptor(
-  path: string,
-  matched: readonly DynamicFieldDescriptor[],
-): FieldDescriptor {
-  const first = matched[0];
-  if (matched.length === 1) {
-    return {
-      path,
-      types: first.types,
-      kind: first.kind,
-      nullable: first.nullable,
-      ...(first.semantic ? { semantic: first.semantic } : {}),
-      project: true,
-      filter: first.filter,
-      sort: first.sort,
-      ...(first.aggregate ? { aggregate: first.aggregate } : {}),
-      aliases: [],
-    };
-  }
-  const rest = matched.slice(1);
-  const firstSem = first.semantic ? JSON.stringify(first.semantic) : '';
-  const semantic =
-    firstSem &&
-    rest.every(e => e.semantic && JSON.stringify(e.semantic) === firstSem)
-      ? first.semantic
-      : undefined;
-  const agg0 = first.aggregate;
-  const aggregate: FieldAggregateDescriptor | undefined =
-    agg0 && rest.every(e => e.aggregate)
-      ? {
-          groups: agg0.groups.filter(g =>
-            rest.every(e => e.aggregate!.groups.includes(g)),
-          ),
-          functions: agg0.functions.filter(f =>
-            rest.every(e => e.aggregate!.functions.includes(f)),
-          ),
-          missingKey: matched.every(e => e.aggregate!.missingKey),
-          distinctCount: matched.every(e => e.aggregate!.distinctCount),
-          percentile: matched.every(e => e.aggregate!.percentile),
-          any: matched.every(e => e.aggregate!.any),
-          firstLast: matched.every(e => e.aggregate!.firstLast),
-          expressionInput: matched.every(e => e.aggregate!.expressionInput),
-          inMetricFilter: matched.every(e => e.aggregate!.inMetricFilter),
-        }
-      : undefined;
-  return {
-    path,
-    types: [...new Set(matched.flatMap(e => e.types))],
-    kind: rest.every(e => e.kind === first.kind)
-      ? first.kind
-      : QueryValueKind.UNKNOWN,
-    nullable: matched.some(e => e.nullable),
-    ...(semantic ? { semantic } : {}),
-    project: true,
-    filter: {
-      operators: [...new Set(matched.flatMap(e => e.filter.operators))],
-    },
-    sort: {
-      paged: matched.every(e => e.sort.paged),
-      cursor: matched.every(e => e.sort.cursor),
-    },
-    ...(aggregate ? { aggregate } : {}),
-    aliases: [],
-  };
-}
-
-function hasPathOrAncestor(path: string, set: ReadonlySet<string>): boolean {
-  if (set.has(path)) return true;
-  let end = path.lastIndexOf('.');
-  while (end > 0) {
-    if (set.has(path.slice(0, end))) return true;
-    end = path.lastIndexOf('.', end - 1);
-  }
-  return false;
-}
-
-/**
- * Builds a field lookup table resolving canonical paths, direct and enclosing
- * prefix aliases, dynamic `{key}` patterns (respecting `excludedKeys`), and
- * masked columns (including ancestor paths).
- */
-export function buildFieldLookup(
-  descriptor: QueryModelDescriptor,
-): FieldLookup {
-  const byPath = new Map<string, FieldDescriptor>();
-  const aliases = new Map<string, string>();
-  const dynamic = descriptor.dynamic ?? [];
-  const masked = new Set<string>(descriptor.access?.maskedColumns ?? []);
-
-  for (const field of descriptor.fields) {
-    byPath.set(field.path, field);
-    for (const alias of field.aliases) {
-      byPath.set(alias, field);
-      aliases.set(alias, field.path);
-    }
-  }
-  for (const col of descriptor.access?.maskedColumns ?? []) {
-    const canonical = canonicalizePath(col, aliases);
-    if (canonical !== col) masked.add(canonical);
-  }
-  for (const field of descriptor.fields) {
-    if (
-      hasPathOrAncestor(field.path, masked) ||
-      field.aliases.some(alias => hasPathOrAncestor(alias, masked))
-    ) {
-      masked.add(field.path);
-      for (const alias of field.aliases) {
-        masked.add(alias);
-      }
-    }
-  }
-
-  const ancestorSensitivity = (
-    canonical: string,
-  ): SensitivityDescriptor | undefined => {
-    let end = canonical.lastIndexOf('.');
-    while (end > 0) {
-      const ancestor = byPath.get(canonical.slice(0, end));
-      if (ancestor?.sensitivity !== undefined) return ancestor.sensitivity;
-      end = canonical.lastIndexOf('.', end - 1);
-    }
-    return undefined;
-  };
-
-  const resolveDynamic = (canonical: string): FieldDescriptor | undefined => {
-    if (dynamic.length === 0) return undefined;
-    const matched = dynamic.filter(entry =>
-      matchesDynamicPattern(entry.pattern, canonical, entry.excludedKeys),
-    );
-    if (matched.length === 0) return undefined;
-    const desc = toDynamicFieldDescriptor(canonical, matched);
-    const inherited = ancestorSensitivity(canonical);
-    return inherited === undefined ? desc : { ...desc, sensitivity: inherited };
-  };
-
-  const resolveCandidate = (candidate: string): FieldDescriptor | undefined => {
-    const direct = byPath.get(candidate);
-    if (direct !== undefined) return direct;
-    const canonical = canonicalizePath(candidate, aliases);
-    if (canonical !== candidate) {
-      const aliased = byPath.get(canonical);
-      if (aliased !== undefined) return aliased;
-    }
-    return resolveDynamic(canonical);
-  };
-
-  const isCandidateMasked = (candidate: string): boolean => {
-    if (hasPathOrAncestor(candidate, masked)) return true;
-    const canonical = canonicalizePath(candidate, aliases);
-    return canonical !== candidate && hasPathOrAncestor(canonical, masked);
-  };
-
-  return {
-    resolve(path: string, scope?: string): FieldDescriptor | undefined {
-      if (scope !== undefined) {
-        const scoped = resolveCandidate(`${scope}.${path}`);
-        if (scoped !== undefined) return scoped;
-      }
-      return resolveCandidate(path);
-    },
-    isMasked(path: string, scope?: string): boolean {
-      if (scope !== undefined && isCandidateMasked(`${scope}.${path}`)) {
-        return true;
-      }
-      return isCandidateMasked(path);
-    },
-  };
 }
 
 /** Recursively collects all field paths referenced by an `AggregationExpression`. */
@@ -334,7 +147,7 @@ export function collectExpressionFields(expr: unknown, out: string[]): void {
  * `descriptor.elements`, or a union with `aggregate.inMetricFilter === false`.
  */
 export function isArrayField(
-  field: FieldDescriptor,
+  field: Pick<ModelField, 'path' | 'kind' | 'aggregate'>,
   elementPaths?: ReadonlySet<string>,
 ): boolean {
   if (field.kind === QueryValueKind.ARRAY) return true;
@@ -350,7 +163,7 @@ export function isArrayField(
  * field whose aggregate descriptor does not explicitly disallow `missingKey`).
  */
 export function supportsMissingKey(
-  field: FieldDescriptor,
+  field: Pick<ModelField, 'path' | 'kind' | 'types' | 'aggregate'>,
   elementPaths?: ReadonlySet<string>,
 ): boolean {
   if (field.aggregate?.missingKey === false) return false;
@@ -368,10 +181,10 @@ export function checkAggregatableField(
   lookup: FieldLookup,
   scope?: string,
 ): string | undefined {
-  if (lookup.isMasked(path, scope)) {
+  if (isScopedMasked(lookup, path, scope)) {
     return `Field "${path}" is masked by access policy and cannot be aggregated.`;
   }
-  const desc = lookup.resolve(path, scope);
+  const desc = resolveScopedField(lookup, path, scope);
   if (!desc) return undefined;
   if (!isSensitivityAggregatable(desc.sensitivity)) {
     return `Field "${path}" is protected (${desc.sensitivity!.level}) and cannot be aggregated.`;

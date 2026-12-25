@@ -1298,7 +1298,6 @@ label.dashboard.write-forbidden
 label.dashboard.write-in-flight
 label.dashboard.write-unsupported
 label.dashboard.wrong-kind
-label.dataset.access.join-mask
 label.dataset.access.masked
 label.dataset.access.masked-column
 label.dataset.access.masked-one

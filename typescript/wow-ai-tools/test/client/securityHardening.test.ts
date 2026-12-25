@@ -12,9 +12,12 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
-import { SensitivityLevel } from '@ahoo-wang/wow-client/dsl';
-import { FilterOperator } from '@ahoo-wang/wow-client/dsl';
+import {
+  fieldLookupOf,
+  FilterOperator,
+  type QueryModelDescriptor,
+  SensitivityLevel,
+} from '@ahoo-wang/wow-client/dsl';
 import { WowHeaders } from '@ahoo-wang/wow-client';
 import type { Manifest } from '@ahoo-wang/wow-client';
 import {
@@ -23,7 +26,6 @@ import {
 } from '../../src/client.js';
 import { createCatalogDiscoverTool } from '../../src/client/catalog.js';
 import {
-  buildFieldLookup,
   checkAggregatableField,
   validateFilterExpression,
   validateProjection,
@@ -298,7 +300,7 @@ describe('descriptorValidation security fixes (#9663 #3 & #4)', () => {
         ],
       },
     };
-    const lookup = buildFieldLookup(descriptor);
+    const lookup = fieldLookupOf(descriptor);
 
     // Undeclared masked column
     expect(checkAggregatableField('state.taxId', lookup)).toContain('masked');
@@ -315,7 +317,7 @@ describe('descriptorValidation security fixes (#9663 #3 & #4)', () => {
     ).toContain('masked');
     // Unmasked field still allowed (also cover descriptor with undefined access)
     expect(checkAggregatableField('state.status', lookup)).toBeUndefined();
-    const noAccessLookup = buildFieldLookup({
+    const noAccessLookup = fieldLookupOf({
       ...TEST_DESCRIPTOR,
       access: undefined,
     });
@@ -380,7 +382,7 @@ describe('descriptorValidation security fixes (#9663 #3 & #4)', () => {
         },
       ],
     };
-    const lookup = buildFieldLookup(descriptor);
+    const lookup = fieldLookupOf(descriptor);
 
     // 1. Empty operators: [] rejects filtering
     const emptyOpIssues = validateFilterExpression(

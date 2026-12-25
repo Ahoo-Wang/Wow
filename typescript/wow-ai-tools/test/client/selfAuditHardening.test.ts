@@ -12,13 +12,15 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
-import { FilterOperator } from '@ahoo-wang/wow-client/dsl';
+import {
+  fieldLookupOf,
+  FilterOperator,
+  type QueryModelDescriptor,
+} from '@ahoo-wang/wow-client/dsl';
 import type { ToolJsonValue } from '../../src/core/contract.js';
 import { WOW_AGGREGATE_PARAMETERS } from '../../src/client/aggregateSchema.js';
 import { validateAggregationInputs } from '../../src/client/aggregateValidation.js';
 import {
-  buildFieldLookup,
   buildFilterValidationFeedback,
   validateFilterExpression,
   validateProjection,
@@ -57,7 +59,7 @@ function problemResponse(
 }
 
 describe('wow-client tools self-audit hardening', () => {
-  const lookup = buildFieldLookup(TEST_DESCRIPTOR);
+  const lookup = fieldLookupOf(TEST_DESCRIPTOR);
 
   it('enforces essential JSON shape, node caps, and confidential/masked field preflight', () => {
     // Filter shape, logical operands, not, element-match, search, expression, confidential/masked

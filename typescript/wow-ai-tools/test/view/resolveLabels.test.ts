@@ -114,8 +114,7 @@ function makeCrmOrdersDef(
     ],
     access: {
       scoped: false,
-      maskedColumns: ['masked_owner_id'],
-      joinMasks: [{ source: 'crm.team', columns: ['join_masked_owner_id'] }],
+      maskedColumns: ['masked_owner_id', 'join_masked_owner_id'],
     },
     analysis: {
       count: true,

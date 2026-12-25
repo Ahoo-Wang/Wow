@@ -571,7 +571,7 @@ describe('DatasetWorkbench searchable DatasetSwitcher and back-to-plaza flow (#9
     ).toBeTruthy();
   });
 
-  it('supports controlled favorites, stored favorites hydration, controlled back-to-plaza, and joinMasks count', async () => {
+  it('supports controlled favorites, stored favorites hydration, controlled back-to-plaza, and maskedColumns count', async () => {
     const user = userEvent.setup();
     const onToggleFavorite = vi.fn();
     const onBackToPlaza = vi.fn();
@@ -579,11 +579,11 @@ describe('DatasetWorkbench searchable DatasetSwitcher and back-to-plaza flow (#9
     const joinMasked: DataViewDefinition = {
       ...ordersDefinition(),
       id: 'ops.join_masked',
-      title: '关联脱敏表',
+      title: '脱敏表',
       fields: [{ name: 'phone', label: '手机号', kind: 'string' }],
       access: {
         scoped: false,
-        joinMasks: [{ source: 'crm.customer', columns: ['phone'] }],
+        maskedColumns: ['phone'],
       },
     };
     engine.register({ definition: joinMasked, source: testSource() });
@@ -630,7 +630,7 @@ describe('DatasetWorkbench searchable DatasetSwitcher and back-to-plaza flow (#9
       within(joinCard).getByRole('button', { name: /查看口径说明/ }),
     );
     expect((await screen.findByRole('dialog')).textContent).toContain(
-      '口径说明 · 关联脱敏表',
+      '口径说明 · 脱敏表',
     );
     await user.keyboard('{Escape}');
     unmount();

@@ -21,6 +21,7 @@ import {
   AggregationGroupType,
   AggregationMetricType,
   DerivedExpressionType,
+  fieldLookupOf,
   FilterOperator,
   SensitivityLevel,
   WindowFunction,
@@ -36,7 +37,6 @@ import {
   buildEffectiveConfidentialPaths,
   validateAggregationInputs,
 } from '../../src/client/aggregateValidation.js';
-import { buildFieldLookup } from '../../src/client/descriptorValidation.js';
 import {
   confidentialPathsOf,
   REDACTED_VALUE,
@@ -508,7 +508,7 @@ describe('#9663 #3b: wow_aggregate redacts aliased sensitive/masked/derived fiel
         maskedColumns: ['state.status'],
       },
     });
-    const lookup = buildFieldLookup(descriptor);
+    const lookup = fieldLookupOf(descriptor);
     const baseConfidential = new Set<string>([
       ...confidentialPathsOf(descriptor),
       'state.items.sku',

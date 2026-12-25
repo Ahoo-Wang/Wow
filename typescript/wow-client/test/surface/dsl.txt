@@ -41,7 +41,6 @@ type  CursorQuery
 type  CursorQueryOptions
 value DEFAULT_PAGINATION
 type  DatasetAccessDescriptor
-type  DatasetJoinMaskDescriptor
 type  DateDiffAggregationExpression
 value DateDiffUnit
 type  DateHistogramAggregationGroup
@@ -75,6 +74,7 @@ type  FieldAggregateDescriptor
 type  FieldAggregationExpression
 type  FieldDescriptor
 type  FieldFilterDescriptor
+type  FieldLookup
 type  FieldPresenceFilter
 type  FieldSort
 type  FieldSortDescriptor
@@ -98,6 +98,7 @@ type  MatchFilter
 type  MetadataFilter
 type  MetadataValueFilter
 type  MetadataValuesFilter
+type  ModelField
 type  NowFilter
 type  NumericAggregationMetric
 type  NumericDecimal
@@ -161,6 +162,7 @@ value asc
 value cursorQuery
 value desc
 value doubleHolds
+value fieldLookupOf
 value filter
 value finiteNumberOf
 value isExactNumberText
@@ -168,5 +170,6 @@ value listQuery
 value pagedQuery
 value pagination
 value projection
+value resolveModelField
 value sensitivityLevelOf
 value singleQuery

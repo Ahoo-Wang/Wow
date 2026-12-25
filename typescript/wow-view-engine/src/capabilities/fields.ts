@@ -13,6 +13,8 @@
 
 import {
   QueryValueKind,
+  SensitivityLevel,
+  sensitivityLevelOf,
   type QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
 import {
@@ -494,11 +496,19 @@ function narrowSearch(
   // `hasIncomparableFields`.
   if (!declared || declared.length === 0) {
     if (scope !== undefined) return unavailable();
-    const hasIncomparable = context.descriptor.fields.some(
-      entry =>
-        describedField(context.descriptor, entry.path, entry.scope)
-          ?.comparable === false,
-    );
+    const hasIncomparable =
+      context.descriptor.fields.some(
+        entry =>
+          describedField(context.descriptor, entry.path, entry.scope)
+            ?.comparable === false,
+      ) ||
+      (context.descriptor.dynamic ?? []).some(
+        entry =>
+          entry.sensitivity !== undefined &&
+          (sensitivityLevelOf(entry.sensitivity.level) !==
+            SensitivityLevel.DISPLAY ||
+            entry.sensitivity.comparable !== true),
+      );
     return hasIncomparable ? unavailable() : next;
   }
   const kept = declared.filter(

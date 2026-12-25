@@ -14,6 +14,7 @@
 import {
   AggregationGroupType,
   AggregationMetricType,
+  fieldLookupOf,
   FilterOperator,
   QueryValueKind,
   QueryValueTypes,
@@ -29,7 +30,6 @@ import {
   validateAggregationAgainstDescriptor,
 } from '../../src/client/aggregateValidation.js';
 import {
-  buildFieldLookup,
   checkAggregatableField,
   sampleFilterableFields,
   sampleProjectableFields,
@@ -41,9 +41,13 @@ import {
 import { enrichClientError } from '../../src/client/errorHints.js';
 import {
   isConfidentialSensitivity,
+  isScopedMasked,
   isSensitivityAggregatable,
+  isSensitivityAggregationFilterable,
   isSensitivityComparable,
+  resolveScopedField,
 } from '../../src/client/fieldLookup.js';
+import { resolveManifestSchema } from '../../src/client/manifestSchema.js';
 import {
   confidentialPathsOf,
   readableMetrics,
@@ -127,22 +131,28 @@ describe('fail-closed sensitivity rule (TB-2)', () => {
         sensitivity: { level: 'regulated', comparable: false },
       }),
       field('state.contact.phone', { aliases: ['state.tel'] }),
-      field('state.joinedCol'),
+      field('state.items.card', {
+        scope: 'state.items',
+        sensitivity: {
+          level: SensitivityLevel.CONFIDENTIAL,
+          comparable: false,
+          aggregationFilterable: false,
+        },
+      }),
     ],
     access: {
       scoped: true,
       maskedColumns: ['state.contact'],
-      joinMasks: [{ source: 'crm.org', columns: ['state.joinedCol'] }],
     },
     metrics: [
       {
-        name: 'joined_count',
+        name: 'item_card_count',
         metric: {
           type: AggregationMetricType.COUNT,
           alias: 'n',
           filter: {
             op: FilterOperator.EQ,
-            field: 'state.joinedCol',
+            field: 'state.items.card',
             value: 'secret-val',
           },
         },
@@ -150,7 +160,7 @@ describe('fail-closed sensitivity rule (TB-2)', () => {
     ],
   });
 
-  const lookup = buildFieldLookup(descriptor);
+  const lookup = fieldLookupOf(descriptor);
 
   it('refuses unknown sensitivity levels in filter, search, sort, projection, and aggregation', () => {
     expect(
@@ -200,7 +210,7 @@ describe('fail-closed sensitivity rule (TB-2)', () => {
       ],
       access: undefined,
     });
-    const sealedOnlyLookup = buildFieldLookup(sealedOnlyDescriptor);
+    const sealedOnlyLookup = fieldLookupOf(sealedOnlyDescriptor);
     expect(
       validateFilterExpression(
         { op: FilterOperator.SEARCH, query: 'Ada' },
@@ -226,7 +236,7 @@ describe('fail-closed sensitivity rule (TB-2)', () => {
       fields: [field('state.name')],
       access: { scoped: true, maskedColumns: ['state.taxId'] },
     });
-    const maskedOnlyLookup = buildFieldLookup(maskedOnlyDescriptor);
+    const maskedOnlyLookup = fieldLookupOf(maskedOnlyDescriptor);
     expect(
       validateFilterExpression(
         { op: FilterOperator.SEARCH, query: 'Ada' },
@@ -259,7 +269,7 @@ describe('fail-closed sensitivity rule (TB-2)', () => {
       ],
       access: undefined,
     });
-    const missingLevelLookup = buildFieldLookup(missingLevelDescriptor);
+    const missingLevelLookup = fieldLookupOf(missingLevelDescriptor);
     expect(
       validateFilterExpression(
         { op: FilterOperator.EQ, field: 'state.opaque', value: 'x' },
@@ -283,7 +293,7 @@ describe('fail-closed sensitivity rule (TB-2)', () => {
       fields: [field('state.name')],
       access: undefined,
     });
-    const openLookup = buildFieldLookup(openDescriptor);
+    const openLookup = fieldLookupOf(openDescriptor);
     expect(
       validateFilterExpression(
         { op: FilterOperator.SEARCH, query: 'Ada' },
@@ -308,7 +318,7 @@ describe('fail-closed sensitivity rule (TB-2)', () => {
     expect(checkAggregatableField('state.name', lookup)).toBeUndefined();
   });
 
-  it('redacts unknown sensitivity levels and ancestor maskedColumns, while keeping joinMasks out of row redaction', () => {
+  it('redacts unknown sensitivity levels, ancestor maskedColumns, and scoped element fields via fieldAt', () => {
     const confidential = confidentialPathsOf(descriptor);
     expect(confidential.has('state.sealedCode')).toBe(true);
     expect(confidential.has('state.regulatedNote')).toBe(true);
@@ -316,9 +326,9 @@ describe('fail-closed sensitivity rule (TB-2)', () => {
     expect(confidential.has('state.contact.phone')).toBe(true);
     expect(confidential.has('state.tel')).toBe(true);
     expect(confidential.has('state.phone')).toBe(false);
-    expect(confidential.has('state.joinedCol')).toBe(false);
+    expect(confidential.has('state.items.card')).toBe(true);
 
-    // joinMasks is still withheld in metric conditions via withholdsOf.
+    // Element-scoped sensitive field items.card is still withheld in metric conditions via fieldAt.
     const metrics = readableMetrics(descriptor);
     expect(JSON.stringify(metrics)).not.toContain('secret-val');
     expect(JSON.stringify(metrics)).toContain('"withheld":true');
@@ -425,20 +435,29 @@ describe('FieldLookup dynamic patterns and enclosing prefix aliases (TB-5)', () 
     },
   });
 
-  const lookup = buildFieldLookup(descriptor);
+  const lookup = fieldLookupOf(descriptor);
 
-  it('resolves enclosing prefix aliases and chained aliases', () => {
-    expect(lookup.resolve('secret', 'state.lines')?.path).toBe(
+  it('resolves enclosing prefix aliases and chained aliases without leaking root fields into element scopes (L11)', () => {
+    expect(resolveScopedField(lookup, 'secret', 'state.lines')?.path).toBe(
       'state.items.secret',
     );
-    expect(lookup.resolve('code', 'state.lines')?.path).toBe('state.items.sku');
-    expect(lookup.resolve('state.lines.code')?.path).toBe('state.items.sku');
+    expect(resolveScopedField(lookup, 'code', 'state.lines')?.path).toBe(
+      'state.items.sku',
+    );
+    expect(lookup.fieldAt('state.lines.code')?.path).toBe('state.items.sku');
+    // Root field looked up inside an element scope returns undefined (never falls back to root)
+    expect(
+      resolveScopedField(lookup, 'state.attributes.color', 'state.items'),
+    ).toBeUndefined();
+    expect(
+      lookup.resolve('state.attributes.color', 'state.items'),
+    ).toBeUndefined();
   });
 
   it('resolves masked ancestor columns across aliases', () => {
     expect(lookup.isMasked('state.contact.phone')).toBe(true);
     expect(lookup.isMasked('state.oldContact.phone')).toBe(true);
-    expect(lookup.isMasked('phone', 'state.contact')).toBe(true);
+    expect(isScopedMasked(lookup, 'phone', 'state.contact')).toBe(true);
   });
 
   it('matches dynamic {key} patterns while respecting per-slot excludedKeys and aliased prefixes', () => {
@@ -544,7 +563,7 @@ describe('nested elements[] cumulative scope resolution (TB-3)', () => {
     ],
   });
 
-  const lookup = buildFieldLookup(nestedDescriptor);
+  const lookup = fieldLookupOf(nestedDescriptor);
 
   it('computes cumulative scopes step by step', () => {
     const elements = [{ path: 'state.orders' }, { path: 'items' }];
@@ -622,5 +641,143 @@ describe('nested elements[] cumulative scope resolution (TB-3)', () => {
     });
     expect(String(result(answer).message)).toContain('elements[1].filter');
     expect(String(result(answer).message)).toContain('protected');
+  });
+});
+
+describe('M4/M5 aggregationFilterable, dynamic sensitivity, and H5 nullable read-only schema', () => {
+  it('enforces aggregationFilterable on DISPLAY fields and dynamic sensitivity in aggregation filters', () => {
+    const desc = descriptorWith({
+      fields: [
+        field('state.phoneOff', {
+          sensitivity: {
+            level: SensitivityLevel.DISPLAY,
+            comparable: true,
+            aggregationFilterable: false,
+            aggregatable: false,
+          },
+        }),
+        field('state.phoneOn', {
+          sensitivity: {
+            level: SensitivityLevel.DISPLAY,
+            comparable: true,
+            aggregationFilterable: true,
+            aggregatable: false,
+          },
+        }),
+        field('state.secret', {
+          sensitivity: {
+            level: SensitivityLevel.CONFIDENTIAL,
+            comparable: false,
+            aggregationFilterable: false,
+            aggregatable: false,
+          },
+        }),
+      ],
+      dynamic: [
+        {
+          pattern: 'state.attrs.{key}',
+          types: [QueryValueTypes.STRING],
+          kind: QueryValueKind.SCALAR,
+          nullable: false,
+          sensitivity: {
+            level: SensitivityLevel.DISPLAY,
+            comparable: true,
+            aggregationFilterable: false,
+            aggregatable: false,
+            mask: 'full',
+          },
+          filter: { operators: [FilterOperator.EQ] },
+          sort: { paged: true, cursor: false },
+        },
+      ],
+    });
+    const lookup = fieldLookupOf(desc);
+
+    expect(
+      isSensitivityAggregationFilterable(
+        lookup.resolve('state.phoneOff')?.sensitivity,
+      ),
+    ).toBe(false);
+    expect(
+      isSensitivityAggregationFilterable(
+        lookup.resolve('state.phoneOn')?.sensitivity,
+      ),
+    ).toBe(true);
+
+    // Regular query allows DISPLAY comparable fields (both static and dynamic)
+    expect(
+      validateFilterExpression(
+        { op: FilterOperator.EQ, field: 'state.phoneOff', value: '1' },
+        desc,
+        lookup,
+      ),
+    ).toEqual([]);
+    expect(
+      validateFilterExpression(
+        { op: FilterOperator.EQ, field: 'state.attrs.k', value: '1' },
+        desc,
+        lookup,
+      ),
+    ).toEqual([]);
+
+    // Aggregation filters block DISPLAY when aggregationFilterable is false (static & dynamic)
+    expect(
+      validateFilterExpression(
+        { op: FilterOperator.EQ, field: 'state.phoneOff', value: '1' },
+        desc,
+        lookup,
+        undefined,
+        { aggregation: true },
+      ),
+    ).toEqual([
+      'Field "state.phoneOff" is protected (display) and cannot be filtered.',
+    ]);
+    expect(
+      validateFilterExpression(
+        { op: FilterOperator.EQ, field: 'state.attrs.k', value: '1' },
+        desc,
+        lookup,
+        undefined,
+        { aggregation: true },
+      ),
+    ).toEqual([
+      'Field "state.attrs.k" is protected (display) and cannot be filtered.',
+    ]);
+
+    // Aggregation filters allow DISPLAY when aggregationFilterable is true
+    expect(
+      validateFilterExpression(
+        { op: FilterOperator.EQ, field: 'state.phoneOn', value: '1' },
+        desc,
+        lookup,
+        undefined,
+        { aggregation: true },
+      ),
+    ).toEqual([]);
+  });
+
+  it('omits nullable anyOf/oneOf readOnly properties from required input fields (H5)', () => {
+    const defs = {
+      'a.ReadOnly': { type: 'string', readOnly: true },
+      'a.Cmd': {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          nullableComputed: {
+            anyOf: [{ $ref: '#/$defs/a.ReadOnly' }, { type: 'null' }],
+          },
+          oneOfComputed: {
+            oneOf: [{ type: 'string', readOnly: true }, { type: ['null'] }],
+          },
+        },
+        required: ['name', 'nullableComputed', 'oneOfComputed'],
+      },
+    };
+    const resolved = resolveManifestSchema(
+      { $ref: '#/$defs/a.Cmd' },
+      defs,
+      'input',
+    ) as Record<string, unknown>;
+    expect(resolved.required).toEqual(['name']);
   });
 });

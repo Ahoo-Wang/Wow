@@ -69,12 +69,6 @@ describe('an action on the entity a record names', () => {
   it.each([
     ['its tenant is masked', definition({ maskedColumns: ['tenant'] })],
     ['its id is masked', definition({ maskedColumns: ['customer'] })],
-    [
-      'its tenant is masked by a join',
-      definition({
-        joinMasks: [{ dataset: 'crm.customers', columns: ['tenant'] }],
-      } as never),
-    ],
     ['its tenant is never handed out', definition({}, { projectable: false })],
   ])('is refused with why where %s', (_what, masked) => {
     const over = actionsOver([block], { definition: masked })!;

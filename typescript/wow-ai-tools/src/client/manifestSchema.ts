@@ -11,10 +11,18 @@
  * limitations under the License.
  */
 
+import {
+  isComputed,
+  requiredInputNames,
+  schemaPartsOf,
+  type ManifestSchemaObject,
+} from '@ahoo-wang/wow-client';
 import { toToolJsonValue } from '../core/budget.js';
 import type { ToolJsonValue } from '../core/contract.js';
 import { ownValue, setOwnKey } from '../core/ownKeys.js';
 import { isPlainObject } from './descriptorValidation.js';
+
+export { isComputed, schemaPartsOf };
 
 /**
  * What this package knows of the dialect a Manifest's `$defs` are written in
@@ -25,11 +33,11 @@ import { isPlainObject } from './descriptorValidation.js';
 
 /** The definitions of a Manifest, by key. */
 export type ManifestDefinitions = Readonly<
-  Record<string, Readonly<Record<string, unknown>>>
+  Record<string, ManifestSchemaObject>
 >;
 
 /** A schema's own keywords, one part of what a value has to meet at its place. */
-export type SchemaPart = Readonly<Record<string, unknown>>;
+export type SchemaPart = ManifestSchemaObject;
 
 /** How a keyword holds the schemas it holds: one, a list, or one a name. */
 const SCHEMA_KEYWORDS: ReadonlyMap<string, 'one' | 'list' | 'named'> = new Map([
@@ -123,7 +131,7 @@ export function resolveManifestSchema(
   /** The `required` of `node`; none, as an input, when it asks a caller for nothing. */
   const askedOf = (node: SchemaPart, place: readonly SchemaPart[]): unknown => {
     if (direction === 'output') return node.required;
-    const asked = requiredOf(node, place, defs);
+    const asked = requiredInputNames(node, place, defs);
     return asked.length === 0 ? undefined : asked;
   };
 
@@ -176,72 +184,14 @@ export function heldSchemas(schema: SchemaPart): HeldSchema[] {
 }
 
 /**
- * What a value has to meet at the place of `schema`, taken apart: the
- * schema's own keywords, the definition it refers to, and each part of its
- * `allOf`, which all hold together. The keys met are added to `met`, and a
- * definition met already says nothing new.
- */
-export function schemaPartsOf(
-  schema: unknown,
-  defs: ManifestDefinitions,
-  met: Set<string> = new Set(),
-): SchemaPart[] {
-  if (!isPlainObject(schema)) return [];
-  const parts: SchemaPart[] = [schema];
-  const key = definitionKeyOf(schema);
-  if (key !== undefined && !met.has(key)) {
-    met.add(key);
-    parts.push(...schemaPartsOf(ownValue(defs, key), defs, met));
-  }
-  if (Array.isArray(schema.allOf)) {
-    for (const part of schema.allOf) {
-      parts.push(...schemaPartsOf(part, defs, met));
-    }
-  }
-  return parts;
-}
-
-/** Whether `property` is computed: written by the service, never read by it. */
-export function isComputed(
-  property: unknown,
-  defs: ManifestDefinitions,
-): boolean {
-  return schemaPartsOf(property, defs).some(part => part.readOnly === true);
-}
-
-/**
  * The names `part` requires of a caller, `place` being the parts that hold
- * together with it, itself among them. A computed property is none (D460):
- * one the part itself has so, or, where the part has none of the name, one
- * every other part that has it has so. A type id that a subtype computes
- * (`EXISTING_PROPERTY`) is asked for all the same, by the part beside the
- * subtype's own that gives it a constant; the subtype a value without a type
- * id is read as (`defaultImpl`) has no such `required`.
+ * together with it, itself among them. Delegates to
+ * `@ahoo-wang/wow-client`'s {@link requiredInputNames}.
  */
 export function requiredOf(
   part: SchemaPart,
   place: readonly SchemaPart[],
   defs: ManifestDefinitions,
-): unknown[] {
-  if (!Array.isArray(part.required)) return [];
-  const own = computedNames([part], defs);
-  const there = computedNames(place, defs);
-  return part.required.filter(name => !own.has(name) && !there.has(name));
-}
-
-/** The properties that every one of `parts` that has them says are computed. */
-function computedNames(
-  parts: readonly SchemaPart[],
-  defs: ManifestDefinitions,
-): ReadonlySet<unknown> {
-  const computed = new Set<unknown>();
-  const sent = new Set<unknown>();
-  for (const { properties } of parts) {
-    if (!isPlainObject(properties)) continue;
-    for (const [name, property] of Object.entries(properties)) {
-      (isComputed(property, defs) ? computed : sent).add(name);
-    }
-  }
-  for (const name of sent) computed.delete(name);
-  return computed;
+): string[] {
+  return requiredInputNames(part, place, defs);
 }
