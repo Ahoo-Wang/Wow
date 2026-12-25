@@ -25,6 +25,7 @@ import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.json.query.SnapshotFields
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotSaveDecision
 import me.ahoo.wow.spi.snapshot.SnapshotTag
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
@@ -107,8 +108,7 @@ internal object ElasticsearchSnapshotDocuments {
      */
     fun written(snapshot: SnapshotRecord, stored: ObjectNode? = null): ObjectNode = document(
         snapshot,
-        stored?.let(::staleVersionOf)?.takeIf { it > snapshot.version }
-            ?: snapshot.version.takeIf { snapshot.incomplete },
+        SnapshotSaveDecision.staleAfterWrite(stored?.let(::staleVersionOf), snapshot),
     )
 
     /** The document of [snapshot], marked stale at [staleVersion] when it is given. */

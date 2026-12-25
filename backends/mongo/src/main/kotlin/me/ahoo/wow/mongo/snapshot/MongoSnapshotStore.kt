@@ -55,6 +55,7 @@ import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.PendingSnapshots
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotSaveDecision
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
@@ -83,10 +84,12 @@ import kotlin.time.Duration
  * The state and the access attributes are BSON documents, so the snapshot can be queried in place as the default
  * read model; the
  * state's decimals are `Decimal128`, exact ([ExactBson]).
- * A save is one conditional upsert whose filter carries the version and state revision guard (`version < new`, the
- * stored `state_revision` not above the new one): no transaction, and concurrent saves leave the highest version (see
- * [conditionalUpsert]). A save refused for a higher state revision then marks the document stale (`stale_version`).
- * The claimed state revision of each collection is a document of [TABLES], keyed by the collection.
+ * A save tries one fast-path conditional upsert whose filter carries the unmarked, version, state revision, and epoch
+ * guard (`version < new`, `state_revision <= new`, `claim_epoch <= new`, no stale mark when complete): no transaction,
+ * and concurrent saves leave the highest version. Any marked, higher-epoch, or refused document settles with a
+ * linearizable head read, [SnapshotSaveDecision.decide], and one atomic 4-field head-CAS update.
+ * The claimed state revision of each collection is a document of [TABLES], keyed by the collection, read linearizably
+ * and updated by whole-record CAS.
  *
  * Calls run on [dispatcher], virtual threads by default. A failure of the database is a defect and is
  * thrown: a snapshot is a cache, so the caller may drop it and rebuild later.
@@ -199,7 +202,9 @@ class MongoSnapshotStore(
     override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome = dispatcher.mongo {
         require(snapshot.ref.type.context == context) { "${snapshot.ref} is not in context $context." }
         val snapshots = collectionOf(snapshot.ref.type.name) ?: return@mongo SnapshotSaveOutcome.Refused
-        MongoFailures.refusing("the snapshot of ${snapshot.ref}") { MongoSnapshotWrites.saveNow(snapshots, snapshot) }
+        MongoFailures.refusing("the snapshot of ${snapshot.ref}") {
+            MongoSnapshotWrites.saveNow(snapshots, tables.latest, snapshot)
+        }
     }
 
     /**
@@ -313,19 +318,17 @@ class MongoSnapshotStore(
         }
         written.forEach { index ->
             if (outcomes[index] == null && index !in again) {
-                outcomes[index] = if (batch[index].incomplete) {
-                    SnapshotSaveOutcome.WrittenPending
-                } else {
-                    SnapshotSaveOutcome.Written
-                }
+                outcomes[index] = SnapshotSaveDecision.decide(null, batch[index]).outcome
             }
         }
-        again.forEach { index -> outcomes[index] = alone(snapshots, batch[index]) }
+        again.forEach { index -> outcomes[index] = settleAlone(snapshots, batch[index]) }
     }
 
-    /** [snapshot] saved alone, as [save] saves it: one the store can never take fails alone, refused. */
-    private fun alone(snapshots: MongoCollection<Document>, snapshot: SnapshotRecord): SnapshotSaveOutcome = try {
-        MongoFailures.refusing("the snapshot of ${snapshot.ref}") { MongoSnapshotWrites.saveNow(snapshots, snapshot) }
+    /** Settles [snapshot] after its batch upsert missed (or a batch hit size limits): a value refusal fails alone. */
+    private fun settleAlone(snapshots: MongoCollection<Document>, snapshot: SnapshotRecord): SnapshotSaveOutcome = try {
+        MongoFailures.refusing("the snapshot of ${snapshot.ref}") {
+            MongoSnapshotWrites.settle(snapshots, tables.latest, snapshot)
+        }
     } catch (refused: StorageRefusedException) {
         SnapshotSaveOutcome.Failed(refused)
     }

@@ -23,6 +23,7 @@ import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoStoreProvider
 import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.mongo.MongoVerifiedFormats
+import me.ahoo.wow.mongo.snapshot.MongoSnapshotLatestReads
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotTables
 import me.ahoo.wow.query.backend.CachedQueryBindings
@@ -113,7 +114,7 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
         if (storeDdl.checks) return
         formats.check(MongoSnapshotStore.TABLES)
         val collection = collection(type.name)
-        if (MongoSnapshotTables.removedUnder(stores, collection)) {
+        if (MongoSnapshotTables.removedUnder(stores.getCollection(MongoSnapshotStore.TABLES), stores, collection)) {
             throw QueryDatasetUnavailableException.snapshotsRemoved(
                 type,
                 store,
@@ -124,6 +125,9 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
 
     /** The registry of the snapshot tables, its format checked before a query reads it under `ddl: none`. */
     private val formats = MongoVerifiedFormats(stores, MongoSnapshotStore.FORMAT, storeDdl)
+
+    /** Linearizable reads of snapshot table records before index management creates a collection. */
+    private val latest = MongoSnapshotLatestReads(stores)
 
     /** The `admin` database, whose `$currentOp` shows a build's progress and whose `killOp` ends a waiting one. */
     private val admin = client.getDatabase(ADMIN)
@@ -139,7 +143,8 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
             require(it.context == context) { "${it.collection} is not a snapshot collection of context $context." }
         }
         val collection = collection(aggregate)
-        if (MongoSnapshotTables.removedUnder(stores, collection)) return QueryIndexReport.NONE
+        val tableRecords = latest.of(stores.getCollection(MongoSnapshotStore.TABLES))
+        if (MongoSnapshotTables.removedUnder(tableRecords, stores, collection)) return QueryIndexReport.NONE
         return MongoQueryIndexManagement.manage(builds, admin, options.indexDdl, collection, indexes) {
             MongoSnapshotStore.ensure(stores, context, aggregate)
         }

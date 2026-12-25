@@ -77,6 +77,7 @@ class MongoSnapshotQueryIndexHandleTest {
             val listing = sent.first { it.name == "listIndexes" }
             record.readPreference.assert().isEqualTo(listing.readPreference)
             record.readPreference.assert().isNotEqualTo(ReadPreference.secondaryPreferred().name)
+            record.readConcern.assert().isEqualTo("linearizable")
             // Within the store's operation timeout, which bounds each call of its own.
             record.maxTimeMs.assert().isNotNull()
             checkNotNull(record.maxTimeMs).assert().isLessThanOrEqualTo(TIMEOUT.inWholeMilliseconds)

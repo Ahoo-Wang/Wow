@@ -14,6 +14,7 @@
 package me.ahoo.wow.mongo.snapshot
 
 import com.mongodb.MongoWriteException
+import com.mongodb.ReadConcern
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.Filters
@@ -22,6 +23,7 @@ import com.mongodb.client.model.ReturnDocument
 import com.mongodb.client.model.Updates
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.mongo.MongoTopology
 import me.ahoo.wow.mongo.MongoVerifiedFormats
 import me.ahoo.wow.mongo.anyClosing
 import me.ahoo.wow.mongo.isDuplicateKey
@@ -48,6 +50,20 @@ import kotlin.reflect.KClass
  * record and the field ([tableOf]). `removed`, which only a mark writes, is false until then, as the filters that
  * compare it (`removed != true`) read it.
  */
+/**
+ * Linearizable reads on a replica set or sharded cluster, falling back to plain primary reads on a standalone server
+ * (which answers no `readConcern: linearizable`). Topology is checked once via `hello`, matching `MongoReservationStore`.
+ */
+internal class MongoSnapshotLatestReads(private val database: MongoDatabase) {
+    private val standalone: Boolean by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        MongoTopology.standalone(database.runCommand(Document("hello", 1)))
+    }
+
+    /** [collection] with `readConcern: linearizable`, or [collection] itself on a standalone server. */
+    fun of(collection: MongoCollection<Document>): MongoCollection<Document> =
+        if (standalone) collection else collection.withReadConcern(ReadConcern.LINEARIZABLE)
+}
+
 internal class MongoSnapshotTables(
     private val database: MongoDatabase,
     private val ddl: Ddl,
@@ -59,6 +75,9 @@ internal class MongoSnapshotTables(
      * not exist yet is not.
      */
     val formats = MongoVerifiedFormats(database, FORMAT, ddl)
+
+    /** Linearizable reads of control records and contended snapshot heads (plain reads on standalone servers). */
+    val latest = MongoSnapshotLatestReads(database)
 
     /**
      * The registry, its format record claimed before this store first reads or writes it: a revision's claim may come
@@ -82,10 +101,11 @@ internal class MongoSnapshotTables(
      * so the checks end. One index listing a check, which the maintenance makes once a round.
      */
     fun checked(structure: String): SnapshotTable? {
-        var table = tables.find(Filters.eq(ID, structure)).first()?.let { tableOf(it, store) } ?: return null
+        val current = latest.of(tables)
+        var table = current.find(Filters.eq(ID, structure)).first()?.let { tableOf(it, store) } ?: return null
         while (!table.removed && ddl.checks && !indexed(database, structure)) {
             markRemoved(structure, table)?.let { return it }
-            val read = tables.find(Filters.eq(ID, structure)).first() ?: return null
+            val read = current.find(Filters.eq(ID, structure)).first() ?: return null
             val again = tableOf(read, store)
             check(again.removed || again.generation > table.generation) {
                 "The record $structure in $TABLES of the store $store does not take the mark of its missing " +
@@ -188,8 +208,12 @@ internal class MongoSnapshotTables(
          * snapshot collection beside the store asks it first, so that it does not create one again; so does a query
          * where no maintenance round looks for the index (`ddl: none`).
          */
-        fun removedUnder(database: MongoDatabase, structure: String): Boolean {
-            val record = database.getCollection(TABLES).find(Filters.eq(ID, structure)).first() ?: return false
+        fun removedUnder(
+            tables: MongoCollection<Document>,
+            database: MongoDatabase,
+            structure: String,
+        ): Boolean {
+            val record = tables.find(Filters.eq(ID, structure)).first() ?: return false
             return tableOf(record, store = null).removed || !indexed(database, structure)
         }
 

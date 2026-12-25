@@ -13,17 +13,18 @@
 
 package me.ahoo.wow.mongo.snapshot
 
+import com.mongodb.MongoWriteException
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.Filters
-import com.mongodb.client.model.FindOneAndUpdateOptions
-import com.mongodb.client.model.ReturnDocument
+import com.mongodb.client.model.UpdateOptions
 import com.mongodb.client.model.Updates
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.mongo.ExactBson
 import me.ahoo.wow.mongo.MongoAccess
 import me.ahoo.wow.mongo.MongoOperators
 import me.ahoo.wow.mongo.MongoRules
-import me.ahoo.wow.mongo.conditionalUpsert
+import me.ahoo.wow.mongo.isDuplicateKey
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.ACCESS
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.AGGREGATE_ID
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.CLAIM_EPOCH
@@ -46,8 +47,10 @@ import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.keyOf
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotSaveDecision
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotTag
+import me.ahoo.wow.spi.snapshot.StoredHead
 import org.bson.BsonArray
 import org.bson.BsonBoolean
 import org.bson.BsonDocument
@@ -60,97 +63,93 @@ import org.bson.Document
 import org.bson.conversions.Bson
 
 /**
- * The writes of a [MongoSnapshotStore]: a snapshot's guards and updates, for a save alone, a batch, and a tag-CAS
- * rewrite.
+ * The writes of a [MongoSnapshotStore]: a snapshot's guards and single-statement atomic updates for a save alone, a
+ * batch, and a tag-CAS rewrite.
  *
  * - **The update** is a modifier `$set` of every field a snapshot has ([fieldsOf]), so a value is always written as it
  *   is, whatever it reads like, and a field name holding dots or dollars too. An upsert's insert takes the key's
  *   fields from the filter's equalities, so the stored document is the same, field for field, however it was written.
- * - **The guard** ([guardOf]): the key, the key's two fields (the shard key of a sharded collection), a lower stored
- *   version, of the same or a lower state revision. A write of an older or the same version matches nothing.
- * - **A batch's guard** ([unmarkedGuardOf]) adds that the stored `claim_epoch` is not above the incoming epoch
- *   (treating missing `claim_epoch` as 0 via `$not: {$gt: epoch}`) and, for a complete snapshot, that the document
- *   carries no stale mark, so that one update both writes the snapshot and guarantees `Written`. Any marked, refused,
- *   or higher-epoch document meets the key on upsert and falls back to the per-row save, which distinguishes
- *   `Written`, `WrittenPending`, `Refused`, and `RefusedPending`.
+ * - **The fast-path guard** ([unmarkedGuardOf]) matches an unmarked (for complete saves), same-or-lower-epoch, lower-
+ *   version, non-higher-revision row in one atomic upsert. Any marked, refused, or higher-epoch row meets the key on
+ *   upsert and settles via [settle]: a linearizable head read, [SnapshotSaveDecision.decide], and one atomic 4-field
+ *   head-CAS update (or no write at all on [SnapshotSaveDecision.Keep]).
  * - **An incomplete snapshot** ([SnapshotRecord.incomplete]) is marked stale by its own update, whose `$max` keeps a
  *   mark of a higher version and needs no field of the document read.
  */
 internal object MongoSnapshotWrites {
-    private const val MAX_SAVE_ATTEMPTS = 8
+    private const val MAX_SAVE_ATTEMPTS = 128
+    private val UPSERT = UpdateOptions().upsert(true)
 
     /**
-     * Version- and epoch-guarded save of [snapshot] on [snapshots]: returns [SnapshotSaveOutcome.WrittenPending] when
-     * written with a non-null `stale_version`, [SnapshotSaveOutcome.Written] when written clean,
-     * [SnapshotSaveOutcome.RefusedPending] when refused and marked stale, and [SnapshotSaveOutcome.Refused] otherwise.
-     * Retries (bounded) if a concurrent rollback rewrite lowers `state_revision` between the save and refusal checks.
+     * Single-snapshot save of [snapshot] on [snapshots]: tries the one-round-trip [writeUnmarked] upsert first, and
+     * falls back to [settle] on any marked, higher-epoch, or refused row.
      */
-    fun saveNow(snapshots: MongoCollection<Document>, snapshot: SnapshotRecord): SnapshotSaveOutcome {
-        val update = updateOf(snapshot)
+    fun saveNow(
+        snapshots: MongoCollection<Document>,
+        latest: MongoSnapshotLatestReads,
+        snapshot: SnapshotRecord,
+    ): SnapshotSaveOutcome = writeUnmarked(snapshots, snapshot) ?: settle(snapshots, latest, snapshot)
+
+    /**
+     * Fast-path conditional upsert using [unmarkedGuardOf] and [updateOf]: returns the outcome when written, or null
+     * when an existing document did not match the guard (duplicate key on upsert).
+     */
+    fun writeUnmarked(snapshots: MongoCollection<Document>, snapshot: SnapshotRecord): SnapshotSaveOutcome? = try {
+        snapshots.updateOne(unmarkedGuardOf(snapshot), updateOf(snapshot), UPSERT)
+        SnapshotSaveDecision.decide(null, snapshot).outcome
+    } catch (failure: MongoWriteException) {
+        if (failure.isDuplicateKey()) null else throw failure
+    }
+
+    /**
+     * Settles [snapshot] after [writeUnmarked] (or a batch upsert) missed: reads the stored head linearizably, applies
+     * [SnapshotSaveDecision.decide], and commits the resulting write or stale mark in one atomic head-CAS update
+     * (bounded by [MAX_SAVE_ATTEMPTS] retries under contention).
+     */
+    fun settle(
+        snapshots: MongoCollection<Document>,
+        latest: MongoSnapshotLatestReads,
+        snapshot: SnapshotRecord,
+    ): SnapshotSaveOutcome {
+        val readable = latest.of(snapshots)
         repeat(MAX_SAVE_ATTEMPTS) {
-            var priorStale: Number? = null
-            var priorEpoch = 0
-            val written = conditionalUpsert { upsert ->
-                val before = snapshots.findOneAndUpdate(
-                    guardOf(snapshot),
-                    update,
-                    FindOneAndUpdateOptions().upsert(upsert)
-                        .projection(MongoSnapshotReads.BEFORE_SAVE_PROJECTION)
-                        .returnDocument(ReturnDocument.BEFORE),
-                )
-                priorStale = before?.get(STALE_VERSION) as Number?
-                priorEpoch = (before?.get(CLAIM_EPOCH) as Number?)?.toInt() ?: 0
-                before != null || upsert
-            }
-            if (written) {
-                return finishWrittenSave(snapshots, snapshot, priorStale, priorEpoch)
-            }
-            val before = snapshots.findOneAndUpdate(
-                MongoSnapshotReads.keyFilter(snapshot.ref),
-                markRefusedStalePipeline(snapshot),
-                FindOneAndUpdateOptions()
-                    .projection(MongoSnapshotReads.BEFORE_REFUSE_PROJECTION)
-                    .returnDocument(ReturnDocument.BEFORE),
-            ) ?: return@repeat
-            val version = (before[VERSION] as Number).toInt()
-            val revision = (before[STATE_REVISION] as Number).toInt()
-            if (version < snapshot.version && revision <= snapshot.stateRevision) {
-                return@repeat
-            }
-            val stale = before[STALE_VERSION] as Number?
-            val epoch = (before[CLAIM_EPOCH] as Number?)?.toInt() ?: 0
-            val marked = (version < snapshot.version && revision > snapshot.stateRevision) ||
-                stale != null ||
-                (snapshot.epoch > 0 && epoch < snapshot.epoch)
-            return if (marked) SnapshotSaveOutcome.RefusedPending else SnapshotSaveOutcome.Refused
+            settled(snapshots, readable, snapshot)?.let { return it }
+            writeUnmarked(snapshots, snapshot)?.let { return it }
         }
         throw StorageUnavailableException(
             "The snapshot save of ${snapshot.ref}@${snapshot.version} contended past $MAX_SAVE_ATTEMPTS attempts.",
         )
     }
 
-    private fun finishWrittenSave(
+    private fun settled(
         snapshots: MongoCollection<Document>,
+        readable: MongoCollection<Document>,
         snapshot: SnapshotRecord,
-        priorStale: Number?,
-        priorEpoch: Int,
-    ): SnapshotSaveOutcome {
-        if (snapshot.epoch < priorEpoch) {
-            if (!snapshot.incomplete && (priorStale == null || priorStale.toLong() < snapshot.version)) {
-                snapshots.updateOne(
-                    lowerEpochMarkGuardOf(snapshot),
-                    Updates.max(STALE_VERSION, snapshot.version),
-                )
+    ): SnapshotSaveOutcome? {
+        val head = readable.find(MongoSnapshotReads.keyFilter(snapshot.ref))
+            .projection(MongoSnapshotReads.HEAD_PROJECTION)
+            .first()
+            ?.let(MongoSnapshotReads::headOf)
+            ?: return null
+        return when (val decision = SnapshotSaveDecision.decide(head, snapshot)) {
+            is SnapshotSaveDecision.Write -> {
+                val matched = snapshots.updateOne(
+                    headFilter(snapshot.ref, head),
+                    writeOf(snapshot, decision.staleVersion),
+                ).matchedCount == 1L
+                decision.outcome.takeIf { matched }
             }
-            return SnapshotSaveOutcome.WrittenPending
+
+            is SnapshotSaveDecision.MarkStale -> {
+                val matched = snapshots.updateOne(
+                    headFilter(snapshot.ref, head),
+                    Updates.set(STALE_VERSION, decision.staleVersion),
+                ).matchedCount == 1L
+                decision.outcome.takeIf { matched }
+            }
+
+            is SnapshotSaveDecision.Keep -> decision.outcome
         }
-        if (snapshot.incomplete || (priorStale != null && priorStale.toLong() > snapshot.version)) {
-            return SnapshotSaveOutcome.WrittenPending
-        }
-        clearGuardOf(snapshot, priorStale)?.let {
-            snapshots.updateOne(it, Updates.unset(STALE_VERSION))
-        }
-        return SnapshotSaveOutcome.Written
     }
 
     /** The filter of [snapshot]'s save, as BSON. */
@@ -162,7 +161,7 @@ internal object MongoSnapshotWrites {
 
     /**
      * [guardOf] over a document whose `claim_epoch` is not above [snapshot]'s epoch (missing treated as 0), and that
-     * carries no stale mark when [snapshot] is complete: the filter of [snapshot]'s write in a batch.
+     * carries no stale mark when [snapshot] is complete: the filter of [snapshot]'s write in a batch or fast-path save.
      */
     fun unmarkedGuardOf(snapshot: SnapshotRecord): BsonDocument = guardOf(snapshot).also {
         it.append(CLAIM_EPOCH, BsonDocument("\$not", BsonDocument("\$gt", BsonInt32(snapshot.epoch))))
@@ -170,111 +169,43 @@ internal object MongoSnapshotWrites {
     }
 
     /**
-     * The filter of the write that clears the stale mark [marked] that [snapshot]'s write found, null when it leaves the
-     * mark: there was none, it is of a version above [snapshot]'s, or [snapshot] is incomplete and stays stale itself.
-     *
-     * It names [snapshot]'s own version, epoch, exact prior stale mark, and fingerprint, since another node may write
-     * or raise the mark between the two statements.
+     * The four-field head-CAS filter for a contended save: matches the exact `(version, state_revision, claim_epoch,
+     * stale_version)` of [head] (missing `claim_epoch` treated as 0; null `stale_version` matches null or missing).
      */
-    fun clearGuardOf(snapshot: SnapshotRecord, marked: Number?): Bson? =
-        if (marked == null || marked.toLong() > snapshot.version || snapshot.incomplete) {
-            null
-        } else {
-            BsonDocument(ID, keyOf(snapshot.ref))
-                .append(TENANT_ID, BsonString(snapshot.ref.tenantId))
-                .append(AGGREGATE_ID, BsonString(snapshot.ref.id))
-                .append(VERSION, BsonInt32(snapshot.version))
-                .append(CLAIM_EPOCH, BsonInt32(snapshot.epoch))
-                .append(STALE_VERSION, BsonInt32(marked.toInt()))
-                .append(SCHEMA_FINGERPRINT, BsonString(snapshot.schemaFingerprint))
-        }
-
-    /**
-     * The filter of the follow-up mark after a lower-epoch save replaced a higher-epoch row: pins the written
-     * `(version, claim_epoch)` so a concurrent rebuild or newer save is never marked stale.
-     */
-    fun lowerEpochMarkGuardOf(snapshot: SnapshotRecord): Bson = BsonDocument(ID, keyOf(snapshot.ref))
-        .append(TENANT_ID, BsonString(snapshot.ref.tenantId))
-        .append(AGGREGATE_ID, BsonString(snapshot.ref.id))
-        .append(VERSION, BsonInt32(snapshot.version))
-        .append(CLAIM_EPOCH, BsonInt32(snapshot.epoch))
-
-    /**
-     * Atomic conditional stale-mark pipeline after a save misses [guardOf]: raises `stale_version` to
-     * `max(stored.stale_version, stored.version, snapshot.version)` when the stored row has a higher state revision,
-     * already carries a stale mark, or (for a claimed writer) has a lower `claim_epoch`; otherwise leaves
-     * `stale_version` untouched (`$$REMOVE` when absent) so the caller can distinguish a clean `Refused` from a
-     * rollback-rewrite race where `guardOf` now matches.
-     */
-    fun markRefusedStalePipeline(snapshot: SnapshotRecord): List<Bson> {
-        val reasons = ArrayList<Document>(3)
-        reasons += Document(
-            "\$and",
-            listOf(
-                Document("\$lt", listOf("\$$VERSION", snapshot.version)),
-                Document("\$gt", listOf("\$$STATE_REVISION", snapshot.stateRevision)),
-            ),
-        )
-        reasons += Document(
-            "\$and",
-            listOf(
-                Document("\$gte", listOf("\$$VERSION", snapshot.version)),
-                Document("\$ne", listOf(Document("\$ifNull", listOf("\$$STALE_VERSION", null)), null)),
-            ),
-        )
-        if (snapshot.epoch > 0) {
-            reasons += Document(
-                "\$and",
-                listOf(
-                    Document("\$gte", listOf("\$$VERSION", snapshot.version)),
-                    Document("\$lt", listOf(Document("\$ifNull", listOf("\$$CLAIM_EPOCH", 0)), snapshot.epoch)),
-                ),
-            )
-        }
-        return listOf(
-            Document(
-                "\$set",
-                Document(
-                    STALE_VERSION,
-                    Document(
-                        "\$cond",
-                        listOf(
-                            Document("\$or", reasons),
-                            Document("\$max", listOf("\$$STALE_VERSION", "\$$VERSION", snapshot.version)),
-                            Document("\$ifNull", listOf("\$$STALE_VERSION", "\$\$REMOVE")),
-                        ),
-                    ),
-                ),
-            ),
-        )
-    }
+    fun headFilter(ref: AggregateRef, head: StoredHead): Bson = Filters.and(
+        MongoSnapshotReads.keyFilter(ref),
+        Filters.eq(VERSION, head.version),
+        Filters.eq(STATE_REVISION, head.stateRevision),
+        epochFilter(head.epoch),
+        staleFilter(head.staleVersion),
+    )
 
     /**
      * The four-field tag-CAS filter of [MongoSnapshotStore.rewrite]: matches the exact `(version, claim_epoch,
      * schema_fingerprint, stale_version)` of [before] (missing `claim_epoch` treated as 0).
      */
-    fun rewriteGuardOf(snapshot: SnapshotRecord, before: SnapshotTag): Bson {
-        val epochFilter = if (before.epoch == 0) {
-            Filters.or(Filters.eq(CLAIM_EPOCH, 0), Filters.exists(CLAIM_EPOCH, false))
-        } else {
-            Filters.eq(CLAIM_EPOCH, before.epoch)
-        }
-        val staleFilter = before.staleVersion?.let { Filters.eq(STALE_VERSION, it) }
-            ?: Filters.eq(STALE_VERSION, null)
-        return Filters.and(
-            MongoSnapshotReads.keyFilter(snapshot.ref),
-            Filters.eq(VERSION, before.version),
-            epochFilter,
-            Filters.eq(SCHEMA_FINGERPRINT, before.schemaFingerprint),
-            staleFilter,
-        )
+    fun rewriteGuardOf(snapshot: SnapshotRecord, before: SnapshotTag): Bson = Filters.and(
+        MongoSnapshotReads.keyFilter(snapshot.ref),
+        Filters.eq(VERSION, before.version),
+        epochFilter(before.epoch),
+        Filters.eq(SCHEMA_FINGERPRINT, before.schemaFingerprint),
+        staleFilter(before.staleVersion),
+    )
+
+    private fun epochFilter(epoch: Int): Bson = if (epoch == 0) {
+        Filters.or(Filters.eq(CLAIM_EPOCH, 0), Filters.exists(CLAIM_EPOCH, false))
+    } else {
+        Filters.eq(CLAIM_EPOCH, epoch)
     }
 
+    private fun staleFilter(staleVersion: Int?): Bson =
+        staleVersion?.let { Filters.eq(STALE_VERSION, it) } ?: Filters.eq(STALE_VERSION, null)
+
     /**
-     * The single-statement modifier update of [MongoSnapshotStore.rewrite]: sets all snapshot fields and atomically
-     * updates or clears `stale_version` from the known [before] tag.
+     * Single-statement modifier update writing [snapshot] and atomically setting [staleVersion] (or unsetting
+     * `stale_version` when [staleVersion] is null).
      */
-    fun rewriteUpdateOf(snapshot: SnapshotRecord, before: SnapshotTag): BsonDocument {
+    fun writeOf(snapshot: SnapshotRecord, staleVersion: Int?): BsonDocument {
         val nulls = nullsOf(snapshot.access)
         val set = fieldsOf(snapshot)
         val unset = BsonDocument()
@@ -283,15 +214,20 @@ internal object MongoSnapshotWrites {
         } else {
             set.append(ACCESS_NULL, BsonArray(nulls.map(::BsonString)))
         }
-        val nextStale = before.staleVersion?.takeIf { it > snapshot.version }
-            ?: snapshot.version.takeIf { snapshot.incomplete }
-        if (nextStale != null) {
-            set.append(STALE_VERSION, BsonInt32(nextStale))
-        } else if (before.staleVersion != null) {
+        if (staleVersion != null) {
+            set.append(STALE_VERSION, BsonInt32(staleVersion))
+        } else {
             unset.append(STALE_VERSION, BsonString(""))
         }
         return BsonDocument("\$set", set).also { if (!unset.isEmpty()) it.append("\$unset", unset) }
     }
+
+    /**
+     * The single-statement modifier update of [MongoSnapshotStore.rewrite]: sets all snapshot fields and atomically
+     * updates or clears `stale_version` from the known [before] tag.
+     */
+    fun rewriteUpdateOf(snapshot: SnapshotRecord, before: SnapshotTag): BsonDocument =
+        writeOf(snapshot, SnapshotSaveDecision.staleAfterWrite(before.staleVersion, snapshot))
 
     /**
      * The update of [snapshot]'s save: every field set to its value, plus [ACCESS_NULL] naming the declared access
