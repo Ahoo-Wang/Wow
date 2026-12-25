@@ -31,9 +31,14 @@ import java.util.Locale
  * Adapts [AccessResolveClient] (Layer 2 remote partial evaluation over `POST /wow/internal/access/resolve`) to
  * [DatasetAccessSourceResolver] for governed wide-table sources without a local policy or static Layer 1 IR.
  *
- * Strictly fail-closed: any transport, identity-forwarding, timeout, or upstream protocol error returns a denied
- * [SourceAccessDecision] carrying the refusal error code so `PRIMARY`/`INNER`/`RESTRICT` fail with `403` and
- * `LEFT + MASK_COLUMNS` masks the right-side columns to `NULL`, an array column to an empty array.
+ * Strictly fail-closed, and it says which of two it was:
+ *
+ * - **Denied**: the owning service denied the source in its answer, or refused the question for who asks it, a
+ *   `wow.auth.*` code other than `wow.auth.unavailable`, as this node does for a caller without an identity to send.
+ *   `PRIMARY`/`INNER`/`RESTRICT` refuse the query with that code; `LEFT + MASK_COLUMNS` masks the right-side columns
+ *   to `NULL`, an array column to an empty array.
+ * - **[Undecided][SourceAccessDecision.undecided]**: `wow.auth.unavailable` or any other failure to get an answer (no
+ *   node reached, a timeout, an answer that cannot be read). The whole query is refused with its code, whatever the join.
  */
 @InternalWowApi
 class RemoteDatasetAccessSourceResolver(
@@ -56,34 +61,29 @@ class RemoteDatasetAccessSourceResolver(
                 "Layer 2 access resolve failed closed for ${source.aggregate} (${operation.name}): " +
                     "[${ex.code}] ${ex.message}"
             }
-            return SourceAccessDecision(
-                authorized = false,
-                predicate = AccessPredicate.Denied,
-                denyCode = ex.code,
+            return denied(
+                ex.code,
+                undecided = ex.code == FrameworkCodes.AUTH_UNAVAILABLE || !ex.code.startsWith(AUTH_PREFIX),
             )
         }
-        if (resolved == null) {
-            return SourceAccessDecision(
-                authorized = false,
-                predicate = AccessPredicate.Denied,
-                denyCode = FrameworkCodes.PEER_UNAVAILABLE,
-            )
-        }
+        if (resolved == null) return denied(FrameworkCodes.PEER_UNAVAILABLE, undecided = true)
         return if (resolved.authorized) {
             SourceAccessDecision(
                 authorized = true,
                 predicate = resolved.predicate ?: AccessPredicate.Denied,
             )
         } else {
-            SourceAccessDecision(
-                authorized = false,
-                predicate = AccessPredicate.Denied,
-                denyCode = resolved.denyCode ?: FrameworkCodes.AUTH_FORBIDDEN,
-            )
+            val code = resolved.denyCode ?: FrameworkCodes.AUTH_FORBIDDEN
+            denied(code, undecided = code == FrameworkCodes.AUTH_UNAVAILABLE)
         }
     }
 
+    private fun denied(code: String, undecided: Boolean) =
+        SourceAccessDecision(false, AccessPredicate.Denied, denyCode = code, undecided = undecided)
+
     private companion object {
+        /** The codes of a refusal for who the caller is, not for want of an answer. */
+        const val AUTH_PREFIX = "wow.auth."
         val logger = KotlinLogging.logger {}
     }
 }

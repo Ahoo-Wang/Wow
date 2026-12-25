@@ -17,9 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.future.await
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -34,14 +33,15 @@ import tools.jackson.core.JacksonException
 import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
+import java.net.http.HttpConnectTimeoutException
+import java.net.http.HttpTimeoutException
 import java.security.MessageDigest
 import java.util.Collections
 import java.util.Locale
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -157,14 +157,16 @@ class AccessResolveException(
  * Layer 2 internal client for `POST /wow/internal/access/resolve` with a bounded short-TTL fail-closed cache keyed by
  * `callerDigest × aggregate × queryType × policyVersion`.
  *
- * - Evaluates distinct owning contexts concurrently.
+ * - Evaluates distinct owning contexts concurrently, each through the nodes of its service as every request to a peer
+ *   goes ([HttpTransport]): the next one in turn, on to another where one is not reached or refuses before handling, each
+ *   at most once, past one that went silent.
  * - Strictly refuses to send bare vouched (`Wow-Call`) or empty identity headers.
  * - Respects `ttlSeconds = 0` by bypassing caching and evicting any prior entry.
- * - Fails closed with [AccessResolveException] whenever an upstream is unreachable after cache miss/expiry.
+ * - Fails closed with [AccessResolveException] whenever no node of an upstream answers after cache miss/expiry.
  */
 @WowSpi
 class AccessResolveClient(
-    private val service: String,
+    service: String,
     private val endpoints: EndpointResolver,
     private val identityHeaders: suspend (Caller) -> Map<String, String>,
     private val httpClient: HttpClient = defaultHttpClient(),
@@ -186,10 +188,23 @@ class AccessResolveClient(
         val service: String?,
     )
 
-    private data class ResolvedEndpoint(
-        val base: URI,
-        val viaService: Boolean,
-    )
+    /**
+     * The nodes one question may go to, [listed] for the peer it [name]s, as its lookup found them; [unreachable] tells
+     * the resolver of that list to look again. The question carries them to the [transport] in its coroutine context.
+     */
+    private class Nodes(
+        val name: String,
+        val listed: List<URI>,
+        val unreachable: () -> Unit,
+    ) : AbstractCoroutineContextElement(Nodes) {
+        companion object Key : CoroutineContext.Key<Nodes>
+    }
+
+    /** What the [transport] asks for a peer's nodes: those of the question it sends ([Nodes]), and no others. */
+    private object QuestionNodes : EndpointResolver by EndpointResolver.NONE {
+        override suspend fun resolveAll(context: String, port: Port): List<URI> =
+            currentCoroutineContext()[Nodes]?.listed.orEmpty()
+    }
 
     private class CacheEntry(
         val result: AccessResolveResult,
@@ -204,6 +219,10 @@ class AccessResolveClient(
         require(!maxCacheTtl.isNegative()) { "maxCacheTtl must not be negative." }
         require(maxCacheEntries > 0) { "maxCacheEntries must be positive." }
     }
+
+    /** Asks each node at most once, without a retry: a query waits for the answer. Its silent nodes are its own. */
+    private val transport =
+        HttpTransport(QuestionNodes, ClientMode.Service(service), httpClient, requestTimeout, RetryPolicy.NONE)
 
     /**
      * Resolves access predicates for [requests] on behalf of [caller], returning cached results within TTL and
@@ -238,7 +257,7 @@ class AccessResolveClient(
         val byTarget = misses.groupBy { BatchKey(it.aggregate.context, it.service?.takeIf(String::isNotBlank)) }
         val fetched = coroutineScope {
             byTarget.map { (target, batch) ->
-                async { fetchBatch(target, batch, headers) }
+                async { fetchBatch(target, batch, caller, headers) }
             }.awaitAll()
         }
         val afterFetch = timeSource.markNow()
@@ -310,14 +329,13 @@ class AccessResolveClient(
         return headers
     }
 
-    @Suppress("ThrowsCount") // Each fail-closed transport/protocol refusal raises AccessResolveException.
     private suspend fun fetchBatch(
         target: BatchKey,
         batch: List<AccessResolveRequest>,
+        caller: Caller,
         headers: Map<String, String>,
     ): Pair<List<AccessResolveRequest>, Map<AggregateType, AccessResolveResult>> {
-        val resolved = resolveEndpoint(target)
-        val uri = URI.create("${resolved.base.toString().trimEnd('/')}$ACCESS_RESOLVE_PATH")
+        val nodes = nodesOf(target)
         val payload = WowJson.mapper.createObjectNode().apply {
             val array = putArray("requests")
             batch.forEach { req ->
@@ -326,150 +344,93 @@ class AccessResolveClient(
                     .put("queryType", req.queryType)
             }
         }
-        val builder = HttpRequest.newBuilder(uri)
-            .timeout(requestTimeout.toJavaDuration())
-            .header("Content-Type", "application/json")
-            .header(WowHeaders.SERVICE, service)
-            .POST(HttpRequest.BodyPublishers.ofByteArray(ClientJson.write(payload)))
-        headers.forEach { (name, value) -> builder.header(name, value) }
+        val request = PeerRequest(
+            context = nodes.name,
+            path = ACCESS_RESOLVE_PATH,
+            caller = caller,
+            call = null,
+            // A request's headers replace the transport's, which names this service: the caller's never name another.
+            headers = headers.filterKeys { !it.equals(WowHeaders.SERVICE, ignoreCase = true) },
+            body = ClientJson.write(payload),
+        )
+        // On real time, whatever dispatcher the caller runs on: the exchange is the network's.
+        val answer = withContext(Dispatchers.IO + nodes) { transport.exchange(request, Exchange.QUERY) }
+        return when (answer) {
+            is Answer.Ok -> batch to parseResults(answer.value, nodes.name)
+            is Answer.Problem -> throw refusalOf(answer.problem, nodes)
+        }
+    }
 
-        val (status, body) = exchange(builder.build(), uri, resolved, target)
-        if (status != HTTP_OK) {
+    /**
+     * How a question to [nodes] that ended as [problem] fails closed: by the code and status of the node that answered
+     * it, else, a failure the transport met itself, as `wow.peer.unavailable`. The resolver hears of a list that let the
+     * question down, but for a node that went silent beside others: they are asked from now on, and the list read again
+     * would bring it back among them ([SilentPeers]).
+     */
+    private fun refusalOf(problem: PeerProblem, nodes: Nodes): AccessResolveException {
+        val cause = problem.cause
+        if (cause == null) {
             // A gateway's own code is no refusal of the peer's (#10541): the status says what it is.
-            val code = Problems.serviceCodeOf(status, body) ?: when (status) {
+            val code = problem.serviceCode ?: when (problem.status) {
                 HTTP_UNAUTHORIZED -> FrameworkCodes.AUTH_UNAUTHENTICATED
                 HTTP_FORBIDDEN -> FrameworkCodes.AUTH_FORBIDDEN
                 else -> FrameworkCodes.PEER_UNAVAILABLE
             }
-            throw AccessResolveException(
-                status = status,
+            return AccessResolveException(
+                status = problem.status,
                 code = code,
-                message = "Upstream $uri refused access resolve with HTTP $status ($code).",
+                message = "Upstream ${nodes.name} refused access resolve with HTTP ${problem.status} ($code).",
             )
         }
-        return batch to parseResults(body, uri)
+        val unanswered = cause is HttpTimeoutException && cause !is HttpConnectTimeoutException
+        if (cause is IOException && !(unanswered && nodes.listed.size > 1)) nodes.unreachable()
+        val message = when {
+            unanswered -> "Upstream ${nodes.name} did not answer access resolve within $requestTimeout."
+            cause is ResponseTooLargeException ->
+                "Upstream ${nodes.name} answered access resolve with too large a body: ${cause.message}"
+            else -> "Failed to call ${nodes.name}: ${problem.detail}"
+        }
+        return unavailable(message, cause)
     }
 
-    /**
-     * The status and body of [request] to [uri]: the whole exchange, its body included, within the request's timeout,
-     * since the JDK's own ends with the head (#6807) and a body stalled after it would hold the query that waits on
-     * this decision (#9831); the body read up to the transport's bound, as every other peer answer is. Each failure
-     * fails closed as `wow.peer.unavailable`, and one that leaves the endpoint unanswered marks it [unreachable].
-     * An exchange given up before its body was read, on the timeout or the caller's cancellation, is cancelled, and a
-     * head that arrives after that has its body discarded, so no connection is held by a body nobody reads, as
-     * `HttpTransport.within` does (#9302).
-     */
-    @Suppress("ThrowsCount") // Each way the exchange fails closed is its own refusal.
-    private suspend fun exchange(
-        request: HttpRequest,
-        uri: URI,
-        resolved: ResolvedEndpoint,
-        target: BatchKey,
-    ): Pair<Int, ByteArray> {
-        val exchange = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofPublisher())
-        val read = AtomicBoolean(false)
-        val answered = try {
-            // On real time, whatever dispatcher the caller runs on: the exchange is the network's.
-            withContext(Dispatchers.IO) {
-                withTimeoutOrNull(requestTimeout) {
-                    // A copy is awaited, so giving up cancels the exchange below with `cancel(true)`, not `cancel(false)`.
-                    val response = exchange.copy().await()
-                    read.set(true)
-                    response.statusCode() to response.body().bytes(DEFAULT_MAX_RESPONSE_BYTES)
-                }
-            }
-        } catch (ex: IOException) {
-            unreachable(resolved, target)
-            throw AccessResolveException(
-                status = null,
-                code = FrameworkCodes.PEER_UNAVAILABLE,
-                message = "Failed to call $uri: ${ex.message}",
-                cause = ex,
-            )
-        } catch (ex: ResponseTooLargeException) {
-            throw AccessResolveException(
-                status = null,
-                code = FrameworkCodes.PEER_UNAVAILABLE,
-                message = "Upstream $uri answered access resolve with too large a body: ${ex.message}",
-                cause = ex,
-            )
-        } finally {
-            if (!read.get()) {
-                // Discard is registered before the cancel, so a head that has arrived or races it frees its connection.
-                exchange.whenComplete { response, _ -> response?.body()?.discard() }
-                exchange.cancel(true)
-            }
-        }
-        if (answered == null) {
-            unreachable(resolved, target)
-            throw AccessResolveException(
-                status = null,
-                code = FrameworkCodes.PEER_UNAVAILABLE,
-                message = "Upstream $uri did not answer access resolve within $requestTimeout.",
-            )
-        }
-        return answered
-    }
+    private fun unavailable(message: String, cause: Throwable? = null) =
+        AccessResolveException(status = null, code = FrameworkCodes.PEER_UNAVAILABLE, message = message, cause = cause)
 
-    /** Marks the endpoint [resolved] for [target] unreachable, so the next call tries another. */
-    private fun unreachable(resolved: ResolvedEndpoint, target: BatchKey) {
-        if (resolved.viaService && target.service != null) {
-            endpoints.unreachableService(target.service, Port.INTERNAL)
-        } else {
-            endpoints.unreachable(target.context, Port.INTERNAL)
+    /** The nodes of [target]: those listed for its context, else for its service; refused when neither lists one. */
+    @Suppress("ThrowsCount") // Each way a target has no node to ask is its own refusal.
+    private suspend fun nodesOf(target: BatchKey): Nodes {
+        val context = "context '${target.context}'"
+        val ofContext = endpoints.resolveAll(target.context, Port.INTERNAL)
+        if (ofContext.isNotEmpty()) {
+            return checkedNodes(context, ofContext) { endpoints.unreachable(target.context, Port.INTERNAL) }
+        }
+        val service = target.service ?: throw unavailable("No internal endpoint available for $context.")
+        if (!SERVICE_NAME_PATTERN.matches(service)) throw unavailable("Invalid peer service name for $context.")
+        val ofService = endpoints.resolveAllService(service, Port.INTERNAL)
+        if (ofService.isEmpty()) {
+            throw unavailable("No internal endpoint available for $context (service '$service').")
+        }
+        return checkedNodes("service '$service'", ofService) {
+            endpoints.unreachableService(service, Port.INTERNAL)
         }
     }
 
-    private suspend fun resolveEndpoint(target: BatchKey): ResolvedEndpoint {
-        endpoints.resolve(target.context, Port.INTERNAL)?.let { uri ->
-            return ResolvedEndpoint(checkedEndpoint(uri, "context '${target.context}'"), viaService = false)
-        }
-        val targetService = target.service
-        if (targetService != null) {
-            if (!SERVICE_NAME_PATTERN.matches(targetService)) {
-                throw AccessResolveException(
-                    status = null,
-                    code = FrameworkCodes.PEER_UNAVAILABLE,
-                    message = "Invalid peer service name for context '${target.context}'.",
-                )
-            }
-            endpoints.resolveService(targetService, Port.INTERNAL)?.let { uri ->
-                return ResolvedEndpoint(checkedEndpoint(uri, "service '$targetService'"), viaService = true)
-            }
-        }
-        val detail = if (targetService != null) {
-            "No internal endpoint available for context '${target.context}' (service '$targetService')."
-        } else {
-            "No internal endpoint available for context '${target.context}'."
-        }
-        throw AccessResolveException(
-            status = null,
-            code = FrameworkCodes.PEER_UNAVAILABLE,
-            message = detail,
-        )
-    }
-
-    private fun checkedEndpoint(uri: URI, target: String): URI {
-        val validScheme = uri.scheme == "http" || uri.scheme == "https"
-        if (!validScheme || uri.host.isNullOrBlank()) {
-            throw AccessResolveException(
-                status = null,
-                code = FrameworkCodes.PEER_UNAVAILABLE,
-                message = "Resolved internal endpoint for $target is not a valid http or https URL.",
-            )
-        }
-        return withoutUserInfo(uri)
+    /** [listed] as the nodes of [name], refused whole when one is no address a question can be sent to. */
+    private fun checkedNodes(name: String, listed: List<URI>, unreachable: () -> Unit): Nodes {
+        val valid = listed.all { (it.scheme == "http" || it.scheme == "https") && !it.host.isNullOrBlank() }
+        if (!valid) throw unavailable("Resolved internal endpoint for $name is not a valid http or https URL.")
+        return Nodes(name, listed, unreachable)
     }
 
     @Suppress("ThrowsCount") // Each fail-closed response validation refusal raises AccessResolveException.
-    private fun parseResults(body: ByteArray, uri: URI): Map<AggregateType, AccessResolveResult> {
+    private fun parseResults(body: ByteArray, from: String): Map<AggregateType, AccessResolveResult> {
         val root = try {
             ClientJson.mapper.readTree(body)
         } catch (ex: JacksonException) {
             throw AccessResolveException(
                 status = HTTP_OK,
                 code = FrameworkCodes.PEER_UNAVAILABLE,
-                message = "Invalid JSON response from $uri: ${ex.message}",
+                message = "Invalid JSON response from $from: ${ex.message}",
                 cause = ex,
             )
         }
@@ -477,7 +438,7 @@ class AccessResolveClient(
             ?: throw AccessResolveException(
                 status = HTTP_OK,
                 code = FrameworkCodes.PEER_UNAVAILABLE,
-                message = "Response from $uri is missing 'results' array.",
+                message = "Response from $from is missing 'results' array.",
             )
         val out = LinkedHashMap<AggregateType, AccessResolveResult>(array.size())
         for (node in array) {
@@ -503,7 +464,7 @@ class AccessResolveClient(
                 throw AccessResolveException(
                     status = HTTP_OK,
                     code = FrameworkCodes.PEER_UNAVAILABLE,
-                    message = "Invalid AccessResolveResult from $uri: ${ex.message}",
+                    message = "Invalid AccessResolveResult from $from: ${ex.message}",
                     cause = ex,
                 )
             }
