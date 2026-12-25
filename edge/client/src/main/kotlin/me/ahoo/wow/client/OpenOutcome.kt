@@ -15,7 +15,6 @@ package me.ahoo.wow.client
 
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.spi.Fatals
 
@@ -24,6 +23,10 @@ import me.ahoo.wow.spi.Fatals
  * attempts (#6806, #10749, #11022).
  */
 internal object OpenOutcome {
+    /** [answer] when it is a problem [kind] retries; null otherwise. */
+    fun retryableOf(answer: Answer<*>, kind: Exchange): Answer.Problem? =
+        (answer as? Answer.Problem)?.takeIf { kind.retries(it.problem) }
+
     /** The first problem that leaves a command's outcome open: [open], else [answer] where that attempt may be done. */
     fun openAfter(open: Answer.Problem?, answer: Answer.Problem, kind: Exchange): Answer.Problem? =
         open ?: answer.takeIf { kind == Exchange.COMMAND && it.problem.mayHaveCommitted }
@@ -51,12 +54,13 @@ internal object OpenOutcome {
      * What an exchange whose earlier attempt left [open] ends as when a later attempt fails with [failure] outside the
      * transport's `IOException` handling (for example, a credential or endpoint resolver throwing, #11022): when
      * [open] is an open command outcome (`SAME_REQUEST`), returns it with [failure] attached as suppressed — unless
-     * [failure] is a fatal JVM error, [Misuse.State] (a resolver answering null at a later lookup), or the caller's own
-     * cancellation, each of which is rethrown. When nothing is open (or for a query), rethrows [failure].
+     * [failure] is a fatal JVM error or the caller's own cancellation, each of which is rethrown. When nothing is open
+     * (or for a query), rethrows [failure]. (A resolver answering null for an unreachable context is handled outside
+     * this catch in [HttpTransport] so it still ends as `Misuse.State`.)
      */
     suspend fun endedBy(open: Answer.Problem?, failure: Throwable): Answer.Problem {
         if (open?.problem?.retry != RetryAdvice.SAME_REQUEST) throw failure
-        if (failure is Misuse.State || Fatals.isFatal(failure)) throw failure
+        if (Fatals.isFatal(failure)) throw failure
         currentCoroutineContext().ensureActive()
         return Answer.Problem(open.problem.suppressing(failure))
     }

@@ -165,7 +165,7 @@ class PeerProblem(
      */
     fun exception(what: String, requestId: String? = null): RuntimeException {
         if (result?.status == CommandResult.Status.REJECTED) {
-            return CommandRejectedException(result, requestId)
+            return CommandRejectedException(result, requestId).apply { suppressedFailures.forEach(::addSuppressed) }
         }
         val how = if (cause == null) "was answered HTTP $status" else "ended as"
         val message = "$what $how${code?.let { " $it" }.orEmpty()}" +
