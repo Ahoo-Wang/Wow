@@ -118,15 +118,63 @@ describe("the topology page's read of a large estate", () => {
     expect(screen.queryByTestId("inspector-of-first")).toBeNull();
   });
 
-  it("shows a read that fails as a failure, with no map (a page failing midway fails the read: topologyService's row)", async () => {
-    renderTopology(async () => {
-      throw new Error("storage down");
-    });
+  it("shows a read that fails as a failure, with no map and no empty guidance, even after failed import or leaving preview (#10660)", async () => {
+    const list = vi
+      .fn<() => Promise<TopologyRead>>()
+      .mockRejectedValueOnce(new Error("storage down"))
+      .mockResolvedValue({ records: [], cut: false });
+    renderTopology(list);
     const alert = await screen.findByText("Could not load static topology");
     expect(alert).toBeVisible();
     expect(screen.getByText("storage down")).toBeVisible();
     expect(screen.queryByTestId("topology-l1-canvas")).toBeNull();
     expect(screen.queryByTestId("topology-cut")).toBeNull();
+    expect(screen.queryByText("No bounded contexts loaded yet")).toBeNull();
+    expect(screen.getByTestId("topology-unknown")).toBeVisible();
+    expect(screen.getByText("Contexts").nextSibling).toHaveTextContent("—");
+
+    // Failed import replaces the error banner, but the estate is still unknown.
+    const file = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    await userEvent.upload(
+      file,
+      new File(["{}"], "empty.json", { type: "application/json" }),
+    );
+    expect(await screen.findByText("Could not import manifest")).toBeVisible();
+    expect(screen.queryByText("No bounded contexts loaded yet")).toBeNull();
+
+    // Importing and exiting local preview clears the error banner, still unknown.
+    await userEvent.upload(
+      file,
+      new File([JSON.stringify({ contexts: [{ name: "x" }] })], "x.json", {
+        type: "application/json",
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Exit local preview" }),
+    );
+    expect(screen.queryByText("No bounded contexts loaded yet")).toBeNull();
+
+    // A succeeding empty refresh brings the empty guidance and 0 count back.
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(
+      await screen.findByText("No bounded contexts loaded yet"),
+    ).toBeVisible();
+    expect(screen.getByText("Contexts").nextSibling).toHaveTextContent("0");
+  });
+
+  it("removes empty guidance when a refresh after a good empty read fails (#10660)", async () => {
+    const list = vi
+      .fn<() => Promise<TopologyRead>>()
+      .mockResolvedValueOnce({ records: [], cut: false })
+      .mockRejectedValue(new Error("down"));
+    renderTopology(list);
+    expect(
+      await screen.findByText("No bounded contexts loaded yet"),
+    ).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("Could not load static topology")).toBeVisible();
+    expect(screen.queryByText("No bounded contexts loaded yet")).toBeNull();
+    expect(screen.getByTestId("topology-unknown")).toBeVisible();
   });
 
   it("stops the read when the page is left", async () => {

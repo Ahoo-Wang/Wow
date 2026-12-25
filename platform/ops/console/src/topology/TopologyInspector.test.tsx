@@ -680,4 +680,133 @@ describe("TopologyInspector", () => {
       "freshness unavailable",
     );
   });
+
+  it.each(["en", "zh-CN"] as const)(
+    "uses unnamed-context words for #/$defs class placeholders across context, boundary, and L1 edge views (%s) (#10660)",
+    (locale) => {
+      const words = TOPOLOGY_WORDS[locale];
+      const own =
+        locale === "en"
+          ? "The Manifest does not name the context"
+          : "Manifest 未指明所属上下文";
+      const records: TopologyRecord[] = [
+        {
+          service: "a-service",
+          version: null,
+          syncedAt: null,
+          name: "a",
+          description: null,
+          published: [],
+          aggregates: [],
+          subscriptions: [
+            {
+              name: "S.on",
+              kind: "saga",
+              processor: "S",
+              fn: "on",
+              source: { context: null, aggregates: [], events: [] },
+              derives: ["#/$defs/a.CreateTemplate"],
+              calls: [],
+              schedules: [],
+              committed: ["#/$defs/a.CreateTemplate"],
+              rejected: null,
+              job: null,
+            },
+          ],
+        },
+      ];
+      const links = buildCrossContextLinks(records);
+      const all = withPlaceholderContexts(records, links);
+      const model = buildL2Model(all, links, "a", DEFAULT_FILTERS)!;
+      const q = all.find((r) => r.name === "?")!;
+      const groups = groupCrossLinks(links);
+
+      for (const selection of [
+        { type: "context" as const, id: "?", data: q },
+        {
+          type: "outbound" as const,
+          id: "x",
+          l2NodeId: "x",
+          context: "a",
+          data: model.outbound[0],
+        },
+        {
+          type: "outboundGroup" as const,
+          id: "x",
+          l2NodeId: "x",
+          context: "a",
+          data: model.outboundGroups[0],
+        },
+      ]) {
+        const view = render(
+          <MemoryRouter>
+            <TopologyInspector
+              level="L1"
+              activeContext="a"
+              records={all}
+              crossLinks={links}
+              selection={selection}
+              canRemove
+              removing={false}
+              words={words}
+              onDrill={vi.fn()}
+              onRemoveContext={vi.fn()}
+            />
+          </MemoryRouter>,
+        );
+        expect(screen.getByText(own)).toBeVisible();
+        expect(view.container.textContent).not.toMatch(/external|External|尚未同步/);
+        view.unmount();
+      }
+
+      // L1 edges with `?` as target (derive a->?) and as source (receipt ?->a).
+      for (const grp of groups) {
+        const edge = render(
+          <MemoryRouter>
+            <TopologyInspector
+              level="L1"
+              activeContext="a"
+              records={all}
+              crossLinks={links}
+              selection={{ type: "l1Edge", id: grp.id, data: grp }}
+              canRemove
+              removing={false}
+              words={words}
+              onDrill={vi.fn()}
+              onRemoveContext={vi.fn()}
+            />
+          </MemoryRouter>,
+        );
+        expect(screen.getByRole("button", { name: "? →" })).toHaveAttribute(
+          "title",
+          own,
+        );
+        edge.unmount();
+      }
+    },
+  );
+
+  it("shows em-dashes in overview counts when the estate is unknown (#10660)", () => {
+    render(
+      <MemoryRouter>
+        <TopologyInspector
+          level="L1"
+          activeContext={null}
+          records={[]}
+          crossLinks={[]}
+          known={false}
+          selection={null}
+          canRemove={false}
+          removing={false}
+          words={TOPOLOGY_WORDS.en}
+          onDrill={vi.fn()}
+          onRemoveContext={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Contexts").nextSibling).toHaveTextContent("—");
+    expect(screen.getByText("Aggregates").nextSibling).toHaveTextContent("—");
+    expect(screen.getByText("Processors").nextSibling).toHaveTextContent("—");
+    expect(screen.getByText("Cross-Context Collaborations (—)")).toBeVisible();
+  });
 });

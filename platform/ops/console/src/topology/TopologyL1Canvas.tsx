@@ -23,6 +23,7 @@ import {
   L1_MAX_AGG_PREVIEW,
   L1_MAX_PROC_PREVIEW,
   layoutL1,
+  shownOf,
   type CrossContextLink,
   type CrossProtocol,
   type GroupedCrossLink,
@@ -473,6 +474,7 @@ export const TopologyL1Canvas = memo(function TopologyL1Canvas({
           ? L1_DENSE_PROC_PREVIEW
           : L1_MAX_PROC_PREVIEW;
         const procs = procsByCtx.get(ctx.name) ?? [];
+        const procTotal = groupProcessors(ctx).length;
         const aggExpanded = expandedAggCtxs.has(ctx.name);
         const procExpanded = expandedProcCtxs.has(ctx.name);
         const hasAggOverflow = ctx.aggregates.length > aggPreviewCap;
@@ -580,7 +582,7 @@ export const TopologyL1Canvas = memo(function TopologyL1Canvas({
                 {procs.length > 0 ? (
                   <div>
                     <div className="mb-1 text-xs font-medium text-muted-foreground">
-                      {words.processors} ({procs.length})
+                      {words.processors} ({shownOf(procs.length, procTotal)})
                     </div>
                     <div className="flex flex-wrap gap-1">
                       {visibleProcs.map((p) => {
@@ -625,7 +627,12 @@ export const TopologyL1Canvas = memo(function TopologyL1Canvas({
                   </div>
                 ) : (
                   <div className="text-xs italic text-muted-foreground">
-                    {words.upstreamOnly}
+                    {procTotal > 0
+                      ? words.hiddenByLayers.replace(
+                          "{count}",
+                          String(procTotal),
+                        )
+                      : words.upstreamOnly}
                   </div>
                 )}
               </div>

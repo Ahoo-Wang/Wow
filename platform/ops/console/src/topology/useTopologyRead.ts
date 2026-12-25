@@ -25,6 +25,8 @@ export interface TopologyEstate {
   readsUnavailable: boolean;
   /** The read stopped at its bound: the records are the first ones by name (#9105). */
   cut: boolean;
+  /** The last read failed: what it would have found is not known, and `records` are those of the read before it. */
+  readFailed: boolean;
   loading: boolean;
   /** Reads the estate again, stopping a read still running. */
   load: () => Promise<void>;
@@ -59,6 +61,7 @@ export function useTopologyRead(
   const [reads, setReads] = useState<TopologyContextRead[]>([]);
   const [readsUnavailable, setReadsUnavailable] = useState(false);
   const [cut, setCut] = useState(false);
+  const [readFailed, setReadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const mountedRef = useRef(true);
   const loadSeqRef = useRef(0);
@@ -92,8 +95,10 @@ export function useTopologyRead(
       if (!mountedRef.current || seq !== loadSeqRef.current) return;
       setRecords(next.records);
       setCut(next.cut);
+      setReadFailed(false);
     } catch (failure) {
       if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      setReadFailed(true);
       failed(problemText(failure));
     } finally {
       if (mountedRef.current && seq === loadSeqRef.current) {
@@ -113,10 +118,12 @@ export function useTopologyRead(
         if (!mountedRef.current || seq !== loadSeqRef.current) return;
         setRecords(next.records);
         setCut(next.cut);
+        setReadFailed(false);
         failed(null);
       })
       .catch((failure) => {
         if (!mountedRef.current || seq !== loadSeqRef.current) return;
+        setReadFailed(true);
         failed(problemText(failure));
       })
       .finally(() => {
@@ -131,5 +138,14 @@ export function useTopologyRead(
     };
   }, [topology, startRead, startFreshness, failed]);
 
-  return { records, reads, readsUnavailable, cut, loading, load, mountedRef };
+  return {
+    records,
+    reads,
+    readsUnavailable,
+    cut,
+    readFailed,
+    loading,
+    load,
+    mountedRef,
+  };
 }

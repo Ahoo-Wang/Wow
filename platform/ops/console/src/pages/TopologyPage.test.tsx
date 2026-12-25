@@ -769,4 +769,102 @@ describe("TopologyPage", () => {
       screen.getByTestId("topology-card-status-eshop-ordering"),
     ).toHaveTextContent("未读");
   });
+
+  it.each([
+    ["en", "1 more not shown"],
+    ["zh-CN", "另有 1 项未显示"],
+  ] as const)(
+    "shows 12 of 13 search matches and ends with a non-focusable count of the rest (%s) (#10660)",
+    async (locale, said) => {
+      const many: TopologyRecord[] = [
+        {
+          service: "svc",
+          version: null,
+          syncedAt: null,
+          name: "c",
+          description: null,
+          published: [],
+          subscriptions: [],
+          aggregates: [
+            {
+              name: "agg",
+              description: null,
+              commands: [],
+              queries: [],
+              schedules: [],
+              ownership: "owner",
+              events: Array.from({ length: 13 }, (_, i) => ({
+                name: `Evt${i}`,
+                revision: 1,
+                description: null,
+              })),
+            },
+          ],
+        },
+      ];
+      renderTopology(many, { locale });
+      await screen.findByTestId("topology-l1-canvas");
+      await userEvent.type(screen.getAllByRole("textbox")[0], "Evt");
+      const hits = screen.getAllByRole("button", { name: /^Evt/ });
+      expect(hits).toHaveLength(12);
+      const more = screen.getByTestId("topology-search-more");
+      expect(more).toHaveTextContent(said);
+      expect(more.closest("button")).toBeNull();
+      hits[11].focus();
+      await userEvent.tab();
+      expect(more).not.toContainElement(document.activeElement as HTMLElement);
+    },
+  );
+
+  it("shows no overflow footer when exactly 12 search matches exist (#10660)", async () => {
+    const twelve: TopologyRecord[] = [
+      {
+        service: "svc",
+        version: null,
+        syncedAt: null,
+        name: "c",
+        description: null,
+        published: [],
+        subscriptions: [],
+        aggregates: [
+          {
+            name: "agg",
+            description: null,
+            commands: [],
+            queries: [],
+            schedules: [],
+            ownership: "owner",
+            events: Array.from({ length: 12 }, (_, i) => ({
+              name: `Evt${i}`,
+              revision: 1,
+              description: null,
+            })),
+          },
+        ],
+      },
+    ];
+    renderTopology(twelve);
+    await screen.findByTestId("topology-l1-canvas");
+    await userEvent.type(screen.getAllByRole("textbox")[0], "Evt");
+    expect(screen.getAllByRole("button", { name: /^Evt/ })).toHaveLength(12);
+    expect(screen.queryByTestId("topology-search-more")).toBeNull();
+  });
+
+  it.each([
+    ["en", "Layers", "Layers (1 off)"],
+    ["zh-CN", "图层筛选", "图层筛选（已关闭 1 个）"],
+  ] as const)(
+    "marks the Layers button while a layer is switched off and the bar is closed (%s) (#10660)",
+    async (locale, name, marked) => {
+      renderTopology(RECORDS, { locale });
+      const button = await screen.findByRole("button", { name });
+      expect(screen.queryByTestId("topology-layers-off")).toBeNull();
+      await userEvent.click(button);
+      expect(button).toHaveAttribute("aria-expanded", "true");
+      await userEvent.click(screen.getByLabelText("SAGA"));
+      await userEvent.click(button);
+      expect(screen.getByRole("button", { name: marked })).toBe(button);
+      expect(screen.getByTestId("topology-layers-off")).toHaveTextContent("1");
+    },
+  );
 });

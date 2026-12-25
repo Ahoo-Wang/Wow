@@ -109,8 +109,8 @@ wow:
   - **标记为可恢复** 与 **应用重试规格**（最大重试次数、首次退避与认领租期，时长支持 `PT3M`、`3m`、`1h 30m`；非法数值在前后端均以 `400 wow.command.invalid` 或 `wow.command.malformed` 拦截）。
   - **过期停放防护：** 控制台动作均绑定当前展示的 `failedAt`。若聚合其间已解决并再次停放，ops 返回 `ops.parked.stale`、所属服务返回 `wow.ledger.stale`。直调 ops 跳过接口**必须**传入 `{"failedAt": <纪元毫秒>}`（缺失返回 `400 wow.command.malformed`）；重试、标记与规格接口可省略。
 - **拓扑（`/#/topology`）：** 基于 ops 定期拉取的 `Manifest` 快照（`POST /ops/topology/snapshot/query`）绘制交互式静态限界上下文拓扑，并通过 `GET /ops/topology-reads` 展示各上下文的读取新鲜度：
-  - **L1 上下文协作地图：** 呈现全部上下文、读取状态徽标及跨上下文连线（事件流、异步命令 `derives`、同步调用 `calls`、回执与定时调度），右侧面板查看契约详情与上次读取时间。
-  - **L2 上下文内部拓扑：** 点击「展开内部」查看按对端分组的流入/流出边界（支持一键跳转对端）、聚合卡片（命令 → `produces` → 事件）、`SAGA`/`Projection`/`Reactor` 处理器、搜索与图层过滤，选中任意节点即高亮处理器级因果链。
+  - **L1 上下文协作地图：** 呈现全部上下文、读取状态徽标及跨上下文连线（事件流、异步命令 `derives`、同步调用 `calls`、回执、定时调度，以及按类引用的命令对应的未指明上下文占位），右侧面板查看契约详情与上次读取时间；读取失败时提示状态未知而非空引导。
+  - **L2 上下文内部拓扑：** 点击「展开内部」查看按对端分组的流入/流出边界（含命令回执，支持一键跳转对端）、聚合卡片（命令 → `produces` → 事件）、`SAGA`/`Projection`/`Reactor` 处理器、搜索（展示前 12 项并标明其余未显示数量）、图层筛选（按钮标明关闭项数，且区分“被图层隐藏”与“确实为空”），选中任意节点即高亮处理器级因果链。
   - `ops.operator` 可移除已下线上下文——请先从 ops 的 `wow.peers` 列表中删去该上下文，否则下一次读取会重新恢复；支持在浏览器导入本地 `manifest.json` 离线预览。
 - **跨浏览器共享视图（`view-store-service`）：** 默认（`wow.console.view-store.enabled: false`）保存的视图仅留在本地浏览器。在 ops 服务端开启 `wow.console.view-store.enabled: true`（前端通过 `GET /console-config.json` 读取），再经网关转发 `/view-store/**`（可选前缀 `wow.console.view-store.base-path`）或设置 `wow.console.view-store.upstream-url` 启用服务端中继（超时 `wow.console.view-store.timeout`，默认 15 秒）。
 

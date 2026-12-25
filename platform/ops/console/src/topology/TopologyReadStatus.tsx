@@ -18,7 +18,7 @@ import {
 } from "@ahoo-wang/wow-console-kit/ui";
 import type { TopologyRecord } from "./topologyGraph.ts";
 import type { TopologyFreshness } from "./topologyService.ts";
-import type { TopologyWords } from "./topologyWords.ts";
+import { placeholderWords, type TopologyWords } from "./topologyWords.ts";
 
 function failureLabel(code: string, words: TopologyWords): string {
   return words.failureLabels[code] ?? code;
@@ -121,6 +121,11 @@ export function TopologyContextMeta({
   const failed = Boolean(freshness.readByContext?.get(ctx.name)?.failure);
   return (
     <>
+      {ctx.placeholder ? (
+        <p className="text-muted-foreground">
+          {placeholderWords(ctx.name, words)}
+        </p>
+      ) : null}
       {ctx.description ? (
         <p className="leading-relaxed text-muted-foreground">
           {ctx.description}
@@ -200,10 +205,10 @@ export function TopologyL1CardHeader({
           ) : null}
         </div>
         <div
-          title={ctx.placeholder ? words.placeholderContext : ctx.service}
+          title={ctx.placeholder ? placeholderWords(ctx.name, words) : ctx.service}
           className="mt-0.5 truncate text-xs text-muted-foreground"
         >
-          {ctx.placeholder ? words.placeholderContext : ctx.service}
+          {ctx.placeholder ? placeholderWords(ctx.name, words) : ctx.service}
         </div>
       </div>
       {!ctx.placeholder ? (

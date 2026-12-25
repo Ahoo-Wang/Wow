@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TopologyL1Canvas } from "./TopologyL1Canvas.tsx";
@@ -558,4 +558,299 @@ describe("TopologyL1Canvas and TopologyL2Canvas", () => {
     ).toBeVisible();
     expect(screen.getByText("No subscriptions in this context")).toBeVisible();
   });
+
+  it("says layers are hidden instead of none when SAGA is switched off, while a truly empty context keeps its notice (#10660)", () => {
+    const records: TopologyRecord[] = [
+      {
+        service: "a-service",
+        version: null,
+        syncedAt: null,
+        name: "a",
+        description: null,
+        published: [],
+        aggregates: [
+          {
+            name: "agg",
+            description: null,
+            events: [],
+            queries: [],
+            schedules: [],
+            ownership: "owner",
+            commands: [
+              {
+                name: "Own",
+                creation: "none",
+                produces: null,
+                routes: [],
+                mounted: false,
+                transformsTo: null,
+                description: null,
+                system: false,
+                internal: false,
+              },
+            ],
+          },
+        ],
+        subscriptions: [
+          {
+            name: "S.on",
+            kind: "saga",
+            processor: "S",
+            fn: "on",
+            source: { context: null, aggregates: [], events: [] },
+            derives: ["b.agg.D"],
+            calls: [],
+            schedules: [],
+            rejected: null,
+            committed: null,
+            job: null,
+          },
+          {
+            name: "S.no",
+            kind: "saga",
+            processor: "S",
+            fn: "no",
+            source: { context: null, aggregates: [], events: [] },
+            derives: [],
+            calls: [],
+            schedules: [],
+            rejected: ["b.agg.D"],
+            committed: null,
+            job: null,
+          },
+        ],
+      },
+      {
+        service: "b-service",
+        version: null,
+        syncedAt: null,
+        name: "b",
+        description: null,
+        published: [],
+        aggregates: [],
+        subscriptions: [],
+      },
+    ];
+    const links = buildCrossContextLinks(records);
+    const all = withPlaceholderContexts(records, links);
+    const off = { ...DEFAULT_FILTERS, saga: false };
+    const words = TOPOLOGY_WORDS.en;
+
+    const l1 = render(
+      <TopologyL1Canvas
+        records={all}
+        crossLinks={links}
+        filters={off}
+        zoom={1}
+        selection={null}
+        words={words}
+        onSelect={vi.fn()}
+        onDrill={vi.fn()}
+      />,
+    );
+    expect(
+      within(l1.container.querySelector<HTMLElement>('[data-l1-ctx="a"]')!).queryByText(
+        words.upstreamOnly,
+      ),
+    ).toBeNull();
+    expect(
+      within(l1.container.querySelector<HTMLElement>('[data-l1-ctx="b"]')!).getByText(
+        words.upstreamOnly,
+      ),
+    ).toBeVisible();
+    l1.unmount();
+
+    const modelA = buildL2Model(all, links, "a", off)!;
+    render(
+      <TopologyL2Canvas
+        model={modelA}
+        records={all}
+        zoom={1}
+        selection={null}
+        collapsedAggs={new Set()}
+        words={words}
+        onSelect={vi.fn()}
+        onToggleCollapseAgg={vi.fn()}
+        onJumpPeer={vi.fn()}
+      />,
+    );
+    for (const none of [words.noInbound, words.noOutbound, words.noSubscriptions]) {
+      expect(screen.queryByText(none)).toBeNull();
+    }
+    expect(screen.getAllByText("1 hidden by switched-off layers")).toHaveLength(3);
+    expect(screen.getByText("0/1 Processors")).toBeVisible();
+  });
+
+  it("routes outbound receipts along the bottom bus and colours them by receiptKind (#10660)", () => {
+    const records: TopologyRecord[] = [
+      {
+        service: "inv-service",
+        version: null,
+        syncedAt: null,
+        name: "inv",
+        description: null,
+        published: [],
+        aggregates: [
+          {
+            name: "stock",
+            description: null,
+            events: [],
+            queries: [],
+            schedules: [],
+            ownership: "owner",
+            commands: ["Reserve", "Release"].map((name) => ({
+              name,
+              creation: "none",
+              produces: null,
+              routes: [],
+              mounted: false,
+              transformsTo: null,
+              description: null,
+              system: false,
+              internal: false,
+            })),
+          },
+        ],
+        subscriptions: [],
+      },
+      {
+        service: "ord-service",
+        version: null,
+        syncedAt: null,
+        name: "ord",
+        description: null,
+        published: [],
+        aggregates: [],
+        subscriptions: [
+          {
+            name: "OrderSaga.onOk",
+            kind: "saga",
+            processor: "OrderSaga",
+            fn: "onOk",
+            source: { context: null, aggregates: [], events: [] },
+            derives: [],
+            calls: [],
+            schedules: [],
+            committed: ["inv.stock.Reserve"],
+            rejected: null,
+            job: null,
+          },
+          {
+            name: "OrderSaga.onErr",
+            kind: "saga",
+            processor: "OrderSaga",
+            fn: "onErr",
+            source: { context: null, aggregates: [], events: [] },
+            derives: [],
+            calls: [],
+            schedules: [],
+            committed: null,
+            rejected: ["inv.stock.Reserve", "inv.stock.Release"],
+            job: null,
+          },
+        ],
+      },
+    ];
+    const links = buildCrossContextLinks(records);
+    const all = withPlaceholderContexts(records, links);
+    const model = buildL2Model(all, links, "inv", DEFAULT_FILTERS)!;
+    const rects = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(() => new DOMRect(40, 40, 120, 30));
+    const { container } = render(
+      <TopologyL2Canvas
+        model={model}
+        records={all}
+        zoom={1}
+        selection={null}
+        collapsedAggs={new Set()}
+        words={TOPOLOGY_WORDS.en}
+        onSelect={vi.fn()}
+        onToggleCollapseAgg={vi.fn()}
+        onJumpPeer={vi.fn()}
+      />,
+    );
+    rects.mockRestore();
+    const drawn = (colour: string) =>
+      [...container.querySelectorAll(`path[stroke="var(${colour})"]`)].map(
+        (x) => x.getAttribute("d")!,
+      );
+    // Routed along the bottom bus (not a straight bezier "C" crossing processors).
+    expect(drawn("--chart-2").filter((d) => !d.includes("C"))).toHaveLength(1);
+    expect(drawn("--destructive").filter((d) => !d.includes("C"))).toHaveLength(2);
+  });
+
+  it.each(["en", "zh-CN"] as const)(
+    "uses unnamed-context words for #/$defs class placeholders on L1 and L2 (%s) (#10660)",
+    (locale) => {
+      const words = TOPOLOGY_WORDS[locale];
+      const own =
+        locale === "en"
+          ? "The Manifest does not name the context"
+          : "Manifest 未指明所属上下文";
+      const records: TopologyRecord[] = [
+        {
+          service: "a-service",
+          version: null,
+          syncedAt: null,
+          name: "a",
+          description: null,
+          published: [],
+          aggregates: [],
+          subscriptions: [
+            {
+              name: "S.on",
+              kind: "saga",
+              processor: "S",
+              fn: "on",
+              source: { context: null, aggregates: [], events: [] },
+              derives: ["#/$defs/a.CreateTemplate"],
+              calls: [],
+              schedules: [],
+              committed: ["#/$defs/a.CreateTemplate"],
+              rejected: null,
+              job: null,
+            },
+          ],
+        },
+      ];
+      const links = buildCrossContextLinks(records);
+      const all = withPlaceholderContexts(records, links);
+      const l1 = render(
+        <TopologyL1Canvas
+          records={all}
+          crossLinks={links}
+          filters={DEFAULT_FILTERS}
+          zoom={1}
+          selection={null}
+          words={words}
+          onSelect={vi.fn()}
+          onDrill={vi.fn()}
+        />,
+      );
+      expect(
+        within(l1.container.querySelector<HTMLElement>('[data-l1-ctx="?"]')!).getByText(
+          own,
+        ),
+      ).toBeVisible();
+      expect(screen.queryByText(words.placeholderContext)).toBeNull();
+      l1.unmount();
+
+      const model = buildL2Model(all, links, "a", DEFAULT_FILTERS)!;
+      render(
+        <TopologyL2Canvas
+          model={model}
+          records={all}
+          zoom={1}
+          selection={null}
+          collapsedAggs={new Set()}
+          words={words}
+          onSelect={vi.fn()}
+          onToggleCollapseAgg={vi.fn()}
+          onJumpPeer={vi.fn()}
+        />,
+      );
+      expect(screen.getAllByText(own)).toHaveLength(2);
+    },
+  );
 });

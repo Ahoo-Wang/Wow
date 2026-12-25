@@ -22,7 +22,7 @@ import {
 } from "./topologyGraph.ts";
 import { TopologyContextMeta } from "./TopologyReadStatus.tsx";
 import { EMPTY_FRESHNESS, type TopologyFreshness } from "./topologyService.ts";
-import type { TopologyWords } from "./topologyWords.ts";
+import { placeholderWords, type TopologyWords } from "./topologyWords.ts";
 import type { TopologySelection } from "./types.ts";
 
 interface Props {
@@ -33,6 +33,8 @@ interface Props {
   freshness?: TopologyFreshness;
   /** Set when the estate was read cut: what the counts are the first of (#9105). */
   ofFirst?: string | null;
+  /** False while no read has said what the estate holds: the counts are then unknown, not 0. */
+  known?: boolean;
   selection: TopologySelection | null;
   canRemove: boolean;
   removing: boolean;
@@ -51,6 +53,7 @@ export const TopologyInspector = memo(function TopologyInspector({
   crossLinks,
   freshness = EMPTY_FRESHNESS,
   ofFirst = null,
+  known = true,
   selection,
   canRemove,
   removing,
@@ -65,6 +68,7 @@ export const TopologyInspector = memo(function TopologyInspector({
   const [removeReason, setRemoveReason] = useState("");
   const [showAllCrossLinks, setShowAllCrossLinks] = useState(false);
   const realRecords = records.filter((r) => !r.placeholder);
+  const count = (n: number) => (known ? n : "—");
   const activeRecord = activeContext
     ? records.find((r) => r.name === activeContext) ?? null
     : null;
@@ -78,7 +82,9 @@ export const TopologyInspector = memo(function TopologyInspector({
     const inbound = crossLinks.filter((l) => l.toContext === ctx.name);
     const outbound = crossLinks.filter((l) => l.fromContext === ctx.name);
 
-    kicker = `${words.boundedContextKicker} · ${ctx.service}`;
+    kicker = ctx.placeholder
+      ? words.boundedContextKicker
+      : `${words.boundedContextKicker} · ${ctx.service}`;
     title = ctx.name;
     content = (
       <>
@@ -89,31 +95,33 @@ export const TopologyInspector = memo(function TopologyInspector({
           </Button>
         ) : null}
 
-        <div className="space-y-1.5">
-          <div className="font-semibold">{words.inventoryHeading}</div>
-          <div className="space-y-2 rounded-lg border border-border bg-background p-2.5">
-            <div>
-              <span className="text-muted-foreground">{words.aggregates}: </span>
-              <span className="font-mono">
-                {ctx.aggregates.map((a) => a.name).join(", ") || "—"}
-              </span>
-            </div>
-            <div>
-              <span className="text-muted-foreground">{words.processors}: </span>
-              <span className="font-mono">
-                {procs.length
-                  ? procs.map((p) => `${p.name} [${p.kind}]`).join(", ")
-                  : "—"}
-              </span>
-            </div>
-            <div>
-              <span className="text-muted-foreground">{words.published}: </span>
-              <span className="font-mono text-[var(--chart-4)]">
-                {ctx.published.map((p) => p.topic).join(", ") || "—"}
-              </span>
+        {ctx.placeholder ? null : (
+          <div className="space-y-1.5">
+            <div className="font-semibold">{words.inventoryHeading}</div>
+            <div className="space-y-2 rounded-lg border border-border bg-background p-2.5">
+              <div>
+                <span className="text-muted-foreground">{words.aggregates}: </span>
+                <span className="font-mono">
+                  {ctx.aggregates.map((a) => a.name).join(", ") || "—"}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground">{words.processors}: </span>
+                <span className="font-mono">
+                  {procs.length
+                    ? procs.map((p) => `${p.name} [${p.kind}]`).join(", ")
+                    : "—"}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground">{words.published}: </span>
+                <span className="font-mono text-[var(--chart-4)]">
+                  {ctx.published.map((p) => p.topic).join(", ") || "—"}
+                </span>
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         <div className="space-y-1.5">
           <div className="font-semibold">
@@ -261,32 +269,17 @@ export const TopologyInspector = memo(function TopologyInspector({
       content = (
         <>
           <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-lg border border-border bg-background p-2.5">
-              <div className="text-muted-foreground">{words.contexts}</div>
-              <div className="mt-0.5 font-mono text-lg font-bold">
-                {realRecords.length}
+            {[
+              [words.contexts, count(realRecords.length)],
+              [words.aggregates, count(totalAggs)],
+              [`${words.commands} / ${words.events}`, `${count(totalCmds)} / ${count(totalEvts)}`],
+              [words.processors, count(totalProcs)],
+            ].map(([label, value]) => (
+              <div key={label} className="rounded-lg border border-border bg-background p-2.5">
+                <div className="text-muted-foreground">{label}</div>
+                <div className="mt-0.5 font-mono text-lg font-bold">{value}</div>
               </div>
-            </div>
-            <div className="rounded-lg border border-border bg-background p-2.5">
-              <div className="text-muted-foreground">{words.aggregates}</div>
-              <div className="mt-0.5 font-mono text-lg font-bold">
-                {totalAggs}
-              </div>
-            </div>
-            <div className="rounded-lg border border-border bg-background p-2.5">
-              <div className="text-muted-foreground">
-                {words.commands} / {words.events}
-              </div>
-              <div className="mt-0.5 font-mono text-lg font-bold">
-                {totalCmds} / {totalEvts}
-              </div>
-            </div>
-            <div className="rounded-lg border border-border bg-background p-2.5">
-              <div className="text-muted-foreground">{words.processors}</div>
-              <div className="mt-0.5 font-mono text-lg font-bold">
-                {totalProcs}
-              </div>
-            </div>
+            ))}
           </div>
           {ofFirst ? (
             <p className="text-muted-foreground" data-testid="inspector-of-first">
@@ -296,7 +289,7 @@ export const TopologyInspector = memo(function TopologyInspector({
 
           <div className="space-y-2">
             <div className="font-semibold">
-              {words.crossSummary} ({crossLinks.length})
+              {words.crossSummary} ({count(crossLinks.length)})
             </div>
             <div className="space-y-1.5">
               {(showAllCrossLinks
@@ -382,7 +375,7 @@ export const TopologyInspector = memo(function TopologyInspector({
             size="sm"
             className="flex-1 font-mono"
             disabled={!canDrillFrom}
-            title={!canDrillFrom ? words.placeholderContext : undefined}
+            title={!canDrillFrom ? placeholderWords(g.fromContext, words) : undefined}
             onClick={() => {
               if (canDrillFrom) onDrill(g.fromContext);
             }}
@@ -395,7 +388,7 @@ export const TopologyInspector = memo(function TopologyInspector({
             size="sm"
             className="flex-1 font-mono"
             disabled={!canDrillTo}
-            title={!canDrillTo ? words.placeholderContext : undefined}
+            title={!canDrillTo ? placeholderWords(g.toContext, words) : undefined}
             onClick={() => {
               if (canDrillTo) onDrill(g.toContext);
             }}
@@ -766,7 +759,9 @@ export const TopologyInspector = memo(function TopologyInspector({
           >
             {words.jumpPeer} ({grp.peerContext}) →
           </Button>
-        ) : null}
+        ) : (
+          <p className="text-muted-foreground">{placeholderWords(grp.peerContext, words)}</p>
+        )}
       </>
     );
   } else {
@@ -799,7 +794,9 @@ export const TopologyInspector = memo(function TopologyInspector({
           >
             {words.jumpPeer} ({item.peerContext}) →
           </Button>
-        ) : null}
+        ) : (
+          <p className="text-muted-foreground">{placeholderWords(item.peerContext, words)}</p>
+        )}
       </>
     );
   }

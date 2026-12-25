@@ -12,6 +12,7 @@
  */
 
 import type { Locale } from "@ahoo-wang/wow-console-kit";
+import { UNNAMED_CONTEXT } from "./topologyCommands.ts";
 
 export interface TopologyWords {
   title: string;
@@ -19,6 +20,10 @@ export interface TopologyWords {
   level2: string;
   searchPlaceholder: string;
   filters: string;
+  /** The Layers button's name while `{count}` of the layers shown by default are off. */
+  filtersOff: string;
+  /** Said in place of "none" where switched-off layers hide `{count}`. */
+  hiddenByLayers: string;
   processorsLabel: string;
   protocolsLabel: string;
   detailLabel: string;
@@ -75,11 +80,15 @@ export interface TopologyWords {
   creationAllow: string;
   systemBadge: string;
   placeholderContext: string;
+  /** The placeholder of commands referred to by class: whose they are is not known, so it is not called external. */
+  unnamedContext: string;
   upstreamOnly: string;
   noSubscriptions: string;
   loading: string;
   emptyTitle: string;
   emptyHint: string;
+  /** In place of the empty guidance after a read that failed. */
+  unknownEstate: string;
   loadFailed: string;
   /** The read stopped at its bound: `{count}` contexts, the first by name (a topology's aggregate id). */
   cutNotice: string;
@@ -112,6 +121,8 @@ export interface TopologyWords {
   noSubscribers: string;
   noOutgoingCommands: string;
   noMatches: string;
+  /** Ends the search results when `{count}` matches are not among them. */
+  moreMatches: string;
   detailsToggle: string;
   closeInspector: string;
   clearSearch: string;
@@ -162,6 +173,8 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     level2: "L2 · Context Inside",
     searchPlaceholder: "Search contexts, aggregates, commands, events, sagas...",
     filters: "Layers",
+    filtersOff: "Layers ({count} off)",
+    hiddenByLayers: "{count} hidden by switched-off layers",
     processorsLabel: "Processors:",
     protocolsLabel: "Protocols:",
     detailLabel: "Detail:",
@@ -220,6 +233,7 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     creationAllow: "AllowCreate",
     systemBadge: "System",
     placeholderContext: "External (not yet synced to Ops)",
+    unnamedContext: "The Manifest does not name the context",
     upstreamOnly: "Upstream domain (no subscriptions)",
     noSubscriptions: "No subscriptions in this context",
     loading: "Loading static topology…",
@@ -227,6 +241,8 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     emptyHint:
       "List each service context under wow.peers.<context> with contract: manifest and its internal port url on the ops service (and allow ops pods in each service's internal NetworkPolicy), or import local manifest.json files to preview.",
     loadFailed: "Could not load static topology",
+    unknownEstate:
+      "The last read failed, so which contexts there are is not known. Refresh to read again, or import local manifest.json files to preview.",
     cutNotice:
       "The map shows the first {count} active contexts by name: the estate holds more than one read takes, and the rest are not shown.",
     ofFirst: "Of the first {count} contexts by name",
@@ -258,6 +274,7 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     noSubscribers: "No known subscribers",
     noOutgoingCommands: "No outgoing commands (projection / side-effect)",
     noMatches: "No matches",
+    moreMatches: "{count} more not shown",
     detailsToggle: "Details",
     closeInspector: "Close details",
     clearSearch: "Clear search",
@@ -312,6 +329,8 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     level2: "L2 · 上下文内部拓扑",
     searchPlaceholder: "搜索上下文 / 聚合 / 命令 / 事件 / SAGA...",
     filters: "图层筛选",
+    filtersOff: "图层筛选（已关闭 {count} 个）",
+    hiddenByLayers: "{count} 项被已关闭的图层隐藏",
     processorsLabel: "处理器：",
     protocolsLabel: "协作协议：",
     detailLabel: "明细：",
@@ -370,6 +389,7 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     creationAllow: "可创建",
     systemBadge: "系统",
     placeholderContext: "外部上下文（尚未同步到 Ops）",
+    unnamedContext: "Manifest 未指明所属上下文",
     upstreamOnly: "纯上游领域（无订阅处理器）",
     noSubscriptions: "该上下文暂无订阅处理器",
     loading: "正在加载静态拓扑…",
@@ -377,6 +397,8 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     emptyHint:
       "在运维服务的 wow.peers.<context> 中列出要展示的上下文（设置 contract: manifest 与该服务内部端口 url，并在目标服务的内部 NetworkPolicy 中放行 ops Pod），或点击「导入 Manifest」本地预览。",
     loadFailed: "无法加载静态拓扑",
+    unknownEstate:
+      "最近一次读取失败，无法得知有哪些上下文。请刷新重新读取，或导入本地 manifest.json 预览。",
     cutNotice:
       "地图只显示按名称排序的前 {count} 个活跃上下文：上下文多于一次读取所能读到的数量，其余的未显示。",
     ofFirst: "仅含按名称排序的前 {count} 个上下文",
@@ -408,6 +430,7 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     noSubscribers: "暂无已知订阅者",
     noOutgoingCommands: "无派生命令（读模型投影或外部副作用）",
     noMatches: "无匹配项",
+    moreMatches: "另有 {count} 项未显示",
     detailsToggle: "详情",
     closeInspector: "关闭详情",
     clearSearch: "清空搜索",
@@ -457,3 +480,13 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     legendReceipt: "命令回执 Committed / Rejected",
   },
 };
+
+/** What the placeholder card of `context` says: that it is not synced, or that the Manifest does not name it. */
+export function placeholderWords(
+  context: string,
+  words: TopologyWords,
+): string {
+  return context === UNNAMED_CONTEXT
+    ? words.unnamedContext
+    : words.placeholderContext;
+}

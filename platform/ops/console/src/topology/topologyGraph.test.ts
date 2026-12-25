@@ -25,6 +25,7 @@ import {
   hasL2Node,
   isProcessorVisible,
   isProtocolVisible,
+  layersOff,
   layoutL1,
   parseFullRef,
   parseManifestJson,
@@ -892,5 +893,214 @@ describe("topologyGraph", () => {
         "agg:emptyAgg",
       ),
     ).toBe(true);
+  });
+
+  it("draws outbound receipts, expands empty receipt lists, draws own-command receipts, and falls back to aggregates for hidden system commands (#10660)", () => {
+    const sub = (
+      s: Partial<TopologyRecord["subscriptions"][number]> & { name: string },
+    ): TopologyRecord["subscriptions"][number] => ({
+      kind: "saga",
+      processor: s.name.split(".")[0],
+      fn: s.name.split(".")[1],
+      source: { context: null, aggregates: [], events: [] },
+      derives: [],
+      calls: [],
+      schedules: [],
+      rejected: null,
+      committed: null,
+      job: null,
+      ...s,
+    });
+    const makeCtx = (
+      name: string,
+      commands: string[],
+      subscriptions: TopologyRecord["subscriptions"],
+    ): TopologyRecord => ({
+      service: `${name}-service`,
+      version: null,
+      syncedAt: null,
+      name,
+      description: null,
+      published: [],
+      aggregates: commands.length
+        ? [
+            {
+              name: "agg",
+              description: null,
+              events: [],
+              queries: [],
+              schedules: [],
+              ownership: "owner",
+              commands: commands.map((c) => ({
+                name: c,
+                creation: "none",
+                produces: null,
+                routes: [],
+                mounted: false,
+                transformsTo: null,
+                description: null,
+                system: c.startsWith("wow."),
+                internal: false,
+              })),
+            },
+          ]
+        : [],
+      subscriptions,
+    });
+
+    const records = [
+      makeCtx("a", ["Own"], [
+        sub({
+          name: "S.on",
+          derives: ["b.agg.D", "a.agg.Own"],
+          calls: ["b.agg.C"],
+          schedules: ["b.agg.T"],
+        }),
+        sub({ name: "S.on2", derives: ["b.agg.D", "b.agg.Named"] }),
+        sub({ name: "S.named", rejected: ["b.agg.Named"], derives: ["b.agg.Undo"] }),
+        sub({ name: "S.any", rejected: [], derives: ["b.agg.Undo2"] }),
+        sub({ name: "S.ok", committed: [] }),
+        sub({ name: "S.none" }),
+        sub({ name: "Other.on", derives: ["b.agg.X"] }),
+      ]),
+      makeCtx("b", ["D", "C", "T", "Named", "Undo", "Undo2", "X"], []),
+    ];
+    const links = buildCrossContextLinks(records);
+    const all = withPlaceholderContexts(records, links);
+
+    expect(
+      links
+        .filter((l) => l.protocol === "receipt")
+        .map((l) => `${l.items[0]}:${l.receiptKind}->${l.subscriptionName}`),
+    ).toEqual([
+      "Named:rejected->S.named",
+      "D:rejected->S.any",
+      "C:rejected->S.any",
+      "D:committed->S.ok",
+      "Named:committed->S.ok",
+    ]);
+
+    // Deciding context (b) has outbound receipt items & edges carrying receiptKind.
+    const modelB = buildL2Model(all, links, "b", DEFAULT_FILTERS)!;
+    expect(
+      modelB.outbound.map(
+        (o) => `${o.primaryText}:${o.receiptKind}<-${o.sourceNodeIds?.join(",")}`,
+      ),
+    ).toEqual([
+      "Named:rejected<-cmd:agg.Named",
+      "D:rejected<-cmd:agg.D",
+      "C:rejected<-cmd:agg.C",
+      "D:committed<-cmd:agg.D",
+      "Named:committed<-cmd:agg.Named",
+    ]);
+    expect(
+      modelB.edges
+        .filter((e) => e.to.startsWith("out-rcpt:"))
+        .map((e) => e.receiptKind),
+    ).toEqual(["rejected", "rejected", "rejected", "committed", "committed"]);
+
+    // Intra-context receipt edges from own command to handler; hidden when Receipt layer is off.
+    const modelA = buildL2Model(all, links, "a", DEFAULT_FILTERS)!;
+    expect(
+      modelA.edges
+        .filter((e) => e.from === "cmd:agg.Own" && e.kind === "receipt")
+        .map((e) => `${e.to}:${e.receiptKind}`),
+    ).toEqual(["hdl:S.any:rejected", "hdl:S.ok:committed"]);
+    expect(
+      buildL2Model(all, links, "a", { ...DEFAULT_FILTERS, receipt: false })!
+        .edges.some((e) => e.kind === "receipt"),
+    ).toBe(false);
+
+    // Hidden system command starts its receipt at its aggregate, then at its command once shown.
+    const sysRecords = [
+      makeCtx("a", ["wow.x.Y"], [sub({ name: "S.on", rejected: ["a.agg.wow.x.Y"] })]),
+      makeCtx("b", [], [sub({ name: "T.on", committed: ["a.agg.wow.x.Y", "a.gone.Z"] })]),
+    ];
+    const sysLinks = buildCrossContextLinks(sysRecords);
+    const sysAll = withPlaceholderContexts(sysRecords, sysLinks);
+    const receiptFrom = (filters = DEFAULT_FILTERS) =>
+      buildL2Model(sysAll, sysLinks, "a", filters)!
+        .edges.filter((e) => e.kind === "receipt")
+        .map((e) => e.from);
+    expect(receiptFrom()).toEqual(["agg:agg", "agg:agg"]);
+    expect(receiptFrom({ ...DEFAULT_FILTERS, systemCmds: true })).toEqual([
+      "cmd:agg.wow.x.Y",
+      "cmd:agg.wow.x.Y",
+    ]);
+    expect(buildL2Model(sysAll, sysLinks, "a", DEFAULT_FILTERS)!.outbound).toHaveLength(2);
+  });
+
+  it("links #/$defs class references across all five protocols to one unnamed placeholder, excluding wow.* (#10660)", () => {
+    const R = "#/$defs/";
+    const records: TopologyRecord[] = [
+      {
+        service: "a-service",
+        version: null,
+        syncedAt: null,
+        name: "a",
+        description: null,
+        published: [],
+        aggregates: [],
+        subscriptions: [
+          {
+            kind: "saga",
+            processor: "S",
+            fn: "on",
+            name: "S.on",
+            source: { context: null, aggregates: [], events: [] },
+            derives: [
+              `${R}a.CreateTemplate`,
+              `${R}a.Other.CreateTemplate`,
+              `${R}wow.ledger.RetryParked`,
+            ],
+            calls: [`${R}p.Outer$Call`],
+            schedules: [`${R}Later`],
+            rejected: null,
+            committed: null,
+            job: null,
+          },
+          {
+            kind: "saga",
+            processor: "S",
+            fn: "re",
+            name: "S.re",
+            source: { context: null, aggregates: [], events: [] },
+            derives: [],
+            calls: [],
+            schedules: [],
+            committed: [`${R}a.CreateTemplate`],
+            rejected: [`${R}a.CreateTemplate`],
+            job: null,
+          },
+        ],
+      },
+    ];
+    const links = buildCrossContextLinks(records);
+    const all = withPlaceholderContexts(records, links);
+
+    expect(all.filter((r) => r.placeholder).map((r) => r.name)).toEqual(["?"]);
+    expect(
+      links.map((l) => `${l.protocol} ${l.fromContext}->${l.toContext} ${l.items.join(",")}`),
+    ).toEqual([
+      "derive a->? CreateTemplate",
+      "derive a->? CreateTemplate",
+      "call a->? Call",
+      "schedule a->? Later",
+      "receipt ?->a CreateTemplate",
+      "receipt ?->a CreateTemplate",
+    ]);
+    expect(new Set(links.map((l) => l.id)).size).toBe(6);
+
+    const modelA = buildL2Model(all, links, "a", DEFAULT_FILTERS)!;
+    expect(modelA.outbound).toHaveLength(4);
+    expect(modelA.inbound).toHaveLength(2);
+    expect(JSON.stringify([...modelA.outbound, ...modelA.inbound])).not.toMatch(
+      /null|undefined|→ "/,
+    );
+    expect(modelA.outbound[0].secondaryText).toBe("S.on()");
+    expect(modelA.outbound[0].link.toDetail).toBe(`${R}a.CreateTemplate`);
+    expect(layersOff(DEFAULT_FILTERS)).toBe(0);
+    expect(layersOff({ ...DEFAULT_FILTERS, systemCmds: true })).toBe(0);
+    expect(layersOff({ ...DEFAULT_FILTERS, saga: false, receipt: false })).toBe(2);
   });
 });
