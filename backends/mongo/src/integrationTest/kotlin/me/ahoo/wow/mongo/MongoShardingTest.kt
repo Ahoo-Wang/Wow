@@ -153,16 +153,10 @@ class MongoShardingTest {
         val namespace = "${MongoLogFixture.DATABASE}.$collectionName"
         keyOf(namespace).assert().isEqualTo(Document("tenant_id", 1).append("aggregate_id", "hashed"))
         val type = AggregateType(context, "order")
-        val refA1 = type.ref("tenant-a", "order-1")
-        val refA2 = type.ref("tenant-a", "order-2")
         val refZ1 = type.ref("tenant-z", "order-1")
-        store.save(snapshot(refA1, 1)).assert().isTrue()
-        store.save(snapshot(refA1, 1)).assert().isFalse()
-        store.save(snapshot(refA2, 1)).assert().isTrue()
-        store.save(snapshot(refZ1, 1)).assert().isTrue()
-        store.load(refA1)?.version.assert().isEqualTo(1)
 
-        // Split the snapshot collection by tenant and move the upper chunk to the second shard so routing is non-vacuous.
+        // Split the snapshot collection inside `tenant-a` (by hashed aggregate_id at 0L) and at `tenant-m`, moving the
+        // upper `tenant-a` hash half to the second shard so `tenant-a` itself spans both shards (#10716).
         val admin = client.getDatabase("admin")
         val shards = admin.runCommand(Document("listShards", 1))
             .getList("shards", Document::class.java)
@@ -171,23 +165,43 @@ class MongoShardingTest {
         val otherShard = shards.first { it != initialShard }
         admin.runCommand(
             Document("split", namespace)
+                .append("middle", Document("tenant_id", "tenant-a").append("aggregate_id", 0L)),
+        )
+        admin.runCommand(
+            Document("split", namespace)
                 .append("middle", Document("tenant_id", "tenant-m").append("aggregate_id", 0L)),
         )
         admin.runCommand(
             Document("moveChunk", namespace)
-                .append("find", Document("tenant_id", "tenant-z").append("aggregate_id", 0L))
+                .append("find", Document("tenant_id", "tenant-a").append("aggregate_id", 1L))
                 .append("to", otherShard),
         )
         chunksOf(namespace).mapTo(HashSet()) { it.getString("shard") }.assert().hasSize(2)
 
         val collection = client.getDatabase(MongoLogFixture.DATABASE).getCollection(collectionName)
+        // Find two `tenant-a` refs on `initialShard` and one on `otherShard` so hashed `aggregate_id` pruning is real.
+        val tenantARefs = (1..100).map { type.ref("tenant-a", "order-$it") }
+            .groupBy { shardsOf(collection.find(store.loadFilter(it)).explain()).single() }
+        val refA1 = tenantARefs.getValue(initialShard)[0]
+        val refA2 = tenantARefs.getValue(initialShard)[1]
+        val refAOther = tenantARefs.getValue(otherShard)[0]
+        store.save(snapshot(refA1, 1)).assert().isTrue()
+        store.save(snapshot(refA1, 1)).assert().isFalse()
+        store.save(snapshot(refA2, 1)).assert().isTrue()
+        store.save(snapshot(refAOther, 1)).assert().isTrue()
+        store.save(snapshot(refZ1, 1)).assert().isTrue()
+        store.load(refA1)?.version.assert().isEqualTo(1)
+
         val sameShardRefs = listOf(refA1, refA2)
         // Control: `_id: { $in: [...] }` alone scatter-gathers across both shards.
         val idOnly = Filters.`in`(MongoSnapshotStore.ID, sameShardRefs.map(MongoSnapshotStore::keyOf))
         shardsOf(collection.find(idOnly).explain()).assert().hasSize(2)
-        // Fix (#10716): `loadAllFilter` includes shard-key predicates so `mongos` targets only the owning shard.
-        shardsOf(collection.find(store.loadAllFilter(sameShardRefs)).explain()).assert().hasSize(1)
+        // Fix (#10716): `loadAllFilter` includes `tenant_id` and `aggregate_id` so `mongos` targets only `initialShard`
+        // even though `tenant-a` spans both shards.
+        shardsOf(collection.find(store.loadAllFilter(sameShardRefs)).explain()).assert().containsExactly(initialShard)
         store.loadAll(sameShardRefs).keys.assert().containsExactlyInAnyOrder(refA1, refA2)
+        // Cross-shard multi-tenant batch returns exact refs with zero cross-product leak (refA1/refA2 excluded).
+        store.loadAll(listOf(refAOther, refZ1)).keys.assert().containsExactlyInAnyOrder(refAOther, refZ1)
     }
 
     @Test

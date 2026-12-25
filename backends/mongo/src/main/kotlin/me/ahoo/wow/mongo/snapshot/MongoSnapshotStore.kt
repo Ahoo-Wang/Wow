@@ -590,7 +590,7 @@ class MongoSnapshotStore(
         /** The records of the snapshot collections' claimed state revisions. */
         const val TABLES = "wow_snapshot_table"
         const val ID = "_id"
-        private const val KEY_TENANT = "t"
-        private const val KEY_AGGREGATE = "a"
+        internal const val KEY_TENANT = "t"
+        internal const val KEY_AGGREGATE = "a"
     }
 }

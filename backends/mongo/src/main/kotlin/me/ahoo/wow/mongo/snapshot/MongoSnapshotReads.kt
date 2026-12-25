@@ -30,6 +30,8 @@ import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.DELETED
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.FIRST_EVENT_TIME
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.FIRST_OPERATOR
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.ID
+import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.KEY_AGGREGATE
+import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.KEY_TENANT
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.LAST_EVENT_TIME
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.OPERATOR
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore.Companion.OWNER_ID
@@ -73,8 +75,8 @@ internal object MongoSnapshotReads {
 
     /** The keys of [tenantId]'s snapshots: one range of `_id`. */
     fun tenantKeys(tenantId: String): Bson = Filters.and(
-        Filters.gt(ID, BsonDocument("t", BsonString(tenantId)).append("a", BsonMinKey())),
-        Filters.lt(ID, BsonDocument("t", BsonString(tenantId)).append("a", BsonMaxKey())),
+        Filters.gt(ID, BsonDocument(KEY_TENANT, BsonString(tenantId)).append(KEY_AGGREGATE, BsonMinKey())),
+        Filters.lt(ID, BsonDocument(KEY_TENANT, BsonString(tenantId)).append(KEY_AGGREGATE, BsonMaxKey())),
     )
 
     fun isShardedTopology(client: MongoClient): Boolean {
@@ -99,7 +101,8 @@ internal object MongoSnapshotReads {
     /**
      * Filter of a batch [MongoSnapshotStore.loadAll]: `_id: { $in: [...] }` alone on replica sets and standalone
      * servers, and with `tenant_id` and `aggregate_id` shard-key predicates on sharded or load-balanced topologies so
-     * `mongos` routes to the targeted shards instead of scatter-gathering across the cluster (#10716).
+     * single-tenant batches route directly to their keys' shards and multi-tenant batches prune untouched tenants
+     * instead of scatter-gathering across the whole cluster (#10716).
      */
     fun loadAllFilter(refs: List<AggregateRef>, sharded: Boolean, client: MongoClient): Bson {
         if (!sharded && !isShardedTopology(client)) {
