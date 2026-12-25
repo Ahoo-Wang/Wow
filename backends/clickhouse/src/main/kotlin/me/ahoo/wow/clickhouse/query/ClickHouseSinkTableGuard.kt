@@ -27,7 +27,7 @@ internal class ClickHouseSinkTableGuard(
     private val executor: ClickHouseExecutor,
     private val sinkCheckpoints: SinkCheckpoints?,
 ) {
-    private suspend fun isSinkRemoved(type: AggregateType): Boolean {
+    internal suspend fun isSinkRemoved(type: AggregateType): Boolean {
         val checkpoints = sinkCheckpoints ?: return false
         val processor = checkpoints.processorOf(type, ClickHouseSinkProvider.TYPE) ?: return true
         return checkpoints.hasAdvanced(type, processor)
@@ -56,15 +56,21 @@ internal class ClickHouseSinkTableGuard(
         database: String,
         table: String,
         type: AggregateType,
+        deferAccessDenied: Boolean = false,
     ) {
         if (sinkCheckpoints == null) return
         // system.tables omits objects when the account lacks grants; EXISTS TABLE tells absent (0) from denied (497).
-        if (executor.tableExists(database, table)) {
-            throw QueryDatasetUnavailableException.sinkTableUnreadable(dataset, database, table)
+        val existence = executor.tableExistence(database, table)
+        val failure: Exception? = when {
+            existence == TableExistence.ACCESS_DENIED && deferAccessDenied ->
+                ClickHouseTableAccessDeniedException(database, table)
+            existence != TableExistence.ABSENT ->
+                QueryDatasetUnavailableException.sinkTableUnreadable(dataset, database, table)
+            isSinkRemoved(type) ->
+                QueryDatasetUnavailableException.sinkTableRemoved(dataset, database, listOf(table))
+            else -> null
         }
-        if (isSinkRemoved(type)) {
-            throw QueryDatasetUnavailableException.sinkTableRemoved(dataset, database, listOf(table))
-        }
+        if (failure != null) throw failure
     }
 
     suspend fun checkBackingTables(

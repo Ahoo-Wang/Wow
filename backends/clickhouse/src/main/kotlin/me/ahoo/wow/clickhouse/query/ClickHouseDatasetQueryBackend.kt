@@ -75,10 +75,17 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
     private val coldStart: ColdStartStatus? = null,
     /** Backing `_state` metadata in [storage.database] when [storage.table] is a `__state_flat` view. */
     private val backingState: ClickHouseTableMetadata? = null,
+    /** Whether the Sink checkpoint for this dataset's backing aggregate has advanced past 0 (or no Sink runs here). */
+    private val isBackingStateRemoved: (suspend () -> Boolean)? = null,
 ) : QueryBackend, RebuildingAware {
     override val aggregateType: AggregateType = dataset.name
     override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
     private val fields: List<String> = dataset.declaration.fields.keys.map(QueryField<*>::path)
+
+    private class ResolvedTable(
+        val table: ClickHouseTable,
+        val deferredState: Pair<String, String>?,
+    )
 
     override fun isRebuilding(): Boolean = coldStart?.rebuilding == true
 
@@ -94,28 +101,41 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
     }
 
     /** The dataset's table, verifying backing `_state` `FINAL` support for `__state_flat` views and access semi-joins. */
-    private suspend fun table(): ClickHouseTable {
+    private suspend fun table(): ResolvedTable {
         val resolved = metadata.table()
+        access?.load(resolved, executor::isAccessDenied)
+        var deferred: Pair<String, String>? = if (access?.isStateDenied == true) {
+            access.stateDatabase to access.stateTableName
+        } else {
+            null
+        }
         if (backingState != null && resolved.engine == ClickHouseQuerySchemaAdapter.VIEW_ENGINE) {
             val stateName = resolved.name.removeSuffix(ClickHouseQuerySchemaAdapter.STATE_FLAT_SUFFIX) +
                 ClickHouseQuerySchemaAdapter.STATE_SUFFIX
-            val stateTable = try {
-                backingState.table()
-            } catch (missing: ClickHouseTableMissingException) {
-                if (executor.isAccessDenied(storage.database, stateName)) null else throw missing
-            }
-            stateTable?.finalProblem()?.let { reason ->
-                throw QuerySchemaValidationException(
-                    "Dataset [${dataset.name}] reads view [${resolved.name}] whose backing $reason.",
-                )
+            if (access?.targetsState(storage.database, stateName) != true) {
+                val stateTable = try {
+                    backingState.table()
+                } catch (missing: ClickHouseTableMissingException) {
+                    if (executor.isAccessDenied(storage.database, stateName)) {
+                        deferred = storage.database to stateName
+                        ClickHouseDatasetAccess.warnDeferredFinalCheck(storage.database, stateName)
+                        null
+                    } else {
+                        throw missing
+                    }
+                }
+                stateTable?.finalProblem()?.let { reason ->
+                    throw QuerySchemaValidationException(
+                        "Dataset [${dataset.name}] reads view [${resolved.name}] whose backing $reason.",
+                    )
+                }
             }
         }
-        access?.load()
-        return resolved
+        return ResolvedTable(resolved, deferred)
     }
 
     /** The dataset's table, or `null` when a provisional query finds the cold-start Sink table not created yet. */
-    private suspend fun tableOrMissing(query: AdmittedQuery<*>): ClickHouseTable? = try {
+    private suspend fun tableOrMissing(query: AdmittedQuery<*>): ResolvedTable? = try {
         table().also {
             coldStart?.markPresent()
             query.markPresent()
@@ -135,54 +155,72 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
     }
 
     /**
-     * When a query fails with ClickHouse `UNKNOWN_TABLE` (60) while cached metadata was still fresh, invalidates the
-     * cache and re-runs [table] so a removed Sink table or backing object answers 409 immediately.
+     * Translates query-time ClickHouse `ACCESS_DENIED` (497, for example an `INVOKER` view whose backing `_state` the
+     * account cannot read) into 409 `sinkTableUnreadable`, and on `UNKNOWN_TABLE` (60) invalidates cached metadata and
+     * re-runs [table] so a removed Sink table or backing `_state` hidden behind 497 answers 409 immediately.
      */
-    private suspend fun recheckAfterUnknownTable(error: Exception): Nothing {
-        val failure: Throwable = if (ClickHouseFailures.codeOf(error) == ClickHouseFailures.UNKNOWN_TABLE_CODE) {
-            metadata.invalidate()
-            backingState?.invalidate()
-            access?.invalidate()
-            try {
-                table()
-                error
-            } catch (unavailable: QueryDatasetUnavailableException) {
-                unavailable
-            } catch (missing: ClickHouseTableMissingException) {
-                missing.unavailable()
+    private suspend fun recheckAfterQueryFailure(
+        error: Exception,
+        deferredState: Pair<String, String>?,
+    ): Nothing {
+        val failure: Throwable = when (ClickHouseFailures.codeOf(error)) {
+            ClickHouseFailures.ACCESS_DENIED_CODE -> {
+                val (db, tableName) = deferredState ?: (storage.database to storage.table)
+                QueryDatasetUnavailableException.sinkTableUnreadable(dataset.name, db, tableName)
             }
-        } else {
-            error
+            ClickHouseFailures.UNKNOWN_TABLE_CODE -> recheckUnknownTable(error)
+            else -> error
         }
         throw failure
     }
 
-    private suspend inline fun <T> guarded(block: () -> T): T = try {
+    private suspend fun recheckUnknownTable(error: Exception): Throwable {
+        metadata.invalidate()
+        backingState?.invalidate()
+        access?.invalidate()
+        return try {
+            val (db, stateTable) = table().deferredState ?: return error
+            if (isBackingStateRemoved?.invoke() == true) {
+                QueryDatasetUnavailableException.sinkTableRemoved(dataset.name, db, listOf(stateTable))
+            } else {
+                QueryDatasetUnavailableException.sinkTableUnreadable(dataset.name, db, stateTable)
+            }
+        } catch (unavailable: QueryDatasetUnavailableException) {
+            unavailable
+        } catch (missing: ClickHouseTableMissingException) {
+            missing.unavailable()
+        }
+    }
+
+    private suspend inline fun <T> guarded(
+        deferredState: Pair<String, String>?,
+        block: () -> T,
+    ): T = try {
         block()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (
-        @Suppress("TooGenericExceptionCaught") // UNKNOWN_TABLE (60) triggers immediate metadata invalidation & recheck.
+        @Suppress("TooGenericExceptionCaught") // UNKNOWN_TABLE (60) / ACCESS_DENIED (497) map to 409 unavailability.
         error: Exception,
     ) {
-        recheckAfterUnknownTable(error)
+        recheckAfterQueryFailure(error, deferredState)
     }
 
     override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> = flow {
-        val table = tableOrMissing(query) ?: return@flow
-        val select = Select(query, table)
-        guarded {
+        val resolved = tableOrMissing(query) ?: return@flow
+        val select = Select(query, resolved.table)
+        guarded(resolved.deferredState) {
             emitAll(executor.rows(select.records(query.query.limit, 0), query.timeout).map(select::record))
         }
     }
 
     override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage {
         if (window is PageWindow.Offset) DatasetFloatPlan.requireOffsetWindow(window, maxOffsetWindow)
-        val table = tableOrMissing(query) ?: return emptyPage(window)
-        val select = Select(query, table)
-        return guarded {
+        val resolved = tableOrMissing(query) ?: return emptyPage(window)
+        val select = Select(query, resolved.table)
+        return guarded(resolved.deferredState) {
             when (window) {
-                is PageWindow.Offset -> offsetPage(query, window, table, select)
+                is PageWindow.Offset -> offsetPage(query, window, resolved.table, select)
                 is PageWindow.Keyset -> {
                     val rows = executor.all(select.keyset(window), query.timeout)
                     val positions = rows.map(select::position)
@@ -222,16 +260,22 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
     }
 
     override suspend fun count(query: AdmittedQuery<CountQuery>): Long {
-        val table = tableOrMissing(query) ?: return 0L
-        return guarded { count(query, query.query.filter, query.query.limit, table) }
+        val resolved = tableOrMissing(query) ?: return 0L
+        return guarded(resolved.deferredState) { count(query, query.query.filter, query.query.limit, resolved.table) }
     }
 
     override fun aggregate(query: AdmittedQuery<AggregationQuery>, window: GroupWindow): Flow<ObjectNode> = flow {
-        val table = tableOrMissing(query) ?: return@flow
-        guarded {
+        val resolved = tableOrMissing(query) ?: return@flow
+        guarded(resolved.deferredState) {
             emitAll(
                 executor.rows(
-                    ClickHouseAggregationCompiler(query, table, source(table), access, dataset).compile(window),
+                    ClickHouseAggregationCompiler(
+                        query,
+                        resolved.table,
+                        source(resolved.table),
+                        access,
+                        dataset,
+                    ).compile(window),
                     query.timeout
                 )
             )
