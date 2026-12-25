@@ -70,7 +70,8 @@ sealed interface SubscriptionStart {
      * appended), as a lease handover's clock skew does too. So the entry is found by
      * reading the partition forward from its first entry ([firstAt]) up to the head read when the search begins, the
      * way a subscription catching up reads it ([EventLog.tail]), once, on the subscription's first start in the
-     * partition: the entries before the start are read, not handled. The head ends the search, not the frontier: the
+     * partition: the entries before the start are read, not handled. A long partition takes long, so the search runs
+     * beside the partition's other work ([StartSearch], #10654). The head ends the search, not the frontier: the
      * tail delivers the head's entry only once no lower sequence can still commit, so when the search ends there,
      * nothing at or below its checkpoint can commit any more.
      */

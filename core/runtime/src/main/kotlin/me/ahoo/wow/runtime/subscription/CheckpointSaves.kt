@@ -57,6 +57,13 @@ internal class CheckpointSaves(
         private set
 
     /**
+     * Whether the worker still looks for the instant it starts at ([StartSearch]): it stands at 0 with nothing stored,
+     * whatever its partition holds, and is not to be read as caught up. Until it is moved to its start ([moveWorkerTo]).
+     */
+    @Volatile
+    var locating = false
+
+    /**
      * The watermark when it moved since the last save (higher position, or a new/higher leader epoch at the same
      * position), else null, as once [refused]: what the runtime's saves store, periodic or on a stop, several workers
      * at once ([CheckpointStore.saveAll]), then report with [saved] or [refuse].

@@ -262,11 +262,16 @@ class NodeSample internal constructor(
     /**
      * What a subscription of [group] at [position] has yet to handle of its partition, up to the head the sample read:
      * empty once it has caught up, also with what retention left of a topic, and never less than the entries it has in
-     * hand, which retention may have passed meanwhile. Null when the sample has no head of the partition: it could not
+     * hand, which retention may have passed meanwhile. One that still looks for the instant it starts at
+     * ([SubscriptionPosition.locating]) has all the partition holds to handle, and at least one entry, so that nothing
+     * takes it for caught up on an empty partition. Null when the sample has no head of the partition: it could not
      * read it, or the node has taken the partition since.
      */
     fun remaining(group: CheckpointGroup, position: SubscriptionPosition): PartitionOffsets? =
         heads[group to position.partition]?.let { held ->
+            if (position.locating) {
+                return@let PartitionOffsets.of(0, (held.end - held.start).coerceAtLeast(1))
+            }
             val next = position.watermark.coerceIn(held.start, held.end)
             PartitionOffsets.of(minOf(next, held.end - position.inFlight).coerceAtLeast(0), held.end)
         }

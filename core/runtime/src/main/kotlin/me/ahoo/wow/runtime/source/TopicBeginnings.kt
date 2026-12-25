@@ -22,6 +22,7 @@ import me.ahoo.wow.spi.observation.TrimmedStart
 import me.ahoo.wow.spi.transport.EnvelopeKind
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.TransportUnavailableException
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -31,7 +32,7 @@ import kotlin.time.Duration.Companion.seconds
  * the first offset the partition still retains (#10336). What was deleted before that was never the subscription's to
  * read, so it is no offset gap, and the transport's policy for one is not asked. It is told, once a partition: a
  * warning, and a [TrimmedStart] to [observer]. The warning is given again when the offset moved on before the
- * partition opened.
+ * partition opened. A search for an instant that ends at that offset is told of the same way ([instantAt], #10654).
  *
  * The caller saves that offset as the subscription's checkpoint before it reads, and asks once more after any wait
  * before the partition opens (#10855). Once the partition starts reading, or after a restart, a deleted record is one
@@ -49,8 +50,11 @@ internal class TopicBeginnings(
     private val observer: Observer,
     private val kind: EnvelopeKind,
 ) {
-    /** The offset told of each partition. */
-    private val told = ConcurrentHashMap<Int, Long>()
+    /** The offset told of each partition, to those that start from its beginning (null) or at an instant. */
+    private val told = ConcurrentHashMap<Pair<Int, Instant?>, Long>()
+
+    /** The partitions observed, each once however many starts were trimmed there. */
+    private val observed = ConcurrentHashMap.newKeySet<Int>()
 
     /** The checkpoint a subscription starts from at the beginning of [partition]. */
     suspend fun checkpointIn(partition: Int): Long {
@@ -58,18 +62,38 @@ internal class TopicBeginnings(
         if (start == 0L) {
             return start
         }
-        val before = told.put(partition, start)
-        if (before != start) {
-            logger.warn {
-                "Partition $partition of $topic is read from offset $start, the first it still retains, by the " +
-                    "subscriptions that start from its beginning: the records before it were deleted before they " +
-                    "first read it, which is no offset gap. ${lost()}"
-            }
-        }
-        if (before == null) {
-            observer.observed(TrimmedStart(topic, partition, start))
+        tell(partition, start, null) {
+            "that start from its beginning: the records before it were deleted before they first read it"
         }
         return start
+    }
+
+    /**
+     * Tells that the search of [partition] for the first record at or after [instant] saw no decodable record before
+     * that instant past [start], the first offset it still retains, when that is above 0: any record written since the
+     * instant and deleted before the search is missing, and nothing else would say so. A search that passed a decodable
+     * record written before the instant knows the start is whole.
+     */
+    fun instantAt(partition: Int, instant: Instant, start: Long) {
+        if (start > 0L) {
+            tell(partition, start, instant) {
+                "that start at $instant: the records before it, any written since that instant among them, were " +
+                    "deleted before the search for it"
+            }
+        }
+    }
+
+    /** Warns of a trimmed [start] of [partition], once for those that start [at] one place, and observes it. */
+    private fun tell(partition: Int, start: Long, at: Instant?, whose: () -> String) {
+        if (told.put(partition to at, start) != start) {
+            logger.warn {
+                "Partition $partition of $topic is read from offset $start, the first it still retains, by the " +
+                    "subscriptions ${whose()}, which is no offset gap. ${lost()}"
+            }
+        }
+        if (observed.add(partition)) {
+            observer.observed(TrimmedStart(topic, partition, start))
+        }
     }
 
     /** What becomes of the records deleted before a first read. */

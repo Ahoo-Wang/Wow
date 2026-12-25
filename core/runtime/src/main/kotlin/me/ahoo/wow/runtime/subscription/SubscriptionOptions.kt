@@ -134,7 +134,9 @@ class RetryPolicy @InternalWowApi constructor(
  *   reads, in the order the partitions asked, and gives it back once each of its subscriptions has taken every entry
  *   up to that head, paused on a systemic failure, or taken nothing for 30 seconds. So a node catching up on a large
  *   backlog keeps its store for its commands. One behind by 512 or less is not catching up and reads at once: the gap
- *   a hand-over or a fail-over leaves fits, so such a partition never waits for another's catch-up.
+ *   a hand-over or a fail-over leaves fits, so such a partition never waits for another's catch-up. The searches for
+ *   an instant subscriptions start at ([SubscriptionStart.At]) are bounded by it too, node-wide across all
+ *   subscription runtimes, with permits of their own: one may take long, and no catch-up is to wait for it.
  * - [stalledAfter]: how long one attempt of a handler runs before its partition is reported stalled
  *   ([StalledPartition]): its age in `wow.subscription.stalled`, a `stalled` detail in the health, one log line as it
  *   starts and one as it clears. By subscription ([SubscriptionId]), [stalledAfters] gives it apart, as

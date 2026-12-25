@@ -61,7 +61,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   gives the services their own topics.
  * - A start from the beginning is the first offset retained ([TopicBeginnings]); from the end, the partition's end
  *   offset; from an instant, the offset of the first record retained, in offset order, committed at or after it, found
- *   by reading the partition forward ([SubscriptionStart.At.firstAt]).
+ *   by reading the partition forward ([SubscriptionStart.At.firstAt]). When that is the first offset retained, the
+ *   records before it are gone, which is told as for the beginning ([TopicBeginnings.instantAt]).
  * - A Wow publisher puts an aggregate's records in the partition its context's log gives it, and says so on each
  *   (`wow-partitions`, [EnvelopeHeaders.PARTITIONS], the log's count): they never move when the topic gains
  *   partitions. A state event without the header, or with one that names no partition count, holds no placement this
@@ -102,10 +103,23 @@ internal class TopicEntries(
         SubscriptionStart.End -> source.offsets(topic, partition).end
         is SubscriptionStart.At -> {
             val offsets = source.offsets(topic, partition)
+            val millis = start.instant.toEpochMilli()
+            var passedBeforeInstant = false
             // A record this version cannot decode is passed over: a partition of nothing else starts at its end.
             val commits = source.read(topic, partition, offsets.start, offsets.end)
-                .map { TimedEntry(it.offset + 1, decodedOrNull(it)?.writtenAt) }
-            start.firstAt(commits, offsets.end, "partition $partition of $topic")
+                .map { message ->
+                    val writtenAt = decodedOrNull(message)?.writtenAt
+                    if (writtenAt != null && writtenAt < millis) {
+                        passedBeforeInstant = true
+                    }
+                    TimedEntry(message.offset + 1, writtenAt)
+                }
+            start.firstAt(commits, offsets.end, "partition $partition of $topic").also {
+                // Warn whenever retention already dropped earlier offsets and no retained record before the instant was seen.
+                if (!passedBeforeInstant && offsets.start > 0L) {
+                    beginnings.instantAt(partition, start.instant, offsets.start)
+                }
+            }
         }
     }
 

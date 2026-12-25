@@ -8,9 +8,9 @@
 
 分区的属主（[02](02-routing-and-leases.md) §3 的租约）跑这个分区上的全部订阅：
 
-- **一个分区只读一次**，分给全部订阅。落后的或在途已满收不下的，离开去自己追，追平再并入：慢的不拖住快的，也不多读库。
+- **一个分区只读一次**，分给全部订阅。落后的或在途已满收不下的，离开去自己追，追平再并入：慢的不拖住快的。
 - **同一聚合按版本串行，聚合之间并行。** 顺序只在一个订阅之内；合并多个聚合的投影须按各聚合版本守卫。
-- **检查点**是连续做完的最低位置，每分区一个，不随聚合数增长。单分区在途有上限（`wow.subscription.max-in-flight`）；崩溃重做的是在途的加上最近一次存检查点（`wow.subscription.checkpoint-interval`，默认 1 秒）之后做完的。
+- **检查点**是连续做完的最低位置，每分区一个。单分区在途有上限（`wow.subscription.max-in-flight`）；崩溃重做的是在途的加上最近一次存检查点（`wow.subscription.checkpoint-interval`，默认 1 秒）之后做完的。
 - **重复是常事。** 换属主时新旧可能同时做同一条；不用令牌拦（[00](00-architecture.md)），靠幂等：检查点只进不退；同订阅对同聚合至多停放一条，留最早版本；投影按版本守卫；对外调用拿 `invocationKey` 作幂等键；Saga 派生请求 ID 由本次执行算出（[01](01-programming-model.md) §1）。
 
 处理函数拿到事件流和提交后的状态。状态先用提交时序列化好的那一份；没有（重放、换了属主），就从上一版、快照或日志算出来，同一聚合同时只算一次，重放长的先排查询的许可。所以订阅哪个上下文的日志，服务就要带着它的领域模型。
@@ -32,7 +32,7 @@
 
 ### 每个处理函数各自解码一份状态
 
-状态类可以可变，处理函数拿到的是副本，怎么改都不影响别人。解码推迟到第一次读 `state`，只看事件的不付这份钱；解不出来，也在那时抛出。
+状态类可以可变，处理函数拿到的是副本。解码推迟到第一次读 `state`，只看事件的不付这份钱；解不出来，也在那时抛出。
 
 - 没取：几个订阅共用解码好的对象
 - 守住：`SharedStateReaderTest`
@@ -48,7 +48,7 @@
 
 ### 租约、成员与预留按节点的时钟过期，不取数据库的时间
 
-时间只取宿主的 `Clock`：存储经 `StoreConfig.clock` 拿到，预留由 `:spi` 判。测试拨动它就能让租约到期。节点间有偏差，只会让两个节点短暂地重复处理同一分区；接手过期的预留之前，先作废持有者的请求（[01](01-programming-model.md) §7）。所以只要求部署时偏差远小于租约的时限。
+时间只取宿主的 `Clock`：存储经 `StoreConfig.clock` 拿到，预留由 `:spi` 判。测试拨动它就能让租约到期。节点间有偏差，只会让两个节点短暂重复处理同一分区；接手过期的预留之前，先作废持有者的请求（[01](01-programming-model.md) §7）。所以只要求部署时偏差远小于租约的时限。
 
 - 没取：以数据库的时间判过期。它消掉了节点间的偏差，但偏差本来就写不坏数据，换来的是测试拨不动时间
 - 守住：`LeaseStoreSpec` `ReservationHoldsSpec`
@@ -132,16 +132,16 @@
 
 ## 3. 从哪里开始读
 
-有检查点就从检查点接着读，没有才看起点；检查点比日志的头还大（日志恢复过），拒绝启动。检查点不能往回拨，要重读就换名字（Sink 调高 `sink.generation`）：投影以新名字从头读，追平后把读流量切过去，再删旧的，所以读模型换形状不用迁移脚本。
+有检查点就从检查点接着读，没有才看起点；检查点比日志的头还大（日志恢复过），拒绝启动。检查点不能往回拨，要重读就换名字（Sink 调高 `sink.generation`）：投影以新名字从头读，追平后把读流量切过去，再删旧的。
 
 起点只管第一次读时已有的分区。主题后来加的分区只含新记录，从头读（回执会落进去，发布的流不会，[08](08-data-protocols.md) §8）。没有节点先记下这次增加的（全停、存成前停了，或新节点先加入了变大的主题），仍按各自的起点。主题重建见 [§5](04-contexts-and-waits.md)。
 
 ### 没写起点的：投影从头；Saga 与反应器从服务接入那条流的地方
 
-投影补齐历史；Saga 与反应器读本日志从末尾，不重做旧事。读别的上下文：分区无人读过就从头，已有则从末尾（Manifest 写 `JOIN`）。首批由 `CheckpointStore.begin` 一次存齐，免得误判后加。检查点只在别的服务名下（改了名），拒启。`@OnEvent(start)` 与 `wow.subscriptions.[…].start` 可另定。
+投影补齐历史；Saga 与反应器读本日志从末尾，不重做旧事。读别的上下文：分区无人读过就从头，已有则从末尾（Manifest 写 `JOIN`）。首批由 `CheckpointStore.begin` 一次存齐，免得误判后加。检查点只在别的服务名下（改了名），拒启。`@OnEvent(start)` 与 `wow.subscriptions.[…].start` 可另定；定为时刻的，扫过分区才找得到：不拦启动与别的订阅，找到才存，之前不算追平。
 
 - 没取：读别的上下文一律从头：给已接入的服务加一个处理函数，就把整段历史再做一遍
-- 守住：`:manifest QueryRoutesTest` `JoinEarlierIncarnationTest` `PaymentJoinsLaterTest` `:runtime FirstCheckpointAtomicityTest` `RenamedServiceTest`
+- 守住：`:manifest QueryRoutesTest` `JoinEarlierIncarnationTest` `PaymentJoinsLaterTest` `:runtime FirstCheckpointAtomicityTest` `RenamedServiceTest` `InstantStartActivationTest`
 - 来历：D154、D194、D347
 
 ## 4. 抄到别处：Sink

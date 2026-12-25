@@ -63,6 +63,11 @@ import kotlin.time.TimeSource
  * first retained offset of workers placed at the beginning by this start, then sets `head`, `joined`, and catch-ups
  * from their final cursors before releasing readers.
  *
+ * A subscription that starts at an instant is not among those: where it starts is searched for once the partition reads
+ * ([StartSearch]), and it catches up from there. When that lies behind the head by more than [SMALL_BACKLOG], it waits
+ * for a permit of its own, held as the partition's is; the search itself holds none. In a partition whose every
+ * subscription still searches, the shared tail starts with the first of them that has found its start.
+ *
  * A worker whose sink's destination may hold a history the log lost takes nothing before the partition is checked
  * ([ExternalSink.history]): it catches up from there. The node's start checks every partition it can, so none waits then.
  *
@@ -85,8 +90,21 @@ internal class PartitionRunner(
     /** Completes once the partition reads: past [reads], and holding a catch-up permit when it needs one. */
     private val opened = CompletableDeferred<Unit>()
 
+    /**
+     * Completes once `head` is set: where the most advanced worker stands as the partition opens, or, when every worker
+     * still searches for its start, where the first to find it does.
+     */
+    private val headed = CompletableDeferred<Unit>()
+
+    /** The searches for where some of the partition's workers start, those that ended included. */
+    private val searches = CopyOnWriteArrayList<StartSearch>()
+
     /** Whether the partition reads: no longer held back, nor waiting for a catch-up permit. */
     val reading: Boolean get() = opened.isCompleted
+
+    /** Whether the partition reads for [worker] ([reading]): it no longer searches for its start, nor waits to go on. */
+    fun readsFor(worker: SubscriptionWorker): Boolean =
+        reading && searches.none { !it.ended && worker in it.workers }
 
     /** The failing reads of the shared tail, and before it of where the partition starts and the head it opens at. */
     private val tailFailures = ReadFailures()
@@ -107,13 +125,15 @@ internal class PartitionRunner(
      * Starts reading for [workers]: at once, or, with [PartitionOpening.place], which moves non-preparable untold
      * workers to where they start, once that succeeds. Unprepared [me.ahoo.wow.spi.sink.PreparableSink] workers prepare
      * and place in their own catch-up coroutines ([PartitionOpening.workerPlaces]) so the partition's other
-     * subscriptions go on without waiting.
+     * subscriptions go on without waiting. Those of [PartitionOpening.searches] start once their search ends.
      */
     fun start(workers: List<SubscriptionWorker>, opening: PartitionOpening = PartitionOpening()) {
+        opening.searches.forEach(::search)
         this.workers += workers
+        val known = knownStarts()
         val place = opening.place
         if (place == null) {
-            read(workers, opening, waited = false)
+            read(known, opening, waited = false)
             return
         }
         readers.launchWorker("start of partition $partition") {
@@ -121,7 +141,7 @@ internal class PartitionRunner(
                 place()
             }
             tailFailures.succeeded()
-            read(workers, opening, waited = true)
+            read(known, opening, waited = true)
             // Placed once: the partition is read from here on.
             false
         }
@@ -139,6 +159,7 @@ internal class PartitionRunner(
         }
         readers.launchWorker("shared tail of partition $partition") {
             opened.await()
+            headed.await()
             retryForever(options.readRetry, { "read the shared tail of partition $partition" }, tailFailures::failed) {
                 tailFailures.began()
                 source.tail(partition, head.takeIf { it > 0 }).collect {
@@ -176,6 +197,63 @@ internal class PartitionRunner(
     fun attach(worker: SubscriptionWorker, place: (suspend () -> Unit)? = null) {
         workers += worker
         catchUp(worker, place)
+    }
+
+    /** Adds the workers of [search] to a running partition: each catches up once it found where they start. */
+    fun attach(search: StartSearch) {
+        searches.addIfAbsent(search)
+        workers += search.workers
+        search(search)
+    }
+
+    /**
+     * Runs [search] once the partition reads, so only after the first checkpoints of the workers whose start is known
+     * are saved (#10764), again from the first entry after a failure, then lets its workers catch up.
+     */
+    private fun search(search: StartSearch) {
+        searches.addIfAbsent(search)
+        search.workers.forEach { catchUpFailures[it] = search.failures }
+        val names = search.workers.joinToString { it.subscription.name }
+        readers.launchWorker("search of partition $partition for ${search.start}") {
+            opened.await()
+            retryForever(
+                options.readRetry,
+                { "find the first entry of partition $partition at or after ${search.start}, where $names start" },
+                search.failures::failed,
+                search::run,
+            )
+            search.failures.succeeded()
+            catchUp(search)
+            // Found once: its workers are read for from here on.
+            false
+        }
+    }
+
+    /** Catches the workers of [search] up from where they start, with a permit when [open] would have waited for one. */
+    private suspend fun catchUp(search: StartSearch) {
+        val permits = catchUps
+        val tracked = storeBoundOrAll(workers).filter { it in search.workers }
+        if (permits != null && tracked.isNotEmpty()) {
+            val target = retryForever(
+                options.readRetry,
+                { "read the head of partition $partition" },
+                search.failures::failed,
+            ) { source.headOf(partition) }
+            search.failures.succeeded()
+            if (tracked.any { target - search.checkpointOf(it) > SMALL_BACKLOG }) {
+                permits.withPermit {
+                    beginReading(search)
+                    awaitCaughtUp(target) { tracked }
+                }
+                return
+            }
+        }
+        beginReading(search)
+    }
+
+    private fun beginReading(search: StartSearch) {
+        search.ended = true
+        search.workers.forEach { catchUp(it, search.placing(it)) }
     }
 
     /**
@@ -235,7 +313,7 @@ internal class PartitionRunner(
                 tailFailures.succeeded()
                 beginReading(startWorkers, opening)
                 // Only cancellation may escape awaitCaughtUp; otherwise retryForever would call beginReading again.
-                awaitCaughtUp(target)
+                awaitCaughtUp(target, ::trackedWorkers)
             }
         }
     }
@@ -252,6 +330,9 @@ internal class PartitionRunner(
     private suspend fun beginReading(startWorkers: List<SubscriptionWorker>, opening: PartitionOpening) {
         val behind = lock.withLock {
             head = startWorkers.maxOfOrNull { it.cursor } ?: 0L
+            if (startWorkers.isNotEmpty() || searches.isEmpty()) {
+                headed.complete(Unit)
+            }
             val (current, lagging) = startWorkers.partition {
                 it.cursor >= head &&
                     uncheckedHistoryOf(it) == null &&
@@ -267,15 +348,14 @@ internal class PartitionRunner(
     }
 
     /**
-     * Waits until each tracked worker (the partition's store-bound workers when it has any, else every worker) has
-     * taken the entries up to [target], is paused on a systemic failure, or has taken nothing for [STALLED]: a slow
-     * external sink or a subscription waiting on its downstream must not keep the node's other partitions from
-     * catching up (#7953).
+     * Waits until each [tracked] worker ([storeBoundOrAll]) has taken the entries up to [target], is paused on a
+     * systemic failure, or has taken nothing for [STALLED]: a slow external sink or a subscription waiting on its
+     * downstream must not keep the node's other partitions from catching up (#7953).
      */
-    private suspend fun awaitCaughtUp(target: Long) {
+    private suspend fun awaitCaughtUp(target: Long, tracked: () -> List<SubscriptionWorker>) {
         val moved = HashMap<SubscriptionWorker, Pair<Long, TimeMark>>()
         while (true) {
-            val done = trackedWorkers().all { worker ->
+            val done = tracked().all { worker ->
                 val cursor = worker.cursor
                 val last = moved[worker]?.takeIf { it.first == cursor }
                     ?: (cursor to TimeSource.Monotonic.markNow()).also { moved[worker] = it }
@@ -289,10 +369,22 @@ internal class PartitionRunner(
     }
 
     /**
-     * Workers that hold this partition's catch-up permit: local store-bound workers when present, falling back to all
-     * workers only when the partition runs external sinks alone (#7953).
+     * Workers that hold this partition's catch-up permit, those whose start is searched for apart: they stand at 0
+     * meanwhile, and take a permit of their own ([catchUp]). Filtering after [storeBoundOrAll] keeps an external sink
+     * from holding the partition's catch-up permit while store-bound subscriptions are still searching (#7953).
      */
     private fun trackedWorkers(): List<SubscriptionWorker> =
+        storeBoundOrAll(workers).filter { worker -> searches.none { worker in it.workers } }
+
+    /** The partition's workers but those whose start is searched for, or was. */
+    private fun knownStarts(): List<SubscriptionWorker> =
+        workers.filter { worker -> searches.none { worker in it.workers } }
+
+    /**
+     * The store-bound among [workers], falling back to all of them only when they are external sinks alone (#7953): what
+     * a catch-up permit is held for.
+     */
+    private fun storeBoundOrAll(workers: List<SubscriptionWorker>): List<SubscriptionWorker> =
         workers.filter { it.subscription.externalSink == null }.ifEmpty { workers }
 
     private fun catchUp(worker: SubscriptionWorker, place: (suspend () -> Unit)? = null) {
@@ -364,6 +456,10 @@ internal class PartitionRunner(
         worker.subscription.externalSink?.history?.takeUnless { it.isChecked(partition) }
 
     private suspend fun tryJoin(worker: SubscriptionWorker): Boolean = lock.withLock {
+        if (!headed.isCompleted) {
+            head = worker.cursor
+            headed.complete(Unit)
+        }
         if (worker.cursor >= head) {
             joined += worker
             true
@@ -390,13 +486,15 @@ internal const val SMALL_BACKLOG = 512
 
 /**
  * Hooks [WorkerStarts.opening] hands [PartitionRunner.start] for placing untold starts (non-sink workers together,
- * unprepared sinks individually after prepare) and refreshing beginning starts after a wait.
+ * unprepared sinks individually after prepare), refreshing beginning starts after a wait, and searching for the instants
+ * others start at.
  */
 internal class PartitionOpening(
     val place: (suspend () -> Unit)? = null,
     val workerPlaces: Map<SubscriptionWorker, suspend () -> Unit> = emptyMap(),
     val refresh: suspend (() -> Unit) -> Unit = {},
     val onOpened: () -> Unit = {},
+    val searches: List<StartSearch> = emptyList(),
 )
 
 /** How often a partition holding a catch-up permit looks whether it has caught up. */

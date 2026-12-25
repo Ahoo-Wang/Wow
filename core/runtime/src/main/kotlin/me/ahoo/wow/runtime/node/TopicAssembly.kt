@@ -124,6 +124,7 @@ internal class TopicAssembly(private val wiring: NodeWiring, private val manifes
                 observer = observer,
                 classification = classification,
                 catchUps = catchUps,
+                startSearches = wiring.startSearches,
                 fatals = wiring.fatals,
                 timeSource = wiring.timeSource,
             )
@@ -176,6 +177,7 @@ internal class TopicAssembly(private val wiring: NodeWiring, private val manifes
                 observer = observer,
                 classification = classification,
                 catchUps = catchUps,
+                startSearches = wiring.startSearches,
                 fatals = wiring.fatals,
                 requireValidPartitions = false,
                 timeSource = wiring.timeSource,

@@ -289,7 +289,8 @@ class SubscriptionStartTest {
                 options,
             )
             runtime.start(setOf(0))
-            // Saved at once, as a start from the end is, so a restart does not move it.
+            // Saved once found, beside the partition's other work (#10654), so a restart does not move it.
+            eventually { checkpoints.savesOf("reactor").isNotEmpty() }
             checkpoints.savesOf("reactor").first().assert().isEqualTo(6L)
             eventually { fromStart.size == 10 && fromInstant.size == 4 }
             runtime.stop()

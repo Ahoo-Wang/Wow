@@ -102,6 +102,8 @@ class SubscriptionRuntime internal constructor(
      * runtime of the node shares; null for no bound.
      */
     private val catchUps: Semaphore? = null,
+    /** Node-wide permits for background instant-start searches ([StartSearches]), shared across runtimes. */
+    startSearches: Semaphore? = null,
     /**
      * Where its lanes record the fatal error that stops one, and the handler of what escapes its coroutines: its
      * node's ([NodeFatals]).
@@ -131,6 +133,7 @@ class SubscriptionRuntime internal constructor(
         classification: FailureClassification = RuntimeFailures.DEFAULT,
         cutover: CheckpointGroup? = null,
         catchUps: Semaphore? = null,
+        startSearches: Semaphore? = null,
         fatals: NodeFatals = NodeFatals.NONE,
         covering: CoveringCheckpoints? = null,
     ) : this(
@@ -148,6 +151,7 @@ class SubscriptionRuntime internal constructor(
         classification,
         cutover = cutover,
         catchUps = catchUps,
+        startSearches = startSearches,
         fatals = fatals,
         covering = covering,
     )
@@ -174,7 +178,7 @@ class SubscriptionRuntime internal constructor(
 
     /** Where each subscription starts in a partition, and the partition's cut-over. */
     private val workerStarts =
-        WorkerStarts(group, shown, source, checkpoints, options, formerMembers, cutover, earlierReaders)
+        WorkerStarts(group, shown, source, checkpoints, options, formerMembers, cutover, earlierReaders, startSearches)
 
     /** The scan of the parked entries, every [ParkedRetryOptions.scanInterval]. */
     private val parkedScan = ParkedScan(group, source, retries, formerMembers, directory)
@@ -399,8 +403,7 @@ class SubscriptionRuntime internal constructor(
         }
         run.partitions.values.forEach { part ->
             val start = starts.getValue(part.partition)
-            val attached = worker(run, part, start)
-            part.runner.attach(attached, workerStarts.placing(run, part.partition, attached, start))
+            workerStarts.attach(run, part, worker(run, part, start), start)
         }
     }
 
@@ -613,13 +616,5 @@ class SubscriptionRuntime internal constructor(
         }
     }
 }
-
-/**
- * Where [subscription] stands in [partition] of its source: every entry up to the sequence [watermark] is complete,
- * and [inFlight] entries above it are taken and not yet below it, the window its in-flight bound
- * ([SubscriptionOptions.maxInFlight]) limits.
- */
-@InternalWowApi
-data class SubscriptionPosition(val subscription: String, val partition: Int, val watermark: Long, val inFlight: Int)
 
 private val logger = KotlinLogging.logger {}

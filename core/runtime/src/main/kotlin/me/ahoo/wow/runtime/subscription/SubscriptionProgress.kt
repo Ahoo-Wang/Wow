@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.subscription
 
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -96,27 +97,32 @@ internal class SubscriptionProgress(
      * Where each subscription stands in each partition this runtime runs on this node: its watermark,
      * the sequence up to which every entry is complete, and the entries it took above it. Against the source's head it
      * is how far a subscription, a rebuild under a new name among them, has come. Empty while the runtime is stopped.
-     * Reads the workers' own fields, with no lock.
+     * One still looking for the instant it starts at is listed too, as [SubscriptionPosition.locating]. Reads the
+     * workers' own fields, with no lock.
      */
-    fun positions(): List<SubscriptionPosition> = workers()?.values?.map {
-        SubscriptionPosition(it.subscription.name, it.partition, it.watermark, it.inFlight)
-    }.orEmpty()
+    fun positions(): List<SubscriptionPosition> = workers()?.values?.map(::positionOf).orEmpty()
+
+    private fun positionOf(worker: SubscriptionWorker) = SubscriptionPosition(
+        worker.subscription.name,
+        worker.partition,
+        worker.watermark,
+        worker.inFlight,
+        worker.saves.locating,
+    )
 
     /**
      * [positions], in the partitions of its context's log this runtime reads now. None of a topic, whose head may stand
-     * past its last record for good (#10556); nor of a partition held back, waiting for a catch-up permit
-     * ([PartitionRunner.reading]) or stopping; nor of an unprepared [me.ahoo.wow.spi.sink.PreparableSink] still waiting
-     * for `prepare()` to succeed, which stands still though its log lacks nothing (#10643).
+     * past its last record for good (#10556); nor of a partition held back, waiting for a catch-up permit or stopping;
+     * nor of a subscription there that still looks for its start ([PartitionRunner.readsFor]), nor of an unprepared
+     * [me.ahoo.wow.spi.sink.PreparableSink] still waiting for `prepare()` to succeed, each of which stands still though
+     * its log lacks nothing (#10643).
      */
     fun reading(): List<SubscriptionPosition> {
         val run = running()?.takeIf { source.topic == null } ?: return emptyList()
-        return run.workers.values.mapNotNull { worker ->
-            if (run.partitions[worker.partition]?.reading == true && !worker.subscription.needsPreparation) {
-                SubscriptionPosition(worker.subscription.name, worker.partition, worker.watermark, worker.inFlight)
-            } else {
-                null
-            }
-        }
+        return run.workers.values.filter { worker ->
+            run.partitions[worker.partition]?.runner?.readsFor(worker) == true &&
+                !worker.subscription.needsPreparation
+        }.map(::positionOf)
     }
 
     /** What each of [partitions] of the source holds now ([EntrySource.offsetsOf]): what the [positions] stand in. */
@@ -135,6 +141,21 @@ internal class SubscriptionProgress(
             }
     }
 }
+
+/**
+ * Where [subscription] stands in [partition] of its source: every entry up to the sequence [watermark] is complete,
+ * and [inFlight] entries above it are taken and not yet below it, the window its in-flight bound
+ * ([SubscriptionOptions.maxInFlight]) limits. While [locating], it stands at 0 because it still looks for the instant
+ * it starts at ([SubscriptionStart.At]), not for having come that far: it is never caught up, however little there is.
+ */
+@InternalWowApi
+data class SubscriptionPosition(
+    val subscription: String,
+    val partition: Int,
+    val watermark: Long,
+    val inFlight: Int,
+    val locating: Boolean = false,
+)
 
 /** Where a subscription stands with one stream ([SubscriptionProgress.handlingOf]). */
 internal enum class StreamHandling {

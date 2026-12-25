@@ -16,10 +16,11 @@ package me.ahoo.wow.spi.observation
 import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
- * A subscription that reads [topic] from its beginning, with no checkpoint in [partition] yet, started there at
- * [offset], the first one retained: the records before it had been deleted. Told once a partition by the node that
- * starts it, so the start may have moved on from [offset] before the partition opened. No [ObservedEvent.OffsetGap], which is what was deleted after a checkpoint; but what the subscription
- * builds from the topic lacks what was deleted.
+ * A subscription that reads [topic] from its beginning, or from an instant, with no checkpoint in [partition] yet,
+ * started there at [offset], the first one retained: the records before it had been deleted, any written since the
+ * instant among them. Told once a partition by the node that starts it, so the start may have moved on from [offset]
+ * before the partition opened. No [ObservedEvent.OffsetGap], which is what was deleted after a checkpoint; but what the
+ * subscription builds from the topic lacks what was deleted.
  *
  * Internal while only Wow's own observability counts it.
  */

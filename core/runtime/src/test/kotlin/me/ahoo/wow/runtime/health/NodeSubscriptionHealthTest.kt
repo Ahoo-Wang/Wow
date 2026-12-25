@@ -37,7 +37,9 @@ import me.ahoo.wow.runtime.node.accountsManifest
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.runtime.subscription.EntryDecoder
+import me.ahoo.wow.runtime.subscription.EntrySource
 import me.ahoo.wow.runtime.subscription.ExternalSink
+import me.ahoo.wow.runtime.subscription.LogSource
 import me.ahoo.wow.runtime.subscription.PausedPartition
 import me.ahoo.wow.runtime.subscription.SMALL_BACKLOG
 import me.ahoo.wow.runtime.subscription.SinkPreparation
@@ -46,6 +48,7 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionPosition
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.SubscriptionStart
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
@@ -61,6 +64,7 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import org.junit.jupiter.api.Test
 import java.time.Clock
+import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
@@ -463,6 +467,73 @@ class NodeSubscriptionHealthTest : NodeHealthFixtures() {
             runtime.stop()
         }
     }
+
+    @Test
+    fun `a subscription still searching for its start is behind, never waiting nor caught up (#10654)`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog(1)
+            appendTo(log, 1)
+            val searchable = CompletableDeferred<Unit>()
+            val source = object : EntrySource by LogSource(log) {
+                override suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long {
+                    if (start is SubscriptionStart.At) searchable.await()
+                    return LogSource(log).checkpointOf(start, partition)
+                }
+            }
+            val runtime = SubscriptionRuntime(
+                testGroup("group"),
+                source,
+                InMemoryCheckpointStore(),
+                InMemoryFailureLedger(),
+                listOf(
+                    Subscription("projector", SubscriptionFilter(BANK)) {},
+                    Subscription("audit", SubscriptionFilter(BANK)) {},
+                ),
+                testOptions().copyWith(
+                    starts = mapOf(
+                        SubscriptionId(BANK, "audit") to SubscriptionStart.At(Instant.ofEpochSecond(4_000_000_000)),
+                    ),
+                ),
+            )
+            val now = AtomicLong(1_000_000L)
+            val health = SubscriptionsHealth(
+                HealthOptions(),
+                Clock.systemUTC(),
+                now::get,
+                { it.paused() },
+                { it.stalled() },
+            )
+            fun sample(start: Long, end: Long) = NodeSample(
+                now.get(),
+                mapOf((runtime.shown() to 0) to PartitionOffsets.of(start, end)),
+                emptyMap(),
+                null,
+                emptySet(),
+                emptySet(),
+            )
+            fun audit(sample: NodeSample) = health.of(listOf(runtime), sample).components.single().component("audit")!!
+
+            runtime.start(setOf(0))
+            try {
+                eventually { runtime.progressOf.reading().map { it.subscription } == listOf("projector") }
+                health.sampled(listOf(runtime), sample(0, 1))
+                now.addAndGet(2.minutes.inWholeNanoseconds)
+                health.sampled(listOf(runtime), sample(0, 1))
+                audit(sample(0, 1)).status.assert().isEqualTo(HealthStatus.UP)
+                audit(sample(0, 1)).details.containsKey("waiting").assert().isFalse()
+                audit(sample(0, 1)).details["lag"].assert().isEqualTo(1L)
+                // All a partition retains is before it, and it is behind one that holds nothing too.
+                audit(sample(4, 9)).details["lag"].assert().isEqualTo(5L)
+                audit(sample(0, 0)).details["lag"].assert().isEqualTo(1L)
+                audit(sample(5, 5)).details["lag"].assert().isEqualTo(1L)
+
+                searchable.complete(Unit)
+                eventually { runtime.progressOf.reading().size == 2 }
+                eventually { audit(sample(0, 1)).details["lag"] == 0L }
+            } finally {
+                runtime.stop()
+            }
+        }
 
     private fun waitNode(
         eventLog: EventLog,

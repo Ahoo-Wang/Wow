@@ -90,8 +90,8 @@ span 以属性的形式带着上下文、聚合、租户、命令和订阅（`wo
 | `wow.command.refusals` | Counter | 在内核接收之前就结束的命令：拒绝、繁忙的车道或节点、不可用的存储 |
 | `wow.command.rejections` | Counter | 被聚合拒绝的命令（带或不带事件），按拒绝的错误码：是业务结果，不是失败 |
 | `wow.subscription.lag` | Timer | 从一次提交到订阅处理它；订阅的过滤条件跳过的提交（例如不含处理函数所写明事件的提交）没有 |
-| `wow.subscription.backlog` | Gauge | 日志或主题的分区中，位于订阅位置之后的条目数 |
-| `wow.subscription.progress` | Gauge | 订阅的位置相对于分区头部的比例，0 到 1：重建的进度 |
+| `wow.subscription.backlog` | Gauge | 日志或主题的分区中，位于订阅位置之后的条目数；订阅仍在查找起始时刻时大于 0 |
+| `wow.subscription.progress` | Gauge | 订阅的位置相对于分区头部的比例，0 到 1：重建的进度；订阅仍在查找起始时刻时为 0 |
 | `wow.subscription.parked.aggregates` | Gauge | 订阅停放的聚合数 |
 | `wow.subscription.paused.partitions` | Gauge | 订阅因系统性故障暂停的分区数 |
 | `wow.subscription.stalled` | Gauge | 订阅在某个分区最早的一次尝试已运行的秒数，达到它的 stalled-after 及以上时才计 |

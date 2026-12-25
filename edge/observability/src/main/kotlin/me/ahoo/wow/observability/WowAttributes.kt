@@ -486,8 +486,9 @@ object WowMetrics {
 
     val TRIMMED_STARTS: MetricSpec = MetricSpec.counter(
         "wow.subscription.trimmed.starts",
-        "The partitions of a topic first read from its beginning whose first records were already deleted, so read " +
-            "from the first one retained: no offset gap, but what was deleted, a command say, is never handled.",
+        "The partitions of a topic first read from its beginning, or from an instant, whose first records were " +
+            "already deleted, so read from the first one retained: no offset gap, but what was deleted, a command " +
+            "say, is never handled.",
         tags = listOf(TOPIC),
     )
 

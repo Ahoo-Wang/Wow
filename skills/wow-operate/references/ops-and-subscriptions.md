@@ -59,7 +59,7 @@ Enable `wow.http.ops.enabled: true` (off by default) and configure a `CommandAut
 
 - **Identity is `<context>.<processor.function>`.** Renaming a processor/handler class or function creates a brand-new subscription: projections start at the beginning (rebuilding), while sagas/reactors start at the end (skipping missed events), leaving old checkpoints as `orphans` (logged at startup and shown in `GET /wow/ops/subscriptions`).
 - **Keep position across a refactor:** Pin the old name with `@Name`.
-- **Rewind:** Checkpoints only move forward. To replay from an earlier point, deploy under a new subscription name and configure `wow.subscriptions.[<context>.<processor.function>].start` (`beginning`, `end`, or an ISO-8601 instant). For sagas/reactors, verify downstream idempotency before replaying.
+- **Rewind:** Checkpoints only move forward. To replay from an earlier point, deploy under a new subscription name and configure `wow.subscriptions.[<context>.<processor.function>].start` (`beginning`, `end`, or an ISO-8601 instant). An instant is searched for from each partition's first entry, beside its other work: until it is found, `wow.subscription.backlog` stays above 0 and `wow.subscription.progress` at 0. For sagas/reactors, verify downstream idempotency before replaying.
 
 ## On-demand schedules and query index cleanup
 

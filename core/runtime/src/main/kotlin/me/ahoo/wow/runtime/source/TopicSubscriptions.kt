@@ -137,13 +137,11 @@ class TopicSubscriptions internal constructor(
     private val membership: ServiceMembership? = null,
     /** The node's permits of partitions reading behind their head, shared by its runtimes; null for no bound. */
     private val catchUps: Semaphore? = null,
+    /** Node-wide permits for background instant-start searches, shared by its runtimes. */
+    private val startSearches: Semaphore? = null,
     /** The node's fatal errors: its runtime's lanes record theirs, and its scopes' handler records what escapes them. */
     private val fatals: NodeFatals = NodeFatals.NONE,
-    /**
-     * Whether the topic's partition count must be a valid Wow partition count ([Partitioner.isValidPartitions]): true
-     * for published state streams so a peer reader never silently joins a topic auto-created by the broker at
-     * `num.partitions`; false for receipts topics, which allow any partition count.
-     */
+    /** Whether the topic's partition count must be a valid Wow count (`true` for state streams, `false` for receipts). */
     private val requireValidPartitions: Boolean = true,
     /** Measures partition ownership reconcile and fence durations; a test passes its virtual time (#8501). */
     private val timeSource: TimeSource = TimeSource.Monotonic,
@@ -173,6 +171,7 @@ class TopicSubscriptions internal constructor(
         classification: FailureClassification = RuntimeFailures.DEFAULT,
         membership: ServiceMembership? = null,
         catchUps: Semaphore? = null,
+        startSearches: Semaphore? = null,
         fatals: NodeFatals = NodeFatals.NONE,
         timeSource: TimeSource = TimeSource.Monotonic,
     ) : this(
@@ -197,6 +196,7 @@ class TopicSubscriptions internal constructor(
         classification,
         membership,
         catchUps,
+        startSearches,
         fatals,
         timeSource = timeSource,
     )
@@ -385,6 +385,7 @@ class TopicSubscriptions internal constructor(
             observer,
             classification,
             catchUps = catchUps,
+            startSearches = startSearches,
             fatals = fatals,
             earlierReaders = earlierReaders,
         )
