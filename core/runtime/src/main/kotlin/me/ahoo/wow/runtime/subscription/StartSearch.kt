@@ -112,7 +112,6 @@ internal class StartSearches(
 
     /** The search of [partition] of [run] for where its [workers] start [at] an instant. */
     fun of(run: Running, partition: Int, at: SubscriptionStart.At, workers: List<SubscriptionWorker>): StartSearch {
-        val asked = FirstCheckpoints()
         val placed = FirstCheckpoints()
         return StartSearch(
             at,
@@ -128,14 +127,13 @@ internal class StartSearches(
             },
             place = { target, checkpoint ->
                 val starts = target.associate { worker ->
-                    val cp = Checkpoint.of(worker.subscription.name, partition, checkpoint)
-                    asked.record(worker, cp)
-                    worker.subscription.name to cp
+                    worker.subscription.name to Checkpoint.of(worker.subscription.name, partition, checkpoint)
                 }
                 val standing = place(run, partition, target, starts)
                 target.forEach { worker ->
-                    val stood = standing.getValue(worker.subscription.name)
-                    if (asked.wasTried(worker, stood)) {
+                    val name = worker.subscription.name
+                    val stood = standing.getValue(name)
+                    if (stood == starts.getValue(name)) {
                         placed.record(worker, stood)
                     }
                 }
@@ -152,10 +150,7 @@ internal class StartSearches(
                     onMoved = onMoved,
                 )
             },
-            clearWorker = { worker ->
-                placed.remove(worker)
-                asked.remove(worker)
-            },
+            clearWorker = placed::remove,
         )
     }
 }

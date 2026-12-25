@@ -57,11 +57,11 @@ import kotlin.time.TimeSource
  * taken nothing for [STALLED] ([SubscriptionOptions.maxCatchUps]). One behind by that much or less is slightly
  * behind, not catching up: it reads at once, without a permit. That is the gap a hand-over or a fail-over leaves, so
  * a partition that changed owner never waits for another's catch-up (#6407). The backlog is measured once, at the
- * head the partition opened behind: entries committed after it are live and change nothing, unless a beginning start
- * moved during the wait (#10855), in which case the head is read again inside the permit so the concurrency bound
- * holds for the refreshed backlog. Before opening after a wait, [PartitionOpening.refresh] asks once more for the
- * first retained offset of workers placed at the beginning by this start, then sets `head`, `joined`, and catch-ups
- * from their final cursors before releasing readers.
+ * head the partition opened behind: entries committed after it are live and change nothing, unless a first start
+ * (from the beginning, #10855, or at an instant, #11056) moved during the wait, in which case the head is read again
+ * inside the permit so the concurrency bound holds for the refreshed backlog. Before opening after a wait,
+ * [PartitionOpening.refresh] asks once more for the first retained offset of workers placed at the beginning by this
+ * start, then sets `head`, `joined`, and catch-ups from their final cursors before releasing readers.
  *
  * A subscription that starts at an instant is not among those: where it starts is searched for once the partition reads
  * ([StartSearch]), re-checked against the first retained offset before reading begins (#11056), and it catches up from

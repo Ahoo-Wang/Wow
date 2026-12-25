@@ -256,7 +256,7 @@ class TopicInstantStartWaitTest {
                 }
             }
 
-            // First: retention advances to 3, still <= found 4 -> stays at 4, no warning, no TrimmedStart.
+            // First: retention advances to 4 (exact boundary == found 4) -> stays at 4, no warning, no TrimmedStart.
             LoggedEvents.of<TopicBeginnings>().use { logged ->
                 val runtime = start(
                     Read.STREAM,
@@ -266,7 +266,7 @@ class TopicInstantStartWaitTest {
                 )
                 eventually { checkpoint() == 4L && headCalls.get() >= 1 }
 
-                topics.retain(TOPIC, 0, 3)
+                topics.retain(TOPIC, 0, 4)
                 permits.release()
                 eventually { checkpoint() == total.toLong() }
 
@@ -277,7 +277,8 @@ class TopicInstantStartWaitTest {
                 runtime.stop()
             }
 
-            // Second: fresh subscription starting at exact offset 4, retention moves past it to 10 during wait.
+            // Second: fresh subscription starting at exact offset 6 (records 4..5 before 7s are retained),
+            // retention moves past it to 10 during wait.
             handled.clear()
             permits.acquire()
             headCalls.set(0)
@@ -285,11 +286,11 @@ class TopicInstantStartWaitTest {
                 start(
                     Read.STREAM,
                     subscriptions = listOf(subscription(ADDED)),
-                    starts = startsOf(ADDED to second(5)),
+                    starts = startsOf(ADDED to second(7)),
                     catchUps = permits,
                     entries = counted,
                 )
-                eventually { checkpoint(ADDED) == 4L && headCalls.get() >= 1 }
+                eventually { checkpoint(ADDED) == 6L && headCalls.get() >= 1 }
 
                 topics.retain(TOPIC, 0, 10)
                 permits.release()
@@ -467,6 +468,43 @@ class TopicInstantStartWaitTest {
             checkpoints.loadCheckpoint(GROUP, NAME, 0).assert().isEqualTo(Checkpoint.of(NAME, 0, 5L, 1))
             handled.assert().isEmpty()
         }
+
+    @Test
+    fun `a standing checkpoint returned at begin is not overwritten when retention advances`(): Unit = runBlocking {
+        val total = SMALL_BACKLOG + 20
+        send(Read.STREAM, total)
+        topics.retain(TOPIC, 0, 3)
+        val permits = Semaphore(1).also { it.acquire() }
+        val headCalls = AtomicInteger()
+        val delegate = entriesOf(Read.STREAM)
+        val counted = object : EntrySource by delegate {
+            override suspend fun headOf(partition: Int): Long {
+                headCalls.incrementAndGet()
+                return delegate.headOf(partition)
+            }
+        }
+        val raced = AtomicBoolean(true)
+        checkpoints = object : CheckpointStore by baseCheckpoints {
+            override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> {
+                if (raced.compareAndSet(true, false)) {
+                    // Another owner already saved a standing checkpoint before this search's begin ran.
+                    baseCheckpoints.saveAll(group, listOf(Checkpoint.of(NAME, 0, 5L, leaderEpoch = 1)))
+                }
+                return baseCheckpoints.begin(group, checkpoints)
+            }
+        }
+
+        start(Read.STREAM, catchUps = permits, entries = counted)
+        eventually { checkpoint() == 5L && headCalls.get() >= 1 }
+
+        topics.retain(TOPIC, 0, 10)
+        permits.release()
+        eventually { source.gaps.size >= 3 }
+
+        source.gaps.toSet().assert().containsExactly(5L)
+        checkpoints.loadCheckpoint(GROUP, NAME, 0).assert().isEqualTo(Checkpoint.of(NAME, 0, 5L, 1))
+        handled.assert().isEmpty()
+    }
 
     @Test
     fun `after a restart, a saved instant-start checkpoint stops at a gap even while waiting for a permit`(): Unit =
