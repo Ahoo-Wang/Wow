@@ -21,6 +21,8 @@ helm upgrade --install analytics-insights deploy/helm/wow-service \
   -f deploy/analytics-insights/values.yaml --wait
 ```
 
+Open the portal through the CoSec gateway's route and sign in with an access token your CoSec issued; a CoSec single sign-on that stored its token in this browser signs the portal in too.
+
 The portal's reach is its upstreams' public ports and nothing else. Each upstream's public NetworkPolicy must admit it by its service label (`wow.ahoo.me/service: analytics-insights-service`), as `deploy/analytics-catalog/values.yaml` and `deploy/view-store/values.yaml` do; a service that admits the gateway alone refuses it. The portal is in no platform's membership (`partOf: wow-insights`): the platform's internal ports and MongoDB do not admit it, and it needs neither.
 
 Customize `settings.wow.bff.datasets.upstreams` in your environment overlay to list every upstream service exposing `/wow/dataset` (for example `analytics-catalog-service` and any domain service serving its own datasets).

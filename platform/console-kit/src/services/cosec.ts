@@ -82,6 +82,9 @@ export function withCoSec(
   new CoSecConfigurer({
     tokenStorage: tokens,
     tokenRefresher: noRefresh,
+    // `noRefresh` always rejects: drop an expired single sign-on pair at once
+    // instead of retrying it and keeping the caller signed in.
+    isRefreshRejected: () => true,
   }).applyTo(fetcher);
   fetcher.interceptors.response.use(
     new SignOutOnUnauthorized(onUnauthorized, interceptorName),

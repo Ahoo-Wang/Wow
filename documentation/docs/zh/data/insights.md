@@ -94,6 +94,7 @@ wow:
 1. 先构建前端（`pnpm --filter wow-analytics-insights-console... build`），再构建服务端发行包（`:analytics-insights-server:installDist` 或其容器镜像）。
 2. 在 `wow.bff.datasets.upstreams.*` 中配置各领域服务与分析目录的内部地址，按需配置 `wow.console.view-store.*` 开启共享视图存储。
 3. 启用 `cosec` Spring Profile（`wow.cosec.mode: gateway`）并部署在 CoSec 网关之后，由网关验签并传入调用方身份。
+4. 通过 CoSec 网关路由打开门户，并使用 CoSec 签发的访问令牌登录（同浏览器中已由 CoSec 单点登录写入的令牌也会自动生效）。令牌过期或被拒绝（`401`）时，门户会退出登录并回到登录表单说明原因；保存在浏览器中的视图与看板按租户和用户隔离。
 
 ## 接下来读什么 {#where-to-go-next}
 

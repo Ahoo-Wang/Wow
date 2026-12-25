@@ -11,15 +11,20 @@
  * limitations under the License.
  */
 
+import type { ConsoleCaller, SignedOut } from "@ahoo-wang/wow-console-kit";
 import type { DatasetsState } from "@ahoo-wang/wow-view-engine/react";
 import type { QuickDatasetTarget } from "@ahoo-wang/wow-view-engine/ui/embed";
 import type {
   ColorMode,
+  WowViewApp,
   WowViewStoreTier,
 } from "@ahoo-wang/wow-view-engine/ui/workbench";
-import { createContext, useContext } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 import type { EmbedRolePreset } from "@/lib/embedSnippets.ts";
-import type { InsightsServices } from "@/services/insights.ts";
+import type {
+  InsightsServices,
+  InsightsSession,
+} from "@/services/insights.ts";
 
 export interface DatasetCardMeta {
   readonly id: string;
@@ -28,26 +33,56 @@ export interface DatasetCardMeta {
   readonly target: QuickDatasetTarget;
 }
 
-export interface InsightsContextValue {
+export interface PortalContextValue {
   readonly services: InsightsServices;
-  readonly datasetsState: DatasetsState;
-  readonly datasetCards: readonly DatasetCardMeta[];
-  /** Where boards are kept; `null` until the store is known. */
-  readonly storeTier: WowViewStoreTier | null;
-  readonly ready: boolean;
   readonly rolePreset: EmbedRolePreset;
   readonly colorMode: ColorMode;
   setRolePreset(preset: EmbedRolePreset): void;
   toggleColorMode(): void;
+}
+
+export interface InsightsContextValue extends PortalContextValue {
+  readonly app: WowViewApp;
+  readonly datasetsState: DatasetsState;
+  readonly datasetCards: readonly DatasetCardMeta[];
+  /** Where boards are kept; `null` until the store is known. */
+  readonly storeTier: WowViewStoreTier | null;
   refresh(): void;
 }
 
+export const PortalContext = createContext<PortalContextValue | null>(null);
 export const InsightsContext = createContext<InsightsContextValue | null>(null);
+
+export function usePortal(): PortalContextValue {
+  const ctx = useContext(PortalContext);
+  if (!ctx) {
+    throw new Error("usePortal must be used within an InsightsProvider.");
+  }
+  return ctx;
+}
+
+/** The active caller session, or `null` when nobody is signed in. */
+export function useSession(): InsightsSession | null {
+  const { session } = usePortal().services;
+  return useSyncExternalStore(session.subscribe, session.get);
+}
+
+/** The caller in force, redrawn when it changes. */
+export function useCaller(): ConsoleCaller | null {
+  const { callers } = usePortal().services;
+  return useSyncExternalStore(callers.subscribe, callers.get);
+}
+
+/** Why the portal was last signed out, redrawn when it changes. */
+export function useSignedOut(): SignedOut | null {
+  const { callers } = usePortal().services;
+  return useSyncExternalStore(callers.subscribe, callers.signedOut);
+}
 
 export function useInsights(): InsightsContextValue {
   const ctx = useContext(InsightsContext);
   if (!ctx) {
-    throw new Error("useInsights must be used within an InsightsProvider.");
+    throw new Error("useInsights must be used within an active Insights session.");
   }
   return ctx;
 }

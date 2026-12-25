@@ -35,6 +35,35 @@ const LOCALE_STORAGE_KEY = "wow-insights-locale";
 const ZH_MESSAGES: PortalMessages = {
   brandTitle: "数据洞察",
   brandSubtitle: "Wow Insights",
+  caller: {
+    link: "调用者",
+    nobody: "未登录",
+    needed:
+      "请先登录，或为本地运行指定调用者：门户背后的服务对匿名请求返回 401。",
+    signedOut: {
+      expired: "CoSec 访问令牌已过期，请重新登录。",
+      refused: "CoSec 访问令牌被拒绝（401），请换一个登录。",
+      "headers-refused":
+        "门户背后的服务不从请求头读取调用者。请使用 CoSec 访问令牌登录。",
+    },
+    signInTitle: "使用 CoSec 登录",
+    signedInAs: (user) => `已使用 CoSec 访问令牌登录：${user}。`,
+    signOutToken: "退出登录",
+    signInDescription:
+      "粘贴 CoSec 签发的访问令牌。门户前的 CoSec 网关验证令牌，并转发它所指的调用者：租户、标识与角色。门户自身不需要角色，可见数据集与数据范围由上游服务决定。",
+    token: "访问令牌",
+    tokenRefused: "这不是 CoSec 访问令牌，或已过期。",
+    signIn: "登录",
+    callerTitle: "本地运行：调用者",
+    callerDescription:
+      "只有以开发模式运行的服务（dev profile）才从请求头读取调用者（代替 CoSec）：Wow-User 为用户，Wow-Tenant 为其租户，Wow-Roles 为其角色。",
+    user: "用户",
+    tenant: "租户",
+    roles: "角色",
+    rolesHint: "逗号分隔；门户自身不需要角色。",
+    save: "使用此调用者",
+    signOut: "清除",
+  },
   nav: {
     plaza: "数据广场",
     explore: "分析探索",
@@ -146,6 +175,35 @@ const ZH_MESSAGES: PortalMessages = {
 const EN_MESSAGES: PortalMessages = {
   brandTitle: "Wow Insights",
   brandSubtitle: "Data Consumption Portal",
+  caller: {
+    link: "Caller",
+    nobody: "No caller",
+    needed:
+      "Sign in to see your datasets, or name a caller for a local run: the services behind this portal answer an anonymous request with 401.",
+    signedOut: {
+      expired: "Your CoSec access token has expired: sign in again.",
+      refused: "Your CoSec access token was refused (401): sign in with another.",
+      "headers-refused":
+        "The services behind this portal read no caller from request headers. Sign in with a CoSec access token.",
+    },
+    signInTitle: "Sign in with CoSec",
+    signedInAs: (user) => `Signed in as ${user} with a CoSec access token.`,
+    signOutToken: "Sign out",
+    signInDescription:
+      "Paste an access token your CoSec issued. The CoSec gateway in front of the portal verifies it and forwards the caller it names: its tenant, its id and its roles. The portal needs no role of its own; each upstream service decides what you see.",
+    token: "Access token",
+    tokenRefused: "This is not a CoSec access token, or it has expired.",
+    signIn: "Sign in",
+    callerTitle: "Local run: who is calling",
+    callerDescription:
+      "Only a development run of the services (a dev profile) reads the caller from request headers, standing in for CoSec: Wow-User names the user, Wow-Tenant its tenant, Wow-Roles its roles.",
+    user: "User",
+    tenant: "Tenant",
+    roles: "Roles",
+    rolesHint: "Comma-separated; the portal needs none of its own.",
+    save: "Use this caller",
+    signOut: "Clear",
+  },
   nav: {
     plaza: "Data Plaza",
     explore: "Analysis Explorer",

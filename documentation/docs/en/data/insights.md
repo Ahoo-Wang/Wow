@@ -94,6 +94,7 @@ All relay keys are documented in [Module Configuration Keys](../reference/module
 1. Build the SPA (`pnpm --filter wow-analytics-insights-console... build`) and the server distribution (`:analytics-insights-server:installDist` or its container image).
 2. Configure `wow.bff.datasets.upstreams.*` with the internal URLs of your domain services and Analytics Catalog, and optionally `wow.console.view-store.*` for shared views.
 3. Run with the `cosec` Spring profile (`wow.cosec.mode: gateway`) behind your CoSec gateway so every request carries a verified caller identity.
+4. Open the portal through the CoSec gateway's route and sign in with an access token your CoSec issued (a CoSec single sign-on that stored its token in this browser signs the portal in too). When a token expires or is refused (`401`), the portal signs out and brings the sign-in form back with the reason; browser-kept views and dashboards are isolated per tenant and user.
 
 ## Where to go next
 

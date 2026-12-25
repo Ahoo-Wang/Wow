@@ -145,6 +145,34 @@ describe("the ops services", () => {
     expect(callers.signedOut()).toBe("expired");
   });
 
+  it("drops an expired single sign-on token pair immediately without sending a request", async () => {
+    const fetch = service(200);
+    const now = Date.now();
+    const expiredAccess = accessToken(
+      { sub: "alice" },
+      Math.floor(now / 1000) + 60,
+    );
+    const validRefresh = accessToken(
+      { sub: "alice" },
+      Math.floor(now / 1000) + 3600,
+    );
+    const tokens = new TokenStorage();
+    tokens.signIn({ accessToken: expiredAccess, refreshToken: validRefresh });
+    const callers = new CallerStore(null, tokens);
+    const services = createOpsServices(tokens, callers);
+    expect(callers.get()?.user).toBe("alice");
+    vi.useFakeTimers({ now: now + 120_000, toFake: ["Date"] });
+    try {
+      await expect(services.history("p-1")).rejects.toThrow();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    expect(tokens.get()).toBeNull();
+    expect(callers.get()).toBeNull();
+    expect(callers.signedOut()).toBe("expired");
+  });
+
   it("sign out a caller of headers the service refuses: a deployment reads none", async () => {
     const fetch = service(401);
     const callers = new CallerStore(null, new TokenStorage());

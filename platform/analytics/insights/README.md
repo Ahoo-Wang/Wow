@@ -35,7 +35,7 @@ pnpm --dir platform/analytics/insights/console build
 ./gradlew :analytics-insights-server:run --args='--wow.bff.datasets.upstreams.catalog=http://localhost:8087'
 ```
 
-Open `http://localhost:8088`.
+Open `http://localhost:8088` and name a caller (or paste a CoSec access token) on the sign-in screen; local `dev` runs send `Wow-User`, `Wow-Tenant`, and `Wow-Roles` headers.
 
 For hot-reloading UI development:
 

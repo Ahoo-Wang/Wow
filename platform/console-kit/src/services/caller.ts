@@ -451,5 +451,5 @@ function sameCaller(
 
 /** What a caller is known by: another one reads other records. */
 export function callerKey(caller: ConsoleCaller): string {
-  return `${caller.tenant}/${caller.user}/${caller.roles.join(",")}`;
+  return JSON.stringify([caller.tenant, caller.user, caller.roles]);
 }

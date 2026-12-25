@@ -11,10 +11,12 @@
  * limitations under the License.
  */
 
+import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
 import { Fetcher } from "@ahoo-wang/fetcher";
-import type {
-  DashboardDefinition,
-  DatasetWordingStore,
+import {
+  invalidateDatasetDirectoryCache,
+  type DashboardDefinition,
+  type DatasetWordingStore,
 } from "@ahoo-wang/wow-view-engine";
 import {
   createWowViewApp,
@@ -22,12 +24,19 @@ import {
 } from "@ahoo-wang/wow-view-engine/ui/workbench";
 import { WowDatasetWordings, WowViewStore } from "@ahoo-wang/wow-view-store";
 import {
+  callerHeaders,
+  ConsoleCallerStore,
   DEFAULT_CONSOLE_CONFIG,
+  forgetOnChange,
   REQUEST_TIMEOUT,
+  withCoSec,
+  type ConsoleCaller,
   type ConsoleConfig,
 } from "@ahoo-wang/wow-console-kit";
 
 export const INSIGHTS_DASHBOARD_ID = "insights.boards";
+export const INSIGHTS_CALLER_STORAGE_KEY =
+  "wow-analytics-insights-console.caller";
 
 /** Catalog definition for multi-widget dashboards managed in Dashboard Space. */
 export const insightsDashboardDefinition: DashboardDefinition = {
@@ -51,8 +60,21 @@ export const insightsDashboardDefinition: DashboardDefinition = {
   ],
 };
 
-export interface InsightsServices {
+/** One caller's view application; retired and replaced when another caller is in force. */
+export interface InsightsSession {
+  readonly id: number;
   readonly app: WowViewApp;
+}
+
+export interface InsightsSessionStore {
+  get(): InsightsSession | null;
+  subscribe(listener: () => void): () => void;
+}
+
+export interface InsightsServices {
+  readonly callers: ConsoleCallerStore;
+  /** The session of the caller in force; `null` while nobody is signed in. */
+  readonly session: InsightsSessionStore;
   readonly fetcher: Fetcher;
   readonly config: ConsoleConfig;
   dispose(): void;
@@ -62,18 +84,17 @@ export interface CreateInsightsServicesOptions {
   readonly fetcher?: Fetcher;
   readonly config?: ConsoleConfig;
   readonly storage?: Storage;
+  readonly tokens?: TokenStorage;
 }
 
-/**
- * Assembles the Wow Insights view application over the same-origin federated
- * dataset BFF (`/wow/dataset`) and optional view-store relay (`/view-store`).
- */
-export function createInsightsServices(
-  options: CreateInsightsServicesOptions = {},
-): InsightsServices {
-  const config = options.config ?? DEFAULT_CONSOLE_CONFIG;
-  const fetcher = options.fetcher ?? new Fetcher({ baseURL: "", timeout: REQUEST_TIMEOUT });
+function insightsApp(
+  caller: ConsoleCaller,
+  fetcher: Fetcher,
+  config: ConsoleConfig,
+  storage?: Storage,
+): WowViewApp {
   const viewStoreBasePath = config.viewStore.basePath || undefined;
+  const namespace = `wow-insights:${JSON.stringify([caller.tenant, caller.user])}`;
 
   const remoteStore = config.viewStore.enabled
     ? new WowViewStore({
@@ -117,21 +138,99 @@ export function createInsightsServices(
       ? {
           kind: "auto",
           remote: remoteStore,
-          namespace: "wow-insights",
+          namespace,
           fallback: "local",
-          ...(options.storage ? { storage: () => options.storage! } : {}),
+          ...(storage ? { storage: () => storage } : {}),
         }
       : {
           kind: "local",
-          namespace: "wow-insights",
-          ...(options.storage ? { storage: () => options.storage! } : {}),
+          namespace,
+          ...(storage ? { storage: () => storage } : {}),
         },
   });
 
+  return app;
+}
+
+function retire(current: InsightsSession | null): void {
+  if (!current) return;
+  // Reject queued writes before disposing so none leaves under the next
+  // caller's credentials.
+  current.app.engine.forgetCaller();
+  current.app.datasets?.forgetCaller();
+  current.app.dispose();
+}
+
+/**
+ * Assembles the Wow Insights view application over the same-origin federated
+ * dataset BFF (`/wow/dataset`) and optional view-store relay (`/view-store`).
+ * Every request carries the caller in force (a CoSec access token or
+ * development caller headers); a 401 signs out and retires the session.
+ */
+export function createInsightsServices(
+  options: CreateInsightsServicesOptions = {},
+): InsightsServices {
+  const config = options.config ?? DEFAULT_CONSOLE_CONFIG;
+  const fetcher =
+    options.fetcher ?? new Fetcher({ baseURL: "", timeout: REQUEST_TIMEOUT });
+  const tokens = options.tokens ?? new TokenStorage();
+  const callers = new ConsoleCallerStore(
+    { storageKey: INSIGHTS_CALLER_STORAGE_KEY },
+    options.storage,
+    tokens,
+  );
+  withCoSec(fetcher, tokens, (exchange) => callers.refused(exchange));
+  fetcher.interceptors.request.use(callerHeaders(callers.get));
+
+  let made = 0;
+  let disposed = false;
+  const listeners = new Set<() => void>();
+
+  const open = (): InsightsSession | null => {
+    if (disposed) return null;
+    const caller = callers.get();
+    return caller
+      ? {
+          id: ++made,
+          app: insightsApp(caller, fetcher, config, options.storage),
+        }
+      : null;
+  };
+
+  let current = open();
+
+  const unfollow = forgetOnChange(callers, {
+    forgetCaller() {
+      retire(current);
+      invalidateDatasetDirectoryCache(fetcher);
+      current = open();
+      for (const listener of [...listeners]) listener();
+    },
+  });
+
+  const session: InsightsSessionStore = {
+    get: () => current,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+
   return {
-    app,
+    callers,
+    session,
     fetcher,
     config,
-    dispose: () => app.dispose(),
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      unfollow();
+      retire(current);
+      current = null;
+      listeners.clear();
+      if (!options.tokens) tokens.destroy();
+    },
   };
 }

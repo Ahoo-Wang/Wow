@@ -11,8 +11,6 @@
  * limitations under the License.
  */
 
-import { useReactRouter } from "@ahoo-wang/wow-view-engine/react-router";
-import { ViewHost } from "@ahoo-wang/wow-view-engine/ui/workbench";
 import {
   Code2Icon,
   CompassIcon,
@@ -21,24 +19,19 @@ import {
   MoonIcon,
   SparklesIcon,
   SunIcon,
+  UserRoundIcon,
 } from "lucide-react";
 import { NavLink, Outlet } from "react-router";
 import { useI18n } from "@/i18nContext.ts";
 import type { EmbedRolePreset } from "@/lib/embedSnippets.ts";
-import { useInsights } from "./insightsStore.ts";
+import { useCaller, usePortal } from "./insightsStore.ts";
 
 const ROLE_OPTIONS: readonly EmbedRolePreset[] = ["viewer", "analyst", "admin"];
 
 export function InsightsShell() {
-  const { locale, messages, engineMessages, toggleLocale } = useI18n();
-  const {
-    services,
-    rolePreset,
-    setRolePreset,
-    colorMode,
-    toggleColorMode,
-  } = useInsights();
-  const viewRouter = useReactRouter();
+  const { locale, messages, toggleLocale } = useI18n();
+  const { rolePreset, setRolePreset, colorMode, toggleColorMode } = usePortal();
+  const caller = useCaller();
 
   const navItems = [
     { to: "/plaza", label: messages.nav.plaza, icon: CompassIcon },
@@ -119,6 +112,24 @@ export function InsightsShell() {
               </select>
             </label>
 
+            <NavLink
+              to="/caller"
+              aria-label={`${messages.caller.link}: ${caller ? caller.user : messages.caller.nobody}`}
+              className={({ isActive }) =>
+                [
+                  "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
+                  isActive
+                    ? "border-primary/40 bg-accent text-accent-foreground"
+                    : "border-border bg-background text-foreground hover:bg-muted",
+                ].join(" ")
+              }
+            >
+              <UserRoundIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="max-w-36 truncate">
+                {caller ? caller.user : messages.caller.nobody}
+              </span>
+            </NavLink>
+
             <button
               type="button"
               onClick={toggleLocale}
@@ -146,18 +157,7 @@ export function InsightsShell() {
       </header>
 
       <main className="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 flex-col px-4 py-5 sm:px-6">
-        <ViewHost
-          app={services.app}
-          router={viewRouter}
-          locale={locale}
-          messages={engineMessages}
-          rolePreset={rolePreset}
-          tokenSource="auto"
-          colorMode={colorMode}
-          height="auto"
-        >
-          <Outlet />
-        </ViewHost>
+        <Outlet />
       </main>
     </div>
   );

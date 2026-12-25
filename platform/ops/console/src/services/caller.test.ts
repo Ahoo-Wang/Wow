@@ -16,6 +16,7 @@ import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   callerHeaders,
+  callerKey,
   forgetOnChange,
   CallerStore,
   DEFAULT_TENANT,
@@ -112,6 +113,12 @@ describe("the caller", () => {
     const sent = exchange();
     callerHeaders(() => ({ ...ALICE, via: "cosec" })).intercept(sent);
     expect(sent.headers).toEqual({});
+  });
+
+  it("distinguishes callers whose tenant and user contain slashes", () => {
+    expect(
+      callerKey({ user: "c", tenant: "a/b", roles: [] }),
+    ).not.toBe(callerKey({ user: "b/c", tenant: "a", roles: [] }));
   });
 });
 
