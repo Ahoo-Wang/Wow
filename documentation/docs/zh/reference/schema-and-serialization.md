@@ -138,11 +138,11 @@ Wow 的 JSON 按 Kotlin 值类所持有的值写出和读取它，多态的值�
   - 类型 ID 由自己的属性说明（`DEDUCTION`、`EXISTING_PROPERTY`）；
   - 按 `@JsonValue` 函数写出，函数是它自己的，或属于作为类型实参由它持有的值类。
 
-  由属性自己给出类型 ID 时（属性上的 `@JsonTypeInfo`），它的值类受同样的约束。
+  由属性自己给出类型 ID 时（属性上的 `@JsonTypeInfo`），作为该属性声明类型的子类型的值类受同样的约束。持有 `Optional` 的值类在那里由 Wow 读取时也被拒绝，无论是列表的元素，还是构造函数接收的 `Maybe`（`value class Maybe(val payment: Optional<Payment>)`）：空的 `Optional` 写成 `null`，而持有 `Optional` 的值类不能从 `null` 读出。
 - **带类型 ID 的类由 `@JsonValue` 成员给出的值类**：该类按这个值写出，只带它自己的类型 ID。`Res` 和 `Settled` 声明了类型 ID 时，`data class Done<T>(@get:JsonValue val value: T) : Res<T>` 和 `data class Paid(@get:JsonValue val tender: Tender) : Settled` 就是这样的类。下列值类被拒绝：
   - 自己是子类型，或持有自带类型 ID 的值（`Paid`、`Res<Tender>`）；
   - 可能写作 `null`，外面包着的 `Optional` 为空也算（`Res<Optional<Lines>>`）；
-  - 作为类型实参，持有 `String`、`Int`、`Double`、`Boolean`，或它们的超类型，例如 `Any`、`Number`、`CharSequence`（`Res<Box<Number>>`），Jackson 写出它们时不带这个类型 ID；或者带有 `@JsonValue` 函数。
+  - 作为类型实参，持有 `String`、`Int`、`Double`、`Boolean`，或它们的超类型，例如 `Any`、`Number`、`CharSequence`（`Res<Box<Number>>`），Jackson 写出它们时不带这个类型 ID；或者带有 `@JsonValue` 函数。值类自己声明的 `Number` 或 `CharSequence`（`value class Amount(val number: Number)` 的 `Res<Amount>`）写出时带着它，可以构建。
 
   其余的可以构建（`Res<Lines>`）。成员给出的值会穿过 `Optional`、另一个值类和另一个带 `@JsonValue` 成员的类，一直查到真正写出的值；作为子类型的值类所持有的值也一样。请给出一个以该值类为属性的类。
 - **漏掉类型 ID 的 `@JsonValue` 函数**：Jackson 只按函数给出的值的类写出它，所以给出多态类型的列表、映射、`Optional` 或其他泛型类的函数（`fun json(): List<Payment>`）被拒绝。给出该类型本身、它的数组，或以该列表为属性的类时，可以构建。带有任何 `@JsonValue` 函数的值类作为属性持有、而它所持有的值自带类型 ID 时（`value class Tender(val payment: Payment)`），也被拒绝，因为它在写出时就会失败。
@@ -153,8 +153,8 @@ Wow 的 JSON 按 Kotlin 值类所持有的值写出和读取它，多态的值�
 
 - **带 `@JsonValue` 函数、却没有 `@JsonCreator` 或 `@JsonDeserialize`**：按函数的结果写出，却按值类所持有的值读取。
 - **读不了所写内容的 `@JsonCreator`**：有两个；接收的不是一个值，或接收它自己的类型参数（`<U> of(values: List<U>)`）；以及没有 `@JsonValue` 函数时，读不了值类所持有的每一个值（以 `String` 或 `Int` 接收 `Long`）。
-- **带 `@JsonValue` 成员的类，其 `@JsonCreator(mode = DELEGATING)` 接收值类**（`constructor(@get:JsonValue val lines: Lines)`）：JVM 让它接收值类所持有的值，Jackson 却把值类交给它，调用因此失败。请改由工厂函数接收值类所持有的值，即 `List<Line>`。包装 `String`、`Int` 或 `Long` 的值类可以构建，类型参数也可以（`Done<Lines>`）。
-- **放在值旁边的类型 ID**（构造函数接收的属性上的 `EXTERNAL_PROPERTY`）：读取该值类的一切都得不到它，你自己的 `@JsonDeserialize` 也不例外；命令和请求的消息体不接受未知属性，所以读不进来。
+- **带 `@JsonValue` 成员的类，其 `@JsonCreator(mode = DELEGATING)` 接收值类**（`constructor(@get:JsonValue val lines: Lines)`）：JVM 让它接收值类所持有的值，Jackson 却把值类交给它，调用因此失败。请改由工厂函数接收值类所持有的值，即 `List<Line>`。包装 `String`、`Int` 或 `Long` 的值类可以构建，类型参数也可以（`Done<Lines>`）。参数带默认值（`val lines: Lines = Lines(emptyList())`），或者标注在主构造函数之外的构造函数上时，接收任何值类的 `@JsonCreator` 都被拒绝，Kotlin 自己的值类（例如 `Duration`）也不例外，除非另有一个工厂函数带有该标注：Kotlin 把构造函数的标注放在了 Jackson 不查看的地方。
+- **放在值旁边的类型 ID**（构造函数接收的属性上的 `EXTERNAL_PROPERTY`）：读取该值类的一切都得不到它，你自己写在值类或属性上的 `@JsonDeserialize` 也不例外；命令和请求的消息体不接受未知属性，所以读不进来。
 - **类体中的属性**（`var dept: Dept`），其值类带有 `@JsonValue` 函数、`@JsonCreator` 或 `@JsonDeserialize`：setter 或字段按它所持有的值读取它，这些都不会被用到。请由构造函数接收该属性。主构造函数上的 `@JsonCreator` 在那里可以构建，因为它读取的就是值类所持有的值。
 
 请直接持有被包装的类型，或者使用指明了类型的值类：用 `value class Boxed(val value: Item)`，而不是 `Box<Item>`。值类上你自己的 `@JsonSerialize` 和 `@JsonDeserialize` 代替 Wow 的读写，照常有效，旁边有 `EXTERNAL_PROPERTY` 时除外。直接由另一个值类持有的值类，按它所持有的值看待，因为在那里它对自己的 JSON 的说明都不会被用到。

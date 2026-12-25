@@ -20,6 +20,7 @@ import java.lang.reflect.Modifier
 import kotlin.reflect.KClass
 import kotlin.reflect.KType
 import kotlin.reflect.KTypeParameter
+import kotlin.reflect.full.allSupertypes
 import kotlin.reflect.full.primaryConstructor
 
 /**
@@ -150,11 +151,25 @@ internal class ValueClassTypes(private val types: TypeFactory) {
         val isLast = !kept.isFinal
         return InPlace(
             type = unboxed?.let(::innermostHeldBy) ?: kept,
-            mayBeNull = member.kotlinType?.isMarkedNullable == true || unboxed?.let(::mayHoldNull) == true ||
+            mayBeNull = isNullable(member, type.rawClass) || unboxed?.let(::mayHoldNull) == true ||
                 !isLast && kept.isReferenceType,
             unboxed = unboxed,
             isLast = isLast,
         )
+    }
+
+    /**
+     * Whether what [member] of [type] gives is nullable, as it is declared or, where that is a type parameter of the
+     * supertype that declares it, as [type] names the argument (`class Maybe(v: Item?) : Gives<Item?>(v)`). What an
+     * argument of [type] itself says is not kept.
+     */
+    private fun isNullable(member: ValueMember, type: Class<*>): Boolean {
+        val declared = member.kotlinType ?: return false
+        val index = member.owner.typeParameters.indexOfFirst { it.name == (declared.classifier as? KTypeParameter)?.name }
+        if (declared.isMarkedNullable || index < 0) return declared.isMarkedNullable
+        return type.kotlin.allSupertypes.any {
+            it.classifier == member.owner.kotlin && it.arguments[index].type?.isMarkedNullable == true
+        }
     }
 
     /**

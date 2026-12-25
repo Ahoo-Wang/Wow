@@ -299,6 +299,8 @@ class ValueClassNestingTest {
     @JsonSubTypes(
         JsonSubTypes.Type(Given::class, name = "given"),
         JsonSubTypes.Type(BareOne::class, name = "one"),
+        JsonSubTypes.Type(Lister::class, name = "lister"),
+        JsonSubTypes.Type(AnyLister::class, name = "any"),
     )
     annotation class Named
 
@@ -340,6 +342,61 @@ class ValueClassNestingTest {
     }
 
     class OfBareLines(@field:Named val v: BareLines, @field:Named val all: List<BareLines>) : ValueClassesTest.Holder()
+
+    // What a value class holds that holds others of the same value class, which are not the property's own.
+
+    data class Lister
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    constructor(@get:JsonValue val all: List<Values<Item>>)
+
+    /** Its own are of any value, as the JVM has the property's. */
+    data class AnyLister
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    constructor(@get:JsonValue val all: List<Values<Any>>)
+
+    class OfBodyListers : ValueClassesTest.Holder() {
+        @field:Named
+        var v: Values<Lister> = Values(emptyList())
+    }
+
+    class OfBodyAnyListers : ValueClassesTest.Holder() {
+        @field:Named
+        var v: Values<AnyLister> = Values(emptyList())
+    }
+
+    class OfListers(
+        @field:Named val v: List<Values<Lister>>,
+        @field:Named val m: Map<String, Values<AnyLister>>,
+    ) : ValueClassesTest.Holder()
+
+    /** No class stands between the two, so the property's reader is asked of the inner one as well. */
+    class OfContained(@field:ByClass val v: List<Values<ArrayList<Values<Any>>>>) : ValueClassesTest.Holder()
+
+    @TestFactory
+    fun `a type id that a property gives names no value class of the same type further within`(): List<DynamicTest> {
+        val lister = Lister(listOf(Values(listOf(item))))
+        val any = AnyLister(listOf(Values(listOf(mapOf("k" to "x"), 5000000000))))
+        val listed = """["lister",[[{"sku":"s"}]]]"""
+        val anyListed = """["any",[[{"k":"x"},5000000000]]]"""
+        return listOf(
+            trip("held unboxed", OfBodyListers().apply { v = Values(listOf(lister)) }, """{"v":[$listed]}"""),
+            trip(
+                "held unboxed, of any value",
+                OfBodyAnyListers().apply { v = Values(listOf(any)) },
+                """{"v":[$anyListed]}""",
+            ),
+            trip(
+                "in a list and in a map",
+                OfListers(listOf(Values(listOf(lister))), mapOf("m" to Values(listOf(any)))),
+                """{"v":[[$listed]],"m":{"m":[$anyListed]}}""",
+            ),
+            trip(
+                "in a list that has the type id",
+                OfContained(listOf(Values(listOf(arrayListOf(Values(listOf(5000000000))))))),
+                """{"v":[[["java.util.ArrayList",[[5000000000]]]]]}""",
+            ),
+        ).map { it.test() }
+    }
 
     @TestFactory
     fun `a type id that a property gives names no part of what a @JsonValue member gives`(): List<DynamicTest> {

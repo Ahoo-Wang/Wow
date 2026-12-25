@@ -864,6 +864,36 @@ class ValueClassNestingTest {
         kept(OfTurnedOffItself(TurnedOff("a"))),
     ).flatMap { it.tests() }
 
+    // Declared as a value class over an Optional, which has the type id where it is not empty.
+
+    data class OfOptionalItself(@field:Named val v: BareOptional)
+    data class OfOptionals(@field:Named val v: List<BareOptional>)
+    data class OfBoxedOptionals(@field:Named val v: Map<String, Box<Optional<Item>>>)
+    data class OfUnnamedOptional(val v: BareOptional)
+    data class OfMaybeItself(@field:Named val v: BareMaybe)
+
+    class OfBodyOptional {
+        @field:Named
+        var v: BareOptional = BareOptional(Optional.empty())
+    }
+
+    @TestFactory
+    fun `an Optional under a type id that its property gives is refused where its empty one is not read back`(): List<DynamicTest> {
+        // The type id that a property gives and that lists no subtypes is that property's class to describe.
+        fun refusedEmpty(value: Any, of: Class<*>) =
+            refused(value, of, "is written as null where it is empty", READ, declared = listOf(value.javaClass))
+        return listOf(
+            refusedEmpty(OfOptionalItself(BareOptional(Optional.empty())), BareOptional::class.java),
+            refusedEmpty(OfOptionals(listOf(BareOptional(Optional.empty()))), BareOptional::class.java),
+            refusedEmpty(OfBoxedOptionals(mapOf("a" to Box(Optional.empty()))), Box::class.java),
+            // A setter reads the Optional itself, and a nullable value is told from none.
+            kept(OfBodyOptional()),
+            kept(OfMaybeItself(BareMaybe(null))),
+            // Without a type id it is one of the values that JSON has no way to tell, which the pages list.
+            kept(OfUnnamedOptional(BareOptional(Optional.of(Item("s"))))),
+        ).flatMap { it.tests() }
+    }
+
     // Under a type id that its property puts beside it.
 
     @JvmInline
@@ -902,6 +932,43 @@ class ValueClassNestingTest {
     data class OfFunctionBeside(@field:Beside val v: PlainByFunction)
     data class OfReaderBeside(@field:Beside val v: PlainByReader)
 
+    class PropertyReader : StdDeserializer<Plain>(Plain::class.java) {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Plain =
+            Plain(p.readValueAs(Item::class.java))
+    }
+
+    /** The reader is its property's own, which is not told of the type id either. */
+    data class OfPropertyReaderBeside(
+        @field:Beside
+        @field:JsonDeserialize(using = PropertyReader::class)
+        val v: Plain,
+    )
+
+    /** None is the one to read it by, and none is asked. */
+    data class OfPropertyReaderOfTwo(
+        @field:Beside
+        @field:JsonDeserialize(using = TwoReader::class)
+        val v: PlainByTwo,
+    )
+
+    @JvmInline
+    value class PlainByTwo(val item: Item) {
+        companion object {
+            @JvmStatic
+            @JsonCreator
+            fun ofItem(item: Item): PlainByTwo = PlainByTwo(item)
+
+            @JvmStatic
+            @JsonCreator
+            fun ofItems(items: List<Item>): PlainByTwo = PlainByTwo(items.single())
+        }
+    }
+
+    class TwoReader : StdDeserializer<PlainByTwo>(PlainByTwo::class.java) {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): PlainByTwo =
+            PlainByTwo(p.readValueAs(Item::class.java))
+    }
+
     @TestFactory
     fun `a type id beside a value class is refused whatever reads it`(): List<DynamicTest> {
         // The type id that a class writes beside a property is that class's schema to name.
@@ -919,18 +986,22 @@ class ValueClassNestingTest {
             refusedBeside(OfFunctionBeside(PlainByFunction(Item("s"))), PlainByFunction::class.java),
             // A state's reader passes over the type id, as over any property that it does not know.
             refusedBeside(OfReaderBeside(PlainByReader(Item("s"))), PlainByReader::class.java, isRead = true),
+            refusedBeside(OfPropertyReaderBeside(Plain(Item("s"))), Plain::class.java, isRead = true),
+            refusedBeside(OfPropertyReaderOfTwo(PlainByTwo(Item("s"))), PlainByTwo::class.java, isRead = true),
         ).flatMap { it.tests() }
     }
 
     @Test
     fun `a reader of its author's leaves the type id beside a value class to a body that takes no unknown property`() {
-        val written = StateJson.mapper.writeValueAsString(OfReaderBeside(PlainByReader(Item("s"))))
-        written.assert().isEqualTo("""{"v":{"sku":"s"},"t":"item"}""")
-        // As the body of a command and of a request is read.
-        val strict = WowJson.mapper.readerFor(OfReaderBeside::class.java)
-            .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-        assertThrownBy<UnrecognizedPropertyException> { strict.readValue<OfReaderBeside>(written) }
-            .hasMessageContaining("Unrecognized property \"t\"")
+        listOf(OfReaderBeside(PlainByReader(Item("s"))), OfPropertyReaderBeside(Plain(Item("s")))).forEach { value ->
+            val written = StateJson.mapper.writeValueAsString(value)
+            written.assert().isEqualTo("""{"v":{"sku":"s"},"t":"item"}""")
+            // As the body of a command and of a request is read.
+            val strict = WowJson.mapper.readerFor(value.javaClass)
+                .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            assertThrownBy<UnrecognizedPropertyException> { strict.readValue<Any>(written) }
+                .hasMessageContaining("Unrecognized property \"t\"")
+        }
     }
 
     private companion object {

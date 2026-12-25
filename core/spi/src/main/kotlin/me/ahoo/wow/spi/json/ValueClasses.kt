@@ -167,6 +167,15 @@ internal object ValueClasses {
     private class Named(val member: AnnotatedMember, val held: JavaType)
 
     /**
+     * [property] as Jackson is given it for a value within a value class of that property, which holds a [held]: from
+     * there on it is told what the property's `@JsonTypeInfo` is of ([namedBy]), since the property's own type tells no
+     * value class within from another of the same class around it.
+     */
+    private class Within(property: BeanProperty, val held: JavaType) : BeanProperty by property
+
+    private fun BeanProperty?.within(held: JavaType): BeanProperty? = this?.let { Within(it, held) }
+
+    /**
      * The member of [property] whose `@JsonTypeInfo` is of the [held] value of the value class [type]: of a property
      * declared as that value class, or one through which the property reaches it ([reaches]). Null for any other, whose
      * `@JsonTypeInfo` names something else: the class that gives the value class there by its `@JsonValue` member, or
@@ -176,7 +185,8 @@ internal object ValueClasses {
         val member = property?.member ?: return null
         return when {
             isSubtypeAt(property, type) -> null
-            property.type.reaches(type, ctxt.typeFactory) -> Named(member, held)
+            ((property as? Within)?.held ?: property.type).reaches(type, ctxt.typeFactory) -> Named(member, held)
+            property is Within -> null
             ctxt.annotationIntrospector.findPolymorphicTypeInfo(ctxt.config, member) == null -> null
             // Its getter keeps the type arguments, which the Kotlin module leaves out of the value class.
             valueClassOf(member) == type.rawClass -> Named(member, property.type)
@@ -276,8 +286,7 @@ internal object ValueClasses {
      * The value's own type id is written by `typeId`, if it has one, and one that a property gives what the held container
      * contains by `contentTypeId`. A type id that comes from outside names the value class where that `isSubtype`, the
      * class whose `@JsonValue` member gives the value class where that has one, and otherwise what the value class holds,
-     * which `typeId` knows as well. Where such a member gives it, the property's type id is that class's alone, and
-     * `given` writes the value: this one without it.
+     * which `typeId` knows as well.
      */
     private class Writer(
         private val type: JavaType,
@@ -287,7 +296,6 @@ internal object ValueClasses {
         private val contentTypeId: TypeSerializer? = null,
         private val isSubtype: Boolean = false,
         private val property: BeanProperty? = null,
-        private val given: Writer? = null,
     ) : StdSerializer<Any>(type) {
         /** The serializer of each class the held value has been. */
         @Volatile
@@ -306,8 +314,7 @@ internal object ValueClasses {
                     ?.forProperty(ctxt, property),
                 contentTypeId = contentTypeId?.forProperty(ctxt, property),
                 isSubtype = isSubtypeAt(property, type) || ctxt.findTypeSerializer(type) != null,
-                property = property,
-                given = contentTypeId?.let { Writer(type, this.held, unbox, property = property) },
+                property = property.within(held),
             )
         }
 
@@ -329,9 +336,8 @@ internal object ValueClasses {
                 // A value class that is a subtype holds this one, and its type id stands for what is written here.
                 typeSer is TypeIdOf -> write(value, gen, ctxt, typeSer)
                 // One rerouted names the class with the `@JsonValue` member, whatever value it is given for.
-                typeSer.javaClass.name.startsWith(REROUTED) ->
-                    (given ?: this).write(value, gen, ctxt, TypeIdOf(value, typeSer))
-                isSubtype -> write(value, gen, ctxt, TypeIdOf(value, typeSer))
+                isSubtype || typeSer.javaClass.name.startsWith(REROUTED) ->
+                    write(value, gen, ctxt, TypeIdOf(value, typeSer))
                 else -> write(value, gen, ctxt, typeId)
             }
         }
@@ -535,7 +541,7 @@ internal object ValueClasses {
                 typeId = (named?.let { ctxt.findPropertyTypeDeserializer(held, it.member) } ?: ctxt.findTypeDeserializer(held))
                     ?.forProperty(property),
                 isSubtype = isSubtypeAt(property, type) || ctxt.findTypeDeserializer(type) != null,
-                property = property,
+                property = property.within(held),
             )
         }
 

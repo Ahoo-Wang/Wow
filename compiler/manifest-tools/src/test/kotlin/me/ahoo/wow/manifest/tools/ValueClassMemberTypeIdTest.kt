@@ -57,6 +57,8 @@ import tools.jackson.databind.ser.std.StdSerializer
 import java.io.Serializable
 import java.math.BigDecimal
 import java.util.Optional
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * What a `@JsonValue` member gives in the place of its class, followed to the value that is written (#11049): a class
@@ -160,6 +162,48 @@ class ValueClassMemberTypeIdTest {
         }
     }
 
+    /** What its supertype's member gives may be null, as it says itself in the supertype's type argument. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed interface MaybeBySupertype
+
+    @JsonTypeName("maybe")
+    class MaybeBoxBySupertype(v: BareBox?) : Gives<BareBox?>(v), MaybeBySupertype {
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(json: Item?): MaybeBoxBySupertype = MaybeBoxBySupertype(json?.let(::BareBox))
+        }
+    }
+
+    abstract class GivesSecond<A, B>(val a: A, @get:JsonValue val v: B)
+
+    abstract class GivesSecondOfText<B>(v: B) : GivesSecond<String?, B>(null, v)
+
+    /** The same through one more, beside another type argument, which is nullable. */
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed interface MaybeByTwo
+
+    @JsonTypeName("maybe")
+    class MaybeBoxByTwo(v: BareBox?) : GivesSecondOfText<BareBox?>(v), MaybeByTwo {
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(json: Item?): MaybeBoxByTwo = MaybeBoxByTwo(json?.let(::BareBox))
+        }
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed interface BoxedByTwo
+
+    @JsonTypeName("box")
+    class BoxByTwo(v: BareBox) : GivesSecondOfText<BareBox>(v), BoxedByTwo {
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(json: Item): BoxByTwo = BoxByTwo(BareBox(json))
+        }
+    }
+
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
     sealed interface MaybeSettled
 
@@ -254,6 +298,9 @@ class ValueClassMemberTypeIdTest {
     data class OfPlainPaidNamed(@field:ListsPaid val v: PlainPaid)
     data class OfPlainPaid(val v: PlainPaid, val a: List<PlainPaid>)
     data class OfBoxBySupertype(val v: BoxedBySupertype)
+    data class OfMaybeBoxBySupertype(val v: MaybeBySupertype)
+    data class OfMaybeBoxByTwo(val v: MaybeByTwo)
+    data class OfBoxByTwo(val v: BoxedByTwo)
 
     @TestFactory
     fun `a member declared as a value class is held to the type id of its class`(): List<DynamicTest> = listOf(
@@ -272,6 +319,9 @@ class ValueClassMemberTypeIdTest {
         refused(OfOptionalPaid(OptionalPaid(BareOptional(Optional.empty()))), BareOptional::class.java, MAYBE_NULL),
         kept(OfPlainPaid(PlainPaid(tender), listOf(PlainPaid(tender))), PlainPaid::class.java),
         kept(OfBoxBySupertype(BoxBySupertype(box)), BoxBySupertype::class.java),
+        refused(OfMaybeBoxBySupertype(MaybeBoxBySupertype(null)), BareBox::class.java, MAYBE_NULL),
+        refused(OfMaybeBoxByTwo(MaybeBoxByTwo(null)), BareBox::class.java, MAYBE_NULL),
+        kept(OfBoxByTwo(BoxByTwo(box)), BoxByTwo::class.java),
     ).flatMap { it.tests() }
 
     // What is written under the class's type id, and read by a creator of what the JVM has the member give.
@@ -412,11 +462,40 @@ class ValueClassMemberTypeIdTest {
 
     // A scalar that Jackson writes bare, held as a supertype of one.
 
+    @JvmInline
+    value class OverAmount(val amount: Amount)
+
+    @JvmInline
+    value class Text(val text: CharSequence)
+
+    @JvmInline
+    value class Anything(val any: Any)
+
+    @JvmInline
+    value class OneSerializable(val any: Serializable)
+
+    @JvmInline
+    value class OneComparable(val any: Comparable<*>)
+
+    /** The JVM holds it as a number, whatever its argument is. */
+    @JvmInline
+    value class BoundedNumber<T : Number>(val value: T)
+
     data class OfNumberRes(val v: Res<Box<Number>>)
     data class OfCharsRes(val v: Res<Box<CharSequence>>)
     data class OfComparableRes(val v: Res<Box<Comparable<*>>>)
     data class OfSerializableRes(val v: Res<Box<Serializable>>)
     data class OfDecimalRes(val v: Res<Box<BigDecimal>>)
+    data class OfAmountRes(val v: Res<Amount>)
+    data class OfOverAmountRes(val v: Res<OverAmount>)
+    data class OfBoxedAmountRes(val v: Res<Box<Amount>>)
+    data class OfBoundedRes(val v: Res<BoundedNumber<Number>>)
+    data class OfBoundedIntRes(val v: Res<BoundedNumber<Int>>)
+    data class OfTextRes(val v: Res<Text>)
+    data class OfAnythingRes(val v: Res<Anything>)
+    data class OfOneSerializableRes(val v: Res<OneSerializable>)
+    data class OfOneComparableRes(val v: Res<OneComparable>)
+    data class OfGivenAmountOutcome(val v: Outcome<Given<Amount>>)
     data class OfGivenNumberRes(val v: Res<Box<Given<Number>>>)
     data class OfBoxedIntRes(val v: Res<Box<Given<Box<Int>>>>)
     data class OfBoxedIntOutcome(val v: Outcome<Given<Box<Int>>>)
@@ -429,6 +508,17 @@ class ValueClassMemberTypeIdTest {
         refused(OfComparableRes(Done(Box("a"))), Box::class.java, WITHOUT_ONE),
         refused(OfSerializableRes(Done(Box("a"))), Box::class.java, WITHOUT_ONE),
         kept(OfDecimalRes(Done(Box(BigDecimal("1.5")))), Done::class.java),
+        // Held by the JVM as a number or a text of any class, it is written by that, and with the type id.
+        kept(OfAmountRes(Done(Amount(7))), Done::class.java),
+        kept(OfOverAmountRes(Done(OverAmount(Amount(7)))), Done::class.java),
+        kept(OfBoxedAmountRes(Done(Box(Amount(7)))), Done::class.java, Amount::class.java),
+        kept(OfBoundedRes(Done(BoundedNumber<Number>(7))), Done::class.java),
+        kept(OfTextRes(Done(Text("a"))), Done::class.java),
+        refused(OfBoundedIntRes(Done(BoundedNumber(7))), BoundedNumber::class.java, WITHOUT_ONE),
+        refused(OfAnythingRes(Done(Anything(7))), Anything::class.java, WITHOUT_ONE),
+        refused(OfOneSerializableRes(Done(OneSerializable("a"))), OneSerializable::class.java, WITHOUT_ONE),
+        refused(OfOneComparableRes(Done(OneComparable("a"))), OneComparable::class.java, WITHOUT_ONE),
+        kept(OfGivenAmountOutcome(Ok(Given(Amount(7)))), Ok::class.java, Given::class.java),
         // A member declared as one is written with the type id around it, but for one in another value class.
         kept(OfGivenNumberRes(Done(Box(Given(7)))), Done::class.java, Given::class.java),
         refused(OfBoxedIntRes(Done(Box(Given(Box(7))))), Box::class.java, WITHOUT_ONE),
@@ -550,6 +640,126 @@ class ValueClassMemberTypeIdTest {
     data class TakesMaybeLong
     @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
     constructor(@get:JsonValue val v: BareLong?)
+
+    // Marked where Jackson does not look: a constructor of a default value, or beside the primary one.
+
+    data class DefaultItems
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    constructor(@get:JsonValue val v: Items = Items(emptyList()))
+
+    data class DefaultMaybeItems
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    constructor(@get:JsonValue val v: Items? = null)
+
+    data class DefaultText
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    constructor(@get:JsonValue val v: BareText = BareText("d"))
+
+    /** Kotlin's own are compiled so as well. */
+    data class DefaultTime
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    constructor(@get:JsonValue val v: Duration = Duration.ZERO)
+
+    data class TakesTime
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    constructor(@get:JsonValue val v: Duration)
+
+    /** Of no mode, it takes the one value too, as its class has a `@JsonValue` member. */
+    data class DefaultOfNoMode @JsonCreator constructor(@get:JsonValue val v: Items = Items(emptyList()))
+
+    data class SecondaryItems(private val id: String, private val held: Items) {
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        constructor(held: Items) : this("a", held)
+
+        @JsonValue
+        fun json(): Items = held
+    }
+
+    /** Nothing marks it, so Jackson takes its one constructor. */
+    data class UnmarkedDefaultText(@get:JsonValue val v: BareText = BareText("d"))
+
+    /** Jackson takes the function that it sees, of a list and of a text. */
+    data class DefaultItemsByFunction
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    constructor(@get:JsonValue val v: Items = Items(emptyList())) {
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(json: List<Item>): DefaultItemsByFunction = DefaultItemsByFunction(Items(json))
+        }
+    }
+
+    data class DefaultTextByFunction
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    constructor(@get:JsonValue val v: BareText = BareText("d")) {
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(json: String): DefaultTextByFunction = DefaultTextByFunction(BareText(json))
+        }
+    }
+
+    // Written as an object and read by its properties, for which no mark on a constructor is asked.
+
+    data class ByProperties
+    @JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
+    constructor(val v: Items = Items(emptyList())) {
+        @JsonValue
+        fun json(): Map<String, Items> = mapOf("v" to v)
+    }
+
+    data class ByPropertiesAlone(val v: Items, val n: Int) {
+        @JsonCreator(mode = JsonCreator.Mode.DISABLED)
+        constructor(v: Items) : this(v, 1)
+
+        @JsonValue
+        fun json(): Map<String, Any> = mapOf("v" to v, "n" to n)
+    }
+
+    data class OfDefaultItems(val v: DefaultItems)
+    data class OfDefaultMaybeItems(val v: DefaultMaybeItems)
+    data class OfDefaultText(val v: DefaultText)
+    data class OfDefaultTexts(val v: List<DefaultText>)
+    data class OfDefaultTime(val v: DefaultTime)
+    data class OfTakesTime(val v: TakesTime)
+    data class OfSecondaryItems(val v: SecondaryItems)
+    data class OfUnmarkedDefaultText(val v: UnmarkedDefaultText)
+    data class OfDefaultItemsByFunction(val v: DefaultItemsByFunction)
+    data class OfDefaultTextByFunction(val v: DefaultTextByFunction)
+    data class OfDefaultOfNoMode(val v: DefaultOfNoMode)
+    data class OfByProperties(val v: ByProperties)
+    data class OfByPropertiesAlone(val v: ByPropertiesAlone)
+
+    /** Kotlin puts the mark on a synthetic constructor, and on the one of no parameter where there is a default. */
+    @TestFactory
+    fun `a creator that takes a value class and that Jackson does not see is refused where it is read`(): List<DynamicTest> {
+        val items = Items(listOf(item))
+        fun refusedUnseen(value: Any, of: Class<*>, by: Class<*>) =
+            refused(value, of, "whose mark Jackson does not see", READ, declared = listOf(by))
+        return listOf(
+            refusedUnseen(OfDefaultItems(DefaultItems(items)), Items::class.java, DefaultItems::class.java),
+            refusedUnseen(
+                OfDefaultMaybeItems(DefaultMaybeItems(items)),
+                Items::class.java,
+                DefaultMaybeItems::class.java,
+            ),
+            refusedUnseen(OfDefaultText(DefaultText(BareText("a"))), BareText::class.java, DefaultText::class.java),
+            refusedUnseen(
+                OfDefaultTexts(listOf(DefaultText(BareText("a")))),
+                BareText::class.java,
+                DefaultText::class.java,
+            ),
+            refusedUnseen(OfDefaultTime(DefaultTime(1.seconds)), Duration::class.java, DefaultTime::class.java),
+            refusedUnseen(OfSecondaryItems(SecondaryItems("a", items)), Items::class.java, SecondaryItems::class.java),
+            kept(OfTakesTime(TakesTime(1.seconds)), TakesTime::class.java),
+            kept(OfUnmarkedDefaultText(UnmarkedDefaultText(BareText("a"))), UnmarkedDefaultText::class.java),
+            kept(OfDefaultItemsByFunction(DefaultItemsByFunction(items)), DefaultItemsByFunction::class.java),
+            kept(OfDefaultTextByFunction(DefaultTextByFunction(BareText("a"))), DefaultTextByFunction::class.java),
+            refusedUnseen(OfDefaultOfNoMode(DefaultOfNoMode(items)), Items::class.java, DefaultOfNoMode::class.java),
+            kept(OfByProperties(ByProperties(items)), ByProperties::class.java, Items::class.java),
+            kept(OfByPropertiesAlone(ByPropertiesAlone(items, 2)), ByPropertiesAlone::class.java),
+        ).flatMap { it.tests() }
+    }
 
     data class OfTakesItems(val v: TakesItems)
     data class OfTakesMaybeItems(val v: TakesMaybeItems)

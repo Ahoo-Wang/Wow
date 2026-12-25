@@ -55,8 +55,9 @@ import java.util.IdentityHashMap
  * - of what is read, a value class with a `@JsonValue` function and no `@JsonCreator` or `@JsonDeserialize`, one a
  *   constructor takes whose property puts a type id beside it (`EXTERNAL_PROPERTY`), and one whose `@JsonCreator` does
  *   not read what is written: it takes other than one value, a type parameter of its own or another kind of JSON
- *   ([CreatorArguments]), or stands beside another; and one that the `@JsonCreator` of a class with a `@JsonValue`
- *   member takes, which the JVM has it take as what it holds ([DelegatingCreators]);
+ *   ([CreatorArguments]), or stands beside another; one that the `@JsonCreator` of a class with a `@JsonValue` member
+ *   takes, which the JVM has it take as what it holds, or by a constructor whose mark Jackson does not see
+ *   ([DelegatingCreators]); and one over an `Optional` that its property gives a type id, whose empty one is a `null`;
  * - of what a setter, a field or a `@JsonAnySetter` function reads, a property assigned in its class's body, a value
  *   class with any of these, and of such a function's one with a type id: the JVM types that member as what the value
  *   class holds, and Jackson asks nothing that the value class says;
@@ -145,12 +146,11 @@ internal class UnreadValueClasses private constructor(
         if (!walkedObjects.computeIfAbsent(owner) { HashSet() }.add(use)) return
         for (property in owner.properties) {
             val place = "${owner.type.rawClass.name}#${property.internalName}"
-            val propertyUse = when {
-                property.readWhole -> Use.WRITTEN
-                property.read != null && owner.readsProperties -> use
-                else -> unreadIn(owner, use)
-            }
             val valueClass = held.by(owner.type, property)
+            val read = if (property.read != null && owner.readsProperties) use else unreadIn(owner, use)
+            // A reader of the property's own answers for all that it reads, which a type id beside that is no part of.
+            val isTypedBeside = read == Use.READ && valueClass?.property?.isTypedOutside == true
+            val propertyUse = if (property.readWhole && !isTypedBeside) Use.WRITTEN else read
             if (valueClass == null) {
                 walk(model, property.node, propertyUse, place, held.givenBy(owner.type.rawClass, property))
             } else {
@@ -197,6 +197,7 @@ internal class UnreadValueClasses private constructor(
         // First that its type arguments end: the others follow them.
         val lost = growthProblem(held).takeUnless { isWrittenByItself && valueUse == Use.WRITTEN }
             ?: writeProblem(held).takeUnless { isWrittenByItself }
+            ?: besideProblem(held, use)
             ?: creatorProblem(held, use, isWrittenByItself)
             ?: readProblem(held, use)
             ?: argumentProblem(held, valueUse, isWrittenByItself)
@@ -263,10 +264,13 @@ internal class UnreadValueClasses private constructor(
 
     /**
      * What a value class among [places] holds and may be a scalar that Jackson writes without the type id it is given
-     * ([WRITTEN_BARE]). One that a member gives has the type id written around it.
+     * ([WRITTEN_BARE]). One that a member gives has the type id written around it, and so has a number or a text that
+     * the JVM holds as one of any class ([WRITTEN_BY_BOUND]).
      */
     private fun bareIn(places: List<InPlace>): JavaType? = places.zipWithNext().firstOrNull { (holder, value) ->
-        ValueClassTypes.isValueClass(holder.type) && WRITTEN_BARE.any { value.type.rawClass.isAssignableFrom(it) }
+        val held = value.type.rawClass
+        ValueClassTypes.isValueClass(holder.type) && WRITTEN_BARE.any { held.isAssignableFrom(it) } &&
+            !(held in WRITTEN_BY_BOUND && types.keptUnboxed(holder.type).rawClass == held)
     }?.second?.type
 
     /**
@@ -298,12 +302,16 @@ internal class UnreadValueClasses private constructor(
 
     /**
      * Why the `@JsonCreator` by which [type], a class with a `@JsonValue` member, is read from what that gives does not
-     * read it: it takes a value class, and the JVM has it take what that one holds ([DelegatingCreators]). Null where
-     * it does.
+     * read it: it takes a value class, and the JVM has it take what that one holds, or Kotlin marks it where Jackson
+     * does not look ([DelegatingCreators]). Null where it does.
      */
     private fun takenProblem(type: JavaType): String? = creators.unboxedBy(type)?.let { taken ->
         "a ${taken.toCanonical()}, is taken by the @JsonCreator of ${type.rawClass.name} as what it holds, and Jackson " +
             "gives that the value class: let it take a ${types.innermostHeldBy(taken).toCanonical()}"
+    } ?: creators.unseenBy(type)?.let { taken ->
+        "a ${taken.toCanonical()}, is taken by a @JsonCreator constructor of ${type.rawClass.name} whose mark Jackson " +
+            "does not see, as of any that takes a value class and has a default value or stands beside the primary one: " +
+            "mark a function of its companion that takes what is written"
     }
 
     /** Why the type id of a value class that has one is not written, or not where it is read; null for any other. */
@@ -444,16 +452,36 @@ internal class UnreadValueClasses private constructor(
                 "is assigned in the body of its class, where a setter or a field reads what it holds, a " +
                     "${held.read.toCanonical()}, and none of its own @JsonValue, @JsonCreator and " +
                     "@JsonDeserialize is asked: take it by the constructor"
-            // No deserializer of its author's is told of the type id either.
-            held.property?.isTypedOutside == true ->
-                "is taken by the constructor and has its type id beside it (EXTERNAL_PROPERTY), where the value " +
-                    "class is read without it"
             ValueClassJson.isReader(held.valueClass.getAnnotation(JsonDeserialize::class.java)) -> null
             function != null && ValueClassJson.creatorsOf(held.valueClass).isEmpty() ->
                 "is written as its @JsonValue function ${ValueClassJson.nameOf(function)} says and read as what " +
                     "it holds, since it has no @JsonCreator and no @JsonDeserialize"
+            function == null -> emptyProblem(held)
             else -> null
         }
+    }
+
+    /**
+     * Why the type id that a property puts beside a value class is read by nothing; null where it puts none there. No
+     * deserializer of its author's is told of it either, of the value class or of the property.
+     */
+    private fun besideProblem(held: HeldValueClass, use: Use): String? =
+        if (use != Use.READ || held.property?.isTypedOutside != true) {
+            null
+        } else {
+            "is taken by the constructor and has its type id beside it (EXTERNAL_PROPERTY), where the value class is " +
+                "read without it"
+        }
+
+    /**
+     * Why a value class that holds a reference to what a property gives a type id does not read back where that is empty;
+     * null for any other, and where a setter reads the reference itself.
+     */
+    private fun emptyProblem(held: HeldValueClass): String? {
+        if (held.given == null || held.property?.isReadUnboxed == true) return null
+        val reference = types.innermostHeldBy(held.declared).takeIf { it.isReferenceType } ?: return null
+        return "holds a ${reference.toCanonical()}, which is written as null where it is empty, without the type id that " +
+            "its property gives and as no value class is read: hold the value itself, and make the property nullable"
     }
 
     /** Why the argument of a generic value class is not kept, for what [use] makes of it; null where it is. */
@@ -485,6 +513,13 @@ internal class UnreadValueClasses private constructor(
             Boolean::class.javaObjectType,
             Double::class.javaObjectType,
         )
+
+        /**
+         * The supertypes of those by whose own serializer Jackson writes a value class that the JVM has hold one
+         * (`value class Amount(val number: Number)`), and the type id with it. Held as a type argument (`Box<Number>`),
+         * a value is written by its own class.
+         */
+        private val WRITTEN_BY_BOUND: Set<Class<*>> = setOf(Number::class.java, CharSequence::class.java)
 
         /**
          * Fails with [problem] when any value class is so held by what the classes given reach: [stored], the states and
