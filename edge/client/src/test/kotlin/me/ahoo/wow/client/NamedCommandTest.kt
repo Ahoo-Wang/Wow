@@ -353,6 +353,63 @@ class NamedCommandTest {
     }
 
     @Test
+    fun `a peer's Manifest accepts future x-wow extensions and refuses plain keywords naming the context (#10490)`(): Unit =
+        runBlocking {
+            val withLaterWow = Manifest(
+                contexts = MANIFEST.contexts,
+                defs = mapOf(
+                    "mail.BoxState" to mapOf(
+                        "type" to "object",
+                        "x-wow-later" to true,
+                        "properties" to mapOf(
+                            "secret" to mapOf(
+                                "type" to "string",
+                                "x-wow-sensitive" to mapOf("level" to "later", "futureNote" to true),
+                            ),
+                            "ref" to mapOf(
+                                "type" to "string",
+                                "x-wow-reference" to mapOf("aggregate" to "order", "futureFlag" to true),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            peer.reply(Reply.json(ManifestTree.write(withLaterWow)))
+            val client = WowClient.openService(
+                SERVICE,
+                EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+                WowClientOptions(manifestPeers = setOf("mail")),
+                contracts = contractOf(BOX, HttpCommandClientTest.DeliverItems::class.java),
+            )
+            client.manifestOf("mail", alice).assert().isEqualTo(withLaterWow)
+
+            val withPlainUnknown = Manifest(
+                contexts = MANIFEST.contexts,
+                defs = mapOf(
+                    "mail.BoxState" to mapOf(
+                        "type" to "object",
+                        "patternProperties" to mapOf("^x-" to mapOf("type" to "string")),
+                    ),
+                ),
+            )
+            peer.reply(Reply.json(ManifestTree.write(withPlainUnknown)))
+            val strict = WowClient.openService(
+                SERVICE,
+                EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+                WowClientOptions(manifestPeers = setOf("mail")),
+                contracts = contractOf(BOX, HttpCommandClientTest.DeliverItems::class.java),
+            )
+            val failure = caught<WowProblemException> {
+                runBlocking { strict.manifestOf("mail", alice) }
+            }
+            failure.code.assert().isEqualTo(FrameworkCodes.QUERY_FAILED)
+            failure.status.assert().isEqualTo(502)
+            failure.message.assert().contains("The Manifest of mail")
+            failure.cause.assert().isInstanceOf(IllegalArgumentException::class.java)
+            failure.cause?.message.assert().contains("patternProperties")
+        }
+
+    @Test
     fun `a command object to a peer described by its Manifest should be a configuration error`(): Unit = runBlocking {
         assertThrownBy<Misuse.State> {
             runBlocking { client().wait(CommandRequest.to(ref, HttpCommandClientTest.DeliverItems(listOf("mug")))) }

@@ -51,6 +51,7 @@ outline: deep
 | The contract and the types of its api module are of different versions | 类路径上只包含上下文契约所列类的部分版本（API jar 与 `contract` 分类器版本不一致，常见于 Maven） | 将 API jar 与其 `contract` 分类器对齐到同一版本（[构建因契约失败](#a-build-fails-over-contracts)） |
 | The Manifest fragments could not be read: fragment … refers to schemas it does not hold | 本节点自有的 Manifest 片段引用了其自身 `$defs` 中缺失的 schema（多见于旧版 Wow Gradle 插件遗漏对端事件或定时命令 schema，或手工编辑片段） | 用当前版 Wow Gradle 插件（`me.ahoo.wow`）重新构建，或为手写片段补全所引用的 schema（[Manifest](../guide/manifest)） |
 | The Manifest fragments could not be read: fragment … is not a Manifest: … is not a schema reference | 自有片段中的状态/命令/事件 schema 引用未使用 `#/$defs/<key>` 格式 | 使用 Wow Gradle 插件生成片段，或将引用改写为 `#/$defs/<key>` |
+| The Manifest fragments could not be read: fragment … is not a Manifest: The Manifest holds schemas outside Wow's schema dialect: … | 自有片段中的 `$defs` 或内联路由 schema 使用了封闭方言之外的关键字或取值（如 `patternProperties`、`{"not": {}}`、拼错的关键字、未知 `x-wow-*` 或错误值类型） | 仅使用受支持的方言关键字修改 `wow { schemaOverrides }` 声明（或重新生成片段）（[声明 `schemaOverrides`](../reference/schema-and-serialization#declaring-schemaoverrides)） |
 | The Manifest and the aggregate models disagree: … | 合并后的 Manifest 与加载的模型不一致（归属、ID 来源、访问属性、退役事件、命令/事件名称、旧名、创建方式、挂载、`@InternalCommand` 或 `@AggregateId`），源于过期构建产物、手改片段或依赖错版 API | 对模块执行干净构建（`generateWowManifestFragment`），或使手写片段与编译类保持一致（[Manifest 与兼容](../guide/manifest#the-start-holds-the-manifest-to-the-models)） |
 
 ## 命令超时 {#commands-time-out}

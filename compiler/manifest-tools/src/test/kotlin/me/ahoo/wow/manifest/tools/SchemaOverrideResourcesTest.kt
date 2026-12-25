@@ -132,7 +132,7 @@ class SchemaOverrideResourcesTest {
                 mapOf("a.Money" to """{"type":"object","properties":{"note":true}}"""),
                 File(dir, "boolean"),
             )
-        }.message.assert().contains("a.Money", "properties.note (true)")
+        }.message.assert().contains("a.Money", "properties.note is true, where a schema object belongs: write {}")
     }
 
     @Test
@@ -403,25 +403,32 @@ class SchemaOverrideResourcesTest {
             """{"type":"integer","exclusiveMinimum":0,"exclusiveMaximum":9007199254740992.4}""",
             """{"type":"integer","exclusiveMinimum":-9007199254740992.4,"exclusiveMaximum":0}""",
             """{"type":"integer","minimum":0,"maximum":1e100000000}""",
-            """{"type":"integer","minimum":"0","maximum":"10"}""",
             """{"type":"integer","const":9007199254740992}""",
             """{"type":"integer","const":-9007199254740992}""",
             """{"type":"integer","const":9223372036854775807}""",
             """{"type":"integer","const":1.5}""",
             """{"type":"integer","const":"1"}""",
             """{"type":"integer","const":null}""",
-            """{"type":"integer","enum":[]}""",
             """{"type":"integer","enum":[null]}""",
             """{"type":"integer","enum":[1,9007199254740992]}""",
             """{"type":"integer","enum":[1,-9007199254740992]}""",
             """{"type":"integer","enum":[1,1.5]}""",
             """{"type":"integer","enum":[1,"2"]}""",
-            """{"type":"integer","enum":"invalid"}""",
-            """{"type":"integer","format":32}""",
         ).forEach { schema ->
             assertThrows<IllegalArgumentException> {
                 SchemaOverrideResources.parse("a.Range", schema)
             }.message.assert().describedAs(schema).contains("a.Range", "int32", "int64", "bigint")
+        }
+        // Invalid keyword value shapes are refused directly by the schema dialect (#10490).
+        listOf(
+            """{"type":"integer","minimum":"0","maximum":"10"}""" to "minimum",
+            """{"type":"integer","enum":[]}""" to "enum",
+            """{"type":"integer","enum":"invalid"}""" to "enum",
+            """{"type":"integer","format":32}""" to "format",
+        ).forEach { (schema, keyword) ->
+            assertThrows<IllegalArgumentException> {
+                SchemaOverrideResources.parse("a.Range", schema)
+            }.message.assert().describedAs(schema).contains("a.Range", keyword)
         }
     }
 

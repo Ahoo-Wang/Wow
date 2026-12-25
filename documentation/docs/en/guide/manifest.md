@@ -70,6 +70,7 @@ wow {
 
 A declared schema becomes a query leaf (`<State>Properties` stops there) and drives snapshot/event queries, OpenAPI, generated clients, and compatibility checks.
 
+- **Closed schema dialect:** use only Wow's closed JSON Schema 2020-12 dialect keywords (write `{}` instead of `true`; leave a property or list entry out instead of `false` or `{"not": {}}`; `items: false` is allowed for closed tuples). Unknown keywords and invalid values fail the build and node startup ([Declaring `schemaOverrides`](../reference/schema-and-serialization#declaring-schemaoverrides)).
 - **Mark sensitive fields:** if a custom serializer outputs any `@Sensitive` field, mark it with `x-wow-sensitive` inside your declared schema.
 - **Keep serializer and schema in step:** `checkWowManifest` checks the declared schema, not the serializer's runtime output — change both in the same commit.
 - **Common shapes handled automatically:** standard Java/Kotlin dates, times, durations (`kotlin.time.Duration` & `java.time.Duration`), `Year`, `YearMonth`, `MonthDay`, `Currency`, `Locale`, `URL`, `ByteArray`, `Optional<X>`, `AtomicReference<X>`, and Jackson 3 `ObjectNode`/`ArrayNode`/`JsonNode` need no override ([JSON Values](../reference/json-values)).

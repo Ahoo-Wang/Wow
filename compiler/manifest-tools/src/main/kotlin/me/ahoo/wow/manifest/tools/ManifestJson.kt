@@ -33,7 +33,14 @@ object ManifestJson {
     private fun read(input: InputStream, warn: (String) -> Unit): Manifest =
         ManifestTree.read(mapper.readValue(input, Map::class.java), warn)
 
-    fun read(file: File): Manifest = file.inputStream().use(::read)
+    /** Reads [input] with [warn], naming [source] in any [IllegalArgumentException]. */
+    private fun read(input: InputStream, source: String, warn: (String) -> Unit): Manifest = try {
+        read(input, warn)
+    } catch (invalid: IllegalArgumentException) {
+        throw IllegalArgumentException("$source: ${invalid.message}", invalid)
+    }
+
+    fun read(file: File): Manifest = file.inputStream().use { read(it, file.name, ManifestTree.REFUSE) }
 
     fun write(manifest: Manifest, file: File) {
         file.parentFile.mkdirs()
@@ -51,7 +58,10 @@ object ManifestJson {
         entry.isDirectory -> File(entry, Manifest.FRAGMENT_DIRECTORY).walkTopDown()
             .filter { it.isFile && it.name.endsWith(JSON) }
             .sortedBy { it.invariantSeparatorsPath }
-            .map { ManifestFragment(it.path, read(it)) }
+            .map { file ->
+                val manifest = file.inputStream().use { read(it, "fragment ${file.path}", ManifestTree.REFUSE) }
+                ManifestFragment(file.path, manifest)
+            }
             .toList()
 
         entry.isFile && entry.name.endsWith(".jar") -> ZipFile(entry).use { jar ->
@@ -59,7 +69,13 @@ object ManifestJson {
                 .filter { !it.isDirectory && it.name.startsWith("${Manifest.FRAGMENT_DIRECTORY}/") }
                 .filter { it.name.endsWith(JSON) }
                 .sortedBy { it.name }
-                .map { ManifestFragment("${entry.path}!/${it.name}", jar.getInputStream(it).use(::read)) }
+                .map { resource ->
+                    val source = "${entry.path}!/${resource.name}"
+                    ManifestFragment(
+                        source,
+                        jar.getInputStream(resource).use { read(it, "fragment $source", ManifestTree.REFUSE) },
+                    )
+                }
                 .toList()
         }
 
@@ -74,7 +90,10 @@ object ManifestJson {
      */
     fun contract(entry: File, warn: (String) -> Unit): ManifestFragment? = when {
         entry.isDirectory -> File(entry, PeerContracts.RESOURCE).takeIf { it.isFile }?.let { file ->
-            ManifestFragment(file.path, file.inputStream().use { read(it) { warn("contract ${file.path}: $it") } })
+            ManifestFragment(
+                file.path,
+                file.inputStream().use { read(it, "contract ${file.path}") { warn("contract ${file.path}: $it") } },
+            )
         }
 
         entry.isFile && entry.name.endsWith(".jar") -> ZipFile(entry).use { jar ->
@@ -82,7 +101,7 @@ object ManifestJson {
                 val source = "${entry.path}!/${resource.name}"
                 ManifestFragment(
                     source,
-                    jar.getInputStream(resource).use { read(it) { warn("contract $source: $it") } }
+                    jar.getInputStream(resource).use { read(it, "contract $source") { warn("contract $source: $it") } },
                 )
             }
         }

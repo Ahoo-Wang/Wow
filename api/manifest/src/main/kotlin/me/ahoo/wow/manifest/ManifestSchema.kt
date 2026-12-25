@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.schedule.JobScope
@@ -63,7 +64,7 @@ object ManifestSchema {
             "\$defs" to obj(
                 "type" to "object",
                 "description" to "The JSON Schema 2020-12 of every payload, by key.",
-                "additionalProperties" to obj("type" to "object"),
+                "additionalProperties" to ref(SCHEMA),
             ),
         ),
         "\$defs" to linkedMapOf(
@@ -106,7 +107,7 @@ object ManifestSchema {
                 listOf("name", "in", "schema", "required"),
                 "name" to string(),
                 "in" to enumOf(RouteParameterManifest.Location.entries, "Where the parameter is read from."),
-                "schema" to obj("type" to "object", "description" to "An inline JSON Schema of a scalar."),
+                "schema" to (ref(SCHEMA) + obj("description" to "An inline JSON Schema of a scalar.")),
                 "required" to boolean(),
             ) + obj(
                 // A path variable is always required.
@@ -292,8 +293,13 @@ object ManifestSchema {
                 "scope" to enumOf(JobScope.entries, "Who the job runs for."),
                 "misfire" to enumOf(Misfire.entries, "What the job does with the slots it missed."),
             ),
+            SCHEMA to SchemaDialect.definition(),
         ),
     )
+
+    /** The `$defs` name of a payload schema in Wow's closed JSON Schema dialect (#10490). */
+    @InternalWowApi
+    const val SCHEMA: String = "Schema"
 
     private const val SERVICE = "Service"
     private const val CONTEXT = "Context"
@@ -347,8 +353,7 @@ object ManifestSchema {
     private fun integer(minimum: Int = Int.MIN_VALUE) =
         obj("type" to "integer", "minimum" to minimum, "maximum" to Int.MAX_VALUE)
 
-    private fun inlineSchema() = obj(
-        "type" to "object",
+    private fun inlineSchema() = ref(SCHEMA) + obj(
         "description" to "An inline JSON Schema: a \$ref into \$defs, or an array of one.",
     )
 

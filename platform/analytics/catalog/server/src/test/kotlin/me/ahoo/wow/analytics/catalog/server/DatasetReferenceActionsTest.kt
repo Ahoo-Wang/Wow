@@ -31,6 +31,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRetired
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRejectedException
@@ -177,12 +178,17 @@ class DatasetReferenceActionsTest {
     }
 
     @Test
+    @OptIn(InternalWowApi::class)
     fun `only a flat body's scalars make a form`() {
         DatasetReferenceActions.inputsOf(MANIFEST, "#/\$defs/missing").assert().isNull()
         DatasetReferenceActions.inputsOf(MANIFEST, "#/\$defs/crm.Text").assert().isNull()
         DatasetReferenceActions.inputsOf(MANIFEST, "#/\$defs/crm.Bare").assert().isEmpty()
         DatasetReferenceActions.inputsOf(MANIFEST, "#/\$defs/crm.Untyped").assert().isNull()
-        DatasetReferenceActions.inputsOf(MANIFEST, "#/\$defs/crm.Odd").assert().isNull()
+        DatasetReferenceActions.inputsOf(MANIFEST, "#/\$defs/crm.Nested").assert().isNull()
+        // Programmatically constructed Manifest holding a non-object property schema still returns null defensively.
+        val oddDef = mapOf("type" to "object", "properties" to mapOf("a" to "not a schema"))
+        DatasetReferenceActions.inputsOf(Manifest(defs = mapOf("crm.Odd" to oddDef)), "#/\$defs/crm.Odd")
+            .assert().isNull()
         DatasetReferenceActions.inputsOf(MANIFEST, "#/\$defs/crm.Two").assert().isNull()
         DatasetReferenceActions.offered(MANIFEST, reference).map { it.first.name }
             .assert().containsExactly("Bare", "Searched")
@@ -492,7 +498,7 @@ class DatasetReferenceActionsTest {
                                 command(name = "Bare", schema = "#/\$defs/crm.Bare"),
                                 command(name = "Text", schema = "#/\$defs/crm.Text"),
                                 command(name = "Untyped", schema = "#/\$defs/crm.Untyped"),
-                                command(name = "Odd", schema = "#/\$defs/crm.Odd"),
+                                command(name = "Nested", schema = "#/\$defs/crm.Nested"),
                                 command(name = "Two", schema = "#/\$defs/crm.Two"),
                                 command(name = "Searched", schema = "#/\$defs/crm.Searched"),
                                 command(name = "Mounted", schema = "#/\$defs/crm.Bare", mounted = true),
@@ -505,7 +511,7 @@ class DatasetReferenceActionsTest {
                 "crm.Bare" to mapOf("type" to "object"),
                 "crm.Text" to mapOf("type" to "string"),
                 "crm.Untyped" to mapOf("type" to "object", "properties" to mapOf("a" to mapOf("format" to "x"))),
-                "crm.Odd" to mapOf("type" to "object", "properties" to mapOf("a" to "not a schema")),
+                "crm.Nested" to mapOf("type" to "object", "properties" to mapOf("a" to mapOf("type" to "object"))),
                 // A computed scalar and a computed list: neither is an input, nor makes the body other than flat.
                 "crm.Searched" to mapOf(
                     "type" to "object",

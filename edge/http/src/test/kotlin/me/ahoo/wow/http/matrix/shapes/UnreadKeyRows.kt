@@ -135,25 +135,25 @@ object UnreadKeyRows {
         Leaf.RAW,
     )
 
-    /** U1: below a key the specification knows and no walk reads. */
+    /** U1: below a key the specification knows and no walk reads (refused by the closed schema dialect, #10490). */
     val KNOWN_KEY = refused(
         "unread-known-key",
         mapOf("type" to "object", "patternProperties" to mapOf("^.+$" to sensitive)),
-        ShapePhrases.UNREAD_KEY,
+        ShapePhrases.OUTSIDE_DIALECT,
     )
 
-    /** U2: below a key the specification does not know. */
+    /** U2: below a key the specification does not know (refused by the closed schema dialect, #10490). */
     val UNKNOWN_KEY = refused(
         "unread-unknown-key",
         mapOf("type" to "object", "x-vendor-cards" to mapOf("type" to "object", "additionalProperties" to sensitive)),
-        ShapePhrases.UNREAD_KEY,
+        ShapePhrases.OUTSIDE_DIALECT,
     )
 
-    /** U3: below a key a walk reads, written in another shape (`allOf` as an object). */
+    /** U3: below a key a walk reads, written in another shape (`allOf` as an object; refused by the closed dialect). */
     val ANOTHER_SHAPE = refused(
         "unread-key-in-another-shape",
         mapOf("allOf" to mapOf("type" to "object", "additionalProperties" to sensitive)),
-        ShapePhrases.UNREAD_KEY,
+        ShapePhrases.OUTSIDE_DIALECT,
     )
 
     /** U4: below a key of the kind the type does not name (an array's `items` on an object). */
@@ -163,18 +163,18 @@ object UnreadKeyRows {
         ShapePhrases.UNREAD_KEY,
     )
 
-    /** U5: behind a reference no walk follows, `$dynamicRef`. */
+    /** U5: behind a reference no walk follows, `$dynamicRef` (refused by the closed schema dialect). */
     val DYNAMIC_REFERENCE = refused(
         "unfollowed-dynamic-reference",
         mapOf("type" to "object", "additionalProperties" to mapOf("\$dynamicRef" to "#")),
-        ShapePhrases.UNFOLLOWED_REFERENCE,
+        ShapePhrases.OUTSIDE_DIALECT,
     )
 
-    /** U6: behind a `$ref` that is not `#/$defs/<key>` (an anchor). */
+    /** U6: behind a `$ref` that is not `#/$defs/<key>` (an anchor; refused by the closed schema dialect). */
     val FOREIGN_REFERENCE = refused(
         "unfollowed-foreign-reference",
         mapOf("type" to "object", "additionalProperties" to mapOf("\$ref" to "#card")),
-        ShapePhrases.UNFOLLOWED_REFERENCE,
+        ShapePhrases.OUTSIDE_DIALECT,
     )
 
     /** U1 behind a `$ref`: the wallet's cards a class whose schema the module declares. */
@@ -187,7 +187,7 @@ object UnreadKeyRows {
             Declaration(ReferringWallet::class.java, ReferringWallet::class.java, mapOf(cards to json(declared))),
             mapOf(wallet to walletSchema(mapOf("\$ref" to Manifest.schemaRef(cards))), cards to declared),
             wallet,
-            ShapePhrases.UNREAD_KEY,
+            ShapePhrases.OUTSIDE_DIALECT,
         )
     }
 

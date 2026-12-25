@@ -22,6 +22,7 @@ import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
+import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.tools.probe.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
@@ -38,7 +39,7 @@ import java.nio.file.Path
  * - `$defs`, the definitions the writer writes of commands that take the shapes the tools must read whole: the ones of
  *   [WriterShapesTest], computed properties, type ids, a nullable definition, a deep one and maps of exact numbers;
  * - `keywords`, each keyword of the dialect by how its value holds schemas: `one`, a `list`, one a name (`named`), or
- *   none (`value`), as the meta-schema of a definition says it, which [SchemaDialectTest] holds to the dialect.
+ *   none (`value`), from [SchemaDialect.childShapes], which [SchemaDialectTest] holds to the dialect.
  */
 class TypeScriptManifestDefinitionsTest {
     /** What an order is of; its search code is computed, so no caller sends one (D460). */
@@ -158,22 +159,7 @@ class TypeScriptManifestDefinitionsTest {
             ),
         ).defs
 
-    private val keywords: Map<String, String> = run {
-        val meta: Map<String, Any?> = mapper.readValue(requireNotNull(javaClass.getResource(META_SCHEMA)).readText())
-        val schema = (meta.getValue("\$defs") as Map<*, *>)["schema"] as Map<*, *>
-        (schema["properties"] as Map<*, *>).entries.associate { (keyword, value) -> keyword as String to holds(value) }
-    }
-
-    /** How the value the meta-schema describes as [value] holds schemas. */
-    private fun holds(value: Any?): String {
-        val description = value as? Map<*, *> ?: return "value"
-        return when {
-            description["\$ref"] == "#/\$defs/schema" -> "one"
-            description["\$ref"] == "#/\$defs/schemas" -> "list"
-            (description["additionalProperties"] as? Map<*, *>)?.get("\$ref") == "#/\$defs/schema" -> "named"
-            else -> "value"
-        }
-    }
+    private val keywords: Map<String, String> = SchemaDialect.childShapes()
 
     @Test
     fun `wow-ai-tools' fixture is what the writer writes, and the dialect's keywords`() {
@@ -194,7 +180,6 @@ class TypeScriptManifestDefinitionsTest {
     }
 
     private companion object {
-        const val META_SCHEMA = "/dialect/defs.meta-schema.json"
         const val FIXTURE = "typescript/wow-ai-tools/test/fixtures/manifest-definitions.json"
 
         val COMMANDS = listOf(

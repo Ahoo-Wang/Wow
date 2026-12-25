@@ -232,10 +232,16 @@ class WriteOnlyShapesTest {
 
     @Test
     fun `a write-only property below a key no walk reads should fail the generation`() {
-        val schema = """{"type":"object","properties":{"a":{"type":"string"}},""" +
+        val outsideDialect = """{"type":"object","properties":{"a":{"type":"string"}},""" +
             """"patternProperties":{"^x":{"type":"object","properties":{"p":{"type":"string","writeOnly":true}}}}}"""
-        refusal(Purse::class.java, mapOf("${Purse::class.java.name}#cards" to schema)).assert()
-            .contains("shop.plan state", "patternProperties", "write-only")
+        assertThrows<IllegalArgumentException> {
+            SchemaIntrospector(javaClass.classLoader, mapOf("${Purse::class.java.name}#cards" to outsideDialect))
+                .complete(stateFragment(Purse::class.java))
+        }.message.assert().contains("patternProperties")
+        val unreadInDialect = """{"type":"object","properties":{"a":{"type":"string"}},""" +
+            """"items":{"type":"object","properties":{"p":{"type":"string","writeOnly":true}}}}"""
+        refusal(Purse::class.java, mapOf("${Purse::class.java.name}#cards" to unreadInDialect)).assert()
+            .contains("shop.plan state", "items", "write-only")
         // Nor below a name no query path takes, which no read reads below.
         val unnamed = """{"type":"object","properties":{"a b":""" +
             """{"type":"object","properties":{"p":{"type":"string","writeOnly":true}}}}}"""

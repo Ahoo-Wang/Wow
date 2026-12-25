@@ -106,12 +106,12 @@ object FragmentRows {
 
     /**
      * F5: a `$defs` value that is no object, the state's and the event's own schema: both the build's merge and the
-     * start refuse it via [me.ahoo.wow.manifest.SensitiveSchemas.unfollowedFrom] (#7725, #7764).
+     * start refuse it via the closed schema dialect (#7725, #7764, #10490).
      */
     val NON_OBJECT_DEFINITION = refused(
         "fragment-non-object-definition",
         fragmentOf(STATE, EVENT, mapOf(STATE to "oops", EVENT to "oops")),
-        ShapePhrases.UNFOLLOWED_REFERENCE,
+        ShapePhrases.OUTSIDE_DIALECT,
     )
 
     val ALL: List<ShapeCase> =

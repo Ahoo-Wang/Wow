@@ -94,7 +94,7 @@ class SchemaReferencesTest {
         val legacy = "#/${'$'}defs/legacy"
         val declared = """{"type":"object","properties":{"id":{"type":"string","const":"$legacy",""" +
             """"enum":["$legacy"],"default":"$legacy","examples":["$legacy"],"description":"$legacy",""" +
-            """"title":"$legacy","x-wow-note":"$legacy"}}}"""
+            """"title":"$legacy","${'$'}comment":"$legacy"}}}"""
         ManifestTools.completeFragment(skeleton, output, mapOf(LedgerState::class.java.name to declared))
         val id = (
             SchemaIntrospectorFixtures.defOf(
@@ -201,28 +201,31 @@ class SchemaReferencesTest {
         )
 
     @Test
-    fun `merge refuses a fragment whose state or event schema definition is not an object, directly or via ref (#7764)`() {
+    fun `merge refuses a fragment whose schema definition is not an object, directly or via ref (#7764, #10490)`() {
         val validObj = mapOf("type" to "object", "properties" to mapOf("note" to mapOf("type" to "string")))
+        fun mergeFailure(name: String, defs: Map<String, Any?>): String {
+            val dir = writeFragmentDir(name, notesFragment(defs))
+            val out = File(directory, "out-$name.json")
+            return assertThrows<IllegalArgumentException> {
+                ManifestTools.merge(listOf(dir), emptyMap(), "notes-service", "notes-service", "1.0.0", out)
+            }.message.orEmpty()
+        }
 
         listOf(
-            "string" to ("oops" to "a string"),
-            "number" to (42 to "a number"),
-            "list" to (listOf("a") to "a list"),
+            "string" to ("oops" to "\"oops\""),
+            "number" to (42 to "42"),
+            "list" to (listOf("a") to "array"),
             "null" to (null to "null"),
             "boolean" to (true to "true"),
         ).forEach { (label, pair) ->
             val (badDef, kindText) = pair
-            val dir = writeFragmentDir(
+            val defs = mapOf("State" to badDef, "Noted" to validObj, "AddNote" to validObj)
+            mergeFailure("bad-state-$label", defs).assert().contains(
                 "bad-state-$label",
-                notesFragment(mapOf("State" to badDef, "Noted" to validObj, "AddNote" to validObj)),
-            )
-            val out = File(directory, "out-$label.json")
-            assertThrows<IllegalStateException> {
-                ManifestTools.merge(listOf(dir), emptyMap(), "notes-service", "notes-service", "1.0.0", out)
-            }.message.assert().contains(
-                "where no walk follows",
-                "the state of notes.note",
-                "whose definition is $kindText, not a schema object",
+                "bad-state-$label.json",
+                "\$defs.State",
+                kindText,
+                "where a schema object belongs",
             )
         }
 
@@ -231,32 +234,22 @@ class SchemaReferencesTest {
             "type" to "object",
             "properties" to mapOf("card" to mapOf("\$ref" to Manifest.schemaRef("Card"))),
         )
-        val reachedDir = writeFragmentDir(
+        val refDefs = mapOf("State" to validObj, "Noted" to refEvent, "Card" to false, "AddNote" to validObj)
+        mergeFailure("bad-event-ref", refDefs).assert().contains(
             "bad-event-ref",
-            notesFragment(mapOf("State" to validObj, "Noted" to refEvent, "Card" to false, "AddNote" to validObj)),
-        )
-        val refOut = File(directory, "out-ref.json")
-        assertThrows<IllegalStateException> {
-            ManifestTools.merge(listOf(reachedDir), emptyMap(), "notes-service", "notes-service", "1.0.0", refOut)
-        }.message.assert().contains(
-            "where no walk follows",
-            "the body of event Noted of notes.note",
-            "whose definition is false, not a schema object",
+            "bad-event-ref.json",
+            "\$defs.Card",
+            "is false, where a schema object belongs",
         )
 
-        // Command schema is not held to the object-definition rule.
-        val cmdNonObjectDir = writeFragmentDir(
+        // Command schemas are held to the closed dialect too (#10490).
+        val cmdDefs = mapOf("State" to validObj, "Noted" to validObj, "AddNote" to true)
+        mergeFailure("non-object-command", cmdDefs).assert().contains(
             "non-object-command",
-            notesFragment(mapOf("State" to validObj, "Noted" to validObj, "AddNote" to true)),
+            "non-object-command.json",
+            "\$defs.AddNote",
+            "is true, where a schema object belongs: write {}",
         )
-        val mergedOut = File(directory, "out-cmd.json")
-        ManifestTools.merge(listOf(cmdNonObjectDir), emptyMap(), "notes-service", "notes-service", "1.0.0", mergedOut)
-            .assert().isEqualTo(1)
-        mergedOut.isFile.assert().isTrue()
-
-        // Non-#/$defs/ schema names are skipped by checkPayloadSchemas and left to ManifestMerger.
-        val nonRefDefs = mapOf("State" to validObj, "Noted" to validObj, "AddNote" to validObj)
-        SchemaReferences.checkPayloadSchemas(notesFragment(nonRefDefs, stateSchema = "State"), "non-ref")
     }
 
     @Test

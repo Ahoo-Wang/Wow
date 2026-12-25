@@ -231,7 +231,7 @@ class ManifestLoaderTest {
             "examples" to listOf(legacy),
             "description" to legacy,
             "title" to legacy,
-            "x-wow-note" to legacy,
+            "\$comment" to legacy,
         ).filterNot { (key, value) ->
             val kind = mapOf("type" to "string", key to value)
             val deposit = mapOf("type" to "object", "properties" to mapOf("kind" to kind))
@@ -476,5 +476,83 @@ class ManifestLoaderTest {
 
         assertThrows<ContractException> { ManifestLoader(classLoader).load(NODE_SERVICE) }.problems.single().assert()
             .contains("subscription bank/Billing.onCharged takes billing.Charged, which no peer contract")
+    }
+
+    @Test
+    fun `node start refuses own fragment schemas outside the closed dialect, including unknown x-wow keywords (#10490)`() {
+        val bank = accountManifest(null, "bank")
+        val classLoader = classLoader(BankModels::class.java)
+        listOf(
+            "patternProperties" to mapOf(
+                "type" to "object",
+                "patternProperties" to mapOf("^x-" to mapOf("type" to "string")),
+            ),
+            "not" to mapOf(
+                "type" to "object",
+                "properties" to mapOf("note" to mapOf("not" to emptyMap<String, Any>())),
+            ),
+            "type" to mapOf("type" to "text"),
+            "x-wow-future" to mapOf("type" to "string", "x-wow-future" to true),
+        ).forEach { (needle, badSchema) ->
+            fragment("bank", bank.copyWith(defs = bank.defs + ("Deposit" to badSchema)))
+            assertThrows<ManifestLoadException> {
+                ManifestLoader(classLoader).load(NODE_SERVICE)
+            }.problems.single().assert().describedAs(needle).contains(
+                "fragment META-INF/wow/manifest/bank.json",
+                needle,
+            )
+        }
+    }
+
+    @Test
+    fun `node start reads a peer contract with an unknown x-wow keyword, while refusing a plain unknown keyword (#10490)`() {
+        fragment("bank", accountManifest(null, "bank"))
+        val classLoader = classLoader(BankModels::class.java)
+
+        val peerWithFutureWow = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    "billing",
+                    aggregates = listOf(
+                        AggregateManifest(
+                            "invoice",
+                            state = StateManifest(Manifest.schemaRef("billing.invoice")),
+                            commands = listOf(
+                                CommandManifest("Issue", schema = Manifest.schemaRef("billing.invoice.Issue")),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            defs = mapOf(
+                "billing.invoice" to mapOf("type" to "object", CLASS_KEYWORD to "billing.InvoiceState"),
+                "billing.invoice.Issue" to mapOf(
+                    "type" to "object",
+                    CLASS_KEYWORD to "billing.Issue",
+                    "x-wow-later" to true,
+                    "properties" to mapOf(
+                        "secret" to mapOf(
+                            "type" to "string",
+                            "x-wow-sensitive" to mapOf("level" to "later", "extra" to true),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        write("META-INF/wow/contract.json", mapper.writeValueAsBytes(ManifestTree.write(peerWithFutureWow)))
+        ManifestLoader(classLoader).load(NODE_SERVICE).contexts.map { it.name }.assert().containsExactly("bank")
+
+        val peerWithPlainUnknown = peerWithFutureWow.copyWith(
+            defs = peerWithFutureWow.defs + (
+                "billing.invoice.Issue" to mapOf(
+                    "type" to "object",
+                    "patternProperties" to mapOf("^x-" to mapOf("type" to "string")),
+                )
+                ),
+        )
+        write("META-INF/wow/contract.json", mapper.writeValueAsBytes(ManifestTree.write(peerWithPlainUnknown)))
+        assertThrows<ContractException> {
+            ManifestLoader(classLoader).load(NODE_SERVICE)
+        }.problems.single().assert().contains("patternProperties")
     }
 }

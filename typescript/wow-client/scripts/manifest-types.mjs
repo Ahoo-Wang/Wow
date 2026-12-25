@@ -44,6 +44,7 @@ function doc(description, indent) {
 
 /** The TypeScript type of `schema`. */
 function typeOf(schema) {
+  if (schema.$ref === '#/$defs/Schema') return 'unknown';
   if (schema.$ref) return typeName(schema.$ref.replace('#/$defs/', ''));
   if (schema.enum) {
     // A reader reads a value a newer writer added leniently: the union is open.
@@ -92,9 +93,9 @@ export async function manifestTypes(schema) {
 // Schema (ManifestSchema of :manifest, META-INF/wow/manifest.schema.json).
 // DO NOT EDIT: change ManifestSchema and run the script.
 `;
-  const definitions = Object.entries(schema.$defs).map(([name, definition]) =>
-    interfaceOf(typeName(name), definition),
-  );
+  const definitions = Object.entries(schema.$defs)
+    .filter(([name]) => name !== 'Schema')
+    .map(([name, definition]) => interfaceOf(typeName(name), definition));
   const source = [header, interfaceOf('Manifest', schema), ...definitions].join(
     '\n',
   );

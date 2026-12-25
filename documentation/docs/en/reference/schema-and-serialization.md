@@ -110,6 +110,7 @@ wow {
 - A declared type or property becomes a query leaf (`<State>Properties` stops at it).
 - For a declared property, the generator still adds `null` (when nullable) and query annotations.
 - Declared schemas are used by snapshot/event queries, OpenAPI, generated clients, and the compatibility check, **and must mark every `@Sensitive` field with `x-wow-sensitive`**. Nothing verifies that the serializer's runtime output still matches the declared schema — update both in the same commit.
+- **Closed schema dialect:** declared schemas, completed fragments, build merges, and node startups accept only Wow's closed JSON Schema 2020-12 dialect (`$ref` matching `#/$defs/...`, `type`, `enum`, `const`, `properties`, `items` as a schema object or `false`, `additionalProperties` as a schema object or boolean, `propertyNames`, `prefixItems`, `allOf`, `anyOf`, `oneOf`, `required`, `$comment`, `title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`, `minLength`/`maxLength`/`minItems`/`maxItems`/`minProperties`/`maxProperties`, `minimum`/`maximum`/`exclusiveMinimum`/`exclusiveMaximum`, `pattern`, `multipleOf`, `format`, `uniqueItems`, and Wow's `x-wow-*` keywords). Unknown plain keywords (such as `not`, `patternProperties`, `if`/`then`, `contentSchema`, `$defs`, or misspelled keys) and invalid values (such as `"type": "text"` or boolean schemas inside `properties`/`allOf`/`anyOf`/`oneOf`/`prefixItems`) are refused everywhere: write `{}` for `true` and leave a property or list entry out instead of `false` or `{"not": {}}`. Peer contracts and fetched Manifests warn and accept unknown `x-wow-*` keywords and forward-compatible `x-wow-*` enum values, members, or variants across 10.x minors, while refusing unknown plain keywords and wrong primitive types.
 
 ### Platform types, references, trees, and unsigned value classes
 
@@ -217,7 +218,7 @@ Both the compiler and Manifest readers (`META-INF/wow/manifest.schema.json`, con
 | Subscription name | `<Processor>.<HandlerOrSharedName>` | `OrderProcessSaga.onOrderSubmitted` |
 | Error code | Dot-separated segments `[A-Za-z0-9][A-Za-z0-9_-]*` (cannot start with `wow.`) | `shop.cart.out-of-stock`, `404` |
 
-`manifest.schema.json` also rejects non-32-bit integers, `stateRevision`/`retryAfter < 1`, non-required path variables, mismatched `retry`/`retryAfter`, and access attributes named `owner` or `space`.
+`manifest.schema.json` also rejects non-32-bit integers, `stateRevision`/`retryAfter < 1`, non-required path variables, mismatched `retry`/`retryAfter`, access attributes named `owner` or `space`, and any `$defs` or inline service-route schema outside Wow's closed schema dialect (accepting unknown `x-wow-*` keywords and any string `format` for forward compatibility).
 
 ### `$defs` schema keys {#defs-schema-keys}
 

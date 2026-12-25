@@ -58,15 +58,20 @@ import tools.jackson.databind.json.JsonMapper
  * - **still met after the start**: a real storage's own facts, at the first query (or at the start where the backend
  *   manages its indexes), and a stored value a mask cannot walk, at its read.
  *
+ * Every fragment read at startup ([read]) is also held to the closed schema dialect ([ManifestTree.read] with
+ * [ManifestTree.REFUSE]) across all `$defs` and inline route schemas, commands included (#10490); peer contracts warn
+ * on unknown `x-wow-*` keywords, enum values, or members while refusing plain out-of-dialect keywords and wrong types.
+ *
  * Here each own state and event body is asked of [readers] (the read side's compile of a payload's masks); one a reader
  * refuses is a [ManifestLoadException] line naming the fragment, the payload and the read side's reason, which names
  * the place, listed with the others; a reader that fails otherwise than by a refusal fails the start as itself, after
  * every fragment is asked, naming the fragment and the payload, the others' problems listed with it. A command is not
- * asked: a stored scheduled command whose schema the read side does not compile is answered `null`, and its schedule
- * still fires. The build refuses most such shapes in what it completes, not all (a query annotation's pattern, scale or
- * currency it writes unchecked, #7765), so a fragment it wrote may be refused here too. [readers] are by default the
- * readers on [classLoader]: the query side's, where the node has one; a node without one has no read side, and its
- * start asks nothing.
+ * asked of [readers]: its schema still passes the closed dialect check on read, while a stored scheduled command whose
+ * schema the read side does not compile (e.g. from a peer contract on a newer minor) is answered `null`, and its
+ * schedule still fires. The build refuses most such shapes in what it completes, not all (a query annotation's pattern,
+ * scale or currency it writes unchecked, #7765), so a fragment it wrote may be refused here too. [readers] are by
+ * default the readers on [classLoader]: the query side's, where the node has one; a node without one has no read side,
+ * and its start asks nothing.
  */
 @InternalWowApi
 class ManifestLoader(

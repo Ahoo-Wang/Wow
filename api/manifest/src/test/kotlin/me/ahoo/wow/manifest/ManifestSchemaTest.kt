@@ -177,6 +177,7 @@ class ManifestSchemaTest {
     ) {
         val resolved = resolve(schema)
         val path = (schema["\$ref"] as? String)?.removePrefix("#/\$defs/") ?: at
+        if (path == ManifestSchema.SCHEMA) return
         when (node) {
             is Map<*, *> -> {
                 val properties = resolved["properties"] as? Map<*, *> ?: return

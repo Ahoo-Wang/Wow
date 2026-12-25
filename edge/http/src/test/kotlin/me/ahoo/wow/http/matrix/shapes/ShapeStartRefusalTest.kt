@@ -24,21 +24,27 @@ import org.junit.jupiter.api.TestFactory
  * has no line.
  */
 class ShapeStartRefusalTest {
-    /** Each refused row with the places its state's line names, and with [eventToo] its event's body's line too. */
+    /** Each in-dialect refused row with the places its state's line names, and with [eventToo] its event's body's line too. */
     private class Expected(val row: ShapeCase, val places: List<String>, val eventToo: Boolean = true)
 
+    /** Each out-of-dialect row refused when the node reads its fragment before the read side compiles (#10490). */
+    private class DialectExpected(val row: ShapeCase, val needles: List<String>)
+
     private val expected = listOf(
-        Expected(UnreadKeyRows.KNOWN_KEY, listOf("below patternProperties at [{}.cards]")),
-        Expected(UnreadKeyRows.UNKNOWN_KEY, listOf("below x-vendor-cards at [{}.cards]")),
-        Expected(UnreadKeyRows.ANOTHER_SHAPE, listOf("below allOf at [{}.cards]")),
         Expected(UnreadKeyRows.OTHER_KIND, listOf("below items at [{}.cards]")),
-        Expected(UnreadKeyRows.DYNAMIC_REFERENCE, listOf("\$dynamicRef # at properties.cards.additionalProperties")),
-        Expected(UnreadKeyRows.FOREIGN_REFERENCE, listOf("\$ref #card at properties.cards.additionalProperties")),
-        Expected(UnreadKeyRows.BEHIND_REFERENCE, listOf("below patternProperties at [{}.cards]")),
         Expected(DottedNameRows.SENSITIVE, listOf("[{}[\"contact.email\"]]")),
         Expected(DottedNameRows.CLASS_ID, listOf("[{}.payment[\"${ClassIdCard::class.java.name}\"]]")),
-        Expected(FragmentRows.NON_OBJECT_DEFINITION, listOf("at the root, whose definition is a string", "[{}]")),
         Expected(UnionRows.WRITE_ONLY_BELOW_UNION, listOf("{}.payment: the write-only"), eventToo = false),
+    )
+
+    private val dialectExpected = listOf(
+        DialectExpected(UnreadKeyRows.KNOWN_KEY, listOf("patternProperties")),
+        DialectExpected(UnreadKeyRows.UNKNOWN_KEY, listOf("x-vendor-cards")),
+        DialectExpected(UnreadKeyRows.ANOTHER_SHAPE, listOf("allOf")),
+        DialectExpected(UnreadKeyRows.DYNAMIC_REFERENCE, listOf("\$dynamicRef")),
+        DialectExpected(UnreadKeyRows.FOREIGN_REFERENCE, listOf("\$ref")),
+        DialectExpected(UnreadKeyRows.BEHIND_REFERENCE, listOf("patternProperties")),
+        DialectExpected(FragmentRows.NON_OBJECT_DEFINITION, listOf("where a schema object belongs")),
     )
 
     @TestFactory
@@ -56,6 +62,14 @@ class ShapeStartRefusalTest {
                     line.assert().startsWith("- fragment ${PROVIDER.fragment}: the read side refuses ")
                     case.places.forEach { line.assert().contains(it.replace("{}", "state")) }
                 }
+            }
+        } + dialectExpected.map { case ->
+            DynamicTest.dynamicTest("dialect: ${case.row.key}") {
+                val failure = runCatching { started(case.row) }.exceptionOrNull()
+                failure.assert().isInstanceOf(IllegalStateException::class.java)
+                val message = failure?.message.orEmpty()
+                message.assert().contains("- fragment ${PROVIDER.fragment} is not a Manifest: ")
+                case.needles.forEach { message.assert().contains(it) }
             }
         }
 

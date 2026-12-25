@@ -63,13 +63,13 @@ class UnrowedTypeRefusalsTest {
         UrAtomicLong::class.java to """{"type":"integer","format":"int64"}""",
         UrAtomicBoolean::class.java to """{"type":"boolean"}""",
         UrMapEntry::class.java to """{"type":"object","additionalProperties":{"type":"integer","format":"int32"}}""",
-        UrByteBuffer::class.java to """{"type":"string","contentEncoding":"base64"}""",
+        UrByteBuffer::class.java to """{"type":"string","format":"byte"}""",
         UrIterator::class.java to """{"type":"array","items":{"type":"string"}}""",
         UrInetAddress::class.java to """{"type":"string"}""",
         UrDecimalAsString::class.java to """{"type":"string"}""",
         UrRadix::class.java to """{"type":"string"}""",
-        UrBinaryDoubles::class.java to """{"type":"string","contentEncoding":"base64"}""",
-        UrBinaryFloats::class.java to """{"type":"string","contentEncoding":"base64"}""",
+        UrBinaryDoubles::class.java to """{"type":"string","format":"byte"}""",
+        UrBinaryFloats::class.java to """{"type":"string","format":"byte"}""",
     )
 
     private fun valueOf(type: Class<*>, overrides: Map<String, String>): Any? {
