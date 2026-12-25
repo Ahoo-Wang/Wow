@@ -113,6 +113,7 @@ describe("loadConsoleConfig", () => {
       failure: "unreadable",
       message: "GET /console-config.json: unreadable",
     });
+    expect((error as Error).cause).toBeUndefined();
   });
 
   it("gives up after the request timeout", async () => {
@@ -121,20 +122,49 @@ describe("loadConsoleConfig", () => {
     const timeout = vi
       .spyOn(AbortSignal, "timeout")
       .mockReturnValue(limit.signal);
-    const read = loadConsoleConfig(
-      vi.fn<typeof fetch>(
-        (_input, init) =>
-          new Promise((_resolve, reject) => {
-            init?.signal?.addEventListener("abort", () =>
-              reject(new DOMException("timed out", "TimeoutError")),
-            );
-          }),
-      ),
-    );
-    limit.abort();
-    await expect(read).rejects.toMatchObject({ failure: "timeout" });
-    expect(timeout).toHaveBeenCalledWith(REQUEST_TIMEOUT);
-    timeout.mockRestore();
+    try {
+      const read = loadConsoleConfig(
+        vi.fn<typeof fetch>(
+          (_input, init) =>
+            new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener("abort", () =>
+                reject(new DOMException("timed out", "TimeoutError")),
+              );
+            }),
+        ),
+      );
+      limit.abort();
+      await expect(read).rejects.toMatchObject({ failure: "timeout" });
+      expect(timeout).toHaveBeenCalledWith(REQUEST_TIMEOUT);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it("gives up when the response body stalls past the request timeout", async () => {
+    const limit = new AbortController();
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(limit.signal);
+    try {
+      const read = loadConsoleConfig(
+        vi.fn<typeof fetch>(async (_input, init) => ({
+          ok: true,
+          status: 200,
+          text: () =>
+            new Promise<string>((_resolve, reject) => {
+              init?.signal?.addEventListener("abort", () =>
+                reject(new DOMException("timed out", "TimeoutError")),
+              );
+            }),
+        }) as Response),
+      );
+      await Promise.resolve();
+      limit.abort();
+      await expect(read).rejects.toMatchObject({ failure: "timeout" });
+    } finally {
+      timeout.mockRestore();
+    }
   });
 });
 

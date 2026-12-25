@@ -12,9 +12,10 @@
  */
 
 /**
- * How long a console waits for an answer, in milliseconds: a server that
- * takes the connection and stops answering ends in an error the page says,
- * rather than in a page that reads for ever. A command waits for its snapshot
+ * How long a console waits for a server's response, in milliseconds: a server
+ * that takes the connection and stops answering ends in an error the page
+ * says, rather than in a page that reads for ever (on `loadConsoleConfig`, the
+ * limit covers reading the body as well). A command waits for its snapshot
  * inside it too.
  */
 export const REQUEST_TIMEOUT = 30_000;

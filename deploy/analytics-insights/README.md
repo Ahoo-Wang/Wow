@@ -3,7 +3,7 @@
 The Wow Insights portal (`platform/analytics/insights/server` + `platform/analytics/insights/console`) is a stateless, thin WebFlux portal with **no database of its own**:
 
 - Aggregates live dataset catalogs across upstream Wow services and/or `analytics-catalog-service` via the federated dataset BFF (`wow.bff.datasets.*`).
-- Relays optional `view-store-service` endpoints (`/console-config.json` and `/view-store/**`) when `settings.wow.console.view-store` (`enabled` and `upstream-url`) is configured, and gracefully degrades to browser-local view storage when omitted.
+- Relays optional `view-store-service` endpoints (`/console-config.json` and `/view-store/**`) when `settings.wow.console.view-store` (`enabled` and `upstream-url`) is configured, and gracefully degrades to browser-local view storage when omitted. Any gateway in front of the portal must admit `GET /console-config.json` without authentication: the console reads it at startup and refuses to start if that read fails with anything other than `404`.
 - Serves the built React console from `ui/`.
 
 ## Build a local image
