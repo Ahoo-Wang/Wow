@@ -58,17 +58,8 @@ internal data class BoundRollup(
 
     fun metricByName(name: String): BoundRollupMetric? = metrics.firstOrNull { it.name == name }
 
-    /** Synthetic inner [BoundDataset] representing this rollup's subquery scope (`source` + `unnests`). */
-    fun innerDataset(): BoundDataset = BoundDataset(
-        subject = source,
-        joins = emptyList(),
-        columns = emptyList(),
-        filters = filters,
-        identity = null,
-        eventTime = null,
-        approvals = emptyList(),
-        unnests = unnests,
-    )
+    /** Inner [RelationScope] representing this rollup's subquery scope (`source` + `unnests`). */
+    val innerScope: RelationScope by lazy { RelationScope.of(source, unnests) }
 
     /** The rollup's output key column holding its source's tenant column, or null when tenantless. */
     fun tenantKeyName(): String? {
@@ -166,7 +157,6 @@ internal object DatasetRollupBinder {
         onSensitive: (String) -> Unit,
     ): BoundRollup? {
         val what = "The rollup ${rollup.alias}"
-        val singleAlias = mapOf(source.alias to source)
         val usedOutputs = HashSet<String>()
         var valid = true
         var sensitive = false
@@ -183,21 +173,17 @@ internal object DatasetRollupBinder {
         if (!unnestsValid) valid = false
         if (unnestSensitive) sensitive = true
 
-        val innerDataset = BoundDataset(
-            subject = source,
-            joins = emptyList(),
-            columns = emptyList(),
-            filters = emptyList(),
-            identity = null,
-            eventTime = null,
-            approvals = emptyList(),
+        val innerScope = RelationScope.of(
+            source = source,
             unnests = rollupUnnests.values.toList(),
+            declared = setOf(source.alias) + declaredUnnestAliases,
         )
+        val innerVisible = setOf(source.alias) + rollupUnnests.keys
         fun expand(ref: DatasetExpression.Ref): DatasetExpression.Ref =
             rollupUnnests[ref.alias]?.expand(ref) ?: ref
 
         fun typedNumericOf(ref: DatasetExpression.Ref): String? =
-            DatasetValueTypes.typedNumericJsonTypeOf(ref, innerDataset)
+            DatasetValueTypes.typedNumericJsonTypeOf(ref, innerScope)
 
         if (rollup.groupBy.isEmpty()) {
             problems += "$what declares one groupBy key at least."
@@ -206,12 +192,13 @@ internal object DatasetRollupBinder {
         val keys = rollup.groupBy.mapNotNull { key ->
             val keyWhat = "$what groupBy ${key.name}"
             if (!checkOutputName(key.name, keyWhat, usedOutputs, declaredUnnestAliases, problems)) valid = false
-            val ref = parseRollupRef(key.from, source, rollupUnnests, declaredUnnestAliases, keyWhat, problems)
+            val ref =
+                parseRollupRef(key.from, source, innerScope, innerVisible, declaredUnnestAliases, keyWhat, problems)
             if (ref == null) {
                 valid = false
                 null
             } else {
-                val sens = sensitiveRefs(listOf(ref), singleAlias, rollupUnnests)
+                val sens = innerScope.sensitive(listOf(ref))
                 if (sens.isNotEmpty()) sensitive = true
                 BoundRollupKey(key.name, ref, expand(ref), sens)
             }
@@ -234,10 +221,10 @@ internal object DatasetRollupBinder {
             val boundMetric = bindRollupMetric(
                 metric = metric,
                 source = source,
-                singleAlias = singleAlias,
                 rollupUnnests = rollupUnnests,
                 declaredUnnestAliases = declaredUnnestAliases,
-                innerDataset = innerDataset,
+                innerScope = innerScope,
+                innerVisible = innerVisible,
                 typedNumericOf = ::typedNumericOf,
                 metricWhat = metricWhat,
                 problems = problems,
@@ -262,10 +249,20 @@ internal object DatasetRollupBinder {
                 valid = false
                 return@mapIndexedNotNull null
             }
-            if (validSensitiveRefs(expr.refs(), source, singleAlias, rollupUnnests).isNotEmpty()) {
+            if (innerScope.sensitive(expr.refs()).isNotEmpty()) {
                 sensitive = true
             }
-            if (!resolveRollupExpression(expr, source, rollupUnnests, declaredUnnestAliases, filterWhat, problems)) {
+            val resolved = resolveRollupExpression(
+                expr = expr,
+                source = source,
+                rollupUnnests = rollupUnnests,
+                innerScope = innerScope,
+                innerVisible = innerVisible,
+                declaredUnnestAliases = declaredUnnestAliases,
+                what = filterWhat,
+                problems = problems,
+            )
+            if (!resolved) {
                 valid = false
                 return@mapIndexedNotNull null
             }
@@ -275,7 +272,7 @@ internal object DatasetRollupBinder {
                 valid = false
                 return@mapIndexedNotNull null
             }
-            val sens = sensitiveRefs(expr.refs(), singleAlias, rollupUnnests)
+            val sens = innerScope.sensitive(expr.refs())
             if (sens.isNotEmpty()) {
                 sensitive = true
                 approvals += "$filterWhat reads the sensitive values $sens."
@@ -301,10 +298,10 @@ internal object DatasetRollupBinder {
     private fun bindRollupMetric(
         metric: me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupMetric,
         source: BoundSource,
-        singleAlias: Map<String, BoundSource>,
         rollupUnnests: Map<String, BoundUnnest>,
         declaredUnnestAliases: Set<String>,
-        innerDataset: BoundDataset,
+        innerScope: RelationScope,
+        innerVisible: Set<String>,
         typedNumericOf: (DatasetExpression.Ref) -> String?,
         metricWhat: String,
         problems: DatasetProblems,
@@ -336,18 +333,25 @@ internal object DatasetRollupBinder {
             rollupUnnests[ref.alias]?.expand(ref) ?: ref
 
         if (hasFrom) {
-            val ref = parseRollupRef(metric.from!!, source, rollupUnnests, declaredUnnestAliases, metricWhat, problems)
-                ?: return null
-            val sensRefs = sensitiveRefs(listOf(ref), singleAlias, rollupUnnests)
+            val ref = parseRollupRef(
+                metric.from!!,
+                source,
+                innerScope,
+                innerVisible,
+                declaredUnnestAliases,
+                metricWhat,
+                problems,
+            ) ?: return null
+            val sensRefs = innerScope.sensitive(listOf(ref))
             if (sensRefs.isNotEmpty()) markSensitive()
             if (metric.function == DatasetRollupFunction.SUM) {
-                val type = DatasetValueTypes.typeOf(ref, innerDataset)
+                val type = innerScope[ref].type
                 if (!DatasetValueTypes.isNumericType(type)) {
                     problems += "$metricWhat (SUM) requires a numeric value, but ${metric.from} is $type."
                     return null
                 }
             }
-            val sensitivity = DatasetLineage.of(ref, singleAlias, keepMask = false, unnests = rollupUnnests)
+            val sensitivity = innerScope.sensitivityOf(listOf(ref), keepMask = false)
             if (sensRefs.isNotEmpty()) {
                 approvals += "$metricWhat aggregates sensitive values $sensRefs."
             }
@@ -367,22 +371,30 @@ internal object DatasetRollupBinder {
             problems += "$metricWhat: ${error.message}"
             return null
         }
-        if (validSensitiveRefs(expr.refs(), source, singleAlias, rollupUnnests).isNotEmpty()) {
+        if (innerScope.sensitive(expr.refs()).isNotEmpty()) {
             markSensitive()
         }
-        if (!resolveRollupExpression(expr, source, rollupUnnests, declaredUnnestAliases, metricWhat, problems)) {
-            return null
-        }
+        val resolved = resolveRollupExpression(
+            expr = expr,
+            source = source,
+            rollupUnnests = rollupUnnests,
+            innerScope = innerScope,
+            innerVisible = innerVisible,
+            declaredUnnestAliases = declaredUnnestAliases,
+            what = metricWhat,
+            problems = problems,
+        )
+        if (!resolved) return null
         val before = problems.size
         DatasetPathTypes.checkTypeMismatches(expr, metricWhat, typedNumericOf, problems)
         if (problems.size > before) return null
-        if (metric.function == DatasetRollupFunction.SUM && !DatasetValueTypes.isNumericExpression(expr, innerDataset)) {
+        if (metric.function == DatasetRollupFunction.SUM && !DatasetValueTypes.isNumericExpression(expr, innerScope)) {
             problems += "$metricWhat (SUM) requires a numeric expression."
             return null
         }
         val refs = expr.refs()
-        val sensitivity = DatasetLineage.of(expr, singleAlias, keepMask = false, unnests = rollupUnnests)
-        val sensRefs = sensitiveRefs(refs, singleAlias, rollupUnnests)
+        val sensitivity = innerScope.sensitivityOf(refs, keepMask = false)
+        val sensRefs = innerScope.sensitive(refs)
         if (sensRefs.isNotEmpty()) {
             approvals += "$metricWhat aggregates sensitive values $sensRefs."
         }
@@ -402,33 +414,23 @@ internal object DatasetRollupBinder {
         expr: DatasetExpression,
         source: BoundSource,
         rollupUnnests: Map<String, BoundUnnest>,
+        innerScope: RelationScope,
+        innerVisible: Set<String>,
         declaredUnnestAliases: Set<String>,
         what: String,
         problems: DatasetProblems,
     ): Boolean {
         var ok = true
         expr.refs().forEach { ref ->
-            val unnest = rollupUnnests[ref.alias]
             when {
-                unnest != null -> {
-                    val expanded = unnest.expand(ref)
-                    if (DatasetLineage.recordProblem(problems, source.state, expanded, "$what reads $ref")) {
-                        ok = false
-                    } else {
-                        DatasetPathTypes.refDepthProblem(source.state, expanded, unnest.depth, what, ref)?.let {
-                            problems += it
+                innerScope.relationOf(ref.alias) != null -> {
+                    when (val outcome = innerScope.resolve(ref, innerVisible, what)) {
+                        Resolution.Value -> Unit
+                        is Resolution.Refused -> {
+                            problems.record(outcome)
                             ok = false
                         }
-                    }
-                }
-                ref.alias == source.alias -> {
-                    if (DatasetLineage.recordProblem(problems, source.state, ref, "$what reads $ref")) {
-                        ok = false
-                    } else {
-                        DatasetPathTypes.refDepthProblem(source.state, ref, 0, what, ref)?.let {
-                            problems += it
-                            ok = false
-                        }
+                        Resolution.Unbound -> ok = false
                     }
                 }
                 ref.alias in declaredUnnestAliases -> ok = false
@@ -450,7 +452,8 @@ internal object DatasetRollupBinder {
     private fun parseRollupRef(
         text: String,
         source: BoundSource,
-        rollupUnnests: Map<String, BoundUnnest>,
+        innerScope: RelationScope,
+        innerVisible: Set<String>,
         declaredUnnestAliases: Set<String>,
         what: String,
         problems: DatasetProblems,
@@ -465,45 +468,20 @@ internal object DatasetRollupBinder {
             problems += "$what is $text: a reference ${source.alias}.<column>."
             return null
         }
-        val unnest = rollupUnnests[expr.alias]
-        if (unnest == null && expr.alias != source.alias) {
+        if (innerScope.relationOf(expr.alias) == null) {
             if (expr.alias !in declaredUnnestAliases) {
                 problems += "$what reads $expr: must reference ${source.alias}."
             }
             return null
         }
-        val canonical = unnest?.expand(expr) ?: expr
-        val depth = unnest?.depth ?: 0
-        if (DatasetLineage.recordProblem(problems, source.state, canonical, "$what reads $expr")) {
-            return null
+        return when (val outcome = innerScope.resolve(expr, innerVisible, what)) {
+            Resolution.Value -> expr
+            is Resolution.Refused -> {
+                problems.record(outcome)
+                null
+            }
+            Resolution.Unbound -> null
         }
-        DatasetPathTypes.refDepthProblem(source.state, canonical, depth, what, expr)?.let {
-            problems += it
-            return null
-        }
-        return expr
-    }
-
-    private fun validSensitiveRefs(
-        refs: Iterable<DatasetExpression.Ref>,
-        source: BoundSource,
-        aliases: Map<String, BoundSource>,
-        unnests: Map<String, BoundUnnest>,
-    ): List<String> = refs.distinct().filter { ref ->
-        val unnest = unnests[ref.alias]
-        when {
-            unnest != null -> DatasetLineage.problem(source.state, unnest.expand(ref)) == null
-            ref.alias == source.alias -> DatasetLineage.problem(source.state, ref) == null
-            else -> false
-        }
-    }.let { sensitiveRefs(it, aliases, unnests) }
-
-    private fun sensitiveRefs(
-        refs: Iterable<DatasetExpression.Ref>,
-        aliases: Map<String, BoundSource>,
-        unnests: Map<String, BoundUnnest>,
-    ): List<String> = refs.distinct().mapNotNull { ref ->
-        DatasetLineage.of(ref, aliases, keepMask = false, unnests = unnests)?.level?.let { "$ref ($it)" }
     }
 
     private fun checkOutputName(

@@ -22,7 +22,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
  * into a 1-to-N fan-out that repeats subject rows and breaks unique row identity (#10787).
  */
 internal object DatasetRollupJoinGuard {
-    /** Bound join facts passed from [DatasetBinder] to [checkJoinKeys]. */
+    /** Bound join facts passed from [DatasetJoinBinder] to [checkJoinKeys]. */
     internal data class Context(
         val what: String,
         val rollup: BoundRollup?,

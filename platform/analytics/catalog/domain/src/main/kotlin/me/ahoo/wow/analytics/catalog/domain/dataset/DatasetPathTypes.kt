@@ -106,25 +106,6 @@ internal object DatasetPathTypes {
         return null
     }
 
-    /** Resolves effective numeric ClickHouse type if [ref] is a typed numeric JSON text path or unnest field. */
-    fun typedNumericOf(
-        ref: DatasetExpression.Ref,
-        aliases: Map<String, BoundSource>,
-        unnests: Map<String, BoundUnnest>,
-        rollups: Map<String, BoundRollup>,
-    ): String? {
-        val unnest = unnests[ref.alias]
-        if (unnest != null) {
-            val root = aliases[unnest.rootSourceAlias] ?: return null
-            return clickHouseTypeOf(root.state, unnest.expand(ref)).takeIf(DatasetValueTypes::isNumericType)
-        }
-        if (ref.path.isEmpty() || ref.alias in rollups) return null
-        val source = aliases[ref.alias] ?: return null
-        val col = source.state.columns.firstOrNull { it.name == ref.column } ?: return null
-        if (DatasetValueTypes.isJson(col.type)) return null
-        return clickHouseTypeOf(source.state, ref).takeIf(DatasetValueTypes::isNumericType)
-    }
-
     /**
      * Reports clear binder errors when a typed numeric JSON path is compared with non-numeric text (such as `''`) or
      * passed to `nullIf(num, '...')`, instead of letting ClickHouse fail at view-describe time.

@@ -34,15 +34,15 @@ internal object DatasetCompilerSql {
      * source under `join_use_nulls = 1` or a `Nullable(String)` column) in `ifNull(..., '')` so ClickHouse never fails
      * analysis with `Nested type Array(String) cannot be inside Nullable type`.
      */
-    fun unnestClause(unnest: BoundUnnest, dataset: BoundDataset, inner: Boolean = false): String {
-        val parentUnnest = dataset.unnestsByAlias[unnest.parentAlias]
+    fun unnestClause(unnest: BoundUnnest, scope: RelationScope, inner: Boolean = false): String {
+        val parentUnnest = (scope.relationOf(unnest.parentAlias) as? Relation.Elements)?.unnest
         val rawParent = when {
-            parentUnnest != null && !inner && parentUnnest.alias in dataset.preUnnestedAliases ->
-                DatasetJsonExtraction.unnestContainer(parentUnnest, dataset)
+            parentUnnest != null && !inner && scope.isPreUnnested(parentUnnest.alias) ->
+                DatasetJsonExtraction.unnestContainer(parentUnnest, scope)
             parentUnnest != null -> DatasetCompiler.quote(parentUnnest.alias)
             else -> "${DatasetCompiler.quote(unnest.parentAlias)}.${DatasetCompiler.quote(unnest.column)}"
         }
-        val parentExpr = if (isParentNullable(unnest, dataset, inner)) "ifNull($rawParent, '')" else rawParent
+        val parentExpr = if (isParentNullable(unnest, scope, inner)) "ifNull($rawParent, '')" else rawParent
         val extract = if (unnest.parentPath.isEmpty()) {
             "JSONExtractArrayRaw($parentExpr)"
         } else {
@@ -53,12 +53,10 @@ internal object DatasetCompilerSql {
         return "$keyword $extract AS ${DatasetCompiler.quote(unnest.alias)}"
     }
 
-    private fun isParentNullable(unnest: BoundUnnest, dataset: BoundDataset, inner: Boolean): Boolean {
-        if (!inner && dataset.joins.any { it.kind == DatasetJoinKind.LEFT && it.source.alias == unnest.rootSourceAlias }) {
-            return true
-        }
-        if (unnest.parentAlias !in dataset.unnestsByAlias) {
-            return DatasetValueTypes.isNullableColumn(unnest.parentAlias, unnest.column, dataset)
+    private fun isParentNullable(unnest: BoundUnnest, scope: RelationScope, inner: Boolean): Boolean {
+        if (!inner && scope.isLeftJoined(unnest.rootSourceAlias)) return true
+        if (scope.relationOf(unnest.parentAlias) !is Relation.Elements) {
+            return DatasetValueTypes.isNullableType(scope.physicalType(unnest.parentAlias, unnest.column))
         }
         return false
     }
@@ -100,16 +98,7 @@ internal object DatasetCompilerSql {
     ): String {
         val alias = DatasetCompiler.quote(join.source.alias)
         val preUnnests = join.preUnnested.map { dataset.unnestsByAlias.getValue(it) }
-        val innerDataset = BoundDataset(
-            subject = join.source,
-            joins = emptyList(),
-            columns = emptyList(),
-            filters = emptyList(),
-            identity = null,
-            eventTime = null,
-            approvals = emptyList(),
-            unnests = preUnnests,
-        )
+        val innerScope = RelationScope.of(join.source, preUnnests)
         val projections = outerRead.map { col -> "$alias.${DatasetCompiler.quote(col)} AS ${DatasetCompiler.quote(col)}" } +
             projectedUnnests.map { uAlias ->
                 "${DatasetCompiler.quote(uAlias)} AS " +
@@ -120,7 +109,7 @@ internal object DatasetCompilerSql {
             append(projections.joinToString(", "))
             append(" FROM ").append(sourceSql(join.source, innerRead))
             preUnnests.forEach { unnest ->
-                append(' ').append(unnestClause(unnest, innerDataset, inner = true))
+                append(' ').append(unnestClause(unnest, innerScope, inner = true))
             }
             append(") AS $alias")
         }
@@ -133,8 +122,8 @@ internal object DatasetCompilerSql {
      * `Decimal(76, 38)`s is -2.16), and turns one into another double than its nearest. Read as JSON, as a state's
      * number is, its text is the nearest; with an exponent, as the JSON functions read a whole number past 64 bits as 0.
      */
-    fun value(expression: DatasetExpression, sql: String, dataset: BoundDataset): String =
-        if (DatasetValueTypes.wideScale(expression, dataset) == null) {
+    fun value(expression: DatasetExpression, sql: String, scope: RelationScope): String =
+        if (DatasetValueTypes.wideScale(expression, scope) == null) {
             sql
         } else {
             "JSONExtractFloat(concat(toString($sql), 'e0'))"
@@ -160,13 +149,13 @@ internal object DatasetCompilerSql {
         read: List<String>,
         access: PublishedDatasetAccessSource?,
         sourceSql: (BoundSource, List<String>) -> String,
-        exprSql: (DatasetExpression, BoundDataset) -> String,
+        exprSql: (DatasetExpression, RelationScope) -> String,
     ): String {
-        val innerDataset = rollup.innerDataset()
-        val groupExprs = rollup.groupBy.map { exprSql(it.ref, innerDataset) }
-        val projections = rollup.groupBy.map { "${exprSql(it.ref, innerDataset)} AS ${DatasetCompiler.quote(it.name)}" } +
+        val innerScope = rollup.innerScope
+        val groupExprs = rollup.groupBy.map { exprSql(it.ref, innerScope) }
+        val projections = rollup.groupBy.map { "${exprSql(it.ref, innerScope)} AS ${DatasetCompiler.quote(it.name)}" } +
             rollup.metrics.map { metric ->
-                "${rollupAggregate(metric, innerDataset, exprSql)} AS ${DatasetCompiler.quote(metric.name)}"
+                "${rollupAggregate(metric, innerScope, exprSql)} AS ${DatasetCompiler.quote(metric.name)}"
             } +
             listOfNotNull(accessRecords(rollup, access))
         return buildString {
@@ -174,10 +163,10 @@ internal object DatasetCompilerSql {
             append(projections.joinToString(", "))
             append(" FROM ").append(sourceSql(rollup.source, read))
             rollup.unnests.forEach { unnest ->
-                append(' ').append(unnestClause(unnest, innerDataset, inner = true))
+                append(' ').append(unnestClause(unnest, innerScope, inner = true))
             }
             if (rollup.filters.isNotEmpty()) {
-                append(" WHERE ").append(rollup.filters.joinToString(" AND ") { "(${exprSql(it, innerDataset)})" })
+                append(" WHERE ").append(rollup.filters.joinToString(" AND ") { "(${exprSql(it, innerScope)})" })
             }
             append(" GROUP BY ").append(groupExprs.joinToString(", "))
             append(") AS ${DatasetCompiler.quote(rollup.alias)}")
@@ -218,8 +207,8 @@ internal object DatasetCompilerSql {
 
     private fun rollupAggregate(
         metric: BoundRollupMetric,
-        innerDataset: BoundDataset,
-        exprSql: (DatasetExpression, BoundDataset) -> String,
+        innerScope: RelationScope,
+        exprSql: (DatasetExpression, RelationScope) -> String,
     ): String {
         val fn = when (metric.function) {
             DatasetRollupFunction.SUM -> "sum"
@@ -228,7 +217,7 @@ internal object DatasetCompilerSql {
             DatasetRollupFunction.MAX -> "max"
         }
         val argExpr = metric.expression ?: metric.ref
-        val arg = argExpr?.let { exprSql(it, innerDataset) }.orEmpty()
+        val arg = argExpr?.let { exprSql(it, innerScope) }.orEmpty()
         return "$fn($arg)"
     }
 }

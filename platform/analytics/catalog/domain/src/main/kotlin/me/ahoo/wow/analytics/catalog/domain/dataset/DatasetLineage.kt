@@ -101,7 +101,7 @@ internal object DatasetLineage {
     }
 
     /** Why [ref] names no value of [source], or null when it does. */
-    fun problem(source: SourceState, ref: DatasetExpression.Ref, checkDeclared: Boolean = true): String? {
+    fun problem(source: SourceState, ref: DatasetExpression.Ref): String? {
         val column = source.columns.firstOrNull { it.name == ref.column }
             ?: return "${ref.column} is not a column of ${source.database}.${source.table}."
         if (source.kind == SourceKind.WOW && !isDescribed(source, ref.column)) {
@@ -114,7 +114,7 @@ internal object DatasetLineage {
             return "${ref.column} is ${column.type}, not a JSON value with a path inside."
         }
         // A Wow table holds JSON as stored; a sub-path its schema does not declare is not known to be safe.
-        if (checkDeclared && source.kind == SourceKind.WOW && !isDeclared(source, ref)) {
+        if (source.kind == SourceKind.WOW && !isDeclared(source, ref)) {
             val path = (listOf(ref.column) + ref.path).joinToString(".")
             val owner = source.enrichment?.let { "${it.context}.${it.aggregate}" }
                 ?: "${source.database}.${source.table}"
@@ -124,24 +124,26 @@ internal object DatasetLineage {
     }
 
     /**
-     * Checks [ref] against [source] and records any problem into [problems]. A column physically present on a Wow
-     * table but not listed by its adopted `wow_catalog` row is recorded as a hard refusal (not an absence) so an
-     * existing dataset reading that column stops serving immediately.
+     * Checks [ref] against [source] and returns a [Resolution.Refused], or null when valid. A column physically
+     * present on a Wow table but not listed by its adopted `wow_catalog` row is a hard refusal (`absent = false`) so
+     * an existing dataset reading that column stops serving immediately.
      */
+    fun refusal(source: SourceState, ref: DatasetExpression.Ref, prefix: String): Resolution.Refused? {
+        val message = problem(source, ref) ?: return null
+        val present = source.columns.any { it.name == ref.column }
+        val unlistedWow = present && source.kind == SourceKind.WOW && !isDescribed(source, ref.column)
+        return Resolution.Refused("$prefix: $message", absent = !unlistedWow)
+    }
+
+    /** Checks [ref] against [source] and records any refusal into [problems]. */
     fun recordProblem(
         problems: DatasetProblems,
         source: SourceState,
         ref: DatasetExpression.Ref,
         prefix: String,
-        checkDeclared: Boolean = true,
     ): Boolean {
-        val message = problem(source, ref, checkDeclared) ?: return false
-        val present = source.columns.any { it.name == ref.column }
-        if (present && source.kind == SourceKind.WOW && !isDescribed(source, ref.column)) {
-            problems += "$prefix: $message"
-        } else {
-            problems.absent("$prefix: $message")
-        }
+        val refused = refusal(source, ref, prefix) ?: return false
+        problems.record(refused)
         return true
     }
 
@@ -150,35 +152,13 @@ internal object DatasetLineage {
         source.declaredPaths.any { names(it, ref) }
 
     /**
-     * The protection of [expression]'s value, or null when none of what it reads is sensitive: the highest level of
-     * its references; with the mask of the one value it reads when [keepMask] and it reads one value marked at that
-     * level, and a full mask otherwise.
+     * The protection of [origins], or null when none of what they read is sensitive: the highest level across every
+     * origin; with the mask of the one value read when [keepMask] and every highest mark is exact and on the whole
+     * value, and a full mask otherwise.
      */
-    fun of(
-        expression: DatasetExpression,
-        aliases: Map<String, BoundSource>,
-        keepMask: Boolean,
-        unnests: Map<String, BoundUnnest> = emptyMap(),
-        rollups: Map<String, BoundRollup> = emptyMap(),
-    ): DatasetSensitivity? {
-        val marks = expression.refs().flatMap { ref ->
-            val unnest = unnests[ref.alias]
-            val rollup = rollups[ref.alias]
-            when {
-                unnest != null -> marks(aliases.getValue(unnest.rootSourceAlias).state, unnest.expand(ref))
-                rollup != null -> {
-                    val key = rollup.keyByName(ref.column)
-                    val metric = rollup.metricByName(ref.column)
-                    when {
-                        key != null -> marks(rollup.source.state, key.expandedRef)
-                        metric != null -> metric.expandedRefs.flatMap { underlying ->
-                            marks(rollup.source.state, underlying).map { (_, mark) -> false to mark }
-                        }
-                        else -> emptyList()
-                    }
-                }
-                else -> marks(aliases.getValue(ref.alias).state, ref)
-            }
+    fun sensitivityOf(origins: List<Origin>, keepMask: Boolean): DatasetSensitivity? {
+        val marks = origins.flatMap { origin ->
+            marks(origin.source.state, origin.ref).map { (whole, mark) -> (whole && origin.exact) to mark }
         }
         val maxRank = marks.maxOfOrNull { SourceSensitivity.rank(it.second.level) } ?: return null
         val highest = marks.filter { SourceSensitivity.rank(it.second.level) == maxRank }

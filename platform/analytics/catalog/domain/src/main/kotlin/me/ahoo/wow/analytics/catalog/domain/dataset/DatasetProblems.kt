@@ -33,4 +33,9 @@ internal class DatasetProblems private constructor(
         all += problem
         absences += problem
     }
+
+    /** Records [refused] as an absence or a hard refusal according to [Resolution.Refused.absent]. */
+    fun record(refused: Resolution.Refused) {
+        if (refused.absent) absent(refused.problem) else all += refused.problem
+    }
 }

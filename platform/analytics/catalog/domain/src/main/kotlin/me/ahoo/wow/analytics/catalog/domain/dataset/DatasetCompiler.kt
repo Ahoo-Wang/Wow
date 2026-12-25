@@ -14,13 +14,10 @@
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
-import me.ahoo.wow.analytics.catalog.api.dataset.DatasetAccessRole
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetField
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind
-import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
-import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.TableReadMode
@@ -105,7 +102,7 @@ object DatasetCompiler {
     ): DatasetCompilation = when (val bound = DatasetBinder.bind(definition, sources, approvedOnly)) {
         is DatasetBinder.Result.Invalid -> {
             val columns = sources.flatMap { (id, state) ->
-                columnsOf(id, state) + DatasetJsonExtraction.allDeclaredPathColumnsOf(id, state)
+                columnsOf(id, state) + DatasetTypedReads.allDeclaredPathColumnsOf(id, state)
             }
             DatasetCompilation.Invalid(bound.problems, bound.absent, columns)
         }
@@ -128,8 +125,8 @@ object DatasetCompiler {
     ): DatasetArtifact {
         require(version > 0) { "A version is 1 or more." }
         val view = viewOf(context, name, version)
-        val scope = scopeOf(dataset)
-        val accessSources = accessSourcesOf(dataset)
+        val scope = DatasetProtection.scopeOf(dataset)
+        val accessSources = DatasetProtection.accessSourcesOf(dataset)
         val read = readOf(dataset, scope, accessSources)
         val select = buildSelect(dataset, scope, accessSources, read)
         return DatasetArtifact(
@@ -147,7 +144,7 @@ object DatasetCompiler {
                     name = column.name,
                     title = column.title,
                     sensitivity = column.sensitivity,
-                    inputs = column.expression.refs().flatMap { DatasetJsonExtraction.inputsOf(it, dataset) }.distinct(),
+                    inputs = column.expression.refs().flatMap { dataset.scope.inputsOf(it) }.distinct(),
                     computed = column.computed,
                     reference = column.reference,
                     description = column.description,
@@ -166,25 +163,26 @@ object DatasetCompiler {
             metrics = dataset.metrics,
             sourceColumns = (
                 dataset.sources.flatMap { columnsOf(it.id, it.state, read.getValue(it.alias)::contains) } +
-                    DatasetJsonExtraction.typedSourceColumnsOf(dataset)
+                    dataset.typedReads
                 ).distinct().sortedBy { it.name },
         )
     }
 
     private fun buildSelect(
         dataset: BoundDataset,
-        scope: Scope,
+        scope: CompiledScope,
         accessSources: List<PublishedDatasetAccessSource>,
         read: Map<String, List<String>>,
     ): String {
         val accessByAlias = accessSources.associateBy { it.alias }
         val rollupsByAlias = dataset.rollupsByAlias
+        val relationScope = dataset.scope
         val source = { bound: BoundSource -> source(bound, read[bound.alias].orEmpty()) }
         val hiddenAccess = hiddenAccessColumnsOf(accessSources, rollupsByAlias.keys)
         val emittedUnnests = HashSet<String>()
         fun StringBuilder.appendUnnestsFor(parentAlias: String) {
             dataset.unnests.filter { it.parentAlias == parentAlias && emittedUnnests.add(it.alias) }.forEach { unnest ->
-                append('\n').append(DatasetCompilerSql.unnestClause(unnest, dataset))
+                append('\n').append(DatasetCompilerSql.unnestClause(unnest, relationScope))
                 appendUnnestsFor(unnest.alias)
             }
         }
@@ -192,9 +190,9 @@ object DatasetCompiler {
             append("SELECT\n")
             val sensitive = scope.protected.mapTo(HashSet()) { it.name }
             val columns = scope.columns.map { (name, ref) ->
-                "${shown(ref, name in sensitive, dataset)} AS ${quote(name)}"
+                "${shown(ref, name in sensitive, relationScope)} AS ${quote(name)}"
             } +
-                dataset.columns.map { "${column(it, dataset)} AS ${quote(it.name)}" } +
+                dataset.columns.map { "${column(it, relationScope)} AS ${quote(it.name)}" } +
                 hiddenAccess
             append(columns.joinToString(",\n") { "    $it" })
             append("\nFROM ").append(source(dataset.subject))
@@ -205,7 +203,8 @@ object DatasetCompiler {
                 join.preUnnested.forEach { appendUnnestsFor(it) }
             }
             if (dataset.filters.isNotEmpty()) {
-                append("\nWHERE ").append(dataset.filters.joinToString(" AND ") { "(${expression(it, dataset)})" })
+                val where = dataset.filters.joinToString(" AND ") { "(${expression(it, relationScope)})" }
+                append("\nWHERE ").append(where)
             }
             if (dataset.joins.any { it.kind == DatasetJoinKind.LEFT }) {
                 append("\nSETTINGS join_use_nulls = 1")
@@ -256,108 +255,9 @@ object DatasetCompiler {
         append(" ON ")
         append(
             join.on.joinToString(" AND ") { (left, right) ->
-                DatasetJsonExtraction.joinKeySql(left, right, dataset)
+                DatasetJsonExtraction.joinKeySql(left, right, dataset.scope)
             },
         )
-    }
-
-    private class Scope(
-        val value: DatasetScope,
-        val columns: List<Pair<String, DatasetExpression.Ref>>,
-        /** The columns the subject's source marks sensitive, as fields protected as any column read from them is. */
-        val protected: List<DatasetField>,
-    )
-
-    /**
-     * The subject's scope: its tenant, owner and space columns, as `tenant_id`, `owner_id`, `space_id`. A caller's scope
-     * compares them as they are stored; what a query returns of one, or compares it with, follows its source's mark.
-     */
-    private fun scopeOf(dataset: BoundDataset): Scope {
-        val subject = dataset.subject
-        val state = subject.state
-        val columns = listOfNotNull(
-            state.tenantColumn.takeUnless { state.tenantless }?.let { DatasetBinder.TENANT to it },
-            state.ownerColumn?.let { DatasetBinder.OWNER to it },
-            state.spaceColumn?.let { DatasetBinder.SPACE to it },
-        ).map { (name, column) -> name to DatasetExpression.Ref(subject.alias, column) }
-        val names = columns.map { it.first }.toSet()
-        return Scope(
-            DatasetScope(
-                tenant = DatasetBinder.TENANT.takeIf { it in names },
-                owner = DatasetBinder.OWNER.takeIf { it in names },
-                space = DatasetBinder.SPACE.takeIf { it in names },
-                tenantless = dataset.tenantless,
-            ),
-            columns,
-            columns.mapNotNull { (name, ref) ->
-                DatasetLineage.of(ref, mapOf(subject.alias to subject), keepMask = true)?.let {
-                    DatasetField(name = name, sensitivity = it, inputs = DatasetJsonExtraction.inputsOf(ref, dataset))
-                }
-            },
-        )
-    }
-
-    /**
-     * Governed source bindings compiled from [dataset]'s subject and joins, capturing each governed alias's join mode,
-     * hidden `__access_<a>_` column prefix, attributes, dependent exposed columns, and Layer 1 policy metadata.
-     */
-    private fun accessSourcesOf(dataset: BoundDataset): List<PublishedDatasetAccessSource> {
-        val unnestsByAlias = dataset.unnestsByAlias
-        fun dependentColumns(alias: String): List<String> = dataset.columns
-            .filter { col -> col.expression.refs().any { (unnestsByAlias[it.alias]?.rootSourceAlias ?: it.alias) == alias } }
-            .map { it.name }
-
-        fun entryOf(
-            bound: BoundSource,
-            role: DatasetAccessRole,
-            joinKind: DatasetJoinKind,
-            mode: JoinAccessMode,
-            allowUnmatched: Boolean,
-        ): PublishedDatasetAccessSource? {
-            if (!DatasetBinder.governs(bound.state)) return null
-            val enrichment = bound.state.enrichment ?: return null
-            val exempt = mode == JoinAccessMode.REFERENCE_ONLY
-            val prefix = if (exempt) null else "${DatasetBinder.HIDDEN_ACCESS_PREFIX}${bound.alias}_"
-            val raw = if (exempt) null else "${DatasetBinder.HIDDEN_ACCESS_PREFIX}${bound.alias}__raw"
-            return PublishedDatasetAccessSource(
-                alias = bound.alias,
-                context = enrichment.context,
-                aggregate = enrichment.aggregate,
-                joinKind = joinKind,
-                role = role,
-                accessMode = mode,
-                allowUnmatched = allowUnmatched,
-                accessColumnPrefix = prefix,
-                rawAccessColumn = raw,
-                attributes = if (exempt) emptyList() else enrichment.accessAttributes,
-                dependentColumns = dependentColumns(bound.alias),
-                ownership = enrichment.ownership,
-                policyMode = enrichment.accessPolicyMode,
-                policyDigest = enrichment.accessPolicyDigest,
-                policyRule = enrichment.accessPolicyRule,
-                service = enrichment.service,
-            )
-        }
-
-        return buildList {
-            entryOf(
-                dataset.subject,
-                role = DatasetAccessRole.PRIMARY,
-                joinKind = DatasetJoinKind.INNER,
-                mode = JoinAccessMode.RESTRICT,
-                allowUnmatched = false,
-            )?.let(::add)
-            dataset.joins.forEach { join ->
-                val role = if (join.kind == DatasetJoinKind.LEFT) DatasetAccessRole.LEFT else DatasetAccessRole.INNER
-                entryOf(
-                    join.source,
-                    role = role,
-                    joinKind = join.kind,
-                    mode = join.accessMode,
-                    allowUnmatched = join.allowUnmatched,
-                )?.let(::add)
-            }
-        }
     }
 
     /**
@@ -383,19 +283,22 @@ object DatasetCompiler {
      */
     private fun readOf(
         dataset: BoundDataset,
-        scope: Scope,
+        scope: CompiledScope,
         accessSources: List<PublishedDatasetAccessSource>,
     ): Map<String, List<String>> {
-        val unnestsByAlias = dataset.unnestsByAlias
-        val rollupsByAlias = dataset.rollupsByAlias
         val directRefs = scope.columns.map { it.second } +
             (dataset.columns.map { it.expression } + dataset.filters).flatMap { it.refs() } +
             dataset.joins.flatMap { join -> join.on.flatMap { listOf(it.first, it.second) } }
-        val expandedRefs = directRefs.map { ref -> unnestsByAlias[ref.alias]?.expand(ref) ?: ref } +
+        val expandedRefs = directRefs.flatMap { ref ->
+            if (dataset.scope.relationOf(ref.alias) is Relation.Totals) {
+                emptyList()
+            } else {
+                dataset.scope.originsOf(ref).map { it.ref }
+            }
+        } +
             dataset.unnests.map { DatasetExpression.Ref(it.rootSourceAlias, it.column) } +
             dataset.rollups.flatMap { it.allRefs() }
-        val byAlias = expandedRefs.filter { it.alias !in rollupsByAlias || it in dataset.rollups.flatMap { r -> r.allRefs() } }
-            .groupBy({ it.alias }, { it.column })
+        val byAlias = expandedRefs.groupBy({ it.alias }, { it.column })
         val accessByAlias = accessSources.associate { it.alias to DatasetCompilerSql.accessColumns(it).keys }
         return dataset.sources.associate { source ->
             val names = byAlias[source.alias].orEmpty().toSet() + accessByAlias[source.alias].orEmpty()
@@ -413,57 +316,57 @@ object DatasetCompiler {
         }
     }
 
-    private fun expression(expression: DatasetExpression, dataset: BoundDataset): String =
-        render(expression, dataset, 0)
+    private fun expression(expression: DatasetExpression, scope: RelationScope): String =
+        render(expression, scope, 0)
 
     @Suppress("CyclomaticComplexMethod") // One branch per kind of expression.
-    private fun render(expression: DatasetExpression, dataset: BoundDataset, lambdaDepth: Int): String =
+    private fun render(expression: DatasetExpression, scope: RelationScope, lambdaDepth: Int): String =
         when (expression) {
-            is DatasetExpression.Ref -> DatasetJsonExtraction.refSql(expression, dataset)
+            is DatasetExpression.Ref -> DatasetJsonExtraction.refSql(expression, scope)
             is DatasetExpression.Literal -> when (expression.kind) {
                 DatasetExpression.Literal.Kind.STRING -> literal(expression.text)
                 DatasetExpression.Literal.Kind.NULL -> "NULL"
                 else -> expression.text
             }
-            is DatasetExpression.Call -> call(expression, dataset, lambdaDepth)
+            is DatasetExpression.Call -> call(expression, scope, lambdaDepth)
             // A NOR of one, as the query protocol's: an operand that is null does not hold, so NOT holds for it. In
             // parentheses, as NOT binds looser than a comparison, arithmetic and IS NULL, which it can be an operand of.
             is DatasetExpression.Unary -> if (expression.operator == "NOT") {
-                "(NOT ifNull(${value(expression.operand, dataset, lambdaDepth)}, 0))"
+                "(NOT ifNull(${value(expression.operand, scope, lambdaDepth)}, 0))"
             } else {
-                "-(${value(expression.operand, dataset, lambdaDepth)})"
+                "-(${value(expression.operand, scope, lambdaDepth)})"
             }
-            is DatasetExpression.Binary -> binary(expression, dataset, lambdaDepth)
-            is DatasetExpression.In -> compileIn(expression, dataset, lambdaDepth)
-            is DatasetExpression.Between -> "(${value(expression.operand, dataset, lambdaDepth)} BETWEEN " +
-                "${operand(expression.lower, dataset, lambdaDepth)} AND ${operand(expression.upper, dataset, lambdaDepth)})"
+            is DatasetExpression.Binary -> binary(expression, scope, lambdaDepth)
+            is DatasetExpression.In -> compileIn(expression, scope, lambdaDepth)
+            is DatasetExpression.Between -> "(${value(expression.operand, scope, lambdaDepth)} BETWEEN " +
+                "${operand(expression.lower, scope, lambdaDepth)} AND ${operand(expression.upper, scope, lambdaDepth)})"
             is DatasetExpression.IsNull -> {
-                val target = render(expression.operand, dataset, lambdaDepth)
+                val target = render(expression.operand, scope, lambdaDepth)
                 "$target ${if (expression.negated) "IS NOT NULL" else "IS NULL"}"
             }
         }
 
-    private fun compileIn(expression: DatasetExpression.In, dataset: BoundDataset, lambdaDepth: Int): String {
-        if (DatasetValueTypes.isDynamic(expression.operand, dataset)) {
+    private fun compileIn(expression: DatasetExpression.In, scope: RelationScope, lambdaDepth: Int): String {
+        if (DatasetValueTypes.isDynamic(expression.operand, scope)) {
             val nextDepth = lambdaDepth + 1
             return DatasetCompilerSql.dynamicIn(
-                operand = value(expression.operand, dataset, nextDepth),
-                values = expression.values.map { operand(it, dataset, nextDepth) },
+                operand = value(expression.operand, scope, nextDepth),
+                values = expression.values.map { operand(it, scope, nextDepth) },
                 negated = expression.negated,
                 lambdaDepth = lambdaDepth,
             )
         }
-        val operand = value(expression.operand, dataset, lambdaDepth)
-        val values = expression.values.joinToString(", ") { value(it, dataset, lambdaDepth) }
+        val operand = value(expression.operand, scope, lambdaDepth)
+        val values = expression.values.joinToString(", ") { value(it, scope, lambdaDepth) }
         return if (expression.negated) {
-            keepingNull(expression.operand, "$operand NOT IN ($values)", dataset, lambdaDepth)
+            keepingNull(expression.operand, "$operand NOT IN ($values)", scope, lambdaDepth)
         } else {
             "$operand IN ($values)"
         }
     }
 
-    private fun value(read: DatasetExpression, dataset: BoundDataset, lambdaDepth: Int): String =
-        DatasetCompilerSql.value(read, render(read, dataset, lambdaDepth), dataset)
+    private fun value(read: DatasetExpression, scope: RelationScope, lambdaDepth: Int): String =
+        DatasetCompilerSql.value(read, render(read, scope, lambdaDepth), scope)
 
     /**
      * [expression] on the right of a comparison, beside arithmetic or as a bound of `BETWEEN`, where ClickHouse can take
@@ -472,12 +375,12 @@ object DatasetCompiler {
      * it takes for the start of its own `position(needle IN haystack)`: with a second argument it refuses the text, and
      * alone the call answers as that form does.
      */
-    private fun operand(expression: DatasetExpression, dataset: BoundDataset, lambdaDepth: Int): String {
-        val sql = value(expression, dataset, lambdaDepth)
+    private fun operand(expression: DatasetExpression, scope: RelationScope, lambdaDepth: Int): String {
+        val sql = value(expression, scope, lambdaDepth)
         val bare = when (expression) {
             is DatasetExpression.IsNull -> true
-            is DatasetExpression.In -> !DatasetValueTypes.isDynamic(expression.operand, dataset) &&
-                (!expression.negated || !DatasetValueTypes.isNullable(expression.operand, dataset))
+            is DatasetExpression.In -> !DatasetValueTypes.isDynamic(expression.operand, scope) &&
+                (!expression.negated || !DatasetValueTypes.isNullable(expression.operand, scope))
             is DatasetExpression.Binary -> expression.asIsNull() != null
             else -> false
         }
@@ -491,29 +394,29 @@ object DatasetCompiler {
      * [column]'s value in the view: a sensitive value is masked as text, so one that is not text already (a number, a
      * date, a value computed or inside a `JSON` column) is shown by its text, `toString(...)`.
      */
-    private fun column(column: BoundColumn, dataset: BoundDataset): String =
-        shown(column.expression, column.sensitivity != null, dataset)
+    private fun column(column: BoundColumn, scope: RelationScope): String =
+        shown(column.expression, column.sensitivity != null, scope)
 
-    private fun shown(expression: DatasetExpression, sensitive: Boolean, dataset: BoundDataset): String {
-        val sql = expression(expression, dataset)
-        return if (!sensitive || DatasetValueTypes.isText(expression, dataset)) sql else "toString($sql)"
+    private fun shown(expression: DatasetExpression, sensitive: Boolean, scope: RelationScope): String {
+        val sql = expression(expression, scope)
+        return if (!sensitive || DatasetValueTypes.isText(expression, scope)) sql else "toString($sql)"
     }
 
     /**
      * A comparison as the query protocol means it (`FilterExpression`): `= null` / `null =` is `IS NULL`,
      * `!= null` / `null !=` is `IS NOT NULL`, and `!=` keeps the rows where either operand is null (but not both).
      */
-    private fun binary(expression: DatasetExpression.Binary, dataset: BoundDataset, lambdaDepth: Int): String {
+    private fun binary(expression: DatasetExpression.Binary, scope: RelationScope, lambdaDepth: Int): String {
         val operator = expression.operator
-        expression.asIsNull()?.let { return render(it, dataset, lambdaDepth) }
+        expression.asIsNull()?.let { return render(it, scope, lambdaDepth) }
         val left = expression.left.let {
-            if (operator in ARITHMETIC) operand(it, dataset, lambdaDepth) else value(it, dataset, lambdaDepth)
+            if (operator in ARITHMETIC) operand(it, scope, lambdaDepth) else value(it, scope, lambdaDepth)
         }
         val right = expression.right.let {
-            if (operator in LOGIC) value(it, dataset, lambdaDepth) else operand(it, dataset, lambdaDepth)
+            if (operator in LOGIC) value(it, scope, lambdaDepth) else operand(it, scope, lambdaDepth)
         }
         val sql = "($left $operator $right)"
-        return if (operator == "!=") keepingNotEqual(expression, left, right, sql, dataset) else sql
+        return if (operator == "!=") keepingNotEqual(expression, left, right, sql, scope) else sql
     }
 
     private fun keepingNotEqual(
@@ -521,10 +424,10 @@ object DatasetCompiler {
         left: String,
         right: String,
         predicate: String,
-        dataset: BoundDataset,
+        scope: RelationScope,
     ): String {
-        val leftNullable = DatasetValueTypes.isNullable(expression.left, dataset)
-        val rightNullable = DatasetValueTypes.isNullable(expression.right, dataset)
+        val leftNullable = DatasetValueTypes.isNullable(expression.left, scope)
+        val rightNullable = DatasetValueTypes.isNullable(expression.right, scope)
         return when {
             leftNullable && rightNullable -> "ifNull($predicate, (isNull($left) != isNull($right)))"
             leftNullable -> orNull(expression.left, left, predicate)
@@ -537,10 +440,10 @@ object DatasetCompiler {
     private fun keepingNull(
         operand: DatasetExpression,
         predicate: String,
-        dataset: BoundDataset,
+        scope: RelationScope,
         lambdaDepth: Int,
-    ): String = if (DatasetValueTypes.isNullable(operand, dataset)) {
-        orNull(operand, render(operand, dataset, lambdaDepth), predicate)
+    ): String = if (DatasetValueTypes.isNullable(operand, scope)) {
+        orNull(operand, render(operand, scope, lambdaDepth), predicate)
     } else {
         predicate
     }
@@ -559,14 +462,14 @@ object DatasetCompiler {
      * none decides the query protocol's (#7071).
      */
     @OptIn(WowSpi::class)
-    private fun call(call: DatasetExpression.Call, dataset: BoundDataset, lambdaDepth: Int): String {
+    private fun call(call: DatasetExpression.Call, scope: RelationScope, lambdaDepth: Int): String {
         val exact = when {
             call.converts -> call.arguments
-            DatasetValueTypes.wideScale(call, dataset) != null -> call.choices
+            DatasetValueTypes.wideScale(call, scope) != null -> call.choices
             else -> emptyList()
         }
         val arguments = call.arguments.map {
-            if (it in exact) render(it, dataset, lambdaDepth) else value(it, dataset, lambdaDepth)
+            if (it in exact) render(it, scope, lambdaDepth) else value(it, scope, lambdaDepth)
         }
         if (call.function.endsWith(DatasetExpression.IGNORE_CASE)) {
             val pattern = CaseFolding.pattern((call.arguments[1] as DatasetExpression.Literal).text)
@@ -577,7 +480,7 @@ object DatasetCompiler {
             }
             return "match(${arguments[0]}, ${literal(anchored)})"
         }
-        DatasetJsonExtraction.jsonLengthSql(call, dataset)?.let { return it }
+        DatasetJsonExtraction.jsonLengthSql(call, scope)?.let { return it }
         return when (call.function) {
             "contains" -> "(position(${arguments.joinToString(", ")}) > 0)"
             "startsWith" -> "startsWith(${arguments.joinToString(", ")})"

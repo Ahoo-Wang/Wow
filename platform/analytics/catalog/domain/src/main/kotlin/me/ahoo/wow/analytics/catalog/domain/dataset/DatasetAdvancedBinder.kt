@@ -20,7 +20,6 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetric
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricKind
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetUnnest
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
-import me.ahoo.wow.analytics.catalog.domain.source.SourceState
 import java.time.format.DateTimeFormatter
 import java.util.Currency
 
@@ -229,8 +228,8 @@ internal object DatasetAdvancedBinder {
     ) {
         val seen = HashMap<String, String>()
         val governedSources = buildList {
-            if (subject != null && DatasetBinder.governs(subject.state)) add(subject)
-            joins.filter { it.accessMode != JoinAccessMode.REFERENCE_ONLY && DatasetBinder.governs(it.source.state) }
+            if (subject != null && DatasetSourceChecks.governs(subject.state)) add(subject)
+            joins.filter { it.accessMode != JoinAccessMode.REFERENCE_ONLY && DatasetSourceChecks.governs(it.source.state) }
                 .forEach { add(it.source) }
         }
         governedSources.forEach { bound ->
@@ -244,43 +243,6 @@ internal object DatasetAdvancedBinder {
                 }
             }
         }
-    }
-
-    /**
-     * Why the governed Wow source [id] ([state]) cannot be bound into a catalog-hosted dataset:
-     * distinguishes missing `wow_catalog.access_attributes` metadata or missing physical `access`/`access_*` columns
-     * from sources without usable row-level policy projection metadata.
-     */
-    fun governedProblem(id: String, state: SourceState): String {
-        if (state.governedUntrusted()) {
-            return "The source $id is read by no dataset while that holds: ${state.policyClaims().joinToString(" ")}"
-        }
-        val enrichment = state.enrichment
-        val aggregate = enrichment?.let { "${it.context}.${it.aggregate}" } ?: "its aggregate"
-        if (enrichment?.access == "policy") {
-            val columnNames = state.columns.mapTo(HashSet()) { it.name }
-            if (enrichment.accessAttributes.isNotEmpty()) {
-                val attrs = enrichment.accessAttributes.map { "access_${it.name}" }
-                return DatasetLineage.accessColumnProblem(id, state, aggregate, attrs)
-            }
-            val hasPhysicalAccess = "access" in columnNames || columnNames.any { it.startsWith("access_") }
-            if (hasPhysicalAccess) {
-                return "The source $id cannot be compiled into a catalog-hosted dataset yet: the access policy of " +
-                    "$aggregate decides its rows and physical access columns exist, but its wow_catalog row has no " +
-                    "access_attributes metadata yet. Upgrade the owning service's ClickHouse Sink so it syncs " +
-                    "wow_catalog.access_attributes and re-sync the source in the catalog, or serve this dataset " +
-                    "from that service with a dataset file bound to $aggregate (scope.access)."
-            }
-        }
-        val why = if (enrichment?.access.isNullOrEmpty()) {
-            "its wow_catalog row does not say whether an access policy decides the rows of $aggregate, which reads " +
-                "as one does: that service's Sink says so when its node runs the query engine"
-        } else {
-            "the access policy of $aggregate decides its rows"
-        }
-        return "The source $id cannot be read by the catalog's datasets: $why, and only the service that owns " +
-            "$aggregate can evaluate the policy. Serve this dataset from that service instead: a dataset file bound " +
-            "to $aggregate (scope.access)."
     }
 
     /** Binds and validates [unnests] scoped strictly to a single [BoundRollup] [source]. */

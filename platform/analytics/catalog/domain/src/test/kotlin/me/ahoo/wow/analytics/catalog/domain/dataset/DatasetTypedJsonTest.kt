@@ -162,7 +162,7 @@ class DatasetTypedJsonTest {
                 SourceColumn("$INVOICE_ID/tenant_id", "String"),
                 SourceColumn("$INVOICE_ID/aggregate_id", "String"),
                 SourceColumn("$INVOICE_ID/state", "String"),
-            ) + DatasetJsonExtraction.allDeclaredPathColumnsOf(INVOICE_ID, invoiceSource()),
+            ) + DatasetTypedReads.allDeclaredPathColumnsOf(INVOICE_ID, invoiceSource()),
         )
         DatasetExposure.retyped(typed.artifact, invalidSame).assert().isEmpty()
         DatasetExposure.retyped(untyped.artifact, invalidSame).joinToString()
@@ -238,7 +238,7 @@ class DatasetTypedJsonTest {
             DatasetCompilation.Invalid(
                 problems = listOf("absent"),
                 absent = true,
-                sourceColumns = DatasetJsonExtraction.allDeclaredPathColumnsOf(INVOICE_ID, wildcardSource),
+                sourceColumns = DatasetTypedReads.allDeclaredPathColumnsOf(INVOICE_ID, wildcardSource),
             ),
         ).joinToString().assert()
             .contains("state.nested.exact.note").contains("was Nullable(Int64)").contains("is String now")
@@ -301,7 +301,7 @@ class DatasetTypedJsonTest {
             problems = listOf("absent"),
             absent = true,
             sourceColumns = listOf(SourceColumn("$INVOICE_ID/state", "String")) +
-                DatasetJsonExtraction.allDeclaredPathColumnsOf(INVOICE_ID, invoiceSource()),
+                DatasetTypedReads.allDeclaredPathColumnsOf(INVOICE_ID, invoiceSource()),
         )
         DatasetExposure.retyped(plainRead.artifact, invalidTyped).assert().isEmpty()
     }
