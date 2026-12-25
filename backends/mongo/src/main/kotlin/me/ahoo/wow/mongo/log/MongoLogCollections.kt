@@ -52,6 +52,7 @@ import me.ahoo.wow.mongo.mapClosing
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.access.AccessWalk
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.schema.EnsuredOnce
 import org.bson.Document
 import org.bson.conversions.Bson
@@ -292,14 +293,18 @@ internal class MongoLogCollections(
         }
     }
 
+    /** The partition count the registry already records for the log's counters, or null when none is recorded yet. */
+    fun recordedPartitionsOrNull(): Int? =
+        holderOf("$countersName${MongoEventLog.PARTITIONS_MARKER}")?.getInteger(MongoEventLog.PARTITIONS)
+
     /**
      * The partition count the registry records for the log's counters: [count] when none is recorded yet, under every
      * `ddl`, as the log starts ([MongoEventLog.createSchema]). Read first and written only when missing ([insert]), so
      * an account that may only read the registry starts a log whose count is recorded (#7230).
      */
     fun recordedPartitions(count: Int): Int {
+        recordedPartitionsOrNull()?.let { return it }
         val marker = "$countersName${MongoEventLog.PARTITIONS_MARKER}"
-        holderOf(marker)?.let { return it.getInteger(MongoEventLog.PARTITIONS) }
         insert(
             Document(ID, marker).append(MongoEventLog.PARTITIONS, count),
             "the partition count of the log's counters $countersName",
@@ -396,18 +401,32 @@ internal class MongoLogCollections(
 
     /**
      * Refuses to recreate missing partition counters ([missing]) at sequence 0 while a log collection of [context]
-     * ([survivors]) still holds entries in one of those partitions (#8736).
+     * ([survivors]) still holds entries in one of those partitions (#8736), and—when [beyond] is non-null (no
+     * partition-count marker is recorded yet)—refuses any surviving entry in a partition at or above [beyond] whose
+     * counter is missing ([existing]), preventing a start with fewer partitions from orphaning higher-partition
+     * entries (#11108).
      */
-    fun checkNoSurvivingEntries(counters: MongoCollection<Document>, missing: List<Int>) = refuseSurvivors(
-        counters,
-        missing.map { partition ->
+    fun checkNoSurvivingEntries(
+        counters: MongoCollection<Document>,
+        missing: List<Int>,
+        beyond: Int? = null,
+        existing: Set<Int> = emptySet(),
+    ) {
+        val positions = missing.map { partition ->
             Filters.and(
                 Filters.eq(PARTITION, partition),
                 Filters.gte(ID, MongoEventLog.positionId(partition, 1)),
                 Filters.lte(ID, MongoEventLog.lastPositionId(partition)),
             )
-        },
-    )
+        } + listOfNotNull(
+            beyond?.takeIf { it < Partitioner.SLOTS }?.let { from ->
+                val higher = existing.filter { it >= from }
+                val lowerBound = Filters.gte(ID, MongoEventLog.positionId(from, 1))
+                if (higher.isEmpty()) lowerBound else Filters.and(lowerBound, Filters.nin(PARTITION, higher))
+            },
+        )
+        if (positions.isNotEmpty()) refuseSurvivors(counters, positions)
+    }
 
     /**
      * Refuses the first document at one of [positions], a stream or a placeholder: its sequence was given out. A void

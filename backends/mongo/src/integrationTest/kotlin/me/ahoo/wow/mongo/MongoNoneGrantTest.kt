@@ -24,6 +24,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.mongo.log.MongoEventLogOptions
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
 import org.junit.jupiter.api.AfterAll
@@ -100,10 +101,38 @@ class MongoNoneGrantTest {
             }
         }
 
+    @Test
+    fun `a start with fewer partitions without a partition marker is refused without listCollections or find`() =
+        withAccount("wow_none_grant_trailing", partitions = 2) { database, client ->
+            val counters = MongoNames.of(MongoEventLog.PARTITIONS_PREFIX, CONTEXT)
+            val marker = "$counters${MongoEventLog.PARTITIONS_MARKER}"
+            database.getCollection(counters).deleteOne(Document("_id", 1)).deletedCount.assert().isOne()
+            database.getCollection(MongoEventLog.REGISTRY).deleteOne(Document("_id", marker)).deletedCount.assert()
+                .isOne()
+            fun refusal(): String =
+                assertThrows<IllegalStateException> { log(client, database.name, Ddl.NONE, partitions = 1) }.message!!
+
+            refusal().assert().contains(CONTEXT, counters, "code 13, Unauthorized", "listCollections")
+            database.change("grantPrivilegesToRole", "", "listCollections")
+            refusal().assert().contains(CONTEXT, counters, "partition 1", collection, "sequence 1")
+            database.change("revokePrivilegesFromRole", collection, "find")
+            refusal().assert().contains(CONTEXT, counters, "code 13, Unauthorized", "find on $collection")
+
+            database.getCollection(MongoEventLog.REGISTRY).find(Document("_id", marker)).first().assert().isNull()
+        }
+
     /** Runs [block] with the database [name], as root has it, and the client of its account. */
-    private fun withAccount(name: String, block: (database: MongoDatabase, client: MongoClient) -> Unit) {
-        runBlocking { log(admin, name, Ddl.AUTO).append(stream(order.ref("t", "o-1"))) }
-            .assert().isInstanceOf(AppendOutcome.Committed::class.java)
+    private fun withAccount(
+        name: String,
+        partitions: Int = 1,
+        block: (database: MongoDatabase, client: MongoClient) -> Unit,
+    ) {
+        val root = log(admin, name, Ddl.AUTO, partitions)
+        for (partition in 0 until partitions) {
+            val ref = generateSequence(0) { it + 1 }.map { order.ref("t", "o-$partition-$it") }
+                .first { Partitioner.partitionOf(it, partitions) == partition }
+            runBlocking { root.append(stream(ref)) }.assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        }
         val database = admin.getDatabase(name)
         val privileges = database.listCollectionNames().toList()
             .map { privilege(name, it, "find", "insert", "update", "remove") }
@@ -126,8 +155,8 @@ class MongoNoneGrantTest {
         Document("resource", Document("db", database).append("collection", collection))
             .append("actions", actions.toList())
 
-    private fun log(client: MongoClient, database: String, ddl: Ddl) =
-        MongoEventLog(client, database, CONTEXT, 1, options = MongoEventLogOptions(ddl = ddl))
+    private fun log(client: MongoClient, database: String, ddl: Ddl, partitions: Int = 1) =
+        MongoEventLog(client, database, CONTEXT, partitions, options = MongoEventLogOptions(ddl = ddl))
             .also { it.createSchema() }
 
     private companion object {
