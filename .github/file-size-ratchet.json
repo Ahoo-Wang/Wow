@@ -23,7 +23,6 @@
     "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/cluster/ReplySignalCodec.kt": 912,
     "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/log/HandoffLog.kt": 607,
     "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/log/PartitionAppendQueue.kt": 719,
-    "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/node/NodeAssembly.kt": 613,
     "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/node/NodeLifecycle.kt": 653,
     "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/node/ScheduleOps.kt": 743,
     "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/subscription/Subscription.kt": 648,

@@ -16,6 +16,8 @@ package me.ahoo.wow.spi.subscription
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
+import java.io.InputStream
+import java.util.Properties
 import kotlin.time.Duration
 
 /**
@@ -66,8 +68,8 @@ class Lease @InternalWowApi constructor(
  * whose groups are the access schemas they serve.
  *
  * [wowVersion] is the version of Wow the node runs, as its store records it ([WowVersion.CURRENT]), null when the
- * store records none or the node runs from classes no release built: what a newer node reads to know which nodes it
- * shares the cluster with, readers first, writers after.
+ * store records none or `wow-spi`'s version resource is absent: what a starting node compares against its own version
+ * so nodes more than one minor version apart never share a service (#10495).
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -205,12 +207,19 @@ interface LeaseStore {
 }
 
 /**
- * The version of Wow this node runs: its release's, as the jar of this module states it (`Implementation-Version`),
- * null when it runs from classes no release built (a build's own tests). A store records it in its member records
- * ([Member.wowVersion]). A store written against the SPI records it as Wow's own do.
+ * The version of Wow this node runs, read from `wow-spi`'s own `META-INF/wow/version.properties` resource (never from
+ * the jar manifest's `Implementation-Version`, which in a flattened jar belongs to the application, #10495); null when
+ * that resource is absent. A store records it in its member records ([Member.wowVersion]). A store written against the
+ * SPI records it as Wow's own do.
  */
 @WowSpi
 object WowVersion {
-    /** This node's version of Wow, null when no release built the classes it runs. */
-    val CURRENT: String? = WowVersion::class.java.`package`?.implementationVersion
+    /** This node's version of Wow, null when `META-INF/wow/version.properties` is absent. */
+    val CURRENT: String? = versionIn(WowVersion::class.java.getResourceAsStream("/$RESOURCE"))
+
+    internal const val RESOURCE: String = "META-INF/wow/version.properties"
+
+    internal fun versionIn(resource: InputStream?): String? = resource?.use {
+        Properties().apply { load(it) }.getProperty("version")?.trim()?.takeIf(String::isNotEmpty)
+    }
 }

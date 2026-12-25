@@ -54,6 +54,7 @@ import me.ahoo.wow.spi.call.CommandCaller
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.subscription.FailureDescriber
+import me.ahoo.wow.spi.subscription.WowVersion
 import java.time.Clock
 import kotlin.time.TimeSource
 
@@ -188,6 +189,8 @@ class ServiceNode @InternalWowApi constructor(
     eventsSources: EventsSources = EventsSources.NONE,
     /** Measures partition ownership reconcile and fence durations; a test passes its virtual time (#8501). */
     timeSource: TimeSource = TimeSource.Monotonic,
+    /** The version of Wow this node runs: [WowVersion.CURRENT]; a test passes its own (#10495). */
+    wowVersion: String? = WowVersion.CURRENT,
 ) {
     private val assembly = NodeAssembly(
         service,
@@ -215,6 +218,7 @@ class ServiceNode @InternalWowApi constructor(
         failureDescribers,
         eventsSources,
         timeSource,
+        wowVersion,
     )
 
     /** This node's internal address: the cluster channel and the signals reach it there. Known once [hasAddress]. */

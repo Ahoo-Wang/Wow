@@ -13,10 +13,6 @@
 
 package me.ahoo.wow.runtime.node
 
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.ContextQueries
@@ -54,7 +50,6 @@ import me.ahoo.wow.runtime.health.StoreActivities
 import me.ahoo.wow.runtime.health.StoreActivity
 import me.ahoo.wow.runtime.health.StoreWritePressure
 import me.ahoo.wow.runtime.health.WritePressures
-import me.ahoo.wow.runtime.health.untracked
 import me.ahoo.wow.runtime.ledger.LedgerPublisher
 import me.ahoo.wow.runtime.ledger.LedgerPublishing
 import me.ahoo.wow.runtime.manifest.ManifestCheck
@@ -78,10 +73,9 @@ import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.subscription.FailureDescriber
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.subscription.WowVersion
 import me.ahoo.wow.spi.wait.Origin
 import java.time.Clock
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
@@ -143,6 +137,8 @@ internal class NodeAssembly(
     private val eventsSources: EventsSources = EventsSources.NONE,
     /** Measures partition ownership reconcile and fence durations; a test passes its virtual time (#8501). */
     private val timeSource: TimeSource = TimeSource.Monotonic,
+    /** The version of Wow this node runs: [WowVersion.CURRENT]; a test passes its own (#10495). */
+    wowVersion: String? = WowVersion.CURRENT,
 ) {
     /** The jobs of each context's `@OnSchedule` handlers, by the name of the subscription that runs each. */
     private val declaredJobs: Map<String, Map<String, ScheduleJob>> =
@@ -223,24 +219,12 @@ internal class NodeAssembly(
     private val nodeSnapshots = NodeSnapshots(manifest, observer, replayGate)
 
     /**
-     * The node's membership in its service on each lease store its contexts use: one record and one
-     * read of the members per store, which every lease group on that store shares.
+     * The node's memberships in its service across the lease stores its contexts and topics use: one record and one
+     * read of the members per store, shared by every lease group on it, plus the startup version check (#10495).
      */
-    private val memberships = HashMap<LeaseStore, ServiceMembership>()
+    val memberships = NodeMemberships(service, node, { this.address }, options.cluster, fatals, timeSource, wowVersion)
 
-    private fun membershipOf(leases: LeaseStore): ServiceMembership = synchronized(memberships) {
-        memberships.getOrPut(untracked(leases)) {
-            ServiceMembership(
-                service,
-                node,
-                { address },
-                leases,
-                options.cluster,
-                Dispatchers.Default + fatals.contextOf(Component.MEMBERSHIP, service),
-                timeSource,
-            )
-        }
-    }
+    private fun membershipOf(leases: LeaseStore): ServiceMembership = memberships.of(leases)
 
     /** The other contexts' published events, decoded into their api classes by the [contracts]. */
     private val peerEvents = PeerEvents.of(contracts)
@@ -557,56 +541,16 @@ internal class NodeAssembly(
      */
     val topicRequirements: List<TopicRequirement> = topicAssembly.requirements(contexts.values, topicSubscriptions)
 
-    private val memberRefreshLock = Mutex()
-
-    @Volatile
-    private var lastMemberRefresh: TimeMark? = null
-
     /** Live nodes of this service known to this node (`node -> address`), including itself once bound. */
-    fun knownMembers(): Map<String, String> {
-        val current = synchronized(memberships) { memberships.values.toList() }
-        val known = LinkedHashMap<String, String>()
-        current.forEach { membership ->
-            membership.members.forEach { member ->
-                if (NodeAddress.isAddress(member.address)) known[member.node] = member.address
-            }
-        }
-        bound?.takeIf(NodeAddress::isAddress)?.let { known[node] = it }
-        return known
-    }
+    fun knownMembers(): Map<String, String> = memberships.knownMembers(bound)
 
     /** Internal address of [nodeId] in this service, refreshing memberships on miss or [refresh] with cooldown. */
-    @Suppress("TooGenericExceptionCaught") // A failing store must not crash origin resolution.
-    suspend fun memberAddress(nodeId: String, refresh: Boolean = false): String? {
-        if (nodeId == node) return bound?.takeIf(NodeAddress::isAddress)
-        if (!refresh) knownMembers()[nodeId]?.let { return it }
-        val current = synchronized(memberships) { memberships.values.toList() }
-        if (current.isEmpty()) return null
-        memberRefreshLock.withLock {
-            if (!refresh) knownMembers()[nodeId]?.let { return it }
-            if (lastMemberRefresh?.let { it.elapsedNow() < MEMBER_REFRESH_COOLDOWN } != true) {
-                current.forEach { membership ->
-                    try {
-                        membership.refresh()
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        // Keep the last snapshot; another store may still know the member.
-                    }
-                }
-                lastMemberRefresh = TimeSource.Monotonic.markNow()
-            }
-        }
-        return knownMembers()[nodeId]
-    }
+    suspend fun memberAddress(nodeId: String, refresh: Boolean = false): String? =
+        memberships.memberAddress(nodeId, bound, refresh)
 
     /** Gives a node built without an internal address the [address] it was bound at, once. */
     fun bind(address: String) {
         check(bound == null) { "Node $node already has the address $bound." }
         bound = address
-    }
-
-    private companion object {
-        val MEMBER_REFRESH_COOLDOWN = 1.seconds
     }
 }

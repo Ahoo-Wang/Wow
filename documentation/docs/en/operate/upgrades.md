@@ -50,6 +50,10 @@ While `10.N` and `10.N+1` nodes share a backend during a rolling update, each st
 
 Always upgrade **one minor version at a time** and let each rollout complete before starting the next. This guarantee applies from 10.0.0 GA onward ([From a 10.0.0 pre-release](#from-a-10-0-0-pre-release)).
 
+A node checks this as it starts, and a node on standby as it is activated: beside a live node of its service on another major version, or more than one minor version away, older or newer, it refuses and names that node and its version. A running node is never stopped by it. A pre-release or a snapshot counts as its minor version, so this does not catch a 10.0.0 pre-release beside 10.0.0. A missing or unreadable version passes with a warning. A killed node stays a live member for up to `wow.cluster.member-ttl` (10 seconds) after its last heartbeat; a start refused because of it succeeds once that expires.
+
+**Going back two minor versions or more is no rolling update.** Stop every node of the service first, then start the older version. It still refuses any stored format it cannot read, so go back one minor at a time where you can.
+
 ## Your code: events {#your-code-events}
 
 Because old and new nodes read the same event log concurrently during a rollout, evolve event classes using one of four safe patterns:

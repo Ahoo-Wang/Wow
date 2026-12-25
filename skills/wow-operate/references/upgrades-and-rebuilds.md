@@ -2,7 +2,7 @@
 
 ## Rolling upgrades within Wow 10.x
 
-Adjacent minor versions (`10.N` and `10.N+1`) and patches within a minor interoperate side by side during a rolling update. Upgrade **one minor version at a time** and let each rollout complete before starting the next.
+Adjacent minor versions (`10.N` and `10.N+1`) and patches within a minor interoperate side by side during a rolling update. Upgrade **one minor version at a time** and let each rollout complete before starting the next. A node refuses to start (or to be activated from standby) beside a live node of its service on another major version or more than one minor version away, naming it. Going back two or more minors is not a rolling update: stop every node of the service first, then start the older version. After a hard kill, wait out `wow.cluster.member-ttl` (10 s default) for the stale member record to expire before starting again.
 
 ### Pre-upgrade checklist
 
