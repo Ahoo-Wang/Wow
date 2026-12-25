@@ -209,8 +209,9 @@ internal class ElasticsearchIndices(
      * `wait_for_status=yellow` alone is not enough: Elasticsearch reports the primary of a new index, unassigned or
      * initializing from an empty store, as yellow rather than red (`ClusterShardHealth.getInactivePrimaryHealth`), so
      * the health answers before the primary serves a request (a real-time `GET` then fails with
-     * `illegal_index_shard_state_exception`, `RECOVERING`). Each round waits server-side for no initializing shard,
-     * then the index's active primaries are compared with its shards, until they are all active.
+     * `illegal_index_shard_state_exception`, `RECOVERING`). Each round asks the cluster for `yellow` (without
+     * `wait_for_no_initializing_shards`, which also waits for recovering replicas while the primaries already serve),
+     * then compares the index's active primaries with its shards and retries after a pause until they are all active.
      */
     suspend fun awaitActive(index: String) {
         val start = TimeSource.Monotonic.markNow()
@@ -220,7 +221,6 @@ internal class ElasticsearchIndices(
             val health = if (remaining.isPositive()) {
                 client.cluster().health {
                     it.index(index).level(Level.Indices).waitForStatus(HealthStatus.Yellow)
-                        .waitForNoInitializingShards(true)
                         .timeout { time -> time.time("${remaining.inWholeMilliseconds.coerceAtLeast(1)}ms") }
                 }.awaitElasticsearch()
             } else {
