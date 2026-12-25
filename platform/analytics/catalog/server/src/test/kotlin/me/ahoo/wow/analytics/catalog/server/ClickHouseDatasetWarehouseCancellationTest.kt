@@ -34,6 +34,8 @@ import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.ByteArrayInputStream
@@ -329,10 +331,12 @@ class ClickHouseDatasetWarehouseCancellationTest {
         ),
     )
 
+    @OptIn(InternalWowApi::class)
     @Test
     fun `create permits hidden typed access array columns and still rejects unservable exposed columns`() {
         runBlocking {
             val executed = CopyOnWriteArrayList<String>()
+            val capturedSettings = CopyOnWriteArrayList<QuerySettings>()
             val client = mockk<Client>()
             every { client.execute(any<String>()) } answers {
                 executed += firstArg<String>()
@@ -340,7 +344,7 @@ class ClickHouseDatasetWarehouseCancellationTest {
             }
             val artifact = governedArtifact()
             val warehouse = ClickHouseDatasetWarehouse(client)
-            every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns
+            every { client.query(any<String>(), any<Map<String, Any>>(), capture(capturedSettings)) } returns
                 columnsResponse(
                     "id" to "String",
                     "__access_o__raw" to "String",
@@ -357,6 +361,8 @@ class ClickHouseDatasetWarehouseCancellationTest {
                 SourceColumn("__access_p__records", "Array(Tuple(access String))"),
             )
             executed.none { it.startsWith("DROP VIEW") }.assert().isTrue()
+            capturedSettings.single().allSettings.mapKeys { it.key.substringAfterLast("clickhouse_setting_") }
+                .assert().containsAllEntriesOf(ClickHouseCatalogProtocol.READ_SETTINGS)
 
             every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns
                 columnsResponse(

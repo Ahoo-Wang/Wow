@@ -13,7 +13,10 @@
 
 package me.ahoo.wow.clickhouse.sink
 
+import com.clickhouse.client.api.query.QuerySettings
+import com.clickhouse.data.ClickHouseFormat
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.clickhouse.ClickHouseMetadata
 
 /**
  * Single source of truth for reading and verifying ClickHouse `wow_catalog` metadata written by [ClickHouseCatalog]:
@@ -83,33 +86,20 @@ object ClickHouseCatalogProtocol {
     )
 
     /**
-     * Settings sent on every `wow_catalog` and `system.*` read, whatever the ClickHouse user profile sets: a read over
-     * a limit fails rather than returning partial rows, query cache is disabled, `FINAL` is disabled, no implicit limit
-     * or row filter is applied, and named tuples serialize as JSON objects.
+     * Settings sent on every analytics catalog read of `wow_catalog`, `system.*`, and dataset views: extends
+     * [ClickHouseMetadata.READ_SETTINGS] with `additional_table_filters` (so no profile row filter can hide
+     * `wow_catalog` entries) and `output_format_json_named_tuples_as_objects` (so named tuples serialize as objects).
      */
-    val READ_SETTINGS: Map<String, String> = listOf(
-        "read_overflow_mode",
-        "read_overflow_mode_leaf",
-        "group_by_overflow_mode",
-        "sort_overflow_mode",
-        "distinct_overflow_mode",
-        "set_overflow_mode",
-        "join_overflow_mode",
-        "transfer_overflow_mode",
-        "result_overflow_mode",
-        "timeout_overflow_mode",
-        "timeout_overflow_mode_leaf",
-    ).associateWith { "throw" } + mapOf(
-        "use_query_cache" to "0",
-        "final" to "0",
-        "limit" to "0",
-        "offset" to "0",
+    val READ_SETTINGS: Map<String, String> = ClickHouseMetadata.READ_SETTINGS + mapOf(
         "additional_table_filters" to "{}",
-        "additional_result_filter" to "",
         "output_format_json_named_tuples_as_objects" to "1",
     )
 
-    internal const val MATERIALIZED: String = "MATERIALIZED"
+    /** Builds a [QuerySettings] carrying every entry in [READ_SETTINGS], and optionally setting [format]. */
+    fun querySettings(format: ClickHouseFormat? = null): QuerySettings =
+        ClickHouseMetadata.querySettings(format, READ_SETTINGS)
+
+    internal const val MATERIALIZED: String = ClickHouseMetadata.MATERIALIZED
     internal const val WRITER_EXPRESSION: String = "currentUser()"
     internal const val REPLACING_ENGINE: String = "ReplacingMergeTree"
 

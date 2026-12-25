@@ -137,14 +137,22 @@ class ClickHouseServerVersionTest {
         val record = mockk<GenericRecord> {
             every { getString("version") } returns "25.2.9.1"
         }
+        val capturedSettings = mutableListOf<com.clickhouse.client.api.query.QuerySettings>()
         val client = mockk<Client> {
-            every { queryAll(ClickHouseServerVersion.VERSION_QUERY) } returns listOf(record)
+            every { queryAll(ClickHouseServerVersion.VERSION_QUERY, capture(capturedSettings)) } returns listOf(record)
         }
         runBlocking {
             ClientStatements(client, dispatcher = Dispatchers.Unconfined).serverVersion().assert().isEqualTo("25.2.9.1")
         }
+        capturedSettings.single().allSettings.mapKeys { it.key.substringAfterLast("clickhouse_setting_") }
+            .assert().containsAllEntriesOf(ClickHouseMetadata.READ_SETTINGS)
         val emptyClient = mockk<Client> {
-            every { queryAll(ClickHouseServerVersion.VERSION_QUERY) } returns emptyList()
+            every {
+                queryAll(
+                    ClickHouseServerVersion.VERSION_QUERY,
+                    any<com.clickhouse.client.api.query.QuerySettings>(),
+                )
+            } returns emptyList()
         }
         runBlocking {
             ClientStatements(emptyClient, dispatcher = Dispatchers.Unconfined).serverVersion().assert().isNull()

@@ -229,21 +229,67 @@ class ClickHouseTableSupportsFinalTest {
             .assert().isEqualTo("bi" to "orders_local")
         DistributedFinal.localTarget("analytics", "Distributed('default', `bi`, `orders_local`, id)")
             .assert().isEqualTo("bi" to "orders_local")
+        DistributedFinal.localTarget("analytics", "Distributed(c, default, orders_local, rand())")
+            .assert().isEqualTo("default" to "orders_local")
         DistributedFinal.localTarget("analytics", "Distributed('default', currentDatabase(), 'orders_local', id)")
             .assert().isEqualTo("analytics" to "orders_local")
+        // An empty database means the cluster's default database in ClickHouse, so verdicts fail closed by default.
+        DistributedFinal.localTarget("analytics", "Distributed('default', '', 'orders_local', id)")
+            .assert().isNull()
+        DistributedFinal.localTarget("shop", "Distributed('c', '', 'orders_local')")
+            .assert().isNull()
+        DistributedFinal.evaluate(
+            "Distributed",
+            "Distributed('default', '', 'orders_local', sipHash64(id))",
+            localEngine = null,
+            localSortingKey = null,
+        ).assert().isInstanceOf(DistributedFinal.Verdict.Unsupported::class.java)
+        DistributedFinal.shardingKeyProblem("", "id").assert().contains("no sharding key")
+        DistributedFinal.shardingKeyProblem("'unclosed", "id").assert().contains("unsupported sharding key")
+        DistributedFinal.shardingKeyProblem("`unclosed", "id").assert().contains("unsupported sharding key")
+    }
+
+    @Test
+    fun `DistributedFinal localTarget handles opt-in empty database, macro chars, escapes, and rejections`() {
+        // Conservative callers (such as catalog spread linking) may opt in to resolving '' and quoted special chars.
+        DistributedFinal.localTarget("shop", "Distributed('c', '', 'orders_local')", emptyDatabase = "shop")
+            .assert().isEqualTo("shop" to "orders_local")
+        DistributedFinal.localTarget("shop", "Distributed('c', 'db(1)', 'part{2}')")
+            .assert().isNull()
+        DistributedFinal.localTarget("shop", "Distributed('c', 'db(1)', 'part{2}')", allowMacroChars = true)
+            .assert().isEqualTo("db(1)" to "part{2}")
+        // Bracketed array sharding keys keep their commas inside the 4th argument rather than inflating arg count.
+        DistributedFinal.localTarget("shop", "Distributed('c', 'shop', 'part', [a, b, c][1])")
+            .assert().isEqualTo("shop" to "part")
+        DistributedFinal.localTarget("shop", "Distributed('c', 'shop', 'part', [a, b)")
+            .assert().isNull()
+        // Escaped quotes and backslashes inside quoted database/table names unescape once cleanly.
+        DistributedFinal.localTarget("shop", "Distributed('a, b', 'it\\'s', 'x\\\\y')")
+            .assert().isEqualTo("it's" to "x\\y")
+        DistributedFinal.localTarget("shop", "Distributed('a', 'it''s', `a``b`)")
+            .assert().isEqualTo("it's" to "a`b")
+        // Macros, expressions, blank unquoted args, whitespace-only names, and empty table names stay rejected.
         DistributedFinal.localTarget("analytics", "Distributed('{cluster}', '{database}', 'orders_local', id)")
             .assert().isNull()
         DistributedFinal.localTarget("analytics", "Distributed('{cluster}', 'bi', '{table}', id)")
             .assert().isNull()
-        DistributedFinal.localTarget("analytics", "Distributed('default', '', 'orders_local', id)")
+        DistributedFinal.localTarget("analytics", "Distributed('c', concat('a', 'b'), 'orders_local')")
+            .assert().isNull()
+        DistributedFinal.localTarget("analytics", "Distributed('default', , 'orders_local', id)")
+            .assert().isNull()
+        DistributedFinal.localTarget(
+            "analytics",
+            "Distributed('default', , 'orders_local', id)",
+            emptyDatabase = "analytics",
+        ).assert().isNull()
+        DistributedFinal.localTarget("analytics", "Distributed('default', '   ', 'orders_local', id)")
+            .assert().isNull()
+        DistributedFinal.localTarget("analytics", "Distributed('default', 'bi', '', id)")
             .assert().isNull()
         DistributedFinal.localTarget("analytics", "Distributed('default', 'bi')")
             .assert().isNull()
         DistributedFinal.localTarget("analytics", "MergeTree()")
             .assert().isNull()
-        DistributedFinal.shardingKeyProblem("", "id").assert().contains("no sharding key")
-        DistributedFinal.shardingKeyProblem("'unclosed", "id").assert().contains("unsupported sharding key")
-        DistributedFinal.shardingKeyProblem("`unclosed", "id").assert().contains("unsupported sharding key")
     }
 
     @Test

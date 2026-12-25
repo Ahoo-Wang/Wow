@@ -68,102 +68,26 @@ object DistributedFinal {
      */
     private val ALLOWED_FUNCTIONS = setOf(
         // Hash functions
-        "siphash64",
-        "siphash64keyed",
-        "siphash128",
-        "siphash128keyed",
-        "siphash128reference",
-        "cityhash64",
-        "inthash32",
-        "inthash64",
-        "xxhash32",
-        "xxhash64",
-        "xxh3",
-        "farmhash64",
-        "farmfingerprint64",
-        "metrohash64",
-        "murmurhash2_32",
-        "murmurhash2_64",
-        "murmurhash3_32",
-        "murmurhash3_64",
-        "murmurhash3_128",
-        "gccmurmurhash",
-        "wyhash64",
-        "halfmd5",
-        "md5",
-        "sha1",
-        "sha224",
-        "sha256",
-        "sha512",
-        "blake3",
-        "crc32",
-        "crc32ieee",
-        "crc64",
-        "javahash",
-        "javahashutf16le",
-        "hivehash",
-        "urlhash",
+        "siphash64", "siphash64keyed", "siphash128", "siphash128keyed", "siphash128reference",
+        "cityhash64", "inthash32", "inthash64", "xxhash32", "xxhash64", "xxh3",
+        "farmhash64", "farmfingerprint64", "metrohash64",
+        "murmurhash2_32", "murmurhash2_64", "murmurhash3_32", "murmurhash3_64", "murmurhash3_128",
+        "gccmurmurhash", "wyhash64", "halfmd5", "md5", "sha1", "sha224", "sha256", "sha512", "blake3",
+        "crc32", "crc32ieee", "crc64", "javahash", "javahashutf16le", "hivehash", "urlhash",
         // Pure integer / binary / text conversions
-        "touint8",
-        "touint16",
-        "touint32",
-        "touint64",
-        "touint128",
-        "touint256",
-        "toint8",
-        "toint16",
-        "toint32",
-        "toint64",
-        "toint128",
-        "toint256",
-        "touint8orzero",
-        "touint16orzero",
-        "touint32orzero",
-        "touint64orzero",
-        "toint8orzero",
-        "toint16orzero",
-        "toint32orzero",
-        "toint64orzero",
-        "tostring",
-        "touuid",
-        "touuidorzero",
-        "reinterpretasuint8",
-        "reinterpretasuint16",
-        "reinterpretasuint32",
-        "reinterpretasuint64",
-        "reinterpretasint8",
-        "reinterpretasint16",
-        "reinterpretasint32",
-        "reinterpretasint64",
+        "touint8", "touint16", "touint32", "touint64", "touint128", "touint256",
+        "toint8", "toint16", "toint32", "toint64", "toint128", "toint256",
+        "touint8orzero", "touint16orzero", "touint32orzero", "touint64orzero",
+        "toint8orzero", "toint16orzero", "toint32orzero", "toint64orzero",
+        "tostring", "touuid", "touuidorzero",
+        "reinterpretasuint8", "reinterpretasuint16", "reinterpretasuint32", "reinterpretasuint64",
+        "reinterpretasint8", "reinterpretasint16", "reinterpretasint32", "reinterpretasint64",
         // Pure arithmetic, bitwise, null handling, string and tuple composition
-        "abs",
-        "modulo",
-        "moduloorzero",
-        "positivemodulo",
-        "intdiv",
-        "intdivorzero",
-        "plus",
-        "minus",
-        "multiply",
-        "bitand",
-        "bitor",
-        "bitxor",
-        "bitnot",
-        "bitshiftleft",
-        "bitshiftright",
-        "coalesce",
-        "ifnull",
-        "assumenotnull",
-        "concat",
-        "concatwithseparator",
-        "lower",
-        "upper",
-        "substring",
-        "substr",
-        "length",
-        "hex",
-        "unhex",
-        "tuple",
+        "abs", "modulo", "moduloorzero", "positivemodulo", "intdiv", "intdivorzero",
+        "plus", "minus", "multiply",
+        "bitand", "bitor", "bitxor", "bitnot", "bitshiftleft", "bitshiftright",
+        "coalesce", "ifnull", "assumenotnull",
+        "concat", "concatwithseparator", "lower", "upper", "substring", "substr", "length", "hex", "unhex", "tuple",
     )
 
     /** Result of classifying how a ClickHouse table should be read with respect to `FINAL`. */
@@ -221,16 +145,35 @@ object DistributedFinal {
 
     /**
      * The `(database, table)` referenced by a `Distributed` [engineFull] definition, resolving `currentDatabase()` to
-     * [database]; null when [engineFull] is malformed or references a cluster macro/expression.
+     * [database]; null when [engineFull] is malformed, leaves the table name empty, or references a macro/expression.
+     *
+     * ClickHouse interprets an explicitly quoted empty database (`''`) as the cluster's default database rather than
+     * the `Distributed` table's own database, so verdicts and sink resolution leave [emptyDatabase] null and fail
+     * closed; callers that conservatively link tables for access-policy propagation (such as catalog spreads) may
+     * supply [emptyDatabase] and set [allowMacroChars] to keep quoted names containing `(`, `)`, `{` or `}`.
      */
-    fun localTarget(database: String, engineFull: String): Pair<String, String>? {
+    fun localTarget(
+        database: String,
+        engineFull: String,
+        emptyDatabase: String? = null,
+        allowMacroChars: Boolean = false,
+    ): Pair<String, String>? {
         val args = arguments(engineFull)?.takeIf { it.size in MIN_LOCAL_ARGS..MAX_ARGS } ?: return null
         val localDb = if (args[1].equals(CURRENT_DATABASE, ignoreCase = true)) {
             database
         } else {
-            unquoteLocalName(args[1]) ?: return null
+            val parsed = unquoteLocalName(
+                args[1],
+                allowEmpty = emptyDatabase != null,
+                allowMacroChars = allowMacroChars,
+            ) ?: return null
+            parsed.ifEmpty { emptyDatabase ?: return null }
         }
-        val localTable = unquoteLocalName(args[2]) ?: return null
+        val localTable = unquoteLocalName(
+            args[2],
+            allowEmpty = false,
+            allowMacroChars = allowMacroChars,
+        ) ?: return null
         return localDb to localTable
     }
 
@@ -241,13 +184,13 @@ object DistributedFinal {
         return args[SHARDING_KEY_INDEX]
     }
 
-    /** Parses top-level arguments of `Distributed(...)`, respecting quotes, escapes, and nested parentheses. */
+    /** Parses top-level arguments of `Distributed(...)`, respecting quotes, escapes, parentheses, and brackets. */
     fun arguments(engineFull: String): List<String>? {
         val trimmed = engineFull.trim()
         if (!trimmed.startsWith(ENGINE_PREFIX)) return null
         val args = mutableListOf<String>()
         val current = StringBuilder()
-        var depth = 0
+        val opens = ArrayDeque<Char>()
         var index = ENGINE_PREFIX.length
         while (index < trimmed.length) {
             val ch = trimmed[index]
@@ -256,32 +199,53 @@ object DistributedFinal {
                 index = end + 1
                 continue
             }
-            when (ch) {
-                '(' -> {
-                    depth++
-                    current.append(ch)
-                }
-                ')' -> {
-                    if (depth == 0) {
-                        val tail = trimmed.substring(index + 1)
-                        if (tail.isNotEmpty() && !tail[0].isWhitespace()) return null
-                        args += current.toString().trim()
-                        return args
-                    }
-                    depth--
-                    current.append(ch)
-                }
-                ',' -> if (depth == 0) {
-                    args += current.toString().trim()
-                    current.clear()
-                } else {
-                    current.append(ch)
-                }
-                else -> current.append(ch)
-            }
+            if (ch == ')' && opens.isEmpty()) return finishArguments(trimmed, index, args, current)
+            if (!appendArgumentChar(ch, opens, args, current)) return null
             index++
         }
         return null
+    }
+
+    private fun appendArgumentChar(
+        ch: Char,
+        opens: ArrayDeque<Char>,
+        args: MutableList<String>,
+        current: StringBuilder,
+    ): Boolean {
+        when (ch) {
+            '(', '[' -> {
+                opens.addLast(ch)
+                current.append(ch)
+            }
+            ']' -> {
+                if (opens.removeLastOrNull() != '[') return false
+                current.append(ch)
+            }
+            ')' -> {
+                if (opens.removeLastOrNull() != '(') return false
+                current.append(ch)
+            }
+            ',' -> if (opens.isEmpty()) {
+                args += current.toString().trim()
+                current.clear()
+            } else {
+                current.append(ch)
+            }
+            else -> current.append(ch)
+        }
+        return true
+    }
+
+    private fun finishArguments(
+        trimmed: String,
+        closeIndex: Int,
+        args: MutableList<String>,
+        current: StringBuilder,
+    ): List<String>? {
+        val tail = trimmed.substring(closeIndex + 1)
+        if (tail.isNotEmpty() && !tail[0].isWhitespace()) return null
+        args += current.toString().trim()
+        return args
     }
 
     /**
@@ -396,7 +360,11 @@ object DistributedFinal {
         return parts
     }
 
-    private fun unquoteLocalName(raw: String): String? {
+    private fun unquoteLocalName(
+        raw: String,
+        allowEmpty: Boolean = false,
+        allowMacroChars: Boolean = false,
+    ): String? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
         if (isQuote(trimmed[0])) {
@@ -406,7 +374,8 @@ object DistributedFinal {
             return null
         }
         val unquoted = unquote(trimmed)
-        if (unquoted.isBlank() || unquoted.any { it in MACRO_CHARS }) return null
+        if (unquoted.isEmpty()) return if (allowEmpty) "" else null
+        if (unquoted.isBlank() || (!allowMacroChars && unquoted.any { it in MACRO_CHARS })) return null
         return unquoted
     }
 
@@ -426,10 +395,12 @@ object DistributedFinal {
             out?.append(ch)
             when {
                 ch == '\\' && i + 1 < text.length -> {
-                    out?.append(text[++i])
+                    i++
+                    out?.append(text[i])
                 }
                 ch == quote && i + 1 < text.length && text[i + 1] == quote -> {
-                    out?.append(text[++i])
+                    i++
+                    out?.append(text[i])
                 }
                 ch == quote -> return i
             }
@@ -442,7 +413,23 @@ object DistributedFinal {
         if (text.length < 2 || !isQuote(text.first()) || text.last() != text.first()) return text
         val quote = text.first()
         val inner = text.substring(1, text.length - 1)
-        return inner.replace("$quote$quote", "$quote").replace("\\$quote", "$quote")
+        val result = StringBuilder(inner.length)
+        var i = 0
+        while (i < inner.length) {
+            val ch = inner[i]
+            when {
+                ch == '\\' && i + 1 < inner.length -> {
+                    result.append(inner[++i])
+                }
+                ch == quote && i + 1 < inner.length && inner[i + 1] == quote -> {
+                    result.append(quote)
+                    i++
+                }
+                else -> result.append(ch)
+            }
+            i++
+        }
+        return result.toString()
     }
 
     private class ParsedShardingKey(val columns: List<String>)
