@@ -54,7 +54,9 @@ export interface ServiceRouteOptions extends RequestOptions {
    * The request id (`Wow-Request-Id`): a retry with the same one passes the
    * same id to the route handler (`RouteCall.requestId`). When absent, the
    * client generates one (`newRequestId`), which a failure carries
-   * (`requestIdOf`).
+   * (`requestIdOf`). Over HTTP it must be non-empty printable ASCII
+   * (`0x20..0x7E`) with no space at either end; any other value is refused
+   * with a {@link WowRequestError} before anything is sent.
    */
   readonly requestId?: string;
 }

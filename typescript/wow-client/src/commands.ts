@@ -136,7 +136,10 @@ export interface CommandRequest extends Omit<RequestOptions, 'scope'> {
    * client generates one ({@link newRequestId}), which a failure carries
    * ({@link requestIdOf}). A request sent again without one is another
    * request: for an application-level retry, set it (or keep the one the
-   * failure carries) and send that request again.
+   * failure carries) and send that request again. Over HTTP it must be
+   * non-empty printable ASCII (`0x20..0x7E`) with no space at either end; any
+   * other value is refused with a {@link WowRequestError} before anything is
+   * sent.
    */
   readonly requestId?: string;
   /** The version the aggregate must be at (`If-Match`). */
