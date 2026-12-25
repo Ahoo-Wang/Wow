@@ -168,16 +168,33 @@ export function validateFilterExpression(
       return;
     }
     if (op === FilterOperator.SEARCH) {
-      if (node.fields !== undefined) {
-        if (!Array.isArray(node.fields)) {
-          issues.push('Filter "search" "fields" must be an array of strings.');
-          return;
+      if (node.fields !== undefined && !Array.isArray(node.fields)) {
+        issues.push('Filter "search" "fields" must be an array of strings.');
+        return;
+      }
+      const named = Array.isArray(node.fields)
+        ? node.fields.filter(
+            (f): f is string => typeof f === 'string' && f.trim() !== '',
+          )
+        : [];
+      if (named.length === 0) {
+        // Model-wide search covers every field indexed on the store, so any
+        // non-comparable or masked field in the descriptor rules it out.
+        const hasIncomparable =
+          descriptor.fields.some(
+            entry =>
+              !isSensitivityComparable(entry.sensitivity) ||
+              lookup.isMasked(entry.path, entry.scope),
+          ) || (descriptor.access?.maskedColumns?.length ?? 0) > 0;
+        if (hasIncomparable) {
+          issues.push(
+            'Model-wide search is unavailable because the model contains protected or masked fields; name searchable fields explicitly.',
+          );
         }
-        for (const f of node.fields) {
-          if (typeof f === 'string' && f.trim() !== '') {
-            checkFilterableField(f, lookup, scope, issues, 'search');
-          }
-        }
+        return;
+      }
+      for (const f of named) {
+        checkFilterableField(f, lookup, scope, issues, 'search');
       }
       return;
     }

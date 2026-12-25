@@ -179,6 +179,77 @@ describe('fail-closed sensitivity rule (TB-2)', () => {
     expect(checkAggregatableField('state.sealedCode', lookup)).toContain(
       'cannot be aggregated',
     );
+
+    // Unnamed model-wide search (omitted or empty fields) is refused when the
+    // model has any non-comparable, unknown-level, or masked field.
+    expect(
+      validateFilterExpression(
+        { op: FilterOperator.SEARCH, query: 'Ada' },
+        descriptor,
+        lookup,
+      ),
+    ).toEqual([
+      'Model-wide search is unavailable because the model contains protected or masked fields; name searchable fields explicitly.',
+    ]);
+    expect(
+      validateFilterExpression(
+        { op: FilterOperator.SEARCH, query: 'Ada', fields: [] },
+        descriptor,
+        lookup,
+      ),
+    ).toEqual([
+      'Model-wide search is unavailable because the model contains protected or masked fields; name searchable fields explicitly.',
+    ]);
+
+    // A descriptor with an omitted sensitivity.level on { comparable: true, aggregatable: true }
+    // also fails closed on filter, search, and aggregation.
+    const missingLevelDescriptor = descriptorWith({
+      fields: [
+        field('state.name'),
+        field('state.opaque', {
+          sensitivity: { comparable: true, aggregatable: true } as never,
+        }),
+      ],
+    });
+    const missingLevelLookup = buildFieldLookup(missingLevelDescriptor);
+    expect(
+      validateFilterExpression(
+        { op: FilterOperator.EQ, field: 'state.opaque', value: 'x' },
+        missingLevelDescriptor,
+        missingLevelLookup,
+      ),
+    ).toHaveLength(1);
+    expect(
+      validateFilterExpression(
+        { op: FilterOperator.SEARCH, query: 'Ada' },
+        missingLevelDescriptor,
+        missingLevelLookup,
+      ),
+    ).toHaveLength(1);
+    expect(
+      checkAggregatableField('state.opaque', missingLevelLookup),
+    ).toContain('cannot be aggregated');
+
+    // Unnamed model-wide search is accepted when no described field is protected or masked.
+    const openDescriptor = descriptorWith({
+      fields: [field('state.name')],
+      access: undefined,
+    });
+    const openLookup = buildFieldLookup(openDescriptor);
+    expect(
+      validateFilterExpression(
+        { op: FilterOperator.SEARCH, query: 'Ada' },
+        openDescriptor,
+        openLookup,
+      ),
+    ).toEqual([]);
+    expect(
+      validateFilterExpression(
+        { op: FilterOperator.SEARCH, query: 'Ada', fields: [] },
+        openDescriptor,
+        openLookup,
+      ),
+    ).toEqual([]);
   });
 
   it('refuses aggregation unless aggregatable === true (omitted refuses)', () => {

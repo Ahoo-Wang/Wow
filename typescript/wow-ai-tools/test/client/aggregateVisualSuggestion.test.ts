@@ -705,7 +705,13 @@ describe('#9878 a suggested chart has the filter that ran, or is left out', () =
     ['match-none', { op: 'match-none' }],
     [
       'a search',
-      { op: 'and', operands: [PAID, { op: 'search', query: 'acme' }] },
+      {
+        op: 'and',
+        operands: [
+          PAID,
+          { op: 'search', query: 'acme', fields: ['state.name'] },
+        ],
+      },
     ],
     [
       'an id filter',
@@ -771,7 +777,13 @@ describe('#9878 a suggested chart has the filter that ran, or is left out', () =
     ['or over match-all', { op: 'or', operands: [PAID, { op: 'match-all' }] }],
     [
       'an untranslatable predicate under or',
-      { op: 'or', operands: [PAID, { op: 'search', query: 'acme' }] },
+      {
+        op: 'or',
+        operands: [
+          PAID,
+          { op: 'search', query: 'acme', fields: ['state.name'] },
+        ],
+      },
     ],
   ])('leaves out the chart for %s, and says why', async (_n, filter) => {
     const agg = setupAggTool();

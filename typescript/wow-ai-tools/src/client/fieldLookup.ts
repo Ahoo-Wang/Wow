@@ -48,7 +48,7 @@ export function isConfidentialSensitivity(
 ): boolean {
   return (
     sensitivity !== undefined &&
-    sensitivityLevelOf(sensitivity.level) === SensitivityLevel.CONFIDENTIAL
+    sensitivityLevelOf(sensitivity.level) !== SensitivityLevel.DISPLAY
   );
 }
 
@@ -63,7 +63,7 @@ export function isSensitivityComparable(
   if (sensitivity === undefined) return true;
   return (
     sensitivity.comparable === true &&
-    sensitivityLevelOf(sensitivity.level) !== SensitivityLevel.CONFIDENTIAL
+    sensitivityLevelOf(sensitivity.level) === SensitivityLevel.DISPLAY
   );
 }
 
@@ -78,7 +78,7 @@ export function isSensitivityAggregatable(
   if (sensitivity === undefined) return true;
   return (
     sensitivity.aggregatable === true &&
-    sensitivityLevelOf(sensitivity.level) !== SensitivityLevel.CONFIDENTIAL
+    sensitivityLevelOf(sensitivity.level) === SensitivityLevel.DISPLAY
   );
 }
 

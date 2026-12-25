@@ -487,11 +487,19 @@ function narrowSearch(
   // that); a record's without any looks wherever the model indexes. An
   // empty list names none, as admission, the compiler and the wire read it:
   // only a list that named something can be narrowed to nothing (#5890).
-  // A model-wide search is unavailable when any indexed search field is
-  // non-comparable (including unknown sensitivity levels read as confidential).
+  // A model-wide search covers every indexed field on the store (including
+  // MongoDB's text index where `search.fields` is empty and element fields),
+  // so any non-comparable described field (including unknown sensitivity
+  // levels read as confidential) makes it unavailable, matching server
+  // `hasIncomparableFields`.
   if (!declared || declared.length === 0) {
     if (scope !== undefined) return unavailable();
-    return search.fields.some(name => !searchable(name)) ? unavailable() : next;
+    const hasIncomparable = context.descriptor.fields.some(
+      entry =>
+        describedField(context.descriptor, entry.path, entry.scope)
+          ?.comparable === false,
+    );
+    return hasIncomparable ? unavailable() : next;
   }
   const kept = declared.filter(
     name => search.fields.includes(name) && searchable(name),

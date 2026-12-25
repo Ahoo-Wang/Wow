@@ -543,7 +543,51 @@ describe('fail-closed sensitivity withholding and masking (TB-2)', () => {
       lines.find(e => e.name === 'searchLineMixed')?.operators,
     ).not.toEqual([]);
 
-    // Confirm an unnamed root search remains available when all indexed fields are comparable.
+    // Mongo-style model-wide search (search.fields = []) is still refused when
+    // any described field (root or element) is non-comparable.
+    const mongoSealedDescriptor: QueryModelDescriptor = {
+      ...descriptor,
+      record: {
+        ...descriptor.record,
+        search: {
+          modes: [SearchMode.TERMS],
+          fields: [],
+        },
+      },
+    };
+    const { definition: mongoNarrowed } = narrow(def, mongoSealedDescriptor);
+    expect(
+      mongoNarrowed.fields.find(entry => entry.name === 'searchAll')?.operators,
+    ).toEqual([]);
+
+    // Even when every root field is comparable, a sealed element field still
+    // disables unnamed model-wide search (matching server hasIncomparableFields).
+    const elementOnlySealedDescriptor: QueryModelDescriptor = {
+      ...descriptor,
+      record: {
+        ...descriptor.record,
+        search: {
+          modes: [SearchMode.TERMS],
+          fields: ['warehouse'],
+        },
+      },
+      fields: descriptor.fields.filter(entry => entry.path !== 'secret'),
+    };
+    const { definition: elementSealedNarrowed } = narrow(
+      def,
+      elementOnlySealedDescriptor,
+    );
+    expect(
+      elementSealedNarrowed.fields.find(entry => entry.name === 'searchAll')
+        ?.operators,
+    ).toEqual([]);
+
+    // Confirm an unnamed root search remains available (both with explicit
+    // search.fields and Mongo-style empty search.fields) when every described
+    // field on the model is comparable.
+    const openFields = descriptor.fields.filter(
+      entry => entry.path !== 'secret' && entry.path !== 'lines.secret',
+    );
     const openDescriptor: QueryModelDescriptor = {
       ...descriptor,
       record: {
@@ -553,12 +597,28 @@ describe('fail-closed sensitivity withholding and masking (TB-2)', () => {
           fields: ['warehouse'],
         },
       },
+      fields: openFields,
     };
     const { definition: openNarrowed } = narrow(def, openDescriptor);
-    const openSearchAll = openNarrowed.fields.find(
-      entry => entry.name === 'searchAll',
-    );
-    expect(openSearchAll?.operators).not.toEqual([]);
+    expect(
+      openNarrowed.fields.find(entry => entry.name === 'searchAll')?.operators,
+    ).not.toEqual([]);
+
+    const openMongoDescriptor: QueryModelDescriptor = {
+      ...openDescriptor,
+      record: {
+        ...openDescriptor.record,
+        search: {
+          modes: [SearchMode.TERMS],
+          fields: [],
+        },
+      },
+    };
+    const { definition: openMongoNarrowed } = narrow(def, openMongoDescriptor);
+    expect(
+      openMongoNarrowed.fields.find(entry => entry.name === 'searchAll')
+        ?.operators,
+    ).not.toEqual([]);
   });
 });
 
