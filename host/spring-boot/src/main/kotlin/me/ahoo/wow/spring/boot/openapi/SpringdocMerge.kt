@@ -15,9 +15,11 @@ package me.ahoo.wow.spring.boot.openapi
 
 import io.swagger.v3.oas.models.Components
 import io.swagger.v3.oas.models.OpenAPI
+import io.swagger.v3.oas.models.Operation
 import io.swagger.v3.oas.models.PathItem
 import io.swagger.v3.oas.models.Paths
 import io.swagger.v3.oas.models.SpecVersion
+import io.swagger.v3.oas.models.parameters.Parameter
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.manifest.RouteTemplate
 
@@ -62,23 +64,123 @@ internal object SpringdocMerge {
         }
     }
 
+    @OptIn(InternalWowApi::class)
     private fun mergePaths(target: OpenAPI, wow: OpenAPI, conflicts: MutableList<String>) {
         val paths = target.paths ?: Paths().also { target.paths = it }
         val routes = paths.flatMap { (path, item) -> item.readOperationsMap().keys.map { route(path, it) } }.toSet()
+        val byPosition = LinkedHashMap<String, String>(paths.size * 2)
+        paths.keys.forEach { path -> byPosition.putIfAbsent(RouteTemplate(path).positionForm, path) }
         wow.paths.orEmpty().forEach { (path, item) ->
             val clashes = item.readOperationsMap().keys.filter { route(path, it) in routes }
             if (clashes.isNotEmpty()) {
                 conflicts += clashes.joinToString(", ") { "$it $path is a route of both" }
                 return@forEach
             }
-            val existing = paths[path]
-            if (existing == null) {
+            val position = RouteTemplate(path).positionForm
+            val targetPath = if (paths.containsKey(path)) path else byPosition[position]
+            if (targetPath == null) {
                 paths.addPathItem(path, item)
+                byPosition[position] = path
             } else {
-                item.readOperationsMap().forEach { (method, operation) -> existing.operation(method, operation) }
+                val existing = paths.getValue(targetPath)
+                val renames = positionalRenames(path, targetPath)
+                val pathLevel = item.parameters.orEmpty()
+                item.readOperationsMap().forEach { (method, operation) ->
+                    val merged = renamePathParameters(operation, pathLevel, renames, wow.components?.parameters)
+                    existing.operation(method, merged)
+                }
             }
         }
     }
+
+    @OptIn(InternalWowApi::class)
+    private fun positionalRenames(fromPath: String, toPath: String): Map<String, String> {
+        if (fromPath == toPath) return emptyMap()
+        return RouteTemplate(fromPath).variables
+            .zip(RouteTemplate(toPath).variables)
+            .filter { (from, to) -> from != to }
+            .toMap()
+    }
+
+    private fun renamePathParameters(
+        operation: Operation,
+        pathLevel: List<Parameter>,
+        renames: Map<String, String>,
+        wowParameters: Map<String, Parameter>?,
+    ): Operation {
+        if (renames.isEmpty() && pathLevel.isEmpty()) return operation
+        val updated = operation.parameters?.map { param ->
+            renameParameter(param, renames, wowParameters)
+        }?.toMutableList() ?: mutableListOf()
+        if (pathLevel.isNotEmpty()) {
+            val existingKeys = updated.mapNotNull { parameterKey(it, wowParameters) }.toMutableSet()
+            pathLevel.forEach { param ->
+                val renamed = renameParameter(param, renames, wowParameters)
+                val key = parameterKey(renamed, wowParameters)
+                if (key == null || existingKeys.add(key)) {
+                    updated += renamed
+                }
+            }
+        }
+        if (updated.isNotEmpty()) {
+            operation.parameters = updated
+        }
+        return operation
+    }
+
+    private fun renameParameter(
+        parameter: Parameter,
+        renames: Map<String, String>,
+        wowParameters: Map<String, Parameter>?,
+    ): Parameter {
+        if (renames.isEmpty()) return parameter
+        val ref = parameter.`$ref`
+        if (ref != null) {
+            val targetName = ref.removePrefix(PARAMETERS_REF_PREFIX).takeIf { it != ref } ?: return parameter
+            val resolved = wowParameters?.get(targetName) ?: return parameter
+            if (resolved.`in` != PATH_IN) return parameter
+            val renamed = renames[resolved.name] ?: return parameter
+            return copyParameter(resolved, renamed)
+        }
+        if (parameter.`in` == PATH_IN) {
+            val renamed = renames[parameter.name]
+            if (renamed != null) {
+                return copyParameter(parameter, renamed)
+            }
+        }
+        return parameter
+    }
+
+    private fun parameterKey(parameter: Parameter, wowParameters: Map<String, Parameter>?): Pair<String, String>? {
+        val target = parameter.`$ref`
+            ?.removePrefix(PARAMETERS_REF_PREFIX)
+            ?.takeIf { it != parameter.`$ref` }
+            ?.let { wowParameters?.get(it) }
+            ?: parameter
+        val name = target.name ?: return null
+        val location = target.`in` ?: return null
+        return location to name
+    }
+
+    private fun copyParameter(source: Parameter, newName: String): Parameter = Parameter().apply {
+        name = newName
+        `in` = source.`in`
+        description = source.description
+        required = source.required
+        deprecated = source.deprecated
+        allowEmptyValue = source.allowEmptyValue
+        style = source.style
+        explode = source.explode
+        allowReserved = source.allowReserved
+        schema = source.schema
+        examples = source.examples
+        example = source.example
+        content = source.content
+        extensions = source.extensions?.let { LinkedHashMap(it) }
+    }
+
+    private const val PARAMETERS_REF_PREFIX = "#/components/parameters/"
+    private const val PATH_IN = "path"
 
     /** A route: [method] and [path] with its variables unnamed and regex constraints erased, as OpenAPI compares them. */
     @OptIn(InternalWowApi::class)

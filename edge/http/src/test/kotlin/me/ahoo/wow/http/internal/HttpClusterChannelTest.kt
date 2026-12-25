@@ -79,16 +79,17 @@ class HttpClusterChannelTest {
         ),
     )
     private val client = InternalHttp.client()
-    private val channel = HttpClusterChannel(client)
+    private val channel = HttpClusterChannel.pooled()
 
     @AfterEach
     fun close() {
         release.complete(Unit)
+        channel.close()
         server.close()
     }
 
     @Test
-    fun `a forward is answered with the owner's reply over HTTP2`(): Unit = runBlocking {
+    fun `a forward is answered with the owner's reply over HTTP 1_1 keep-alive`(): Unit = runBlocking {
         val request = forwardCommand()
         val reply = channel.forward(server.address, request)
         reply.result.assert().isEqualTo(committed("c-1"))
@@ -96,7 +97,7 @@ class HttpClusterChannelTest {
         received.assert().containsExactly(request)
 
         channel.forward(server.address, forwardCommand("c-2")).result!!.commandId.assert().isEqualTo("c-2")
-        server.versions.assert().containsOnly("HTTP/2.0")
+        server.versions.assert().containsOnly("HTTP/1.1")
     }
 
     @Test
@@ -105,21 +106,21 @@ class HttpClusterChannelTest {
         InternalServer(internalRoutes(bank, {}), host = "::1").use { owner ->
             owner.address.assert().startsWith("[::1]:")
             channel.forward(owner.address, forwardCommand()).result!!.commandId.assert().isEqualTo("c-1")
-            owner.versions.assert().containsOnly("HTTP/2.0")
+            owner.versions.assert().containsOnly("HTTP/1.1")
         }
     }
 
     @Test
-    fun `connect opens the HTTP2 connection a forward then uses, once for any number of callers`(): Unit =
+    fun `connect opens the keep-alive connection a forward then uses, once for any number of callers`(): Unit =
         runBlocking {
             coroutineScope { repeat(4) { launch { channel.connect(server.address) } } }
             channel.connect(server.address)
-            // One request opened and upgraded the connection; the forward is the next one on it.
+            // One HEAD probe opened the connection; the forward reuses it.
             server.versions.assert().hasSize(1)
             received.assert().isEmpty()
             channel.forward(server.address, forwardCommand()).result!!.commandId.assert().isEqualTo("c-1")
             server.versions.assert().hasSize(2)
-            server.versions.last().assert().isEqualTo("HTTP/2.0")
+            server.versions.last().assert().isEqualTo("HTTP/1.1")
         }
 
     @Test
@@ -159,15 +160,6 @@ class HttpClusterChannelTest {
             it.versions.assert().hasSize(1)
         }
     }
-
-    @Test
-    fun `a server that takes no body on an upgrade request fails the forward that opens a connection`(): Unit =
-        runBlocking {
-            InternalServer(internalRoutes(bank, {}), upgradeBody = 0).use { strict ->
-                failsWith<ClusterChannelException> { channel.forward(strict.address, forwardCommand()) }
-                    .message.assert().contains("413")
-            }
-        }
 
     @Test
     fun `a forward with fields this version does not know is read (D48)`(): Unit = runBlocking {
@@ -315,12 +307,13 @@ class HttpClusterChannelTest {
 
     @Test
     fun `a forward the owner does not answer fails by itself, its grace after its deadline`(): Unit = runBlocking {
-        val graced = HttpClusterChannel(client, answerGrace = 300.milliseconds)
-        graced.answerGrace.assert().isEqualTo(300.milliseconds)
-        val started = System.currentTimeMillis()
-        val request = forwardCommand(context = "slow", deadline = started + 200)
-        failsWith<ClusterChannelException> { graced.forward(server.address, request) }.unsent.assert().isFalse()
-        (System.currentTimeMillis() - started).assert().isGreaterThanOrEqualTo(500L)
+        HttpClusterChannel.pooled(answerGrace = 300.milliseconds).use { graced ->
+            graced.answerGrace.assert().isEqualTo(300.milliseconds)
+            val started = System.currentTimeMillis()
+            val request = forwardCommand(context = "slow", deadline = started + 200)
+            failsWith<ClusterChannelException> { graced.forward(server.address, request) }.unsent.assert().isFalse()
+            (System.currentTimeMillis() - started).assert().isGreaterThanOrEqualTo(500L)
+        }
     }
 
     @Test
@@ -339,7 +332,7 @@ class HttpClusterChannelTest {
     }
 
     @Test
-    fun `a parked notification is delivered over HTTP2 and answered 204`(): Unit = runBlocking {
+    fun `a parked notification is delivered over HTTP 1_1 and answered 204`(): Unit = runBlocking {
         val notification = ParkedNotification(
             subscription = SubscriptionId(TEST_CONTEXT, "OrderSaga.onOrderPlaced"),
             ref = ref("o-1"),
@@ -347,7 +340,7 @@ class HttpClusterChannelTest {
         )
         channel.notifyParked(server.address, notification)
         parked.assert().containsExactly(notification)
-        server.versions.assert().containsOnly("HTTP/2.0")
+        server.versions.assert().containsOnly("HTTP/1.1")
 
         // Unknown future fields are ignored leniently (#8637).
         val extended = String(ClusterCodec.encode(notification)).replaceFirst("{", """{"futureFlag":true,""")
@@ -377,12 +370,13 @@ class HttpClusterChannelTest {
 
             // Service guard: wrong service -> 403 -> unsent ClusterChannelException.
             InternalServer(internalRoutes(bank, {}, service = "sales-service")).use { guarded ->
-                val wrongService = HttpClusterChannel(client, service = "other-service")
-                val refused = failsWith<ClusterChannelException> {
-                    wrongService.notifyParked(guarded.address, notification)
+                HttpClusterChannel.pooled(service = "other-service").use { wrongService ->
+                    val refused = failsWith<ClusterChannelException> {
+                        wrongService.notifyParked(guarded.address, notification)
+                    }
+                    refused.unsent.assert().isTrue()
+                    refused.message.assert().contains("403")
                 }
-                refused.unsent.assert().isTrue()
-                refused.message.assert().contains("403")
             }
 
             // Older peer without /wow/internal/parked -> 404 -> unsent ClusterChannelException.

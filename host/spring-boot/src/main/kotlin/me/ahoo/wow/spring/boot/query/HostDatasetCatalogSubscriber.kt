@@ -15,14 +15,8 @@ package me.ahoo.wow.spring.boot.query
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -50,6 +44,7 @@ import java.time.Clock
 class HostDatasetCatalogSubscriber internal constructor(
     private val datasets: QueryDatasets,
     private val options: HostDatasetCatalogOptions,
+    private val launch: (loop: String, round: suspend () -> Boolean) -> Job,
     private val client: CatalogFeedClient = HttpCatalogFeedClient(options),
     private val clock: Clock = Clock.systemUTC(),
 ) : SmartLifecycle, AutoCloseable {
@@ -73,7 +68,6 @@ class HostDatasetCatalogSubscriber internal constructor(
     private val syncMutex = Mutex()
     private var cursor: Long = 0L
     private var lastFullSync: Long = 0L
-    private var scope: CoroutineScope? = null
     private var job: Job? = null
 
     @Volatile
@@ -413,19 +407,16 @@ class HostDatasetCatalogSubscriber internal constructor(
 
     override fun start() {
         runBlocking { initialSync() }
-        val started = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        scope = started
-        job = started.launch {
-            while (isActive) {
-                delay(options.pollInterval.toMillis())
-                pollOnce()
-            }
+        job = launch(WORKER) {
+            delay(options.pollInterval.toMillis())
+            pollOnce()
+            true
         }
     }
 
     override fun stop() {
         val activeJob = job
-        scope?.cancel()
+        activeJob?.cancel()
         runCatching { (client as? AutoCloseable)?.close() }
         if (activeJob != null) {
             runBlocking {
@@ -434,7 +425,6 @@ class HostDatasetCatalogSubscriber internal constructor(
                 }
             }
         }
-        scope = null
         job = null
     }
 
@@ -455,6 +445,7 @@ class HostDatasetCatalogSubscriber internal constructor(
         /** Why a dataset whose publication this node could not read is unavailable (#10158). */
         const val UNREADABLE_PUBLICATION: String = "this node cannot read its publication"
 
+        internal const val WORKER: String = "dataset catalog"
         private const val STOP_JOIN_TIMEOUT_MS: Long = 1_000L
 
         private val logger = KotlinLogging.logger {}

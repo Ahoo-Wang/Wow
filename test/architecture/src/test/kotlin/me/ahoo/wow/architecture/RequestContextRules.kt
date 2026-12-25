@@ -64,8 +64,6 @@ object RequestContextRules {
             "one batch of signals, of many commands",
         "$HOST/http/PeerDiscoveries.kt collectLate: launch" to "one lookup of DNS, shared by every caller",
         "$HOST/http/PeerDiscoveries.kt lookUp: async" to "one lookup of DNS, shared by every caller",
-        "$HOST/query/HostDatasetCatalogSubscriber.kt start: launch" to "the node's own loop",
-        "$HOST/transport/SinkAutoConfiguration.kt start: launch" to "the node's own loop",
         "$CATALOG/CatalogInserterWatcher.kt start: launch" to "the node's own loop",
         "$CATALOG/CatalogWatcher.kt start: launch" to "the node's own loop",
         "$CATALOG/DatasetPublicationWatcher.kt start: launch" to "the node's own loop",

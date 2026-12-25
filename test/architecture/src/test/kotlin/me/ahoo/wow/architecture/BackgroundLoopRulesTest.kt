@@ -42,8 +42,11 @@ class BackgroundLoopRulesTest {
     }
 
     @Test
-    fun `a background loop written as a while should be caught, a bounded one and a comment not`(@TempDir root: File) {
-        File(root, "${ArchitectureRules.RUNTIME.dir}/src/main/kotlin/me/ahoo/wow/runtime/New.kt").apply {
+    fun `a background loop written as a while should be caught in runtime, a bounded one and a comment not`(
+        @TempDir root: File,
+    ) {
+        val runtimeFile = "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/New.kt"
+        File(root, runtimeFile).apply {
             parentFile.mkdirs()
             writeText(
                 """
@@ -63,8 +66,38 @@ class BackgroundLoopRulesTest {
                 """.trimIndent(),
             )
         }
-        BackgroundLoopRules.unboundedLoops(root).assert().containsExactly("New.kt:4: start")
-        BackgroundLoopRules.unhandledScopes(root).assert().containsExactly("New.kt:11")
+        BackgroundLoopRules.unboundedLoops(root).assert().containsExactly("$runtimeFile:4: start")
+        BackgroundLoopRules.unhandledScopes(root).assert().containsExactly("$runtimeFile:11")
+    }
+
+    @Test
+    fun `unhandled scopes and unbounded loops in host and edge should be caught, multi-line contextOf allowed`(
+        @TempDir root: File,
+    ) {
+        val hostFile = "host/spring-boot/src/main/kotlin/me/ahoo/wow/spring/boot/NewHostLoop.kt"
+        val edgeFile = "edge/http/src/main/kotlin/me/ahoo/wow/http/NewEdgeLoop.kt"
+        File(root, hostFile).apply {
+            parentFile.mkdirs()
+            writeText(
+                """
+                class NewHostLoop {
+                    val ok = CoroutineScope(
+                        SupervisorJob() + fatals.contextOf(Component.NODE, "ok"),
+                    )
+                    val bad = CoroutineScope(Dispatchers.IO)
+                    fun poll() {
+                        while (true) {}
+                    }
+                }
+                """.trimIndent(),
+            )
+        }
+        File(root, edgeFile).apply {
+            parentFile.mkdirs()
+            writeText("class NewEdgeLoop { val bad = CoroutineScope(Dispatchers.Default) }\n")
+        }
+        BackgroundLoopRules.unboundedLoops(root).assert().containsExactly("$hostFile:7: poll")
+        BackgroundLoopRules.unhandledScopes(root).assert().containsExactly("$edgeFile:1", "$hostFile:5")
     }
 
     private companion object {

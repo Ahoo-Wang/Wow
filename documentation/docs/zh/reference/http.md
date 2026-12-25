@@ -268,6 +268,6 @@ fun catalogProblems(): ProblemMapper = ProblemMapper { failure ->
 - **顺序。** 按 bean 的顺序（`@Order`）询问映射器，先问失败本身，再依次问它的每个 cause；第一个给出 problem 的映射器作答。抛出异常的映射器被跳过，它的异常写进日志。
 - **检查。** 映射出的 problem 如果用了框架保留的错误码（`wow.*`），状态不是 4xx 或 5xx 或者是 401（只有认证能回答 401），或者带着命令的结果，就不采用：失败回答为不说明原因的 500，映射器和错误码记一次日志。映射出的错误码的状态仍由 `wow.http.errors.[<code>].status` 决定。
 - **目录。** 在上下文里用 `@ErrorCode` 声明映射出的错误码，或写进服务路由的 `errors`，让客户端和 Manifest 知道它。哪里都没列出的错误码照样作答，并警告一次。
-- **日志。** 映射出的 5xx 连同失败记为警告，映射出的 4xx 记为 debug。
+- **日志。** 映射出的 5xx 连同脱敏后的异常（保留异常类名与调用栈，不含原始异常消息文本）记为警告，映射出的 4xx 记为 debug；未预期异常与存储异常同样采用无值日志。
 
 problem 的消息就是它的 `detail`，调用方会读到：不要在里面写调用方不该看到的东西。映射器可以把请求违反的字段列为 problem 的 `violations`（`WowProblemException(…, violations = listOf(Violation.of(path, code, message)))`），形状与命令的相同。

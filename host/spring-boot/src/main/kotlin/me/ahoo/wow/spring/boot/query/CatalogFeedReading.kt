@@ -91,7 +91,7 @@ internal object CatalogFeedReading {
             else -> WowJson.mapper.treeToValue(publication, CatalogDatasetPublications.Descriptor::class.java)
         }
     } catch (unreadable: JacksonException) {
-        unreadable.toString()
+        parseFailureReason(unreadable)
     }
 
     /** Whether a list at any depth of [node] holds `null`, which the catalog never writes and no descriptor reads. */
@@ -99,4 +99,22 @@ internal object CatalogFeedReading {
         node.isArray && node.any { it.isNull } || node.isContainer && node.any(::holdsNullItem)
 
     private const val DATASETS = "datasets"
+}
+
+/**
+ * Value-free parse failure diagnostic: names only the exception class and, when a [JacksonException] carries a known
+ * token stream location, the line/column or offset — never raw parser messages or payload snippets.
+ */
+internal fun parseFailureReason(failure: Throwable): String {
+    val name = failure.javaClass.name
+    val location = (failure as? JacksonException)?.location?.takeIf {
+        it.lineNr > 0 || it.columnNr > 0 || it.byteOffset >= 0L || it.charOffset >= 0L
+    } ?: return name
+    val position = when {
+        location.lineNr > 0 && location.columnNr > 0 -> "line ${location.lineNr}, column ${location.columnNr}"
+        location.lineNr > 0 -> "line ${location.lineNr}"
+        location.byteOffset >= 0L -> "byte offset ${location.byteOffset}"
+        else -> "char offset ${location.charOffset}"
+    }
+    return "$name at $position"
 }

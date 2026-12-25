@@ -502,6 +502,102 @@ class ConsoleViewStoreRoutesTest {
         }
     }
 
+    @Test
+    fun `relay attaches security headers on normal and refused responses`() {
+        val captured = AtomicReference<Captured>()
+        withUpstream(captured) { upstreamPort ->
+            startConsoleRelay(
+                "wow.console.view-store.enabled" to true,
+                "wow.console.view-store.upstream-url" to "http://127.0.0.1:$upstreamPort/",
+            ).use { server ->
+                val client = HttpClient.newHttpClient()
+                val ok = client.send(postQueryRequest(server.http.base), HttpResponse.BodyHandlers.ofString())
+                ok.statusCode().assert().isEqualTo(OK)
+                ok.headers().firstValue("x-content-type-options").orElse(null).assert().isEqualTo("nosniff")
+                ok.headers().firstValue("referrer-policy").orElse(null).assert().isEqualTo("no-referrer")
+
+                listOf("Wow-Service" to FORBIDDEN, "Wow-Wiat" to BAD_REQUEST).forEach { (header, expectedStatus) ->
+                    val refused = client.send(
+                        HttpRequest.newBuilder(URI.create("${server.http.base}/view-store/view/v-2"))
+                            .GET().header(header, "x").build(),
+                        HttpResponse.BodyHandlers.ofString(),
+                    )
+                    refused.statusCode().assert().describedAs(header).isEqualTo(expectedStatus)
+                    refused.headers().firstValue("x-content-type-options").orElse(null)
+                        .assert().describedAs(header).isEqualTo("nosniff")
+                    refused.headers().firstValue("referrer-policy").orElse(null)
+                        .assert().describedAs(header).isEqualTo("no-referrer")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `relay propagates fatal JVM errors instead of translating to 502`() {
+        val req = stubRelayRequest()
+        val oomWebClient = WebClient.builder()
+            .exchangeFunction { reactor.core.publisher.Mono.error(OutOfMemoryError("relay-oom")) }
+            .build()
+        val fatal = assertThrows<OutOfMemoryError> {
+            ViewStoreRelay("http://view-store.internal:8086", oomWebClient)
+                .forward(req).block(Duration.ofSeconds(5))
+        }
+        fatal.message.assert().isEqualTo("relay-oom")
+
+        // Control: IOException still translates to 502.
+        val ioWebClient = WebClient.builder()
+            .exchangeFunction { reactor.core.publisher.Mono.error(java.io.IOException("down")) }
+            .build()
+        val control = ViewStoreRelay("http://view-store.internal:8086", ioWebClient)
+            .forward(req).block(Duration.ofSeconds(5))!!
+        control.statusCode().value().assert().isEqualTo(BAD_GATEWAY)
+    }
+
+    private fun stubRelayRequest() = org.springframework.web.reactive.function.server.ServerRequest.from(
+        org.springframework.web.reactive.function.server.ServerRequest.create(
+            org.springframework.web.server.adapter.DefaultServerWebExchange(
+                object : org.springframework.http.server.reactive.AbstractServerHttpRequest(
+                    org.springframework.http.HttpMethod.GET,
+                    URI.create("http://localhost/view-store/views/v-1"),
+                    null,
+                    HttpHeaders.EMPTY,
+                ) {
+                    override fun getBody() =
+                        reactor.core.publisher.Flux.empty<org.springframework.core.io.buffer.DataBuffer>()
+
+                    override fun initCookies() =
+                        org.springframework.util.LinkedMultiValueMap<String, org.springframework.http.HttpCookie>()
+
+                    override fun initSslInfo() = null
+                    override fun <T : Any> getNativeRequest(): T = throw UnsupportedOperationException()
+                },
+                object : org.springframework.http.server.reactive.AbstractServerHttpResponse(
+                    org.springframework.core.io.buffer.DefaultDataBufferFactory.sharedInstance,
+                ) {
+                    override fun <T : Any> getNativeResponse(): T = throw UnsupportedOperationException()
+
+                    override fun writeWithInternal(
+                        body: org.reactivestreams.Publisher<out org.springframework.core.io.buffer.DataBuffer>,
+                    ) = reactor.core.publisher.Mono.empty<Void>()
+
+                    override fun writeAndFlushWithInternal(
+                        body: org.reactivestreams.Publisher<
+                            out org.reactivestreams.Publisher<out org.springframework.core.io.buffer.DataBuffer>,
+                            >,
+                    ) = reactor.core.publisher.Mono.empty<Void>()
+
+                    override fun applyStatusCode() = Unit
+                    override fun applyHeaders() = Unit
+                    override fun applyCookies() = Unit
+                },
+                org.springframework.web.server.session.DefaultWebSessionManager(),
+                org.springframework.http.codec.ServerCodecConfigurer.create(),
+                org.springframework.web.server.i18n.AcceptHeaderLocaleContextResolver(),
+            ),
+            emptyList(),
+        ),
+    ).build()
+
     private fun withUpstream(captured: AtomicReference<Captured>, block: (Int) -> Unit) {
         val upstream = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         upstream.createContext("/") { exchange ->

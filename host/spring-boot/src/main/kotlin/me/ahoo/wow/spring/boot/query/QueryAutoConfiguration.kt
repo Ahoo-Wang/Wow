@@ -533,10 +533,12 @@ class QueryAutoConfiguration {
         fun wowDatasetCatalogSubscriber(
             datasets: QueryDatasets,
             properties: QueryProperties,
+            node: ServiceNode,
             @Suppress("UnusedParameter") engine: QueryEngine,
         ): HostDatasetCatalogSubscriber = HostDatasetCatalogSubscriber(
             datasets = datasets,
             options = HostDatasetCatalogOptions.from(properties.dataset),
+            launch = node::launchWorker,
         )
 
         /**

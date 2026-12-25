@@ -92,10 +92,9 @@ object InternalHttp {
      * The streams the internal port takes on one HTTP/2 connection at a time, which it advertises
      * (`SETTINGS_MAX_CONCURRENT_STREAMS`, Netty's default made explicit). The JDK [client] neither queues a request
      * past a peer's limit nor opens another connection for it: it fails the request, unsent, with
-     * `IOException: too many concurrent streams` (JDK 21 and 25 alike). So the node's senders on one connection keep
-     * within it between them: its [HttpSignalSender] sends at most [HttpSignalSenderOptions.DEFAULT_CONCURRENCY]
-     * requests to a node at a time, and its [HttpClusterChannel] keeps the rest ([HttpClusterChannel.DEFAULT_STREAMS]),
-     * a forward past them waiting for a stream.
+     * `IOException: too many concurrent streams` (JDK 21 and 25 alike). [HttpSignalSender] sends at most
+     * [HttpSignalSenderOptions.DEFAULT_CONCURRENCY] concurrent requests per origin on that connection and retries
+     * transient stream-limit refusals ([isStreamLimit]).
      */
     const val MAX_CONCURRENT_STREAMS: Int = 100
 
@@ -111,10 +110,9 @@ object InternalHttp {
     val ANSWER_GRACE: Duration = 2.seconds
 
     /**
-     * A JDK [HttpClient] for the internal port: HTTP/2, which over cleartext it reaches by upgrading the first request
-     * of a connection from HTTP/1.1 (h2c), then multiplexes on that connection, at most [MAX_CONCURRENT_STREAMS]
-     * requests at a time. One client keeps one connection per peer, so a node shares it between its
-     * [HttpClusterChannel] and its [HttpSignalSender].
+     * A JDK [HttpClient] for the internal port's [HttpSignalSender]: HTTP/2, which over cleartext it reaches by
+     * upgrading the first request of a connection from HTTP/1.1 (h2c), then multiplexes on that connection, at most
+     * [MAX_CONCURRENT_STREAMS] requests at a time.
      */
     fun client(connectTimeout: Duration = DEFAULT_CONNECT_TIMEOUT): HttpClient = HttpClient.newBuilder()
         .version(HttpClient.Version.HTTP_2)

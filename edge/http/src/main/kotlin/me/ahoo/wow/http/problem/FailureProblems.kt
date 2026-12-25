@@ -26,6 +26,7 @@ import me.ahoo.wow.spi.RepeatedWarnings
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.causesOf
+import me.ahoo.wow.spi.redacted
 import org.springframework.core.codec.CodecException
 import org.springframework.http.HttpStatus
 import org.springframework.web.bind.annotation.RequestBody
@@ -138,14 +139,14 @@ class FailureProblems(
     private fun relayed(failure: WowProblemException, context: String?, log: Boolean): Problem {
         if (!isPeerRefusal(failure)) return statuses.problemOf(failure, context)
         if (log) {
-            logger.error(failure) { "A peer refused this service (HTTP ${failure.status} ${failure.code})." }
+            logger.error(failure.redacted()) { "A peer refused this service (HTTP ${failure.status} ${failure.code})." }
         }
         return Problem.ofStatus(HttpStatus.BAD_GATEWAY, PEER_REFUSED)
     }
 
     /** The problem of a request whose connection closed before it was answered, which no one reads. */
     private fun closed(failure: AbortedException): Problem {
-        logger.debug { "A request's connection closed before it was answered: ${failure.message}" }
+        logger.debug { "A request's connection closed before it was answered (${failure.javaClass.name})." }
         return Problem.ofStatus(HttpStatus.BAD_REQUEST, "The connection closed before the request was answered.")
     }
 
@@ -170,7 +171,7 @@ class FailureProblems(
 
     private fun unavailable(failure: Throwable, context: String?): Problem? {
         causesOf(failure).firstOrNull { it is StorageUnavailableException } ?: return null
-        logger.warn(failure) { "A request failed: a store is unavailable." }
+        logger.warn(failure.redacted()) { "A request failed: a store is unavailable." }
         val retryAfter = storageBusyRetryAfter(failure)
         val problem = statuses.problemOf(FrameworkCodes.STORAGE_UNAVAILABLE, STORAGE_UNAVAILABLE, context)
         return retryAfter?.let { problem.copyWith(retryAfter = it) } ?: problem
@@ -204,11 +205,13 @@ class FailureProblems(
     /**
      * Logs a failing [mapper] under the same rule as node extensions (#8180, #8175): value-free at WARN (naming the
      * mapper class, failure class and throwing frame, never a message) at most once a minute per mapper class
-     * ([RepeatedWarnings]), and the throwable in full at DEBUG for an operator who enables it.
+     * ([RepeatedWarnings]), and the redacted throwable at DEBUG for an operator who enables it.
      */
     private fun warnMapper(mapper: ProblemMapper, broken: Throwable) {
         val type = mapper.javaClass
-        logger.debug(broken) { "The problem mapper ${type.name} failed; the failure is answered without it." }
+        logger.debug(
+            broken.redacted()
+        ) { "The problem mapper ${type.name} failed; the failure is answered without it." }
         val held = mapperWarnings.due(type) ?: return
         val frame = broken.stackTrace.firstOrNull()?.let { " at $it" }.orEmpty()
         val since = if (held > 0) " ($held more since the last warning)" else ""
@@ -228,7 +231,7 @@ class FailureProblems(
         val refusal = refusalOf(mapped)
         if (refusal != null) {
             if (refused.first(mapper.javaClass.name to mapped.code)) {
-                logger.error(failure) {
+                logger.error(failure.redacted()) {
                     "The problem mapper ${mapper.javaClass.name} answered ${mapped.code} with status ${mapped.status}, " +
                         "$refusal: the failure is answered as no mapper's."
                 }
@@ -246,9 +249,11 @@ class FailureProblems(
         }
         // The level of the status answered, the host's when it configures one.
         if (problem.status >= SERVER_ERROR) {
-            logger.warn(failure) { "A request failed: answered ${mapped.code} by ${mapper.javaClass.name}." }
+            logger.warn(failure.redacted()) { "A request failed: answered ${mapped.code} by ${mapper.javaClass.name}." }
         } else {
-            logger.debug(failure) { "A request failed: answered ${mapped.code} by ${mapper.javaClass.name}." }
+            logger.debug(
+                failure.redacted()
+            ) { "A request failed: answered ${mapped.code} by ${mapper.javaClass.name}." }
         }
         return problem
     }
@@ -291,7 +296,7 @@ class FailureProblems(
 
         /** The default answer to an unexpected [failure]: a 500 that says nothing of its cause, which is logged. */
         fun unexpected(failure: Throwable): Problem {
-            logger.error(failure) { "A request failed with an unexpected error." }
+            logger.error(failure.redacted()) { "A request failed with an unexpected error." }
             return Problem.ofStatus(HttpStatus.INTERNAL_SERVER_ERROR, "The request failed with an unexpected error.")
         }
 

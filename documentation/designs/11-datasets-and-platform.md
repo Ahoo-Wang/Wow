@@ -38,7 +38,7 @@ flowchart LR
 - **分发**：写明发给谁（应用、上下文、标签，合其一即可）及通道/应用固定版，不动数仓；筛选非权限（须持平台角色）。无固定用当前版；有固定时未固定者跟 `stable`（无则取不到）。固定后发布须提升通道，旧版守不住保护就挪到当前版。
 - **到节点**：目录节点读快照；他服务开 `wow.query.dataset.catalog.*` 订 HTTP 发布流（增量+定期全量轮询），同名默认用本地文件。
 - **两份契约**：目录给节点的 `PublishedDatasetDescriptor` 无关存储，含字段、作用域、策略与后端表名；节点给浏览器仅清单与能力，无表名与访问列。
-- **多服务清单**：BFF（`wow.bff.datasets.*`）合清单改路径，重名取靠前者；未答上的列进 `missing` 且去 `ETag`，全无且无人拒绝答 503，拒调用方者不进 `missing`。
+- **多服务清单**：BFF（`wow.bff.datasets.*`，上游名限 RFC 3986 非保留字符且非 `.`/`..`）合清单改路径，重名取靠前者；未答上的列进 `missing` 且去 `ETag`，全无且无人拒绝答 503，拒调用方者不进 `missing`。
 
 ## 平台的服务
 
@@ -51,7 +51,7 @@ flowchart LR
 | 视图存储 `platform/view-store` | 用视图引擎的应用 | 个人、共享与系统视图，偏好，数据集的措辞，见[它的设计](../../typescript/wow-view-engine/docs/design/view-store-backend.md) |
 | 运维 `platform/ops` | 平台的运维人员 | 汇总各服务停放的条目，把处理发回拥有它的服务，见[订阅](04-subscriptions.md)；各上下文的拓扑 |
 
-带控制台的三个（目录、洞察、运维）共用 `platform/console-kit` 的前端组件与 `platform/console-relay` 的视图存储中继；没接视图存储，视图就存在浏览器里。中继与 BFF 都不判权限，把用户的凭据转给上游去判。中继，与 Spring Boot 宿主按配置装上的 BFF，默认不转本服务自己不信的 `CoSec-Identity`。用 `federatedDatasetBffRoutes` 自己挂的照转，只能放在会改写或去掉这个头的网关后面。
+三座控制台共用 `platform/console-kit` 与 `platform/console-relay` 的视图存储中继；未接时视图留在浏览器。中继与 BFF 都不判权，只转发用户凭据，并共用 `RelayedRequests`（拦内部 `Wow-` 头、正常与拒绝应答均附安全头）与 `IdentityRelaying`（默认不转本服务不信的 `CoSec-Identity`）；手动挂 `federatedDatasetBffRoutes` 照转，须置于改写或去掉该头的网关后。
 
 ## 为什么这样
 

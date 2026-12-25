@@ -25,7 +25,7 @@ Wow 不认证终端用户。登录、令牌、限流、CORS 与对外的 TLS 归
 
 - 公开端口上由谁授权，服务自己配（`CommandAuthorizer`、`ReadAuthorizer`、`ServiceRouteAuthorizer`）；谁能碰整个租户，由解析器说。两样都要写明，不靠默认，见[准则](principles.md)第五条。
 - 执行命令或 `@ServiceRoute` 的 `POST` 必须写明 JSON 类型，没有正文也一样，否则 415。浏览器跨站发请求，不先预检的只有简单类型与没写类型的，防跨站靠的就是这一道。
-- 这一道和三个请求头的 403，只管 Wow 自己的路由。应用另写的路由要自己防跨站；控制器里要了 `Caller` 参数，或过滤器与自定义路由向宿主的 `PublicCallers` 问调用方，身份才照公开端口的规矩查。
+- 这一道和三个请求头的 403，只管 Wow 自己的路由。应用另写的路由要自己防跨站；控制器里要了 `Caller` 参数，或过滤器与自定义路由向宿主的 `PublicCallers` 问调用方，身份才照公开端口的规矩查。宿主装上的数据集 BFF 与 `platform/console-relay` 共用 `RelayedRequests`（拦截内部 `Wow-` 头并为正常与拒绝应答均附安全头）与 `IdentityRelaying.believesIdentity`。
 
 ### 系统内部不要凭据，边界是网络
 
@@ -45,10 +45,10 @@ Wow 不认证终端用户。登录、令牌、限流、CORS 与对外的 TLS 归
 
 ### 网关之后的服务信它转来的身份，前提由运维担保
 
-`wow.cosec.mode: gateway` 时，服务从 `CoSec-Identity` 读调用方，不配密钥，不验令牌。代价是到得了公开端口的人都能冒充任何人，而且看不出来。所以“只有网关到得了”由运维声明，不声明 CoSec 就不让它启动；chart 的 `networkPolicy.public.onlyGateway` 默认 `false`，写成 `true` 后，与自己渲染的东西矛盾就拒绝。
+`wow.cosec.mode: gateway` 时，服务从 `CoSec-Identity` 读调用方，不配密钥、不验令牌，`CoSecIdentityCallerResolver` 与 CoSec `IdentityCodec.decode` 采用同一套标识校验。代价是到得了公开端口的人都能冒充任何人且看不出来，故“只有网关到得了”由运维声明，否则 CoSec 拒绝启动；chart 的 `networkPolicy.public.onlyGateway` 默认 `false`，设为 `true` 后与渲染结果矛盾即拒绝。
 
-- 没取：每个服务自己验签，密钥要复制到每处，一起轮换（只发公钥的非对称验签不必复制，要纵深防御时再加）；chart 替运维声明，它看不到网络插件是否真的执行策略、有没有别的路绕到 Pod
-- 守住：`DerivedDefaultsEnvironmentPostProcessorTest`；chart 的 `only_gateway_test.yaml` `configmap_test.yaml`
+- 没取：每个服务自己验签，密钥要复制到每处并一起轮换（非对称验签不必复制，要纵深防御时再加）；chart 替运维声明，它看不到网络策略是否真执行
+- 守住：`DerivedDefaultsEnvironmentPostProcessorTest` `CoSecIdentityCallerResolverTest`；chart 的 `only_gateway_test.yaml` `configmap_test.yaml`
 - 来历：D295 D296 D549 #8456
 
 ### 是不是开发用的节点，只看 `wow.dev-profiles`

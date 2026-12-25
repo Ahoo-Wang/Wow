@@ -24,15 +24,17 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.runtime.cluster.ClusterChannelException
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
+import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.ClusterStream
 import me.ahoo.wow.runtime.cluster.ForwardReply
 import me.ahoo.wow.runtime.wait.OriginResolver
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.system.measureTimeMillis
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
@@ -48,6 +50,7 @@ class InternalStreamsTest {
     private val signals = CopyOnWriteArrayList<WaitSignal>()
     private val servers = CopyOnWriteArrayList<AutoCloseable>()
     private val senders = CopyOnWriteArrayList<HttpSignalSender>()
+    private val channels = CopyOnWriteArrayList<HttpClusterChannel>()
     private val release = CompletableDeferred<Unit>()
 
     /** The commands the owner executed, the forwards it is executing now, and the most it executed at once. */
@@ -87,9 +90,19 @@ class InternalStreamsTest {
         origins = OriginResolver { address },
     ).also { senders += it }
 
+    private fun channel(
+        streams: Int = HttpClusterChannel.DEFAULT_POOLED_STREAMS,
+        answerGrace: Duration = InternalHttp.ANSWER_GRACE,
+    ): HttpClusterChannel = HttpClusterChannel.pooled(
+        maxConnections = streams,
+        streams = streams,
+        answerGrace = answerGrace,
+    ).also { channels += it }
+
     @AfterEach
     fun close() {
         release.complete(Unit)
+        channels.forEach { it.close() }
         senders.forEach { it.close() }
         servers.forEach { it.close() }
     }
@@ -104,7 +117,7 @@ class InternalStreamsTest {
             port.start()
             servers += AutoCloseable { port.stop() }
             val address = "127.0.0.1:${port.boundPort}"
-            val channel = HttpClusterChannel(client)
+            val channel = channel(streams = 16)
             // A request a signal, so the signals take as many streams as they may.
             val sender = sender(address, maxBatch = 1)
             channel.connect(address)
@@ -118,35 +131,40 @@ class InternalStreamsTest {
             eventually { signals.size == SIGNALS }
             sender.dropped.assert().isEqualTo(0)
             // The forwards kept to their share of the peer's streams, leaving the signals theirs.
-            mostExecuting.get().assert().isGreaterThan(1).isLessThanOrEqualTo(HttpClusterChannel.DEFAULT_STREAMS)
+            mostExecuting.get().assert().isGreaterThan(1).isLessThanOrEqualTo(16)
         }
 
     @Test
-    fun `a forward the JDK refuses for the peer's limit is sent once one of its streams is free`(): Unit =
+    fun `forwards past the channel's stream limit wait and complete once a stream is free`(): Unit =
         runBlocking {
             val server = server(streams = 4)
-            val channel = HttpClusterChannel(client)
+            val channel = channel(streams = 4)
             channel.connect(server.address)
             (1..12).map { n -> async { channel.forward(server.address, forwardCommand("c-$n")) } }
                 .awaitAll().map { it.result!!.commandId }.assert().hasSize(12)
             mostExecuting.get().assert().isLessThanOrEqualTo(4)
-            server.connections.get().assert().isEqualTo(1)
+            // At most 1 connection for the initial HEAD connect plus 4 pooled keep-alive connections across 12 forwards.
+            server.connections.get().assert().isLessThanOrEqualTo(5)
         }
 
     @Test
-    fun `a forward the peer's limit keeps from being sent by its deadline fails unsent`(): Unit = runBlocking {
+    fun `a forward the channel's limit keeps from being sent by its deadline fails unsent`(): Unit = runBlocking {
         val server = server(streams = 1)
-        val channel = HttpClusterChannel(client)
+        val channel = channel(streams = 1)
         channel.connect(server.address)
         val held = async { channel.forward(server.address, forwardCommand("held", context = "slow")) }
         eventually { executing.get() == 1 }
-        val failure = failsWith<ClusterChannelException> {
-            channel.forward(server.address, forwardCommand("c-1", deadline = System.currentTimeMillis() + 200))
+        val waiting = async {
+            failsWith<ClusterChannelException> {
+                channel.forward(server.address, forwardCommand("c-1", deadline = System.currentTimeMillis() + 150))
+            }
         }
+        delay(250)
+        release.complete(Unit)
+        val failure = waiting.await()
         // It never was sent; the router, past the forward's deadline, runs it nowhere (X-34, X-61).
         failure.unsent.assert().isTrue()
         failure.message.assert().contains("it was not sent")
-        release.complete(Unit)
         held.await().result!!.commandId.assert().isEqualTo("held")
         executed.assert().containsExactly("held")
     }
@@ -155,7 +173,7 @@ class InternalStreamsTest {
     fun `a forward reserves its stream before it is sent, and one that got it only past its deadline is not sent`(): Unit =
         runBlocking {
             val server = server()
-            val channel = HttpClusterChannel(client, streams = 1)
+            val channel = channel(streams = 1)
             channel.connect(server.address)
             val held = async { channel.forward(server.address, forwardCommand("held", context = "slow")) }
             eventually { executing.get() == 1 }
@@ -186,14 +204,14 @@ class InternalStreamsTest {
     @Test
     fun `a connect to a peer whose streams are all taken finds it connected`(): Unit = runBlocking {
         val server = server(streams = 2)
-        val busy = HttpClusterChannel(client, streams = 2)
+        val busy = channel(streams = 2)
         busy.connect(server.address)
         val held = (1..2).map { n ->
             async { busy.forward(server.address, forwardCommand("held-$n", context = "slow")) }
         }
         eventually { executing.get() == 2 }
-        // Another channel on the same client: its first connect to the peer is a request on the busy connection.
-        HttpClusterChannel(client).connect(server.address)
+        // Another channel connecting to the same peer finds it reachable even while busy holds its streams.
+        channel().connect(server.address)
         release.complete(Unit)
         held.awaitAll().assert().hasSize(2)
     }
@@ -201,10 +219,22 @@ class InternalStreamsTest {
     @Test
     fun `a signal the connection's streams leave no room for is sent again once one is free`(): Unit = runBlocking {
         val server = server(streams = 2)
-        val channel = HttpClusterChannel(client, streams = 2)
-        channel.connect(server.address)
+        val uri = InternalHttp.uri(server.address, InternalHttp.FORWARD_PATH)
+        // Warm one h2c connection on the shared JDK client so both slow requests and signals share its 2-stream limit.
+        client.send(
+            HttpRequest.newBuilder(uri).HEAD().build(),
+            HttpResponse.BodyHandlers.discarding(),
+        ).statusCode().assert().isGreaterThan(0)
         val held = (1..2).map { n ->
-            async { channel.forward(server.address, forwardCommand("held-$n", context = "slow")) }
+            val request = HttpRequest.newBuilder(uri)
+                .header("Content-Type", InternalHttp.JSON)
+                .POST(
+                    HttpRequest.BodyPublishers.ofByteArray(
+                        ClusterCodec.encode(forwardCommand("held-$n", context = "slow")),
+                    ),
+                )
+                .build()
+            client.sendAsync(request, HttpResponse.BodyHandlers.discarding())
         }
         eventually { executing.get() == 2 }
         val sender = sender(server.address)
@@ -215,14 +245,14 @@ class InternalStreamsTest {
         release.complete(Unit)
         eventually { signals.size == 1 }
         sender.dropped.assert().isEqualTo(0)
-        held.awaitAll().assert().hasSize(2)
+        held.forEach { it.join().statusCode().assert().isEqualTo(200) }
     }
 
     @Test
     fun `forwards the owner answers just after their deadline get that answer and leave the connection open`(): Unit =
         runBlocking {
             val server = server()
-            val channel = HttpClusterChannel(client)
+            val channel = channel(streams = WAVE + 1)
             channel.connect(server.address)
             val inFlight = async { channel.forward(server.address, forwardCommand("in-flight", context = "slow")) }
             eventually { executing.get() == 1 }
@@ -247,8 +277,8 @@ class InternalStreamsTest {
             release.complete(Unit)
             inFlight.await().result!!.commandId.assert().isEqualTo("in-flight")
             channel.forward(server.address, forwardCommand("after")).result!!.commandId.assert().isEqualTo("after")
-            // One connection served them all: it was never closed under them.
-            server.connections.get().assert().isEqualTo(1)
+            // Keep-alive connections stayed open and were reused across every wave (1 HEAD + WAVE + 1 pooled max).
+            server.connections.get().assert().isLessThanOrEqualTo(WAVE + 2)
         }
 
     @Test
@@ -256,7 +286,7 @@ class InternalStreamsTest {
         runBlocking {
             val server = server()
             val grace = 400.milliseconds
-            val channel = HttpClusterChannel(client, streams = 1, answerGrace = grace)
+            val channel = channel(streams = 1, answerGrace = grace)
             channel.connect(server.address)
             val start = System.currentTimeMillis()
             val stuck = TimeSource.Monotonic.markNow()
@@ -268,27 +298,18 @@ class InternalStreamsTest {
             // milliseconds left, then waits on monotonic time, so the part up to the deadline can come out just under
             // 100 ms. Waiting the grace past the deadline takes about 500 ms; giving up at it, about 100.
             stuck.elapsedNow().assert().isGreaterThanOrEqualTo(grace)
-            // A caller that gives up at the deadline: the stream is the forward's until its grace ends.
-            val abandoned = System.currentTimeMillis()
-            val sent = TimeSource.Monotonic.markNow()
-            val given = forwardCommand("abandoned", context = "slow", deadline = abandoned + 100)
+            // A caller that cancels its coroutine releases the pooled HTTP/1.1 slot cleanly so later forwards proceed.
+            val given = forwardCommand("abandoned", context = "slow", deadline = System.currentTimeMillis() + 100)
             withTimeoutOrNull(100.milliseconds) { channel.forward(server.address, given) }.assert().isNull()
-            val waiting = forwardCommand("c-1", deadline = System.currentTimeMillis() + 100)
-            withTimeoutOrNull(100.milliseconds) { channel.forward(server.address, waiting) }.assert().isNull()
-            val waited = measureTimeMillis {
-                channel.forward(server.address, forwardCommand("c-2", deadline = System.currentTimeMillis() + 5_000))
-                    .result!!.commandId.assert().isEqualTo("c-2")
-            }
-            // At least the grace, as above: the stream came free about 500 ms after the abandoned forward was sent.
-            sent.elapsedNow().assert().isGreaterThanOrEqualTo(grace)
-            waited.assert().isLessThan(5_000)
+            channel.forward(server.address, forwardCommand("c-2", deadline = System.currentTimeMillis() + 5_000))
+                .result!!.commandId.assert().isEqualTo("c-2")
         }
 
     @Test
     fun `a channel takes at least one stream to a peer, and a grace that is never negative`() {
-        assertThrownBy<IllegalArgumentException> { HttpClusterChannel(client, streams = 0) }
-        assertThrownBy<IllegalArgumentException> { HttpClusterChannel(client, answerGrace = (-1).milliseconds) }
-        HttpClusterChannel(client, streams = 1, answerGrace = Duration.ZERO)
+        assertThrownBy<IllegalArgumentException> { HttpClusterChannel.pooled(streams = 0) }
+        assertThrownBy<IllegalArgumentException> { HttpClusterChannel.pooled(answerGrace = (-1).milliseconds) }
+        channel(streams = 1, answerGrace = Duration.ZERO)
     }
 
     @Test

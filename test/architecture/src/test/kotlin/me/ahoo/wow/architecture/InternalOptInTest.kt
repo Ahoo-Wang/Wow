@@ -201,10 +201,14 @@ class InternalOptInTest {
             "platform/console-relay/src/main/kotlin/me/ahoo/wow/platform/console/ConsoleViewStoreRoutes.kt"
 
         /**
-         * The console view-store relay shares `wow-http`'s pure relay header sets and RFC 9110 §7.6.1
-         * `Connection`-nominated hop-by-hop predicate so public/internal `Wow-*` and hop-by-hop sets stay in one place.
+         * The console view-store relay shares `wow-http`'s pure relay header sets, RFC 9110 §7.6.1
+         * `Connection`-nominated hop-by-hop predicate, and `RelayedRequests` filter alongside `wow-spring-boot`'s
+         * `IdentityRelaying` policy so public/internal `Wow-*` handling, security headers, and trust rules stay in one
+         * place.
          */
         val CONSOLE_RELAY_HEADERS: Map<String, String> = mapOf(
+            "$CONSOLE_RELAY_ROUTES#router" to
+                "shares wow-http's RelayedRequests filter and wow-spring-boot's IdentityRelaying policy",
             "$CONSOLE_RELAY_ROUTES#ViewStoreRelay" to
                 "shares wow-http's RelayHeaders sets and Connection-nominated hop-by-hop predicate",
         )

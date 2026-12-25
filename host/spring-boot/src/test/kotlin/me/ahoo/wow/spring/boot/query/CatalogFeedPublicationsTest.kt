@@ -49,7 +49,7 @@ class CatalogFeedPublicationsTest {
         withCatalogServer(responseBody) { port ->
             val options = testOptions(port, tempDir.resolve("catalog-lkg.json")).copy(reconcileInterval = Duration.ZERO)
             val datasets = QueryDatasets()
-            val subscriber = HostDatasetCatalogSubscriber(datasets, options)
+            val subscriber = HostDatasetCatalogSubscriber(datasets, options, launch = testCatalogLaunch)
             subscriber.sync()
 
             subscriber.synced.assert().isTrue()
@@ -81,7 +81,7 @@ class CatalogFeedPublicationsTest {
         withCatalogServer(responseBody) { port ->
             val options = testOptions(port, tempDir.resolve("catalog-lkg.json")).copy(reconcileInterval = Duration.ZERO)
             val datasets = QueryDatasets()
-            val subscriber = HostDatasetCatalogSubscriber(datasets, options)
+            val subscriber = HostDatasetCatalogSubscriber(datasets, options, launch = testCatalogLaunch)
             subscriber.sync()
             datasets[orders]!!.unavailable.assert().isNull()
 
@@ -140,6 +140,7 @@ class CatalogFeedPublicationsTest {
         fun subscriber(datasets: QueryDatasets, precedence: DatasetPrecedence) = HostDatasetCatalogSubscriber(
             datasets,
             HostDatasetCatalogOptions(endpoint = "http://catalog", precedence = precedence),
+            launch = testCatalogLaunch,
             client = CatalogFeedClient { CatalogFeedReading.Read(feed, unread) },
         )
         fun fromFile() = QueryDatasets().apply {
@@ -197,7 +198,7 @@ class CatalogFeedPublicationsTest {
             val lkgBase = tempDir.resolve("catalog-lkg.json")
             val options = testOptions(port, lkgBase)
             val lkgFile = DatasetCatalogLkgStore.pathFor(lkgBase, options)
-            val subscriber = HostDatasetCatalogSubscriber(QueryDatasets(), options)
+            val subscriber = HostDatasetCatalogSubscriber(QueryDatasets(), options, launch = testCatalogLaunch)
             subscriber.sync()
             val firstModified = java.nio.file.Files.getLastModifiedTime(lkgFile)
             val sentinel = java.nio.file.attribute.FileTime.fromMillis(1_000_000L)
@@ -209,5 +210,37 @@ class CatalogFeedPublicationsTest {
             java.nio.file.Files.getLastModifiedTime(lkgFile).assert().isEqualTo(sentinel)
             firstModified.assert().isNotNull()
         }
+    }
+
+    @Test
+    fun `unreadable publication reason records exception class without echoing raw parser text or payload values`() {
+        val marker = "SECRET-FEED-VALUE-8821"
+        val bad = """{"name":"shop.lines","context":"shop","dataset":"lines","catalogVersion":"$marker"}"""
+        val read = CatalogFeedReading.read(feedJson(1L, datasetsJson = bad).toByteArray())
+        read.unread.assert().hasSize(1)
+        val reason = read.unread.single().reason
+        reason.assert().doesNotContain(marker).startsWith("tools.jackson.")
+    }
+
+    @Test
+    fun `parseFailureReason formats line-column, line, byte offset, char offset, and locationless failures`() {
+        fun failure(loc: tools.jackson.core.TokenStreamLocation?) =
+            object : tools.jackson.core.JacksonException("secret-text", loc, null) {}
+
+        val unknown = tools.jackson.core.io.ContentReference.unknown()
+        parseFailureReason(failure(tools.jackson.core.TokenStreamLocation(unknown, 10L, 5L, 2, 7)))
+            .assert().endsWith(" at line 2, column 7").doesNotContain("secret-text")
+        parseFailureReason(failure(tools.jackson.core.TokenStreamLocation(unknown, -1L, -1L, 4, -1)))
+            .assert().endsWith(" at line 4").doesNotContain("secret-text")
+        parseFailureReason(failure(tools.jackson.core.TokenStreamLocation(unknown, 42L, -1L, -1, -1)))
+            .assert().endsWith(" at byte offset 42").doesNotContain("secret-text")
+        parseFailureReason(failure(tools.jackson.core.TokenStreamLocation(unknown, -1L, 19L, -1, -1)))
+            .assert().endsWith(" at char offset 19").doesNotContain("secret-text")
+        parseFailureReason(failure(tools.jackson.core.TokenStreamLocation.NA))
+            .assert().doesNotContain(" at ").doesNotContain("secret-text")
+        parseFailureReason(failure(null))
+            .assert().doesNotContain(" at ").doesNotContain("secret-text")
+        parseFailureReason(IllegalStateException("secret-text"))
+            .assert().isEqualTo(IllegalStateException::class.java.name)
     }
 }

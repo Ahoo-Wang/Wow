@@ -45,6 +45,7 @@ class HostCatalogClientTest {
         val subscriber = HostDatasetCatalogSubscriber(
             QueryDatasets(),
             options,
+            launch = testCatalogLaunch,
         )
         subscriber.close()
         subscriber.isRunning.assert().isFalse()

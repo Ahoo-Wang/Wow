@@ -175,4 +175,38 @@ class ForwardedHeadersFilterTest {
         seen.handler.assert().isNull()
         seen.credential.assert().isEqualTo(emptyMap<String, String>())
     }
+
+    @Test
+    fun `case-variant header names merge into one entry both within one filter and with pre-existing headers`() {
+        val seenConfigured = Seen()
+        client(listOf("x-tenant", "X-Tenant"), seenConfigured).get().uri("/probe")
+            .header("X-Tenant", "acme")
+            .exchange().expectStatus().isOk
+        seenConfigured.handler!!.size.assert().isEqualTo(1)
+        seenConfigured.handler!!.values.single().assert().isEqualTo("acme")
+
+        val seenMerged = Seen()
+        val priorFilter = WebFilter { exchange, chain ->
+            exchange.attributes[CoWebFilter.COROUTINE_CONTEXT_ATTRIBUTE] =
+                ForwardedHeaders(mapOf("x-tenant" to "old", "X-Other" to "keep"))
+            chain.filter(exchange)
+        }
+        val routes = coRouter {
+            GET("/probe") {
+                seenMerged.handler = currentCoroutineContext()[ForwardedHeaders]?.headers
+                ServerResponse.ok().bodyValueAndAwait("ok")
+            }
+        }
+        WebTestClient.bindToRouterFunction(routes)
+            .webFilter<WebTestClient.RouterFunctionSpec>(priorFilter, filter(listOf("X-Tenant")))
+            .build()
+            .get().uri("/probe")
+            .header("X-Tenant", "new")
+            .exchange().expectStatus().isOk
+        seenMerged.handler!!.size.assert().isEqualTo(2)
+        seenMerged.handler!!.entries.single { it.key.equals("x-tenant", ignoreCase = true) }.value
+            .assert().isEqualTo("new")
+        seenMerged.handler!!.entries.single { it.key.equals("x-other", ignoreCase = true) }.value
+            .assert().isEqualTo("keep")
+    }
 }

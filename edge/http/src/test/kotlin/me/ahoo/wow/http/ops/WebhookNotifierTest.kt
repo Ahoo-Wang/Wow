@@ -268,7 +268,7 @@ class WebhookNotifierTest {
         val failure = assertThrownBy<IllegalStateException> {
             runBlocking { WebhookNotifier(uri).use { it.notify(parked) } }
         }
-        failure.message().startsWith("The webhook answered 500: ${"x".repeat(200)}")
+        failure.message().isEqualTo("The webhook answered 500 with a body of ${64 * 1024} characters.")
 
         // Closing closes an owned client, while leaving a caller-provided client open.
         status.set(200)
@@ -427,9 +427,10 @@ class WebhookNotifierTest {
         WowJson.mapper.writeValueAsBytes(notifier.bodyOf(notice)).decodeToString().assert().doesNotContain("\\uD83D")
 
         status.set(500)
-        answer.set("e".repeat(199) + "\uD83D\uDE00tail")
+        val httpBody = "e".repeat(199) + "\uD83D\uDE00tail"
+        answer.set(httpBody)
         val httpMessage = failureOf { runBlocking { WebhookNotifier(uri).use { it.notify(parked) } } }.message!!
-        httpMessage.assert().isEqualTo("The webhook answered 500: ${"e".repeat(199)}")
+        httpMessage.assert().isEqualTo("The webhook answered 500 with a body of ${httpBody.length} characters.")
         runCatching { httpMessage.encodeToByteArray(throwOnInvalidSequence = true) }.isSuccess.assert().isTrue()
 
         status.set(200)
@@ -439,8 +440,33 @@ class WebhookNotifierTest {
         val wecomMessage = failureOf {
             runBlocking { WebhookNotifier(uri, format = WebhookNotifier.Format.WECOM).use { it.notify(parked) } }
         }.message!!
-        wecomMessage.assert().isEqualTo("The WeCom robot refused the message: ${wecomBody.substring(0, 199)}")
+        wecomMessage.assert().isEqualTo("The WeCom robot refused the message with errcode 40001.")
         runCatching { wecomMessage.encodeToByteArray(throwOnInvalidSequence = true) }.isSuccess.assert().isTrue()
+    }
+
+    @Test
+    fun `webhook and WeCom failure messages never echo response body text`(): Unit = runBlocking {
+        val secret = "SECRET-WEBHOOK-ECHO-771"
+        val errorBody = """{"error":"bad token $secret"}"""
+        status.set(400)
+        answer.set(errorBody)
+        val httpFailure = failureOf { runBlocking { WebhookNotifier(uri).use { it.notify(parked) } } }
+        httpFailure.message.assert()
+            .isEqualTo("The webhook answered 400 with a body of ${errorBody.length} characters.")
+            .doesNotContain(secret)
+
+        status.set(200)
+        answer.set("""{"errcode":93000,"errmsg":"refused $secret"}""")
+        val wecomFailure = failureOf {
+            runBlocking { WebhookNotifier(uri, format = WebhookNotifier.Format.WECOM).use { it.notify(parked) } }
+        }
+        wecomFailure.message.assert()
+            .isEqualTo("The WeCom robot refused the message with errcode 93000.")
+            .doesNotContain(secret)
+
+        // Non-JSON 200 WeCom response is treated as absent errcode (narrow JacksonException catch).
+        answer.set("not-json-$secret")
+        WebhookNotifier(uri, format = WebhookNotifier.Format.WECOM).use { it.notify(parked) }
     }
 
     private fun assertClosesPromptly(close: () -> Unit) {

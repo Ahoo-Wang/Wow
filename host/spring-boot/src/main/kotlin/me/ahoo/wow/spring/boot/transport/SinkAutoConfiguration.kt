@@ -15,20 +15,15 @@ package me.ahoo.wow.spring.boot.transport
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.runtime.health.ComponentHealth
 import me.ahoo.wow.runtime.health.HealthStatus
+import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.sink.PublishedSinks
 import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.Ddl
@@ -43,6 +38,7 @@ import me.ahoo.wow.spi.sink.StreamSinks
 import me.ahoo.wow.spi.store.StoreResources
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spring.boot.WowAutoConfiguration
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.WowPropertiesConfiguration
 import me.ahoo.wow.spring.boot.node.AggregateProperties
@@ -56,6 +52,7 @@ import me.ahoo.wow.spring.boot.store.storeKey
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.boot.autoconfigure.AutoConfiguration
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.context.SmartLifecycle
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
@@ -79,7 +76,7 @@ import kotlin.time.Duration.Companion.seconds
  *
  * A Sink that fails to open fails the startup, and the Sinks opened before it are closed, as the stores are.
  */
-@AutoConfiguration(after = [TransportAutoConfiguration::class])
+@AutoConfiguration(after = [WowAutoConfiguration::class, TransportAutoConfiguration::class])
 @Import(WowPropertiesConfiguration::class)
 class SinkAutoConfiguration {
     @Bean(PROVIDED_SINKS, destroyMethod = "close")
@@ -145,10 +142,14 @@ class SinkAutoConfiguration {
         SinkStartupCheck(providedSinks.targets)
 
     @Bean
-    internal fun wowSinkPreparationLifecycle(providedSinks: ProvidedSinks): SinkPreparationLifecycle =
-        SinkPreparationLifecycle(providedSinks.targets)
+    @ConditionalOnBean(ServiceNode::class)
+    internal fun wowSinkPreparationLifecycle(
+        providedSinks: ProvidedSinks,
+        node: ServiceNode,
+    ): SinkPreparationLifecycle = SinkPreparationLifecycle(providedSinks.targets, launch = node::launchWorker)
 
     @Bean
+    @ConditionalOnBean(SinkPreparationLifecycle::class)
     internal fun wowSinksReadiness(lifecycle: SinkPreparationLifecycle): NodeReadinessPart? =
         lifecycle.takeIf { it.hasTargets }?.let { NodeReadinessPart(it::readiness) }
 
@@ -345,17 +346,14 @@ internal class SinkPreparationTarget(val name: String, val key: String = name, o
 @InternalWowApi
 class SinkPreparationLifecycle internal constructor(
     private val targets: List<SinkPreparationTarget>,
+    private val launch: (loop: String, round: suspend () -> Boolean) -> Job,
     private val initialBackoff: Duration = DEFAULT_INITIAL_BACKOFF,
     private val maxBackoff: Duration = DEFAULT_MAX_BACKOFF,
-    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : SmartLifecycle {
     private val states: List<TargetState> = targets.map(::TargetState)
 
     @Volatile
     private var running = false
-
-    @Volatile
-    private var scope: CoroutineScope? = null
 
     @Volatile
     private var job: Job? = null
@@ -367,18 +365,14 @@ class SinkPreparationLifecycle internal constructor(
         if (running) return
         running = true
         if (states.isEmpty()) return
-        val started = CoroutineScope(SupervisorJob() + dispatcher)
-        scope = started
-        job = started.launch {
-            prepareWithBackoff()
-        }
-    }
-
-    private suspend fun prepareWithBackoff() {
         var backoff = initialBackoff
-        while (prepareAll()) {
-            delay(backoff)
-            backoff = minOf(backoff * 2, maxBackoff)
+        job = launch(WORKER) {
+            val more = prepareAll()
+            if (more) {
+                delay(backoff)
+                backoff = minOf(backoff * 2, maxBackoff)
+            }
+            more
         }
     }
 
@@ -482,8 +476,7 @@ class SinkPreparationLifecycle internal constructor(
 
     override fun stop() {
         running = false
-        scope?.cancel("The node stopped.")
-        scope = null
+        job?.cancel()
     }
 
     override fun isRunning(): Boolean = running
@@ -525,6 +518,7 @@ class SinkPreparationLifecycle internal constructor(
 
     internal companion object {
         const val SINKS: String = "sinks"
+        const val WORKER: String = "sink preparation"
         val DEFAULT_INITIAL_BACKOFF: Duration = 500.milliseconds
         val DEFAULT_MAX_BACKOFF: Duration = 30.seconds
         val logger = KotlinLogging.logger {}

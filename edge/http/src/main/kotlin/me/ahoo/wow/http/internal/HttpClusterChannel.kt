@@ -26,10 +26,10 @@ import me.ahoo.wow.runtime.cluster.ForwardCommand
 import me.ahoo.wow.runtime.cluster.ForwardReply
 import me.ahoo.wow.runtime.cluster.ParkedNotification
 import me.ahoo.wow.runtime.cluster.UnknownFormatException
+import me.ahoo.wow.spi.Fatals
 import tools.jackson.core.JacksonException
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.http.HttpClient
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -40,9 +40,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The [ClusterChannel] over HTTP: a forward is a `POST` of its JSON to [InternalHttp.FORWARD_PATH] on the peer's
- * internal port, either through a pooled Reactor Netty HTTP/1.1 keep-alive transport ([pooled], multi-threaded event
- * loops with up to [DEFAULT_POOLED_STREAMS] concurrent connections per peer and zero HTTP/2 stream ceiling) or an
- * explicit JDK [HttpClient] (HTTP/2 over h2c).
+ * internal port through a pooled Reactor Netty HTTP/1.1 keep-alive transport ([pooled], multi-threaded event loops
+ * with up to [DEFAULT_POOLED_STREAMS] concurrent connections per peer and zero HTTP/2 stream ceiling).
  *
  * [connect] opens connectivity to a peer with a `HEAD` of [InternalHttp.FORWARD_PATH] that the peer answers without
  * running anything, bounded by [connectTimeout]: concurrent callers share one, and a peer once connected takes the
@@ -74,31 +73,6 @@ class HttpClusterChannel internal constructor(
     private val idleTimeout: Duration,
     private val notifyTimeout: Duration,
 ) : ClusterChannel, AutoCloseable {
-
-    @InternalWowApi
-    constructor(
-        client: HttpClient = InternalHttp.client(),
-        clock: () -> Long = System::currentTimeMillis,
-        connectTimeout: Duration = DEFAULT_CONNECT_TIMEOUT,
-        service: String? = null,
-        /** The forwards open to one peer at a time: its connection's streams, less the signal sender's. */
-        streams: Int = DEFAULT_STREAMS,
-        /** How long a forward's stream stays open past its deadline for the owner's answer before it is reset. */
-        answerGrace: Duration = InternalHttp.ANSWER_GRACE,
-        /** How long an idle peer's connection and stream pool stay cached before eviction. */
-        idleTimeout: Duration = DEFAULT_IDLE_TIMEOUT,
-        /** How long a best-effort parked notification waits for the peer's 204 answer. */
-        notifyTimeout: Duration = DEFAULT_NOTIFY_TIMEOUT,
-    ) : this(
-        transport = JdkClusterTransport(client),
-        clock = clock,
-        connectTimeout = connectTimeout,
-        service = service,
-        streams = streams,
-        answerGrace = answerGrace,
-        idleTimeout = idleTimeout,
-        notifyTimeout = notifyTimeout,
-    )
 
     /** Cached validated endpoints by peer address, evicted once the peer is idle. */
     private val endpoints = ConcurrentHashMap<String, PeerEndpoints>()
@@ -158,7 +132,7 @@ class HttpClusterChannel internal constructor(
             opening.lastUsed = clock()
         } catch (failure: IOException) {
             connections.remove(address, opening)
-            rethrowIfFatal(failure)
+            Fatals.fatalIn(failure)?.let { throw it }
             throw ClusterChannelException("Connecting to $address failed: $failure", failure, unsent = true)
         } catch (timeout: ReadTimeoutException) {
             connections.remove(address, opening)
@@ -167,7 +141,7 @@ class HttpClusterChannel internal constructor(
             if (opening.future.isCompletedExceptionally) {
                 connections.remove(address, opening)
             }
-            rethrowIfFatal(failure)
+            Fatals.fatalIn(failure)?.let { throw it }
             throw failure
         }
     }
@@ -427,14 +401,6 @@ class HttpClusterChannel internal constructor(
 
     @InternalWowApi
     companion object {
-        /**
-         * The default of the forwards open to one peer at a time on a single JDK HTTP/2 connection: the peer's
-         * [InternalHttp.MAX_CONCURRENT_STREAMS] less the [HttpSignalSenderOptions.DEFAULT_CONCURRENCY] the node's
-         * signal sender takes on the same connection.
-         */
-        const val DEFAULT_STREAMS: Int =
-            InternalHttp.MAX_CONCURRENT_STREAMS - HttpSignalSenderOptions.DEFAULT_CONCURRENCY
-
         /**
          * The default concurrent forwards per peer on the pooled Reactor Netty transport ([pooled]): one keep-alive
          * HTTP/1.1 connection per concurrent forward, avoiding HTTP/2 head-of-line blocking and the 84-stream ceiling.
