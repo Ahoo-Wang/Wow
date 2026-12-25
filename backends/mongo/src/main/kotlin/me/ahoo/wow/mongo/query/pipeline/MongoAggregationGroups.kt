@@ -178,13 +178,12 @@ private fun AggregationGroup.DatePart.datePartKey(admitted: AdmittedQuery<*>): P
  * Truncates [input] onto the LOCAL wall-clock hour grid. MongoDB aligns `$dateTrunc`
  * (unit `hour`) to UTC hour boundaries, so a zone with a sub-hour offset (e.g.
  * Australia/Lord_Howe, +10:30) would key its buckets at local :30 instead of the wall
- * hour — diverging the `DateBuckets` semantics. Every real-world zone offset is a whole
- * number of minutes, so minute truncation is offset-safe; subtracting the wall
- * minute-of-hour lands on the local hour for normal hours and preserves both halves of a
- * full-hour fall-back. In a region zone, a partial-hour offset shift (e.g. Lord Howe's
- * 30-minute fall-back or spring-forward) can land mid-hour or in the previous hour, so we
- * check that the subtracted instant keeps the same local hour at minute 0 and otherwise
- * resolve that local hour start via `$dateFromParts`.
+ * hour — diverging the `DateBuckets` semantics. Subtracting the wall minute-of-hour from
+ * minute truncation lands on the local hour for normal whole-minute offsets and preserves
+ * both halves of a full-hour fall-back. In a region zone, a partial-hour offset shift or
+ * historical sub-minute offset can land mid-hour or in the previous hour, so we check that
+ * the subtracted instant keeps the same local hour at `minute = 0, second = 0` and
+ * otherwise resolve that local hour start via `$dateFromParts` when it is `<= input`.
  */
 private fun wallHourTruncation(input: Any, zone: String, region: Boolean): Document {
     val minuteTrunc = Document("\$dateTrunc", Document("date", input).append("unit", "minute").append("timezone", zone))
