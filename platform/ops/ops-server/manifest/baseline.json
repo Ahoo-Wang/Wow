@@ -177,7 +177,7 @@
       "ownership" : "tenant"
     }, {
       "name" : "topology",
-      "description" : "A bounded context's static topology, synced from its owning service on startup",
+      "description" : "A bounded context's static topology, read by ops from its owning service's Manifest",
       "state" : {
         "schema" : "#/$defs/ops.topology",
         "fingerprint" : "be5ca919f3e5c245"

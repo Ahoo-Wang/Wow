@@ -133,3 +133,11 @@ ClickHouse 把视图结果按建视图时的类型强转且多半不报错（2.7
 
 - 没取：把路由与客户端调用留着，等宿主接通（做过，没有宿主接过，已删）：发送的授权没有设计，接通了也不能用
 - 来历：D647 #9770
+
+### 运维从各服务拉取 Manifest，不让服务启动时推送
+
+运维服务的拓扑由运维节点自己按 `wow.peers.<context>`（`contract: manifest` 加内部端口 `url`）每五分钟拉取各对端 `GET /wow/manifest`（失败每分钟重试），加上自身持有的 Manifest，再发进程内 `SyncTopology` 记录。拉取失败保留旧拓扑，健康项 `opsTopology` 报 `DEGRADED` 并列出失败上下文，只读路由 `GET /ops/topology-reads` 给出本节点内存里的最近成功时间与失败码；重启后首次拉取前时间未知，多副本答案可不同，不落库。对端滚动更新期间两次拉取落在新旧副本上会多出几条事件。
+
+- 没取：服务用运维客户端在启动时推送（运维成了每个服务的对端，否则又得手写命令体）；经运维命令主题发（不是每个服务都有 Kafka）
+- 守住：`OpsTopologyTest` `TopologyReaderTest` `TopologyContextsTest`
+- 来历：#10487

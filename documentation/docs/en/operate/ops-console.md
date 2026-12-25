@@ -42,9 +42,10 @@ sequenceDiagram
 - **Owning services execute `wow.ledger.*` commands.** When an operator acts in the console, the ops saga sends a `wow.ledger.*` system command to the owning service's command topic. The owning service executes it against its local ledger and publishes the new state (or refusal) back.
   - While in flight, the entry shows the action as requested; an action targeting a parking the owning service no longer holds resolves that parking alone without closing a newer parking.
   - Any service publishing its ledger automatically consumes `wow.ledger.*` via `wow.ledger.commands` (from topic end) as long as its command topic exists with `wow.log.partitions` partitions at startup — even when `wow.kafka.command-intake.enabled` is off. (If the topic was created or fixed after startup, restart the node and repeat earlier actions.) Only commands from `wow.ops.publish.context` (`ops` by default) are accepted.
-- **Services sync static topology asynchronously.** On startup, each service pushes every bounded context from its `Manifest` (aggregates, commands, events, processors, cross-context edges) to `POST /<opsContext>/topology/<contextName>/sync-topology` over the internal HTTP port without blocking readiness.
-  - Transient errors retry with exponential backoff (`wow.ops.topology.initial-backoff` 5 s → `wow.ops.topology.max-backoff` 60 s; `wow.ops.topology.timeout` 5 s); non-retryable 4xx responses log once.
-  - Under `wow.ops.topology.enabled: auto` (default), targets resolve in order: `wow.ops.topology.url`, self (if hosting `wow.ops.topology.context`, default `ops`), or peer discovery (`wow.peers.<context>.url`, class-path contract, DNS SRV when `wow.ops.topology.service: ops-service` is explicitly set, or custom `EndpointResolver`). `true` requires a reachable target or refuses startup; `false` disables sync.
+- **Ops pulls static topology from each listed service's `Manifest`.** Ops reads `GET /wow/manifest` on each peer listed under `wow.peers.<context>` (with `contract: manifest` and `url` pointing at the peer's internal port) every 5 minutes (retrying every minute on failure), plus its own local `Manifest`, maps each context to `SyncTopology`, and records it in `ops.topology` without blocking startup.
+  - A failed read keeps the last recorded topology, degrades the `opsTopology` health indicator naming the failing context(s) without affecting readiness, and surfaces the failure code alongside each context's last good read time on `GET /ops/topology-reads` (kept in memory per ops node; unknown after a restart until the first good read, and two replicas may report different times).
+  - During a rolling upgrade of a peer, alternating reads across old and new pods may append extra topology events until all pods run the new version.
+  - Removing a context from ops while it is still listed in `wow.peers` causes it to reappear on the next successful read; remove it from ops's peer list first.
 
 Each ops entry represents one parked aggregate in one subscription:
 
@@ -66,7 +67,7 @@ The ops service is a standard Wow service on MongoDB + Kafka (or PostgreSQL) beh
 
 Every service sharing that Kafka cluster begins publishing its ledger automatically within `wow.kafka.topics.partition-refresh-interval` (opt out via `wow.ops.publish.enabled: false`). Ensure each service's own command topic exists with its log's partition count before startup so `wow.ledger.commands` binds automatically (otherwise restart after creating it and repeat earlier actions).
 
-For static topology sync, services reach `ops-service`'s internal port (`9098`) via DNS SRV (`_internal._tcp.ops-service-cluster.<namespace>.svc` when `wow.ops.topology.service: ops-service` is set), `wow.peers.ops.url`, or `wow.ops.topology.url`. Under Kubernetes `NetworkPolicy`, allow those services to reach port `9098` via `partOf` or `networkPolicy.internal.from` (opt out via `wow.ops.topology.enabled: false`).
+For static topology, list each service context in ops's `wow.peers.<context>` with `contract: manifest` and its internal port `url` (under `settings.wow.peers` in [`deploy/ops/values.yaml`](https://github.com/Ahoo-Wang/Wow/blob/main/deploy/ops/values.yaml)). Under Kubernetes `NetworkPolicy`, each listed service's internal policy must admit ops pods (`wow.ahoo.me/service: ops-service` via `networkPolicy.internal.from`, or share `partOf: wow-platform`).
 
 ## Who may do what {#who-may-do-what}
 

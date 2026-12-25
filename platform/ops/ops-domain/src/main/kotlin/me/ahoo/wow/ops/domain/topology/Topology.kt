@@ -27,12 +27,13 @@ import me.ahoo.wow.ops.api.topology.TopologySynced
  * One bounded context's static topology, keyed by the context's name (`id == context.name`): the aggregates it owns
  * (their commands and events), its processors (sagas, projections and reactors), and its published state-event streams.
  *
- * Services sync their contexts on startup through [SyncTopology]; an unchanged sync (same service, version and digest
- * while active) or a stale sync (`syncedAt` older than the last synced topology) appends no event. An operator may
- * remove a decommissioned context with [RemoveTopology], and a later [SyncTopology] brings it back to active.
+ * Ops periodically reads each listed service's Manifest (and its own) and records it through [SyncTopology]; an
+ * unchanged sync (same service, version and digest while active) or a stale sync (`syncedAt` older than the last
+ * synced topology) appends no event. An operator may remove a decommissioned context with [RemoveTopology] after
+ * taking it off ops's peer list; a later [SyncTopology] brings it back to active.
  */
 @AggregateRoot(lifecycle = [], ownership = Ownership.TENANT)
-@Description("A bounded context's static topology, synced from its owning service on startup")
+@Description("A bounded context's static topology, read by ops from its owning service's Manifest")
 class Topology(private val state: TopologyState) {
     fun onCommand(command: Command<SyncTopology>): TopologySynced? {
         val body = command.body

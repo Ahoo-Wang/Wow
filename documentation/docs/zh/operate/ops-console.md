@@ -42,9 +42,10 @@ sequenceDiagram
 - **所属服务执行 `wow.ledger.*` 系统命令。** 运维人员在控制台下发动作后，ops Saga 通过所属服务的命令主题投递 `wow.ledger.*` 命令，由所属服务操作本地台账并回传新状态或拒绝结果。
   - 执行完成前条目显示“已请求”；若所属服务已不再持有该次停放，仅将该次停放标为已解决，绝不影响更新的停放。
   - 开启台账发布的服务，只要启动时其命令主题已存在且分区数等于 `wow.log.partitions`，即便关闭了 `wow.kafka.command-intake.enabled`，也会通过 `wow.ledger.commands`（从主题末尾起）自动消费台账命令（若启动后才建好或修正主题，请重启节点并重发先前动作）。仅接受来自 `wow.ops.publish.context`（默认 `ops`）上下文 Saga 的指令。
-- **服务异步同步静态拓扑。** 启动时，各服务通过 ops 内部 HTTP 端口（`POST /<opsContext>/topology/<contextName>/sync-topology`）异步上报其 `Manifest` 中的限界上下文（聚合、命令、事件、处理器与跨上下文边），不阻塞节点就绪。
-  - 瞬态失败按指数退避重试（`wow.ops.topology.initial-backoff` 5 秒 → `wow.ops.topology.max-backoff` 60 秒；单次超时 `wow.ops.topology.timeout` 5 秒）；不可重试的 4xx 仅记一次日志。
-  - 默认 `wow.ops.topology.enabled: auto` 按序解析目标：`wow.ops.topology.url` → 自身（若承载 `wow.ops.topology.context`，默认 `ops`）→ 对端发现（`wow.peers.<context>.url`、类路径契约、显式设置 `wow.ops.topology.service: ops-service` 时的 DNS SRV，或自定义 `EndpointResolver`）。`true` 要求存在可达目标否则拒启；`false` 关闭同步。
+- **ops 主动从已列服务的 `Manifest` 拉取静态拓扑。** ops 每 5 分钟（失败时每 1 分钟重试）向 `wow.peers.<context>` 中列出的对端内部端口拉取 `GET /wow/manifest`（需配置 `contract: manifest` 与内部端口 `url`），结合自身持有的本地 `Manifest` 映射并记录到 `ops.topology`，不阻塞任何服务启动。
+  - 拉取失败时保留已记录的旧拓扑，`opsTopology` 健康项报告 `DEGRADED` 并列出失败上下文（不影响就绪探针），`GET /ops/topology-reads` 同时给出本节点内存中每个上下文的最近成功读取时间与失败码（重启后首次读到前未知，多副本返回的时间可不同）。
+  - 对端滚动升级期间，相邻两次拉取落在新旧副本上可能多出几条拓扑事件，待全部副本升级完成后收敛。
+  - 若上下文仍在 ops 的 `wow.peers` 列表中且服务正常应答，移除后会在下一次成功读取时重新出现；下线时请先将其从 ops 的对端列表中删去。
 
 ops 服务中每条记录对应“某订阅下的一个停放聚合”，共有四种状态：
 
@@ -66,7 +67,7 @@ ops 服务是运行在 MongoDB + Kafka（或 PostgreSQL）上、前置 CoSec 网
 
 同一 Kafka 集群下的各业务服务会在 `wow.kafka.topics.partition-refresh-interval` 内自动上报台账（不需要接入的服务设 `wow.ops.publish.enabled: false`）。确保各业务服务的命令主题在节点启动前已按日志分区数建好，以便 `wow.ledger.commands` 自动挂载（否则建好后需重启节点并重发先前动作）。
 
-静态拓扑同步访问 `ops-service` 内部端口（`9098`），可通过 DNS SRV（配置 `wow.ops.topology.service: ops-service` 时为 `_internal._tcp.ops-service-cluster.<namespace>.svc`）、`wow.peers.ops.url` 或 `wow.ops.topology.url` 寻址。启用 `NetworkPolicy` 时请通过 `partOf` 或 `networkPolicy.internal.from` 放行端口 `9098`（关闭同步设 `wow.ops.topology.enabled: false`）。
+静态拓扑由 ops 通过 `wow.peers.<context>`（`contract: manifest` 与目标服务内部端口 `url`，见 [`deploy/ops/values.yaml`](https://github.com/Ahoo-Wang/Wow/blob/main/deploy/ops/values.yaml) 的 `settings.wow.peers`）主动拉取。启用 Kubernetes `NetworkPolicy` 时，请在每个被列服务的内部策略中通过 `networkPolicy.internal.from` 放行 `wow.ahoo.me/service: ops-service`（或与 ops 共用 `partOf: wow-platform`）。
 
 ## 谁能做什么 {#who-may-do-what}
 

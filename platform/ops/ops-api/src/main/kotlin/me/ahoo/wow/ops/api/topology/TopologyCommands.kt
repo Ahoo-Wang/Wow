@@ -20,8 +20,8 @@ import me.ahoo.wow.api.annotation.Summary
 
 /**
  * Syncs a bounded context's static [context] topology from its owning [service] (at [version], with content [digest]
- * and timestamp [syncedAt]). Sent by services on startup over the ops internal port: internal, not exposed on the
- * public port.
+ * and timestamp [syncedAt]). Recorded by ops after reading each listed service's Manifest (and its own): internal,
+ * not exposed on the public port.
  */
 @AllowCreate
 @InternalCommand

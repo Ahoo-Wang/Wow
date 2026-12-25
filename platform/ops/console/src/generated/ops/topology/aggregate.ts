@@ -5,7 +5,7 @@ import type { TopologyRemoved, TopologySynced } from '../types.js';
 
 /**
  * The aggregate `ops.topology`.
- * A bounded context's static topology, synced from its owning service on startup
+ * A bounded context's static topology, read by ops from its owning service's Manifest
  */
 export const TopologyAggregate = {
   context: 'ops',
