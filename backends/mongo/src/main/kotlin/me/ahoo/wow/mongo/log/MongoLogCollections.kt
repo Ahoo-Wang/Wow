@@ -52,6 +52,7 @@ import me.ahoo.wow.mongo.mapClosing
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.access.AccessWalk
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.schema.EnsuredOnce
 import org.bson.Document
 import org.bson.conversions.Bson
@@ -292,14 +293,18 @@ internal class MongoLogCollections(
         }
     }
 
+    /** The partition count the registry already records for the log's counters, or null when none is recorded yet. */
+    fun recordedPartitionsOrNull(): Int? =
+        holderOf("$countersName${MongoEventLog.PARTITIONS_MARKER}")?.getInteger(MongoEventLog.PARTITIONS)
+
     /**
      * The partition count the registry records for the log's counters: [count] when none is recorded yet, under every
      * `ddl`, as the log starts ([MongoEventLog.createSchema]). Read first and written only when missing ([insert]), so
      * an account that may only read the registry starts a log whose count is recorded (#7230).
      */
     fun recordedPartitions(count: Int): Int {
+        recordedPartitionsOrNull()?.let { return it }
         val marker = "$countersName${MongoEventLog.PARTITIONS_MARKER}"
-        holderOf(marker)?.let { return it.getInteger(MongoEventLog.PARTITIONS) }
         insert(
             Document(ID, marker).append(MongoEventLog.PARTITIONS, count),
             "the partition count of the log's counters $countersName",
@@ -392,33 +397,51 @@ internal class MongoLogCollections(
      * ([survivors]) holds an entry of any partition: one beyond this log's count is lost with its counter all the same.
      */
     fun checkNoSurvivingEntries(counters: MongoCollection<Document>) =
-        refuseSurvivors(counters, listOf(Filters.gte(ID, MongoEventLog.positionId(0, 1))))
+        refuseSurvivors(counters, listOf(Filters.gte(ID, MongoEventLog.positionId(0, 1))), missingCounters = true)
 
     /**
      * Refuses to recreate missing partition counters ([missing]) at sequence 0 while a log collection of [context]
-     * ([survivors]) still holds entries in one of those partitions (#8736).
+     * ([survivors]) still holds entries in one of those partitions (#8736), and—when [beyond] is non-null (no
+     * partition-count marker is recorded yet)—refuses any surviving entry in a partition at or above [beyond],
+     * preventing a start with fewer partitions from orphaning higher-partition entries (#11108).
      */
-    fun checkNoSurvivingEntries(counters: MongoCollection<Document>, missing: List<Int>) = refuseSurvivors(
-        counters,
-        missing.map { partition ->
+    fun checkNoSurvivingEntries(
+        counters: MongoCollection<Document>,
+        missing: List<Int>,
+        beyond: Int? = null,
+    ) {
+        val positions = missing.map { partition ->
             Filters.and(
                 Filters.eq(PARTITION, partition),
                 Filters.gte(ID, MongoEventLog.positionId(partition, 1)),
                 Filters.lte(ID, MongoEventLog.lastPositionId(partition)),
             )
-        },
-    )
+        } + listOfNotNull(
+            beyond?.takeIf { it < Partitioner.SLOTS }?.let { Filters.gte(ID, MongoEventLog.positionId(it, 1)) },
+        )
+        if (positions.isNotEmpty()) refuseSurvivors(counters, positions, missingCounters = missing.isNotEmpty())
+    }
 
     /**
      * Refuses the first document at one of [positions], a stream or a placeholder: its sequence was given out. A void
      * has no position ([MongoEventLog.VOID]). Re-checks [counters] once one is found, so a concurrent first start that
      * created the counter and appended to it is not mistaken for a damaged store.
      */
-    private fun refuseSurvivors(counters: MongoCollection<Document>, positions: List<Bson>) {
-        for (name in survivors()) {
+    private fun refuseSurvivors(
+        counters: MongoCollection<Document>,
+        positions: List<Bson>,
+        missingCounters: Boolean,
+    ) {
+        val refusal = if (missingCounters) {
+            REFUSED_COUNTER
+        } else {
+            "${MongoEventLog.REGISTRY} has no partition count for $context, " +
+                "refusing to start with $partitions partitions"
+        }
+        for (name in survivors(missingCounters)) {
             MongoFormat.checkRecorded(database, name, FORMAT)
             for (position in positions) {
-                val found = readable("find on $name") {
+                val found = readable("find on $name", missingCounters) {
                     database.getCollection(name).find(position).sort(Sorts.descending(ID)).limit(1)
                         .projection(POSITION_ONLY).first()
                 } ?: continue
@@ -427,7 +450,7 @@ internal class MongoLogCollections(
                 val unlisted = if (holderOf(name) == null) " (${MongoEventLog.REGISTRY} does not list it)" else ""
                 error(
                     "The log of $context has no counter of partition $partition, while $name$unlisted still holds " +
-                        "entries up to sequence ${found.getLong(MongoEventLog.SEQUENCE)}: $REFUSED_COUNTER. Restore a " +
+                        "entries up to sequence ${found.getLong(MongoEventLog.SEQUENCE)}: $refusal. Restore a " +
                         "complete backup, which holds $countersName and ${MongoEventLog.REGISTRY} with the log's " +
                         "collections."
                 )
@@ -440,8 +463,11 @@ internal class MongoLogCollections(
      * restore that lost the counters may have lost the registry's documents too (#11102). One it lists for another
      * context is left out; one it does not list cannot be told from this context's own, and counts as one.
      */
-    private fun survivors(): List<String> {
-        val named = readable("listCollections on the database, which the built-in roles read and readWrite hold") {
+    private fun survivors(missingCounters: Boolean): List<String> {
+        val named = readable(
+            "listCollections on the database, which the built-in roles read and readWrite hold",
+            missingCounters,
+        ) {
             MongoCatalog.collectionsOf(database, PREFIX, context)
         }
         if (named.isEmpty()) return named
@@ -451,19 +477,23 @@ internal class MongoLogCollections(
     }
 
     /**
-     * What [read] finds of the entries a missing counter may have; refused when the store's account may not take it,
-     * naming the [grant]: what it cannot see is not absent. Any other failure is thrown as it is, to be tried again.
+     * What [read] finds of the entries a missing counter or unrecorded partition count may hide; refused when the
+     * store's account may not take it, naming the [grant]: what it cannot see is not absent. Any other failure is
+     * thrown as it is, to be tried again.
      */
-    private fun <T> readable(grant: String, read: () -> T): T = try {
+    private fun <T> readable(grant: String, missingCounters: Boolean, read: () -> T): T = try {
         read()
     } catch (denied: MongoException) {
         if (denied.code != MongoFailures.UNAUTHORIZED) throw denied
-        throw IllegalStateException(
-            "The log of $context lacks partition counters in $countersName, and the store's account may not look for " +
-                "the entries they counted (${MongoFailures.summaryOf(denied)}): $REFUSED_COUNTER. Grant the store's " +
-                "account $grant.",
-            denied,
-        )
+        val reason = if (missingCounters) {
+            "lacks partition counters in $countersName, and the store's account may not look for the entries they " +
+                "counted (${MongoFailures.summaryOf(denied)}): $REFUSED_COUNTER"
+        } else {
+            "has no partition count in ${MongoEventLog.REGISTRY} for $countersName, and the store's account may not " +
+                "look for surviving entries beyond its $partitions configured partitions " +
+                "(${MongoFailures.summaryOf(denied)}): refusing to start with $partitions partitions"
+        }
+        throw IllegalStateException("The log of $context $reason. Grant the store's account $grant.", denied)
     }
 
     /**

@@ -22,6 +22,7 @@ import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.Partitioner
+import org.bson.Document
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -217,6 +218,138 @@ class MongoMissingCounterRestartTest : MongoLogFixtures() {
     }
 
     @Test
+    fun `start with fewer partitions refuses a lost trailing counter and marker while higher-partition entries survive`():
+        Unit = runBlocking {
+        val type = AggregateType(MongoLogFixture.newContext("lost-trailing"), ORDER)
+        val first = type.refOf(partition = 0)
+        val last = type.refOf(partition = 1)
+        val log = MongoLogFixture.log(2, type.context)
+        log.append(stream(first)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        log.append(stream(last)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        loseRegistry(type.context)
+        counters(type.context).deleteOne(Filters.eq("_id", 1)).deletedCount.assert().isOne()
+        val before = sequences(type.context)
+        before.keys.assert().isEqualTo(setOf(0))
+
+        Ddl.entries.forEach { ddl ->
+            refusedStart(
+                type.context,
+                ddl,
+                collectionOf(type),
+                "partition 1",
+                partitions = 1,
+                refusal = "refusing to start with 1 partitions",
+            )
+            registry().find(Filters.eq("_id", marker(type.context))).first().assert().describedAs("$ddl").isNull()
+        }
+        sequences(type.context).assert().isEqualTo(before)
+    }
+
+    @Test
+    fun `start with fewer partitions refuses surviving higher-partition entries when format records were also lost`():
+        Unit = runBlocking {
+        val type = AggregateType(MongoLogFixture.newContext("lost-trailing-fmt"), ORDER)
+        val database = MongoLogFixture.newContext("lost_trailing_fmt")
+        val log = MongoEventLog(MongoLogFixture.client, database, type.context, 2).also { it.createSchema() }
+        log.append(stream(type.refOf(partition = 1))).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        val db = MongoLogFixture.client.getDatabase(database)
+        db.getCollection(MongoEventLog.REGISTRY).drop()
+        db.getCollection(MongoFormat.COLLECTION).drop()
+        db.getCollection(countersCollection(type.context)).deleteOne(Filters.eq("_id", 1)).deletedCount.assert().isOne()
+
+        listOf(Ddl.VALIDATE, Ddl.NONE, Ddl.AUTO).forEach { ddl ->
+            refusedStart(
+                type.context,
+                ddl,
+                collectionOf(type),
+                "partition 1",
+                partitions = 1,
+                database = database,
+                refusal = "refusing to start with 1 partitions",
+            )
+            db.getCollection(MongoEventLog.REGISTRY).find(Filters.eq("_id", marker(type.context))).first()
+                .assert().describedAs("$ddl").isNull()
+        }
+    }
+
+    @Test
+    fun `start with intact counters and lost marker refuses a lower partition count as repartition`() {
+        val type = AggregateType(MongoLogFixture.newContext("intact-no-marker"), ORDER)
+        MongoLogFixture.log(4, type.context)
+        registry().deleteOne(Filters.eq("_id", marker(type.context))).deletedCount.assert().isOne()
+
+        val restarted = MongoEventLog(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context, 2)
+        assertThrows<IllegalStateException> { restarted.createSchema() }.message.assert()
+            .contains(type.context, "4 partitions, not 2")
+        registry().find(Filters.eq("_id", marker(type.context))).first().assert().isNull()
+    }
+
+    @Test
+    fun `start checks recorded format of counters and registry before reading them`() {
+        val countersOnly = AggregateType(MongoLogFixture.newContext("future-ctrs"), ORDER)
+        val database = MongoLogFixture.newContext("future_fmt")
+        val db = MongoLogFixture.client.getDatabase(database)
+        commit(countersOnly, database = database)
+        val countersName = countersCollection(countersOnly.context)
+        // Deleting the counter leaves surviving entries so checkNoSurvivingEntries would refuse first without checkRecorded.
+        db.getCollection(countersName).deleteMany(Filters.empty()).deletedCount.assert().isPositive()
+        db.getCollection(MongoFormat.COLLECTION).replaceOne(
+            Filters.eq("_id", countersName),
+            Document("_id", countersName).append("version", MongoEventLog.FORMAT + 1),
+        )
+        assertThrows<IllegalStateException> {
+            MongoEventLog(MongoLogFixture.client, database, countersOnly.context, 1).createSchema()
+        }.message.assert().contains("$countersName is stored in format 2")
+
+        val registryFuture = AggregateType(MongoLogFixture.newContext("future-reg"), ORDER)
+        val registryDb = MongoLogFixture.newContext("future_reg_db")
+        val regDb = MongoLogFixture.client.getDatabase(registryDb)
+        commit(registryFuture, database = registryDb)
+        regDb.getCollection(countersCollection(registryFuture.context)).deleteMany(Filters.empty())
+            .deletedCount.assert().isPositive()
+        regDb.getCollection(MongoFormat.COLLECTION).replaceOne(
+            Filters.eq("_id", MongoEventLog.REGISTRY),
+            Document("_id", MongoEventLog.REGISTRY).append("version", MongoEventLog.FORMAT + 1),
+        )
+        assertThrows<IllegalStateException> {
+            MongoEventLog(MongoLogFixture.client, registryDb, registryFuture.context, 1).createSchema()
+        }.message.assert().contains("${MongoEventLog.REGISTRY} is stored in format 2")
+    }
+
+    @Test
+    fun `start with fewer partitions refuses non-contiguous higher counter ids when the partition marker is lost`():
+        Unit = runBlocking {
+        val type = AggregateType(MongoLogFixture.newContext("non-contig-ctrs"), ORDER)
+        MongoLogFixture.log(4, type.context)
+        registry().deleteOne(Filters.eq("_id", marker(type.context))).deletedCount.assert().isOne()
+        counters(type.context).deleteMany(Filters.`in`("_id", 0, 1)).deletedCount.assert().isEqualTo(2L)
+
+        val restarted = MongoEventLog(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context, 2)
+        assertThrows<IllegalStateException> { restarted.createSchema() }.message.assert()
+            .contains(type.context, "4 partitions, not 2")
+        counters(type.context).find(Filters.`in`("_id", 0, 1)).first().assert().isNull()
+        registry().find(Filters.eq("_id", marker(type.context))).first().assert().isNull()
+    }
+
+    @Test
+    fun `start with fewer partitions refuses a missing middle counter even when a higher counter still exists`():
+        Unit = runBlocking {
+        val type = AggregateType(MongoLogFixture.newContext("lost-middle"), ORDER)
+        val log = MongoLogFixture.log(4, type.context)
+        val inPartition1 = generateSequence(0) { it + 1 }.map { type.ref("tenant", "p1-$it") }
+            .first { Partitioner.partitionOf(it, 4) == 1 }
+        val inPartition2 = generateSequence(0) { it + 1 }.map { type.ref("tenant", "p2-$it") }
+            .first { Partitioner.partitionOf(it, 4) == 2 }
+        log.append(stream(inPartition1)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        log.append(stream(inPartition2)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        loseRegistry(type.context)
+        counters(type.context).deleteMany(Filters.`in`("_id", 1, 3)).deletedCount.assert().isEqualTo(2L)
+
+        refusedStart(type.context, Ddl.AUTO, collectionOf(type), "partition 1", partitions = 1)
+        registry().find(Filters.eq("_id", marker(type.context))).first().assert().isNull()
+    }
+
+    @Test
     fun `start writes the lost counters over collections that hold no entry, voids aside`(): Unit = runBlocking {
         val type = AggregateType(MongoLogFixture.newContext("lost-empty"), ORDER)
         MongoLogFixture.log(2, type.context, listOf(ORDER, "cart"))
@@ -303,11 +436,12 @@ class MongoMissingCounterRestartTest : MongoLogFixtures() {
         said: String,
         partitions: Int = 1,
         database: String = MongoLogFixture.DATABASE,
+        refusal: String = "refusing to recreate the counter at sequence 0",
     ) {
         val options = MongoEventLogOptions(ddl = ddl)
         val log = MongoEventLog(MongoLogFixture.client, database, context, partitions, options = options)
         assertThrows<IllegalStateException>("$context under $ddl") { log.createSchema() }.message.assert()
-            .contains(context, collection, said, "refusing to recreate the counter at sequence 0")
+            .contains(context, collection, said, refusal)
             .doesNotContain("ddl auto")
     }
 

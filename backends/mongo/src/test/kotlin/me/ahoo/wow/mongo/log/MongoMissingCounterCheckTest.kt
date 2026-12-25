@@ -31,6 +31,7 @@ import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.log.Partitioner
 import org.bson.BsonDocument
 import org.bson.BsonInt32
 import org.bson.BsonString
@@ -51,7 +52,11 @@ class MongoMissingCounterCheckTest {
     private val countersName = "wow_log_partition__shop"
 
     /** One log collection of the database: its highest entry, or what a read of it fails with. */
-    private class Stored(val entry: Document? = null, val failure: Throwable? = null)
+    private class Stored(
+        val entry: Document? = null,
+        val failure: Throwable? = null,
+        val filters: MutableList<Bson> = mutableListOf(),
+    )
 
     /** The collections of a database holding [stored], of which the registry lists [registered] by name and context. */
     private fun collectionsWith(
@@ -110,7 +115,10 @@ class MongoMissingCounterCheckTest {
             every { first() } answers { stored.failure?.let { throw it } ?: stored.entry }
         }
         return mockk(relaxed = true) {
-            every { find(any<Bson>()) } returns find
+            every { find(any<Bson>()) } answers {
+                stored.filters += firstArg<Bson>()
+                find
+            }
         }
     }
 
@@ -264,6 +272,47 @@ class MongoMissingCounterCheckTest {
             collectionsWith(mapOf(order to Stored()), format = MongoEventLog.FORMAT + 1)
                 .checkNoSurvivingEntries(countersReturning(null), listOf(0))
         }.message.assert().contains("$order is stored in format 2")
+    }
+
+    @Test
+    fun `surviving entry beyond reduced partition count is refused naming the missing partition marker`() {
+        val stored = Stored(entry(1, 7))
+        val collections = collectionsWith(mapOf(order to stored), mapOf(order to CONTEXT))
+
+        val failure = assertThrows<IllegalStateException> {
+            collections.checkNoSurvivingEntries(countersReturning(null), emptyList(), beyond = 1)
+        }
+        failure.message.assert()
+            .contains(CONTEXT, "partition 1", order, "sequence 7", countersName, MongoEventLog.REGISTRY)
+            .contains("has no partition count for $CONTEXT", "refusing to start with 2 partitions")
+            .doesNotContain("recreate the counter at sequence 0")
+        stored.filters.single().toBsonDocument().toJson().assert()
+            .contains("\"_id\"")
+            .doesNotContain("\"\$nin\"")
+    }
+
+    @Test
+    fun `unreadable listing when only partition marker is missing names the registry and configured partitions`() {
+        val denied = unauthorized("listCollections")
+        assertThrows<IllegalStateException> {
+            collectionsWith(emptyMap(), listing = denied)
+                .checkNoSurvivingEntries(countersReturning(null), emptyList(), beyond = 1)
+        }.also { it.cause.assert().isSameAs(denied) }.message.assert()
+            .contains(CONTEXT, countersName, MongoEventLog.REGISTRY, "listCollections", "code 13, Unauthorized")
+            .contains("has no partition count in ${MongoEventLog.REGISTRY}", "refusing to start with 2 partitions")
+            .doesNotContain("lacks partition counters", "recreate the counter at sequence 0")
+    }
+
+    @Test
+    fun `beyond at max partitions neither overflows positionId nor lists collections`() {
+        collectionsWith(emptyMap(), listing = AssertionError("must not list collections"))
+            .checkNoSurvivingEntries(countersReturning(null), emptyList(), beyond = Partitioner.SLOTS)
+    }
+
+    @Test
+    fun `no catalog lookup runs when neither missing counters nor an unrecorded partition count needs checking`() {
+        collectionsWith(emptyMap(), listing = AssertionError("must not list collections"))
+            .checkNoSurvivingEntries(countersReturning(null), emptyList(), beyond = null)
     }
 
     private companion object {
