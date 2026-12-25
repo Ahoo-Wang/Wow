@@ -212,9 +212,10 @@ class ReadFacade(
      *    detail), never answered on the snapshot's word.
      *
      * A caller who may not see the aggregate makes the node read at most one bounded catch-up beyond the latest state.
-     * With no snapshot, the latest state is the log replayed, and a log longer than the node replays answers
-     * `400 replay-too-long` before any caller is checked, as a read of the latest state does ([StateNotFoundException]:
-     * 404 promises no content disclosure, not timing or capacity side-channel resistance).
+     * With no snapshot, the latest state is the log replayed, so a log longer than the node replays answers
+     * `400 replay-too-long` and one that lost a version or holds one twice answers
+     * `500 wow.aggregate.history-incomplete` before any caller is checked, as a read of the latest state does
+     * ([StateNotFoundException]: 404 promises no content disclosure, not timing or capacity side-channel resistance).
      */
     suspend fun current(
         caller: QueryCaller,

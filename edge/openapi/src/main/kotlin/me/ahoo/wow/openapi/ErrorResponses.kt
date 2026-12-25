@@ -271,7 +271,8 @@ internal class ErrorResponses(
         /**
          * The codes a state read or a trace answers: a parameter it cannot read, or a replay longer than
          * the node's bound, is a query error; whatever the caller may not see is not found; a replay
-         * runs under the log store's query bulkhead.
+         * runs under the log store's query bulkhead; a log that lost a version or holds one twice is
+         * `wow.aggregate.history-incomplete`.
          */
         val STATE: List<String> = listOf(
             FrameworkCodes.AUTH_UNAUTHENTICATED,
@@ -279,6 +280,7 @@ internal class ErrorResponses(
             FrameworkCodes.QUERY_MALFORMED,
             FrameworkCodes.QUERY_INVALID,
             FrameworkCodes.AGGREGATE_NOT_FOUND,
+            FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE,
             FrameworkCodes.QUERY_BUSY,
             FrameworkCodes.STORAGE_UNAVAILABLE,
         )

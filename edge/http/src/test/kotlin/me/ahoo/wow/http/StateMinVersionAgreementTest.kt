@@ -21,6 +21,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.read.MinVersionNotReachedException
@@ -187,6 +188,29 @@ class StateMinVersionAgreementTest {
             // Trusted queries name no tenant and still read the state.
             countedApi.trusted().snapshots<Cart>().state(ref)!!.version.assert().isEqualTo(2)
             calls.assert().isEqualTo(1)
+        }
+    }
+
+    @Test
+    fun `an in-process state read of an aggregate whose history lost a version answers history-incomplete`() {
+        val ref = cartType.ref(TENANT, "c-broken")
+        node.addItems(ref, 3)
+        node.lost = 2
+        val caller = Caller(tenantId = TENANT, scope = Scope("alice", null), subject = "alice")
+        runBlocking {
+            val latest = runCatching { api.of(caller).snapshots<Cart>().state("c-broken") }
+                .exceptionOrNull() as WowProblemException
+            latest.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE)
+            latest.status.assert().isEqualTo(500)
+            latest.retry.assert().isEqualTo(RetryAdvice.NONE)
+            latest.message.assert().isEqualTo("The history of $ref is incomplete: version 2 is missing.")
+
+            val minVersion = runCatching { api.of(caller).snapshots<Cart>().state("c-broken", minVersion = 3) }
+                .exceptionOrNull() as WowProblemException
+            minVersion.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE)
+            minVersion.status.assert().isEqualTo(500)
+            minVersion.retry.assert().isEqualTo(RetryAdvice.NONE)
+            minVersion.message.assert().isEqualTo("The history of $ref is incomplete: version 2 is missing.")
         }
     }
 

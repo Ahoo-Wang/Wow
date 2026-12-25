@@ -141,6 +141,11 @@
         "description": "The aggregate is deleted; only RestoreAggregate applies."
       },
       {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
+      },
+      {
         "code": "wow.command.busy",
         "status": 429,
         "description": "The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",
@@ -506,6 +511,11 @@
         "description": "The aggregate is deleted; only RestoreAggregate applies."
       },
       {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
+      },
+      {
         "code": "wow.command.busy",
         "status": 429,
         "description": "The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",
@@ -849,6 +859,11 @@
         "code": "wow.aggregate.deleted",
         "status": 410,
         "description": "The aggregate is deleted; only RestoreAggregate applies."
+      },
+      {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
       },
       {
         "code": "wow.command.busy",
@@ -1231,6 +1246,11 @@
         "description": "The aggregate is deleted; only RestoreAggregate applies."
       },
       {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
+      },
+      {
         "code": "wow.command.busy",
         "status": 429,
         "description": "The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",
@@ -1583,6 +1603,11 @@
         "code": "wow.aggregate.deleted",
         "status": 410,
         "description": "The aggregate is deleted; only RestoreAggregate applies."
+      },
+      {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
       },
       {
         "code": "wow.command.busy",
@@ -1939,6 +1964,11 @@
         "description": "The aggregate is deleted; only RestoreAggregate applies."
       },
       {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
+      },
+      {
         "code": "wow.command.busy",
         "status": 429,
         "description": "The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",
@@ -2291,6 +2321,11 @@
         "code": "wow.aggregate.deleted",
         "status": 410,
         "description": "The aggregate is deleted; only RestoreAggregate applies."
+      },
+      {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
       },
       {
         "code": "wow.command.busy",
@@ -2653,6 +2688,11 @@
         "description": "The aggregate is deleted; only RestoreAggregate applies."
       },
       {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
+      },
+      {
         "code": "wow.command.busy",
         "status": 429,
         "description": "The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",
@@ -3013,6 +3053,11 @@
         "description": "The aggregate is deleted; only RestoreAggregate applies."
       },
       {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
+      },
+      {
         "code": "wow.command.busy",
         "status": 429,
         "description": "The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",
@@ -3367,6 +3412,11 @@
         "code": "wow.aggregate.deleted",
         "status": 410,
         "description": "The aggregate is deleted; only RestoreAggregate applies."
+      },
+      {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
       },
       {
         "code": "wow.command.busy",
@@ -3741,6 +3791,11 @@
         "description": "The aggregate is deleted; only RestoreAggregate applies."
       },
       {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
+      },
+      {
         "code": "wow.command.busy",
         "status": 429,
         "description": "The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",
@@ -4109,6 +4164,11 @@
         "description": "The aggregate is deleted; only RestoreAggregate applies."
       },
       {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
+      },
+      {
         "code": "wow.command.busy",
         "status": 429,
         "description": "The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",
@@ -4460,6 +4520,11 @@
         "description": "The aggregate is deleted; only RestoreAggregate applies."
       },
       {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
+      },
+      {
         "code": "wow.command.busy",
         "status": 429,
         "description": "The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",
@@ -4804,6 +4869,11 @@
         "code": "wow.aggregate.deleted",
         "status": 410,
         "description": "The aggregate is deleted; only RestoreAggregate applies."
+      },
+      {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
       },
       {
         "code": "wow.command.busy",
@@ -5180,6 +5250,11 @@
         "description": "The aggregate is deleted; only RestoreAggregate applies."
       },
       {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
+      },
+      {
         "code": "wow.command.busy",
         "status": 429,
         "description": "The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",
@@ -5531,6 +5606,11 @@
         "code": "wow.aggregate.deleted",
         "status": 410,
         "description": "The aggregate is deleted; only RestoreAggregate applies."
+      },
+      {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
       },
       {
         "code": "wow.command.busy",
@@ -5927,6 +6007,11 @@
         "description": "The aggregate is deleted; only RestoreAggregate applies."
       },
       {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
+      },
+      {
         "code": "wow.command.busy",
         "status": 429,
         "description": "The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",
@@ -6278,6 +6363,11 @@
         "code": "wow.aggregate.deleted",
         "status": 410,
         "description": "The aggregate is deleted; only RestoreAggregate applies."
+      },
+      {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
       },
       {
         "code": "wow.command.busy",
@@ -6643,6 +6733,11 @@
         "description": "The aggregate is deleted; only RestoreAggregate applies."
       },
       {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
+      },
+      {
         "code": "wow.command.busy",
         "status": 429,
         "description": "The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",
@@ -6996,6 +7091,11 @@
         "description": "The aggregate is deleted; only RestoreAggregate applies."
       },
       {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
+      },
+      {
         "code": "wow.command.busy",
         "status": 429,
         "description": "The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",
@@ -7345,6 +7445,11 @@
         "code": "wow.aggregate.deleted",
         "status": 410,
         "description": "The aggregate is deleted; only RestoreAggregate applies."
+      },
+      {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
       },
       {
         "code": "wow.command.busy",
@@ -7698,6 +7803,11 @@
         "code": "wow.aggregate.deleted",
         "status": 410,
         "description": "The aggregate is deleted; only RestoreAggregate applies."
+      },
+      {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
       },
       {
         "code": "wow.command.busy",
@@ -8081,6 +8191,11 @@
         "code": "wow.aggregate.deleted",
         "status": 410,
         "description": "The aggregate is deleted; only RestoreAggregate applies."
+      },
+      {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
       },
       {
         "code": "wow.command.busy",
@@ -8508,6 +8623,11 @@
         "code": "wow.aggregate.deleted",
         "status": 410,
         "description": "The aggregate is deleted; only RestoreAggregate applies."
+      },
+      {
+        "code": "wow.aggregate.history-incomplete",
+        "status": 500,
+        "description": "The log lost a version of the aggregate, or holds one twice, and the command or state read needs it; the problem names the aggregate and the version. A command committed nothing, and a retry fails alike until the log is restored."
       },
       {
         "code": "wow.command.busy",

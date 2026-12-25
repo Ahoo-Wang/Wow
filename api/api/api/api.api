@@ -1510,6 +1510,7 @@ public final class me/ahoo/wow/api/result/FrameworkCodes {
 	public static final field AGGREGATE_DELETED Ljava/lang/String;
 	public static final field AGGREGATE_EXISTS Ljava/lang/String;
 	public static final field AGGREGATE_FORBIDDEN Ljava/lang/String;
+	public static final field AGGREGATE_HISTORY_INCOMPLETE Ljava/lang/String;
 	public static final field AGGREGATE_NOT_FOUND Ljava/lang/String;
 	public static final field AGGREGATE_VERSION_MISMATCH Ljava/lang/String;
 	public static final field ALL Ljava/util/Set;

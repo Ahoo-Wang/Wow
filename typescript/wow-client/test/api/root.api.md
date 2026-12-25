@@ -1223,6 +1223,7 @@ export const FrameworkErrorCodes: {
     readonly COMMAND_REQUEST_VOIDED: "wow.command.request-voided";
     readonly COMMAND_CONTENDED: "wow.command.contended";
     readonly AGGREGATE_DELETED: "wow.aggregate.deleted";
+    readonly AGGREGATE_HISTORY_INCOMPLETE: "wow.aggregate.history-incomplete";
     readonly COMMAND_BUSY: "wow.command.busy";
     readonly COMMAND_UNKNOWN: "wow.command.unknown";
     readonly COMMAND_FAILED: "wow.command.failed";

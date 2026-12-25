@@ -220,7 +220,8 @@ internal object KernelFailures : FailureClassifier {
  * - an undecodable topic record, a state topic version gap, a peer event revision or upgrade mismatch, a
  *   non-contiguous aggregate history, a hung command decision, and a command intake's undeliverable receipt (#7804).
  *
- * The pause reads the failure itself, not its causes: Wow throws each of them unwrapped.
+ * The pause reads the failure itself, not its causes: Wow throws each of them unwrapped, and treats a
+ * `WowProblemException` answered with `wow.aggregate.history-incomplete` from a read or command the same way.
  */
 @InternalWowApi
 interface AggregateOwnFailure

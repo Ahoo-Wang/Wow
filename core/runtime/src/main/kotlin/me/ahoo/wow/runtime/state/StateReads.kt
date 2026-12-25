@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.state
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.delay
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -24,6 +25,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.KernelOptions
+import me.ahoo.wow.kernel.NonContiguousHistoryException
 import me.ahoo.wow.kernel.ReplayLimitExceededException
 import me.ahoo.wow.kernel.lacksFields
 import me.ahoo.wow.runtime.admission.ModelRegistry
@@ -94,8 +96,9 @@ interface StateReads {
     /**
      * The committed state of [ref] at [version], or null when the log does not hold that version. Its replay runs
      * under the node's [ReplayGate] and folds a bounded number of streams: past the bound, it
-     * throws [StateReplayLimitException]. A log that lost a version the replay needs, [version] among them, fails the
-     * read, as it fails every read here that replays it: a gap is never answered as a version there is not.
+     * throws [StateReplayLimitException]. A log that lost a version the replay needs, [version] among them, or holds
+     * one twice fails the read with [StateHistoryIncompleteException], as it fails every read here that replays it: a
+     * gap is never answered as a version there is not.
      */
     suspend fun at(ref: AggregateRef, version: Int): Snapshot<JsonNode>?
 
@@ -177,6 +180,15 @@ interface ReplayGate {
 @InternalWowApi
 class StateReplayLimitException(val ref: AggregateRef, val limit: Int, cause: Throwable? = null) :
     RuntimeException("Reading this state of $ref replays more than $limit commits of its log.", cause)
+
+/**
+ * A state read of [ref] whose log lost a version or holds one twice ([NonContiguousHistoryException]): its [message]
+ * names [ref] and the missing or duplicate version and never its domain data, and entries map it to
+ * `wow.aggregate.history-incomplete` (HTTP 500, no retry). Extends [IllegalStateException].
+ */
+@InternalWowApi
+class StateHistoryIncompleteException(val ref: AggregateRef, message: String, cause: Throwable? = null) :
+    IllegalStateException(message, cause)
 
 /**
  * One commit of a trace: the stream at [version], committed at [commitTime] (epoch milliseconds) for
@@ -395,11 +407,17 @@ class KernelStateReads(
             ?.view(ref, reads.kernel, model)
     }
 
-    /** [replay]'s result; a replay past the kernel's bound is this read's [StateReplayLimitException]. */
+    /**
+     * [replay]'s result; a replay past the kernel's bound is this read's [StateReplayLimitException], and a
+     * non-contiguous log is [StateHistoryIncompleteException], logged at error.
+     */
     private inline fun <T> bounded(replay: () -> T): T = try {
         replay()
     } catch (tooLong: ReplayLimitExceededException) {
         throw StateReplayLimitException(tooLong.ref, tooLong.limit, tooLong)
+    } catch (broken: NonContiguousHistoryException) {
+        logger.error(broken) { "State read of ${broken.ref} failed: ${broken.message}" }
+        throw StateHistoryIncompleteException(broken.ref, broken.detail, broken)
     }
 
     @InternalWowApi
@@ -418,6 +436,8 @@ class KernelStateReads(
 
         /** How often a state read waiting for its minimum version reads again. */
         private val MIN_VERSION_POLL: Duration = 50.milliseconds
+
+        private val logger = KotlinLogging.logger { }
 
         @Suppress("UNCHECKED_CAST") // The kernel takes the model and its state together; nothing here names the type.
         private fun AggregateModel<*>.erased(): AggregateModel<Any> = this as AggregateModel<Any>

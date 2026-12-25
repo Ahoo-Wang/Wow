@@ -77,6 +77,7 @@ outline: deep
 | `wow.node.standby`（503） | 节点处于迁移切换待命状态 | 在切换窗口激活节点（[部署模型](./topology#standby-for-a-migrations-cut-over)） |
 | `wow.node.starting`（503） | 节点先打开内部端口，仍在完成启动初始化（待命判定、存储 schema、主题检查） | 无需干预，Wow 客户端会自动切往其他节点；若持续不恢复请查启动日志 |
 | `wow.command.failed`（500，`"stored event '…' at revision … could not be read"`） | 状态重放时无法解码或升级历史事件（如未加 `@Upgrade` 就改名或收窄了字段） | 为指定修订号补充 `@Upgrade`（或恢复 schema 兼容），发布后重试；本次命令未提交（[事件演进](../guide/event-evolution)） |
+| `wow.aggregate.history-incomplete`（500） | 聚合的事件日志缺失某个版本或同一版本存在多条，而命令重建状态时需要它 | 未提交任何内容；在日志恢复之前不要重试——排查误删或错误恢复来源，停掉所有节点并恢复完整备份（[见下文](#queries-are-refused-or-slow)） |
 
 ## 订阅停放聚合 {#a-subscription-parks-aggregates}
 
@@ -189,7 +190,7 @@ node-1 acquires leases in shop-service again: its probe, an acquisition of parti
 - **部署外的存储改动需重启节点生效：** 每个节点仅在查询 schema 首次编译时读取一次存储索引与映射。手工增删文本索引或就地修改 Elasticsearch 映射 / `max_result_window` 后，需重启节点才会生效。
 - **限流与超时：** `wow.query.busy`（429）表示触及存储查询隔板上限（日志追加受压时上限会自动下调）。`wow.query.timeout`（504）表示查询超出时间预算——请收窄查询条件而非盲目重试，并为查询配置独立连接池或只读副本（[PostgreSQL](./postgresql#size-the-pools)）。
 - **历史重放上限：** 按版本/时刻读状态或查轨迹返回 `wow.query.invalid`（400，违规项 `replay-too-long`），说明从版本 1 重放所需提交数超过了 `wow.query.state.max-replay`（默认 `10,000`）。改用无此上限的事件查询，或在确有深历史读取需求时调高该阈值（[读取状态](../guide/reading-state#replaying-is-bounded)）。
-- **事件历史缺口或重复：** 状态读取或轨迹返回 `500` 且日志出现 `NonContiguousHistoryException`（`The history of … is not contiguous: expected version 2, got 3.`），说明事件日志缺失了某版本或存在重复版本。需要重放该缺口的命令与订阅会失败并停放（越过缺口的快照读/命令不受影响）。Wow 仅追加事件，请立即排查误删或错误恢复来源，停掉所有节点并恢复完整备份（[恢复数据库](./backup#restore-a-database)）。
+- **事件历史缺口或重复：** 状态读取、轨迹或命令返回 `500` 与 `wow.aggregate.history-incomplete`（`detail` 写明聚合与版本）且日志出现 `NonContiguousHistoryException`（`The history of … is not contiguous: expected version 2, got 3.`），说明事件日志缺失了某版本或存在重复版本。需要重放该缺口的命令（未提交任何内容，重试同样失败）与订阅会失败并停放（越过缺口的快照读/命令不受影响）。Wow 仅追加事件，请立即排查误删或错误恢复来源，停掉所有节点并恢复完整备份（[恢复数据库](./backup#restore-a-database)）。
 
 ## CoSec 网关偶尔拒绝有效的令牌 {#a-cosec-gateway-refuses-a-valid-token-now-and-then}
 

@@ -436,6 +436,16 @@ class BrokenHistoryTest {
         none.trace(cartModel, ref, 1, 9, 10).assert().isEmpty()
     }
 
+    @Test
+    fun `NonContiguousHistoryException detail names one missing version, a missing range, or a duplicate version`() {
+        NonContiguousHistoryException(ref, expected = 2, actual = 3).detail.assert()
+            .isEqualTo("The history of $ref is incomplete: version 2 is missing.")
+        NonContiguousHistoryException(ref, expected = 2, actual = 5).detail.assert()
+            .isEqualTo("The history of $ref is incomplete: versions 2 to 4 are missing.")
+        NonContiguousHistoryException(ref, expected = 4, actual = 3).detail.assert()
+            .isEqualTo("The history of $ref is inconsistent: version 3 is stored more than once.")
+    }
+
     /** A version committed while a read of it ran is no gap: the read found none, as it was when it began. */
     @Test
     fun `a version committed since the read began is no gap`(): Unit = runTest {

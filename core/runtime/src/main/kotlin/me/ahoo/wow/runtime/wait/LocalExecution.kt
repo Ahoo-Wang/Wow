@@ -22,6 +22,7 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.DecideTimeoutException
+import me.ahoo.wow.kernel.NonContiguousHistoryException
 import me.ahoo.wow.kernel.ScheduleNotDueException
 import me.ahoo.wow.kernel.UndeclaredEventException
 import me.ahoo.wow.kernel.UnreadableEventException
@@ -69,7 +70,9 @@ internal class LocalExecution(
      * kernel. An event the model does not declare for the command ([UndeclaredEventException]) is
      * [ResultCodes.UNDECLARED_EVENT], with the message that names the model, the command and the event. A decision that did
      * not finish in time (its bound, a store's time limit or a call it bounded: [DecideTimeoutException]) is
-     * [ResultCodes.DECIDE_TIMEOUT], with its message (#8484). Any other
+     * [ResultCodes.DECIDE_TIMEOUT], with its message (#8484). A log that lost a version of the aggregate or holds one
+     * twice ([NonContiguousHistoryException]) is [ResultCodes.HISTORY_INCOMPLETE], naming the aggregate and the
+     * version (#10352). Any other
      * failure of its handling (a decide function or an after hook that throws, a missing
      * dependency), which the kernel compensated, is [ResultCodes.FAILED], logged with its cause and answered without
      * it: the owner of a forwarded command answers it so, not with an error the sender could not tell from a lost
@@ -144,7 +147,9 @@ internal class LocalExecution(
      * The settlement of [command], whose handling failed with [failure] having committed nothing: a decision that did
      * not finish in time ([DecideTimeoutException]) is [ResultCodes.DECIDE_TIMEOUT], with its message, logged as a
      * warning (#8484); an unreadable historical event ([UnreadableEventException]) is [ResultCodes.FAILED], naming the
-     * event, its revision, its stream version and the missing upgrade rather than blaming the decide function; any
+     * event, its revision, its stream version and the missing upgrade rather than blaming the decide function; a
+     * non-contiguous history of the target aggregate ([NonContiguousHistoryException]) is
+     * [ResultCodes.HISTORY_INCOMPLETE], naming the aggregate and the missing or duplicate version (#10352); any
      * other is [ResultCodes.FAILED], logged with its cause and answered without it.
      */
     private fun failed(command: Command<*>, function: FunctionInfo, hop: Hop, failure: Exception): Settlement {
@@ -164,6 +169,15 @@ internal class LocalExecution(
                         "revision ${failure.revision} (version ${failure.version}) could not be read; " +
                         "add an @Upgrade for this revision or check the event schema. The command committed nothing.",
                 ),
+                cause = failure,
+            )
+        }
+        if (failure is NonContiguousHistoryException) {
+            logger.error(failure) {
+                "Command ${command.id} on ${command.ref} failed while loading state: ${failure.message}"
+            }
+            return Settlement(
+                result.failed(ResultCodes.HISTORY_INCOMPLETE, "${failure.detail} The command committed nothing."),
                 cause = failure,
             )
         }

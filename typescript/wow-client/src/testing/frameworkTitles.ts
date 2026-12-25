@@ -29,6 +29,7 @@ export const FRAMEWORK_TITLES: ReadonlyMap<string, string> = new Map<
   ['wow.command.request-voided', 'Request voided'],
   ['wow.command.contended', 'Command contended'],
   ['wow.aggregate.deleted', 'Aggregate deleted'],
+  ['wow.aggregate.history-incomplete', 'History incomplete'],
   ['wow.command.busy', 'Command busy'],
   ['wow.command.unknown', 'Command outcome unknown'],
   ['wow.command.failed', 'Command failed'],
