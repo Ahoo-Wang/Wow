@@ -1103,4 +1103,116 @@ describe("topologyGraph", () => {
     expect(layersOff({ ...DEFAULT_FILTERS, systemCmds: true })).toBe(0);
     expect(layersOff({ ...DEFAULT_FILTERS, saga: false, receipt: false })).toBe(2);
   });
+
+  it("emits L1 and L2 links for cross-context and #/$defs aggregate schedules, and ignores null/empty command refs (#10660)", () => {
+    // Null/empty command references must not crash parseFullRef or link building.
+    expect(parseFullRef(null)).toEqual({ context: null, aggregate: null, name: "" });
+    expect(parseFullRef(undefined)).toEqual({ context: null, aggregate: null, name: "" });
+
+    const records: TopologyRecord[] = [
+      {
+        service: "a-service",
+        version: null,
+        syncedAt: null,
+        name: "a",
+        description: null,
+        published: [],
+        aggregates: [
+          {
+            name: "order",
+            description: null,
+            commands: [],
+            events: [],
+            queries: [],
+            schedules: [
+              "b.reminder.Remind",
+              "#/$defs/a.SharedTimer",
+              "a.order.SelfTick",
+              null as unknown as string,
+            ],
+            ownership: "owner",
+          },
+        ],
+        subscriptions: [
+          {
+            kind: "saga",
+            processor: "S",
+            fn: "on",
+            name: "S.on",
+            source: { context: null, aggregates: [], events: [] },
+            derives: [null as unknown as string],
+            calls: [],
+            schedules: [],
+            rejected: [null as unknown as string],
+            committed: null,
+            job: null,
+          },
+        ],
+      },
+      {
+        service: "b-service",
+        version: null,
+        syncedAt: null,
+        name: "b",
+        description: null,
+        published: [],
+        aggregates: [
+          {
+            name: "reminder",
+            description: null,
+            commands: [
+              {
+                name: "Remind",
+                creation: "none",
+                produces: null,
+                routes: [],
+                mounted: false,
+                transformsTo: null,
+                description: null,
+                system: false,
+                internal: false,
+              },
+            ],
+            events: [],
+            queries: [],
+            schedules: [],
+            ownership: "owner",
+          },
+        ],
+        subscriptions: [],
+      },
+    ];
+
+    const links = buildCrossContextLinks(records);
+    const all = withPlaceholderContexts(records, links);
+    expect(
+      links.map((l) => `${l.protocol} ${l.fromContext}->${l.toContext} ${l.fromDetail}->${l.toDetail}`),
+    ).toEqual([
+      "schedule a->b order->reminder.Remind",
+      "schedule a->? order->#/$defs/a.SharedTimer",
+    ]);
+
+    // Switching off all processor layers leaves aggregate schedules visible; switching off schedule hides them.
+    const noProcs = { ...DEFAULT_FILTERS, saga: false, projection: false, reactor: false };
+    const modelA = buildL2Model(all, links, "a", noProcs)!;
+    expect(
+      modelA.outbound.map(
+        (o) => `${o.peerContext}:${o.primaryText}:${o.secondaryText}:${o.sourceNodeIds?.join(",")}`,
+      ),
+    ).toEqual([
+      "b:Remind:order → reminder:agg:order",
+      "?:SharedTimer:order:agg:order",
+    ]);
+    expect(
+      buildL2Model(all, links, "a", { ...DEFAULT_FILTERS, schedule: false })!.hidden.outbound,
+    ).toBe(2);
+
+    const modelB = buildL2Model(all, links, "b", noProcs)!;
+    expect(
+      modelB.inbound.map((i) => `${i.peerContext}:${i.primaryText}:${i.secondaryText}:${i.targetNodeId}`),
+    ).toEqual(["a:Remind:order:cmd:reminder.Remind"]);
+    expect(
+      buildL2Model(all, links, "b", { ...DEFAULT_FILTERS, schedule: false })!.hidden.inbound,
+    ).toBe(1);
+  });
 });

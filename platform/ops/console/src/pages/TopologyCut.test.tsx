@@ -177,6 +177,20 @@ describe("the topology page's read of a large estate", () => {
     expect(screen.getByTestId("topology-unknown")).toBeVisible();
   });
 
+  it("keeps the last known map beside the error banner when a refresh after a non-empty read fails (#10660)", async () => {
+    const list = vi
+      .fn<() => Promise<TopologyRead>>()
+      .mockResolvedValueOnce({ records: RECORDS, cut: false })
+      .mockRejectedValue(new Error("refresh failed"));
+    renderTopology(list);
+    expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("Could not load static topology")).toBeVisible();
+    expect(screen.getByTestId("topology-l1-canvas")).toBeVisible();
+    expect(screen.queryByTestId("topology-unknown")).toBeNull();
+    expect(screen.queryByText("No bounded contexts loaded yet")).toBeNull();
+  });
+
   it("stops the read when the page is left", async () => {
     const signals: AbortSignal[] = [];
     const { unmount } = renderTopology(

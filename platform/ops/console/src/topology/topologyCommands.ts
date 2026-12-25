@@ -32,7 +32,10 @@ export interface ParsedRef {
  * or its class's schema reference. The latter's key starts with the context that refers, not the one that decides, so
  * only its last segment, the class's simple name, is read.
  */
-export function parseFullRef(fullName: string): ParsedRef {
+export function parseFullRef(fullName: string | null | undefined): ParsedRef {
+  if (!fullName) {
+    return { context: null, aggregate: null, name: "" };
+  }
   if (fullName.startsWith(DEFS_PREFIX)) {
     const key = fullName.slice(DEFS_PREFIX.length);
     return key.startsWith("wow.")
@@ -67,7 +70,9 @@ export interface SubscriptionCommand {
 /**
  * The commands whose receipts `sub` takes. An empty list stands for every command its processor sends, as the runtime
  * hands receipts out (`SagaReceipts`): of what its event handlers derive, and for a rejection also call. Not of what
- * they schedule, nor of what a receipt handler sends, and a handler that names the command goes before this one.
+ * they schedule, nor of what a receipt handler sends, and a handler that names the command goes before this one
+ * (a sibling typed on a supertype cannot be matched to concrete subtypes without a class hierarchy, so names are
+ * compared as written).
  */
 function receiptsOf(
   record: TopologyRecord,
@@ -98,12 +103,14 @@ export function subscriptionCommands(
     commands: readonly string[],
     receiptKind?: ReceiptKind,
   ) =>
-    commands.map((full) => ({
-      protocol,
-      receiptKind,
-      full,
-      ref: parseFullRef(full),
-    }));
+    commands
+      .filter((full): full is string => typeof full === "string" && full.length > 0)
+      .map((full) => ({
+        protocol,
+        receiptKind,
+        full,
+        ref: parseFullRef(full),
+      }));
   return [
     ...list("derive", sub.derives),
     ...list("call", sub.calls),

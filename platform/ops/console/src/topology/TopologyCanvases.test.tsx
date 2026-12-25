@@ -648,11 +648,9 @@ describe("TopologyL1Canvas and TopologyL2Canvas", () => {
         onDrill={vi.fn()}
       />,
     );
-    expect(
-      within(l1.container.querySelector<HTMLElement>('[data-l1-ctx="a"]')!).queryByText(
-        words.upstreamOnly,
-      ),
-    ).toBeNull();
+    const cardA = l1.container.querySelector<HTMLElement>('[data-l1-ctx="a"]')!;
+    expect(within(cardA).queryByText(words.upstreamOnly)).toBeNull();
+    expect(within(cardA).getByText("1 hidden by switched-off layers")).toBeVisible();
     expect(
       within(l1.container.querySelector<HTMLElement>('[data-l1-ctx="b"]')!).getByText(
         words.upstreamOnly,
@@ -661,7 +659,7 @@ describe("TopologyL1Canvas and TopologyL2Canvas", () => {
     l1.unmount();
 
     const modelA = buildL2Model(all, links, "a", off)!;
-    render(
+    const { rerender } = render(
       <TopologyL2Canvas
         model={modelA}
         records={all}
@@ -679,6 +677,24 @@ describe("TopologyL1Canvas and TopologyL2Canvas", () => {
     }
     expect(screen.getAllByText("1 hidden by switched-off layers")).toHaveLength(3);
     expect(screen.getByText("0/1 Processors")).toBeVisible();
+
+    // Switching off a protocol layer (receipt) alone also reports hidden inbound items instead of "none".
+    const noReceipt = buildL2Model(all, links, "a", { ...DEFAULT_FILTERS, receipt: false })!;
+    rerender(
+      <TopologyL2Canvas
+        model={noReceipt}
+        records={all}
+        zoom={1}
+        selection={null}
+        collapsedAggs={new Set()}
+        words={words}
+        onSelect={vi.fn()}
+        onToggleCollapseAgg={vi.fn()}
+        onJumpPeer={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(words.noInbound)).toBeNull();
+    expect(screen.getByText("1 hidden by switched-off layers")).toBeVisible();
   });
 
   it("routes outbound receipts along the bottom bus and colours them by receiptKind (#10660)", () => {
@@ -804,7 +820,7 @@ describe("TopologyL1Canvas and TopologyL2Canvas", () => {
               processor: "S",
               fn: "on",
               source: { context: null, aggregates: [], events: [] },
-              derives: ["#/$defs/a.CreateTemplate"],
+              derives: ["#/$defs/a.CreateTemplate", "ext.agg.Ping"],
               calls: [],
               schedules: [],
               committed: ["#/$defs/a.CreateTemplate"],
@@ -833,7 +849,11 @@ describe("TopologyL1Canvas and TopologyL2Canvas", () => {
           own,
         ),
       ).toBeVisible();
-      expect(screen.queryByText(words.placeholderContext)).toBeNull();
+      expect(
+        within(l1.container.querySelector<HTMLElement>('[data-l1-ctx="ext"]')!).getByText(
+          words.placeholderContext,
+        ),
+      ).toBeVisible();
       l1.unmount();
 
       const model = buildL2Model(all, links, "a", DEFAULT_FILTERS)!;
@@ -851,6 +871,10 @@ describe("TopologyL1Canvas and TopologyL2Canvas", () => {
         />,
       );
       expect(screen.getAllByText(own)).toHaveLength(2);
+      expect(screen.getByText(words.placeholderContext)).toHaveAttribute(
+        "title",
+        words.placeholderContext,
+      );
     },
   );
 });

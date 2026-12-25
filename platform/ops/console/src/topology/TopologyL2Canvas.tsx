@@ -258,7 +258,8 @@ export const TopologyL2Canvas = memo(function TopologyL2Canvas({
           d = `M ${a.right} ${a.cy} L ${xStart - r} ${a.cy} Q ${xStart} ${a.cy} ${xStart} ${a.cy - r} L ${xStart} ${yBus + r} Q ${xStart} ${yBus} ${xStart + r} ${yBus} L ${xDrop - r} ${yBus} Q ${xDrop} ${yBus} ${xDrop} ${yBus + r} L ${xDrop} ${b.cy - r} Q ${xDrop} ${b.cy} ${xDrop + r} ${b.cy} L ${b.left} ${b.cy}`;
         } else if (
           e.to.startsWith("out-evt:") ||
-          e.to.startsWith("out-rcpt:")
+          e.to.startsWith("out-rcpt:") ||
+          (e.from.startsWith("agg:") && e.to.startsWith("out-cmd:"))
         ) {
           const yBus = frameBottom + 14 + (bottomBusIdx % 6) * 9;
           const xDown = laneCoord(midGutterMin, midGutterMax, bottomBusIdx, 5);

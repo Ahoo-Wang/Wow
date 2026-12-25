@@ -19,7 +19,7 @@ import {
   type ReceiptKind,
 } from "./topologyCommands.ts";
 
-export { parseFullRef, UNNAMED_CONTEXT, type ParsedRef } from "./topologyCommands.ts";
+export { parseFullRef } from "./topologyCommands.ts";
 
 export interface TopoRoute {
   method: string;
@@ -112,7 +112,9 @@ export interface CrossContextLink {
   fromDetail: string;
   toContext: string;
   toDetail: string;
-  processorKind: ProcessorKind;
+  /** Undefined for aggregate-origin schedules, which belong to no processor layer. */
+  processorKind?: ProcessorKind;
+  sourceAggregate?: string;
   items: string[];
   sourceAggregates?: string[];
   targetAggregate?: string;
@@ -369,9 +371,10 @@ export function groupProcessors(record: TopologyRecord): ProcessorGroup[] {
 }
 
 export function isProcessorVisible(
-  kind: ProcessorKind,
+  kind: ProcessorKind | undefined,
   filters: TopologyFilters,
 ): boolean {
+  if (!kind) return true;
   if (kind === "saga") return filters.saga;
   if (kind === "projection") return filters.projection;
   return filters.reactor;
@@ -449,6 +452,27 @@ export function buildCrossContextLinks(
           subscriptionName: sub.name,
           processor: sub.processor,
           fn: sub.fn,
+        });
+      }
+    }
+    for (const agg of ctx.aggregates) {
+      for (const full of agg.schedules) {
+        const ref = parseFullRef(full);
+        if (!ref.context || ref.context === ctx.name) continue;
+        const command = ref.aggregate ? `${ref.aggregate}.${ref.name}` : full;
+        links.push({
+          id: `asch:${ctx.name}->${ref.context}:${agg.name}:${full}`,
+          protocol: "schedule",
+          fromContext: ctx.name,
+          fromDetail: agg.name,
+          toContext: ref.context,
+          toDetail: command,
+          sourceAggregate: agg.name,
+          items: [ref.name],
+          targetAggregate: ref.aggregate ?? undefined,
+          subscriptionName: "",
+          processor: agg.name,
+          fn: "",
         });
       }
     }
@@ -923,7 +947,7 @@ export function buildL2Model(
           protocol: l.protocol,
           peerContext: l.fromContext,
           primaryText: l.items[0] ?? "",
-          secondaryText: `${l.processor}.${l.fn}`,
+          secondaryText: l.fn ? `${l.processor}.${l.fn}` : l.processor,
           targetNodeId: `cmd:${l.targetAggregate}.${l.items[0]}`,
           link: l,
         });
@@ -957,6 +981,7 @@ export function buildL2Model(
 
     if (l.fromContext === contextName) {
       if (l.protocol === "derive" || l.protocol === "call" || l.protocol === "schedule") {
+        const origin = l.sourceAggregate ?? `${l.processor}.${l.fn}()`;
         outbound.push({
           id: `out-cmd:${l.id}`,
           direction: "outbound",
@@ -964,8 +989,12 @@ export function buildL2Model(
           protocol: l.protocol,
           peerContext: l.toContext,
           primaryText: l.items[0] ?? "",
-          secondaryText: `${l.processor}.${l.fn}()${l.targetAggregate ? ` → ${l.targetAggregate}` : ""}`,
-          sourceNodeIds: [`hdl:${l.subscriptionName}`],
+          secondaryText: `${origin}${l.targetAggregate ? ` → ${l.targetAggregate}` : ""}`,
+          sourceNodeIds: [
+            l.sourceAggregate
+              ? `agg:${l.sourceAggregate}`
+              : `hdl:${l.subscriptionName}`,
+          ],
           link: l,
         });
       } else if (l.protocol === "event") {

@@ -132,7 +132,10 @@ export function TopologyBoundaryColumn({
                     →
                   </button>
                 ) : (
-                  <span className="text-right text-xs text-muted-foreground">
+                  <span
+                    title={placeholderWords(grp.peerContext, words)}
+                    className="text-right text-xs text-muted-foreground"
+                  >
                     {placeholderWords(grp.peerContext, words)}
                   </span>
                 )}
