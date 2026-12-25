@@ -239,6 +239,70 @@ class DatasetSensitiveIdentityTest {
     }
 
     @Test
+    fun `a dataset whose identity or scope key is masked by a LEFT MASK_COLUMNS access source is refused`() {
+        fun accessSource(
+            alias: String = "pay",
+            role: DatasetAccessSourceRole = DatasetAccessSourceRole.LEFT,
+            mode: DatasetJoinAccessMode = DatasetJoinAccessMode.MASK_COLUMNS,
+            dependentColumns: Set<String> = setOf("id"),
+        ) = QueryDatasetAccessSource.of(
+            alias = alias,
+            aggregate = AggregateType("pay", "payment"),
+            role = role,
+            mode = mode,
+            accessColumnPrefix = "__access_${alias}_",
+            rawAccessColumn = "__access_${alias}__raw",
+            dependentColumns = dependentColumns,
+        )
+
+        // Masked identity, tenant, owner, space, and access.id are all refused, naming dataset, key, and aliases.
+        listOf(
+            "id" to "identity",
+            "tenant_id" to "scope",
+            "owner_id" to "scope",
+            "space_id" to "scope",
+            "agg_id" to "scope",
+        ).forEach { (col, role) ->
+            assertThrows<IllegalArgumentException> {
+                dataset {
+                    field("space_id") { types(QueryValueType.STRING) }
+                    field("agg_id") { types(QueryValueType.STRING) }
+                    space("space_id")
+                    access("shop.order", "agg_id")
+                    accessSource(accessSource(alias = "pay", dependentColumns = setOf(col)))
+                    accessSource(accessSource(alias = "ship", dependentColumns = setOf(col)))
+                }
+            }.message.assert()
+                .contains("Dataset [shop.orders]")
+                .contains("[$col]")
+                .contains(role)
+                .contains("[pay, ship]")
+                .contains("Name a column no masked source feeds, or join that source with RESTRICT.")
+        }
+
+        // RESTRICT, REFERENCE_ONLY, INNER, and unmasked columns are allowed.
+        dataset {
+            accessSource(accessSource(mode = DatasetJoinAccessMode.RESTRICT, dependentColumns = setOf("id")))
+            accessSource(
+                accessSource(
+                    alias = "ref",
+                    mode = DatasetJoinAccessMode.REFERENCE_ONLY,
+                    dependentColumns = setOf("id"),
+                ),
+            )
+            accessSource(
+                accessSource(
+                    alias = "inner_pay",
+                    role = DatasetAccessSourceRole.INNER,
+                    mode = DatasetJoinAccessMode.RESTRICT,
+                    dependentColumns = setOf("id"),
+                ),
+            )
+            accessSource(accessSource(alias = "other", dependentColumns = setOf("phone")))
+        }.identity.assert().isEqualTo(QueryField("id"))
+    }
+
+    @Test
     fun `admission's own selection and scope on protected system fields should still pass`() = runTest {
         val caller = QueryCaller.IN_PROCESS.withSelection(IdFilter("o-1"))
             .withScope(QueryScope.of(authenticated = OwnerIdFilter("u-1")))

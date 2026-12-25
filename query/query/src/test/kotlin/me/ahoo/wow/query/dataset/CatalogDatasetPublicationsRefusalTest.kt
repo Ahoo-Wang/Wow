@@ -149,4 +149,40 @@ class CatalogDatasetPublicationsRefusalTest {
             .isEqualTo(CONFIDENTIAL)
         (ruleOf(Sensitivity(level = "")) is DeclarationValue.Set<*>).assert().isFalse()
     }
+
+    @Test
+    fun `a publication whose identity or scope key is masked by LEFT MASK_COLUMNS is withheld without protection flag`() {
+        fun leftSource(mode: String, role: String = "LEFT", dependent: List<String>) = AccessSource(
+            alias = "pay",
+            context = "pay",
+            aggregate = "payment",
+            role = role,
+            accessMode = mode,
+            accessColumnPrefix = "__access_pay_",
+            rawAccessColumn = "__access_pay__raw",
+            dependentColumns = dependent,
+        )
+
+        listOf(
+            descriptor(sources = listOf(source, leftSource("MASK_COLUMNS", dependent = listOf("phone"))))
+                .copy(identity = "phone"),
+            descriptor(sources = listOf(source, leftSource("MASK_COLUMNS", dependent = listOf("tenant_id")))),
+        ).forEach { masked ->
+            val decoded = DatasetPublicationCodec.decode(masked) as DatasetPublicationCodec.Decoded.Withheld
+            decoded.protection.assert().isFalse()
+            decoded.reason.assert().contains("MASK_COLUMNS").contains("[pay]")
+        }
+
+        listOf(
+            descriptor(sources = listOf(source, leftSource("RESTRICT", dependent = listOf("phone"))))
+                .copy(identity = "phone"),
+            descriptor(sources = listOf(source, leftSource("REFERENCE_ONLY", dependent = listOf("phone"))))
+                .copy(identity = "phone"),
+            descriptor(sources = listOf(source, leftSource("RESTRICT", role = "INNER", dependent = listOf("phone"))))
+                .copy(identity = "phone"),
+            descriptor(sources = listOf(source, leftSource("MASK_COLUMNS", dependent = listOf("phone")))),
+        ).forEach { allowed ->
+            (DatasetPublicationCodec.decode(allowed) is DatasetPublicationCodec.Decoded.Servable).assert().isTrue()
+        }
+    }
 }

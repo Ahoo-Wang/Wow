@@ -294,6 +294,28 @@ class QueryDataset @InternalWowApi constructor(
             "in id filters and as the tie-breaker of every list, page and cursor",
         )
         requireUnprotected(QueryDatasetProperties.EVENT_TIME, eventTime, "as the order of FIRST and LAST metrics")
+        requireUnmaskedKeys()
+    }
+
+    /**
+     * Refuses any scope or identity key listed in `dependentColumns` of a `LEFT + MASK_COLUMNS` access source:
+     * denied rows mask the key to `NULL`, causing offset and cursor pagination to repeat or drop rows.
+     */
+    private fun requireUnmaskedKeys() {
+        val maskSources = scope.accessSources.filter(DatasetAccessSql::isMaskSource)
+        if (maskSources.isEmpty()) return
+        val keys = (scope.fields.map { "scope" to it } + listOfNotNull(identity?.let { QueryDatasetProperties.IDENTITY to it }))
+            .distinctBy { it.second }
+        keys.forEach { (role, key) ->
+            val masking = maskSources.filter { key.path in it.dependentColumns }.map { it.alias }
+            if (masking.isNotEmpty()) {
+                throw IllegalArgumentException(
+                    "Dataset [$name] names [$key] as its $role key, but LEFT + MASK_COLUMNS access source(s) " +
+                        "$masking mask it for unauthorized callers: a masked key becomes NULL and breaks paging. " +
+                        "Name a column no masked source feeds, or join that source with RESTRICT.",
+                )
+            }
+        }
     }
 
     /**
