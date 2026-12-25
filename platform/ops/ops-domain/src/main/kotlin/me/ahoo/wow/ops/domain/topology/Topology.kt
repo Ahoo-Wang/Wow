@@ -28,8 +28,8 @@ import me.ahoo.wow.ops.api.topology.TopologySynced
  * (their commands and events), its processors (sagas, projections and reactors), and its published state-event streams.
  *
  * Services sync their contexts on startup through [SyncTopology]; an unchanged sync (same service, version and digest
- * while active) appends no event. An operator may remove a decommissioned context with [RemoveTopology], and a later
- * [SyncTopology] brings it back to active.
+ * while active) or a stale sync (`syncedAt` older than the last synced topology) appends no event. An operator may
+ * remove a decommissioned context with [RemoveTopology], and a later [SyncTopology] brings it back to active.
  */
 @AggregateRoot(lifecycle = [], ownership = Ownership.TENANT)
 @Description("A bounded context's static topology, synced from its owning service on startup")
@@ -53,6 +53,9 @@ class Topology(private val state: TopologyState) {
             )
         }
         if (state.holds(body)) {
+            return null
+        }
+        if (state.service.isNotEmpty() && body.syncedAt < state.syncedAt) {
             return null
         }
         return TopologySynced(

@@ -136,6 +136,97 @@ class TopologySpec {
         }
     }
 
+    @Test
+    fun `a stale sync with an older syncedAt cannot overwrite a newer topology while newer or equal syncedAt succeeds`() {
+        val current = syncCommand(version = "2.0.0", digest = "sha256:bbb", syncedAt = 300L)
+        topologySpec {
+            whenCommand(current) { expectState { syncedAt.assert().isEqualTo(300L) } }
+            // A late retry from an older sync must not overwrite the newer topology.
+            val stale = syncCommand(version = "1.0.0", digest = "sha256:aaa", syncedAt = 100L)
+            whenCommand(stale) {
+                expectUnchanged()
+                expectState {
+                    version.assert().isEqualTo("2.0.0")
+                    digest.assert().isEqualTo("sha256:bbb")
+                    syncedAt.assert().isEqualTo(300L)
+                }
+            }
+            // A sync at the exact same timestamp with a different digest/version still updates.
+            val sameTimestamp = syncCommand(version = "2.0.1", digest = "sha256:ccc", syncedAt = 300L)
+            whenCommand(sameTimestamp) {
+                expectEvents(
+                    TopologySynced(
+                        service = sameTimestamp.service,
+                        version = sameTimestamp.version,
+                        digest = sameTimestamp.digest,
+                        syncedAt = sameTimestamp.syncedAt,
+                        context = sameTimestamp.context,
+                    ),
+                )
+                expectState {
+                    version.assert().isEqualTo("2.0.1")
+                    digest.assert().isEqualTo("sha256:ccc")
+                    syncedAt.assert().isEqualTo(300L)
+                }
+            }
+            // A newer sync (such as a later rollback to 1.0.0) succeeds.
+            val rollback = syncCommand(version = "1.0.0", digest = "sha256:aaa", syncedAt = 400L)
+            whenCommand(rollback) {
+                expectEvents(
+                    TopologySynced(
+                        service = rollback.service,
+                        version = rollback.version,
+                        digest = rollback.digest,
+                        syncedAt = rollback.syncedAt,
+                        context = rollback.context,
+                    ),
+                )
+                expectState {
+                    version.assert().isEqualTo("1.0.0")
+                    digest.assert().isEqualTo("sha256:aaa")
+                    syncedAt.assert().isEqualTo(400L)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a stale sync with an older syncedAt cannot restore a removed topology`() {
+        val current = syncCommand(version = "2.0.0", digest = "sha256:bbb", syncedAt = 400L)
+        topologySpec {
+            whenCommand(current) { expectState { removed.assert().isFalse() } }
+            whenCommand(RemoveTopology("decommissioned")) {
+                expectState { removed.assert().isTrue() }
+            }
+            whenCommand(syncCommand(version = "1.0.0", digest = "sha256:aaa", syncedAt = 300L)) {
+                expectUnchanged()
+                expectState {
+                    removed.assert().isTrue()
+                    syncedAt.assert().isEqualTo(400L)
+                }
+            }
+            val restored = current.copy(syncedAt = 500L)
+            whenCommand(restored) {
+                expectEvents(
+                    TopologySynced(
+                        service = restored.service,
+                        version = restored.version,
+                        digest = restored.digest,
+                        syncedAt = restored.syncedAt,
+                        context = restored.context,
+                    ),
+                )
+                expectState {
+                    removed.assert().isFalse()
+                    status.assert().isEqualTo(TopologyStatus.ACTIVE)
+                    version.assert().isEqualTo("2.0.0")
+                    digest.assert().isEqualTo("sha256:bbb")
+                    syncedAt.assert().isEqualTo(500L)
+                }
+            }
+        }
+    }
+
     companion object {
         const val CONTEXT_NAME = "eshop-ordering"
         val CONTEXT = TopologyContext(
