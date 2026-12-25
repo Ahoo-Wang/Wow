@@ -15,6 +15,7 @@ package me.ahoo.wow.mongo
 
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoClients
+import com.mongodb.client.MongoDatabase
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -28,6 +29,7 @@ import org.bson.Document
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
+import org.junit.jupiter.api.assertThrows
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.utility.DockerImageName
@@ -35,11 +37,13 @@ import org.testcontainers.utility.DockerImageName
 /**
  * Under `ddl: none` a store lists a collection's indexes before its first write (#7545), so its account needs
  * `listIndexes` on the collections it writes: one without it is refused at that write, naming the collection and the
- * grant, as a missing registry or walk grant is; once given, the next write goes on without a restart.
+ * grant, as a missing registry or walk grant is; once given, the next write goes on without a restart. A start that
+ * finds no partition counter looks for the context's log collections (#11102): an account that may not list them, or not
+ * read one, is refused there, never answered that no entry survives.
  *
- * A standalone `mongod` with authorization on, as `MongoLogRegistryGrantTest` runs. A root `ddl: auto` log makes the
- * context's `order` collection with its keys; the account may find and write every collection of the database, and
- * list none's indexes (no `read` role, which grants `listIndexes`).
+ * A standalone `mongod` with authorization on, as `MongoLogRegistryGrantTest` runs. In a database of its test's own, a
+ * root `ddl: auto` log makes the context's `order` collection with its keys; the account may find and write every
+ * collection of the database, and list neither them nor their indexes (no `read` role, which grants both).
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class MongoNoneGrantTest {
@@ -52,6 +56,9 @@ class MongoNoneGrantTest {
     private val address = "${mongo.host}:${mongo.getMappedPort(PORT)}"
     private val admin = MongoClients.create("mongodb://$ROOT:$PASSWORD@$address/?authSource=admin")
 
+    private val order = AggregateType(CONTEXT, ORDER)
+    private val collection = MongoNames.of("wow_log", CONTEXT, ORDER)
+
     @AfterAll
     fun close() {
         admin.close()
@@ -59,45 +66,68 @@ class MongoNoneGrantTest {
     }
 
     @Test
-    fun `an account that may not list a collection's indexes is refused at its first write, naming the grant`() {
-        val order = AggregateType(CONTEXT, ORDER)
-        runBlocking { log(admin, Ddl.AUTO).append(stream(order.ref("t", "o-1"))) }
-            .assert().isInstanceOf(AppendOutcome.Committed::class.java)
-        val database = admin.getDatabase(DATABASE)
-        val privileges = database.listCollectionNames().toList().map { collection ->
-            Document("resource", Document("db", DATABASE).append("collection", collection))
-                .append("actions", listOf("find", "insert", "update", "remove"))
+    fun `an account that may not list a collection's indexes is refused at its first write, naming the grant`() =
+        withAccount("wow_none_grant_keys") { database, client ->
+            val log = log(client, database.name, Ddl.NONE)
+            runBlocking { log.append(stream(order.ref("t", "o-2"))) }.unwritten<IllegalStateException>().assert()
+                .hasMessageContaining("This store's account may not list the indexes of the collection $collection")
+                .hasMessageContaining("Grant the store's account listIndexes on $collection.")
+
+            database.change("grantPrivilegesToRole", collection, "listIndexes")
+            runBlocking { log.append(stream(order.ref("t", "o-2"))) }
+                .assert().isInstanceOf(AppendOutcome.Committed::class.java)
         }
+
+    @Test
+    fun `a start without counters is refused to an account that may not list the collections, or not read one`() =
+        withAccount("wow_none_grant_counters") { database, client ->
+            // A restore that lost the counters and the registry's documents, and kept the log's collection.
+            val counters = MongoNames.of(MongoEventLog.PARTITIONS_PREFIX, CONTEXT)
+            listOf(counters, MongoEventLog.REGISTRY).forEach {
+                database.getCollection(it).deleteMany(Document()).deletedCount.assert().isPositive()
+            }
+            fun refusal(): String =
+                assertThrows<IllegalStateException> { log(client, database.name, Ddl.NONE) }.message!!
+
+            refusal().assert().contains(CONTEXT, counters, "code 13, Unauthorized", "listCollections")
+            database.change("grantPrivilegesToRole", "", "listCollections")
+            refusal().assert().contains(CONTEXT, counters, collection, "sequence 1")
+            database.change("revokePrivilegesFromRole", collection, "find")
+            refusal().assert().contains(CONTEXT, counters, "code 13, Unauthorized", "find on $collection")
+
+            listOf(counters, MongoEventLog.REGISTRY).forEach {
+                database.getCollection(it).countDocuments().assert().describedAs(it).isZero()
+            }
+        }
+
+    /** Runs [block] with the database [name], as root has it, and the client of its account. */
+    private fun withAccount(name: String, block: (database: MongoDatabase, client: MongoClient) -> Unit) {
+        runBlocking { log(admin, name, Ddl.AUTO).append(stream(order.ref("t", "o-1"))) }
+            .assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        val database = admin.getDatabase(name)
+        val privileges = database.listCollectionNames().toList()
+            .map { privilege(name, it, "find", "insert", "update", "remove") }
         database.runCommand(
             Document("createRole", WRITER).append("privileges", privileges).append("roles", emptyList<Document>()),
         )
         database.runCommand(
             Document("createUser", ACCOUNT).append("pwd", PASSWORD)
-                .append("roles", listOf(Document("role", WRITER).append("db", DATABASE))),
+                .append("roles", listOf(Document("role", WRITER).append("db", name))),
         )
-        val collection = MongoNames.of("wow_log", CONTEXT, ORDER)
-        MongoClients.create("mongodb://$ACCOUNT:$PASSWORD@$address/?authSource=$DATABASE").use { client ->
-            val log = log(client, Ddl.NONE)
-            runBlocking { log.append(stream(order.ref("t", "o-2"))) }.unwritten<IllegalStateException>().assert()
-                .hasMessageContaining("This store's account may not list the indexes of the collection $collection")
-                .hasMessageContaining("Grant the store's account listIndexes on $collection.")
-
-            database.runCommand(
-                Document("grantPrivilegesToRole", WRITER).append(
-                    "privileges",
-                    listOf(
-                        Document("resource", Document("db", DATABASE).append("collection", collection))
-                            .append("actions", listOf("listIndexes")),
-                    ),
-                ),
-            )
-            runBlocking { log.append(stream(order.ref("t", "o-2"))) }
-                .assert().isInstanceOf(AppendOutcome.Committed::class.java)
-        }
+        MongoClients.create("mongodb://$ACCOUNT:$PASSWORD@$address/?authSource=$name").use { block(database, it) }
     }
 
-    private fun log(client: MongoClient, ddl: Ddl) =
-        MongoEventLog(client, DATABASE, CONTEXT, 1, options = MongoEventLogOptions(ddl = ddl))
+    /** Runs [command], which grants or revokes, for the account's role: [action] on [collection], `""` the database. */
+    private fun MongoDatabase.change(command: String, collection: String, action: String) {
+        runCommand(Document(command, WRITER).append("privileges", listOf(privilege(name, collection, action))))
+    }
+
+    private fun privilege(database: String, collection: String, vararg actions: String) =
+        Document("resource", Document("db", database).append("collection", collection))
+            .append("actions", actions.toList())
+
+    private fun log(client: MongoClient, database: String, ddl: Ddl) =
+        MongoEventLog(client, database, CONTEXT, 1, options = MongoEventLogOptions(ddl = ddl))
             .also { it.createSchema() }
 
     private companion object {
@@ -106,7 +136,6 @@ class MongoNoneGrantTest {
         const val ACCOUNT = "logs"
         const val PASSWORD = "grant-test-only"
         const val WRITER = "log_writer"
-        const val DATABASE = "wow_none_grant"
         const val CONTEXT = "grant"
         const val ORDER = "order"
     }

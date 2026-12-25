@@ -17,6 +17,8 @@ import com.mongodb.client.model.Filters
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.mongo.MongoFormat
+import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.Partitioner
@@ -26,7 +28,9 @@ import org.junit.jupiter.api.assertThrows
 /**
  * #8736: a missing partition counter under surviving entries is a damaged store, never an empty partition starting at
  * sequence 0. Starting a [MongoEventLog] over a missing counter document (or dropped/emptied counter collection) fails
- * fast without recreating the counter at 0, while genuinely empty partitions and fresh starts still succeed.
+ * fast without recreating the counter at 0, while genuinely empty partitions and fresh starts still succeed. The log
+ * collections are those the database has, whether or not the registry lists them: a restore that lost the counters may
+ * have lost the registry's documents too (#11102).
  */
 class MongoMissingCounterRestartTest : MongoLogFixtures() {
     @Test
@@ -147,4 +151,167 @@ class MongoMissingCounterRestartTest : MongoLogFixtures() {
             restarted.head(0).assert().isEqualTo(1L)
             restarted.head(1).assert().isNull()
         }
+
+    @Test
+    fun `start refuses a log that lost its registry documents and its counters while a collection holds entries`() {
+        // A collection's name whole, then cut and hashed within its aggregate, then within its context.
+        val order = AggregateType(MongoLogFixture.newContext("lost"), ORDER)
+        val longAggregate = AggregateType(MongoLogFixture.newContext("lost"), "a".repeat(80))
+        val longContext = AggregateType(longContext(), ORDER)
+        listOf(order, longAggregate, longContext).forEach { type ->
+            commit(type, versions = 2)
+            loseRegistry(type.context)
+            loseCounters(type.context)
+
+            Ddl.entries.forEach { ddl -> refusedStart(type.context, ddl, collectionOf(type), "sequence 2") }
+            counters(type.context).countDocuments().assert().isZero()
+            // A refused start records no partition count: a restore that inserts what is missing would keep it.
+            registry().find(Filters.eq("_id", marker(type.context))).first().assert().isNull()
+        }
+    }
+
+    @Test
+    fun `start refuses a log whose registry, counters and format records are gone, never telling to start with auto`() {
+        val type = AggregateType(MongoLogFixture.newContext("lost"), ORDER)
+        val database = MongoLogFixture.newContext("lost_formats")
+        commit(type, database = database)
+        listOf(MongoEventLog.REGISTRY, countersCollection(type.context), MongoFormat.COLLECTION).forEach {
+            MongoLogFixture.client.getDatabase(database).getCollection(it).drop()
+        }
+        listOf(Ddl.VALIDATE, Ddl.NONE, Ddl.AUTO, Ddl.VALIDATE).forEach { ddl ->
+            refusedStart(type.context, ddl, collectionOf(type), "sequence 1", database = database)
+        }
+        MongoLogFixture.client.getDatabase(database).listCollectionNames().toList()
+            .assert().doesNotContain(MongoEventLog.REGISTRY, countersCollection(type.context))
+    }
+
+    @Test
+    fun `start refuses a missing counter for an entry of the one collection the registry lost`() {
+        val context = MongoLogFixture.newContext("partial")
+        MongoLogFixture.log(1, context, listOf(ORDER))
+        val cart = AggregateType(context, "cart")
+        commit(cart)
+        registry().deleteOne(Filters.eq("_id", collectionOf(cart))).deletedCount.assert().isOne()
+        loseCounters(context)
+
+        Ddl.entries.forEach { ddl -> refusedStart(context, ddl, collectionOf(cart), "sequence 1") }
+        counters(context).countDocuments().assert().isZero()
+    }
+
+    @Test
+    fun `start names a lost counter under entries as that, not as another partition count`(): Unit = runBlocking {
+        val type = AggregateType(MongoLogFixture.newContext("lost-one"), ORDER)
+        val last = type.refOf(partition = 1)
+        MongoLogFixture.log(2, type.context).append(stream(last))
+            .assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        loseRegistry(type.context)
+        counters(type.context).deleteOne(Filters.eq("_id", 1)).deletedCount.assert().isOne()
+
+        refusedStart(type.context, Ddl.AUTO, collectionOf(type), "partition 1", partitions = 2)
+        registry().find(Filters.eq("_id", marker(type.context))).first().assert().isNull()
+
+        // Nor does a start of fewer partitions than the log had pass over the entries of those it does not name.
+        loseCounters(type.context)
+        refusedStart(type.context, Ddl.AUTO, collectionOf(type), "partition 1", partitions = 1)
+        counters(type.context).countDocuments().assert().isZero()
+    }
+
+    @Test
+    fun `start writes the lost counters over collections that hold no entry, voids aside`(): Unit = runBlocking {
+        val type = AggregateType(MongoLogFixture.newContext("lost-empty"), ORDER)
+        MongoLogFixture.log(2, type.context, listOf(ORDER, "cart"))
+            .voidRequest(type.ref("tenant", "void"), "req-void")
+        loseRegistry(type.context)
+        loseCounters(type.context)
+
+        val restarted = MongoLogFixture.log(2, type.context)
+        sequences(type.context).assert().isEqualTo(mapOf(0 to 0L, 1 to 0L))
+        restarted.append(stream("a", 1, aggregate = type)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+    }
+
+    @Test
+    fun `start is not refused for the entries of another context's collection`() {
+        val context = MongoLogFixture.newContext("siblings")
+        // The name alone tells these from the context's own, so their registry documents are gone too.
+        listOf("$context-other", "${context}x", "$context-a").forEach { other ->
+            commit(AggregateType(other, ORDER))
+            loseRegistry(other)
+        }
+        MongoLogFixture.log(2, context)
+        sequences(context).assert().isEqualTo(mapOf(0 to 0L, 1 to 0L))
+
+        // Cut and hashed within the context, two contexts' names are of one shape: the registry tells whose one is.
+        val long = longContext()
+        val sibling = AggregateType(long + "x", ORDER)
+        commit(sibling)
+        MongoLogFixture.log(2, long)
+        sequences(long).assert().isEqualTo(mapOf(0 to 0L, 1 to 0L))
+
+        // Without its document it cannot be told whose entries it holds, which is refused.
+        loseRegistry(sibling.context)
+        loseCounters(long)
+        refusedStart(long, Ddl.AUTO, collectionOf(sibling), "sequence 1", partitions = 2)
+        counters(long).countDocuments().assert().isZero()
+    }
+
+    /** A context so long that every log collection's name is cut and hashed within it. */
+    private fun longContext() = MongoLogFixture.newContext("lost") + "-" + "c".repeat(40)
+
+    private fun collectionOf(type: AggregateType) = MongoNames.of(MongoEventLog.PREFIX, type.context, type.name)
+
+    private fun counters(context: String, database: String = MongoLogFixture.DATABASE) =
+        MongoLogFixture.client.getDatabase(database).getCollection(countersCollection(context))
+
+    private fun registry() =
+        MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(MongoEventLog.REGISTRY)
+
+    private fun marker(context: String) = countersCollection(context) + MongoEventLog.PARTITIONS_MARKER
+
+    /** The sequence of each partition's counter. */
+    private fun sequences(context: String): Map<Int, Long> =
+        counters(context).find().toList().associate { it.getInteger("_id") to it.getLong("sequence") }
+
+    /** An aggregate of this type in [partition] of two. */
+    private fun AggregateType.refOf(partition: Int) = generateSequence(0) { it + 1 }.map { ref("tenant", "o-$it") }
+        .first { Partitioner.partitionOf(it, 2) == partition }
+
+    /** Commits [versions] streams of an aggregate of [type] to a log of one partition. */
+    private fun commit(type: AggregateType, versions: Int = 1, database: String = MongoLogFixture.DATABASE) {
+        val log = MongoEventLog(MongoLogFixture.client, database, type.context, 1).also { it.createSchema() }
+        for (version in 1..versions) {
+            runBlocking { log.append(stream("a", version, aggregate = type)) }
+                .assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        }
+    }
+
+    /** Deletes every document of [context] in the registry, its partition count among them. */
+    private fun loseRegistry(context: String) {
+        registry().deleteMany(
+            Filters.or(Filters.eq(MongoEventLog.CONTEXT, context), Filters.eq("_id", marker(context))),
+        ).deletedCount.assert().isGreaterThan(1)
+    }
+
+    private fun loseCounters(context: String) {
+        counters(context).deleteMany(Filters.empty()).deletedCount.assert().isPositive()
+    }
+
+    /** A start of [context]'s log under [ddl] is refused, naming [collection] and [said], and never as a first start. */
+    private fun refusedStart(
+        context: String,
+        ddl: Ddl,
+        collection: String,
+        said: String,
+        partitions: Int = 1,
+        database: String = MongoLogFixture.DATABASE,
+    ) {
+        val options = MongoEventLogOptions(ddl = ddl)
+        val log = MongoEventLog(MongoLogFixture.client, database, context, partitions, options = options)
+        assertThrows<IllegalStateException>("$context under $ddl") { log.createSchema() }.message.assert()
+            .contains(context, collection, said, "refusing to recreate the counter at sequence 0")
+            .doesNotContain("ddl auto")
+    }
+
+    private companion object {
+        const val ORDER = "order"
+    }
 }
