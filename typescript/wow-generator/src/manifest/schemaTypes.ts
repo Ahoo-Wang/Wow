@@ -249,16 +249,6 @@ export class SchemaTypes {
     return isObject(schema) ? schema : undefined;
   }
 
-  /** The schema a reference resolves to, through `$ref`s. */
-  resolve(schema: JsonSchema, seen = new Set<string>()): JsonSchema {
-    const ref = schema.$ref;
-    if (typeof ref !== 'string') return schema;
-    const key = schemaKey(ref);
-    if (key === undefined || seen.has(key)) return schema;
-    const target = this.schemaOf(key);
-    return target ? this.resolve(target, new Set([...seen, key])) : schema;
-  }
-
   /** The keys a schema refers to, directly. */
   references(schema: unknown, into: Set<string> = new Set()): Set<string> {
     if (Array.isArray(schema)) {
