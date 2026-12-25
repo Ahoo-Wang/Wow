@@ -19,8 +19,8 @@ import {
 } from './frameworkErrors.js';
 import {
   fromGateway,
-  isProblem,
   PROBLEM_TYPE_PREFIX,
+  problemFromRecord,
   WowProblemError,
 } from './problem.js';
 import { PROBLEM_NUMBERS } from './recordNumbers.js';
@@ -193,7 +193,7 @@ function streamLost(detail: string, cause?: unknown): WowProblemError {
  * JSON kind, never any row value, failing immediately without retry as
  * Kotlin's `HttpQueryApi.kt` does (which throws `IllegalStateException`).
  */
-function invalidRow(reason: string): WowProblemError {
+function invalidStreamPayload(reason: string): WowProblemError {
   const code = FrameworkErrorCodes.QUERY_FAILED;
   return new WowProblemError({
     type: `${PROBLEM_TYPE_PREFIX}${code}`,
@@ -201,14 +201,18 @@ function invalidRow(reason: string): WowProblemError {
     status: BAD_GATEWAY,
     code,
     retry: 'none',
-    detail: `The stream query row could not be read: ${reason}`,
+    detail: `The stream query ${reason}`,
   });
+}
+
+function invalidRow(reason: string): WowProblemError {
+  return invalidStreamPayload(`row could not be read: ${reason}`);
 }
 
 function problemOf(data: unknown): WowProblemError {
   return new WowProblemError(
-    isProblem(data)
-      ? data
+    typeof data === 'object' && data !== null && !Array.isArray(data)
+      ? problemFromRecord(data as Record<string, unknown>, 'Query failed')
       : { type: 'about:blank', title: 'Query failed', status: 500 },
   );
 }
@@ -273,8 +277,12 @@ export function resumableQueryRows<T>(
           isRow(event) ||
           event === StreamEvents.END ||
           event === StreamEvents.ERROR,
-        (event, error) =>
-          isRow(event) ? invalidRow('expected valid JSON.') : error,
+        event =>
+          isRow(event)
+            ? invalidRow('expected valid JSON.')
+            : invalidStreamPayload(
+                `${event} event could not be read: expected valid JSON.`,
+              ),
       );
     } catch (error) {
       throw streamLost('The query stream has no readable body.', error);

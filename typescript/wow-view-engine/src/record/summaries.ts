@@ -26,6 +26,7 @@ import { readPath } from './path.js';
 import {
   compareNumbers,
   exactDecimalSum,
+  finiteNumberOf,
   isDateCell,
   isExactNumberText,
   settleExact,
@@ -187,7 +188,11 @@ function reduceRows(
       return settleExact(exactDecimalSum(values));
     case AggregationFunctions.AVG: {
       const sum = exactDecimalSum(values);
-      return sum === null ? null : Number(sum) / values.length;
+      if (sum === null) return null;
+      const total = finiteNumberOf(sum);
+      if (total === undefined) return null;
+      const avg = total / values.length;
+      return Number.isFinite(avg) ? avg : null;
     }
     case AggregationFunctions.MIN:
       return values.reduce((best, value) =>

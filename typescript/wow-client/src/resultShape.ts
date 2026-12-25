@@ -21,6 +21,8 @@ const HOP_NAME = /^[A-Za-z0-9_.-]+$/;
 
 const INT32_MIN = -2_147_483_648;
 const INT32_MAX = 2_147_483_647;
+const INT64_MIN = -9_223_372_036_854_775_808;
+const INT64_MAX_EXCLUSIVE = 9_223_372_036_854_775_808;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -102,6 +104,17 @@ function isErrorInfoShape(value: unknown): boolean {
   );
 }
 
+function isTransformedFromShape(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const { command, aggregateId } = value;
+  return (
+    isNonBlankString(command) &&
+    (aggregateId === undefined ||
+      aggregateId === null ||
+      isNonBlankString(aggregateId))
+  );
+}
+
 /**
  * Whether `value` is a readable {@link RefusedResult} of
  * {@link COMMAND_RESULT_FORMAT} (internal): carries the required structural
@@ -121,8 +134,11 @@ export function isReadableResult(value: unknown): value is RefusedResult {
     hop,
     function: fn,
     version,
+    duplicate,
+    results,
     derived,
     signalTime,
+    transformedFrom,
     error,
     chainEnded,
     pending,
@@ -135,6 +151,8 @@ export function isReadableResult(value: unknown): value is RefusedResult {
     typeof status !== 'string' ||
     typeof signalTime !== 'number' ||
     !Number.isInteger(signalTime) ||
+    signalTime < INT64_MIN ||
+    signalTime >= INT64_MAX_EXCLUSIVE ||
     !isCommandRef(ref) ||
     !isHopShape(hop) ||
     !isFunctionInfoShape(fn)
@@ -148,6 +166,15 @@ export function isReadableResult(value: unknown): value is RefusedResult {
       !Number.isInteger(version) ||
       version < INT32_MIN ||
       version > INT32_MAX)
+  ) {
+    return false;
+  }
+  if (duplicate !== undefined && typeof duplicate !== 'boolean') return false;
+  if (results !== undefined && !isRecord(results)) return false;
+  if (
+    transformedFrom !== undefined &&
+    transformedFrom !== null &&
+    !isTransformedFromShape(transformedFrom)
   ) {
     return false;
   }

@@ -862,4 +862,64 @@ describe('problems', () => {
     expect(directError.retry).toBe('same-request');
     expect(directError.isFramework).toBe(false);
   });
+
+  it('validates transformedFrom, chainEnded, and pending shapes on nested problem results', async () => {
+    const base = {
+      format: 1,
+      commandId: 'c-1',
+      requestId: 'r-1',
+      correlationId: 'c-1',
+      ref: { type: { context: 'shop', name: 'cart' }, tenantId: 't1', id: '1' },
+      hop: { stage: 'committed', context: 'shop' },
+      function: {
+        kind: 'command',
+        context: 'shop',
+        processor: 'cart',
+        name: 'Add',
+      },
+      status: 'rejected',
+      error: { code: 'shop.full', message: 'Full.' },
+      signalTime: 1,
+    };
+    const read = (result: unknown) =>
+      readProblem(
+        new Response(
+          JSON.stringify({ status: 422, code: 'shop.full', result }),
+          {
+            status: 422,
+          },
+        ),
+      );
+    expect(
+      (
+        await read({
+          ...base,
+          transformedFrom: { command: 'shop.cart.Old', aggregateId: '1' },
+        })
+      ).result,
+    ).toBeDefined();
+    expect(
+      (
+        await read({
+          ...base,
+          transformedFrom: { command: 'shop.cart.Old', aggregateId: null },
+        })
+      ).result,
+    ).toBeDefined();
+    for (const invalid of [
+      { ...base, transformedFrom: 'bad' },
+      {
+        ...base,
+        transformedFrom: { command: 'shop.cart.Old', aggregateId: ' ' },
+      },
+      { ...base, chainEnded: 'yes' },
+      { ...base, pending: 'bad' },
+      { ...base, chainEnded: true, pending: [] },
+      { ...base, chainEnded: false, pending: [{ stage: 'committed' }] },
+    ]) {
+      const p = await read(invalid);
+      expect(p.result).toBeUndefined();
+      expect(p.resultUnreadable).toBe(true);
+    }
+  });
 });

@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import type { NumberFormat } from '../../model/index.js';
+import { finiteNumberOf, type NumberFormat } from '../../model/index.js';
 
 /**
  * A number as this surface prints it: in the format its field declared, and
@@ -45,14 +45,20 @@ export function formatNumber(
     numberFormatter(PLAIN_ES2020, locale);
   if (!formatter) return String(value);
   // A number's exact text is formatted as it is, every digit kept: Intl
-  // reads a decimal string exactly (ES2023; the ES2020 lib this package
-  // compiles against types `number` only, and an older engine reads the
-  // string as a number). Only a percentage or a unit near its ends is read
-  // as a number, to say it is not zero or the whole.
-  if (typeof value === 'string')
+  // reads a decimal string within double range exactly (ES2023; the ES2020
+  // lib this package compiles against types `number` only, and an older
+  // engine reads the string as a number). Beyond IEEE-754 double range
+  // (`finiteNumberOf(value) === undefined`), Intl itself overflows to `∞`, so
+  // the raw exact digit string is returned directly. Only a finite percentage
+  // or unit near its ends is read as a number, to say it is not zero or the
+  // whole.
+  if (typeof value === 'string') {
+    const finite = finiteNumberOf(value);
+    if (finite === undefined) return value;
     return FLOORED.has(format?.style ?? '')
-      ? floored(Number(value), formatter, format?.style === 'percent' ? 100 : 1)
+      ? floored(finite, formatter, format?.style === 'percent' ? 100 : 1)
       : formatter.format(value as unknown as number);
+  }
   return typeof value === 'number' && FLOORED.has(format?.style ?? '')
     ? floored(value, formatter, format?.style === 'percent' ? 100 : 1)
     : formatter.format(value);

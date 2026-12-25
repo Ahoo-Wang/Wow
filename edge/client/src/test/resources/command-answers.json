@@ -809,6 +809,179 @@
       "retry": "none",
       "outcome": "problem",
       "mayHaveCommitted": true
+    },
+    {
+      "what": "malformed result with string duplicate",
+      "status": 422,
+      "body": {
+        "type": "urn:wow:error:shop.full",
+        "title": "Cart full",
+        "status": 422,
+        "code": "shop.full",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+          "hop": { "stage": "committed", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "duplicate": "yes",
+          "error": { "code": "shop.full", "message": "Cart is full." },
+          "signalTime": 1
+        }
+      },
+      "hasResult": false,
+      "code": "shop.full",
+      "retry": "none",
+      "outcome": "problem",
+      "mayHaveCommitted": true
+    },
+    {
+      "what": "malformed result with null duplicate",
+      "status": 422,
+      "body": {
+        "type": "urn:wow:error:shop.full",
+        "title": "Cart full",
+        "status": 422,
+        "code": "shop.full",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+          "hop": { "stage": "committed", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "duplicate": null,
+          "error": { "code": "shop.full", "message": "Cart is full." },
+          "signalTime": 1
+        }
+      },
+      "hasResult": false,
+      "code": "shop.full",
+      "retry": "none",
+      "outcome": "problem",
+      "mayHaveCommitted": true
+    },
+    {
+      "what": "malformed result with null results",
+      "status": 422,
+      "body": {
+        "type": "urn:wow:error:shop.full",
+        "title": "Cart full",
+        "status": 422,
+        "code": "shop.full",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+          "hop": { "stage": "committed", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "results": null,
+          "error": { "code": "shop.full", "message": "Cart is full." },
+          "signalTime": 1
+        }
+      },
+      "hasResult": false,
+      "code": "shop.full",
+      "retry": "none",
+      "outcome": "problem",
+      "mayHaveCommitted": true
+    },
+    {
+      "what": "malformed result with array results",
+      "status": 422,
+      "body": {
+        "type": "urn:wow:error:shop.full",
+        "title": "Cart full",
+        "status": 422,
+        "code": "shop.full",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+          "hop": { "stage": "committed", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "results": [],
+          "error": { "code": "shop.full", "message": "Cart is full." },
+          "signalTime": 1
+        }
+      },
+      "hasResult": false,
+      "code": "shop.full",
+      "retry": "none",
+      "outcome": "problem",
+      "mayHaveCommitted": true
+    },
+    {
+      "what": "malformed result with blank transformedFrom command",
+      "status": 422,
+      "body": {
+        "type": "urn:wow:error:shop.full",
+        "title": "Cart full",
+        "status": 422,
+        "code": "shop.full",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+          "hop": { "stage": "committed", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "transformedFrom": { "command": " " },
+          "error": { "code": "shop.full", "message": "Cart is full." },
+          "signalTime": 1
+        }
+      },
+      "hasResult": false,
+      "code": "shop.full",
+      "retry": "none",
+      "outcome": "problem",
+      "mayHaveCommitted": true
+    },
+    {
+      "what": "malformed result with out-of-range signalTime",
+      "status": 422,
+      "body": {
+        "type": "urn:wow:error:shop.full",
+        "title": "Cart full",
+        "status": 422,
+        "code": "shop.full",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+          "hop": { "stage": "committed", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "error": { "code": "shop.full", "message": "Cart is full." },
+          "signalTime": 1e300
+        }
+      },
+      "hasResult": false,
+      "code": "shop.full",
+      "retry": "none",
+      "outcome": "problem",
+      "mayHaveCommitted": true
     }
   ],
   "responses": [

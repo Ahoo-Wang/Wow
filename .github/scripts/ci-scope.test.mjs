@@ -19,7 +19,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { jvmShards, scopes, union, unitPackages } from './ci-scope.mjs';
+import {
+  jvmShards,
+  KOTLIN_TS_FIXTURES,
+  scopes,
+  union,
+  unitPackages,
+} from './ci-scope.mjs';
 
 const script = new URL('./ci-scope.mjs', import.meta.url).pathname;
 // The TypeScript scopes; `package` is derived from them, `jvm` gates the JVM jobs, and `architecture`,
@@ -1583,9 +1589,10 @@ test('every TypeScript JSON fixture read by Kotlin tests or Gradle builds runs J
     }
   }
 
-  assert.ok(
-    found.size >= 8,
-    `only ${found.size} Kotlin-read TypeScript JSON fixtures found; the scan broke`,
+  assert.deepEqual(
+    [...KOTLIN_TS_FIXTURES.keys()].sort(),
+    [...found.keys()].sort(),
+    'KOTLIN_TS_FIXTURES must match the exact set of Kotlin-read TypeScript JSON fixtures',
   );
   const problems = [];
   for (const [fixture, readers] of found) {

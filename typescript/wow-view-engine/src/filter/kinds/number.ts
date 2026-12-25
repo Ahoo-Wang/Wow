@@ -145,7 +145,9 @@ export const numberFieldKind: FieldKind = {
     if (leaf.operator === FilterOperators.BETWEEN) {
       if (!isNumberRange(leaf.value))
         return { text: field.label, value: { kind: 'blank' } };
-      const [lower, upper] = leaf.value.map(shown) as NumberValue[];
+      const [lower, upper] = leaf.value.map(shown);
+      if (lower === undefined || upper === undefined)
+        return { text: field.label, value: { kind: 'blank' } };
       return {
         text: `${field.label} ${lower} ~ ${upper}`,
         value: { kind: 'range', from: lower, to: upper },

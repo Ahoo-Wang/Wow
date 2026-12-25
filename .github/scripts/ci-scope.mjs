@@ -71,7 +71,7 @@ const JVM_PATH =
   /^(?:deploy\/helm\/wow-service\/(?:(?!(?:tests|ci)\/).+|tests\/deployment_test\.yaml)$|(?:api|bom|build-logic|compiler|core|query|backends|edge|host|extensions|migration|platform|test\/(?:architecture|code-coverage-report|routing-spike|lease-spike|test-dsl|test-query|test-spring-boot|tck|tck-containers|matrix|simulation|benchmarks\/(?:server|search-server|subscriptions-server|load|harness)|migration-rehearsal|spi-consumer|publication-consumer)|examples\/(?:eshop|quickstart)|gradle|config|\.github\/gradle)\/|(?:build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradlew|test\/benchmarks\/build-stamp\.gradle\.kts)$|\.github\/workflows\/ci\.yml$)/;
 // TypeScript fixtures read directly by Kotlin unit tests and Gradle test inputs:
 // a change to any of them must run the JVM check shard(s) of every reading module.
-const KOTLIN_TS_FIXTURES = new Map([
+export const KOTLIN_TS_FIXTURES = new Map([
   ['typescript/wow-client/test/fixtures/wire-names.json', [':api']],
   ['typescript/wow-client/test/fixtures/scope-spellings.json', [':api']],
   [

@@ -30,6 +30,7 @@ import {
 import {
   exactDecimalDiff,
   exactDecimalSum,
+  finiteNumberOf,
   isExactNumberText,
 } from '../model/values.js';
 import { limitBounds } from './limitBounds.js';
@@ -287,28 +288,49 @@ export function foldOther(
  * the largest number in the sum — is nothing; fifty under 98,765,432,109.87
  * is fifty.
  */
+function finiteTerm(value: number | `${number}`): number | undefined {
+  return typeof value === 'number'
+    ? Number.isFinite(value)
+      ? value
+      : undefined
+    : finiteNumberOf(value);
+}
+
 function remainder(
   total: number | `${number}`,
   parts: readonly (number | `${number}`)[],
-): number {
+): number | null {
   // In exact decimals over the numbers as written — the row's exact text
   // where it has one — so an amount of eleven digits keeps its cents and
   // nothing is left of a double's residue to clamp (#9906).
-  const whole = Number(total);
   const taken = exactDecimalSum(parts);
   const exact = taken === null ? null : exactDecimalDiff(total, taken);
-  const rest =
-    exact === null
-      ? parts.reduce<number>((left, part) => left - Number(part), whole)
-      : Number(exact);
+  const whole = finiteTerm(total);
+  let rest: number | undefined;
+  if (exact !== null) {
+    rest = finiteNumberOf(exact);
+    if (rest === undefined) return null;
+  } else {
+    if (whole === undefined) return null;
+    let left = whole;
+    for (const part of parts) {
+      const value = finiteTerm(part);
+      if (value === undefined) return null;
+      left -= value;
+    }
+    if (!Number.isFinite(left)) return null;
+    rest = left;
+  }
   // A whole the row holds as exact text carries no residue. One a double
   // sum gave carries that sum's: a few units in the last place of the
   // largest number in it, never a rest anyone measured (#9906).
-  if (typeof total === 'string') return rest;
-  const scale = Math.max(
-    Math.abs(whole),
-    ...parts.map(part => Math.abs(Number(part))),
-  );
+  if (typeof total === 'string' || whole === undefined) return rest;
+  let scale = Math.abs(whole);
+  for (const part of parts) {
+    const value = finiteTerm(part);
+    if (value === undefined) return rest;
+    scale = Math.max(scale, Math.abs(value));
+  }
   return Math.abs(rest) <= scale * Number.EPSILON * (parts.length + 1)
     ? 0
     : rest;

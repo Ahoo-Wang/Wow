@@ -71,11 +71,9 @@ export interface Problem {
    */
   readonly result?: RefusedResult;
   /**
-   * Set by {@link readProblem} when the response carried a JSON object
-   * `result` that this client could not read (malformed or of a later
-   * format): {@link mayHaveCommitted} treats the command's outcome as open
-   * unless `wow.command.request-voided` settles it alone. Never populated
-   * from a wire member of the same name.
+   * Set by {@link readProblem} when the response carried an unreadable JSON
+   * object `result`: {@link mayHaveCommitted} treats the outcome as open
+   * unless `wow.command.request-voided` settles it. Never read from the wire.
    */
   readonly resultUnreadable?: true;
   /**
@@ -577,6 +575,44 @@ export function parseRetryAfter(
   return date === undefined ? undefined : Math.max(0, date - now);
 }
 
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Normalises a wire JSON object into a {@link Problem} (internal). */
+export function problemFromRecord(
+  record: Record<string, unknown>,
+  fallbackTitle: string,
+  status?: number,
+  fallbackStatus = 500,
+): Problem {
+  const httpStatus =
+    status ??
+    (typeof record.status === 'number' && Number.isInteger(record.status)
+      ? record.status
+      : fallbackStatus);
+  const code = codeOf(record, httpStatus);
+  const { code: word, detail, retry, result, ...members } = record;
+  delete members.resultUnreadable;
+  const told =
+    stringOf(detail) ?? (code === undefined ? stringOf(word) : undefined);
+  const hasObjectResult = isObjectRecord(result);
+  return withExtensions({
+    ...members,
+    type: stringOf(members.type) ?? 'about:blank',
+    title: stringOf(members.title) ?? fallbackTitle,
+    status: httpStatus,
+    ...(told === undefined ? {} : { detail: told }),
+    ...(typeof retry === 'string' ? { retry } : {}),
+    ...(hasObjectResult
+      ? isReadableResult(result)
+        ? { result }
+        : { resultUnreadable: true as const }
+      : {}),
+    ...(code === undefined ? {} : { code }),
+  });
+}
+
 /**
  * The problem a response that did not succeed carries: its body when it is
  * a JSON object, whatever members it has, else one made of its status. The status
@@ -594,36 +630,10 @@ export async function readProblem(response: Response): Promise<Problem> {
   } catch {
     // Not JSON, or already read: the status is all there is.
   }
-  if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
-    const record = body as Record<string, unknown>;
-    const code = codeOf(record, response.status);
-    const { code: word, detail, retry, result, ...members } = record;
-    delete members.resultUnreadable;
-    const told =
-      stringOf(detail) ?? (code === undefined ? stringOf(word) : undefined);
-    const hasObjectResult =
-      typeof result === 'object' && result !== null && !Array.isArray(result);
-    const readableResult = hasObjectResult && isReadableResult(result);
-    return withExtensions({
-      ...members,
-      type: stringOf(members.type) ?? 'about:blank',
-      title: stringOf(members.title) ?? response.statusText,
-      status: response.status,
-      ...(told === undefined ? {} : { detail: told }),
-      ...(typeof retry === 'string' ? { retry } : {}),
-      ...(readableResult
-        ? { result }
-        : hasObjectResult
-          ? { resultUnreadable: true as const }
-          : {}),
-      ...(code === undefined ? {} : { code }),
-    });
-  }
-  return {
-    type: 'about:blank',
-    title: response.statusText,
-    status: response.status,
-  };
+  const { status, statusText } = response;
+  return isObjectRecord(body)
+    ? problemFromRecord(body, statusText, status)
+    : { type: 'about:blank', title: statusText, status };
 }
 
 interface ExchangeLike {

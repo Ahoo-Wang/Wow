@@ -809,6 +809,90 @@ describe('resumable query streams (decision D253)', () => {
     expect(ids(await readAll(stream))).toEqual(['p1', 'p3']);
   });
 
+  it('normalises event:error through problemFromRecord (strips wire resultUnreadable and drops unreadable result)', async () => {
+    answers(() =>
+      sseResponse(
+        'event:error\ndata:' +
+          JSON.stringify({
+            type: 'urn:wow:error:shop.denied',
+            title: 'Denied',
+            status: 403,
+            code: 'shop.denied',
+            retry: 'none',
+            resultUnreadable: true,
+            extra: 'kept',
+          }) +
+          '\n\n',
+      ),
+    );
+    const spoofed = await failureOf(
+      await new SnapshotQueryClient(PRODUCT, client()).stream(query),
+    );
+    expect(spoofed).toBeInstanceOf(WowProblemError);
+    expect(
+      (spoofed as WowProblemError).problem.resultUnreadable,
+    ).toBeUndefined();
+    expect((spoofed as WowProblemError).problem.extensions).toEqual({
+      extra: 'kept',
+    });
+
+    answers(() =>
+      sseResponse(
+        'event:error\ndata:' +
+          JSON.stringify({
+            type: 'urn:wow:error:shop.denied',
+            title: 'Denied',
+            status: 403,
+            code: 'shop.denied',
+            retry: 'none',
+            result: { format: 2 },
+          }) +
+          '\n\n',
+      ),
+    );
+    const unreadable = await failureOf(
+      await new SnapshotQueryClient(PRODUCT, client()).stream(query),
+    );
+    expect(unreadable).toBeInstanceOf(WowProblemError);
+    expect((unreadable as WowProblemError).problem.result).toBeUndefined();
+    expect((unreadable as WowProblemError).problem.resultUnreadable).toBe(true);
+
+    answers(() => sseResponse('event:error\ndata:{}\n\n'));
+    const minimal = await failureOf(
+      await new SnapshotQueryClient(PRODUCT, client()).stream(query),
+    );
+    expect(minimal).toBeInstanceOf(WowProblemError);
+    expect((minimal as WowProblemError).status).toBe(500);
+    expect((minimal as WowProblemError).problem.title).toBe('Query failed');
+  });
+
+  it.each(['end', 'error'] as const)(
+    'fails immediately without retrying or leaking payload when an %s event is not valid JSON',
+    async eventName => {
+      const secret = 'sk-secret-payload-marker';
+      let calls = 0;
+      answers(() => {
+        calls += 1;
+        return sseResponse(`event:${eventName}\ndata:{broken "${secret}"\n\n`);
+      });
+      const stream = await new SnapshotQueryClient(PRODUCT, client()).stream(
+        query,
+        { resume: { maxAttempts: 5, backoffMs: 1 } },
+      );
+      const failure = await failureOf(stream);
+      expect(failure).toBeInstanceOf(WowProblemError);
+      const err = failure as WowProblemError;
+      expect(err.status).toBe(502);
+      expect(err.code).toBe('wow.query.failed');
+      expect(err.retry).toBe('none');
+      expect(err.problem.detail).toContain(eventName);
+      expect(err.problem.detail).not.toContain(secret);
+      expect(err.message).not.toContain(secret);
+      expect(err.cause).toBeUndefined();
+      expect(calls).toBe(1);
+    },
+  );
+
   it('matches the shared cross-language retry backoff table', () => {
     const table = JSON.parse(
       readFileSync(

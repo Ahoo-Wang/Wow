@@ -668,6 +668,73 @@ describe('an outcome nobody knows', () => {
     }
   });
 
+  it('keeps shape-only and dual-install command errors safe through the structural fallback', async () => {
+    const cases: readonly [string, object, 'unknown' | 'failed'][] = [
+      [
+        'shape-only 403 rejected at handled hop',
+        Object.assign(new Error('No account'), {
+          problem: {
+            status: 403,
+            code: 'billing.no-account',
+            result: {
+              status: 'rejected',
+              hop: { stage: 'handled' },
+              commandId: 'c-1',
+              correlationId: 'c-1',
+            },
+          },
+        }),
+        'unknown',
+      ],
+      [
+        'shape-only 422 with resultUnreadable true',
+        Object.assign(new Error('Unreadable'), {
+          problem: {
+            status: 422,
+            code: 'shop.full',
+            resultUnreadable: true,
+          },
+        }),
+        'unknown',
+      ],
+      [
+        'shape-only 409 request-voided with resultUnreadable true',
+        Object.assign(new Error('Voided'), {
+          problem: {
+            status: 409,
+            code: FrameworkErrorCodes.COMMAND_REQUEST_VOIDED,
+            resultUnreadable: true,
+          },
+        }),
+        'failed',
+      ],
+      [
+        'shape-only 422 rejected at committed hop',
+        Object.assign(new Error('Sold out'), {
+          problem: {
+            status: 422,
+            code: 'shop.sold-out',
+            result: {
+              status: 'rejected',
+              hop: { stage: 'committed' },
+              commandId: 'c-1',
+              correlationId: 'c-1',
+            },
+          },
+        }),
+        'failed',
+      ],
+    ];
+    for (const [label, error, expected] of cases) {
+      const { result: runner } = renderHook(() => useActionRunner());
+      const picked = selection(['a']);
+      const run = gated();
+      act(() => runner.current.run(picked, run.command));
+      await run.settle('a', error);
+      expect(runner.current.outcome?.[expected], label).toHaveLength(1);
+    }
+  });
+
   it('tells the host nothing of an action’s own refusal', async () => {
     const onError = vi.fn();
     const { result } = renderHook(() => useActionRunner({ onError }));

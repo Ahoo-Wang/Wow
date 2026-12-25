@@ -28,6 +28,58 @@ export type SettledAction =
 const UNANSWERED = new Set(['AbortError', 'TimeoutError', 'FetchTimeoutError']);
 
 /**
+ * Structural fallback for errors that look like a command problem or result
+ * (dual package installs or host-copied errors that fail `instanceof` inside
+ * `mayHaveCommitted`): enforces the same four-step outcome precedence so a
+ * later-handler rejection, derived-command failure, or unreadable `result`
+ * never downgrades to `failed` unless `wow.command.request-voided` settles it.
+ */
+function structuralMayHaveCommitted(cause: object): boolean {
+  const {
+    code: ownCode,
+    result: ownResult,
+    problem,
+  } = cause as {
+    code?: unknown;
+    result?: unknown;
+    problem?: unknown;
+  };
+  const p =
+    typeof problem === 'object' && problem !== null
+      ? (problem as {
+          code?: unknown;
+          result?: unknown;
+          resultUnreadable?: unknown;
+        })
+      : undefined;
+  const code = typeof ownCode === 'string' ? ownCode : p?.code;
+  const result = ownResult ?? p?.result;
+  if (typeof result === 'object' && result !== null && !Array.isArray(result)) {
+    const { status, hop, commandId, correlationId } = result as {
+      status?: unknown;
+      hop?: { stage?: unknown };
+      commandId?: unknown;
+      correlationId?: unknown;
+    };
+    const stage =
+      typeof hop === 'object' && hop !== null ? hop.stage : undefined;
+    const readable = typeof status === 'string' && typeof stage === 'string';
+    if (!readable) return code !== 'wow.command.request-voided';
+    if (status !== 'failed' && status !== 'rejected') return true;
+    if (stage !== 'accepted' && stage !== 'committed') return true;
+    if (
+      typeof commandId === 'string' &&
+      typeof correlationId === 'string' &&
+      correlationId !== commandId
+    )
+      return true;
+    return false;
+  }
+  if (code === 'wow.command.request-voided') return false;
+  return p?.resultUnreadable === true;
+}
+
+/**
  * Whether a failure leaves the outcome unknown: the request may have
  * reached the service, and no answer came back — a timeout or an abort (by
  * name, on the error or what caused it), a request the network dropped
@@ -35,14 +87,19 @@ const UNANSWERED = new Set(['AbortError', 'TimeoutError', 'FetchTimeoutError']);
  * client's `wow.command.unknown` (an answer lost after the head) — or the
  * answer says nothing of it: a 5xx without a Wow code, a gateway's own, or
  * `http.<status>`, a peer's that the service passed on (#10539) — or
- * `@ahoo-wang/wow-client/errors`'s `mayHaveCommitted` says it may have been
+ * `@ahoo-wang/wow-client/errors`'s `mayHaveCommitted` (or the structural
+ * fallback for dual-install / shape-only errors) says it may have been
  * carried out along the cause chain.
  */
 function unanswered(error: unknown, failure: SourceFailure): boolean {
   const { code, status = 0 } = failure;
   if (failure.unreachable === true || status === 504) return true;
-  if (code === 'wow.command.unknown') return true;
-  if (code === 'wow.subscription.parked') return true;
+  if (
+    code === 'wow.command.unknown' ||
+    code === 'wow.wait.timeout' ||
+    code === 'wow.subscription.parked'
+  )
+    return true;
   if ((code === undefined || /^http\.\d{3}$/.test(code)) && status >= 500)
     return true;
   let cause: unknown = error;
@@ -50,7 +107,8 @@ function unanswered(error: unknown, failure: SourceFailure): boolean {
     if (cause === null) return false;
     const { name } = cause as { name?: unknown };
     if (typeof name === 'string' && UNANSWERED.has(name)) return true;
-    if (mayHaveCommitted(cause)) return true;
+    if (mayHaveCommitted(cause) || structuralMayHaveCommitted(cause))
+      return true;
     cause = (cause as { cause?: unknown }).cause;
   }
   return false;
