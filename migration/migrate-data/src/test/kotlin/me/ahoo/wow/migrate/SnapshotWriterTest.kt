@@ -195,6 +195,18 @@ class SnapshotWriterTest {
     }
 
     @Test
+    fun `writing snapshots while another access schema owns the walk stamps at epoch 0`() = runTest {
+        imported()
+        val cartType = NineXExample.cartModel.type
+        val importing = checkNotNull(log.walk(cartType))
+        log.replace(cartType, importing, importing.claimed("region:string", emptyMap())).assert().isTrue()
+        writer().writeAll(cart).written.assert().isEqualTo(1)
+        val cartId = streams.first { it.aggregate == cart }.aggregateId
+        val cartRef = cartType.ref(cartId.tenantId, cartId.id)
+        log.read(cartRef).toList().forEach { it.accessEpoch.assert().isEqualTo(0) }
+    }
+
+    @Test
     fun `a log that keeps no attributes is not stamped, and one that holds nothing of a type or records no claim has no walk`() =
         runTest {
             imported()

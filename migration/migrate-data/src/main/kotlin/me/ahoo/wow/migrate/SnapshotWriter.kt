@@ -188,13 +188,14 @@ internal class SnapshotWriter(
         val startedAt = clock()
         val stats = PhaseStats()
         val log = logOf(aggregatePlan.target.context)
+        val model = models.of(aggregatePlan)
         val target = Target(
             aggregate,
             aggregatePlan,
-            models.of(aggregatePlan),
+            model,
             log,
             storeOf(aggregatePlan.target.context),
-            stampEpochOf(log, aggregatePlan.target),
+            stampEpochOf(log, model),
         )
         val saved = checkpoints.load().snapshotsOf(aggregate)?.takeUnless { options.restart }
         if (saved?.completed == true && saved.failedInstances != null) {
@@ -504,12 +505,17 @@ internal class SnapshotWriter(
 
     /**
      * The epoch the type's access walk will complete at (or already completed at): `1` when no walk is recorded yet,
-     * `current.epoch + 1` when replacing [IMPORTING], or `current.epoch` when already recorded for a model schema.
+     * `current.epoch + 1` when replacing [IMPORTING], `current.epoch` when already recorded for this model's access
+     * schema, or `0` when another access schema owns the walk (never stamping at a foreign schema's epoch).
      */
-    private suspend fun stampEpochOf(log: EventLog, type: AggregateType): Int {
+    private suspend fun stampEpochOf(log: EventLog, model: AggregateModel<*>): Int {
         val walks = log as? AccessWalks ?: return 0
-        val current = walks.walk(type) ?: return 1
-        return if (current.schema == IMPORTING) current.epoch + 1 else current.epoch
+        val current = walks.walk(model.type) ?: return 1
+        return when (current.schema) {
+            IMPORTING -> current.epoch + 1
+            AccessSchema.of(model) -> current.epoch
+            else -> 0
+        }
     }
 
     /** Where the snapshots of the 9.x [aggregate] are rebuilt from and written to. */
