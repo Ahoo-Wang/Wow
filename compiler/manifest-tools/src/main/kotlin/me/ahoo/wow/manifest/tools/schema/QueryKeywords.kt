@@ -30,6 +30,7 @@ import me.ahoo.wow.api.query.annotation.QueryMoney
 import me.ahoo.wow.api.query.annotation.QueryReference
 import me.ahoo.wow.api.query.annotation.QueryTemporal
 import me.ahoo.wow.api.query.annotation.QueryText
+import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.tools.probe.WrittenShapes
 import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.AnnotatedElement
@@ -87,16 +88,16 @@ import kotlin.reflect.KType
  * The state schema's root carries the declared query indexes, see [QueryIndexes].
  */
 internal object QueryKeywords {
-    const val SENSITIVE_KEYWORD = "x-wow-sensitive"
-    const val MASK_KEYWORD = "x-wow-mask"
-    const val ALIAS_KEYWORD = "x-wow-alias"
-    const val TEMPORAL_KEYWORD = "x-wow-temporal"
-    const val DECIMAL_KEYWORD = "x-wow-decimal"
-    const val MONEY_KEYWORD = "x-wow-money"
-    const val DURATION_KEYWORD = "x-wow-duration"
-    const val REFERENCE_KEYWORD = "x-wow-reference"
-    const val TEXT_KEYWORD = "x-wow-text"
-    const val INDEX_KEYWORD = "x-wow-index"
+    const val SENSITIVE_KEYWORD = SchemaDialect.SENSITIVE
+    const val MASK_KEYWORD = SchemaDialect.MASK
+    const val ALIAS_KEYWORD = SchemaDialect.ALIAS
+    const val TEMPORAL_KEYWORD = SchemaDialect.TEMPORAL
+    const val DECIMAL_KEYWORD = SchemaDialect.DECIMAL
+    const val MONEY_KEYWORD = SchemaDialect.MONEY
+    const val DURATION_KEYWORD = SchemaDialect.DURATION
+    const val REFERENCE_KEYWORD = SchemaDialect.REFERENCE
+    const val TEXT_KEYWORD = SchemaDialect.TEXT
+    const val INDEX_KEYWORD = SchemaDialect.INDEX
 }
 
 /** A `@QueryIndex` a state property leads: [path] is the property's logical path, `state.<its JSON name>`. */

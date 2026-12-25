@@ -208,7 +208,7 @@ internal class ErrorResponses(
                 WowHttpContract.RETRY_AFTER_HEADER to Json.ref(Json.HEADERS, WowHttpContract.RETRY_AFTER_HEADER),
             ).takeIf { codes.any(::retried) },
             "content" to Json.obj(PROBLEM_JSON to Json.obj("schema" to Json.schemaRef(WowSchemas.PROBLEM))),
-            "x-wow-error-codes" to codes.takeIf { it.isNotEmpty() },
+            Json.ERROR_CODES to codes.takeIf { it.isNotEmpty() },
         )
     }
 

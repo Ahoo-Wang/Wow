@@ -20,6 +20,7 @@ outline: deep
 当升级 Wow 提升了 `generatorRevision` 时，`checkWowManifest` 会先报告生成器修订号不匹配，并提示运行 `updateWowManifestBaseline`，避免误报破坏性变更。跨生成器修订号更新基线时，仍会按常规规则对比命名结构（上下文、聚合、命令、事件、修订号、别名、调度、订阅），同时接受 `$defs` 格式演进。从修订号 `1 → 2` 升级时仍会比较 schema，因为修订号 2 仅新增了 Jackson 读取元数据（`x-wow-json-alias`、`x-wow-given-up`、`x-wow-json-reader`）：
 - 原有的 `@JsonAlias` 旧名会带一次警告放行；若本次构建是*新加*别名，请改为提升事件 `@Revision`。
 - 修订号 1 无法区分 `@JsonAnySetter`（开放读取）与 `@JsonAppend`（仅额外写出）；若本次构建将前者改为后者，请提升事件 `@Revision`。
+- 旧基线里以 `type: "string"` 记录的数值、布尔或可空 `@JsonValue` 枚举，会按其序列化常量的 JSON 类型且不施加 `format` 放行比对。
 
 ### 报告与基线漂移 {#reports-and-baseline-drift}
 
@@ -107,13 +108,13 @@ outline: deep
 - **命令**：收窄（`Long` → `Int`、`Double` → `Float`、`Int` → `Short`、`Int` → `UInt`）为**破坏性**；拓宽（`Int` → `Long`）为**增量**。
 - **状态与事件**：拓宽与收窄均为**破坏性**（生成客户端装不下更宽的范围，已存记录容不下更窄的范围）。
 - **不兼容数值族（双向破坏）**：`Double`/`Float` ↔ `BigDecimal`（非有限数字符串 vs 精确小数）、`Long`/`BigInteger` → `Double`（超过 2⁵³ 丢失精度）、无 `format` 的 `integer` ↔ `number`。
-- **窄整数与无符号整数**：`Short`/`Byte`/`Year` 以 `int32` 加 `x-wow-class` 区分；Kotlin 无符号类型以最小有符号格式加范围边界表示（`UByte`/`UShort` 为 `int32`、`UInt` 为 `int64`、`ULong` 为 `bigint`，`minimum: 0`）。`Int` → `UInt` 破坏命令（拒绝 `-1`）；`UInt` → `Long` 破坏状态/事件。`Number` 为 `decimal`；`number` 是否带 `format: double` 视为一致。
+- **窄整数与无符号整数**：`Short`/`Byte`/`Year` 以 `int32` 加 `x-wow-class` 区分；Kotlin 无符号类型以最小有符号格式加范围边界表示（`UByte`/`UShort` 为 `int32`、`UInt` 为 `int64`、`ULong` 为 `bigint`，`minimum: 0`）。`Int` → `UInt` 破坏命令（拒绝 `-1`）；`UInt` → `Long` 破坏状态/事件。`Number` 为 `decimal`；`number` 是否带 `format: double` 视为一致。旧基线里以 `type: "string"` 记录的数值、布尔或可空 `@JsonValue` 枚举，会按其序列化常量的 JSON 类型且不施加 `format` 比对。
 - **`oneOf` 与 `anyOf`**：在 `oneOf` 中新增或拓宽与其他分支 JSON 类型重叠的分支会破坏命令（输入可能同时命中两个分支）；为带判别字段的 `oneOf` 新增拥有互斥 `const`/`enum` 判别值的分支属于**增量**。`anyOf` 无此限制。
 
 ## 定时作业、服务路由与订阅命令引用 {#jobs-service-routes-and-subscription-command-references}
 
-- **定时作业**：`wow.schedule.EnableJob`、`RescheduleJob`、`DisableJob` 按聚合命令规则比对。
-- **服务路由**：路径变量按位置匹配（改名或交换位置为**破坏性**）；查询/头参数按名称匹配。参数与请求体遵循输入方向规则。
+- **命令路由与定时作业**：`wow.schedule.EnableJob`、`RescheduleJob`、`DisableJob` 按聚合命令规则比对。聚合与定时作业命令路由只允许不带路径变量或仅带 `{id}`，合并 Manifest 会拒绝其他路径变量或模式段。
+- **服务路由**：路径变量可使用任意合法参数名并按位置匹配（改名或交换位置为**破坏性**）；查询/头参数按名称匹配。参数与请求体遵循输入方向规则。
 - **订阅命令列表（`derives`、`calls`、回执）**：按线上命令全名（`<context>.<aggregate>.<Command>` 或 `wow.*`）比对，与 JVM 包名/类名无关。对端命令带 `@Alias` 更名时，检查器通过类路径上的对端契约自动识别，只需更新基线即可。
 
 ## 不可读历史、`eventTombstones` 与 `storedCommands` {#unreadable-history-eventtombstones-and-storedcommands}

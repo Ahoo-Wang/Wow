@@ -86,6 +86,7 @@ const ANNOTATIONS = [
   'x-wow-class',
   'x-wow-decimal',
   'x-wow-duration',
+  'x-wow-enum-descriptions',
   'x-wow-given-up',
   'x-wow-index',
   'x-wow-json-alias',

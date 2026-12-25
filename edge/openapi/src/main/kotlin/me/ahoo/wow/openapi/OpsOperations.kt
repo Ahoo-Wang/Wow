@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.openapi
 
+import me.ahoo.wow.api.ledger.Recoverable
+import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.openapi.Json.array
 import me.ahoo.wow.openapi.Json.closedObject
 import me.ahoo.wow.openapi.Json.experimental
@@ -218,7 +220,14 @@ internal class OpsOperations(private val errors: ErrorResponses) {
                     parkedKeySchema(
                         extra = mapOf(
                             "failedAt" to epochMillisSchema(),
-                            "recoverable" to obj("type" to "string", "enum" to listOf("recoverable", "unrecoverable", "unknown")),
+                            "recoverable" to obj(
+                                "type" to "string",
+                                "enum" to listOf(
+                                    Recoverable.RECOVERABLE,
+                                    Recoverable.UNRECOVERABLE,
+                                    Recoverable.UNKNOWN,
+                                ).map(WireNames::of),
+                            ),
                         ),
                         extraRequired = listOf("recoverable"),
                     ),
@@ -287,6 +296,7 @@ internal class OpsOperations(private val errors: ErrorResponses) {
 
     private fun runJobResponseSchema(): Map<String, Any?> = objectSchema(
         properties = mapOf(
+            // No shared wire enum in :api/:manifest (owned by :http's schedule ops response).
             "status" to obj(
                 "type" to "string",
                 "enum" to listOf("executed", "dispatched", "no-work", "disabled", "in-progress", "failed"),
@@ -382,6 +392,7 @@ internal class OpsOperations(private val errors: ErrorResponses) {
 
     private fun parkedOutcomeSchema(): Map<String, Any?> = objectSchema(
         properties = mapOf(
+            // No shared wire enum in :api/:manifest (owned by :http's parked ops response).
             "outcome" to obj("type" to "string", "enum" to listOf("resolved", "parked", "requested")),
             "entry" to type("object"),
         ),

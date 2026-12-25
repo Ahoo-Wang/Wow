@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools.probe
 
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.manifest.tools.schema.PolymorphicTypes
 import me.ahoo.wow.spi.json.StateJson
@@ -29,7 +30,7 @@ internal object WrittenTypeIdParity {
     private const val REF = "\$ref"
     private const val PROPERTIES = "properties"
     private const val ADDITIONAL_PROPERTIES = "additionalProperties"
-    private const val WOW_CLASS = "x-wow-class"
+    private const val WOW_CLASS = SchemaDialect.CLASS
 
     /** Fails if any written root in [manifest] diverges from [defs], or any command/request diverges in type id. */
     fun require(

@@ -20,9 +20,14 @@ import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Companion.IGNORED
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Companion.QUERY_SEMANTICS
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Companion.SHAPES
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Comparison
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.CONST
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ENUM
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.FORMAT
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.LOWER_BOUNDS
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.NULL
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.UPPER_BOUNDS
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ownOrObjectTypes
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.requireList
 import me.ahoo.wow.manifest.tools.schema.WireTypes
 
 /** The keywords no other rule reads: query semantics must not change; a validation keyword may only go. */
@@ -32,6 +37,7 @@ internal fun Comparison.compareKeywords(path: String, old: Map<String, Any?>, ne
         val newValue = new[keyword]
         when {
             oldValue == newValue -> Unit
+            keyword == CONST && enumValueKey(oldValue) == enumValueKey(newValue) -> Unit
             // A number's range, which its format is part of, where [compareNumbers] compares one.
             keyword == FORMAT && comparesRange(old, new) &&
                 listOfNotNull(oldValue, newValue).all(WireTypes::isNumeric) -> Unit
@@ -99,4 +105,63 @@ private fun Comparison.compareBound(path: String, keyword: String, oldValue: Any
     } else {
         widened(path, "$keyword ${if (lower) "lowered" else "raised"} from $oldValue to $newValue")
     }
+}
+
+/**
+ * Earlier Manifest baselines wrote `type: "string"` (with no `format`) for `@JsonValue` enums whose wire constants are
+ * JSON numbers, booleans, or nullable scalars. When [old] is such a legacy baseline and [new] has the corrected type,
+ * returns the inferred JSON type (preserving nullability) with no numeric format imposed so unchanged enums do not
+ * fail the gate.
+ */
+internal fun Comparison.legacyScalarEnumType(
+    path: String,
+    old: Map<String, Any?>,
+    new: Map<String, Any?>,
+): Any? {
+    if (WireTypes.FORMAT in old) return null
+    val oldTypes = ownOrObjectTypes(old, schemas.baselineDefs, schemas.baselineSource, path) ?: return null
+    if (oldTypes.minus(NULL) != setOf("string")) return null
+    val values = legacyEnumValues(old, schemas.baselineSource, path) ?: return null
+    val newTypes = ownOrObjectTypes(new, schemas.currentDefs, schemas.currentSource, path) ?: return null
+    return resolveLegacyType(oldTypes, values, newTypes)
+}
+
+private fun resolveLegacyType(oldTypes: Set<String>, values: List<Any?>, newTypes: Set<String>): Any? {
+    val newNonNull = newTypes.minus(NULL)
+    val hasNull = NULL in oldTypes || values.any { it == null }
+    return when {
+        newTypes == setOf(NULL) && values.isNotEmpty() && values.all { it == null } -> NULL
+        newNonNull == setOf("string") ->
+            if (hasNull && NULL !in oldTypes && NULL in newTypes) listOf("string", NULL) else null
+        else -> inferredScalarType(values.filterNotNull(), newNonNull)?.let { inferred ->
+            if (hasNull) listOf(inferred, NULL) else inferred
+        }
+    }
+}
+
+private fun legacyEnumValues(old: Map<String, Any?>, source: String, path: String): List<Any?>? =
+    requireList(old, ENUM, source, path) ?: if (CONST in old) listOf(old[CONST]) else null
+
+private fun inferredScalarType(nonNull: List<Any>, newNonNull: Set<String>): String? = when {
+    nonNull.isEmpty() -> null
+    nonNull.all { it is Boolean } -> "boolean"
+    nonNull.all { it is Number } ->
+        if (newNonNull != setOf("number") && nonNull.all(::isIntegralNumber)) "integer" else "number"
+    else -> null
+}
+
+private val INTEGRAL_TYPES: Set<Class<*>> = setOf(
+    java.lang.Byte::class.java,
+    java.lang.Short::class.java,
+    java.lang.Integer::class.java,
+    java.lang.Long::class.java,
+    java.math.BigInteger::class.java,
+)
+
+private fun isIntegralNumber(value: Any): Boolean = value.javaClass in INTEGRAL_TYPES
+
+/** Normalizes JSON numbers across `Int`/`Long`/`Double`/`BigDecimal` representations when comparing enum/const values. */
+internal fun enumValueKey(value: Any?): Any? = when (value) {
+    is Number -> value.toString().toBigDecimalOrNull()?.stripTrailingZeros() ?: value
+    else -> value
 }

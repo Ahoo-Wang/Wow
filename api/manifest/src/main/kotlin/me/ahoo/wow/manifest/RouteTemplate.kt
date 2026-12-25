@@ -54,13 +54,6 @@ class RouteTemplate(val path: String) {
         get() = path.split('/').joinToString("/") { normalizeSegment(it, keepConstraints = false) }
 
     /**
-     * The name of the plain path variable holding the aggregate id in [path], or `null` when [path] names none
-     * (#7931): prefers `{id}` when present; otherwise takes the first plain `{name}` variable segment.
-     */
-    val idVariable: String?
-        get() = findIdVariable(path)
-
-    /**
      * Compares this template's routing specificity against [other], segment by segment from left to right (#7627):
      * literal < partial or regex pattern < plain `{variable}` < single-segment `*` < path end < multi-segment
      * catch-all (`**`, `{*rest}`).
@@ -78,9 +71,6 @@ class RouteTemplate(val path: String) {
 
     @InternalWowApi
     companion object {
-        private const val ID_SEGMENT = "{id}"
-        private const val ID_NAME = "id"
-
         private const val LITERAL = 0
         private const val PARTIAL = 1
         private const val VARIABLE_RANK = 2
@@ -103,12 +93,6 @@ class RouteTemplate(val path: String) {
         /** Compares [first] and [second] by routing specificity ([compareSpecificityTo]). */
         fun compareSpecificity(first: String, second: String): Int =
             RouteTemplate(first).compareSpecificityTo(RouteTemplate(second))
-
-        private fun findIdVariable(path: String): String? {
-            val parts = path.split('/')
-            if (ID_SEGMENT in parts) return ID_NAME
-            return parts.firstNotNullOfOrNull { PLAIN_VARIABLE.matchEntire(it)?.groupValues?.get(1) }
-        }
 
         private fun extractVariables(path: String): List<String> {
             val names = linkedSetOf<String>()

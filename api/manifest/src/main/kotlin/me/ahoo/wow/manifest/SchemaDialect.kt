@@ -23,6 +23,51 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  */
 @InternalWowApi
 object SchemaDialect {
+    /** The prefix of every Wow-specific JSON Schema keyword in `$defs`. */
+    const val WOW_PREFIX: String = "x-wow-"
+
+    /** The JVM binary class name a definition describes (`x-wow-class`). */
+    const val CLASS: String = "x-wow-class"
+
+    /** Property names a class gives up via `@JsonIgnoreProperties` (`x-wow-given-up`). */
+    const val GIVEN_UP: String = "x-wow-given-up"
+
+    /** Former property names read via `@JsonAlias` (`x-wow-json-alias`). */
+    const val JSON_ALIAS: String = "x-wow-json-alias"
+
+    /** Non-plain Jackson reader shape (`x-wow-json-reader`). */
+    const val JSON_READER: String = "x-wow-json-reader"
+
+    /** Field sensitivity classification (`x-wow-sensitive`). */
+    const val SENSITIVE: String = "x-wow-sensitive"
+
+    /** Masking rule for a sensitive field (`x-wow-mask`). */
+    const val MASK: String = "x-wow-mask"
+
+    /** Temporal representation metadata (`x-wow-temporal`). */
+    const val TEMPORAL: String = "x-wow-temporal"
+
+    /** Exact decimal scale metadata (`x-wow-decimal`). */
+    const val DECIMAL: String = "x-wow-decimal"
+
+    /** Monetary amount metadata (`x-wow-money`). */
+    const val MONEY: String = "x-wow-money"
+
+    /** Duration unit metadata (`x-wow-duration`). */
+    const val DURATION: String = "x-wow-duration"
+
+    /** Aggregate reference metadata (`x-wow-reference`). */
+    const val REFERENCE: String = "x-wow-reference"
+
+    /** Query field aliases (`x-wow-alias`). */
+    const val ALIAS: String = "x-wow-alias"
+
+    /** Full-text searchable string marker (`x-wow-text`). */
+    const val TEXT: String = "x-wow-text"
+
+    /** Declared state query indexes (`x-wow-index`). */
+    const val INDEX: String = "x-wow-index"
+
     /** Per-value descriptions of an enumeration (`x-wow-enum-descriptions`), keyed by wire value. */
     const val ENUM_DESCRIPTIONS: String = "x-wow-enum-descriptions"
 
@@ -80,6 +125,9 @@ object SchemaDialect {
 
     /** Every keyword of the dialect, with its role, in the order the readers walk the ones they walk. */
     val KEYWORDS: Map<String, Role> = SchemaDialectCheck.TABLE.mapValuesTo(LinkedHashMap()) { it.value.role }
+
+    /** Every `x-wow-*` keyword of the Manifest's schema dialect, derived from [KEYWORDS]. */
+    val WOW_KEYWORDS: Set<String> = KEYWORDS.keys.filterTo(LinkedHashSet()) { it.startsWith(WOW_PREFIX) }
 
     /** The keywords of [roles], in [KEYWORDS]' order. */
     fun keywords(vararg roles: Role): List<String> = KEYWORDS.filterValues { it in roles }.keys.toList()

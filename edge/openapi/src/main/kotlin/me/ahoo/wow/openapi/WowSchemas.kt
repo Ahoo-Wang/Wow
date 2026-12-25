@@ -14,6 +14,9 @@
 package me.ahoo.wow.openapi
 
 import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.ManifestSchema
@@ -108,7 +111,7 @@ internal object WowSchemas {
             mapOf(
                 "expression" to type("string", nullable = true),
                 "timeZone" to type("string", nullable = true),
-                "misfire" to obj("type" to listOf("string", "null"), "enum" to listOf("coalesce", "catch-up", null)),
+                "misfire" to obj("type" to listOf("string", "null"), "enum" to (WireNames.namesOf<Misfire>() + null)),
             ),
             description = "An instance's own rule of a job; each part that is null follows the job's default.",
         )
@@ -333,7 +336,10 @@ internal object WowSchemas {
             "ref" to schemaRef(AGGREGATE_REF),
             "hop" to schemaRef(HOP),
             "function" to schemaRef(FUNCTION_INFO),
-            "status" to open(listOf("succeeded", "rejected", "failed"), "How the command ended at its hop."),
+            "status" to open(
+                CommandResult.Status.entries.filter { it != CommandResult.Status.UNKNOWN }.map(WireNames::of),
+                "How the command ended at its hop.",
+            ),
             "version" to type("integer", nullable = true),
             "duplicate" to BOOLEAN,
             "error" to nullable(schemaRef(ERROR_INFO)),
@@ -365,7 +371,7 @@ internal object WowSchemas {
 
     private fun hop(): Map<String, Any?> = objectSchema(
         mapOf(
-            "stage" to open(listOf("accepted", "committed", "handled"), "How far the command has come."),
+            "stage" to open(WowHttpContract.STAGES, "How far the command has come."),
             "context" to NULLABLE_STRING,
             "subscription" to NULLABLE_STRING,
         ),
@@ -375,7 +381,7 @@ internal object WowSchemas {
     private fun functionInfo(): Map<String, Any?> = objectSchema(
         mapOf(
             "kind" to open(
-                listOf("command", "project", "react", "saga", "system"),
+                FunctionKind.entries.filter { it != FunctionKind.UNKNOWN }.map(WireNames::of),
                 "The kind of function that produced the result.",
             ),
             "context" to STRING,

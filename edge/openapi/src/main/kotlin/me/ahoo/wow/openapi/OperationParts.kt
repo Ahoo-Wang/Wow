@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.openapi
 
+import me.ahoo.wow.api.wire.WowStreamEvents
 import me.ahoo.wow.openapi.Json.obj
 import me.ahoo.wow.openapi.Json.type
 import me.ahoo.wow.openapi.WowHttpContract as Http
@@ -36,17 +37,17 @@ internal object OperationParts {
     ): Map<String, Any?> = obj(
         EVENT_STREAM to obj(
             "schema" to type("string", description = "Server-sent events."),
-            "x-wow-events" to obj("event" to names, "data" to data) + extra,
+            Json.EVENTS to obj("event" to names, "data" to data) + extra,
         ),
     )
 
     /** The data of a stream's `end` event: a streamed list's, and a command's (`complete`, never resumable). */
     fun streamEnd(): Map<String, Any?> = obj(
         "type" to "object",
-        "required" to listOf("reason", "resumable"),
+        "required" to listOf(WowStreamEvents.REASON, WowStreamEvents.RESUMABLE),
         "properties" to obj(
-            "reason" to obj("type" to "string", "enum" to Http.END_REASONS),
-            "resumable" to type("boolean"),
+            WowStreamEvents.REASON to obj("type" to "string", "enum" to Http.END_REASONS),
+            WowStreamEvents.RESUMABLE to type("boolean"),
         ),
     )
 }

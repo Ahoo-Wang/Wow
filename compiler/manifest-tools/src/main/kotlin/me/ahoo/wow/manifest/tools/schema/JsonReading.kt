@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools.schema
 
 import com.github.victools.jsonschema.generator.FieldScope
+import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.tools.compat.EventRead
 import me.ahoo.wow.manifest.tools.probe.JacksonReads
 import me.ahoo.wow.manifest.tools.probe.PassedOverNames
@@ -32,13 +33,13 @@ internal object JsonReading {
     const val SINCE = 2
 
     /** The names the class's `@JsonIgnoreProperties` lists; `ignoreUnknown = true` names none. */
-    const val GIVEN_UP = "x-wow-given-up"
+    const val GIVEN_UP = SchemaDialect.GIVEN_UP
 
     /** The other names each property is read from (`@JsonAlias`), by the property's name. */
-    const val ALIAS = "x-wow-json-alias"
+    const val ALIAS = SchemaDialect.JSON_ALIAS
 
     /** That Jackson does not tell of each name the class lacks: [OWN] or [PARTIAL]. */
-    const val READER = "x-wow-json-reader"
+    const val READER = SchemaDialect.JSON_READER
 
     /**
      * A reader, a converter or a builder of the class's own or of the property's reads the value, and all it holds; or the

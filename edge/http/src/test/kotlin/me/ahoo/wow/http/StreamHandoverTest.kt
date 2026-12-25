@@ -310,7 +310,7 @@ class StreamHandoverTest {
     }
 
     private companion object {
-        val ADD_ITEM = CommandTarget(CONTEXT, "cart", "AddItem", idVariable = CommandHandler.ID)
+        val ADD_ITEM = CommandTarget(CONTEXT, "cart", "AddItem", byId = true)
 
         val WRITE_CONTEXT = object : ServerResponse.Context {
             override fun messageWriters() = HandlerStrategies.withDefaults().messageWriters()

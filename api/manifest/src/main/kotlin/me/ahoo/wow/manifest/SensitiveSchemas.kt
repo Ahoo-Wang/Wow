@@ -51,12 +51,12 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  */
 @InternalWowApi
 object SensitiveSchemas {
-    const val SENSITIVE: String = "x-wow-sensitive"
-    const val MASK: String = "x-wow-mask"
+    const val SENSITIVE: String = SchemaDialect.SENSITIVE
+    const val MASK: String = SchemaDialect.MASK
 
     /** The mark of a property a client sends and no node answers nor publishes (#7711). */
     const val WRITE_ONLY: String = "writeOnly"
-    private const val WOW_PREFIX = "x-wow-"
+    private const val WOW_PREFIX = SchemaDialect.WOW_PREFIX
     private const val REF = "\$ref"
     internal const val PROPERTIES = "properties"
     internal const val ITEMS = "items"

@@ -24,7 +24,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * contract and the internal port keep it. The keys of `$defs` are neutral, stable model names in every document.
  */
 @InternalWowApi
-const val CLASS_KEYWORD: String = "x-wow-class"
+const val CLASS_KEYWORD: String = SchemaDialect.CLASS
 
 /**
  * What to do about two classes of a context whose schemas would have one key of `$defs`, which a module's build and the

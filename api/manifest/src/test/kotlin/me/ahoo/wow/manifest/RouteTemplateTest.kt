@@ -54,16 +54,6 @@ class RouteTemplateTest {
     }
 
     @Test
-    fun `idVariable should prefer id and fall back to the first plain variable segment`() {
-        RouteTemplate("/shop/cart/{id}/open-cart").idVariable.assert().isEqualTo("id")
-        RouteTemplate("/shop/cart/{cartId}/open-cart").idVariable.assert().isEqualTo("cartId")
-        RouteTemplate("/shop/cart/{cartId}/items/{id}").idVariable.assert().isEqualTo("id")
-        RouteTemplate("/shop/cart/{kind:[a-z]+}/open-cart").idVariable.assert().isNull()
-        RouteTemplate("/shop/cart/{*rest}").idVariable.assert().isNull()
-        RouteTemplate("/shop/cart/open-cart").idVariable.assert().isNull()
-    }
-
-    @Test
     fun `specificity should rank literal, partial, plain variable, wildcard, end and catch-all left to right`() {
         val ordered = listOf(
             "/shop/pat/item-1",

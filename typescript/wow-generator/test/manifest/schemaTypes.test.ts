@@ -14,8 +14,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { parseContent } from '../../src/input/parsers';
 import { analyzeManifest } from '../../src/manifest/analyze';
 import type { JsonSchema, ManifestDocument } from '../../src/manifest/document';
+import { mergeEqualTypes } from '../../src/manifest/equalTypes';
+import { plainNumber } from '../../src/manifest/exactNumberLiterals';
 import { SchemaTypes, wordsOf } from '../../src/manifest/schemaTypes';
 import {
   BUNDLER_OPTIONS,
@@ -261,6 +264,184 @@ describe("an aggregate's state fields, as the Kotlin StateFields.of walks them",
       'state.opt',
       'state.opt.code',
     ]);
+  });
+
+  it('throws GeneratorError when two distinct state paths collide on one query field constant, while allowing a repeated path in allOf', () => {
+    expect(() =>
+      fieldsOf({
+        'a.State': {
+          type: 'object',
+          properties: {
+            orderId: { type: 'string' },
+            order_id: { type: 'string' },
+          },
+        },
+      }),
+    ).toThrow(/state\.orderId.*state\.order_id.*STATE__ORDER_ID/);
+
+    expect(
+      fieldsOf({
+        'a.State': {
+          allOf: [
+            { type: 'object', properties: { orderId: { type: 'string' } } },
+            { type: 'object', properties: { orderId: { type: 'string' } } },
+          ],
+        },
+      }),
+    ).toEqual(['state.orderId']);
+  });
+});
+
+describe('exact-number enum and const literal types', () => {
+  it('emits string literals for exact-number formats (int64, bigint, decimal) and keeps null on nullable enums', () => {
+    const types = new SchemaTypes({});
+    expect(
+      types.type(
+        { type: 'integer', format: 'int64', enum: [1, 2] },
+        'a.Int64Enum',
+      ),
+    ).toBe("'1' | '2'");
+    expect(
+      types.type(
+        { type: 'integer', format: 'int64', const: 42 },
+        'a.Int64Const',
+      ),
+    ).toBe("'42'");
+    expect(
+      types.type(
+        { type: ['integer', 'null'], format: 'int64', enum: [1, 2, null] },
+        'a.NullableInt64Enum',
+      ),
+    ).toBe("'1' | '2' | null");
+    expect(
+      types.type(
+        {
+          anyOf: [
+            { type: 'integer', format: 'bigint', enum: [10, 20] },
+            { type: 'null' },
+          ],
+        },
+        'a.NullableBigIntEnum',
+      ),
+    ).toBe("('10' | '20') | null");
+    // Missing `type` beside format: 'int64' agrees with textNumbers.ts and stays numeric literals.
+    expect(
+      types.type({ format: 'int64', enum: [1, 2] }, 'a.UntypedInt64Enum'),
+    ).toBe('1 | 2');
+    expect(
+      types.type({ format: 'int64', const: 42 }, 'a.UntypedInt64Const'),
+    ).toBe('42');
+    // Non-exact int32 stays number literals (control).
+    expect(
+      types.type(
+        { type: 'integer', format: 'int32', enum: [1, 2] },
+        'a.Int32Enum',
+      ),
+    ).toBe('1 | 2');
+  });
+
+  it('preserves exact JSON source text for int64/bigint, widens decimal to string, and keeps unequal large ints distinct in equalTypes', () => {
+    const parsed = parseContent<Record<string, JsonSchema>>(`{
+      "int64Enum": { "type": "integer", "format": "int64", "enum": [1, 9007199254740993] },
+      "int64Const": { "type": "integer", "format": "int64", "const": 9007199254740993 },
+      "decimalEnum": { "type": "number", "format": "decimal", "enum": [1.10, 1.0, 0.0000001] },
+      "nullableDecimalEnum": { "type": ["number", "null"], "format": "decimal", "enum": [1.10, null] },
+      "decimalConst": { "type": "number", "format": "decimal", "const": 1E-7 },
+      "bigintEnum": { "type": "integer", "format": "bigint", "enum": [1000000000000000000000000, 1e+24, 123456789012345678901234567890] },
+      "bigintNegExpConst": { "type": "integer", "format": "bigint", "const": -1.5E+2 },
+      "hugeExpConst": { "type": "integer", "format": "bigint", "const": 1e+500 }
+    }`);
+    const types = new SchemaTypes({});
+    expect(types.type(parsed.int64Enum!, 'a.Int64Enum')).toBe(
+      "'1' | '9007199254740993'",
+    );
+    expect(types.type(parsed.int64Const!, 'a.Int64Const')).toBe(
+      "'9007199254740993'",
+    );
+    expect(types.type(parsed.decimalEnum!, 'a.DecimalEnum')).toBe('string');
+    expect(
+      types.type(parsed.nullableDecimalEnum!, 'a.NullableDecimalEnum'),
+    ).toBe('string | null');
+    expect(types.type(parsed.decimalConst!, 'a.DecimalConst')).toBe('string');
+    expect(types.type(parsed.bigintEnum!, 'a.BigIntEnum')).toBe(
+      "'1000000000000000000000000' | '123456789012345678901234567890'",
+    );
+    expect(types.type(parsed.bigintNegExpConst!, 'a.BigIntNegExpConst')).toBe(
+      "'-150'",
+    );
+    expect(types.type(parsed.hugeExpConst!, 'a.HugeExpConst')).toBe("'1e+500'");
+    expect(plainNumber('1E-7')).toBe('0.0000001');
+
+    // equalTypes must not merge two defs whose int64 literals round to the same JS double.
+    const doc = parseContent<ManifestDocument>(`{
+      "format": 1,
+      "contexts": [{
+        "name": "shop",
+        "aggregates": [
+          { "name": "cart", "state": { "schema": "#/$defs/shop.cart.State" }, "commands": [], "events": [] },
+          { "name": "order", "state": { "schema": "#/$defs/shop.order.State" }, "commands": [], "events": [] }
+        ]
+      }],
+      "$defs": {
+        "shop.cart.State": { "type": "object", "properties": { "code": { "$ref": "#/$defs/shop.cart.Code" } } },
+        "shop.order.State": { "type": "object", "properties": { "code": { "$ref": "#/$defs/shop.order.Code" } } },
+        "shop.cart.Code": { "type": "integer", "format": "int64", "enum": [9007199254740993] },
+        "shop.order.Code": { "type": "integer", "format": "int64", "enum": [9007199254740992] },
+        "shop.cart.Same": { "type": "integer", "format": "int64", "const": 9007199254740993 },
+        "shop.order.Same": { "type": "integer", "format": "int64", "const": 9007199254740993, "description": "shared" }
+      }
+    }`);
+    const merged = mergeEqualTypes(doc, new Map());
+    const mergedTypes = new SchemaTypes(merged.$defs ?? {});
+    expect(mergedTypes.type(merged.$defs!['shop.cart.Code']!, 'c')).toBe(
+      "'9007199254740993'",
+    );
+    expect(mergedTypes.type(merged.$defs!['shop.order.Code']!, 'o')).toBe(
+      "'9007199254740992'",
+    );
+    expect(mergedTypes.type(merged.$defs!['shop.cart.Same']!, 's')).toBe(
+      "'9007199254740993'",
+    );
+    expect(
+      (
+        merged.$defs!['shop.order.State']!.properties as Record<
+          string,
+          JsonSchema
+        >
+      ).code!.$ref,
+    ).toBe('#/$defs/shop.order.Code');
+  });
+
+  it('falls back to string when exact number source text is unavailable (YAML or lossy doubles)', () => {
+    const yamlDoc = parseContent<Record<string, JsonSchema>>(
+      [
+        'int64Yaml:',
+        '  type:',
+        '    - integer',
+        '    - "null"',
+        '  format: int64',
+        '  enum:',
+        '    - 1',
+        '    - 9007199254740993',
+        '    - null',
+        'decimalYaml:',
+        '  type: number',
+        '  format: decimal',
+        '  enum:',
+        '    - 1.10',
+        '    - 1.0',
+        'decimalConstYaml:',
+        '  type: number',
+        '  format: decimal',
+        '  const: 1.50',
+      ].join('\n'),
+    );
+    const types = new SchemaTypes({});
+    expect(types.type(yamlDoc.int64Yaml!, 'a.Int64Yaml')).toBe('string | null');
+    expect(types.type(yamlDoc.decimalYaml!, 'a.DecimalYaml')).toBe('string');
+    expect(types.type(yamlDoc.decimalConstYaml!, 'a.DecimalConstYaml')).toBe(
+      'string',
+    );
   });
 });
 

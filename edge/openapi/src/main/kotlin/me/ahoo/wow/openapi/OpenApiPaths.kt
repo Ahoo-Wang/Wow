@@ -163,7 +163,7 @@ internal class OpenApiPaths(
         aggregate.commands.forEach { command ->
             command.routes.forEach { route ->
                 val operation = if (command.system) {
-                    val own = owned && CommandRoutes.idVariable(route.path) == null
+                    val own = owned && !CommandRoutes.hasId(route.path)
                     val description = commandOperations.systemDescription(command.name, own)
                     commandOperations.system(context, tag, command, route, description)
                 } else {
@@ -391,7 +391,7 @@ internal class OpenApiPaths(
                         record,
                         obj(
                             "id" to "The record's position: send it as `Last-Event-ID` to resume after it.",
-                            "end" to streamEnd(),
+                            Http.END_EVENT to streamEnd(),
                         ),
                     ),
                 ),

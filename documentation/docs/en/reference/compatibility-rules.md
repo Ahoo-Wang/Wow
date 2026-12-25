@@ -20,6 +20,7 @@ For the day-to-day guide, see [The Manifest and Compatibility](../guide/manifest
 When a Wow upgrade bumps `generatorRevision`, `checkWowManifest` reports the mismatch first and directs you to run `updateWowManifestBaseline` instead of raising false breaking changes. Updating across revisions still compares named structures (contexts, aggregates, commands, events, revisions, aliases, schedules, subscriptions) under the normal flags while accepting `$defs` schema-format changes. Over revision `1 → 2`, schemas are also compared because revision 2 only adds Jackson-reader metadata (`x-wow-json-alias`, `x-wow-given-up`, `x-wow-json-reader`):
 - Existing `@JsonAlias` names are accepted with a one-time warning; if the current build is *adding* a new alias, raise the event's `@Revision` instead.
 - Revision 1 does not distinguish `@JsonAnySetter` (open reader) from `@JsonAppend` (write-only extra fields); raise the event's `@Revision` if converting the former into the latter.
+- Earlier baselines that wrote `type: "string"` for numeric, boolean, or nullable `@JsonValue` enums are accepted as the JSON type of their serialized constants with no format imposed.
 
 ### Reports and baseline drift
 
@@ -107,13 +108,13 @@ A number's width and representation are part of its type:
 - **Commands:** narrowing (`Long` → `Int`, `Double` → `Float`, `Int` → `Short`, `Int` → `UInt`) is **breaking**; widening (`Int` → `Long`) is **additive**.
 - **States and events:** both widening and narrowing are **breaking** (generated readers cannot hold a wider range; stored records cannot narrow).
 - **Incompatible families (breaking on every side):** `Double`/`Float` ↔ `BigDecimal` (non-finite strings vs exact decimals), `Long`/`BigInteger` → `Double` (precision loss past 2⁵³), `integer` (no format) ↔ `number` (no format).
-- **Signed/unsigned & narrow integers:** `Short`, `Byte`, and `Year` use `int32` + `x-wow-class`; Kotlin unsigned types use the narrowest signed format + bounds (`UByte`/`UShort` `int32`, `UInt` `int64`, `ULong` `bigint`, `minimum: 0`, `maximum`). `Int` → `UInt` breaks commands (rejects `-1`); `UInt` → `Long` breaks states/events. `Number` is `decimal`. `number` with and without `format: double` are identical.
+- **Signed/unsigned & narrow integers:** `Short`, `Byte`, and `Year` use `int32` + `x-wow-class`; Kotlin unsigned types use the narrowest signed format + bounds (`UByte`/`UShort` `int32`, `UInt` `int64`, `ULong` `bigint`, `minimum: 0`, `maximum`). `Int` → `UInt` breaks commands (rejects `-1`); `UInt` → `Long` breaks states/events. `Number` is `decimal`. `number` with and without `format: double` are identical. Legacy baselines that wrote `type: "string"` for numeric, boolean, or nullable `@JsonValue` enums are compared as the JSON type of their serialized constants with no format imposed.
 - **`oneOf` vs. `anyOf`:** adding or widening a `oneOf` branch that overlaps an existing JSON type breaks commands (inputs could match two branches). Adding a discriminated `oneOf` branch whose required discriminator carries a disjoint `const`/`enum` is **additive**. `anyOf` has no exclusivity rule.
 
 ## Jobs, service routes, and subscription command references
 
-- **Schedule jobs:** `wow.schedule.EnableJob`, `RescheduleJob`, and `DisableJob` are compared like aggregate commands.
-- **Service routes:** path variables match by position (renaming or swapping variables is **breaking**); query/header parameters match by name. Parameter and body schemas follow input polarity.
+- **Command routes and schedule jobs:** `wow.schedule.EnableJob`, `RescheduleJob`, and `DisableJob` are compared like aggregate commands. Aggregate and job command routes take no path variable or `{id}` alone; Manifest merge refuses any other variable or pattern segment.
+- **Service routes:** path variables may take any valid parameter name and match by position (renaming or swapping variables is **breaking**); query/header parameters match by name. Parameter and body schemas follow input polarity.
 - **Subscription command lists (`derives`, `calls`, receipts):** compared by wire name (`<context>.<aggregate>.<Command>` or `wow.*`), not JVM class/package. Peer commands renamed with `@Alias` are resolved via peer contracts on the classpath and require only a baseline update.
 
 ## Unreadable history, `eventTombstones`, and `storedCommands`

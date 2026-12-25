@@ -130,25 +130,19 @@ object CommandRoutes {
     fun byIdPath(context: String, aggregate: String, name: String): String =
         "/$context/$aggregate/$ID/${segment(name)}"
 
-    /**
-     * The name of the path variable holding the aggregate id in [path], or `null` when [path] names no aggregate
-     * variable (#7931). Prefers `{id}` when present; otherwise takes the first plain `{name}` variable segment.
-     */
+    /** Whether [path] addresses an aggregate by its id ([ID] as a path segment). */
     @InternalWowApi
-    fun idVariable(path: String): String? = RouteTemplate(path).idVariable
+    fun hasId(path: String): Boolean = ID in path.split('/')
 
-    /** The route of [routes] to an aggregate by its id (a path with an id variable) when [byId], else one without. */
+    /** The route of [routes] to an aggregate by its id ([ID]) when [byId], else one without. */
     @InternalWowApi
     fun routeOf(routes: List<RouteManifest>, byId: Boolean): RouteManifest? =
-        routes.firstOrNull { (idVariable(it.path) != null) == byId }
+        routes.firstOrNull { hasId(it.path) == byId }
 
     /** The path of [route] to the aggregate of [encodedId], already encoded as a path segment; the route's own without. */
     @InternalWowApi
-    fun pathOf(route: RouteManifest, encodedId: String?): String {
-        if (encodedId == null) return route.path
-        val variable = idVariable(route.path) ?: return route.path
-        return route.path.replace("{$variable}", encodedId)
-    }
+    fun pathOf(route: RouteManifest, encodedId: String?): String =
+        if (encodedId == null) route.path else route.path.replace(ID, encodedId)
 
     /** The route of the command [name] of [aggregate] in [context] that names no aggregate id. */
     @InternalWowApi

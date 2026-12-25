@@ -13,8 +13,17 @@
 
 package me.ahoo.wow.openapi
 
+import me.ahoo.wow.api.query.AggregationDatePart
+import me.ahoo.wow.api.query.AggregationDateUnit
+import me.ahoo.wow.api.query.AggregationExpressionOperator
+import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationGroupScope
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.DateDiffUnit
 import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.RunningFunction
+import me.ahoo.wow.api.query.WindowFunction
+import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.openapi.Json.array
 import me.ahoo.wow.openapi.Json.closedObject
 import me.ahoo.wow.openapi.Json.constString
@@ -41,12 +50,12 @@ internal object AggregationSchemas {
     private val NUMBER: Map<String, Any?> get() = type("number")
     private val BOOLEAN: Map<String, Any?> get() = type("boolean")
 
-    private val ARITHMETIC_OPERATORS = listOf("add", "subtract", "multiply", "divide")
-    private val DATE_UNITS = listOf("year", "quarter", "month", "week", "day", "hour", "minute", "second")
-    private val DATE_PARTS = listOf("day-of-week", "day-of-month", "hour-of-day", "month-of-year")
-    private val DATE_DIFF_UNITS = listOf("second", "minute", "hour", "day")
-    private val GROUP_SCOPES = listOf("element", "root")
-    private val AGGREGATION_FUNCTIONS = listOf("sum", "avg", "min", "max", "stddev", "variance")
+    private val ARITHMETIC_OPERATORS = WireNames.namesOf<AggregationExpressionOperator>()
+    private val DATE_UNITS = WireNames.namesOf<AggregationDateUnit>()
+    private val DATE_PARTS = WireNames.namesOf<AggregationDatePart>()
+    private val DATE_DIFF_UNITS = WireNames.namesOf<DateDiffUnit>()
+    private val GROUP_SCOPES = WireNames.namesOf<AggregationGroupScope>()
+    private val AGGREGATION_FUNCTIONS = WireNames.namesOf<AggregationFunction>()
 
     /** Every aggregation schema component, in declaration order. */
     fun all(): Map<String, Any?> = linkedMapOf(
@@ -239,6 +248,7 @@ internal object AggregationSchemas {
 
     private fun edgeMetric(): Map<String, Any?> = closedObject(
         linkedMapOf(
+            // No wire enum: sealed subtypes AggregationMetric.First and AggregationMetric.Last.
             "type" to enumString(listOf("first", "last")),
             "field" to STRING,
             "orderBy" to NULLABLE_STRING,
@@ -279,13 +289,17 @@ internal object AggregationSchemas {
     )
 
     private fun totalWindow(): Map<String, Any?> = closedObject(
-        linkedMapOf("type" to constString("total"), "metric" to STRING, "within" to array(STRING)),
+        linkedMapOf(
+            "type" to constString(WireNames.of(WindowFunction.TOTAL)),
+            "metric" to STRING,
+            "within" to array(STRING),
+        ),
         listOf("type", "metric"),
     )
 
     private fun runningWindow(): Map<String, Any?> = closedObject(
         linkedMapOf(
-            "type" to constString("running"),
+            "type" to constString(WireNames.of(WindowFunction.RUNNING)),
             "metric" to STRING,
             "order" to schemaRef(QueryRequestSchemas.SORT),
             "within" to array(STRING),
@@ -294,14 +308,14 @@ internal object AggregationSchemas {
                 "minimum" to 1,
                 "maximum" to DerivedExpression.MAX_FRAME,
             ),
-            "function" to enumString(listOf("sum", "avg")),
+            "function" to enumString(WireNames.namesOf<RunningFunction>()),
         ),
         listOf("type", "metric", "order"),
     )
 
     private fun previousWindow(): Map<String, Any?> = closedObject(
         linkedMapOf(
-            "type" to constString("previous"),
+            "type" to constString(WireNames.of(WindowFunction.PREVIOUS)),
             "metric" to STRING,
             "along" to STRING,
             "shift" to obj("type" to "integer", "minimum" to 1, "maximum" to DerivedExpression.MAX_SHIFT),
@@ -312,7 +326,7 @@ internal object AggregationSchemas {
 
     private fun rankWindow(): Map<String, Any?> = closedObject(
         linkedMapOf(
-            "type" to constString("rank"),
+            "type" to constString(WireNames.of(WindowFunction.RANK)),
             "metric" to STRING,
             "within" to array(STRING),
             "direction" to enumString(QueryRequestSchemas.SORT_DIRECTIONS),
@@ -355,6 +369,7 @@ internal object AggregationSchemas {
             ),
             closedObject(
                 linkedMapOf(
+                    // No wire enum: sealed subtypes HavingExpression.And and HavingExpression.Or.
                     "type" to enumString(listOf("and", "or")),
                     "operands" to array(schemaRef(HAVING_EXPRESSION)) + obj("minItems" to 1),
                 ),

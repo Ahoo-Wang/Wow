@@ -130,9 +130,74 @@ class ManifestMergerVariableRoutesTest {
     fun `a pattern after the first segment, or first in a context with no aggregate and no job, should merge`() {
         ManifestMerger.merge(listOf(fragment(RouteManifest("DELETE", "/shop/reports/{id}")))).contexts.single()
             .routes.map { it.route.path }.assert().containsExactly("/shop/reports/{id}")
+        // Service route with a non-id path variable stays accepted (control).
+        ManifestMerger.merge(listOf(fragment(RouteManifest("GET", "/shop/categories/{categoryId}/listings"))))
+            .contexts.single().routes.map { it.route.path }
+            .assert().containsExactly("/shop/categories/{categoryId}/listings")
         // Nothing of the context is mounted below it first: no aggregate, no job.
         ManifestMerger.merge(listOf(fragment(RouteManifest("DELETE", "/shop/{kind}/{id}"), aggregates = false)))
             .contexts.single().routes.map { it.route.path }.assert().containsExactly("/shop/{kind}/{id}")
+    }
+
+    @Test
+    fun `command routes whose path variables are not none or {id} alone should be refused`() {
+        val badRoutes = listOf(
+            "AddItem" to "/shop/cart/{cartId}/add-item",
+            "UpdateItem" to "/shop/cart/{id}/{itemId}/update-item",
+            "DuplicateId" to "/shop/cart/{id}/{id}/dup",
+            "RegexId" to "/shop/cart/{id:[a-z]+}/regex",
+            "WildcardId" to "/shop/cart/{*id}/wild",
+            "PrefixedId" to "/shop/cart/pre-{id}/pref",
+        )
+        val aggregateBad = ManifestFragment(
+            "a.json",
+            Manifest(
+                contexts = listOf(
+                    ContextManifest(
+                        "shop",
+                        aggregates = listOf(
+                            AggregateManifest(
+                                "cart",
+                                state = StateManifest(Manifest.schemaRef("sample.CartState")),
+                                commands = badRoutes.map { (name, path) ->
+                                    CommandManifest(
+                                        name,
+                                        schema = Manifest.schemaRef("sample.$name"),
+                                        routes = listOf(RouteManifest("POST", path)),
+                                    )
+                                },
+                            ),
+                        ),
+                        commands = listOf(
+                            CommandManifest(
+                                "wow.schedule.EnableJob",
+                                schema = Manifest.schemaRef("wow.schedule.EnableJob"),
+                                routes = listOf(
+                                    RouteManifest("POST", "/shop/schedule/{jobId}/wow.schedule.enable-job"),
+                                ),
+                                system = true,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        conflicts(aggregateBad).assert().containsExactly(
+            "route POST /shop/schedule/{jobId}/wow.schedule.enable-job of shop.wow.schedule.EnableJob (a.json) " +
+                "uses path variable {jobId}: a command route takes no path variable or {id} alone",
+            "route POST /shop/cart/{cartId}/add-item of shop.cart.AddItem (a.json) " +
+                "uses path variable {cartId}: a command route takes no path variable or {id} alone",
+            "route POST /shop/cart/{id}/{itemId}/update-item of shop.cart.UpdateItem (a.json) " +
+                "uses path variable {id}, {itemId}: a command route takes no path variable or {id} alone",
+            "route POST /shop/cart/{id}/{id}/dup of shop.cart.DuplicateId (a.json) " +
+                "uses path variable {id}, {id}: a command route takes no path variable or {id} alone",
+            "route POST /shop/cart/{id:[a-z]+}/regex of shop.cart.RegexId (a.json) " +
+                "uses path variable {id:[a-z]+}: a command route takes no path variable or {id} alone",
+            "route POST /shop/cart/{*id}/wild of shop.cart.WildcardId (a.json) " +
+                "uses path variable {*id}: a command route takes no path variable or {id} alone",
+            "route POST /shop/cart/pre-{id}/pref of shop.cart.PrefixedId (a.json) " +
+                "uses path variable pre-{id}: a command route takes no path variable or {id} alone",
+        )
     }
 
     private companion object {

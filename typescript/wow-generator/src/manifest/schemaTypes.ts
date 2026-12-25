@@ -11,6 +11,8 @@
  * limitations under the License.
  */
 
+import { GeneratorError } from '../api/errors';
+import { schemaConstType, schemaEnumType } from './exactNumberLiterals';
 import { resolvePropertyName } from '../naming/naming';
 import { type JsonSchema, isObject, schemaKey, typesOf } from './document';
 import type { PropertyModel } from './model';
@@ -521,13 +523,17 @@ export class SchemaTypes {
     removed?: ReadonlySet<string>,
     place?: readonly JsonSchema[],
   ): string | undefined {
-    if ('const' in schema) return literal(schema.const);
-    if (Array.isArray(schema.enum)) {
-      return schema.enum.length === 0
-        ? 'never'
-        : join(schema.enum.map(literal), ' | ');
-    }
     const types = typesOf(schema);
+    const exactFormat =
+      typeof schema.format === 'string' &&
+      TEXT_NUMBER_FORMATS.has(schema.format) &&
+      (types.includes('integer') || types.includes('number'))
+        ? schema.format
+        : undefined;
+    if ('const' in schema) return schemaConstType(schema, exactFormat);
+    if (Array.isArray(schema.enum)) {
+      return schemaEnumType(schema.enum, exactFormat);
+    }
     // A part of an object whose every property no read answers says nothing.
     if (
       beside &&
@@ -752,17 +758,16 @@ export class SchemaTypes {
    * schema of a nullable alternative (`anyOf`/`oneOf` of it and `null`) and
    * the items of an array, whose elements' fields are named after the array's
    * path (`state.items.productId`), at any depth. A definition already on the
-   * path is a leaf, so the walk ends; a path whose constant
-   * (`STATE__ITEMS__PRODUCT_ID`) an earlier one took is left out, with what
-   * is below it, as Kotlin leaves it out. A write-only property, which no read
-   * answers and the query schema leaves out, is no path, nor is anything
-   * below it.
+   * path is a leaf, so the walk ends; two distinct paths whose constant
+   * (`STATE__ITEMS__PRODUCT_ID`) collides throw a `GeneratorError`, matching
+   * Kotlin's `StateFields.of`. A write-only property, which no read answers
+   * and the query schema leaves out, is no path, nor is anything below it.
    */
   fields(
     schema: unknown,
     prefix: string,
     seen: ReadonlySet<string> = new Set(),
-    taken: Set<string> = new Set(),
+    taken: Map<string, string> = new Map(),
   ): string[] {
     if (!isObject(schema)) return [];
     const held = nullableAlternative(schema);
@@ -790,8 +795,15 @@ export class SchemaTypes {
         if (!SEGMENT.test(name) || removed.has(name)) continue;
         const path = `${prefix}.${name}`;
         const constant = errorConstantName(path);
-        if (taken.has(constant)) continue;
-        taken.add(constant);
+        const existing = taken.get(constant);
+        if (existing !== undefined) {
+          if (existing === path) continue;
+          throw new GeneratorError(
+            'specification',
+            `The state paths ${existing} and ${path} are both the query field constant ${constant}: rename one of them, so that each constant is one path's.`,
+          );
+        }
+        taken.set(constant, path);
         paths.push(path, ...this.fields(property, path, partSeen, taken));
       }
     }

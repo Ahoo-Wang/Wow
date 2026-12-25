@@ -63,8 +63,7 @@ internal class CommandOperations(
         description: String,
         job: Boolean = false,
     ): Map<String, Any?> {
-        val idVariable = CommandRoutes.idVariable(route.path)
-        val byId = idVariable != null
+        val byId = CommandRoutes.hasId(route.path)
         val key = Manifest.schemaKey(command.schema)
         val versioned = !job && command.name != SystemCommands.REBUILD_SNAPSHOT
         // Of a command routed both ways (a lifecycle command of an aggregate whose id is its owner's), the route by no id
@@ -74,12 +73,12 @@ internal class CommandOperations(
             "tags" to listOf(tag),
             "summary" to command.name.substringAfterLast('.'),
             "description" to description,
-            "operationId" to if (byId || command.routes.none { CommandRoutes.idVariable(it.path) != null }) {
+            "operationId" to if (byId || command.routes.none { CommandRoutes.hasId(it.path) }) {
                 operationId
             } else {
                 "$operationId.$WITHOUT_ID"
             },
-            "parameters" to commandParameters(idVariable, versioned),
+            "parameters" to commandParameters(byId, versioned),
             "requestBody" to body(
                 route,
                 when {
@@ -100,18 +99,17 @@ internal class CommandOperations(
         route: RouteManifest,
         owned: Boolean,
     ): Map<String, Any?> {
-        val idVariable = CommandRoutes.idVariable(route.path)
-        val byId = idVariable != null
+        val byId = CommandRoutes.hasId(route.path)
         val type = "$tag.${command.name}"
         return obj(
             "tags" to listOf(tag),
             "summary" to command.name,
             "description" to commandDescription(type, command, byId, owned),
             "operationId" to if (byId) type else "$type.$WITHOUT_ID",
-            "parameters" to commandParameters(idVariable),
+            "parameters" to commandParameters(byId),
             "requestBody" to body(route, schemas.input(command.schema)),
             "responses" to commandResponses(context, domain = true),
-            "x-wow-command" to obj(
+            Json.COMMAND to obj(
                 "type" to type,
                 "aliases" to command.aliases.takeIf { it.isNotEmpty() },
                 "creation" to WireNames.of(command.creation),
@@ -156,20 +154,14 @@ internal class CommandOperations(
     }.joinToString(" ")
 
     /**
-     * The id parameter when the route names an aggregate variable ([idVariable]), and the headers every command route
+     * The `{id}` parameter when the route addresses an aggregate by id ([byId]), and the headers every command route
      * reads, `If-Match` among them: a command by no id reads it too, the caller's own aggregate's version or `*` on a
      * creation. Then the ones the host adds: the request id headers beside `Wow-Request-Id`, and the request facts
      * ([OpenApiParameters.host]).
      */
-    private fun commandParameters(idVariable: String?, ifMatch: Boolean = true): List<Map<String, Any?>> = buildList {
-        if (idVariable != null) {
-            add(
-                if (idVariable == OpenApiParameters.ID) {
-                    OpenApiParameters.ref(OpenApiParameters.ID)
-                } else {
-                    OpenApiParameters.commandId(idVariable)
-                },
-            )
+    private fun commandParameters(byId: Boolean, ifMatch: Boolean = true): List<Map<String, Any?>> = buildList {
+        if (byId) {
+            add(OpenApiParameters.ref(OpenApiParameters.ID))
         }
         addAll(OpenApiParameters.commandHeaders(options, ifMatch))
         OpenApiParameters.host(options).forEach { host -> add(host.asParameter()) }
@@ -195,7 +187,7 @@ internal class CommandOperations(
                 obj(
                     "description" to COMMAND_STREAM,
                     "content" to json(result) +
-                        events(Http.STAGES + Http.END_EVENT, result, obj("end" to streamEnd())),
+                        events(Http.STAGES + Http.END_EVENT, result, obj(Http.END_EVENT to streamEnd())),
                 ),
             ),
             "202" to errors.register(

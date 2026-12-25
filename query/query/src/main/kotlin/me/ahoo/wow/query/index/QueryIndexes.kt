@@ -18,6 +18,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.spi.json.query.SnapshotFields
 
@@ -55,7 +56,7 @@ class QueryIndexDeclaration @InternalWowApi constructor(
 
     companion object {
         /** The keyword `manifest-tools` writes the indexes under, at the root of the state schema. */
-        const val KEYWORD: String = "x-wow-index"
+        const val KEYWORD: String = SchemaDialect.INDEX
 
         /** The prefix of the name of an access attribute's index ([accessOf]). */
         const val ACCESS_PREFIX: String = "access_"

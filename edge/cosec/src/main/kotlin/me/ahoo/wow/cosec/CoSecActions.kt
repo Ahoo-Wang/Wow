@@ -83,12 +83,11 @@ object CoSecActions {
                 context.aggregates.forEach { aggregate ->
                     aggregate.commands.filterNot { it.internal }.forEach { command ->
                         command.routes.forEach { route ->
-                            val idVariable = CommandRoutes.idVariable(route.path)
                             val resource = when {
                                 command.name == SnapshotRebuilds.REBUILD_SNAPSHOT ->
                                     "${SnapshotRebuilds.AGGREGATE}/${aggregate.name}"
 
-                                idVariable != null -> "${aggregate.name}/{$idVariable}"
+                                CommandRoutes.hasId(route.path) -> "${aggregate.name}/${CommandRoutes.ID}"
                                 else -> aggregate.name
                             }
                             add(routeOf(route, command(context.name, command.name), resource))
@@ -97,9 +96,8 @@ object CoSecActions {
                 }
                 context.commands.forEach { command ->
                     command.routes.forEach { route ->
-                        val idVariable = CommandRoutes.idVariable(route.path)
-                        val resource = if (idVariable != null) {
-                            "${ScheduleJobs.AGGREGATE}/{$idVariable}"
+                        val resource = if (CommandRoutes.hasId(route.path)) {
+                            "${ScheduleJobs.AGGREGATE}/${CommandRoutes.ID}"
                         } else {
                             ScheduleJobs.AGGREGATE
                         }

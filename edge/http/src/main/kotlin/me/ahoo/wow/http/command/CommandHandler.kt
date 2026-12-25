@@ -31,6 +31,7 @@ import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.api.wire.WowStreamEvents
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.awaitBytesOrNull
@@ -65,15 +66,15 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The command a route sends: [command] of [aggregate] in [context], to the aggregate of the path variable
- * [idVariable] when non-null, or to the aggregate [id] when the route names it (a built-in aggregate's instance, such
- * as the snapshot rebuild's).
+ * The command a route sends: [command] of [aggregate] in [context], to the aggregate of the path variable `{id}` when
+ * [byId], or to the aggregate [id] when the route names it (a built-in aggregate's instance, such as the snapshot
+ * rebuild's).
  */
 internal data class CommandTarget(
     val context: String,
     val aggregate: String,
     val command: String,
-    val idVariable: String? = null,
+    val byId: Boolean = false,
     val id: String? = null,
     /** Whether the command always creates its aggregate ([me.ahoo.wow.api.aggregate.Creation.REQUIRED]). */
     val creates: Boolean = false,
@@ -97,15 +98,15 @@ internal data class CommandTarget(
             context: String,
             aggregate: String,
             command: CommandManifest,
-            idVariable: String?,
+            byId: Boolean,
         ): CommandTarget = if (command.system) {
-            system(context, aggregate, command.name, idVariable)
+            system(context, aggregate, command.name, byId)
         } else {
             CommandTarget(
                 context = context,
                 aggregate = aggregate,
                 command = command.name,
-                idVariable = idVariable,
+                byId = byId,
                 creates = command.creation == Creation.REQUIRED,
                 internal = command.internal,
             )
@@ -121,13 +122,13 @@ internal data class CommandTarget(
             context: String,
             aggregate: String?,
             name: String,
-            idVariable: String? = CommandHandler.ID,
+            byId: Boolean = true,
         ): CommandTarget = when {
             name == SnapshotRebuilds.REBUILD_SNAPSHOT -> CommandTarget(
                 context = context,
                 aggregate = SnapshotRebuilds.AGGREGATE,
                 command = name,
-                idVariable = null,
+                byId = false,
                 id = checkNotNull(aggregate),
             )
 
@@ -135,14 +136,14 @@ internal data class CommandTarget(
                 context = context,
                 aggregate = ScheduleJobs.AGGREGATE,
                 command = name,
-                idVariable = idVariable,
+                byId = byId,
             )
 
             else -> CommandTarget(
                 context = context,
                 aggregate = checkNotNull(aggregate) { "The system command $name has no aggregate." },
                 command = name,
-                idVariable = idVariable,
+                byId = byId,
             )
         }
     }
@@ -221,7 +222,7 @@ internal class CommandHandler(
         refuseQueryParameters(request)
         if (asThePublicPort) {
             refuseOperational(target)
-            val job = target.id ?: target.idVariable?.let(request::pathVariable)
+            val job = target.id ?: if (target.byId) request.pathVariable(ID) else null
             statuses.refuseConfinedJobCommand(gateway, target, job, call?.callerOf(caller) ?: caller)
         }
         if (internal) {
@@ -242,7 +243,7 @@ internal class CommandHandler(
             command = target.command,
             body = CommandBody.Bytes(request.awaitBytesOrNull()?.takeIf { it.isNotEmpty() } ?: EMPTY_BODY),
             caller = caller,
-            aggregateId = target.id ?: target.idVariable?.let(request::pathVariable),
+            aggregateId = target.id ?: if (target.byId) request.pathVariable(ID) else null,
             targetScope = headers.target(request),
             requestId = headers.requestId(request, options.requestIdHeaders),
             expectedVersion = expectedVersion,
@@ -409,10 +410,11 @@ internal class CommandHandler(
         val KEEP_ALIVE: Duration = 15.seconds
 
         /** The event a command's event stream ends with, after its last result: the stream is whole. */
-        const val END_EVENT: String = "end"
+        const val END_EVENT: String = WowStreamEvents.END
 
-        private val COMPLETE: ServerSentEvent<String> =
-            ServerSentEvent.builder("{\"reason\":\"complete\",\"resumable\":false}").event(END_EVENT).build()
+        private val COMPLETE: ServerSentEvent<String> = ServerSentEvent.builder(
+            """{"${WowStreamEvents.REASON}":"${WowStreamEvents.COMPLETE}","${WowStreamEvents.RESUMABLE}":false}""",
+        ).event(END_EVENT).build()
 
         /** The comment it writes, which a reader of server-sent events skips. */
         private val KEEP_ALIVE_COMMENT: ServerSentEvent<String> =

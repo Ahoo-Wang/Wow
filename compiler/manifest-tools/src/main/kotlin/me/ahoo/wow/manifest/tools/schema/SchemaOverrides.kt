@@ -25,6 +25,7 @@ import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.SchemaGenerationContext
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.manifest.SchemaWalk
+import me.ahoo.wow.manifest.tools.probe.JacksonReads
 import me.ahoo.wow.manifest.tools.probe.WrittenShapes
 import me.ahoo.wow.spi.json.WowEnums
 import me.ahoo.wow.spi.json.WowJson
@@ -109,6 +110,7 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
     private val classes: Map<String, ObjectNode> = declared.filterKeys { PROPERTY !in it }
     private val properties: Map<String, ObjectNode> = declared.filterKeys { PROPERTY in it }
     private val descriptions = ConcurrentHashMap<Class<*>, BeanDescription>()
+    private val readDescriptions = ConcurrentHashMap<Class<*>, BeanDescription>()
     private val referencedKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** Clears `$defs` keys recorded from applied schema overrides before a generation pass. */
@@ -136,16 +138,38 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
     val types: CustomDefinitionProviderV2 = CustomDefinitionProviderV2 { type, context -> definitionOf(type, context) }
 
     /**
-     * The definition of an enumeration whose `@JsonValue` member writes no scalar ([writtenByMember]): its declared
-     * schema, or the stop. Asked ahead of the Jackson module, which would describe its constants by their values as
-     * strings; any other type is left to the providers after it.
+     * The definition of an enumeration whose `@JsonValue` member writes a non-string scalar (numeric or boolean) or no
+     * scalar ([writtenByMember]): explicit `schemaOverrides` win first, non-scalar values stop, and numeric/boolean
+     * `@JsonValue` enums derive their JSON Schema `type`, `format`, and `enum` values from the serialized constants.
+     * Asked ahead of the Jackson module, which always types flattened `@JsonValue` enums as `string`.
      */
     val enums: CustomDefinitionProviderV2 = CustomDefinitionProviderV2 { type, _ ->
         val rawClass = type.erasedType
-        val member = if (rawClass.isEnum) writtenByMember(rawClass) else null
-        member?.let {
-            classes[rawClass.name]?.let { declared -> CustomDefinition(declaredCopy(declared)) }
-                ?: error(valueTypeStop(rawClass, member))
+        if (!rawClass.isEnum || !isOwnClass(rawClass) || rawClass in WowEnums.TYPES) {
+            null
+        } else {
+            classes[rawClass.name]?.let { return@CustomDefinitionProviderV2 CustomDefinition(declaredCopy(it)) }
+            val member = ValueMember.of(rawClass) ?: return@CustomDefinitionProviderV2 null
+            check(!hasOwnSerializer(rawClass)) {
+                "Jackson writes ${rawClass.name} with a serializer of its own (@JsonSerialize using or converter), " +
+                    "so its schema cannot be introspected: ${declaration(rawClass.name)}."
+            }
+            check(!hasObjectIdentity(rawClass)) {
+                "Jackson writes ${rawClass.name} with object identity (@JsonIdentityInfo), so a reference can be " +
+                    "written as an id alone and cannot be read back from a standalone document: " +
+                    "${declaration(rawClass.name)}."
+            }
+            if (!isScalar(member.rawType)) {
+                error(valueTypeStop(rawClass, member))
+            }
+            JsonValueSchemas.nonStringScalarEnumOf(
+                rawClass = rawClass,
+                member = member,
+                mapper = mapper,
+                hasCustomEncoding = { hasOwnSerializer(it) || hasObjectIdentity(it) },
+            ) {
+                error(valueTypeStop(rawClass, member))
+            }?.let { CustomDefinition(it) }
         }
     }
 
@@ -229,27 +253,51 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
     fun declares(type: Class<*>): Boolean = type.name in classes
 
     /** Whether the module declares the schema of the property [member] is (`<class>#<property>`). */
-    fun declares(member: MemberScope<*, *>): Boolean = accessorOf(member)?.let { (key, _) -> key in properties } == true
+    fun declares(member: MemberScope<*, *>): Boolean = bindingOf(member)?.let { it.key in properties } == true
 
-    /** The key a declaration of [member]'s property takes, and the accessor Jackson writes it by; null for none. */
-    private fun accessorOf(member: MemberScope<*, *>): Pair<String, AnnotatedMember>? {
+    /** Resolved property key and Jackson member for [member], falling back to deserialization for `WRITE_ONLY`. */
+    private data class MemberBinding(val key: String, val member: AnnotatedMember, val serialized: Boolean)
+
+    /**
+     * The key a declaration of [member]'s property takes, and the Jackson member behind it; falls back to
+     * deserialization metadata for `WRITE_ONLY` properties that have no serialization accessor (#11272).
+     */
+    private fun bindingOf(member: MemberScope<*, *>): MemberBinding? {
         val declaring = member.declaringType.erasedType
         if (!isOwnClass(declaring)) return null
-        val property = propertyOf(declaring, member) ?: return null
-        val accessor = property.accessor ?: return null
-        return "${accessor.declaringClass.name}$PROPERTY${property.internalName}" to accessor
+        propertyOf(declaring, member)?.let { property ->
+            property.accessor?.let { accessor ->
+                return MemberBinding(
+                    "${accessor.declaringClass.name}$PROPERTY${property.internalName}",
+                    accessor,
+                    serialized = true,
+                )
+            }
+        }
+        val readDescription = readDescriptionOf(declaring)
+        val readProperty = readPropertyOf(readDescription, member) ?: return null
+        if (!JacksonReads.reads(readDescription, readProperty.internalName, mapper)) return null
+        val readMember = readProperty.field ?: readProperty.setter ?: readProperty.mutator ?: return null
+        return MemberBinding(
+            "${readMember.declaringClass.name}$PROPERTY${readProperty.internalName}",
+            readMember,
+            serialized = false,
+        )
     }
 
     private fun definitionOf(member: MemberScope<*, *>): CustomPropertyDefinition? {
-        val (key, accessor) = accessorOf(member) ?: return null
+        val binding = bindingOf(member) ?: return null
+        val key = binding.key
         properties[key]?.let { return CustomPropertyDefinition(declaredCopy(it)) }
-        check(!hasOwnSerializer(accessor)) {
-            "Jackson writes $key with a serializer of its own (@JsonSerialize using, converter, contentUsing or " +
-                "contentConverter, or @JsonRawValue), so its schema cannot be introspected: ${declaration(key)}."
-        }
-        check(!hasObjectIdentity(accessor)) {
-            "Jackson writes $key with object identity (@JsonIdentityInfo or @JsonIdentityReference), writing an id " +
-                "instead of the object, which cannot be read back from a standalone document: ${declaration(key)}."
+        if (binding.serialized) {
+            check(!hasOwnSerializer(binding.member)) {
+                "Jackson writes $key with a serializer of its own (@JsonSerialize using, converter, contentUsing or " +
+                    "contentConverter, or @JsonRawValue), so its schema cannot be introspected: ${declaration(key)}."
+            }
+            check(!hasObjectIdentity(binding.member)) {
+                "Jackson writes $key with object identity (@JsonIdentityInfo or @JsonIdentityReference), writing an id " +
+                    "instead of the object, which cannot be read back from a standalone document: ${declaration(key)}."
+            }
         }
         wrappedDuration(KotlinMembers.typeOf(member))?.let { wrapper ->
             error(
@@ -334,16 +382,7 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
      */
     private fun jsonValueScalarSchemaOf(rawClass: Class<*>): ObjectNode? {
         if (!isApplicationClass(rawClass) || hasOwnSerializer(rawClass) || hasObjectIdentity(rawClass)) return null
-        val member = ValueMember.of(rawClass)?.takeIf { it.byJsonValue } ?: return null
-        val scalarClass = (member.kotlinType?.classifier as? KClass<*>)?.java?.takeIf { it in WireTypes.SCALARS }
-            ?: member.rawType.takeIf { it in WireTypes.SCALARS }
-            ?: return null
-        val scalar = WireTypes.SCALARS.getValue(scalarClass)
-        val schema = mapper.createObjectNode().put(TYPE, scalar.type.keyword)
-        scalar.format?.let { schema.put(WireTypes.FORMAT, it) }
-        WireTypes.BOUNDS[scalarClass]?.let { WireTypes.putBounds(schema, it) }
-        QueryFieldKeywords.writeSensitiveValueType(schema, rawClass)
-        return schema
+        return JsonValueSchemas.scalarClassSchemaOf(rawClass, mapper)
     }
 
     /** The stop on [rawClass], a value type Jackson writes as the value of its [member], met as a type of its own. */
@@ -410,6 +449,21 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
             properties.firstOrNull { it.internalName == member.declaredName }
         } else {
             properties.firstOrNull { it.getter?.name == member.rawMember.name }
+        }
+    }
+
+    private fun readDescriptionOf(declaring: Class<*>): BeanDescription =
+        readDescriptions.computeIfAbsent(declaring) { JacksonReads.reading(it, mapper) }
+
+    /** The property Jackson reads for [member], used for `WRITE_ONLY` properties that have no writing accessor. */
+    private fun readPropertyOf(description: BeanDescription, member: MemberScope<*, *>): BeanPropertyDefinition? {
+        val properties = description.findProperties()
+        return if (member is FieldScope) {
+            properties.firstOrNull { it.internalName == member.declaredName || it.field?.name == member.declaredName }
+        } else {
+            properties.firstOrNull {
+                it.getter?.name == member.rawMember.name || it.setter?.name == member.rawMember.name
+            }
         }
     }
 

@@ -18,7 +18,7 @@
 - **给对端的契约**：别的服务要发这个上下文的命令，或读它发布的状态与事件，只依赖它的 api 模块。`META-INF/wow/contract.json` 是从片段里挑出来的那一部分，和由它生成的代码装在 api 模块自己的契约 jar 里，不在类型 jar 里。对端的节点从类路径上找到它，拿来校验要发的命令、跨上下文的等待计划，并解码收到的事件；不需要配置，也不必去问对方的服务。
 - **给命令加字段**：只能可空、默认 null。滚动升级时，新节点转发来的命令带着它，旧节点不认识，值又不是 null，就拒收（#7534）；兼容检查拦下它。
 
-**`$defs` 与服务路由内联 schema 的方言**是一套封闭的关键字，由 `:manifest` 的 `SchemaDialect` 统一定义、校验与发布到 `manifest.schema.json`（含 OpenAPI 的 `wow.Manifest.Schema`，公开文档里剥离 `WOW_CLASS`），各读者从同一张表取（#10490）。声明的 `schemaOverrides`（含 api jar）、补全后的片段、构建合并与节点启动四处均拒绝方言外普通关键字、非法取值与未知 `x-wow-*`；对端契约与拉取的 Manifest 遇到未知 `x-wow-*` 关键字、枚举值或成员时告警并跳过，普通关键字与错误类型照样拒绝；已提交基线不拦（以便更新修复）。有一处与 JSON Schema 的默认相反：对象写明了类或列了属性，又没写 `additionalProperties`，就是封闭的，脱敏读取与兼容检查都这样读。映射的键写在 `propertyNames`，总是字符串的 schema：枚举列出常量名，数字与布尔写明由哪个类解析，兼容检查按值的规则比较它。同一种形状，从构建、启动、读取到 TypeScript 生成器读法一致，守 `SchemaDialectEnforcementTest` `SchemaDialectTest` `ShapeMatrixTest`。
+**`$defs` 与服务路由内联 schema 的方言**是一套封闭的关键字，由 `:manifest` 的 `SchemaDialect` 统一定义、校验与发布到 `manifest.schema.json`（含 OpenAPI 的 `wow.Manifest.Schema`，公开文档里剥离 `WOW_CLASS`），各读者从同一张表取（#10490，守 `SchemaKeywordRulesTest`）。声明的 `schemaOverrides`（含 api jar）、补全后的片段、构建合并与节点启动均拒绝方言外普通关键字、非法取值与未知 `x-wow-*`；对端契约与拉取的 Manifest 遇到未知 `x-wow-*` 关键字、枚举值或成员时告警并跳过，普通关键字与错误类型照样拒绝；已提交基线不拦（以便更新修复）。有一处与 JSON Schema 默认相反：对象写明了类或列了属性，又没写 `additionalProperties`，就是封闭的，脱敏读取与兼容检查都这样读。映射的键写在 `propertyNames`，总是字符串的 schema：枚举列出常量名，数字与布尔写明由哪个类解析，兼容检查按值的规则比较它。同一种形状，从构建、启动、读取到 TypeScript 生成器读法一致，守 `SchemaDialectEnforcementTest` `SchemaDialectTest` `ShapeMatrixTest`。
 
 ### Manifest 只有一份格式
 
@@ -101,10 +101,10 @@
 
 ### 命令的路由由命令名推出，不能自定义，也没有收任意命令的入口
 
-编译器按上下文、聚合与命令名算出路由，写进 Manifest；服务端、OpenAPI 与两种客户端都照它走。
+编译器按上下文、聚合与命令名算出路由，写进 Manifest；服务端、OpenAPI 与两种客户端都照它走。合并时只允无变量或 `{id}` 路径变量。
 
 - 没取：自定义路径、方法与变量（9.x 的 `@CommandRoute`、`@AggregateRoute`），身份就多出几处来源；按租户、归属各生成一套路由（9.x）；一个入口收所有命令（9.x 的 `/wow/command/send`），它绕过命令上“不开放”的声明
-- 守住：`AnnotationSetTest` `:manifest CommandRoutesTest` `FrozenHttpRoutesGuardTest`
+- 守住：`AnnotationSetTest` `:manifest CommandRoutesTest` `ManifestMergerVariableRoutesTest` `FrozenHttpRoutesGuardTest`
 - 来历：D16、D104
 
 ### 只有平台自己发的命令，由命令类上的注解声明
@@ -135,5 +135,5 @@
 
 直连要与 WebFlux 逐项同答，还得在启动时按 Spring 的内部构成判断有没有会被绕过的过滤器与异常处理，漏认一个，宿主放在那里的检查就落空。这份代价要由量得到的收益来付，而收益没有量到。内部端口的 `FastForwardHandler` 只收节点间的转发，不受此限。
 
-- 没取：命令先于 WebFlux、直接在 Reactor Netty 上处理（做过，已删）。门槛事先定为每条命令的 CPU 中位数至少省 10%；单节点、每秒 6,650 条、成对交替两轮，量得 4.6% 与 -4.5%；后一轮受后台任务干扰，前一轮没有，也不到门槛。峰值处没有量过
+- 没取：命令先于 WebFlux、直接在 Reactor Netty 上处理（已删）。门槛事先定为每条命令 CPU 中位数至少省 10%；单节点、每秒 6,650 条、成对交替两轮，量得 4.6% 与 -4.5%；后一轮受后台干扰，前一轮没有，也不到门槛。峰值未量
 - 来历：D655、#10292
