@@ -79,8 +79,12 @@ class MongoHeldLogsGrantTest : MongoLogFixtures() {
                 .hasMessageContaining("This store's account may not read the registry $registry")
                 .hasMessageContaining(order.toString())
                 .hasMessageContaining("Grant the store's account find on $registry")
+            assertThrownBy<IllegalStateException> { types(client) }
+                .hasMessageContaining("This store's account may not read the registry $registry")
+                .hasMessageContaining("Grant the store's account find on $registry")
             grant(privilege(registry, "find"))
             placeOf(client).assert().isNull()
+            types(client).assert().isEmpty()
 
             runBlocking {
                 MongoEventLog(admin, DATABASE, CONTEXT, 1).also { it.createSchema() }
@@ -95,12 +99,18 @@ class MongoHeldLogsGrantTest : MongoLogFixtures() {
                 .hasMessageContaining("Grant the store's account listCollections on the database $DATABASE")
             grant(privilege("", "listCollections"))
             placeOf(client).assert().isNotNull().isEqualTo(placeOf(admin))
+            types(client).assert().containsExactly(order)
         }
     }
 
     private fun placeOf(client: MongoClient): Any? {
         val store = MongoStore(StoreConfig.of("snapshots", MongoStoreProvider.TYPE), client, DATABASE)
         return runBlocking { checkNotNull(store.facet(HeldLogs::class.java)).placeOf(order) }
+    }
+
+    private fun types(client: MongoClient): Set<AggregateType> {
+        val store = MongoStore(StoreConfig.of("snapshots", MongoStoreProvider.TYPE), client, DATABASE)
+        return runBlocking { checkNotNull(store.facet(HeldLogs::class.java)).types() }
     }
 
     private fun privilege(collection: String, vararg actions: String) =

@@ -22,6 +22,7 @@ import me.ahoo.wow.mongo.timer.MongoTimerStore
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.store.HeldLogs
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StoreResources
 import me.ahoo.wow.tck.LaterFormat
@@ -40,8 +41,8 @@ class MongoStoreTck : StoreTck() {
         resources = StoreResources.of(mapOf("client" to MongoLogFixture.client)),
     )
 
-    /** It serves queries. */
-    override val facets: List<Class<*>> = listOf(StoreQueries::class.java)
+    /** It serves queries and records its logs' types. */
+    override val facets: List<Class<*>> = listOf(StoreQueries::class.java, HeldLogs::class.java)
 
     /** A decimal beyond what BSON's Decimal128 holds. */
     override fun refused(stream: EventStreamRecord): EventStreamRecord = stream.copyWith(

@@ -28,7 +28,7 @@ outline: deep
 
 | 组件 | 何时 `DOWN`（未就绪） | 何时 `DEGRADED` |
 | --- | --- | --- |
-| `node` | 节点没有在运行：启动中、排空中或已停止；或者它遇到了[致命错误](#fatal-errors)，此后一直如此 | |
+| `node` | 节点没有在运行：启动中、排空中或已停止；或者它遇到了[致命错误](#fatal-errors)，此后一直如此。在 `unmodelledLogTypes` 下列出日志存储中登记过、而服务模型不认识的聚合类型，不改变状态 | |
 | `stores` | 某个日志，或写入需要的某个存储（存放日志的存储、某个聚合类型自己的快照存储），持续失败了 `wow.health.stores.down-after`（15 秒），期间没有成功过 | 其中某个在 `wow.health.stores.window`（1 分钟）内失败过 |
 | `secondaryStores` | 从不：写入路径之外的每个存储实例（额外的快照存储、查询或搜索存储）按与 `stores` 相同的规则变为 `DOWN`，但它的故障只降级它所服务的读取，不影响节点，所以就绪检查不包含它 | 它在 `wow.health.stores.window`（1 分钟）内失败过 |
 | `ownership` | 它的租约存储不可用，或者在 `wow.health.ownership.handover-grace`（1 分钟）之后，节点仍没有拥有某个租约组中应得的任何分区 | 它在这么长时间内拥有的分区集合不是它应得的那份，租约存储最近失败过，或者节点已永久退出该组（`steppedOut`：遇到致命错误之后，或者它的租约续约结束之后），转发该组的命令 |
@@ -40,7 +40,7 @@ outline: deep
 
 降级的组件不会改变分组的状态：它的作用是让人看到并据此报警（包括 `sinks`，它从不让就绪探针失败）。存活探针从不因存储故障而失败，节点排空期间也不会失败，所以一次故障不会让所有节点同时重启。探针不能等待的东西（日志的头部、订阅的落后量、停放的条目），节点每隔 `wow.node.sample-interval`（10 秒）采样一次，所以探针能立即得到回答。同一次采样同时供健康与 gauge 使用，每个订阅按它的组和名字区分：每个上下文的 `snapshot` 订阅各自独立，有自己的停放计数，最多计到 `wow.node.max-parked`。
 
-响应除了状态之外还显示什么，由 Actuator 自己的设置决定（`management.endpoint.health.show-details`，默认 `never`）。详情包含计数、状态和异常类名，从不包含消息或地址。探针的写法见 [Kubernetes](./kubernetes#probes)。
+响应除了状态之外还显示什么，由 Actuator 自己的设置决定（`management.endpoint.health.show-details`，默认 `never`）。详情包含计数、状态、名称和异常类名，从不包含消息或地址。探针的写法见 [Kubernetes](./kubernetes#probes)。
 
 ### 致命错误 {#fatal-errors}
 

@@ -125,7 +125,7 @@ tracer 名为 `me.ahoo.wow`，版本为 Wow 的版本。从到达的东西开始
 
 | 组件 | 设置 |
 | --- | --- |
-| `node` | |
+| `node` | 在 `unmodelledLogTypes` 下列出日志存储中登记过、而服务模型不认识的聚合类型，不改变状态 |
 | `stores` | `wow.health.stores.*`：`down-after`、`window` |
 | `secondaryStores` | `wow.health.stores.*`：`down-after`、`window`（不计入就绪） |
 | `ownership` | `wow.health.ownership.*`：`handover-grace` |

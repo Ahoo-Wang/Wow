@@ -158,6 +158,15 @@ class StoreTckRulesTest {
         assertThrows<AssertionError> { formats.getValue("log")(kit(Flaw.REFUSES_ONCE).Formats()) }
     }
 
+    @Test
+    fun `a store that records its logs' aggregate types should pass, and one answering only opened contexts should fail`() {
+        kit().`a store that records its logs' aggregate types should answer every type written to it`()
+        assertThrows<AssertionError> {
+            kit(Flaw.TYPES_OF_OPENED_ONLY)
+                .`a store that records its logs' aggregate types should answer every type written to it`()
+        }
+    }
+
     /** A case that skipped is no finding: it would pass for any store. */
     private fun Throwable.isAFinding() {
         this.assert().isNotInstanceOf(TestAbortedException::class.java)

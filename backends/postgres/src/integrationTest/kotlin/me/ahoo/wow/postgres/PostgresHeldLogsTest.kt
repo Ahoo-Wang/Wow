@@ -43,6 +43,9 @@ class PostgresHeldLogsTest : PostgresLogFixtures() {
     private fun PostgresStore.placeOf(type: AggregateType): Any? =
         runBlocking { checkNotNull(facet(HeldLogs::class.java)).placeOf(type) }
 
+    private fun PostgresStore.recordedTypes(): Set<AggregateType> =
+        runBlocking { checkNotNull(facet(HeldLogs::class.java)).types() }
+
     /** The log of [context] on [dataSource], its registry made, and the tables of [aggregates]. */
     private fun log(dataSource: DataSource, vararg aggregates: String, context: String = CONTEXT): PostgresEventLog =
         PostgresEventLog(dataSource, context, PARTITIONS).also { log ->
@@ -70,6 +73,7 @@ class PostgresHeldLogsTest : PostgresLogFixtures() {
         PostgresFixture.isolated("held_empty").use { empty ->
             Ddl.entries.forEach { ddl ->
                 store(empty, ddl).placeOf(order).assert().describedAs("$ddl").isNull()
+                store(empty, ddl).recordedTypes().assert().describedAs("$ddl").isEmpty()
             }
             relations(empty).assert().isEmpty()
         }
@@ -198,6 +202,21 @@ class PostgresHeldLogsTest : PostgresLogFixtures() {
                 store.placeOf(order).assert().isNotNull()
                 snapshots.load(order.ref("tenant", "a-1")).assert().isNull()
             }
+        }
+    }
+
+    @Test
+    fun `types lists every registered aggregate type across contexts without creating anything`() {
+        PostgresFixture.isolated("held_types").use { pool ->
+            log(pool, "order", "cart", context = "shop").commit(AggregateType("shop", "order"))
+            log(pool, "account", context = "bank")
+            val before = relations(pool)
+            store(pool, Ddl.NONE).recordedTypes().assert().containsExactlyInAnyOrder(
+                AggregateType("shop", "order"),
+                AggregateType("shop", "cart"),
+                AggregateType("bank", "account"),
+            )
+            relations(pool).assert().isEqualTo(before)
         }
     }
 

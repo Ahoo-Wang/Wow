@@ -59,6 +59,7 @@ import me.ahoo.wow.spring.boot.transport.ProviderSettingsSource
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.beans.factory.config.NamedBeanHolder
 import java.time.Clock
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * A store in memory (`memory`): for one node, whose data does not outlive it. Each context's snapshots come from
@@ -80,10 +81,19 @@ internal class MemoryStore(
 
     private val memoryQueries = MemoryQueries(this, queries, scansEvents).takeIf { queries != null || scansEvents }
 
+    private val openedLogs = CopyOnWriteArrayList<InMemoryEventLog>()
+
     /** The place of a type's history is the store: each has its own memory. */
-    private val heldLogs = HeldLogs { type ->
-        val log = openedLog(type.context) as? AccessWalks
-        takeIf { log?.aggregates(type, after = null, limit = 1)?.refs.orEmpty().isNotEmpty() }
+    private val heldLogs = object : HeldLogs {
+        override suspend fun placeOf(type: AggregateType): Any? {
+            val log = openedLog(type.context) as? AccessWalks
+            return this@MemoryStore.takeIf {
+                log?.aggregates(type, after = null, limit = 1)?.refs.orEmpty().isNotEmpty()
+            }
+        }
+
+        override suspend fun types(): Set<AggregateType> =
+            openedLogs.flatMapTo(LinkedHashSet()) { it.recordedTypes() }
     }
 
     /**
@@ -105,7 +115,7 @@ internal class MemoryStore(
     override fun openReservations(): Opened<ReservationStore> = Opened.of(InMemoryReservationStore())
 
     override fun openLog(context: String, partitions: Int): Opened<EventLog> =
-        Opened.of(InMemoryEventLog(partitions, context))
+        Opened.of(InMemoryEventLog(partitions, context).also { openedLogs += it })
 
     override fun openSnapshots(context: String): Opened<SnapshotStore> =
         Opened.of(snapshotsOf(context).let { store -> queries?.let { QueriedSnapshotStore(store, it) } ?: store })

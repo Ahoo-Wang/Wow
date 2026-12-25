@@ -33,6 +33,7 @@ import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.store.HeldLogs
 import me.ahoo.wow.spi.store.Opened
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.StoreConfig
@@ -111,6 +112,9 @@ internal enum class Flaw {
 
     /** It keeps what its calls wrote to itself, and writes it to the storage only as it closes. */
     FLUSHES_ON_CLOSE,
+
+    /** Its `HeldLogs.types()` answers only the contexts opened on this store instance, not the whole storage. */
+    TYPES_OF_OPENED_ONLY,
 }
 
 /**
@@ -131,8 +135,21 @@ internal class FakeStore(
     override val durable: Boolean = true
 
     private val checked = HashSet<String>()
+    private val openedContexts = HashSet<String>()
 
     override suspend fun probe() = Unit
+
+    override fun <F : Any> facet(type: Class<F>): F? =
+        if (type == HeldLogs::class.java) type.cast(heldLogs) else null
+
+    private val heldLogs = object : HeldLogs {
+        override suspend fun placeOf(type: AggregateType): Any? =
+            database.takeIf { storage.entries.any { it.stream.ref.type == type } }
+
+        override suspend fun types(): Set<AggregateType> =
+            storage.entries.mapTo(LinkedHashSet()) { it.stream.ref.type }
+                .filterTo(LinkedHashSet()) { flaw != Flaw.TYPES_OF_OPENED_ONLY || it.context in openedContexts }
+    }
 
     override fun closeStore() {
         if (flaw == Flaw.FLUSHES_ON_CLOSE) database.become(storage)
@@ -157,7 +174,10 @@ internal class FakeStore(
         if (flaw != Flaw.READS_PARTITIONS_UNCHECKED) types.distinct().forEach { check(structureOf(port, it)) }
     }
 
-    override fun openLog(context: String, partitions: Int): Opened<EventLog> = Opened.of(FakeLog(partitions))
+    override fun openLog(context: String, partitions: Int): Opened<EventLog> {
+        openedContexts += context
+        return Opened.of(FakeLog(partitions))
+    }
 
     private inner class FakeLog(override val partitions: Int) : EventLog by unused() {
         private fun made(type: AggregateType) = made(structureOf(StorePort.LOG, type))

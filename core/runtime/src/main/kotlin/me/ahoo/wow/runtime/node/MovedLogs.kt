@@ -31,6 +31,9 @@ class LogPlacements(
     private val default: Store,
     private val own: Map<AggregateType, Store>,
 ) {
+    /** Every store in the host's configuration that may hold a log, each database once by [Store.location]. */
+    internal val logStores: List<Store> get() = stores.filter { it.holdsLogs }.distinctBy { it.location }
+
     /**
      * The stores that hold the history of [type] though its log is not on them ([MovedLogs]). Each database besides its
      * log store's is asked once for a stream, by [Store.location]; one that holds any is still the type's own place

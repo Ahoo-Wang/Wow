@@ -34,6 +34,11 @@ class PostgresHeldLogsGrantTest : PostgresGrantRefusalFixture() {
         return runBlocking { checkNotNull(store.facet(HeldLogs::class.java)).placeOf(type) }
     }
 
+    private fun Account.types(): Set<AggregateType> {
+        val store = PostgresStore(StoreConfig.of("snapshots", PostgresStoreProvider.TYPE), dataSource)
+        return runBlocking { checkNotNull(store.facet(HeldLogs::class.java)).types() }
+    }
+
     @Test
     fun `an account that may not read the registry or a log table is refused by name, and SELECT on both is enough`() {
         withAccount(mapOf(ORDER to "INSERT")) { account ->
@@ -43,8 +48,12 @@ class PostgresHeldLogsGrantTest : PostgresGrantRefusalFixture() {
                 .hasMessageContaining("This store's account may not read the registry $registry")
                 .hasMessageContaining("$CONTEXT.$ORDER")
                 .hasMessageContaining("Grant the store's account SELECT on $registry")
+            assertThrownBy<IllegalStateException> { account.types() }
+                .hasMessageContaining("This store's account may not read the registry $registry")
+                .hasMessageContaining("Grant the store's account SELECT on $registry")
 
             account.admin("GRANT SELECT ON TABLE ${account.schema}.$registry TO ${account.role}")
+            account.types().assert().containsExactly(order)
             // Nothing more is asked of the account for a type the registry does not list.
             account.placeOf(refund).assert().isNull()
             assertThrownBy<IllegalStateException> { account.placeOf(order) }

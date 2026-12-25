@@ -20,14 +20,15 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * Which logs a store holds, asked without opening one there: a facet of a [Store] ([Store.facet]).
  *
  * A node asks it at its start of the stores a type's log is not on, to refuse a log store changed once the type had
- * commits (#10783). It is no port's question: opening a log ([Store.log]) registers its schema to be created and asks
- * of the store what a log needs, commits that wait for the disk or a replica set, where the store may hold snapshots
- * alone. A store without the facet cannot be asked.
+ * commits (#10783), and of every log-capable store, to report aggregate types recorded in its logs that the service's
+ * model does not know (#10331). It is no port's question: opening a log ([Store.log]) registers its schema to be
+ * created and asks of the store what a log needs, commits that wait for the disk or a replica set, where the store may
+ * hold snapshots alone. A store without the facet cannot be asked.
  *
  * Internal to Wow: its runtime and its own stores use it; a third-party store may ask for it later.
  */
 @InternalWowApi
-fun interface HeldLogs {
+interface HeldLogs {
     /**
      * Where the history of [type] is, when the store holds a stream of it; null when it holds none, whatever it
      * recorded of the type before its first commit. Two stores' places are equal when both read the one table or
@@ -35,6 +36,13 @@ fun interface HeldLogs {
      * may not read what tells is a [HeldLogsDeniedException].
      */
     suspend fun placeOf(type: AggregateType): Any?
+
+    /**
+     * The aggregate types recorded in this store's logs, of every bounded context: each with a commit, and any
+     * recorded before its first. Returns an empty set when the store has never held a log; creates nothing. An account
+     * that may not read what tells is a [HeldLogsDeniedException].
+     */
+    suspend fun types(): Set<AggregateType>
 }
 
 /**

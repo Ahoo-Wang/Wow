@@ -13,14 +13,33 @@
 
 package me.ahoo.wow.spring.boot.node
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Dependencies
 import me.ahoo.wow.kernel.ModelProvider
+import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.store.Store
+import me.ahoo.wow.spi.store.StoreConfig
+import me.ahoo.wow.spi.store.StoreProvider
 import me.ahoo.wow.spring.boot.BANK
+import me.ahoo.wow.spring.boot.Host
+import me.ahoo.wow.spring.boot.HostTestApp
+import me.ahoo.wow.spring.boot.hostProperties
 import me.ahoo.wow.spring.boot.startHost
+import me.ahoo.wow.spring.boot.store.MemoryStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.springframework.boot.builder.SpringApplicationBuilder
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.core.io.DefaultResourceLoader
+import java.net.URLClassLoader
 
 /** `wow.contexts.include` / `exclude` (decision D169). */
 class ContextSelectionTest {
@@ -94,5 +113,48 @@ class ContextSelectionTest {
         val failure = assertThrows<Exception> { startHost("wow.contexts.include" to "shop") }
         generateSequence<Throwable>(failure) { it.cause }.last().message.assert()
             .contains("wow.contexts names shop, which no domain module on the class path declares")
+    }
+
+    @Test
+    fun `a host serving a subset of contexts records left-out contexts and does not warn about their logs`() {
+        val library = checkNotNull(javaClass.getResource("/host-test-library/")) { "No host-test-library resources." }
+        val loader = URLClassLoader(arrayOf(library), javaClass.classLoader)
+        Host(
+            SpringApplicationBuilder(HostTestApp::class.java, SeededStoreConfiguration::class.java)
+                .resourceLoader(DefaultResourceLoader(loader))
+                .properties(
+                    hostProperties + mapOf(
+                        "wow.contexts.include" to BANK,
+                        "wow.backend" to "seeded",
+                        "wow.log.partitions" to 4,
+                    ),
+                )
+                .run(),
+        ).use { host ->
+            host.context.getBean(WowModels::class.java).leftOut.assert().containsExactly("library")
+            host.node.unmodelledLogTypes.assert().containsExactly(AggregateType(BANK, "savings"))
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    internal class SeededStoreConfiguration {
+        @Bean
+        fun seededStoreProvider(): StoreProvider = object : StoreProvider {
+            override val type: String = "seeded"
+
+            override fun available(config: StoreConfig): Boolean = true
+
+            override fun open(config: StoreConfig): Store = MemoryStore(config).also { store ->
+                runBlocking {
+                    listOf(AggregateType("library", "book"), AggregateType(BANK, "savings")).forEach { type ->
+                        val ref = type.ref(Caller.DEFAULT_TENANT, "seed-1")
+                        val events = listOf(EventRecord("$type.Seeded", 1, "{}"))
+                        val stream = EventStreamRecord(ref, 1, "c-1", "r-1", "$type.Seed", 1L, events, Scope.NONE)
+                        store.log(type.context, 4).append(stream)
+                            .assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                    }
+                }
+            }
+        }
     }
 }

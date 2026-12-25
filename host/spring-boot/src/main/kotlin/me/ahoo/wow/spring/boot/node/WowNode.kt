@@ -258,10 +258,15 @@ data class NodeIdentity(
 
 /**
  * The aggregate models the node serves and the [providers] they come from (the binding index), with
- * their factories' parameters from the application's beans.
+ * their factories' parameters from the application's beans, plus [leftOut], the contexts present on the class path
+ * that `wow.contexts` left out of this node (#10331).
  */
 @InternalWowApi
-class WowModels(val providers: List<ModelProvider>, val models: List<AggregateModel<*>>)
+class WowModels(
+    val providers: List<ModelProvider>,
+    val models: List<AggregateModel<*>>,
+    val leftOut: Set<String> = emptySet(),
+)
 
 /** Hears each step of [ServiceNode.stop] once it is done, in order: a bean of the application's. */
 fun interface ServiceNodeListener {

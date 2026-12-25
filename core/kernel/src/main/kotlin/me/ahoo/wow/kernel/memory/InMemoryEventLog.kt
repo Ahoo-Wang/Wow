@@ -158,6 +158,9 @@ class InMemoryEventLog(
     /** Whether a stream of [type] was appended: the store of a type's history is its streams. */
     override suspend fun holds(type: AggregateType): Boolean = lock.withLock { type in held }
 
+    /** The aggregate types this log has committed streams of ([me.ahoo.wow.spi.store.HeldLogs]). */
+    suspend fun recordedTypes(): Set<AggregateType> = lock.withLock { held.toSet() }
+
     override fun serve(schemas: Map<AggregateType, String>) {
         served = schemas
     }

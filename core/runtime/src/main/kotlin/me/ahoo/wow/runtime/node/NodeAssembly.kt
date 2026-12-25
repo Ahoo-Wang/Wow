@@ -139,6 +139,7 @@ internal class NodeAssembly(
     private val timeSource: TimeSource = TimeSource.Monotonic,
     /** The version of Wow this node runs: [WowVersion.CURRENT]; a test passes its own (#10495). */
     wowVersion: String? = WowVersion.CURRENT,
+    val leftOutContexts: Set<String> = emptySet(),
 ) {
     /** The jobs of each context's `@OnSchedule` handlers, by the name of the subscription that runs each. */
     private val declaredJobs: Map<String, Map<String, ScheduleJob>> =
@@ -541,6 +542,9 @@ internal class NodeAssembly(
      * never created). None without [topics].
      */
     val topicRequirements: List<TopicRequirement> = topicAssembly.requirements(contexts.values, topicSubscriptions)
+
+    /** Aggregate types recorded in log stores that the service's model does not know (#10331). */
+    internal val unmodelled = UnmodelledLogTypes(this)
 
     /** Live nodes of this service known to this node (`node -> address`), including itself once bound. */
     fun knownMembers(): Map<String, String> = memberships.knownMembers(bound)

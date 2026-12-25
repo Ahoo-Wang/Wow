@@ -42,24 +42,51 @@ internal class PostgresHeldLogs(
 
     override suspend fun placeOf(type: AggregateType): PostgresLogPlace? = dispatcher.jdbc {
         dataSource.autoCommitted(durable = false) { connection ->
-            if (!registry && !PostgresFormat.finds(connection, PostgresEventLogTables.REGISTRY)) {
-                return@autoCommitted null
-            }
-            registry = true
+            if (!hasRegistry(connection)) return@autoCommitted null
             val table = PostgresEventLogTables(type.context).aggregate(type.name)
-            granted(type, "the registry", PostgresEventLogTables.REGISTRY) { placeOf(connection, type, table) }
-                ?.takeIf { granted(type, "the log table", table.base) { holdsStream(connection, table) } }
+            val why = "whether the store holds commits of $type"
+            granted(why, "the registry", PostgresEventLogTables.REGISTRY) { placeOf(connection, type, table) }
+                ?.takeIf { granted(why, "the log table", table.base) { holdsStream(connection, table) } }
         }
     }
 
+    override suspend fun types(): Set<AggregateType> = dispatcher.jdbc {
+        dataSource.autoCommitted(durable = false) { connection ->
+            if (!hasRegistry(connection)) return@autoCommitted emptySet()
+            granted(
+                "which aggregate types the store's logs recorded",
+                "the registry",
+                PostgresEventLogTables.REGISTRY,
+            ) {
+                connection.prepareStatement(TYPES).use { query ->
+                    query.executeQuery().use { rows ->
+                        buildSet {
+                            while (rows.next()) {
+                                add(AggregateType(rows.getString(1), rows.getString(2)))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun hasRegistry(connection: Connection): Boolean {
+        if (!registry && !PostgresFormat.finds(connection, PostgresEventLogTables.REGISTRY)) {
+            return false
+        }
+        registry = true
+        return true
+    }
+
     /** [read] of the [kind] of table named [table], its `42501` refusal thrown as the one that names the grant. */
-    private inline fun <T> granted(type: AggregateType, kind: String, table: String, read: () -> T): T = try {
+    private inline fun <T> granted(why: String, kind: String, table: String, read: () -> T): T = try {
         read()
     } catch (failure: SQLException) {
         if (failure.sqlState != PostgresLogAccess.INSUFFICIENT_PRIVILEGE) throw failure
         throw HeldLogsDeniedException(
-            "This store's account may not read $kind $table (${failure.message}), which tells whether the store holds " +
-                "commits of $type. Grant the store's account SELECT on $table.",
+            "This store's account may not read $kind $table (${failure.message}), which tells $why. " +
+                "Grant the store's account SELECT on $table.",
             failure,
         )
     }
@@ -87,6 +114,7 @@ internal class PostgresHeldLogs(
             "(SELECT oid FROM pg_database WHERE datname = current_database())::bigint, held.log::bigint " +
             "FROM (SELECT to_regclass(?)::oid AS log FROM ${PostgresEventLogTables.REGISTRY} " +
             "WHERE context = ? AND aggregate = ?) AS held WHERE held.log IS NOT NULL"
+        const val TYPES = "SELECT context, aggregate FROM ${PostgresEventLogTables.REGISTRY}"
     }
 }
 

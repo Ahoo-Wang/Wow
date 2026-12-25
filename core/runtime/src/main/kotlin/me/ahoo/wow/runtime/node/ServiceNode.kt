@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.node
 
 import kotlinx.coroutines.Job
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.ContextQueries
@@ -191,6 +192,8 @@ class ServiceNode @InternalWowApi constructor(
     timeSource: TimeSource = TimeSource.Monotonic,
     /** The version of Wow this node runs: [WowVersion.CURRENT]; a test passes its own (#10495). */
     wowVersion: String? = WowVersion.CURRENT,
+    /** Contexts of this service present on the class path but not hosted by this node (`wow.contexts`, #10331). */
+    leftOutContexts: Set<String> = emptySet(),
 ) {
     private val assembly = NodeAssembly(
         service,
@@ -219,6 +222,7 @@ class ServiceNode @InternalWowApi constructor(
         eventsSources,
         timeSource,
         wowVersion,
+        leftOutContexts,
     )
 
     /** This node's internal address: the cluster channel and the signals reach it there. Known once [hasAddress]. */
@@ -370,6 +374,14 @@ class ServiceNode @InternalWowApi constructor(
 
     /** Whether the node serves commands: it has started and is not stopping. */
     val isReady: Boolean get() = state == State.RUNNING
+
+    /**
+     * Aggregate types recorded in the node's log stores that the service's model does not know (#10331), sorted by
+     * `<context>.<aggregate>`: empty before [start], when every recorded type is known, or when no store could be
+     * checked.
+     */
+    @InternalWowApi
+    val unmodelledLogTypes: List<AggregateType> get() = assembly.unmodelled.current
 
     /** Whether the fatal step-out scope is still active; false once stopped. */
     internal val isSteppingActive: Boolean get() = lifecycle.isSteppingActive

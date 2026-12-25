@@ -94,7 +94,17 @@ class MovedLogsTest {
         override suspend fun probe() = Unit
 
         override fun <F : Any> facet(type: Class<F>): F? =
-            if (answers && type == HeldLogs::class.java) type.cast(HeldLogs(::placeOf)) else null
+            if (answers && type == HeldLogs::class.java) {
+                type.cast(
+                    object : HeldLogs {
+                        override suspend fun placeOf(type: AggregateType): Any? = this@DatabaseStore.placeOf(type)
+                        override suspend fun types(): Set<AggregateType> =
+                            database.logs.values.flatMapTo(LinkedHashSet()) { it.recordedTypes() }
+                    },
+                )
+            } else {
+                null
+            }
 
         /** In the place of a log in memory: the log. */
         protected open suspend fun placeOf(type: AggregateType): Any? {
