@@ -61,12 +61,13 @@ class RemovedSinkDestinationTest {
 
     @Test
     fun `events index deleted under the node answers 409 and pauses without recreating it, also after a restart`() {
-        val id = startHost(*elasticsearch(), sources = ES_SOURCES).use { host ->
+        val (id, processor) = startHost(*elasticsearch(), sources = ES_SOURCES).use { host ->
             val id = host.openWith(deposits = 2)
             eventually("3 streams and 1 snapshot") {
                 host.es().count(eventsIndex) == 3L && host.es().count(snapshotIndex) == 1L
             }
             host.eventVersions().assert().containsExactly(1, 2, 3)
+            val processor = host.awaitSinkCheckpoint(ELASTICSEARCH)
 
             listOf(eventsIndex, snapshotIndex).forEach {
                 host.es().performRequest(Request("DELETE", "/$it--1")).statusCode.assert().isEqualTo(200)
@@ -79,19 +80,19 @@ class RemovedSinkDestinationTest {
             // A 4th commit pauses the sink with SinkDestinationRemovedException and never recreates the index.
             host.deposit(id)
             eventually("es sink paused with SinkDestinationRemovedException") {
-                host.isSubscriptionPaused("wow.elasticsearch-sink.account")
+                host.isSubscriptionPaused("$processor.${ACCOUNT.name}")
             }
             host.es().exists(eventsIndex).assert().isFalse()
             host.post(EVENTS, COUNT).assertUnavailable()
             host.post(SNAPSHOTS, COUNT).assertUnavailable()
             host.get("/actuator/health").body.toString().assert().contains(REMOVED_CLASS)
-            id
+            id to processor
         }
 
         // After a restart at the same generation: stays paused, index stays absent, and queries still answer 409.
         startHost(*elasticsearch(), sources = ES_SOURCES).use { host ->
             eventually("es sink stays paused after restart") {
-                host.isSubscriptionPaused("wow.elasticsearch-sink.account")
+                host.isSubscriptionPaused("$processor.${ACCOUNT.name}")
             }
             host.es().exists(eventsIndex).assert().isFalse()
             host.post(EVENTS, COUNT).assertUnavailable()
@@ -108,23 +109,19 @@ class RemovedSinkDestinationTest {
 
     @Test
     fun `events index deleted between two runs does not keep a node under validate from starting, only its sink paused`() {
-        startHost(*elasticsearch(), sources = ES_SOURCES).use { host ->
+        val processor = startHost(*elasticsearch(), sources = ES_SOURCES).use { host ->
             host.openWith(deposits = 2)
             eventually("3 streams and 1 snapshot") {
                 host.es().count(eventsIndex) == 3L && host.es().count(snapshotIndex) == 1L
             }
-            eventually("the sink's checkpoint is above 0") {
-                runBlocking {
-                    host.context.getBean(SinkCheckpoints::class.java)
-                        .hasAdvanced(AggregateType(BANK, "account"), "wow.elasticsearch-sink")
-                }
-            }
+            val processor = host.awaitSinkCheckpoint(ELASTICSEARCH)
             host.es().performRequest(Request("DELETE", "/$eventsIndex--1")).statusCode.assert().isEqualTo(200)
+            processor
         }
 
         startHost(*(elasticsearch() + ("wow.stores.es.ddl" to "validate")), sources = ES_SOURCES).use { host ->
             eventually("es sink paused with SinkDestinationRemovedException") {
-                host.isSubscriptionPaused("wow.elasticsearch-sink.account")
+                host.isSubscriptionPaused("$processor.${ACCOUNT.name}")
             }
             host.es().exists(eventsIndex).assert().isFalse()
             host.post(EVENTS, COUNT).assertUnavailable()
@@ -176,9 +173,10 @@ class RemovedSinkDestinationTest {
     private fun warehouseRemoved(config: Path, removal: List<String>) {
         prepareWarehouse(config)
         try {
-            startHost(*clickHouse(config), sources = CH_SOURCES).use { host ->
+            val processor = startHost(*clickHouse(config), sources = CH_SOURCES).use { host ->
                 repeat(3) { host.openWith(deposits = 0) }
                 eventually("3 accounts") { host.post(ACCOUNTS, COUNT).counted() == 3L }
+                val processor = host.awaitSinkCheckpoint(CLICKHOUSE)
 
                 removal.forEach(::execute)
 
@@ -188,17 +186,18 @@ class RemovedSinkDestinationTest {
                 // 4th commit pauses the sink with SinkDestinationRemovedException and never recreates _state.
                 host.openWith(deposits = 0)
                 eventually("ch sink paused with SinkDestinationRemovedException") {
-                    host.isSubscriptionPaused("wow.clickhouse-sink@2.account")
+                    host.isSubscriptionPaused("$processor.${ACCOUNT.name}")
                 }
                 exists("bank__account__state").assert().isFalse()
                 host.post(ACCOUNTS, COUNT).assertUnavailable()
                 host.get("/actuator/health").body.toString().assert().contains(REMOVED_CLASS)
+                processor
             }
 
             // After a restart at the same generation: stays paused, _state stays absent, dataset still answers 409.
             startHost(*clickHouse(config), sources = CH_SOURCES).use { host ->
                 eventually("ch sink stays paused after restart") {
-                    host.isSubscriptionPaused("wow.clickhouse-sink@2.account")
+                    host.isSubscriptionPaused("$processor.${ACCOUNT.name}")
                 }
                 exists("bank__account__state").assert().isFalse()
                 host.post(ACCOUNTS, COUNT).assertUnavailable()
@@ -220,6 +219,17 @@ class RemovedSinkDestinationTest {
     private fun Answer.assertUnavailable() {
         status.assert().describedAs("body=$body").isEqualTo(409)
         body?.get("code")?.asString().assert().isEqualTo(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
+    }
+
+    private fun Host.awaitSinkCheckpoint(sinkType: String): String {
+        val checkpoints = context.getBean(SinkCheckpoints::class.java)
+        val processor = checkNotNull(checkpoints.processorOf(ACCOUNT, sinkType)) {
+            "No $sinkType sink processor registered for $ACCOUNT."
+        }
+        eventually("the $sinkType sink checkpoint for $processor is above 0") {
+            runBlocking { checkpoints.hasAdvanced(ACCOUNT, processor) }
+        }
+        return processor
     }
 
     private fun Host.isSubscriptionPaused(subscription: String): Boolean =
@@ -305,6 +315,9 @@ class RemovedSinkDestinationTest {
     )
 
     private companion object {
+        val ACCOUNT: AggregateType = AggregateType(BANK, "account")
+        const val ELASTICSEARCH = "elasticsearch"
+        const val CLICKHOUSE = "clickhouse"
         val REMOVED_CLASS: String = SinkDestinationRemovedException::class.java.name
         const val EVENTS = "/bank/account/events/query"
         const val SNAPSHOTS = "/bank/account/snapshot/query"
