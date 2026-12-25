@@ -24,9 +24,11 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Misuse
+import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.manifest.AggregateManifest
@@ -293,6 +295,61 @@ class NamedCommandTest {
         peer.reply(Reply.json(ManifestTree.write(MANIFEST)), Reply.json(resultOf(ref)), unread)
         runBlocking { commands.wait(CommandRequest.to(ref, deliver())) }
         named(NamedCommand("mail.box.Burn", WowJson.mapper.readTree("{}")), "mine").assert().isEqualTo("mine")
+    }
+
+    @Test
+    fun `a peer Manifest answered 200 with a body that is no Manifest ends as wow-query-failed naming the peer and request id (#11022)`():
+        Unit = runBlocking {
+        val bodies = listOf(
+            "sign-in page" to Reply(200, mapOf("Content-Type" to "text/html"), "<html>Sign in</html>".toByteArray()),
+            "array" to Reply(200, mapOf("Content-Type" to "application/json"), "[1]".toByteArray()),
+            "non-manifest object" to Reply(200, mapOf("Content-Type" to "application/json"), """{"a":1}""".toByteArray()),
+            "null" to Reply(200, mapOf("Content-Type" to "application/json"), "null".toByteArray()),
+            "empty" to Reply(200, mapOf("Content-Type" to "application/json"), ByteArray(0)),
+            "newer format" to Reply(200, mapOf("Content-Type" to "application/json"), """{"format":2}""".toByteArray()),
+            "overflowing format" to
+                Reply(200, mapOf("Content-Type" to "application/json"), """{"format":1e2147483648}""".toByteArray()),
+        )
+        val wowClient = WowClient.openService(
+            SERVICE,
+            EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+            WowClientOptions(manifestPeers = setOf("mail")),
+            contracts = contractOf(BOX, HttpCommandClientTest.DeliverItems::class.java),
+        )
+        val commands = wowClient.commands.of(alice)
+        bodies.forEach { (label, reply) ->
+            peer.taken.clear()
+            peer.reply(reply)
+            val fromCommand = caught<WowProblemException> {
+                runBlocking {
+                    commands.wait(CommandRequest.builder(ref, deliver()).requestId("req-7").build())
+                }
+            }
+            fromCommand.code.assert().describedAs(label).isEqualTo(FrameworkCodes.QUERY_FAILED)
+            fromCommand.status.assert().describedAs(label).isEqualTo(502)
+            fromCommand.retry.assert().describedAs(label).isEqualTo(RetryAdvice.NONE)
+            fromCommand.requestId.assert().describedAs(label).isEqualTo("req-7")
+            fromCommand.message.assert().describedAs(label).contains("The Manifest of mail")
+            fromCommand.cause.assert().describedAs(label).isNotNull()
+            peer.taken.map { it.path }.assert().describedAs(label).containsExactly("/wow/manifest")
+
+            peer.taken.clear()
+            peer.reply(reply)
+            val fromManifest = caught<WowProblemException> {
+                runBlocking { wowClient.manifestOf("mail", alice) }
+            }
+            fromManifest.code.assert().describedAs(label).isEqualTo(FrameworkCodes.QUERY_FAILED)
+            fromManifest.status.assert().describedAs(label).isEqualTo(502)
+            fromManifest.retry.assert().describedAs(label).isEqualTo(RetryAdvice.NONE)
+            fromManifest.requestId.assert().describedAs(label).isNull()
+            fromManifest.message.assert().describedAs(label).contains("The Manifest of mail")
+            fromManifest.cause.assert().describedAs(label).isNotNull()
+        }
+        // Failed reads are not cached: a valid Manifest afterwards succeeds cleanly.
+        peer.taken.clear()
+        peer.reply(Reply.json(ManifestTree.write(MANIFEST)), Reply.json(resultOf(ref)))
+        commands.wait(CommandRequest.to(ref, deliver())).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        peer.taken.map { it.path }.assert().containsExactly("/wow/manifest", "/mail/box/b-1/deliver-items")
     }
 
     @Test

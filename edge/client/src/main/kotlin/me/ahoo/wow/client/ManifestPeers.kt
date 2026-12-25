@@ -20,10 +20,13 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.decide.requireUse
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestTree
+import tools.jackson.core.JacksonException
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -113,14 +116,40 @@ internal class ManifestPeers(
             }
             val request = PeerRequest(context = context, path = MANIFEST_PATH, caller = caller, call = call)
             val manifest = when (val answer = transport.exchange(request, Exchange.QUERY)) {
-                is Answer.Ok -> ManifestTree.read(ClientJson.mapper.readValue(answer.value, Map::class.java)) {
-                    peersLogger.warn { "The Manifest of $context: $it" }
-                }
+                is Answer.Ok -> readManifest(context, answer.value, requestId)
                 is Answer.Problem -> throw answer.problem.exception("The Manifest of $context", requestId)
             }
             Read(manifest, time.markNow()).also { reads[context] = it }
         }
     }
+
+    /**
+     * Reads [body], answered 200 for [context]'s Manifest, translating any parse or structure failure (such as a proxy
+     * sign-in page, non-object JSON, `null`, or a newer Manifest format) into a catalog problem naming the peer and
+     * [requestId], never echoing body values (#11022).
+     */
+    private fun readManifest(context: String, body: ByteArray, requestId: String?): Manifest = try {
+        val raw = requireNotNull(ClientJson.mapper.readValue(body, Map::class.java)) {
+            "The answer holds null, not a Manifest."
+        }
+        ManifestTree.read(raw) { peersLogger.warn { "The Manifest of $context: $it" } }
+    } catch (invalid: JacksonException) {
+        throw unreadableManifest(context, invalid, requestId)
+    } catch (invalid: IllegalArgumentException) {
+        throw unreadableManifest(context, invalid, requestId)
+    }
+
+    private fun unreadableManifest(context: String, cause: Throwable, requestId: String?): RuntimeException =
+        PeerProblem(
+            status = PeerProblem.BAD_GATEWAY,
+            code = FrameworkCodes.QUERY_FAILED,
+            detail = "The answer is no Manifest this client reads (${cause.javaClass.name}): a proxy or a sign-in " +
+                "page may have answered in the peer's place, or the peer is newer than this client.",
+            result = null,
+            retry = RetryAdvice.NONE,
+            retryAfter = null,
+            cause = cause,
+        ).exception("The Manifest of $context", requestId)
 
     companion object {
         /** How long a peer's Manifest is kept: a minute. */

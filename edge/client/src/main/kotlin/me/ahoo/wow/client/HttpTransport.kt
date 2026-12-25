@@ -22,7 +22,7 @@ import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.api.decide.checkUse
+import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
@@ -182,8 +182,8 @@ internal class HttpTransport(
      * bounded by the request's timeout ([boundOf]): the JDK's own ends once the response's head is in (#6807).
      */
     suspend fun exchange(request: PeerRequest, kind: Exchange): Answer<ByteArray> =
-        withRetries(request, kind) { base ->
-            val http = build(request, base, JSON_ACCEPT)
+        withRetries(request, kind) { base, credentials ->
+            val http = build(request, base, JSON_ACCEPT, credentials)
             val head = HeadMark(HttpResponse.BodyHandlers.ofPublisher())
             within(request, boundOf(request), head, { client.sendAsync(http, head) }) { response, body ->
                 val status = response.statusCode()
@@ -232,10 +232,10 @@ internal class HttpTransport(
         onLines: (Flow<String>) -> T,
         onNonEventStream: suspend (Int, HttpHeaders, Publisher<List<ByteBuffer>>) -> Answer<T>,
     ): Answer<T> =
-        withRetries(request, kind) { base ->
+        withRetries(request, kind) { base, credentials ->
             val sent = TimeSource.Monotonic.markNow()
             val bound = boundOf(request)
-            val http = build(request, base, EVENT_STREAM)
+            val http = build(request, base, EVENT_STREAM, credentials)
             val head = HeadMark(HttpResponse.BodyHandlers.ofPublisher())
             within(request, bound, head, { client.sendAsync(http, head) }) { response, body ->
                 val status = response.statusCode()
@@ -367,78 +367,69 @@ internal class HttpTransport(
      * so is a request sent and not answered, as the problem its [kind] gives it (a command again with its request id;
      * a saga's call never here). A request no attempt could send is `wow.peer.unavailable`. A command an attempt may
      * have had carried out, unanswered or answered so ([PeerProblem.mayHaveCommitted]), ends as that attempt's problem
-     * when the attempts after it send nothing or are answered with nothing of what it did ([endOf]), so it stays
-     * unknown, retried with its request id, never a new request that could commit it twice (#6806).
+     * when the attempts after it send nothing, are answered with nothing of what it did ([OpenOutcome.endOf]), or throw
+     * from a credential or endpoint resolver ([OpenOutcome.endedBy]), so it stays unknown, retried with its request id,
+     * never a new request that could commit it twice (#6806, #11022).
      *
      * A request a node took and did not answer within its bound (the node went silent, [SilentPeers.silenced]) is never
      * sent to that node again. It is sent again under the same request id at most once, and only to another live node
      * of its context, one no request found silent ([targetsOf]), which forwards a command to its partition's owner, so
      * the command's outcome is settled as a duplicate or a commit; what that attempt meets is the request's end, as
-     * [endOf] says. With no other live node it fails once, as the problem its [kind] gives it (#6809).
+     * [OpenOutcome.endOf] says. With no other live node it fails once, as the problem its [kind] gives it (#6809).
      */
+    @Suppress("TooGenericExceptionCaught") // Non-fatal failures after an open attempt keep it open (#11022).
     private suspend fun <T> withRetries(
         request: PeerRequest,
         kind: Exchange,
-        attempt: suspend (base: String) -> Answer<T>,
+        attempt: suspend (base: String, credentials: Map<String, String>) -> Answer<T>,
     ): Answer<T> {
         var attempts = 1
-        // The problem of an attempt that left the outcome open, kept over attempts after it that say nothing of it: the
-        // last that got no answer, else the first that was answered so ([PeerProblem.mayHaveCommitted]).
         var open: Answer.Problem? = null
-        // The nodes that took the request and went silent on it: the attempt after the first is the request's last.
         val silentOnIt = HashSet<String>()
-        while (true) {
-            val last = silentOnIt.isNotEmpty()
-            val targets = targetsOf(request.context, except = silentOnIt)
-            // No other live node: the request is not sent again to the silent one.
-            if (last && targets.isEmpty()) return checkNotNull(open)
-            val answer = try {
-                failover(request, targets, silentOnIt, attempt)
-            } catch (failure: IOException) {
-                if (failure.unsent()) {
-                    // A connection that was not made sent nothing: refused, or not answered in time.
-                    val wait = waitAfter(attempts, last, null)
-                        ?: return open ?: unreached(request, failure)
+        try {
+            while (true) {
+                val last = silentOnIt.isNotEmpty()
+                val targets = reachableTargetsOf(request.context, silentOnIt) ?: break
+                if (noOtherNode(last, targets)) return checkNotNull(open)
+                // Asked once per attempt outside failover so credential I/O errors are not transport failures (#11022).
+                val credentials = credentialHeadersOf(request, targets)
+                val answer = try {
+                    failover(request, targets, silentOnIt) { base -> attempt(base, credentials) }
+                } catch (failure: IOException) {
+                    if (failure.unsent()) {
+                        val wait = waitAfter(attempts, last, null) ?: return unsentEnd(open, request, failure)
+                        delay(wait)
+                        attempts++
+                        continue
+                    }
+                    val unanswered = Answer.Problem(kind.unanswered(request, failure))
+                    open = unanswered
+                    unanswered
+                }
+                val retryable = OpenOutcome.retryableOf(answer, kind)
+                if (retryable != null) {
+                    open = OpenOutcome.openAfter(open, retryable, kind)
+                    val wait = waitAfter(attempts, last, retryable.problem.retryAfter)
+                        ?: return OpenOutcome.endOf(answer, open)
                     delay(wait)
                     attempts++
                     continue
                 }
-                // Sent and not answered: the problem its kind says, retried as an answered one is.
-                Answer.Problem(kind.unanswered(request, failure)).also { open = it }
+                return OpenOutcome.endOf(answer, open)
             }
-            if (answer is Answer.Problem && kind.retries(answer.problem)) {
-                open = openAfter(open, answer, kind)
-                val wait = waitAfter(attempts, last, answer.problem.retryAfter) ?: return endOf(answer, open)
-                delay(wait)
-                attempts++
-                continue
-            }
-            return endOf(answer, open)
+        } catch (failure: Throwable) {
+            return OpenOutcome.endedBy(open, failure)
         }
+        failUnreachable(request.context)
     }
 
-    /** The first problem that leaves a command's outcome open: [open], else [answer] where that attempt may be done. */
-    private fun openAfter(open: Answer.Problem?, answer: Answer.Problem, kind: Exchange): Answer.Problem? =
-        open ?: answer.takeIf { kind == Exchange.COMMAND && it.problem.mayHaveCommitted }
+    private fun noOtherNode(last: Boolean, targets: List<String>): Boolean = last && targets.isEmpty()
 
-    /**
-     * What a request whose last attempt [answer]ed ends as: that answer, unless an attempt before it left the outcome
-     * [open], one a retry with the same request id settles. Then it is open until an answer says what came of it
-     * ([PeerProblem.tellsOutcome]): that attempt's problem, still unknown (#6806), also where this one says that it
-     * committed nothing itself. One that leaves the outcome unknown itself ([PeerProblem.mayHaveCommitted]), to be
-     * asked for again with the same id, ends it as it is. A stream is handed on with what is [open], as its last result
-     * is yet to come ([Answer.Ok.open]).
-     */
-    private fun <T> endOf(answer: Answer<T>, open: Answer.Problem?): Answer<T> {
-        if (open?.problem?.retry != RetryAdvice.SAME_REQUEST) return answer
-        return when (answer) {
-            is Answer.Ok -> Answer.Ok(answer.value, open.problem)
-            is Answer.Problem -> {
-                val unknown = answer.problem.mayHaveCommitted && answer.problem.retry == RetryAdvice.SAME_REQUEST
-                if (answer.problem.tellsOutcome || unknown) answer else open
-            }
-        }
-    }
+    private fun unsentEnd(open: Answer.Problem?, request: PeerRequest, failure: IOException): Answer.Problem =
+        open ?: unreached(request, failure)
+
+    private suspend fun credentialHeadersOf(request: PeerRequest, targets: List<String>): Map<String, String> =
+        if (targets.isEmpty()) emptyMap() else (mode as? ClientMode.User)?.credential?.headers(request.caller).orEmpty()
 
     /**
      * How long to wait before the attempt after [attempts], [retryAfter] the peer asked for, as [retry] says; null when
@@ -515,7 +506,10 @@ internal class HttpTransport(
      * all: the code's mistake, not an outage. With [except], the nodes a request found silent, it is the live nodes
      * alone: those and every bypassed one left out, none when no other is left.
      */
-    internal suspend fun targetsOf(context: String, except: Set<String> = emptySet()): List<String> {
+    internal suspend fun targetsOf(context: String, except: Set<String> = emptySet()): List<String> =
+        reachableTargetsOf(context, except) ?: failUnreachable(context)
+
+    private suspend fun reachableTargetsOf(context: String, except: Set<String>): List<String>? {
         val listed = endpoints.resolveAll(context, mode.port)
         val chosen = silent.choose(
             context,
@@ -525,24 +519,29 @@ internal class HttpTransport(
             all = except.isEmpty(),
         )
         val targets = if (except.isEmpty()) chosen else chosen.filter { it !in except }
-        if (targets.isEmpty()) {
-            if (except.isNotEmpty()) return targets
-            checkUse(endpoints.reaches(context, mode.port)) {
-                "No URL calls context $context on its ${mode.port.name.lowercase()} port: set " +
-                    "${peerContextKey(context)}.${if (mode.port == Port.PUBLIC) "public-url" else "url"}, " +
-                    "or give the client an EndpointResolver that finds it."
-            }
-            return targets
-        }
+        if (targets.isEmpty()) return if (except.isEmpty() && !endpoints.reaches(context, mode.port)) null else targets
         if (targets.size == 1) return targets
         val first = Math.floorMod(turns.computeIfAbsent(context) { AtomicInteger() }.getAndIncrement(), targets.size)
         return targets.drop(first) + targets.take(first)
     }
 
+    private fun failUnreachable(context: String): Nothing {
+        val key = "${peerContextKey(context)}.${if (mode.port == Port.PUBLIC) "public-url" else "url"}"
+        throw Misuse.State(
+            "No URL calls context $context on its ${mode.port.name.lowercase()} port: " +
+                "set $key, or give the client an EndpointResolver that finds it.",
+        )
+    }
+
     /** The next target of each context, so the requests rotate through its targets. */
     private val turns = ConcurrentHashMap<String, AtomicInteger>()
 
-    private suspend fun build(request: PeerRequest, base: String, accept: String): HttpRequest {
+    private suspend fun build(
+        request: PeerRequest,
+        base: String,
+        accept: String,
+        credentials: Map<String, String>,
+    ): HttpRequest {
         val builder = HttpRequest.newBuilder(URI.create(base + request.path))
             .timeout(boundOf(request).toJavaDuration())
             .header(ACCEPT, accept)
@@ -551,9 +550,7 @@ internal class HttpTransport(
                 mode.service?.let { builder.header(WowHeaders.SERVICE, it) }
                 request.call?.let { builder.header(WowHeaders.CALL, CallWires.encode(it)) }
             }
-            is ClientMode.User -> mode.credential.headers(
-                request.caller
-            ).forEach { (name, value) -> builder.header(name, value) }
+            is ClientMode.User -> credentials.forEach { (name, value) -> builder.header(name, value) }
         }
         // What the request says itself goes out once, over what the credential forwards: of two request ids the service
         // takes the first, and an exception names the request's own (#10682).

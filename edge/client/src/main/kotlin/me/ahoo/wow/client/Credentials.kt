@@ -24,6 +24,11 @@ import kotlin.coroutines.CoroutineContext
  * authenticate the end user a call acts for, its caller, as its own edge did (`Authorization`, and CoSec's
  * `CoSec-App-Id` when the application is part of what it authorizes). The peer decides the caller's
  * identity, tenant and scope from them alone: a client asserts nothing.
+ *
+ * [headers] is asked once per attempt, outside peer failover: a failure thrown on the first attempt (including an
+ * `IOException`) leaves the call raw without retrying or turning into `wow.peer.unavailable` (including on queries
+ * and stream resumes), whereas a non-fatal failure thrown on a retry after an open command outcome is attached as
+ * suppressed on that open `SAME_REQUEST` problem (#11022).
  */
 fun interface UserCredential {
     suspend fun headers(caller: Caller): Map<String, String>
