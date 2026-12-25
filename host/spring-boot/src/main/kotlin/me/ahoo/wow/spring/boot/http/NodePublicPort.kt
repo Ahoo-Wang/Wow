@@ -332,14 +332,13 @@ internal class NodePublicPort {
      * run.
      */
     @Bean
-    @ConditionalOnMissingBean
     fun wowPublicCallers(
         callers: ObjectProvider<CallerResolver>,
         options: ObjectProvider<WowHttpOptions>,
         manifest: ObjectProvider<Manifest>,
     ): PublicCallers = PublicCallers(
         resolver = { callers.getObject() },
-        options = { options.getIfAvailable { WowHttpOptions() } },
+        options = { options.getObject() },
         manifest = { manifest.getIfAvailable { Manifest() } },
     )
 

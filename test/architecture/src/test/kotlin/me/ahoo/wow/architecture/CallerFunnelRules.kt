@@ -21,8 +21,8 @@ import java.io.File
  * - [callerResolverCalls]: direct calls to `CallerResolver.resolve` appear only in [ALLOWED_CALLER_RESOLVER_CALLS]
  *   (the public/internal authenticators, `PublicCallers`, internal-port chains, and `DecoratingCallerResolver`
  *   wrappers), never in application or platform routes/filters which must ask `PublicCallers`.
- * - [coRouters]: Spring WebFlux `coRouter` definitions appear only in [ALLOWED_CO_ROUTERS], each audited for caller
- *   authentication.
+ * - [coRouters]: Spring WebFlux `coRouter` (and `router` DSL) definitions appear only in [ALLOWED_CO_ROUTERS], each
+ *   audited for caller authentication.
  * - [routerFunctionsRoutes]: `RouterFunctions.route` definitions appear only in [ALLOWED_ROUTER_FUNCTIONS_ROUTES],
  *   each audited for caller authentication.
  */
@@ -53,7 +53,7 @@ object CallerFunnelRules {
             "ReservedScopeCallers decorator delegating to decorated",
     )
 
-    /** Production files allowed to build functional routes with `coRouter`, each with how it authenticates. */
+    /** Production files allowed to build functional routes with `coRouter` / `router`, each with how it authenticates. */
     val ALLOWED_CO_ROUTERS: Map<String, String> = mapOf(
         "edge/http/src/main/kotlin/me/ahoo/wow/http/bff/FederatedDatasetBff.kt" to
             "federated dataset BFF forwarding caller headers to upstream services",
@@ -66,7 +66,7 @@ object CallerFunnelRules {
         "edge/http/src/main/kotlin/me/ahoo/wow/http/ops/ScheduleOpsRoutes.kt" to
             "operator schedule routes, authenticated via Authenticator.public",
         "edge/http/src/main/kotlin/me/ahoo/wow/http/ops/SubscriptionRoutes.kt" to
-            "internal port subscription routes",
+            "operator subscription routes on the public port, authenticated via Authenticator.public",
         "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
             "DatasetPublicationsRoute.kt" to
             "analytics catalog publications feed, authenticated via PublicCallers",
@@ -89,27 +89,27 @@ object CallerFunnelRules {
     )
 
     private val CALLER_PACKAGE = Regex("""\bpackage\s+me\.ahoo\.wow\.http\.caller\b""")
-    private val CALLER_RESOLVER_MENTION = Regex(
-        """\b(?:CallerResolver|DecoratingCallerResolver|SignedInCallerResolver|DevelopmentCallerResolver|""" +
-            """CoSecCallerResolver|CoSecIdentityCallerResolver)\b""",
-    )
+    private val CALLER_RESOLVER_MENTION = Regex("""\b(?:\w*CallerResolver|ReservedScopeCallers)\b""")
     private val CALLER_PACKAGE_WILDCARD = Regex("""\bimport\s+me\.ahoo\.wow\.http\.caller\.\*""")
-    private val RESOLVE_CALL = Regex("""(?:\.\s*resolve\s*\(|::\s*resolve\b)""")
+    private val RESOLVE_DECL = Regex("""\bfun\s+resolve\s*\(""")
+    private val RESOLVE_CALL = Regex("""(?:\.\s*resolve\s*\(|::\s*resolve\b|(?<![\w:.])resolve\s*\()""")
     private val CO_ROUTER = Regex(
-        """(?:\bcoRouter\s*[({]|\bimport\s+org\.springframework\.web\.reactive\.function\.server\.coRouter\b)""",
+        """(?:\bcoRouter\s*[({]|\bimport\s+org\.springframework\.web\.reactive\.function\.server\.(?:coRouter|router)\b)""",
     )
     private val ROUTER_FUNCTIONS_ROUTE = Regex(
-        """(?:\bRouterFunctions\s*\.\s*route\s*\(|\bimport\s+(?:static\s+)?""" +
-            """org\.springframework\.web\.reactive\.function\.server\.RouterFunctions\.route\b)""",
+        """(?:\bRouterFunctions\s*(?:\.\s*route\s*\(|::\s*route\b)|""" +
+            """\bimport\s+org\.springframework\.web\.reactive\.function\.server\.RouterFunctions\s+as\b|""" +
+            """\bimport\s+(?:static\s+)?org\.springframework\.web\.reactive\.function\.server\.RouterFunctions\.""" +
+            """(?:route\b|\*))""",
     )
 
     /** Production files in [projects] that invoke `CallerResolver.resolve`. */
     fun callerResolverCalls(repositoryRoot: File, projects: List<WowProject> = PROJECTS): Set<String> =
         sources(repositoryRoot, projects).mapNotNull { (path, code) ->
-            path.takeIf { mentionsCallerResolver(code) && RESOLVE_CALL.containsMatchIn(code) }
+            path.takeIf { mentionsCallerResolver(code) && callsResolve(code) }
         }.toSet()
 
-    /** Production files in [projects] that use `coRouter`. */
+    /** Production files in [projects] that use `coRouter` or the WebFlux `router` DSL. */
     fun coRouters(repositoryRoot: File, projects: List<WowProject> = PROJECTS): Set<String> =
         sources(repositoryRoot, projects).mapNotNull { (path, code) ->
             path.takeIf { CO_ROUTER.containsMatchIn(code) }
@@ -125,6 +125,9 @@ object CallerFunnelRules {
         CALLER_PACKAGE.containsMatchIn(code) ||
             CALLER_RESOLVER_MENTION.containsMatchIn(code) ||
             CALLER_PACKAGE_WILDCARD.containsMatchIn(code)
+
+    private fun callsResolve(code: String): Boolean =
+        RESOLVE_CALL.containsMatchIn(code.replace(RESOLVE_DECL, "fun _decl("))
 
     private fun sources(repositoryRoot: File, projects: List<WowProject>): List<Pair<String, String>> =
         projects.flatMap { project ->

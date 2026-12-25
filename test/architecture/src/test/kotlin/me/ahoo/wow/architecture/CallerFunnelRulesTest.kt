@@ -20,7 +20,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 /**
- * Guards [CallerFunnelRules] (#10499): direct `CallerResolver.resolve` calls, `coRouter` blocks, and
+ * Guards [CallerFunnelRules] (#10499): direct `CallerResolver.resolve` calls, `coRouter`/`router` blocks, and
  * `RouterFunctions.route` builders appear only in their explicitly listed files.
  */
 class CallerFunnelRulesTest {
@@ -62,81 +62,85 @@ class CallerFunnelRulesTest {
     }
 
     @Test
-    fun `rule catches unlisted CallerResolver resolve, coRouter, and RouterFunctions route and ignores comments`(@TempDir root: File) {
-        root.writeSource(
-            ArchitectureRules.SPRING_BOOT.dir,
-            "me/ahoo/wow/spring/boot/BypassFilter.kt",
-            """
-            package me.ahoo.wow.spring.boot
-            import me.ahoo.wow.http.caller.CallerResolver
-            import org.springframework.web.reactive.function.server.ServerRequest
-            suspend fun bypass(resolver: CallerResolver, request: ServerRequest) = resolver.resolve(request)
-            """.trimIndent(),
+    fun `rule catches unlisted CallerResolver resolve forms and ignores comments and impls`(
+        @TempDir root: File,
+    ) {
+        val imports = "import me.ahoo.wow.http.caller.CallerResolver\n" +
+            "import org.springframework.web.reactive.function.server.ServerRequest\n"
+        val samples = listOf(
+            "BypassFilter.kt" to "${imports}suspend fun f(r: CallerResolver, req: ServerRequest) = r.resolve(req)",
+            "MethodRefBypass.kt" to "${imports}fun f(r: CallerResolver) = r::resolve",
+            "WithBypass.kt" to
+                "${imports}suspend fun f(r: CallerResolver, req: ServerRequest) = with(r) { resolve(req) }",
+            "RunBypass.kt" to
+                "${imports}suspend fun f(r: CallerResolver, req: ServerRequest) = r.run { resolve(req) }",
+            "ExtensionBypass.kt" to "${imports}suspend fun CallerResolver.ext(r: ServerRequest) = resolve(r)",
+            "ReservedScopeBypass.kt" to "import me.ahoo.wow.viewstore.server.ReservedScopeCallers\n" +
+                "import org.springframework.web.reactive.function.server.ServerRequest\n" +
+                "suspend fun f(r: ReservedScopeCallers, req: ServerRequest) = r.resolve(req)",
         )
-        root.writeSource(
-            ArchitectureRules.HTTP.dir,
-            "me/ahoo/wow/http/MethodRefBypass.kt",
-            """
-            package me.ahoo.wow.http
-            import me.ahoo.wow.http.caller.CallerResolver
-            fun ref(resolver: CallerResolver) = resolver::resolve
-            """.trimIndent(),
+        samples.forEach { (name, body) -> root.writeBoot(name, body) }
+        root.writeBoot(
+            "ResolverImplOnly.kt",
+            "import me.ahoo.wow.api.caller.Caller\n$imports" +
+                "/** Mentions resolver.resolve(request), coRouter { }, and RouterFunctions.route() in KDoc only. */\n" +
+                "class ResolverImplOnly : CallerResolver {\n" +
+                "    val doc = \"resolver.resolve(request) coRouter { } RouterFunctions.route()\"\n" +
+                "    override suspend fun resolve(request: ServerRequest): Caller = Caller.ANONYMOUS\n" +
+                "}",
         )
-        root.writeSource(
-            ArchitectureRules.SPRING_BOOT.dir,
-            "me/ahoo/wow/spring/boot/CustomCoRouter.kt",
-            """
-            package me.ahoo.wow.spring.boot
-            import org.springframework.web.reactive.function.server.coRouter
-            fun routes() = coRouter { GET("/a") { TODO() } }
-            """.trimIndent(),
-        )
-        root.writeSource(
-            ArchitectureRules.SPRING_BOOT.dir,
-            "me/ahoo/wow/spring/boot/AliasedCoRouter.kt",
-            """
-            package me.ahoo.wow.spring.boot
-            import org.springframework.web.reactive.function.server.coRouter as customRouter
-            fun routes() = customRouter { GET("/b") { TODO() } }
-            """.trimIndent(),
-        )
-        root.writeSource(
-            ArchitectureRules.SPRING_BOOT.dir,
-            "me/ahoo/wow/spring/boot/CustomRouterFunctions.kt",
-            """
-            package me.ahoo.wow.spring.boot
-            import org.springframework.web.reactive.function.server.RouterFunctions
-            fun routes() = RouterFunctions.route().build()
-            """.trimIndent(),
-        )
-        root.writeSource(
-            ArchitectureRules.SPRING_BOOT.dir,
-            "me/ahoo/wow/spring/boot/ResolverImplOnly.kt",
-            """
-            package me.ahoo.wow.spring.boot
-            import me.ahoo.wow.api.caller.Caller
-            import me.ahoo.wow.http.caller.CallerResolver
-            import org.springframework.web.reactive.function.server.ServerRequest
-            /** Mentions resolver.resolve(request), coRouter { }, and RouterFunctions.route() in KDoc only. */
-            class ResolverImplOnly : CallerResolver {
-                val doc = "resolver.resolve(request) coRouter { } RouterFunctions.route()"
-                override suspend fun resolve(request: ServerRequest): Caller = Caller.ANONYMOUS
-            }
-            """.trimIndent(),
-        )
+        CallerFunnelRules.callerResolverCalls(root).assert()
+            .containsExactlyInAnyOrder(*samples.map { bootPath(it.first) }.toTypedArray())
+    }
 
-        CallerFunnelRules.callerResolverCalls(root).assert().containsExactlyInAnyOrder(
-            "${ArchitectureRules.SPRING_BOOT.dir}/src/main/kotlin/me/ahoo/wow/spring/boot/BypassFilter.kt",
-            "${ArchitectureRules.HTTP.dir}/src/main/kotlin/me/ahoo/wow/http/MethodRefBypass.kt",
+    @Test
+    fun `rule catches coRouter, aliased coRouter, plain router DSL, and RouterFunctions route bypasses`(
+        @TempDir root: File,
+    ) {
+        val coRouterSamples = listOf(
+            "CustomCoRouter.kt" to "import org.springframework.web.reactive.function.server.coRouter\n" +
+                "fun routes() = coRouter { GET(\"/a\") { TODO() } }",
+            "AliasedCoRouter.kt" to "import org.springframework.web.reactive.function.server.coRouter as r\n" +
+                "fun routes() = r { GET(\"/b\") { TODO() } }",
+            "PlainRouterDsl.kt" to "import org.springframework.web.reactive.function.server.router\n" +
+                "fun routes() = router { GET(\"/p\") { TODO() } }",
         )
-        CallerFunnelRules.coRouters(root).assert().containsExactlyInAnyOrder(
-            "${ArchitectureRules.SPRING_BOOT.dir}/src/main/kotlin/me/ahoo/wow/spring/boot/CustomCoRouter.kt",
-            "${ArchitectureRules.SPRING_BOOT.dir}/src/main/kotlin/me/ahoo/wow/spring/boot/AliasedCoRouter.kt",
+        val routerFunctionsSamples = listOf(
+            "CustomRouterFunctions.kt" to "import org.springframework.web.reactive.function.server.RouterFunctions\n" +
+                "fun routes() = RouterFunctions.route().build()",
+            "AliasedRouterFunctions.kt" to
+                "import org.springframework.web.reactive.function.server.RouterFunctions as RF\n" +
+                "fun routes() = RF.route().build()",
+            "MethodRefRouterFunctions.kt" to
+                "import org.springframework.web.reactive.function.server.RouterFunctions\n" +
+                "val builder = RouterFunctions::route",
         )
-        CallerFunnelRules.routerFunctionsRoutes(root).assert().containsExactlyInAnyOrder(
-            "${ArchitectureRules.SPRING_BOOT.dir}/src/main/kotlin/me/ahoo/wow/spring/boot/CustomRouterFunctions.kt",
+        (coRouterSamples + routerFunctionsSamples).forEach { (name, body) -> root.writeBoot(name, body) }
+        val javaPath = "${ArchitectureRules.SPRING_BOOT.dir}/src/main/java/me/ahoo/wow/spring/boot/JavaStaticRoute.java"
+        File(root, javaPath).apply {
+            parentFile.mkdirs()
+            writeText(
+                "package me.ahoo.wow.spring.boot;\n" +
+                    "import static org.springframework.web.reactive.function.server.RouterFunctions.*;\n" +
+                    "class JavaStaticRoute { Object r = route().build(); }\n",
+            )
+        }
+        CallerFunnelRules.coRouters(root).assert()
+            .containsExactlyInAnyOrder(*coRouterSamples.map { bootPath(it.first) }.toTypedArray())
+        CallerFunnelRules.routerFunctionsRoutes(root).assert()
+            .containsExactlyInAnyOrder(*(routerFunctionsSamples.map { bootPath(it.first) } + javaPath).toTypedArray())
+    }
+
+    private fun File.writeBoot(name: String, body: String) {
+        writeSource(
+            ArchitectureRules.SPRING_BOOT.dir,
+            "me/ahoo/wow/spring/boot/$name",
+            "package me.ahoo.wow.spring.boot\n$body\n"
         )
     }
+
+    private fun bootPath(name: String): String =
+        "${ArchitectureRules.SPRING_BOOT.dir}/src/main/kotlin/me/ahoo/wow/spring/boot/$name"
 
     private companion object {
         const val REPOSITORY_ROOT = "wow-test.repository.root"

@@ -23,7 +23,15 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.testing.MemoryDatasetWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouseConfiguration
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.http.WowHttpOptions
+import me.ahoo.wow.http.caller.CallerResolver
+import me.ahoo.wow.http.caller.PublicCallers
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.backend.QueryBindings
@@ -33,6 +41,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.springframework.context.annotation.Bean
 import org.springframework.http.HttpHeaders
+import org.springframework.web.reactive.function.server.ServerRequest
 
 /**
  * Contract tests for the incremental publications HTTP feed (`GET /analytics-catalog/publications`):
@@ -123,6 +132,46 @@ class DatasetPublicationsServerTest {
             .assertProblem(BAD_REQUEST, "wow.request.malformed")
         node.get("/analytics-catalog/publications?channel=bad+channel", Who.VIEWER)
             .assertProblem(BAD_REQUEST, "wow.request.malformed")
+    }
+
+    @Test
+    @OptIn(InternalWowApi::class)
+    fun `publications feed enforces public-port guardrails for reserved subject, space mismatch, and service identity`() {
+        node.get(
+            "/analytics-catalog/publications",
+            Who(
+                mapOf(
+                    "Wow-User" to "system:probe",
+                    "Wow-Roles" to AnalyticsCatalogRoles.VIEWER,
+                    "Wow-Tenant" to AnalyticsCatalogContext.TENANT_ID,
+                ),
+            ),
+        ).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+
+        node.get(
+            "/analytics-catalog/publications",
+            Who(
+                mapOf(
+                    "Wow-User" to "viewer",
+                    "Wow-Roles" to AnalyticsCatalogRoles.VIEWER,
+                    "Wow-Tenant" to AnalyticsCatalogContext.TENANT_ID,
+                    WowHeaders.SPACE to "space-other",
+                ),
+            ),
+        ).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+
+        val options = WowHttpOptions()
+        val callers = PublicCallers({ CallerResolver { Caller.ofService("peer") } }, { options }, { Manifest() })
+        val route = DatasetPublicationsRoute({ mockk() }, callers)
+        val request = mockk<ServerRequest>(relaxed = true) {
+            every { headers().firstHeader(any()) } returns null
+        }
+        val failure = runCatching { runBlocking { route.handle(request) } }.exceptionOrNull()
+        failure.assert().isInstanceOf(WowProblemException::class.java)
+        (failure as WowProblemException).also { refused ->
+            refused.status.assert().isEqualTo(FORBIDDEN)
+            refused.code.assert().isEqualTo("wow.auth.forbidden")
+        }
     }
 
     private fun publishDistributedOrders(): Pair<String, Int> {

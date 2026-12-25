@@ -272,7 +272,7 @@ class ViewStoreCapabilitiesTest {
         val serviceCaller = Caller.ofService("analytics-catalog")
         startViewStore().use { store ->
             val options = store.context.getBean(WowHttpOptions::class.java)
-            val callers = PublicCallers(CallerResolver { serviceCaller }, options)
+            val callers = PublicCallers({ CallerResolver { serviceCaller } }, { options }, { Manifest() })
             val routes = ViewStoreCapabilitiesRoutes.router(callers, limits)
             val handler = ExceptionHandlingWebHandler(
                 RouterFunctions.toWebHandler(routes),

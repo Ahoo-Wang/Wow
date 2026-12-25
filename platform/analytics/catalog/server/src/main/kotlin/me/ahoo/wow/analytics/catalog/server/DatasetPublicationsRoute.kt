@@ -14,7 +14,6 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import kotlinx.coroutines.flow.toList
-import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetFeed
@@ -157,15 +156,7 @@ class DatasetPublicationsRoute(
     }
 
     private suspend fun authorize(caller: Caller): ServerResponse? {
-        val platformRole = caller.roles.firstOrNull { it in AnalyticsCatalogRoles.READERS }
-        if (platformRole != null && caller.tenantId != AnalyticsCatalogContext.TENANT_ID) {
-            return problem(
-                HttpStatus.FORBIDDEN,
-                FrameworkCodes.AUTH_FORBIDDEN,
-                "${caller.subject ?: "Caller"} holds $platformRole, a platform role, outside ${AnalyticsCatalogContext.TENANT_ID}.",
-            )
-        }
-        if (platformRole == null) {
+        if (caller.roles.none { it in AnalyticsCatalogRoles.READERS }) {
             return problem(
                 HttpStatus.FORBIDDEN,
                 FrameworkCodes.AUTH_FORBIDDEN,

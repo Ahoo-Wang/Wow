@@ -53,8 +53,10 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Snapshot
+import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.caller.PublicCallers
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetChange
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
@@ -161,7 +163,8 @@ class DatasetPublicationWatcherTest {
                 }
                 rows.filter { it.lastEventTime >= since }.asFlow()
             }
-            val route = DatasetPublicationsRoute({ api }, PublicCallers(CallerResolver { null }))
+            val callers = PublicCallers({ CallerResolver { null } }, { WowHttpOptions() }, { Manifest() })
+            val route = DatasetPublicationsRoute({ api }, callers)
             suspend fun poll(since: Long) =
                 route.loadFeed(FeedQuery(app = null, emptySet(), emptySet(), DatasetDistribution.STABLE_CHANNEL, since))
             rows = listOf(row("items", 1, at = 103_000L))

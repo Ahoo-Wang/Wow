@@ -35,8 +35,9 @@ import org.springframework.web.server.ServerWebExchange
  *   role held outside the platform tenant, or a space header mismatch) fails with the 403 [WowProblemException]
  *   (`wow.auth.forbidden`), including from [callerOrNull];
  * - status overrides configured under `wow.http.errors` apply as on Wow's own routes;
- * - any exception thrown by the resolver propagates untouched so `GlobalErrors` renders it through the same
- *   problem pipeline (`FailureProblems`) as Wow's own routes.
+ * - any exception thrown by the resolver propagates untouched so `GlobalErrors` (`wow.http.global-errors.enabled`, on
+ *   by default) renders both 401/403 problems and resolver failures through the same problem pipeline
+ *   (`FailureProblems`) as Wow's own routes.
  *
  * Applications inject this bean from the host rather than calling [CallerResolver.resolve] directly.
  */
@@ -45,40 +46,29 @@ class PublicCallers @InternalWowApi constructor(
     options: () -> WowHttpOptions,
     manifest: () -> Manifest,
 ) {
-    @InternalWowApi
-    constructor(resolver: CallerResolver) : this({ resolver }, { WowHttpOptions() }, { Manifest() })
-
-    @InternalWowApi
-    constructor(resolver: CallerResolver, options: WowHttpOptions) : this({ resolver }, { options }, { Manifest() })
-
-    @InternalWowApi
-    constructor(
-        resolver: CallerResolver,
-        options: WowHttpOptions,
-        manifest: Manifest,
-    ) : this({ resolver }, { options }, { manifest })
-
     private val resolvedCaller: CallerResolver by lazy(resolver)
     private val resolvedOptions: WowHttpOptions by lazy(options)
     private val statuses: ErrorStatuses by lazy { ErrorStatuses(manifest(), resolvedOptions.errorStatuses) }
 
     /**
      * Returns the verified caller of [request], or fails with the 401 or 403 [WowProblemException] Wow's own routes
-     * answer.
+     * answer (rendered as RFC 9457 `application/problem+json` by `GlobalErrors` while `wow.http.global-errors.enabled`
+     * is on).
      */
     suspend fun callerOf(request: ServerRequest): Caller =
         verify(resolvedCaller.resolve(request), request)
 
     /**
-     * Returns the verified caller of [exchange], or fails with the 401 or 403 [WowProblemException] Wow's own routes
-     * answer.
+     * Returns the verified caller of [exchange] (adapted to a [ServerRequest] with no body readers), or fails with
+     * the 401 or 403 [WowProblemException] Wow's own routes answer.
      */
     suspend fun callerOf(exchange: ServerWebExchange): Caller =
         callerOf(requestOf(exchange))
 
     /**
-     * Returns the verified caller of [exchange], or `null` only when the resolver accepts no credentials (where
-     * [callerOf] answers 401). A 403 refusal stays a 403 [WowProblemException].
+     * Returns the verified caller of [exchange] (adapted to a [ServerRequest] with no body readers), or `null` only
+     * when the resolver accepts no credentials (where [callerOf] answers 401). A 403 refusal stays a 403
+     * [WowProblemException].
      */
     suspend fun callerOrNull(exchange: ServerWebExchange): Caller? {
         val request = requestOf(exchange)

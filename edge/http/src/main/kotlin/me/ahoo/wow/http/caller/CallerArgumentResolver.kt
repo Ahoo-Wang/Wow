@@ -15,7 +15,6 @@ package me.ahoo.wow.http.caller
 
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.suspendMonoOrEmpty
 import org.springframework.core.MethodParameter
 import org.springframework.web.reactive.BindingContext
@@ -38,11 +37,6 @@ import java.util.Optional
 class CallerArgumentResolver(
     private val callers: PublicCallers,
 ) : HandlerMethodArgumentResolver {
-    constructor(
-        resolver: CallerResolver,
-        options: WowHttpOptions = WowHttpOptions(),
-    ) : this(PublicCallers(resolver, options))
-
     override fun supportsParameter(parameter: MethodParameter): Boolean = when (parameter.parameterType) {
         Caller::class.java -> true
         Optional::class.java -> parameter.nestedIfOptional().nestedParameterType == Caller::class.java

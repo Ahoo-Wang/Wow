@@ -41,6 +41,12 @@ class PublicCallersTest {
     private fun serverRequest(vararg headers: Pair<String, String>): ServerRequest =
         ServerRequest.create(exchange(*headers), emptyList())
 
+    private fun publicCallers(
+        resolver: CallerResolver,
+        options: WowHttpOptions = WowHttpOptions(),
+        manifest: Manifest = Manifest(),
+    ): PublicCallers = PublicCallers({ resolver }, { options }, { manifest })
+
     @Test
     fun `callerOf and callerOrNull resolve valid callers across ServerRequest and ServerWebExchange`() = runTest {
         val expected = Caller.of("acme", Scope(ownerId = "alice", spaceId = "sp-1"), subject = "alice")
@@ -49,7 +55,7 @@ class PublicCallersTest {
             val tenant = request.exchange().attributes["tenant"] as String
             Caller.of(tenant, Scope(ownerId = user, spaceId = "sp-1"), subject = user)
         }
-        val callers = PublicCallers(resolver)
+        val callers = publicCallers(resolver)
 
         val ex = exchange("X-User" to "alice", WowHeaders.SPACE to "sp-1").apply { attributes["tenant"] = "acme" }
         callers.callerOf(ex).assert().isEqualTo(expected)
@@ -66,7 +72,7 @@ class PublicCallersTest {
     @Test
     fun `unauthenticated request fails with 401 in callerOf and returns null in callerOrNull even with overridden status`() =
         runTest {
-            val defaultCallers = PublicCallers(CallerResolver { null })
+            val defaultCallers = publicCallers(CallerResolver { null })
             val ex = exchange()
 
             val problem = failsWith<WowProblemException> { defaultCallers.callerOf(ex) }
@@ -79,7 +85,7 @@ class PublicCallersTest {
                 .status.assert().isEqualTo(401)
             defaultCallers.callerOrNull(ex).assert().isNull()
 
-            val overridden = PublicCallers(
+            val overridden = publicCallers(
                 CallerResolver { null },
                 WowHttpOptions(errorStatuses = mapOf(FrameworkCodes.AUTH_UNAUTHENTICATED to 418)),
                 Manifest(),
@@ -119,7 +125,7 @@ class PublicCallersTest {
             )
             cases.forEach { (input, detailFragment) ->
                 val (caller, options, ex) = input
-                val publicCallers = PublicCallers(CallerResolver { caller }, options)
+                val publicCallers = publicCallers(CallerResolver { caller }, options)
                 val req = ServerRequest.create(ex, emptyList())
                 listOf(
                     failsWith<WowProblemException> { publicCallers.callerOf(req) },
@@ -134,7 +140,7 @@ class PublicCallersTest {
             }
 
             val spaceCaller = Caller.of("acme", Scope(ownerId = "alice", spaceId = "sp-1"), subject = "alice")
-            val custom = PublicCallers(
+            val custom = publicCallers(
                 CallerResolver { spaceCaller },
                 WowHttpOptions(
                     spaceHeader = "X-Space",
@@ -149,7 +155,7 @@ class PublicCallersTest {
     @Test
     fun `resolver exceptions propagate untouched from callerOf and callerOrNull`() = runTest {
         val failure = IllegalStateException("resolver boom")
-        val callers = PublicCallers(CallerResolver { throw failure })
+        val callers = publicCallers(CallerResolver { throw failure })
         val ex = exchange()
 
         failsWith<IllegalStateException> { callers.callerOf(ServerRequest.create(ex, emptyList())) }
