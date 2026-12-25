@@ -394,7 +394,7 @@ internal class ServiceRouteHandling(
             // Read as a command's body is (reference/json-values.md): a property given twice, or one its type does not
             // have, is refused, where the node's lenient reader keeps the last and ignores the other.
             val value: T = try {
-                STRICT.forType(javaType).readValue(bytes)
+                FAILURES.readRequest(STRICT.forType(javaType), bytes)
             } catch (failure: tools.jackson.core.JacksonException) {
                 val why = FAILURES.duplicateIn(bytes)
                     ?: treeOf(bytes)?.let { FAILURES.of(it, javaType.rawClass, failure) }

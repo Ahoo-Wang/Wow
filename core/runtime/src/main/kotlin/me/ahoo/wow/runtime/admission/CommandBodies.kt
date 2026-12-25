@@ -88,7 +88,7 @@ internal class CommandBodies(mapper: JsonMapper, private val unknownNullIsAbsent
      */
     fun decode(body: CommandBody, type: Class<*>): BodyRead = try {
         when (body) {
-            is CommandBody.Bytes -> readerOf(type).readValue<Any>(body.bytes)
+            is CommandBody.Bytes -> failures.readRequest<Any>(readerOf(type), body.bytes)
             is CommandBody.Tree -> readerOf(type).readValue<Any>(body.node)
             is CommandBody.Value -> body.command.takeIf { type.isInstance(it) }
         }?.let(::Decoded) ?: Undecodable(emptyList())

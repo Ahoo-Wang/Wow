@@ -25,6 +25,7 @@ import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.DatabindException
 import tools.jackson.databind.DeserializationConfig
 import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectReader
 import tools.jackson.databind.ValueDeserializer
@@ -149,6 +150,25 @@ class JsonReadFailures(private val mapper: JsonMapper) {
             enumeration -> Reason.NOT_IN_ENUMERATION to "Not one of the values of its enumeration."
             else -> Reason.INVALID_FORMAT to "Not a valid value of its format."
         }
+    }
+
+    /**
+     * Reads [json] with [reader], turning a raw [NumberFormatException] thrown when Jackson's `TokenBuffer.Parser`
+     * replays a buffered numeric literal with an overflowing exponent (e.g. `1e2147483648`) into a custom
+     * `ValueDeserializer` into a [StreamReadException] (#11151). When [json] itself reads cleanly as a tree under
+     * `USE_BIG_DECIMAL_FOR_FLOATS`, a root deserializer's own [NumberFormatException] is rethrown rather than masked
+     * as malformed JSON.
+     */
+    fun <T> readRequest(reader: ObjectReader, json: ByteArray): T = try {
+        reader.readValue(json)
+    } catch (invalid: NumberFormatException) {
+        try {
+            requestMapper.reader(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(json)
+        } catch (malformed: JacksonException) {
+            malformed.addSuppressed(invalid)
+            throw malformed
+        }
+        throw invalid
     }
 
     /**

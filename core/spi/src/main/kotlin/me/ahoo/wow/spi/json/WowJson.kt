@@ -188,9 +188,10 @@ object WowJson {
     fun readerBuilder(): JsonMapper.Builder = base().addModule(WowEnums.module(tolerant = true))
 
     /**
-     * [readerBuilder] for what another service, or a gateway in its place, answers: a number no `BigDecimal` holds
-     * (`1e2147483648`) fails as malformed JSON on every Jackson minor ([SafeNumberJsonFactory], #11152). It keeps the
-     * digits of a stored decimal, which a peer's results and rows may have, where a request's reader takes 1,000.
+     * [readerBuilder] for what another service, or a gateway in its place, answers: a number Jackson's fast decimal
+     * parser refuses (`1e2147483648`) fails as malformed JSON on every Jackson minor ([SafeNumberJsonFactory], #11152).
+     * It keeps the digits of a stored decimal, which a peer's results and rows may have, where a request's reader takes
+     * 1,000.
      */
     @InternalWowApi
     fun peerReaderBuilder(): JsonMapper.Builder =
