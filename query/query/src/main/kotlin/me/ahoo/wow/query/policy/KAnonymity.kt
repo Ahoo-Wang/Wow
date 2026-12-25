@@ -118,7 +118,7 @@ private fun AggregationExpression.fields(): List<QueryField<*>> = when (this) {
  * metric is computed from ([computedFrom], over the fields [mayBeEmpty] judges) per distinct set of them. A count the
  * query declares for such a set is reused (keeping the caller's metric intact); the others are appended under
  * non-colliding aliases stripped from emitted buckets, or the query is refused with 400 when they do not fit
- * A group is kept by `HAVING` only when its count and every metric's count reach the minimum (`0` and `1..minimum-1`
+ * [AggregationQuery.MAX_METRICS]. A group is kept by `HAVING` only when its count and every metric's count reach the minimum (`0` and `1..minimum-1`
  * are both hidden); the caller's own `HAVING`, when an `AND`, keeps its depth, while a non-`AND` `HAVING` already at
  * [AggregationQuery.MAX_EXPRESSION_DEPTH] is refused with 400. [KAnonymityPlan.hides] checks each row again.
  */

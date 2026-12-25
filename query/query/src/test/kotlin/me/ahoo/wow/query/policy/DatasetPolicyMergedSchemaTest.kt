@@ -85,6 +85,13 @@ class DatasetPolicyMergedSchemaTest {
         field("lines") {
             items { property("code") { types(QueryValueType.STRING) } }
         }
+        field("emp") {
+            aliases("e")
+            property("salary") { types(QueryValueType.INTEGER) }
+        }
+        field("emp.salary") {
+            aliases("emp.pay")
+        }
         field("tags") {
             values { types(QueryValueType.STRING) }
         }
@@ -108,9 +115,11 @@ class DatasetPolicyMergedSchemaTest {
         val storage = InMemoryDatasetStorage().apply {
             val rows = listOf(
                 """{"tenant_id":"t1","emp_id":"e1","emp_name":"Ada","salary":90500,"bonus":5000,""" +
-                    """"notes":"n","lines":[{"code":"c1"}],"tags":{"k1":"v1"},"extra":{"flag":"yes"}}""",
+                    """"notes":"n","emp":{"salary":90500},"lines":[{"code":"c1"}],"tags":{"k1":"v1"},""" +
+                    """"extra":{"flag":"yes"}}""",
                 """{"tenant_id":"t1","emp_id":"e2","emp_name":"Bob","salary":51000,"bonus":2000,""" +
-                    """"notes":"n","lines":[{"code":"c2"}],"tags":{"k1":"v2"},"extra":{"flag":"no"}}""",
+                    """"notes":"n","emp":{"salary":51000},"lines":[{"code":"c2"}],"tags":{"k1":"v2"},""" +
+                    """"extra":{"flag":"no"}}""",
             ).map { WowJson.mapper.readTree(it) as ObjectNode }
             put("payroll", rows)
         }
@@ -227,6 +236,48 @@ class DatasetPolicyMergedSchemaTest {
         row["lines"][0]["code"].asString().assert().isEqualTo("***")
         row["tags"]["k1"].isNull.assert().isTrue()
         row["extra"].has("flag").assert().isFalse()
+    }
+
+    @Test
+    fun `composed nested aliases resolve to canonical paths and undeclared nested names fail closed`(): Unit = runTest {
+        // Composed nested alias `e.pay` -> `emp.pay` -> `emp.salary` applies identically to canonical `emp.salary`.
+        val denied = gateway(mapOf("e.pay" to ColumnAction.DENY))
+        val row = denied.list(ListQuery(EqualFilter(QueryField("emp_id"), "e1")), ann).toList().single()
+        row["emp"].has("salary").assert().isFalse()
+        assertThrows<ReadDeniedException> {
+            denied.list(ListQuery(EqualFilter(QueryField("emp.salary"), 90500)), ann).toList()
+        }
+        assertThrows<ReadDeniedException> {
+            denied.list(ListQuery(EqualFilter(QueryField("emp.pay"), 90500)), ann).toList()
+        }
+        assertThrows<ReadDeniedException> {
+            denied.list(ListQuery(EqualFilter(QueryField("e.pay"), 90500)), ann).toList()
+        }
+        denied.describe(QueryEntry.HTTP, ann).fields.none { it.path == "emp.salary" }.assert().isTrue()
+        ("emp.salary" in denied.deniedColumns(ann)!!).assert().isTrue()
+        ("e.pay" in denied.deniedColumns(ann)!!).assert().isTrue()
+
+        // MASK and REDACT via composed nested alias null integer `emp.salary` and refuse comparisons.
+        listOf(ColumnAction.MASK, ColumnAction.REDACT).forEach { action ->
+            val gw = gateway(mapOf("e.pay" to action))
+            gw.list(ListQuery(EqualFilter(QueryField("emp_id"), "e1")), ann).toList().single()["emp"]["salary"]
+                .isNull.assert().describedAs("$action").isTrue()
+            assertThrows<ReadDeniedException>("$action") {
+                gw.list(ListQuery(EqualFilter(QueryField("emp.salary"), 90500)), ann).toList()
+            }
+        }
+
+        // Undeclared nested names under structured objects, array elements, wrong case, and non-path keys fail closed.
+        listOf("emp.snn", "emp.Pay", "lines.cod", "emp.名字").forEach { bad ->
+            listOf(ColumnAction.DENY, ColumnAction.MASK, ColumnAction.REDACT).forEach { action ->
+                val gw = gateway(mapOf(bad to action))
+                val err = assertThrows<ReadDeniedException>("$bad $action") {
+                    gw.list(ListQuery(MatchAllFilter), ann).toList()
+                }
+                err.message.assert().doesNotContain(bad)
+                gw.effectiveDataset(ann).assert().describedAs("$bad $action").isNull()
+            }
+        }
     }
 
     @Test

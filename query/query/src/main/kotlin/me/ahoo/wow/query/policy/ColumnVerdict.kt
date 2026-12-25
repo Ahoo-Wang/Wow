@@ -25,7 +25,7 @@ import me.ahoo.wow.query.schema.QuerySensitivityPolicy
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.QueryViolation
-import me.ahoo.wow.query.schema.mayHold
+import me.ahoo.wow.query.schema.lookup
 import me.ahoo.wow.query.schema.requireValid
 import me.ahoo.wow.query.schema.toPathTemplate
 
@@ -140,21 +140,37 @@ internal fun QueryFieldSchema.requireAggregatable(logical: QueryField<*>) {
     requireValid(!staticVerdict(aggregation = true).withheld) { QueryViolation.ProtectedAggregation(logical) }
 }
 
-/** [path] with the alias it is, or starts with, replaced by the canonical column path it names. */
-internal fun LogicalQuerySchema.canonicalPath(path: String): String =
-    if (QueryField.isPath(path)) canonical(QueryField(path)).path else path
+/** [path] with every alias it equals or starts with resolved to its canonical column path. */
+internal fun LogicalQuerySchema.canonicalPath(path: String): String {
+    if (!QueryField.isPath(path) || aliases.isEmpty()) return path
+    var current: QueryField<*> = QueryField(path)
+    repeat(aliases.size) {
+        val next = canonical(current)
+        if (next == current) return current.path
+        current = next
+    }
+    return current.path
+}
 
-/** The canonical path of [column], or `null` when no response of this model may hold a value there. */
+/**
+ * The canonical path of [column] when it is a syntactically valid path and the model describes a declared field, map
+ * entry, array-element property, opaque field, or child of a free object there; `null` otherwise.
+ */
 internal fun LogicalQuerySchema.columnOf(column: String): String? {
     if (!QueryField.isPath(column)) return null
-    val path = canonical(QueryField(column)).path
-    val segments = path.split('.')
-    return path.takeIf { root.properties[segments.first()]?.mayHold(segments.drop(1)) == true }
+    val path = canonicalPath(column)
+    val field = QueryField(path)
+    if (canonical(field) != field) return null
+    return path.takeIf { root.lookup(field.toPathTemplate(), ignoreFreeRoot = true).isNotEmpty() }
 }
 
 /** The logical value at the canonical [path], or `null` where the model describes none. */
 internal fun LogicalQuerySchema.valueAt(path: String): QueryValueSchema? =
     if (QueryField.isPath(path)) value(QueryField(path).toPathTemplate()) else null
+
+/** Whether this value, or any alternative of a union, carries a static schema [QueryValueSchema.maskRule]. */
+internal fun QueryValueSchema.hasStaticMask(): Boolean =
+    maskRule != null || (kind == QueryValueKind.UNION && alternatives.any { it.hasStaticMask() })
 
 /** The static protection verdict at the canonical [path] (strictest across union alternatives). */
 internal fun LogicalQuerySchema.staticVerdict(path: String): ColumnVerdict {

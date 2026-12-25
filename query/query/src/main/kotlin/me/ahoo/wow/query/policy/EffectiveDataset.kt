@@ -68,7 +68,8 @@ class EffectiveDataset private constructor(
     val decision: DatasetPolicyDecision,
     private val definition: LogicalQuerySchema?,
     private val verdicts: Map<String, ColumnVerdict>,
-    private val shaped: Set<String>,
+    private val wholeShaped: Set<String>,
+    private val stringShaped: Set<String>,
     private val deniedKeys: Set<String>,
     val denied: DeniedColumns,
     val protectsPosition: Boolean,
@@ -79,17 +80,6 @@ class EffectiveDataset private constructor(
         get() = verdicts.keys
 
     private fun canonicalPath(path: String): String = definition?.canonicalPath(path) ?: path
-
-    /** The effective [ColumnVerdict] for [column], joining its static schema verdict with all policy entries at or above it. */
-    fun verdictOf(column: String): ColumnVerdict {
-        val canonical = canonicalPath(column)
-        val static = definition?.staticVerdict(canonical) ?: ColumnVerdict.PLAIN
-        if (verdicts.isEmpty()) return static
-        return verdicts.entries
-            .filter { (key, _) -> canonical == key || canonical.startsWith("$key.") }
-            .map { it.value }
-            .fold(static, ColumnVerdict::join)
-    }
 
     /** Whether k-anonymity hides small groups for this caller. */
     val hidesGroups: Boolean
@@ -130,8 +120,8 @@ class EffectiveDataset private constructor(
 
     /**
      * Rejects client queries referencing `DENY` columns (anywhere, including projection) or comparing/sorting/
-     * aggregating/searching `REDACT` columns (or newly `MASK`ed columns that are not statically declared as
-     * comparable), resolving declared field aliases and nested sub-paths before matching.
+     * aggregating/searching `REDACT` or `MASK` columns, resolving declared field aliases and nested sub-paths before
+     * matching.
      */
     @Suppress("ThrowsCount")
     fun validateQuery(query: Any) {
@@ -176,11 +166,15 @@ class EffectiveDataset private constructor(
             when (verdict.shown) {
                 ColumnVerdict.Shown.ABSENT -> record.at(column) { holder, name -> holder.remove(name) }
                 ColumnVerdict.Shown.NULLED -> record.at(column) { holder, name -> holder.putNull(name) }
-                ColumnVerdict.Shown.MASKED -> if (column !in shaped) {
+                ColumnVerdict.Shown.MASKED -> if (column !in wholeShaped) {
                     record.at(column) { holder, name ->
                         val current = holder[name]
                         if (!current.isNull) {
-                            if (current.isString) holder.put(name, MASKED_LITERAL) else holder.putNull(name)
+                            if (current.isString) {
+                                if (column !in stringShaped) holder.put(name, MASKED_LITERAL)
+                            } else {
+                                holder.putNull(name)
+                            }
                         }
                     }
                 }
@@ -353,7 +347,8 @@ class EffectiveDataset private constructor(
                 decision = DatasetPolicyDecision.ALLOW,
                 definition = definition,
                 verdicts = emptyMap(),
-                shaped = emptySet(),
+                wholeShaped = emptySet(),
+                stringShaped = emptySet(),
                 deniedKeys = emptySet(),
                 denied = DeniedColumns.NONE,
                 protectsPosition = false,
@@ -378,7 +373,8 @@ class EffectiveDataset private constructor(
                     decision = decision,
                     definition = definition,
                     verdicts = emptyMap(),
-                    shaped = emptySet(),
+                    wholeShaped = emptySet(),
+                    stringShaped = emptySet(),
                     deniedKeys = emptySet(),
                     denied = DeniedColumns.NONE,
                     protectsPosition = false,
@@ -390,7 +386,8 @@ class EffectiveDataset private constructor(
                 decision.columnActions.entries.first { it.value != ColumnAction.ALLOW }.key,
             )
             val verdicts = linkedMapOf<String, ColumnVerdict>()
-            val shaped = linkedSetOf<String>()
+            val wholeShaped = linkedSetOf<String>()
+            val stringShaped = linkedSetOf<String>()
             decision.columnActions.forEach { (column, action) ->
                 if (action == ColumnAction.ALLOW) return@forEach
                 val path = active.columnOf(column) ?: throw unresolved(dataset, column)
@@ -399,7 +396,8 @@ class EffectiveDataset private constructor(
                 val textValued = value?.textValued == true || static.shown == ColumnVerdict.Shown.MASKED
                 val joined = static join ColumnVerdict.fromDynamic(action, textValued)
                 verdicts[path] = verdicts[path]?.join(joined) ?: joined
-                if (value?.maskRule != null) shaped += path
+                if (value?.maskRule != null) wholeShaped += path
+                if (value?.hasStaticMask() == true) stringShaped += path
             }
             val deniedKeys = verdicts.filterValues { !it.projectable }.keys
             val nonComparable = verdicts.keys
@@ -415,7 +413,8 @@ class EffectiveDataset private constructor(
                 decision = decision,
                 definition = active,
                 verdicts = verdicts,
-                shaped = shaped,
+                wholeShaped = wholeShaped,
+                stringShaped = stringShaped,
                 deniedKeys = deniedKeys,
                 denied = denied,
                 protectsPosition = protectsPosition,

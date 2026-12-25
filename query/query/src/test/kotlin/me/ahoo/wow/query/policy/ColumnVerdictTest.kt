@@ -210,14 +210,11 @@ class ColumnVerdictTest {
         ColumnVerdict.fromDynamic(ColumnAction.MASK, textValued = false).assert().isEqualTo(ColumnVerdict.NULLED)
 
         val ds = typedDataset()
-        EffectiveDataset.unrestricted(ds).verdictOf("amount").assert().isEqualTo(ColumnVerdict.PLAIN)
-        val effective = EffectiveDataset.of(
-            ds,
-            DatasetPolicyDecision.of(columnActions = mapOf("secret" to ColumnAction.ALLOW)),
-            ds.declaredDefinition(),
-        )
-        effective.verdictOf("secret").assert().isEqualTo(ColumnVerdict.MASKED)
-        effective.verdictOf("name").assert().isEqualTo(ColumnVerdict.PLAIN)
+        val def = ds.declaredDefinition()!!
+        def.staticVerdict("amount").assert().isEqualTo(ColumnVerdict.PLAIN)
+        def.staticVerdict("secret").assert().isEqualTo(ColumnVerdict.MASKED)
+        def.staticVerdict("name").assert().isEqualTo(ColumnVerdict.PLAIN)
+        EffectiveDataset.unrestricted(ds).applyRecords(emptyList()).assert().isEmpty()
         // Static CONFIDENTIAL comparisons are refused by admission even under dynamic ALLOW.
         val storage = InMemoryDatasetStorage().apply { put("typed", emptyList()) }
         val engine = QueryEngine.Builder(Manifest())
@@ -306,8 +303,15 @@ class ColumnVerdictTest {
             ),
             definition,
         )
-        openAndMasked.verdictOf("extra.child").assert().isEqualTo(ColumnVerdict.NULLED)
-        openAndMasked.verdictOf("union_masked").assert().isEqualTo(ColumnVerdict.MASKED)
+        val strRow = openAndMasked.applyRecord(
+            WowJson.mapper.readTree("""{"extra":{"child":"v"},"union_masked":"*******8000"}""") as ObjectNode,
+        )
+        strRow["extra"]["child"].isNull.assert().isTrue()
+        strRow["union_masked"].asString().assert().isEqualTo("*******8000")
+        val intRow = openAndMasked.applyRecord(
+            WowJson.mapper.readTree("""{"union_masked":42}""") as ObjectNode,
+        )
+        intRow["union_masked"].isNull.assert().isTrue()
 
         // Non-dataset system filters and MatchNoneFilter pass without error against denied columns.
         val effective = EffectiveDataset.of(
@@ -338,11 +342,6 @@ class ColumnVerdictTest {
             ),
         )
         val effective = EffectiveDataset.of(ds, maskedAll, ds.declaredDefinition())
-        effective.verdictOf("name").assert().isEqualTo(ColumnVerdict.MASKED)
-        listOf("amount", "rate", "active", "tags", "meta", "untyped").forEach { col ->
-            effective.verdictOf(col).assert().describedAs(col).isEqualTo(ColumnVerdict.NULLED)
-        }
-
         val row = WowJson.mapper.readTree(
             """{"tenant_id":"t1","id":"1","name":"Alice","amount":42,"rate":1.25,"active":true,""" +
                 """"tags":["vip"],"meta":{"tier":"gold"},"untyped":99,"secret":"masked-by-schema"}""",

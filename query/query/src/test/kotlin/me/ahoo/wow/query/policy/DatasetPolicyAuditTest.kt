@@ -167,8 +167,8 @@ class DatasetPolicyAuditTest {
     }
 
     @Test
-    fun `a value the policy keeps back below an object that does not declare it is named too`(): Unit = runTest {
-        val within = listOf("doc.secret", "docs.secret", "address.door")
+    fun `a value the policy keeps back below a free object is named too`(): Unit = runTest {
+        val within = listOf("doc.secret", "docs.secret")
         listOf(ColumnAction.MASK, ColumnAction.REDACT, ColumnAction.DENY).forEach { action ->
             val gateway = gateway(within.associateWith { action })
             suspend fun named(projection: Projection = Projection.ALL) =
@@ -177,14 +177,14 @@ class DatasetPolicyAuditTest {
             named(Projection(include = listOf(QueryField("doc"), QueryField("address.city")))).assert()
                 .describedAs("$action").containsExactly("doc.secret")
             named(Projection(exclude = listOf(QueryField("doc"), QueryField("docs")))).assert()
-                .describedAs("$action").containsExactlyInAnyOrder("phone", "address.door")
+                .describedAs("$action").containsExactly("phone")
         }
     }
 
     @Test
     fun `a restricted column the dataset does not have refuses the read and names no field in the audit`(): Unit =
         runTest {
-            val absent = listOf("salary", "not a path", "salary.base", "region.name", "lines.sku.code")
+            val absent = listOf("salary", "not a path", "salary.base", "region.name", "lines.sku.code", "address.door")
             absent.forEach { column ->
                 val gateway = gateway(mapOf(column to ColumnAction.DENY))
                 masked {

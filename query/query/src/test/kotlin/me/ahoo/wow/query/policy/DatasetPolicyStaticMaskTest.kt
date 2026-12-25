@@ -97,6 +97,19 @@ class DatasetPolicyStaticMaskTest {
                     ),
                 ),
             ),
+            QueryField("contact") to QueryFieldDeclaration(
+                alternatives = DeclarationValue.Set(
+                    listOf(
+                        QueryFieldDeclaration(
+                            valueTypes = DeclarationValue.Set(setOf(QueryValueType.STRING)),
+                            maskRule = DeclarationValue.Set(
+                                MaskRule(SensitivityLevel.DISPLAY, QueryMask.Keep.of(suffix = 4)),
+                            ),
+                        ),
+                        QueryFieldDeclaration(valueTypes = DeclarationValue.Set(setOf(QueryValueType.INTEGER))),
+                    ),
+                ),
+            ),
         ),
     )
 
@@ -115,9 +128,13 @@ class DatasetPolicyStaticMaskTest {
         displayComparable: Boolean = false,
     ): DatasetQueryGateway {
         val storage = InMemoryDatasetStorage().apply {
-            val row = """{"tenant_id":"t1","id":"c1","phone":"13800138000","ssn":"123-45-6789",""" +
-                """"bean_phone":"13900139000","bean_ssn":"987-65-4321","profile":{"ssn":"555-66-7777"}}"""
-            put("customers", listOf(WowJson.mapper.readTree(row) as ObjectNode))
+            val row1 = """{"tenant_id":"t1","id":"c1","phone":"13800138000","ssn":"123-45-6789",""" +
+                """"bean_phone":"13900139000","bean_ssn":"987-65-4321","profile":{"ssn":"555-66-7777"},""" +
+                """"contact":"13700137000"}"""
+            val row2 = """{"tenant_id":"t1","id":"c2","phone":"13800138000","ssn":"123-45-6789",""" +
+                """"bean_phone":"13900139000","bean_ssn":"987-65-4321","profile":{"ssn":"555-66-7777"},""" +
+                """"contact":42}"""
+            put("customers", listOf(row1, row2).map { WowJson.mapper.readTree(it) as ObjectNode })
         }
         return QueryEngine.Builder(Manifest())
             .datasets(QueryDatasets(listOf(dataset)), storage)
@@ -136,12 +153,13 @@ class DatasetPolicyStaticMaskTest {
                     columnActions = mapOf(
                         "phone" to ColumnAction.MASK,
                         "bean_phone" to ColumnAction.MASK,
+                        "contact" to ColumnAction.MASK,
                     ),
                 )
             },
             displayComparable = true,
         )
-        listOf("phone", "bean_phone").forEach { col ->
+        listOf("phone", "bean_phone", "contact").forEach { col ->
             val field = QueryField(col)
             assertThrows<ReadDeniedException>("startsWith $col") {
                 gw.list(ListQuery(StartsWithFilter(field, "13")), ann).toList()
@@ -153,9 +171,12 @@ class DatasetPolicyStaticMaskTest {
                 gw.list(ListQuery(MatchAllFilter, sort = listOf(Sort(field, Sort.Direction.ASC))), ann).toList()
             }
         }
-        val row = gw.list(ListQuery(MatchAllFilter), ann).toList().single()
-        row["phone"].asString().assert().isEqualTo("*******8000")
-        row["bean_phone"].asString().assert().isEqualTo("*******9000")
+        val rows = gw.list(ListQuery(MatchAllFilter), ann).toList().associateBy { it["id"].asString() }
+        rows.getValue("c1")["phone"].asString().assert().isEqualTo("*******8000")
+        rows.getValue("c1")["bean_phone"].asString().assert().isEqualTo("*******9000")
+        // Union with a statically masked string alternative keeps its static shape on strings and nulls non-strings.
+        rows.getValue("c1")["contact"].asString().assert().isEqualTo("*******7000")
+        rows.getValue("c2")["contact"].isNull.assert().isTrue()
     }
 
     private fun confidentialGateway(action: ColumnAction): DatasetQueryGateway = gateway(
@@ -180,21 +201,21 @@ class DatasetPolicyStaticMaskTest {
 
             // No resolver, resolver ALLOW, action ALLOW, and action MASK all return the exact declared mask.
             listOf(noResolver, allowResolver, explicitAllow, dynamicMask).forEach { gw ->
-                val row = gw.list(ListQuery(MatchAllFilter), ann).toList().single()
+                val row = gw.list(ListQuery(EqualFilter(QueryField("id"), "c1")), ann).toList().single()
                 row["ssn"].asString().assert().isEqualTo("***********")
                 row["profile"]["ssn"].asString().assert().isEqualTo("***********")
                 row["bean_ssn"].asString().assert().isEqualTo("***********")
             }
 
             // Explicit REDACT nulls all three; explicit DENY omits all three.
-            val redacted = confidentialGateway(
-                ColumnAction.REDACT
-            ).list(ListQuery(MatchAllFilter), ann).toList().single()
+            val redacted = confidentialGateway(ColumnAction.REDACT)
+                .list(ListQuery(EqualFilter(QueryField("id"), "c1")), ann).toList().single()
             redacted["ssn"].isNull.assert().isTrue()
             redacted["profile"]["ssn"].isNull.assert().isTrue()
             redacted["bean_ssn"].isNull.assert().isTrue()
 
-            val denied = confidentialGateway(ColumnAction.DENY).list(ListQuery(MatchAllFilter), ann).toList().single()
+            val denied = confidentialGateway(ColumnAction.DENY)
+                .list(ListQuery(EqualFilter(QueryField("id"), "c1")), ann).toList().single()
             denied.has("ssn").assert().isFalse()
             denied["profile"].has("ssn").assert().isFalse()
             denied.has("bean_ssn").assert().isFalse()
