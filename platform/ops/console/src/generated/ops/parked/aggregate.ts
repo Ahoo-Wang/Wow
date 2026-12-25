@@ -37,6 +37,8 @@ export const ParkedAggregate = {
     MISMATCHED: 'ops.parked.mismatched',
     /** 409: The entry is resolved: nothing is parked to act on. */
     RESOLVED: 'ops.parked.resolved',
+    /** 409: The entry can only be skipped: what was parked cannot be handled again. */
+    SKIP_ONLY: 'ops.parked.skip-only',
     /** 409: The action names a parking the entry no longer records: it was parked again since; read it again. */
     STALE: 'ops.parked.stale',
   },

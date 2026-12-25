@@ -69,6 +69,7 @@ abstract class OpsContract {
         subscription: String = SAGA,
         failedAt: Long = FAILED_AT,
         reason: String = "The gateway is unreachable.",
+        skipOnly: Boolean = false,
     ): ParkedEntry = WowJson.mapper.convertValue(
         // A ledger entry is a wire record whose constructor is Wow's own (decision D216): read it from its JSON.
         mapOf(
@@ -78,6 +79,7 @@ abstract class OpsContract {
             "aggregate" to EntryAggregate(context, "payment", Caller.DEFAULT_TENANT, id),
             "fromVersion" to 2,
             "fromPosition" to null,
+            "skipOnly" to skipOnly,
             "reason" to reason,
             "failedAt" to failedAt,
             "retries" to 3,
@@ -267,6 +269,29 @@ abstract class OpsContract {
             .assertProblem(BAD_REQUEST, FrameworkCodes.COMMAND_MALFORMED)
         state(id)!!["requested"]?.takeUnless { it.isNull }.assert().isNull()
         // Then a skip that names it: the one command the owning context receives is that skip.
+        ops.post("/ops/parked/$id/skip", """{"failedAt":$FAILED_AT}""", Who.OPERATOR).assertOk()
+        eventually("the skip sent to $context") { ops.ledgerCommands(context).isNotEmpty() }
+        ops.ledgerCommands(context).map { it.type }.assert().containsExactly(Ledger.SKIP_PARKED)
+    }
+
+    @Test
+    fun `a skip-only entry should refuse retry with 409 while taking skip`() {
+        val context = context()
+        val id = ops.publish(
+            entry(
+                context,
+                "p-skip",
+                status = ParkedStatus.UNRECOVERABLE,
+                reason = "Partition 0 no longer retains offset 7.",
+                skipOnly = true,
+            ),
+        )
+        eventually("$id recorded") { state(id) != null }
+
+        ops.post("/ops/parked/$id/retry", """{"failedAt":$FAILED_AT}""", Who.OPERATOR)
+            .assertProblem(CONFLICT, ParkedRejections.SKIP_ONLY)
+        state(id)!!["requested"]?.takeUnless { it.isNull }.assert().isNull()
+
         ops.post("/ops/parked/$id/skip", """{"failedAt":$FAILED_AT}""", Who.OPERATOR).assertOk()
         eventually("the skip sent to $context") { ops.ledgerCommands(context).isNotEmpty() }
         ops.ledgerCommands(context).map { it.type }.assert().containsExactly(Ledger.SKIP_PARKED)

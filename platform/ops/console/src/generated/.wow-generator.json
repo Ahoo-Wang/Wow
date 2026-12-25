@@ -3,10 +3,10 @@
   "files": {
     "index.ts": "2c05d9d9d9b5b1c837df82b64fb5c87ee5695e2a6fbdd0aca4d4a67331653e06",
     "ops/client.ts": "8b7f01f3c4b40205852f3068dccdf7d2e14f0e4e46dcf7b238511be0a9f8bdcb",
-    "ops/contract.ts": "7ade9c962e177a37b7335d5322aee04a0c1448dc2efbc39b9e781bd72b9bdda1",
+    "ops/contract.ts": "8ebe7fcb2907df965de45473756946a79515b2114db5e96ae353c5af3e3d1505",
     "ops/index.ts": "a0285f61f6bc9efabc1a08c53e458ebf38ba88954214a1d57fc0f47d29fea687",
     "ops/manifest.ts": "a6bb62d9257654e6f8f7aa374870bc54adf952b94c8d56b9139fcbfae8f7d5cc",
-    "ops/parked/aggregate.ts": "d346e0d408494cc00992a65c6192ecb2c1a9c0f579db73fb26e6ae9327caae7d",
+    "ops/parked/aggregate.ts": "fb014549b092e5a8dbf5e2e92efa57c935d42b6c1b2536632f115f93ed170774",
     "ops/parked/commandClient.ts": "ae3fd09729e997aa7e830e1f5a69b29dd855eece70b27e7ca18cf10722953f5b",
     "ops/parked/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "ops/parked/queryClient.ts": "39125bcd66972b94554a48ec77588bb58475fa6ce95ce7f6bf0e8df0e4c562ff",

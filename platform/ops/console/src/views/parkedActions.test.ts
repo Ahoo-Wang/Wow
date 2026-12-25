@@ -102,6 +102,59 @@ describe("the operator's actions", () => {
     ]);
   });
 
+  it("turns off Retry alone on a skip-only entry, while a resolved skip-only entry still says resolved (#10658)", () => {
+    const skipOnlyRow = {
+      key: "skip-only",
+      data: {
+        aggregateId: "skip-only",
+        state: {
+          status: "unrecoverable",
+          recoverable: "unknown",
+          skipOnly: true,
+          failedAt: "1760000000000",
+        },
+      },
+    } as RecordRow;
+    const resolvedSkipOnly = {
+      key: "resolved-skip-only",
+      data: {
+        aggregateId: "resolved-skip-only",
+        state: {
+          status: "resolved",
+          recoverable: "unknown",
+          skipOnly: true,
+          failedAt: "1760000000000",
+        },
+      },
+    } as RecordRow;
+    const harness = actionHarness(parkedActions(commands(), () => true), [
+      ...ROWS,
+      skipOnlyRow,
+      resolvedSkipOnly,
+    ]);
+    expect(harness.state("retry", "skip-only")).toMatchObject({
+      available: false,
+      reason: text("parkedActions.skipOnly"),
+    });
+    expect(harness.state("skip", "skip-only").available).toBe(true);
+    expect(
+      harness.state("markRecoverable", "skip-only", {
+        recoverable: "recoverable",
+      }).available,
+    ).toBe(true);
+    expect(harness.state("applyRetrySpec", "skip-only").available).toBe(true);
+    expect(harness.state("retry", "resolved-skip-only")).toMatchObject({
+      available: false,
+      reason: text("parkedActions.resolved"),
+    });
+    expect(harness.bulk("retry", ["exhausted", "skip-only"]).able).toEqual([
+      "exhausted",
+    ]);
+    expect(parked.record?.rowFields).toEqual(
+      expect.arrayContaining(["state.skipOnly", "state.errorType"]),
+    );
+  });
+
   it("skip only a parking the row shows, which the skip names", async () => {
     const unnamed = {
       key: "unnamed",
