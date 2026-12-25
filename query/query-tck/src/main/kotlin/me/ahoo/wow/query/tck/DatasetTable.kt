@@ -41,9 +41,10 @@ class DatasetColumn @InternalWowApi constructor(val name: String, val type: Type
 
 /**
  * A table the spec loads: its columns and rows, each value a `String`, `Long`, `Double` (a `NaN` and the infinities
- * included), `BigDecimal`, `Boolean`, `Instant`, a `List` of strings or `null` as its column's type says. A row without
- * a column's key leaves the value missing; a table stores it as its storage stores a missing value (NULL, or an empty
- * array).
+ * included), `BigDecimal`, `Boolean`, `Instant` (`Instant.MAX` and `Instant.MIN` standing for positive and negative
+ * infinity when the backend sets [DatasetQueryFixtures.storesInfiniteTimes]), a `List` of strings or `null` as its
+ * column's type says. A row without a column's key leaves the value missing; a table stores it as its storage stores
+ * a missing value (NULL, or an empty array).
  */
 @WowSpi
 @Poko

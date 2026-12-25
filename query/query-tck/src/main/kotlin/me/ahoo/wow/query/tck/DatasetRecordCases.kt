@@ -74,6 +74,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
+import java.time.Instant
 
 /**
  * The record cases of the dataset contract: the semantics matrix, records, the tenant column, single, offset and
@@ -531,17 +532,24 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
         Unit
     }
 
-    /** A cursor and a stream by `score` give each record of [table], whose rows are in its order, once. */
-    private suspend fun givesEachOnce(table: DatasetTable) {
+    /** A PostgreSQL date or time column can hold `-infinity` and `infinity`; a cursor and a stream walk past them (#10810). */
+    @Test
+    fun `a cursor and a stream by a date give each record once when the column holds infinity`() = blocking {
+        Assumptions.assumeTrue(storesInfiniteTimes, "Backend does not store infinite times.")
+        givesEachOnce(INFINITE_DATES, CREATED_AT)
+    }
+
+    /** A cursor and a stream by [field] give each record of [table], whose rows are in its order, once. */
+    private suspend fun givesEachOnce(table: DatasetTable, field: QueryField<*> = SCORE) {
         val target = target(table)
         assumeSupported(target.schema.storage.paging.keyset, "storage.paging.keyset", "keyset pages")
         val ascending = table.rows.map { it.getValue(ID) }
         val read = Sort.Direction.entries.associateWith { direction ->
-            val query = QueryAdmission.Trusted.cursor(byScore(MatchAllFilter, direction), target.schema)
+            val query = QueryAdmission.Trusted.cursor(byField(field, MatchAllFilter, direction), target.schema)
             // Limited, as a stream that repeats a record never ends.
             val stream = target.backend.chunks(query, limit = MAX_LIST).toList()
             mapOf(
-                "cursor" to walk(Sort(SCORE, direction), target, size = 1),
+                "cursor" to walk(Sort(field, direction), target, size = 1),
                 "stream" to stream.map { it.record.path(ID).stringValue() },
             )
         }
@@ -697,10 +705,18 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
         return target.backend.chunks(query).toList().map { it.record }
     }
 
-    private fun byScore(filter: FilterExpression, direction: Sort.Direction, cursor: String? = null) = CursorQuery(
+    private fun byScore(filter: FilterExpression, direction: Sort.Direction, cursor: String? = null) =
+        byField(SCORE, filter, direction, cursor)
+
+    private fun byField(
+        field: QueryField<*>,
+        filter: FilterExpression,
+        direction: Sort.Direction,
+        cursor: String? = null,
+    ) = CursorQuery(
         filter,
         projection = Projection(include = listOf(QueryField(ID))),
-        sort = listOf(Sort(SCORE, direction)),
+        sort = listOf(Sort(field, direction)),
         size = 1,
         cursor = cursor,
     )
@@ -757,6 +773,23 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
 
         /** 32-bit floats whose short text is not the double they compare as. */
         val SINGLES = scores("singles", DatasetColumn.Type.FLOAT32, 0.1, 0.7, 12.0 / 7)
+
+        /** Negative infinities, a finite instant and positive infinities in ascending sort order (#10810). */
+        val INFINITE_DATES = DatasetTable(
+            name = "infinite_dates",
+            columns = listOf(
+                DatasetColumn(ID, DatasetColumn.Type.STRING),
+                DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
+                DatasetColumn(CREATED_AT.path, DatasetColumn.Type.DATE),
+            ),
+            rows = listOf(
+                "a1" to Instant.MIN,
+                "a2" to Instant.MIN,
+                "f1" to Instant.parse("2025-01-01T00:00:00Z"),
+                "z1" to Instant.MAX,
+                "z2" to Instant.MAX,
+            ).map { (id, at) -> mapOf(ID to id, TENANT_COLUMN.path to "t1", CREATED_AT.path to at) },
+        )
 
         /** 64-bit floats whose text a storage may read as the double beside. */
         val DOUBLES = scores("doubles", DatasetColumn.Type.FLOAT, 1.14, 20.0 / 7)

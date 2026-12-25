@@ -110,6 +110,12 @@ abstract class DatasetQueryFixtures internal constructor() {
      */
     protected open val matrixColumn: String = javaClass.simpleName
 
+    /**
+     * Whether a date column can hold infinite times (`infinity` and `-infinity`): when `true`, [createTable] stores
+     * [Instant.MAX] and [Instant.MIN] as them, and the infinite-time cursor and stream case runs.
+     */
+    protected open val storesInfiniteTimes: Boolean = false
+
     /** A dataset's backend with the schema its Catalog compiled. */
     protected class Target @InternalWowApi constructor(
         val dataset: QueryDataset,

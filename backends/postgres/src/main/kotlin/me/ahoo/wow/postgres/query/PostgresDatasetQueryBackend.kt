@@ -42,6 +42,7 @@ import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
+import me.ahoo.wow.query.backend.parseIsoInstantOrNull
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.query.error.QueryExecutionException
@@ -63,6 +64,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.sql.DataSource
@@ -476,8 +478,18 @@ internal class PostgresDatasetQueryBackend(
         }
 
         private fun bindPosition(column: PostgresDatasetColumn, value: Any): String {
-            if (column.temporal && value !is String) throw QueryViolation.InvalidCursor.rejection()
-            return filters.bindScalar(column, value)
+            if (!column.temporal) return filters.bindScalar(column, value)
+            return when (value) {
+                INFINITY -> parameters.bind(SqlParameter.TimestampTz(OffsetDateTime.MAX))
+                NEGATIVE_INFINITY -> parameters.bind(SqlParameter.TimestampTz(OffsetDateTime.MIN))
+                is String -> {
+                    val instant = parseIsoInstantOrNull(value)?.truncatedTo(ChronoUnit.MICROS)
+                        ?.takeIf { it in MIN_FINITE_POSITION..MAX_FINITE_POSITION }
+                        ?: throw QueryViolation.InvalidCursor.rejection()
+                    parameters.bind(SqlParameter.TimestampTz(OffsetDateTime.ofInstant(instant, ZoneOffset.UTC)))
+                }
+                else -> throw QueryViolation.InvalidCursor.rejection()
+            }
         }
 
         private fun selectedColumns(projection: Projection): List<String> {
@@ -488,6 +500,14 @@ internal class PostgresDatasetQueryBackend(
 
     internal companion object {
         const val PAGINATION = "pagination"
+        const val INFINITY = "infinity"
+        const val NEGATIVE_INFINITY = "-infinity"
+
+        // pgjdbc sends any finite OffsetDateTime before 4713-01-01 BC (ISO -4712-01-01) as "-infinity", and
+        // PostgreSQL timestamptz ends at 294276-12-31 23:59:59.999999 UTC.
+        val MIN_FINITE_POSITION: Instant = OffsetDateTime.of(-4712, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC).toInstant()
+        val MAX_FINITE_POSITION: Instant =
+            OffsetDateTime.of(294_276, 12, 31, 23, 59, 59, 999_999_000, ZoneOffset.UTC).toInstant()
         val nodes: JsonNodeFactory = JsonNodeFactory.instance
 
         fun readColumn(row: ResultSet, column: PostgresDatasetColumn): JsonNode = when (column.family) {
@@ -505,7 +525,7 @@ internal class PostgresDatasetQueryBackend(
 
         fun readPosition(row: ResultSet, alias: String, column: PostgresDatasetColumn): Any? {
             if (column.temporal) {
-                return row.getObject(alias, OffsetDateTime::class.java)?.toInstant()?.toString()
+                return row.getObject(alias, OffsetDateTime::class.java)?.let { timePosition(column, it) }
             }
             return when (val value = row.getObject(alias)) {
                 null, is String, is Boolean, is BigDecimal -> value
@@ -518,6 +538,18 @@ internal class PostgresDatasetQueryBackend(
                     "A sort value of type [${value.javaClass.simpleName}] has no cursor position.",
                 )
             }
+        }
+
+        private fun timePosition(column: PostgresDatasetColumn, time: OffsetDateTime): String = when (time) {
+            OffsetDateTime.MAX -> INFINITY
+            OffsetDateTime.MIN -> NEGATIVE_INFINITY
+            else -> time.toInstant().also { instant ->
+                if (instant < MIN_FINITE_POSITION) {
+                    throw QueryExecutionException(
+                        "Query result [${column.name}] is before the earliest timestamp the driver can bind.",
+                    )
+                }
+            }.toString()
         }
 
         @Suppress("CyclomaticComplexMethod")

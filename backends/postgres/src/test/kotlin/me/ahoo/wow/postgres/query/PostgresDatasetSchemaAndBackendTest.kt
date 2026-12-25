@@ -505,4 +505,104 @@ class PostgresDatasetSchemaAndBackendTest {
             }
             Unit
         }
+
+    @Test
+    fun `readPosition maps infinite OffsetDateTime values to infinity and -infinity`() {
+        val tsCol = PostgresDatasetColumn("utc_ts", "timestamptz", NULLABLE)
+        val rs = mockk<ResultSet>(relaxed = true) {
+            every { getObject("p_max", OffsetDateTime::class.java) } returns OffsetDateTime.MAX
+            every { getObject("p_min", OffsetDateTime::class.java) } returns OffsetDateTime.MIN
+            every { getObject("p_null", OffsetDateTime::class.java) } returns null
+            every { getObject("p_ts", OffsetDateTime::class.java) } returns
+                OffsetDateTime.ofInstant(Instant.EPOCH, ZoneOffset.UTC)
+            every { getObject("p_bc", OffsetDateTime::class.java) } returns
+                OffsetDateTime.of(-4713, 12, 1, 0, 0, 0, 0, ZoneOffset.UTC)
+        }
+        PostgresDatasetQueryBackend.readPosition(rs, "p_max", tsCol).assert().isEqualTo("infinity")
+        PostgresDatasetQueryBackend.readPosition(rs, "p_min", tsCol).assert().isEqualTo("-infinity")
+        PostgresDatasetQueryBackend.readPosition(rs, "p_null", tsCol).assert().isNull()
+        PostgresDatasetQueryBackend.readPosition(rs, "p_ts", tsCol).assert().isEqualTo("1970-01-01T00:00:00Z")
+        assertThrows<QueryExecutionException> {
+            PostgresDatasetQueryBackend.readPosition(rs, "p_bc", tsCol)
+        }.message.assert().isEqualTo("Query result [utc_ts] is before the earliest timestamp the driver can bind.")
+    }
+
+    @Test
+    fun `temporal cursor positions bind infinity, -infinity and reject malformed tokens`() = runBlocking {
+        val boundObjects = mutableListOf<Any?>()
+        val (backend, cursor) = temporalCursorFixture(boundObjects)
+        val finite = Instant.parse("2025-01-01T00:00:00Z")
+        mapOf(
+            "infinity" to OffsetDateTime.MAX,
+            "-infinity" to OffsetDateTime.MIN,
+            finite.toString() to OffsetDateTime.ofInstant(finite, ZoneOffset.UTC),
+        ).forEach { (position, expected) ->
+            boundObjects.clear()
+            backend.page(cursor, PageWindow.Keyset(CursorPosition(listOf(position, "t1", "id1")), 1))
+            boundObjects.assert().containsOnly(expected)
+        }
+        val invalid = listOf<Any>(
+            "",
+            "Infinity",
+            "-Infinity",
+            "+1000000000-01-01T17:59:59.999999999Z",
+            "+999999999-12-31T23:59:59-18:00",
+            "+294277-01-01T00:00:00Z",
+            "-4713-12-31T23:59:59Z",
+            "-999999999-01-01T00:00:00Z",
+            "not-a-date",
+            123L,
+        )
+        invalid.forEach {
+            assertThrows<QueryRequestException> {
+                backend.page(cursor, PageWindow.Keyset(CursorPosition(listOf(it, "t1", "id1")), 1))
+            }.violation.assert().isEqualTo(me.ahoo.wow.query.schema.QueryViolation.InvalidCursor)
+        }
+        Unit
+    }
+
+    private suspend fun temporalCursorFixture(
+        boundObjects: MutableList<Any?>,
+    ): Pair<PostgresDatasetQueryBackend, me.ahoo.wow.query.admission.AdmittedQuery<me.ahoo.wow.api.query.CursorQuery>> {
+        val emptyRs = mockk<ResultSet>(relaxed = true) { every { next() } returns false }
+        val prepared = mockk<PreparedStatement>(relaxed = true) {
+            every { setObject(any<Int>(), any()) } answers { boundObjects += secondArg<Any?>() }
+            every { moreResults } returns true
+            every { resultSet } returns emptyRs
+        }
+        val connection = mockk<Connection>(relaxed = true) {
+            every { autoCommit } returns true
+            every { prepareStatement(any()) } returns prepared
+        }
+        val table = PostgresDatasetTable(
+            "public",
+            "temporal_inf",
+            listOf("id" to "text", "tenant_id" to "text", "utc_ts" to "timestamptz")
+                .map { (name, type) -> PostgresDatasetColumn(name, type, NOT_NULL) },
+        )
+        val ds = QueryDataset.of(AggregateType("shop", "temporal_inf")) {
+            tenant("tenant_id")
+            identity("id")
+            storage(WowJson.mapper.createObjectNode().put("table", "public.temporal_inf"))
+            listOf("id", "tenant_id").forEach { field(it) { types(QueryValueType.STRING) } }
+            field("utc_ts") {
+                types(QueryValueType.STRING)
+                semantic(me.ahoo.wow.query.schema.Temporal.Date)
+            }
+        }
+        val backend = PostgresDatasetQueryBackend(
+            ds,
+            PostgresDatasetStorage("public", "temporal_inf"),
+            mockk<DataSource> { every { this@mockk.connection } returns connection },
+            PostgresDatasetOptions(),
+            PostgresDatasetTableMetadata(Duration.ofMinutes(1)) { table },
+            Dispatchers.Unconfined,
+        )
+        val sort = listOf(me.ahoo.wow.api.query.Sort(QueryField("utc_ts"), me.ahoo.wow.api.query.Sort.Direction.ASC))
+        val cursor = QueryAdmission.Trusted.cursor(
+            me.ahoo.wow.api.query.CursorQuery(MatchAllFilter, sort = sort, size = 1),
+            compile(ds, table),
+        )
+        return backend to cursor
+    }
 }
