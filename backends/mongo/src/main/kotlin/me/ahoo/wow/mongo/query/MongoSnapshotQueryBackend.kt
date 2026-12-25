@@ -61,6 +61,7 @@ import org.slf4j.LoggerFactory
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
+import java.math.BigDecimal
 import java.time.Duration
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
@@ -356,6 +357,8 @@ class MongoSnapshotQueryBackend internal constructor(
                         nodes.numberNode((value as Number).toLong())
                     is AggregationMetric.Numeric if metric.function == AggregationFunction.SUM ->
                         integerWhenWhole(ExactBson.node(value))
+                    is AggregationMetric.Numeric if metric.function == AggregationFunction.AVG ->
+                        decimalWhenBigInteger(ExactBson.node(value))
                     else -> ExactBson.node(value)
                 },
             )
@@ -363,18 +366,22 @@ class MongoSnapshotQueryBackend internal constructor(
     }
 
     /**
-     * [sum], an integer when it is a decimal of scale 0: [MongoAggregationCompiler] adds whole numbers as decimals, and
-     * a caller in the process reads their sum as a `Long`, which takes no decimal.
+     * [sum], an integer when it is a decimal of scale 0 within 64 bits: [MongoAggregationCompiler] adds whole numbers
+     * as decimals, and a caller in the process reads their sum as a `Long`, which takes no decimal. Whole sums of
+     * scale 0 past 64 bits are already `BigIntegerNode`s from [ExactBson.node].
      */
     private fun integerWhenWhole(sum: JsonNode): JsonNode {
         val whole = sum.takeIf(JsonNode::isBigDecimal)?.decimalValue()?.takeIf { it.scale() == 0 }?.unscaledValue()
         return when {
             whole == null -> sum
             whole.bitLength() < Int.SIZE_BITS -> nodes.numberNode(whole.toInt())
-            whole.bitLength() < Long.SIZE_BITS -> nodes.numberNode(whole.toLong())
-            else -> nodes.numberNode(whole)
+            else -> nodes.numberNode(whole.longValueExact())
         }
     }
+
+    /** Keeps a plain-field `AVG` a decimal node even when its exact value is a whole number past 64 bits (#10813). */
+    private fun decimalWhenBigInteger(node: JsonNode): JsonNode =
+        if (node.isBigInteger) nodes.numberNode(BigDecimal(node.bigIntegerValue())) else node
 
     private fun <T> FindIterable<T>.maxTime(timeout: Duration?) =
         timeout?.let { maxTime(maxTimeMillis(it), TimeUnit.MILLISECONDS) } ?: this

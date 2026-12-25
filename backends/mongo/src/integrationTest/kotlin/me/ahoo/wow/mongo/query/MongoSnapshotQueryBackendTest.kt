@@ -295,6 +295,58 @@ class MongoSnapshotQueryBackendTest : QueryBackendSpec() {
                 .isEqualTo(Large("PAST", BigInteger("9223372036854775808")))
         }
 
+    private data class BigStats(
+        val key: BigInteger,
+        val high: BigInteger,
+        val low: BigInteger,
+        val mean: BigDecimal,
+    )
+
+    @Test
+    fun `typed MAX, MIN, and terms key past 2^63 read into BigInteger while AVG stays a decimal (#10813)`(): Unit =
+        runBlocking {
+            val high = BigInteger("10000000000000000002")
+            val low = BigInteger("10000000000000000000")
+            val mid = BigDecimal("10000000000000000001")
+            val fixture = given(
+                listOf(
+                    snapshot("w1", """{"status":"BIG","quantity":$high,"amount":1}"""),
+                    snapshot("w2", """{"status":"BIG","quantity":$low,"amount":1}"""),
+                ),
+            )
+            val qty = AggregationExpression.Field(QueryField("state.quantity"))
+            val summary = fixture.aggregate(
+                AggregationQuery(
+                    groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
+                    metrics = listOf(
+                        AggregationMetric.Numeric(AggregationFunction.MAX, qty, "high"),
+                        AggregationMetric.Numeric(AggregationFunction.MIN, qty, "low"),
+                        AggregationMetric.Numeric(AggregationFunction.AVG, qty, "mean"),
+                    ),
+                ),
+            ).single()
+            val byKey = fixture.aggregate(
+                AggregationQuery(
+                    groupBy = listOf(AggregationGroup.Terms(QueryField("state.quantity"), "key")),
+                    metrics = listOf(
+                        AggregationMetric.Numeric(AggregationFunction.MAX, qty, "high"),
+                        AggregationMetric.Numeric(AggregationFunction.MIN, qty, "low"),
+                        AggregationMetric.Numeric(AggregationFunction.AVG, qty, "mean"),
+                    ),
+                    sort = listOf(Sort(QueryField("key"), Sort.Direction.ASC)),
+                ),
+            )
+            val mapper = WowJson.mapper
+            mapper.treeToValue(summary.path("high"), BigInteger::class.java).assert().isEqualTo(high)
+            mapper.treeToValue(summary.path("low"), BigInteger::class.java).assert().isEqualTo(low)
+            summary.path("mean").isBigDecimal.assert().isTrue()
+            mapper.treeToValue(summary, Map::class.java)["mean"].assert().isEqualTo(mid)
+            byKey.map { mapper.treeToValue(it, BigStats::class.java) }.assert().containsExactly(
+                BigStats(low, low, low, BigDecimal(low)),
+                BigStats(high, high, high, BigDecimal(high)),
+            )
+        }
+
     private suspend fun assertDriftedGroupOrder(
         fixture: Fixture,
         filter: AggregateIdsFilter,

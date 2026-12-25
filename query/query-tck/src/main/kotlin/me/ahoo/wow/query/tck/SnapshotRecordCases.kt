@@ -40,9 +40,11 @@ import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.query.tck.QueryBackendSpec.Companion.DAY
 import me.ahoo.wow.query.tck.QueryBackendSpec.Companion.OTHER_TENANT
 import me.ahoo.wow.query.tck.QueryBackendSpec.Companion.T0
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
+import java.math.BigInteger
 
 /**
  * The record cases of the snapshot contract: sort, list, single and projection, offset pages and counts. They read only
@@ -165,8 +167,9 @@ abstract class SnapshotRecordCases internal constructor() : SnapshotFilterCases(
 
     @Test
     fun `every read answers a number as it was written, whatever its projection keeps`() = blocking {
-        // A trailing zero, and more digits than a double holds.
-        val state = """{"name":"N","amount":2.50,"lines":[{"sku":"A","price":12345678901234567890.123456789}]}"""
+        // A trailing zero, more digits than a double holds, and whole numbers past 64 bits (#10813).
+        val state = """{"name":"N","amount":2.50,"quantity":10000000000000000002,""" +
+            """"lines":[{"sku":"A","price":12345678901234567890.123456789,"quantity":-9223372036854775809}]}"""
         val fixture = given(listOf(snapshot("n1", state)))
         val paging = fixture.schema.storage.paging
         suspend fun reads(projection: Projection): Map<String, ObjectNode?> = buildMap {
@@ -187,7 +190,14 @@ abstract class SnapshotRecordCases internal constructor() : SnapshotFilterCases(
         listOf(
             Projection(),
             Projection(include = listOf(QueryField("state"))),
-            Projection(include = listOf(AMOUNT, QueryField("state.lines.price"))),
+            Projection(
+                include = listOf(
+                    AMOUNT,
+                    QueryField("state.quantity"),
+                    QueryField("state.lines.price"),
+                    QueryField("state.lines.quantity"),
+                ),
+            ),
             Projection(exclude = listOf(QueryField("state.name"))),
         ).forEach { projection ->
             reads(projection).forEach { (read, record) ->
@@ -195,6 +205,10 @@ abstract class SnapshotRecordCases internal constructor() : SnapshotFilterCases(
                 listOf(stored.path("amount"), stored.path("lines").path(0).path("price")).map { it.decimalValue() }
                     .assert().describedAs("$read, $projection")
                     .containsExactly(BigDecimal("2.50"), BigDecimal("12345678901234567890.123456789"))
+                listOf(stored.path("quantity"), stored.path("lines").path(0).path("quantity"))
+                    .map { WowJson.mapper.treeToValue(it, BigInteger::class.java) }
+                    .assert().describedAs("$read, $projection")
+                    .containsExactly(BigInteger("10000000000000000002"), BigInteger("-9223372036854775809"))
             }
         }
         Unit
