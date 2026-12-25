@@ -69,7 +69,7 @@ Waits follow sagas across services: after a saga's `handled` hop, subsequent hop
 
 ## Retry safely
 
-Attach a unique `Wow-Request-Id` to every command. Retrying with the same id is idempotent—if the command already committed, the server returns the original outcome with `duplicate: true` and the original version, never deciding it twice.
+Attach a unique `Wow-Request-Id` to every command (use printable ASCII `0x20..0x7E` with no space at either end, at most 256 characters, never starting with `wow:`). Retrying with the same id is idempotent—if the command already committed, the server returns the original outcome with `duplicate: true` and the original version, never deciding it twice.
 
 | Response | Meaning & action |
 | --- | --- |

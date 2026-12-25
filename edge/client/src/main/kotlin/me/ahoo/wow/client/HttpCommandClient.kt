@@ -85,8 +85,9 @@ import kotlin.time.Duration.Companion.seconds
  * peer answers 504 at the wait's end, so a peer that has not answered by then never will, and a request sent on a
  * connection to a node that is gone without closing it ends then instead of at the transport's timeout (#6517).
  *
- * Every command carries its request id (`Wow-Request-Id`, the request's or a new one, kept by every retry) and its
- * expected version (`If-Match`). A problem the peer answers is a [CommandRejectedException] when the command was
+ * Every command carries its request id (`Wow-Request-Id`, the request's or a new one, kept by every retry; over HTTP
+ * it must be printable ASCII with no space at either end, else it is refused before anything is sent,
+ * `wow.command.malformed`, #11023) and its expected version (`If-Match`). A problem the peer answers is a [CommandRejectedException] when the command was
  * rejected, a [me.ahoo.wow.api.problem.WowProblemException] otherwise, with the retry of its code; one a retry with the
  * same request id may get past is retried first, as the transport's [RetryPolicy] says (never a 504). A connection that
  * cannot be made is `wow.peer.unavailable` once the retries are spent, one lost before the answer `wow.command.unknown`;
@@ -253,13 +254,15 @@ internal class HttpCommandClient(
 
     /** The HTTP request of a command, with what a problem names it by. */
     private class Sent(
-        val http: PeerRequest,
+        private val request: PeerRequest?,
         val what: String,
-        /** The refusal of the command's id, which no path carries, or of its wait plan; null when it is sent. */
+        /** The request id it goes with, given, derived or drawn: its headers', never a result's. */
+        val requestId: String,
+        /** The refusal of the command's request id, its path id, or its wait plan; null when it is sent. */
         val refused: CommandResult? = null,
     ) {
-        /** The request id it goes with, given, derived or drawn: its headers', never a result's. */
-        val requestId: String get() = http.headers.getValue(WowHeaders.REQUEST_ID)
+        /** The HTTP request to send; only read when [refused] is null. */
+        val http: PeerRequest get() = checkNotNull(request)
 
         /** The exception [problem] of this command is thrown as, whatever met it: it names the [requestId] (#10682). */
         fun failure(problem: PeerProblem): RuntimeException = problem.exception(what, requestId)
@@ -271,11 +274,13 @@ internal class HttpCommandClient(
         val command = request.command
         val type = aggregateTypeOf(request)
         val targetTenant = targetTenantOf(request, caller.tenantId)
+        val id = request.aggregateId
+        val what = "The command ${nameOf(command)} to $type${id?.let { "/$it" }.orEmpty()}"
+        uncarriedRequestIdOf(request, type, targetTenant ?: caller.tenantId, what)?.let { return it }
         val targeted = targetTenant != null || request.targetScope?.scope != null
         // The target as the client names it on either port: its tenant, unless the caller's own with no scope.
         val target = if (targeted) TargetScope(targetTenant, request.targetScope?.scope) else null
         val root = (transport.mode as? ClientMode.Service)?.let { rootOf(target, it.service) }
-        val id = request.aggregateId
         val declared = declaredOf(request, type, root)
         // A command whose body names its aggregate goes to its route without an id, the body naming the request's.
         val byId = id != null && declared.idProperty == null
@@ -285,11 +290,7 @@ internal class HttpCommandClient(
         // else a new one. User mode has no root to mark it, and the peer's public port refuses an unmarked derived id:
         // a route call's is not taken there, so its command takes a new id and a retry of the call is decided again; a
         // decide function's is refused above (#9009).
-        val given = if (transport.mode is ClientMode.User) {
-            context.minusKey(RouteCallRequest).requestIdOf(request)
-        } else {
-            context.requestIdOf(request)
-        }
+        val given = givenRequestIdOf(request, context)
         val requestId = given ?: ids.next()
         val headers = headersOf(request, plan, target, requestId)
         val body = if (command is NamedCommand) command.body else command
@@ -307,7 +308,32 @@ internal class HttpCommandClient(
         )
         val refused = refusalOf(type, id?.takeIf { byId }, plan)
             ?.let { refusedOf(request, type, targetTenant ?: caller.tenantId, requestId, it) }
-        return Sent(http, "The command ${nameOf(command)} to $type${id?.let { "/$it" }.orEmpty()}", refused)
+        return Sent(http, what, requestId, refused)
+    }
+
+    /** The caller's or derived request id of [request] in [context], or null to draw a new one. */
+    private fun givenRequestIdOf(request: CommandRequest<*>, context: CoroutineContext): String? =
+        if (transport.mode is ClientMode.User) {
+            context.minusKey(RouteCallRequest).requestIdOf(request)
+        } else {
+            context.requestIdOf(request)
+        }
+
+    /**
+     * The refusal of [request]'s explicit request id when `Wow-Request-Id` cannot carry it as given (#11023); null
+     * when none was given or it is carried unchanged. Checked before [declaredOf] so not even a peer's Manifest is
+     * read, and without consuming any derived id index.
+     */
+    private fun uncarriedRequestIdOf(
+        request: CommandRequest<*>,
+        type: AggregateType,
+        tenant: String,
+        what: String,
+    ): Sent? {
+        val requestId = request.requestId ?: return null
+        val refusal = RequestIds.uncarried(requestId) ?: return null
+        val refused = refusedOf(request, type, tenant, requestId, ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, refusal))
+        return Sent(null, what, requestId, refused)
     }
 
     /** The answer to [request], whose request id is [requestId], refused for [refusal] with nothing sent. */

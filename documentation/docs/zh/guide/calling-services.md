@@ -31,7 +31,7 @@ submitted.ref.assert().isEqualTo(ref)
 相关扩展函数从 `me.ahoo.wow.api.client` 导入（如 `import me.ahoo.wow.api.client.wait`）。请求定制能力如下：
 
 - **按 `id` 或 `ref` 寻址：** 传入聚合 `id` 或 `to = ref`（携带类型、可选 ID 与租户）。两者为独立重载，同时传入无法通过编译。
-- **请求配置块：** 每个调用都支持 `CommandRequest.Builder` 配置块，例如 `wait(command, id) { wait(WaitPlan.COMMITTED); requestId(key) }`，可设置 `to(ref)`、`type`（如 `DeleteAggregate` 这类通用生命周期命令必须指明）、`wait` 计划与 `timeout`、幂等 `requestId`（未设时自动生成）、乐观锁 `expectedVersion`，以及跨作用域目标 `targetScope`（`TargetScope.of(tenant, scope)`）或 `targetTenant`。未显式指定时沿用调用方自身的租户与作用域（仅指定 `targetTenant` 时，进程内与 HTTP 均在目标租户下保留调用方原作用域）。
+- **请求配置块：** 每个调用都支持 `CommandRequest.Builder` 配置块，例如 `wait(command, id) { wait(WaitPlan.COMMITTED); requestId(key) }`，可设置 `to(ref)`、`type`（如 `DeleteAggregate` 这类通用生命周期命令必须指明）、`wait` 计划与 `timeout`、幂等 `requestId`（未设时自动生成；经 HTTP 发送时 Kotlin 客户端要求两端不含空格的可打印 ASCII `0x20..0x7E`，否则发送前即以 `CommandRejectedException` / `wow.command.malformed` 拒绝，而进程内、命令主题及 Saga 业务键接受任意非空文本）、乐观锁 `expectedVersion`，以及跨作用域目标 `targetScope`（`TargetScope.of(tenant, scope)`）或 `targetTenant`。未显式指定时沿用调用方自身的租户与作用域（仅指定 `targetTenant` 时，进程内与 HTTP 均在目标租户下保留调用方原作用域）。
 - **预构建请求：** 可通过 `command.toCommandRequest(id) { … }`（`import me.ahoo.wow.api.client.toCommandRequest`）或 `CommandRequest.builder(command)` 预先构造请求并直接传入（对已构造的 `CommandRequest` 再附加配置块会报错）。
 - **强制可追责调用方：** 命令没有受信任免鉴权模式。未调用 `of(caller)` 时客户端以匿名调用方发送；系统任务应显式传入自身服务调用方。
 

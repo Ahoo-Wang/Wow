@@ -69,7 +69,7 @@ curl -X POST localhost:8083/eshop-ordering/order/order-1/cancel-order \
 
 ## 安全地重试 {#retry-safely}
 
-为每条命令分配唯一的 `Wow-Request-Id`。使用同一请求 ID 重试具备幂等性：若命令已提交，服务端直接返回原始结果并标记 `duplicate: true` 及原版本号，绝不会重复执行决策。
+为每条命令分配唯一的 `Wow-Request-Id`（请使用两端不含空格的可打印 ASCII `0x20..0x7E`，最多 256 个字符，且不以 `wow:` 开头）。使用同一请求 ID 重试具备幂等性：若命令已提交，服务端直接返回原始结果并标记 `duplicate: true` 及原版本号，绝不会重复执行决策。
 
 | 响应 | 含义与处理方式 |
 | --- | --- |
