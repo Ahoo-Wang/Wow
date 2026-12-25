@@ -174,6 +174,7 @@ class LedgerPublisher internal constructor(
         val record: LedgerEntry,
         val at: Long,
         var sentAt: Long? = null,
+        var needsConfirm: Boolean = false,
         var confirmAt: Long? = null,
         var pendingAnswer: String? = null,
     )
@@ -236,8 +237,9 @@ class LedgerPublisher internal constructor(
     }
 
     /**
-     * Publishes every entry whose partition this node runs, and as resolved each one it published before that has
-     * left the ledger since; an entry an operator's action is acting on is the action's to publish.
+     * Publishes every new, changed, unacknowledged, or due-for-reconciliation entry whose partition this node runs,
+     * retries undelivered resolutions and operator answers, and publishes as resolved each entry it published before
+     * that has left the ledger since; an entry an operator's action is acting on is the action's to publish.
      */
     suspend fun scan() {
         if (!open) return
@@ -253,7 +255,7 @@ class LedgerPublisher internal constructor(
                 page.entries.forEach { view ->
                     val key = ParkedKey(view.id, view.entry.ref)
                     if (view.context == options.context && key !in published) return@forEach
-                    if (parked.owns(view)) {
+                    if (view.context == options.context || parked.owns(view)) {
                         seen += key
                         if (!acting.containsKey(key)) {
                             publishParked(view)
@@ -370,11 +372,7 @@ class LedgerPublisher internal constructor(
         unsent.remove(key)
         val content = record.copyWith(recordedAt = 0)
         val unchanged = published[key]?.takeIf { it.record == content }
-        val observed = unchanged ?: Observed(
-            content,
-            now,
-            confirmAt = if (confirm.isPositive()) now + confirm.inWholeMilliseconds else null,
-        )
+        val observed = unchanged ?: Observed(content, now, needsConfirm = confirm.isPositive())
         published[key] = observed
         // The scans publish an unchanged entry under the request id of its first publication: ops passes them over.
         // An operator answer whose send failed stays pending on the entry until a scan delivers it (#9042).
@@ -420,8 +418,15 @@ class LedgerPublisher internal constructor(
     private fun recordDelivery(observed: Observed, now: Long, effectiveAnswer: String?, sent: Boolean) {
         if (sent) {
             observed.sentAt = now
-            if (effectiveAnswer == null && observed.confirmAt?.let { now >= it } == true) {
-                observed.confirmAt = null
+            if (effectiveAnswer == null && observed.needsConfirm) {
+                val confirmAt = observed.confirmAt
+                if (confirmAt == null) {
+                    // Arm the one-shot confirmation from the first successful delivery rather than first observation.
+                    observed.confirmAt = now + confirm.inWholeMilliseconds
+                } else if (now >= confirmAt) {
+                    observed.confirmAt = null
+                    observed.needsConfirm = false
+                }
             }
         }
         if (effectiveAnswer != null) {

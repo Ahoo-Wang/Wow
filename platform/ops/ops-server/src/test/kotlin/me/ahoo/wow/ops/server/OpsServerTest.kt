@@ -41,10 +41,10 @@ class OpsServerTest {
             node.service.assert().isEqualTo("ops-service")
             node.isReady.assert().isTrue()
             node.hostedContexts.assert().containsExactly(OpsContext.NAME)
-            // Ops disables ledger publishing in application.yaml so it never self-publishes into wow.ops.commands (#10711).
+            // Ops keeps ledger publishing wired (auto) so LedgerCommands can still answer operator actions on
+            // pre-existing ops rows, while LedgerPublisher's context guard prevents self-publishing (#10711).
             ops.context.getBean(WowProperties::class.java).ops.publish.enabled.assert()
-                .isEqualTo(WowProperties.Switch.FALSE)
-            node.ledgerPublisher.assert().isNull()
+                .isEqualTo(WowProperties.Switch.AUTO)
             val aggregates = ops.context.getBean(Manifest::class.java).contexts.single().aggregates
             aggregates.map { it.name }.assert().containsExactly(OpsContext.PARKED, OpsContext.TOPOLOGY)
             val parked = aggregates.single { it.name == OpsContext.PARKED }
@@ -98,10 +98,10 @@ class OpsServerTest {
     }
 
     @Test
-    fun `even when publishing is forced on, the ops service never self-publishes its own parked entries`() {
-        startOps("wow.ops.publish.enabled" to "true", "wow.ops.publish.interval" to "20ms").use { ops ->
+    fun `the ops service never self-publishes its own parked entries into ops parked`() {
+        startOps("wow.ops.publish.enabled" to "true", "wow.ops.publish.interval" to "1h").use { ops ->
             val node = ops.context.getBean(ServiceNode::class.java)
-            node.ledgerPublisher.assert().isNotNull()
+            val publisher = checkNotNull(node.ledgerPublisher)
             val ledger = ops.server.bean<HostBackends>().contexts.getValue(OpsContext.NAME).ledger
             val sub = SubscriptionId(OpsContext.NAME, "ParkedOperationSaga.onParkedChanged")
             val ownRef = AggregateType(OpsContext.NAME, OpsContext.PARKED).ref(Caller.PLATFORM_TENANT, "self-1")
@@ -109,9 +109,11 @@ class OpsServerTest {
                 ParkedAggregates(ledger).park(
                     ParkedAggregate(sub, ownRef, 0, 1, "simulated ops saga failure", 1_700_000_000_000L),
                 )
+                // Run two deterministic scans with the publisher open: neither may publish ops's own parked entry.
+                publisher.scan()
+                publisher.scan()
             }
-            // Wait across several scan intervals: the parked ops entry must never be self-published into ops.parked.
-            Thread.sleep(150)
+            ops.topics.messages("wow.ops.commands").assert().isEmpty()
             ops.post(OpsContract.QUERY, """{"kind":"list","filter":{"op":"match-all"}}""", Who.OPERATOR)
                 .assertOk().ids.assert().isEmpty()
         }

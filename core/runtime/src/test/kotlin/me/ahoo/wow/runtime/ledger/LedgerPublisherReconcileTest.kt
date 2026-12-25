@@ -153,34 +153,48 @@ class LedgerPublisherReconcileTest {
         runBlocking {
             try {
                 // Simulate ops holding a previous record whose recordedAt was 2 seconds ahead of this node's clock
-                // (Parked.kt ignores differing entries with recordedAt < state.recordedAt).
-                val heldRecordedAt = clock.millis() + 2_000L
+                // (Parked.kt ignores differing entries with recordedAt < state.recordedAt). Also simulate a 10-minute
+                // initial broker outage (L1) and a failed confirmation send (L6) so confirmation arms from first
+                // successful delivery and retries on failure.
+                val fail = AtomicBoolean(true)
                 val accepted = mutableListOf<LedgerEntry>()
                 val publisher = LedgerPublisher(SERVICE, LedgerPublishing(), ops, { wire ->
+                    if (fail.get()) error("broker unavailable")
                     val entry = ClusterCodec.mapper.treeToValue(wire.record, LedgerEntry::class.java)
                     sent += wire
-                    if (entry.recordedAt >= heldRecordedAt) {
+                    if (entry.recordedAt >= clock.millis() - 1_000L && sent.size >= 2) {
                         accepted += entry
                     }
                 }, clock)
                 parkAll("x1")
 
-                // Initial send has recordedAt < heldRecordedAt, so ops ignores it.
+                // Initial broker outage lasts 10 minutes: first delivery succeeds at t0 + 10m.
+                publisher.scan()
+                sent.assert().isEmpty()
+                clock.advance(10.minutes)
+                fail.set(false)
+                val heldRecordedAt = clock.millis() + 2_000L
                 publisher.scan()
                 sent.size.assert().isEqualTo(1)
                 accepted.assert().isEmpty()
 
-                // Scans before 5 minutes skip the unchanged entry.
+                // Scans before 5 minutes after first delivery skip the unchanged entry.
                 clock.advance(4.minutes)
                 publisher.scan()
                 sent.size.assert().isEqualTo(1)
 
-                // At 5 minutes, the one-shot confirmation re-sends with the same requestId and fresher recordedAt,
-                // healing ops in 5 minutes rather than waiting up to 24 hours.
+                // At 5 minutes after first delivery, confirmation is due: simulate a transient failure then retry 30s later.
                 clock.advance(1.minutes)
+                fail.set(true)
+                publisher.scan()
+                sent.size.assert().isEqualTo(1)
+                fail.set(false)
+                clock.advance(30.seconds)
                 publisher.scan()
                 sent.size.assert().isEqualTo(2)
                 sent[1].requestId.assert().isEqualTo(sent[0].requestId)
+                ClusterCodec.mapper.treeToValue(sent[1].record, LedgerEntry::class.java)
+                    .recordedAt.assert().isGreaterThanOrEqualTo(heldRecordedAt)
                 accepted.size.assert().isEqualTo(1)
 
                 // After confirmation succeeds, subsequent scans stay quiet until the 24h drift reconcile.
@@ -276,6 +290,27 @@ class LedgerPublisherReconcileTest {
             clock.advance(24.hours)
             publisher.scan()
             sent.size.assert().isEqualTo(1)
+
+            // Second case: entry was already delivered (sentAt != null), partition moved away (non-owner),
+            // and a new operator answer fails (pendingAnswer != null): scan retries across failures and releases on delivery.
+            runtime.start(setOf(0, 1))
+            publisher.scan()
+            sent.size.assert().isEqualTo(2)
+            runtime.stop()
+            fail.set(true)
+            publisher.parked(view, answering = "cmd-2")
+            sent.size.assert().isEqualTo(2)
+            // Retried answer fails again on the next scan: stays in published.
+            publisher.scan()
+            sent.size.assert().isEqualTo(2)
+            // Broker recovers: scan delivers the pending answer with cmd-2's requestId and drops tracking.
+            fail.set(false)
+            publisher.scan()
+            sent.size.assert().isEqualTo(3)
+            sent[2].requestId.assert().isNotEqualTo(sent[1].requestId)
+            clock.advance(24.hours)
+            publisher.scan()
+            sent.size.assert().isEqualTo(3)
         } finally {
             runtime.stop()
         }
@@ -371,9 +406,12 @@ class LedgerPublisherReconcileTest {
             val records = sent.map { ClusterCodec.mapper.treeToValue(it.record, LedgerEntry::class.java) }
             records.map { it.context to it.aggregate.id }.assert().containsExactly("shop" to "x1")
 
-            // Explicit operator answer (`answering != null`) sends, stays tracked across scans, and publishes
-            // RecordResolved once the ops entry leaves the ledger.
-            publisher.parked(ParkedView(opsEntry, spec, opsGroup), answering = "cmd-1")
+            // Explicit operator answer (`answering != null`) sends, stays tracked across scans even when this replica
+            // does NOT own the ops entry's partition (M2), and publishes RecordResolved once the ops entry leaves the ledger.
+            opsRuntime.stop()
+            val opsView = ParkedView(opsEntry, spec, opsGroup)
+            combined.owns(opsView).assert().isFalse()
+            publisher.parked(opsView, answering = "cmd-1")
             sent.size.assert().isEqualTo(2)
             publisher.scan()
             opsBacking.replace(opsEntry, null).assert().isTrue()
@@ -455,6 +493,24 @@ class LedgerPublisherReconcileTest {
             val viewB = coveringOwns.list(ID).entries.single()
             coveringOwns.owns(viewB).assert().isTrue()
             coveringOwns.owns(viewB).assert().isEqualTo(coveringOwns.owns(viewB.id, viewB.entry.ref))
+
+            // Null runner and unmatched group/subscription return false without point reads.
+            val nullRunnerOps = ParkedOps {
+                listOf(
+                    ParkedOps.Scope(
+                        group = group,
+                        ids = { setOf(ID) },
+                        ledger = sharedLedger,
+                        options = ParkedRetryOptions(spec),
+                        runner = { null },
+                        covers = { _, _ -> false },
+                    ),
+                )
+            }
+            nullRunnerOps.owns(viewB).assert().isFalse()
+            nullRunnerOps.owns(viewB).assert().isEqualTo(nullRunnerOps.owns(viewB.id, viewB.entry.ref))
+            val otherGroupView = ParkedView(entry, spec, testGroup("other"))
+            coveringOwns.owns(otherGroupView).assert().isFalse()
         } finally {
             runtime.stop()
         }
