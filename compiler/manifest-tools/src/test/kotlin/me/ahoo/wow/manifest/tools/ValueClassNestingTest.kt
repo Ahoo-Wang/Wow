@@ -800,7 +800,6 @@ class ValueClassNestingTest {
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "t")
     annotation class Named
 
-    /** The same, which lists the subtypes, as a schema of them asks. */
     @JvmInline
     value class Codes(val all: List<Long>)
 
@@ -818,6 +817,10 @@ class ValueClassNestingTest {
     @JvmInline
     value class GroupShape(val all: List<Codes>) : Shape
 
+    @JvmInline
+    value class Each<T>(val all: List<T>) : List<T> by all
+
+    /** The same, which lists the subtypes, as a schema of them asks. */
     @Target(AnnotationTarget.FIELD)
     @JacksonAnnotationsInside
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "t")
@@ -848,6 +851,16 @@ class ValueClassNestingTest {
     data class OfGivenTagGroups(@field:GivenListed val v: Given<TagGroups>)
     data class OfGroupShape(@field:ShapeListed val v: Shape)
     data class OfGivenBoxItems(@field:GivenListed val v: Given<Box<Items>>)
+    data class OfBoxedEachCollection(
+        @field:JsonTypeInfo(use = JsonTypeInfo.Id.CLASS, property = "t")
+        val v: List<Box<Each<Collection<String>>>>,
+    )
+
+    data class OfEachAny(
+        @field:JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "t")
+        @field:JsonSubTypes(JsonSubTypes.Type(BareItem::class, name = "item"))
+        val v: Each<Any>,
+    )
     data class OfBareText(@field:Named val v: BareOfText)
     data class OfBareTexts(@field:Named val v: List<BareOfText>)
     data class OfBareTextByKey(@field:Named val v: Map<String, BareOfText>)
@@ -893,6 +906,11 @@ class ValueClassNestingTest {
         ),
         kept(OfGroupShape(GroupShape(listOf(Codes(listOf(7L))))), GroupShape::class.java),
         kept(OfGivenBoxItems(Given(Box(Items(listOf(Item("s")))))), Given::class.java),
+        kept(
+            OfBoxedEachCollection(listOf(Box(Each(listOf(linkedSetOf("a")))))),
+            OfBoxedEachCollection::class.java,
+        ),
+        kept(OfEachAny(Each(listOf(BareItem("t")))), OfEachAny::class.java),
         refused(OfBareText(BareText("a")), BareText::class.java, NOT_READ),
         refused(OfBareTexts(listOf(BareText("a"))), BareText::class.java, NOT_READ),
         refused(OfBareTextByKey(mapOf("a" to BareText("a"))), BareText::class.java, NOT_READ),

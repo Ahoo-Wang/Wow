@@ -159,7 +159,13 @@ internal object ValueClasses {
      * A `@JsonTypeInfo` of such a property names the value class; of any other, what the value class holds.
      */
     private fun isSubtypeAt(property: BeanProperty?, type: JavaType): Boolean {
-        val base = property?.named() ?: return false
+        val declared = property?.declaredType() ?: return false
+        if (declared.rawClass == type.rawClass ||
+            property !is Within && property.member?.let(::valueClassOf) == type.rawClass
+        ) {
+            return false
+        }
+        val base = if (declared.holdsOthers()) declared.contentType else declared
         return base.rawClass != type.rawClass && type.isTypeOrSubTypeOf(base.rawClass)
     }
 
@@ -232,11 +238,8 @@ internal object ValueClasses {
         return (declared?.classifier as? KClass<*>)?.java?.takeIf { it.isValueClass() }
     }
 
-    /** The type that a `@JsonTypeInfo` of this property is of; null inside a value class it does not name. */
-    private fun BeanProperty.named(): JavaType? {
-        val declared = if (this is Within) held ?: return null else type
-        return if (declared.holdsOthers()) declared.contentType else declared
-    }
+    /** The type that this property holds; null inside a value class it does not name. */
+    private fun BeanProperty.declaredType(): JavaType? = if (this is Within) held else type
 
     /** Whether a `@JsonTypeInfo` of a property of this type is of what it contains, not of itself. */
     private fun JavaType.holdsOthers(): Boolean = isContainerType || isReferenceType

@@ -308,6 +308,9 @@ class ValueClassNestingTest {
     @JvmInline
     value class GroupShape(val all: List<Codes>) : Bare
 
+    @JvmInline
+    value class Each<T>(val all: List<T>) : List<T> by all
+
     @Target(AnnotationTarget.FIELD, AnnotationTarget.FUNCTION)
     @JacksonAnnotationsInside
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "t")
@@ -337,6 +340,8 @@ class ValueClassNestingTest {
     class OfGivenTagGroups(@field:Named val v: Given<TagGroups>) : ValueClassesTest.Holder()
     class OfGroupShape(@field:Named val v: Bare) : ValueClassesTest.Holder()
     class OfGivenBoxItems(@field:Named val v: Given<Box<Items>>) : ValueClassesTest.Holder()
+    class OfBoxedEachCollection(@field:ByClass val v: List<Box<Each<Collection<String>>>>) : ValueClassesTest.Holder()
+    class OfEachAny(@field:Named val v: Each<Any>) : ValueClassesTest.Holder()
 
     /** The JVM holds it as a list, of which the setter keeps the argument. */
     class OfBodyGivenAny : ValueClassesTest.Holder() {
@@ -491,6 +496,16 @@ class ValueClassNestingTest {
                 "boxed value class of items in a @JsonValue member",
                 OfGivenBoxItems(Given(Box(Items(listOf(item))))),
                 """{"v":["given",[{"sku":"s"}]]}""",
+            ),
+            trip(
+                "boxed list value class whose element type is a supertype of List",
+                OfBoxedEachCollection(listOf(Box(Each(listOf(linkedSetOf("a")))))),
+                """{"v":[[["java.util.LinkedHashSet",["a"]]]]}""",
+            ),
+            trip(
+                "list value class whose element type is Any",
+                OfEachAny(Each(listOf(BareOne("x")))),
+                """{"v":[{"t":"one","n":"x"}]}""",
             ),
         ).map { it.test() }
     }
