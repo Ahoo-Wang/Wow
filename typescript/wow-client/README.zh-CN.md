@@ -1,9 +1,10 @@
 # `@ahoo-wang/wow-client`
 
-Wow 服务路由的 TypeScript 客户端，构建在 Fetcher 之上：命令及其等待、状态读取、快照
-查询、事件查询与数据集查询、Manifest，以及服务应答的 RFC 9457 问题（problem）。查询
-DSL（`filter`、`aggregation`、排序、投影、分页）在单独的入口
-`@ahoo-wang/wow-client/dsl`。
+[![npm version](https://img.shields.io/npm/v/@ahoo-wang/wow-client.svg)](https://www.npmjs.com/package/@ahoo-wang/wow-client)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/Ahoo-Wang/Wow/blob/main/LICENSE)
+[![文档](https://img.shields.io/badge/docs-wow.ahoo.me-4f46e5.svg)](https://wow.ahoo.me/zh/typescript/)
+
+**告别手写 REST 封装、异步轮询、重复提交与 IEEE-754 精度丢失。** `@ahoo-wang/wow-client` 是 Wow v10 Manifest 驱动技术栈的 TypeScript 运行时——基于 Fetcher 提供带跨上下文 `WaitPlan`（及逐跳 SSE 进度流）的命令发送、UUIDv7 `Wow-Request-Id` 幂等保障、状态读取、强类型快照/事件/数据集查询、精确 `int64`/`decimal` 序列化以及 RFC 9457 错误体。无 HTTP 依赖的查询 DSL（`filter`、`aggregation`、排序、投影、分页）位于独立入口 `@ahoo-wang/wow-client/dsl`。
 
 Node `>=22.12.0` 或现代浏览器。只发布 ES 模块（Node.js `>=22.12.0` 上的
 CommonJS 代码仍可通过 Node 的 `require(esm)` 执行 `require('@ahoo-wang/wow-client')`）。
@@ -188,7 +189,12 @@ const refused = problemResponse(
 
 ## 文档
 
-- [TypeScript 指南](https://wow.ahoo.me/zh/typescript/)
-- [交互式查询示例](https://wow.ahoo.me/storybook/)
+- [TypeScript 概览](https://wow.ahoo.me/zh/typescript/)
+- [从 Manifest 生成强类型客户端](https://wow.ahoo.me/zh/typescript/generate)
+- [发送命令与 WaitPlan](https://wow.ahoo.me/zh/typescript/commands)
+- [读取与查询快照、事件和数据集](https://wow.ahoo.me/zh/typescript/queries)
+- [AI 工具（`@ahoo-wang/wow-ai-tools`）](https://wow.ahoo.me/zh/typescript/ai-tools)
+- [wow-client API 参考](https://wow.ahoo.me/zh/reference/typescript/wow-client/)
+- [交互式查询示例（Storybook）](https://wow.ahoo.me/storybook/)
 
-[English](./README.md) · [License](https://github.com/Ahoo-Wang/Wow/blob/main/LICENSE)
+[English](./README.md) · [许可证](https://github.com/Ahoo-Wang/Wow/blob/main/LICENSE)

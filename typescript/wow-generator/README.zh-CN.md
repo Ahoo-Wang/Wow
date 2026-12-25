@@ -1,7 +1,10 @@
 # `@ahoo-wang/wow-generator`
 
-从 Wow 服务的 Manifest 生成带类型的 TypeScript 客户端；也可从任意 OpenAPI 3 文档生成
-TypeScript 模型与 Fetcher Decorator 客户端。
+[![npm version](https://img.shields.io/npm/v/@ahoo-wang/wow-generator.svg)](https://www.npmjs.com/package/@ahoo-wang/wow-generator)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/Ahoo-Wang/Wow/blob/main/LICENSE)
+[![文档](https://img.shields.io/badge/docs-wow.ahoo.me-4f46e5.svg)](https://wow.ahoo.me/zh/typescript/generate)
+
+**告别手写 DTO 与线上接口漂移。** 将 `wow-generator` 指向 Wow 服务提交的 Manifest（`manifest/baseline.json`），即可一键生成强类型命令、查询、状态与服务路由客户端，内置精确数字序列化、领域错误码与跨上下文等待跳，并在 CI 中用 `--check` 拦截任何前后端偏差。同时也支持从任意 OpenAPI 3 文档生成 TypeScript 模型与 Fetcher Decorator 客户端。
 
 ## 从 Wow Manifest 生成
 
@@ -186,8 +189,8 @@ OpenAPI schema 声明的每个属性都生成为必填。强类型后端根本�
 
 ## 文档
 
-- [从 Wow 服务生成客户端](https://wow.ahoo.me/zh/typescript/generate)
-- [在 CI 中重新生成](https://wow.ahoo.me/zh/typescript/generate)
+- [从 Wow Manifest 生成客户端](https://wow.ahoo.me/zh/typescript/generate)
+- [在 CI 中校验客户端同步（`--check`）](https://wow.ahoo.me/zh/typescript/generate#keep-the-clients-in-step)
 - [从任意 OpenAPI 文档生成客户端](https://wow.ahoo.me/zh/typescript/openapi-client)
 - [wow-generator 参考](https://wow.ahoo.me/zh/reference/typescript/wow-generator/)
 - [兼容性与版本](https://wow.ahoo.me/zh/typescript/compatibility)

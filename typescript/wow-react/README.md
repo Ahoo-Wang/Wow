@@ -1,8 +1,11 @@
 # `@ahoo-wang/wow-react`
 
-React hooks for [Wow](https://github.com/Ahoo-Wang/Wow) queries: single, list,
-paged, count, aggregate, cursor and list-stream. They keep a query, its result, loading and error
-as React state, on the query types of `@ahoo-wang/wow-client`.
+[![npm version](https://img.shields.io/npm/v/@ahoo-wang/wow-react.svg)](https://www.npmjs.com/package/@ahoo-wang/wow-react)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/Ahoo-Wang/Wow/blob/main/LICENSE)
+[![Docs](https://img.shields.io/badge/docs-wow.ahoo.me-4f46e5.svg)](https://wow.ahoo.me/typescript/react)
+[![Storybook](https://img.shields.io/badge/storybook-live%20demos-ff4785.svg)](https://wow.ahoo.me/storybook/?path=/docs/react-hooks-wow-queries--docs)
+
+**Bind Manifest-generated Wow query clients straight to React 19 state—zero boilerplate effects, race-condition bugs or manual SSE readers.** Built with the React Compiler on `@ahoo-wang/wow-client`, `@ahoo-wang/wow-react` provides single, list, paged, count, aggregate, cursor and resumable SSE list-stream hooks with automatic request cancellation, content-compared query re-execution and typed RFC 9457 error handling.
 
 ## Requirements
 
@@ -309,7 +312,10 @@ follows Wow.
 
 ## Documentation
 
-- [TypeScript guide](https://wow.ahoo.me/typescript/)
-- [Interactive query hook stories](https://wow.ahoo.me/storybook/?path=/docs/react-hooks-wow-queries--docs)
+- [React Hooks guide](https://wow.ahoo.me/typescript/react)
+- [Read and query snapshots, events & datasets](https://wow.ahoo.me/typescript/queries)
+- [View Engine (configurable tables, charts & dashboards)](https://wow.ahoo.me/typescript/view-engine/)
+- [wow-react API reference](https://wow.ahoo.me/reference/typescript/wow-react/)
+- [Interactive query hook stories (Storybook)](https://wow.ahoo.me/storybook/?path=/docs/react-hooks-wow-queries--docs)
 
 [中文](./README.zh-CN.md) · [License](https://github.com/Ahoo-Wang/Wow/blob/main/LICENSE)

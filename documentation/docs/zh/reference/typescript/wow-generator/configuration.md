@@ -28,7 +28,7 @@ description: '生成器配置 — @ahoo-wang/wow-generator'
 | 空数组                                 | 显式覆盖                              | 保留普通 API 的全部路径参数               |
 | `apiClients[tag].methodNames`          | 缺失 → 由 operationId 推导方法名      | operationId 到方法名的映射；方法名必须是合法标识符 |
 
-`methodNames` 优先于操作的 `x-fetcher-method` 扩展和由 operationId 推导的方法名（见[方法](./generated-output#方法)）。同一 tag 的两个操作推导出相同方法名时用它区分，否则本次运行以退出码 4 失败。
+`methodNames` 优先于操作的 `x-fetcher-method` 扩展和由 operationId 推导的方法名（见 [API 客户端的方法](./generated-output#api-客户端的方法)）。同一 tag 的两个操作推导出相同方法名时用它区分，否则本次运行以退出码 4 失败。
 
 忽略参数不会删除 URL 模板占位符或自动提供参数值。请通过请求 URL 参数、客户端默认配置或 [CoSec 归属](https://fetcher.ahoo.me/zh/reference/cosec/interceptors-and-attribution)提供。
 

@@ -28,7 +28,7 @@ The generator has two separate inputs: constructor/CLI execution options and an 
 | Empty array                            | Explicit override                        | Keep every ordinary API path argument                               |
 | `apiClients[tag].methodNames`          | Missing → names derived from operationIds | Object mapping an operationId to its method name; must be a valid identifier |
 
-`methodNames` takes precedence over the operation's `x-fetcher-method` extension and over the name derived from the operationId (see [methods](./generated-output#methods)). Use it when two operations of one tag derive the same name, which otherwise fails the run with exit code 4.
+`methodNames` takes precedence over the operation's `x-fetcher-method` extension and over the name derived from the operationId (see [API client methods](./generated-output#api-client-methods)). Use it when two operations of one tag derive the same name, which otherwise fails the run with exit code 4.
 
 Ignoring a parameter does not remove its URL template placeholder or supply a value. Supply it through request URL parameters, client defaults, or [CoSec attribution](https://fetcher.ahoo.me/reference/cosec/interceptors-and-attribution).
 

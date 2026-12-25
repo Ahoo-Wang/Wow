@@ -1,8 +1,11 @@
 # `@ahoo-wang/wow-react`
 
-面向 [Wow](https://github.com/Ahoo-Wang/Wow) 查询的 React hook：单条、列表、分页、计数、
-聚合、游标和列表流。它们把查询、结果、加载中与错误保存为 React 状态，建立在
-`@ahoo-wang/wow-client` 的查询类型之上。
+[![npm version](https://img.shields.io/npm/v/@ahoo-wang/wow-react.svg)](https://www.npmjs.com/package/@ahoo-wang/wow-react)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/Ahoo-Wang/Wow/blob/main/LICENSE)
+[![文档](https://img.shields.io/badge/docs-wow.ahoo.me-4f46e5.svg)](https://wow.ahoo.me/zh/typescript/react)
+[![Storybook](https://img.shields.io/badge/storybook-live%20demos-ff4785.svg)](https://wow.ahoo.me/storybook/?path=/docs/react-hooks-wow-queries--docs)
+
+**将基于 Manifest 生成的 Wow 查询客户端直接绑定到 React 19 状态——告别样板 `useEffect`、竞态覆盖与手写 SSE 读取器。** `@ahoo-wang/wow-react` 使用 React Compiler 构建于 `@ahoo-wang/wow-client` 之上，提供单条、列表、分页、计数、聚合、游标和可断点续传 SSE 列表流 Hooks，内置自动请求取消、按内容比较自动重查以及强类型 RFC 9457 错误体。
 
 ## 环境要求
 
@@ -276,7 +279,10 @@ export function OrderCount({
 
 ## 文档
 
-- [TypeScript 指南](https://wow.ahoo.me/zh/typescript/)
-- [交互式查询 hook Story](https://wow.ahoo.me/storybook/?path=/docs/react-hooks-wow-queries--docs)
+- [React Hooks 指南](https://wow.ahoo.me/zh/typescript/react)
+- [读取与查询快照、事件和数据集](https://wow.ahoo.me/zh/typescript/queries)
+- [视图引擎（可配置表格、图表与仪表盘）](https://wow.ahoo.me/zh/typescript/view-engine/)
+- [wow-react API 参考](https://wow.ahoo.me/zh/reference/typescript/wow-react/)
+- [交互式查询 Hook 示例（Storybook）](https://wow.ahoo.me/storybook/?path=/docs/react-hooks-wow-queries--docs)
 
 [English](./README.md) · [许可证](https://github.com/Ahoo-Wang/Wow/blob/main/LICENSE)

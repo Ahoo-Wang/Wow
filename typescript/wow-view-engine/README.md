@@ -1,10 +1,15 @@
 # Wow View Engine
 
+[![npm version](https://img.shields.io/npm/v/@ahoo-wang/wow-view-engine.svg)](https://www.npmjs.com/package/@ahoo-wang/wow-view-engine)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/Ahoo-Wang/Wow/blob/main/LICENSE)
+[![Docs](https://img.shields.io/badge/docs-wow.ahoo.me-4f46e5.svg)](https://wow.ahoo.me/typescript/view-engine/)
+[![Storybook](https://img.shields.io/badge/storybook-live%20demos-ff4785.svg)](https://wow.ahoo.me/storybook/)
+
 Released with Wow, from the same tag and with the same version.
 
-**Wow View Engine is a data view engine for Wow-based business applications.** The application declares in code _how a dataset can be observed_: fields, kinds, operators, available dimensions and metrics. Users decide in the UI _how to observe it this time_: filters, columns, sorting, dimensions and metrics, charts, panel composition. The engine compiles that way of observing into Wow queries, runs them, renders the result, and saves the ways worth keeping so they can be reopened with one click.
+**Stop rebuilding list, filter, chart and dashboard pages for every business object.** `@ahoo-wang/wow-view-engine` turns any Wow query route or published ClickHouse dataset into a configurable table, kanban board, analysis chart or 24-column dashboard—start in 5 lines with `QuickTable` / `QuickAnalysis` (L1), scale to auto-discovered dataset workbenches with `createWowViewApp` (L2), or craft curated aggregate workbenches with declared record commands (L3). Every query, tenant boundary and sensitive-field mask stays enforced by the Wow service behind it.
 
-It is the presentation layer on top of `@ahoo-wang/wow-client` and the successor of `@ahoo-wang/fetcher-viewer`. The guides and the reference live on the [documentation site](https://wow.ahoo.me/typescript/view-engine/); this page covers installing the package, the shortest working example and its entries.
+It is the presentation layer on top of `@ahoo-wang/wow-client` and the successor of `@ahoo-wang/fetcher-viewer`. The guides and the reference live on the [documentation site](https://wow.ahoo.me/typescript/view-engine/); this page covers installing the package, progressive quick starts and its entries.
 
 > **Compatibility.** From 10.0.0 on, only a major release breaks the frozen public surface: view definitions, the host-facing exports in use with the types they bring (including the `ViewStore` port a backend implements), the CSS contract ([what is public](https://wow.ahoo.me/typescript/view-engine/theming#what-is-public)), the message keys and issue codes, and the `wow-view-engine` command, but for the shape of what `theme-check --json` prints. `/spi` (except `MetricFunction` and `NewFilter`, which the root entry also exports) and every other export carry `@experimental` in their TSDoc, and a minor release may change or remove them ([experimental declarations](https://wow.ahoo.me/typescript/compatibility#experimental-declarations)). The release notes list every break with the steps to follow; keep the Wow packages on one minor, as [version ranges](https://wow.ahoo.me/typescript/compatibility#version-ranges) explains. A stored view is read as it is: nothing migrates a stored config on read, and one the engine cannot read opens with its issues, to be fixed, never rewritten.
 
@@ -25,7 +30,92 @@ Peer dependencies: `@ahoo-wang/wow-client` (and the fetcher packages it needs); 
 
 ## Quick start
 
-### 1. Declare a definition
+### L1: Embed a published dataset in 5 lines (zero `ViewStore`, zero `instanceId`)
+
+Drop `QuickTable` or `QuickAnalysis` from `/ui/embed` (paired with `embed.css`, with zero dashboard-grid or drag-and-drop dependency) directly into any React page:
+
+```tsx
+import { Fetcher } from '@ahoo-wang/fetcher';
+import {
+  QuickAnalysis,
+  QuickTable,
+  en,
+} from '@ahoo-wang/wow-view-engine/ui/embed';
+import '@ahoo-wang/wow-view-engine/embed.css';
+
+const fetcher = new Fetcher({ baseURL: '/api' });
+
+export function SalesWidget({ customerId }: { customerId: string }) {
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div style={{ height: 360 }}>
+        <QuickAnalysis
+          fetcher={fetcher}
+          dataset="eshop-ordering.sales"
+          scopeFilter={{ customerId }}
+          interaction="interactive"
+          size="fill"
+          locale="en"
+          messages={en}
+        />
+      </div>
+      <div style={{ height: 480 }}>
+        <QuickTable
+          fetcher={fetcher}
+          dataset="eshop-ordering.sales"
+          scopeFilter={{ customerId }}
+          interaction="interactive"
+          size="fill"
+          locale="en"
+          messages={en}
+        />
+      </div>
+    </div>
+  );
+}
+```
+
+### L2: One-stop dataset workbench (`createWowViewApp`)
+
+Wire automatic `/wow/dataset` discovery, tenant wordings and remote/local store fallback in one call:
+
+```tsx
+import { Fetcher } from '@ahoo-wang/fetcher';
+import {
+  createWowViewApp,
+  DatasetWorkbench,
+  ViewHost,
+  en,
+} from '@ahoo-wang/wow-view-engine/ui/workbench';
+import { useDatasets } from '@ahoo-wang/wow-view-engine/react';
+import { WowDatasetWordings, WowViewStore } from '@ahoo-wang/wow-view-store';
+import '@ahoo-wang/wow-view-engine/styles.css';
+
+const fetcher = new Fetcher({ baseURL: '/api', timeout: 30_000 });
+const app = createWowViewApp({
+  fetcher,
+  datasets: { wordings: new WowDatasetWordings({ fetcher }) },
+  store: {
+    kind: 'auto',
+    remote: new WowViewStore({ fetcher }),
+    fallback: 'local',
+  },
+});
+void app.ready();
+
+export function SalesExplorer() {
+  const datasets = useDatasets(app.datasets!);
+  return (
+    <ViewHost app={app} locale="en" messages={en} tokenSource="auto">
+      <DatasetWorkbench datasets={datasets} datasetId="eshop-ordering.sales" />
+    </ViewHost>
+  );
+}
+```
+
+### L3: Curated domain workbench (`ViewDefinition` + `ViewEngine`)
+
+#### 1. Declare a definition
 
 <!-- typecheck: file=orders.ts -->
 
@@ -106,7 +196,7 @@ export const orders: ViewDefinition = {
 };
 ```
 
-### 2. Create an engine
+#### 2. Create an engine
 
 <!-- typecheck-context
 import { orders } from './orders';
@@ -126,7 +216,7 @@ const engine = new ViewEngine({
 
 Each **resource** pairs a definition with where its rows come from; register every resource once, at the application's start, in **one engine for the application**. To narrow the definitions to what the server admits, give the source a `describe` ([the engine and its resources](https://wow.ahoo.me/typescript/view-engine/host)).
 
-### 3. Render a workbench
+#### 3. Render a workbench
 
 <!-- typecheck-context
 import { ViewEngine } from '@ahoo-wang/wow-view-engine';
@@ -177,17 +267,20 @@ export const customerFields: FieldDefinition[] = [
 
 ## Documentation
 
-| To                                                                      | Read                                                                                                             |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Decide whether the engine fits, and its model                           | [Overview](https://wow.ahoo.me/typescript/view-engine/), [concepts](https://wow.ahoo.me/typescript/view-engine/) |
-| Write definitions, from code or from the query descriptor               | [Definitions](https://wow.ahoo.me/typescript/view-engine/definitions)                                            |
-| Fit the engine into a host: `ViewHost`, routes, embeds, messages, tests | [Host](https://wow.ahoo.me/typescript/view-engine/host)                                                          |
-| Offer commands on records                                               | [Actions](https://wow.ahoo.me/typescript/view-engine/actions)                                                    |
-| Keep saved views                                                        | [Storage](https://wow.ahoo.me/typescript/view-engine/storage)                                                    |
-| Theme it, or check a host theme                                         | [Theming](https://wow.ahoo.me/typescript/view-engine/theming)                                                    |
-| Run under a strict Content Security Policy                              | [CSP](https://wow.ahoo.me/typescript/view-engine/csp)                                                            |
-| Accessibility                                                           | [Accessibility](https://wow.ahoo.me/typescript/view-engine/accessibility)                                        |
-| Every export, by entry                                                  | [Reference](https://wow.ahoo.me/reference/typescript/wow-view-engine/)                                           |
+| To                                                                      | Read                                                                      |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Decide whether the engine fits, and walk L1 → L2 → L3 adoption          | [View Engine Concepts](https://wow.ahoo.me/typescript/view-engine/)       |
+| Write definitions, from code or from the query descriptor               | [Definitions](https://wow.ahoo.me/typescript/view-engine/definitions)     |
+| Fit the engine into a host: `ViewHost`, routes, embeds, messages, tests | [Host](https://wow.ahoo.me/typescript/view-engine/host)                   |
+| Offer commands on records                                               | [Actions](https://wow.ahoo.me/typescript/view-engine/actions)             |
+| Keep saved views on `platform/view-store`                               | [Storage](https://wow.ahoo.me/typescript/view-engine/storage)             |
+| Deploy a ready-made tenant BI portal & federated dataset BFF            | [Wow Insights](https://wow.ahoo.me/data/insights)                         |
+| Connect an in-app AI assistant (`@ahoo-wang/wow-ai-tools`)              | [AI Tools](https://wow.ahoo.me/typescript/ai-tools)                       |
+| Theme it, or check a host theme                                         | [Theming](https://wow.ahoo.me/typescript/view-engine/theming)             |
+| Run under a strict Content Security Policy                              | [CSP](https://wow.ahoo.me/typescript/view-engine/csp)                     |
+| Accessibility                                                           | [Accessibility](https://wow.ahoo.me/typescript/view-engine/accessibility) |
+| Every export, by entry                                                  | [Reference](https://wow.ahoo.me/reference/typescript/wow-view-engine/)    |
+| Explore live interactive surfaces                                       | [Storybook](https://wow.ahoo.me/storybook/)                               |
 
 The design — the model, the kernels, the runtime and the UI decisions — is in [docs/design/](https://github.com/Ahoo-Wang/Wow/tree/main/typescript/wow-view-engine/docs/design/), the source of truth for the model.
 
