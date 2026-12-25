@@ -222,14 +222,14 @@ class MongoNoneFirstWriteTest {
         runBlocking {
             val database = newDatabase()
             val ledger = ledger(client, database, Ddl.NONE)
-            assertThrownBy<IllegalStateException> { runBlocking { ledger.park(parked()) } }
+            assertThrownBy<IllegalStateException> { runBlocking { ledger.replace(null, parked()) } }
                 .hasMessageContaining("The collection $LEDGER does not exist")
                 .hasMessageContaining("ledger_key")
                 .hasMessageContaining("ddl none")
             collectionExists(database, LEDGER).assert().isFalse()
 
             createByHand(database, LEDGER)
-            assertThrownBy<IllegalStateException> { runBlocking { ledger.park(parked()) } }
+            assertThrownBy<IllegalStateException> { runBlocking { ledger.replace(null, parked()) } }
                 .hasMessageContaining("The index ledger_key of $LEDGER is missing")
                 .hasMessageContaining("ddl none")
         }

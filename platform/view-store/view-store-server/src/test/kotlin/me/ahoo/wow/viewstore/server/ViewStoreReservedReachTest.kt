@@ -39,6 +39,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
@@ -84,7 +85,7 @@ class ViewStoreReservedReachTest {
 
     private fun park(tenant: String, id: String): Unit = runBlocking {
         val subscription = SubscriptionId(ViewStoreContext.NAME, NAME)
-        ledger.park(ParkedAggregate(subscription, VIEW.ref(tenant, id), 0, 1, "failed", 1L))
+        ParkedAggregates(ledger).park(ParkedAggregate(subscription, VIEW.ref(tenant, id), 0, 1, "failed", 1L))
     }
 
     private fun post(action: String, body: String, caller: Map<String, String> = SYSTEM_WRITER) = client.post()

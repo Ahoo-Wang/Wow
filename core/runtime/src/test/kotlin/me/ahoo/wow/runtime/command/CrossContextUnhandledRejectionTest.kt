@@ -73,8 +73,8 @@ class CrossContextUnhandledRejectionTest : CommandIntakeFixtures() {
             salesNode(saga = saga()).start()
             nodes.last { it.service == SALES_SERVICE }.place("o-1", AVAILABLE + 1)
             val order = ORDER.ref(TENANT, "o-1")
-            eventually { ledger.isParked(SAGA_SUBSCRIPTION, order) }
-            ledger.isParked(RECEIPTS_SUBSCRIPTION, order).assert().isFalse()
+            eventually { ledger.parked(SAGA_SUBSCRIPTION, order) != null }
+            (ledger.parked(RECEIPTS_SUBSCRIPTION, order) != null).assert().isFalse()
             // The command asked for its rejection's receipt, and not for its commit's.
             val wire = CommandMessages.commandOf(EnvelopeCodec.decode(topics.messages(COMMANDS).single().value))
             wire.replyTo!!.executionId().subscription.assert().isEqualTo("OrderSaga.onOrderPlaced")
@@ -111,13 +111,13 @@ class CrossContextUnhandledRejectionTest : CommandIntakeFixtures() {
             salesNode(saga = saga(onReserved)).start()
             val sales = nodes.last { it.service == SALES_SERVICE }
             sales.place("o-3", AVAILABLE + 1)
-            eventually { ledger.isParked(SAGA_SUBSCRIPTION, ORDER.ref(TENANT, "o-3")) }
-            ledger.isParked(RECEIPTS_SUBSCRIPTION, ORDER.ref(TENANT, "o-3")).assert().isFalse()
+            eventually { ledger.parked(SAGA_SUBSCRIPTION, ORDER.ref(TENANT, "o-3")) != null }
+            (ledger.parked(RECEIPTS_SUBSCRIPTION, ORDER.ref(TENANT, "o-3")) != null).assert().isFalse()
             sales.place("o-4", 1)
             eventually { commits.size == 1 }
             commits.single().ref.assert().isEqualTo(ITEM.ref(TENANT, "o-4"))
-            ledger.isParked(SAGA_SUBSCRIPTION, ORDER.ref(TENANT, "o-4")).assert().isFalse()
-            ledger.isParked(RECEIPTS_SUBSCRIPTION, ORDER.ref(TENANT, "o-4")).assert().isFalse()
+            (ledger.parked(SAGA_SUBSCRIPTION, ORDER.ref(TENANT, "o-4")) != null).assert().isFalse()
+            (ledger.parked(RECEIPTS_SUBSCRIPTION, ORDER.ref(TENANT, "o-4")) != null).assert().isFalse()
         }
 
     /** The order saga, deriving one [command] to the stock item of each placed order, with no receipt handler. */
@@ -139,8 +139,8 @@ class CrossContextUnhandledRejectionTest : CommandIntakeFixtures() {
             salesNode(saga = sending(DeleteAggregate::class.java) { DeleteAggregate() }).start()
             nodes.last { it.service == SALES_SERVICE }.place("o-5", 1)
             val order = ORDER.ref(TENANT, "o-5")
-            eventually { ledger.isParked(SAGA_SUBSCRIPTION, order) }
-            ledger.isParked(RECEIPTS_SUBSCRIPTION, order).assert().isFalse()
+            eventually { ledger.parked(SAGA_SUBSCRIPTION, order) != null }
+            (ledger.parked(RECEIPTS_SUBSCRIPTION, order) != null).assert().isFalse()
             ledger.parked(SAGA_SUBSCRIPTION, order)!!.reason.assert()
                 .contains("takes no rejection of wow.lifecycle.DeleteAggregate")
                 .contains(FrameworkCodes.AGGREGATE_NOT_FOUND)
@@ -160,11 +160,11 @@ class CrossContextUnhandledRejectionTest : CommandIntakeFixtures() {
                 executionId = ExecutionId(SALES, "RemovedSaga.onOrderPlaced", order, 1),
             )
             topics.send(RECEIPTS, CommandMessages.receipt(rejected))
-            eventually { ledger.isParked(RECEIPTS_SUBSCRIPTION, order) }
+            eventually { ledger.parked(RECEIPTS_SUBSCRIPTION, order) != null }
             val parked = ledger.parked(RECEIPTS_SUBSCRIPTION, order)!!
             parked.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
             parked.reason.assert().contains("RemovedSaga.onOrderPlaced in sales takes no rejection")
-            ledger.isParked(SAGA_SUBSCRIPTION, order).assert().isFalse()
+            (ledger.parked(SAGA_SUBSCRIPTION, order) != null).assert().isFalse()
         }
 
     @Test
@@ -175,7 +175,7 @@ class CrossContextUnhandledRejectionTest : CommandIntakeFixtures() {
             nodes.last { it.service == SALES_SERVICE }.place("o-6", 1)
             val saga = SubscriptionId(SALES, "OrderSaga.onOrderPlaced")
             val order = ORDER.ref(TENANT, "o-6")
-            eventually { ledger.isParked(saga, order) }
+            eventually { ledger.parked(saga, order) != null }
             // Unrecoverable: parked at its first attempt, and nothing was sent.
             handlings.get().assert().isEqualTo(1)
             ledger.parked(saga, order)!!.let { parked ->

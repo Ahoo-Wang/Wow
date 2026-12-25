@@ -93,9 +93,9 @@ class MongoDroppedKeyedCollectionsTest {
     @Test
     fun `a park after a drop keeps one parked entry an aggregate`(): Unit = runBlocking {
         val ledger = MongoFailureLedger(client, database).also { it.createSchema() }
-        holds(MongoNoneFixtures.LEDGER, "ledger_key", { ledger.park(parked(fromVersion = 3)) }) {
-            ledger.park(parked(fromVersion = 3))
-            ledger.park(parked(fromVersion = 9))
+        holds(MongoNoneFixtures.LEDGER, "ledger_key", { ledger.replace(null, parked(fromVersion = 3)) }) {
+            ledger.replace(null, parked(fromVersion = 3))
+            ledger.replace(null, parked(fromVersion = 9))
         }
     }
 

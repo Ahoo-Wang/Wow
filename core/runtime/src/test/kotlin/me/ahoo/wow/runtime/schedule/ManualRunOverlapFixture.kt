@@ -254,7 +254,7 @@ internal class ManualRunOverlapFixture {
             context(SHOP).logGroups.first { JOB_REF.type in it.types }.subscriptions
 
         suspend fun ServiceNode.parked(handler: ProcessorBinding<*>): Boolean =
-            context(SHOP).backends.ledger.isParked(SubscriptionId(SHOP, handler.name), JOB_REF)
+            context(SHOP).backends.ledger.parked(SubscriptionId(SHOP, handler.name), JOB_REF) != null
 
         /** The tick of slot 1 of [JOB_REF] fell due at [SLOT_DUE]; due again at [dueAt] (the loop sends it once due). */
         suspend fun ServiceNode.slotOne(dueAt: Long) {

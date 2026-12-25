@@ -38,7 +38,7 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -64,25 +64,28 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
     private val inner get() = salesBackends.backends(SALES).ledger
     private val names = listOf("sales-1", "sales-2")
 
-    /** Completed by the next resolve of the order's saga entry once it returns, when armed. */
+    /** Completed once the retry's resolve check runs after [releaseV2], holding the removed entry or null. */
     @Volatile
     private var resolved: CompletableDeferred<ParkedAggregate?>? = null
 
     /** The sales ledger, telling the test when a resolve of the saga's entries has returned. */
     private val ledger: FailureLedger = object : FailureLedger by inner {
-        override suspend fun resolve(
-            subscription: SubscriptionId,
-            ref: AggregateRef,
-            partition: Int,
-            parking: Long?,
-            revision: Long?,
-        ): ParkedAggregate? = inner.resolve(subscription, ref, partition, parking, revision).also { removed ->
-            if (subscription == SAGA_SUBSCRIPTION) resolved?.complete(removed)
-        }
+        override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
+            inner.parked(subscription, ref).also { found ->
+                if (subscription == SAGA_SUBSCRIPTION && releaseV2.isCompleted && found != null) {
+                    resolved?.complete(null)
+                }
+            }
 
-        override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean =
-            inner.repark(entry, from, parking).also {
-                if (it && entry.subscription == SAGA_SUBSCRIPTION) parkedAnew.incrementAndGet()
+        override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
+            inner.replace(before, after).also { ok ->
+                if (before != null && after == null && before.subscription == SAGA_SUBSCRIPTION) {
+                    resolved?.complete(if (ok) before else null)
+                }
+                val reparkedSaga = ok && before != null && after != null && after.subscription == SAGA_SUBSCRIPTION
+                if (reparkedSaga && after.failedAt > before.failedAt) {
+                    parkedAnew.incrementAndGet()
+                }
             }
     }
 
@@ -260,7 +263,7 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
                 holdV2.set(true)
                 resolved = CompletableDeferred()
                 val retried = ParkedRetrySpec(maxRetries = 1, initialBackoff = 1.milliseconds, claimTtl = Duration.ZERO)
-                inner.amend(SAGA_SUBSCRIPTION, order, ParkedAmendment.ApplyRetrySpec(retried, first.failedAt))
+                ParkedAggregates(inner).applyRetrySpec(SAGA_SUBSCRIPTION, order, retried, first.failedAt)
                 v2Entered.await()
                 eventually { parked(order)?.failedAt?.let { it > first.failedAt } == true }
                 releaseV2.complete(Unit)
@@ -280,7 +283,8 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
         resolved = CompletableDeferred()
         val anew = parkedAnew.get()
         // Resolved by hand: the holder still holds version 2 back, and replays the parking, put back, from version 1.
-        inner.resolveAnywhere(SAGA_SUBSCRIPTION, order)!!.failedAt.assert().isEqualTo(first.failedAt)
+        ParkedAggregates(inner).resolveAnywhere(SAGA_SUBSCRIPTION, order).removedOrNull!!.failedAt
+            .assert().isEqualTo(first.failedAt)
         v2Entered.await()
         eventually { parkedAnew.get() > anew }
         releaseV2.complete(Unit)

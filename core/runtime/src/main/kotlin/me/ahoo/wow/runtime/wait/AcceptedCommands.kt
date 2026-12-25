@@ -35,6 +35,8 @@ import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.placedAs
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -55,7 +57,7 @@ import kotlin.time.Duration.Companion.seconds
  *
  * No worker handles [SUBSCRIPTION], so entries hold up no other command or subscription; an operator lists and skips
  * them via [me.ahoo.wow.runtime.node.ParkedOps], and the sender must re-send the command. Multiple lost commands for
- * the same aggregate merge into one entry via `repark` fenced on the standing failure time, up to [MAX_REASON]
+ * the same aggregate merge into one entry via conditional `replace` fenced on the standing entry, up to [MAX_REASON]
  * characters and then as a trailing count. While the ledger store is unavailable, lost entries wait in memory within
  * [Options.maxWaitingForLedger], reporting pending and overflow counts to node health.
  */
@@ -115,7 +117,7 @@ class AcceptedCommands internal constructor(
     /** Resolves a `skipOnly` entry for [ref] fenced on [failedAt]; returns true when resolved. */
     internal suspend fun skip(ref: AggregateRef, failedAt: Long): Boolean {
         val ledger = ledgers(ref.type)?.ledger ?: return false
-        return ledger.resolveAnywhere(subscription, ref, failedAt) != null
+        return ParkedAggregates(ledger).resolveAnywhere(subscription, ref, failedAt).changed
     }
 
     private suspend fun retryIfAllowed(
@@ -288,7 +290,7 @@ class AcceptedCommands internal constructor(
                 failedAt = clock.millis(),
                 skipOnly = true,
             )
-            if (target.ledger.park(entry)) {
+            if (target.ledger.replace(null, entry)) {
                 return
             }
             val stored = target.ledger.parked(subscription, ref) ?: return@repeat
@@ -305,8 +307,8 @@ class AcceptedCommands internal constructor(
             val nextFailedAt = maxOf(clock.millis(), stored.failedAt + 1)
             state.lastReason = merged
             state.lastFailedAt = nextFailedAt
-            val reparked = stored.copyWith(reason = merged, failedAt = nextFailedAt, skipOnly = true)
-            if (target.ledger.repark(reparked, from = stored.partition, parking = stored.failedAt)) {
+            val reparked = stored.placedAs(stored.copyWith(reason = merged, failedAt = nextFailedAt, skipOnly = true))
+            if (target.ledger.replace(stored, reparked)) {
                 return
             }
             state.lastReason = null

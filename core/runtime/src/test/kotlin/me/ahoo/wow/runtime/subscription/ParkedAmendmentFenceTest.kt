@@ -26,7 +26,7 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -94,26 +94,23 @@ class ParkedAmendmentFenceTest {
         )
     }
 
-    private fun holdBeforeAmend(
+    private fun holdBeforeReplace(
         stored: InMemoryFailureLedger,
-        matches: (AggregateRef, ParkedAmendment) -> Boolean,
+        matches: (ParkedAggregate, ParkedAggregate) -> Boolean,
         entered: CompletableDeferred<Unit>,
         release: CompletableDeferred<Unit>,
-        result: AtomicReference<ParkedAggregate?>,
+        result: AtomicReference<Boolean?>,
     ): FailureLedger {
         val held = AtomicBoolean()
         return object : FailureLedger by stored {
-            override suspend fun amend(
-                subscription: SubscriptionId,
-                ref: AggregateRef,
-                amendment: ParkedAmendment,
-            ): ParkedAggregate? {
-                if (matches(ref, amendment) && held.compareAndSet(false, true)) {
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                val matchingUpdate = before != null && after != null && matches(before, after)
+                if (matchingUpdate && held.compareAndSet(false, true)) {
                     entered.complete(Unit)
                     release.await()
-                    return stored.amend(subscription, ref, amendment).also { result.set(it) }
+                    return stored.replace(before, after).also { result.set(it) }
                 }
-                return stored.amend(subscription, ref, amendment)
+                return stored.replace(before, after)
             }
         }
     }
@@ -126,16 +123,16 @@ class ParkedAmendmentFenceTest {
         val ref = cart("aba-schedule")
         val scheduling = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val staleResult = AtomicReference<ParkedAggregate?>()
-        val ledger = holdBeforeAmend(
+        val staleResult = AtomicReference<Boolean?>()
+        val ledger = holdBeforeReplace(
             stored,
-            { _, a -> a is ParkedAmendment.Schedule && a.at == ParkedAggregate.NEVER },
+            { before, after -> after.nextAttemptAt == ParkedAggregate.NEVER && before.nextAttemptAt != ParkedAggregate.NEVER },
             scheduling,
             release,
             staleResult,
         )
         val f1 = entry(ref, 1, "unrecoverable F1", clock.millis(), recoverable = Recoverable.UNRECOVERABLE)
-        stored.park(f1).assert().isTrue()
+        ParkedAggregates(stored).park(f1).changed.assert().isTrue()
 
         val retriesRun = AtomicInteger()
         val runtime = setupRuntime("aba-sched", listOf(ref), ledger, clock) { e ->
@@ -144,14 +141,16 @@ class ParkedAmendmentFenceTest {
         try {
             runtime.start(setOf(0))
             withTimeout(10.seconds) { scheduling.await() }
-            stored.resolveAnywhere(subscriptionId, ref, f1.failedAt).assert().isNotNull()
+            ParkedAggregates(
+                stored
+            ).resolveAnywhere(subscriptionId, ref, f1.failedAt).removedOrNull.assert().isNotNull()
             clock.advance(50.milliseconds)
-            stored.park(entry(ref, 2, "transient F2", clock.millis())).assert().isTrue()
+            ParkedAggregates(stored).park(entry(ref, 2, "transient F2", clock.millis())).changed.assert().isTrue()
 
             release.complete(Unit)
             clock.advance(5.seconds)
             eventually { stored.parked(subscriptionId, ref) == null }
-            staleResult.get().assert().isNull()
+            staleResult.get().assert().isEqualTo(false)
             retriesRun.get().assert().isEqualTo(1)
         } finally {
             release.complete(Unit)
@@ -167,11 +166,17 @@ class ParkedAmendmentFenceTest {
         val ref = cart("aba-claim")
         val claiming = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val staleClaim = AtomicReference<ParkedAggregate?>()
-        val ledger = holdBeforeAmend(stored, { _, a -> a is ParkedAmendment.ClaimRetry }, claiming, release, staleClaim)
+        val staleClaim = AtomicReference<Boolean?>()
+        val ledger = holdBeforeReplace(
+            stored,
+            { before, after -> after.retries == before.retries + 1 },
+            claiming,
+            release,
+            staleClaim,
+        )
 
         val f1 = entry(ref, 1, "transient F1", clock.millis() - 5_000)
-        stored.park(f1).assert().isTrue()
+        ParkedAggregates(stored).park(f1).changed.assert().isTrue()
         val executedV2 = AtomicInteger()
         val runtime = setupRuntime("aba-claim", listOf(ref), ledger, clock) { e ->
             if (e.version == 2) {
@@ -182,14 +187,17 @@ class ParkedAmendmentFenceTest {
         try {
             runtime.start(setOf(0))
             withTimeout(10.seconds) { claiming.await() }
-            stored.resolveAnywhere(subscriptionId, ref, f1.failedAt).assert().isNotNull()
+            ParkedAggregates(
+                stored
+            ).resolveAnywhere(subscriptionId, ref, f1.failedAt).removedOrNull.assert().isNotNull()
             clock.advance(50.milliseconds)
-            stored.park(entry(ref, 2, "unrecoverable F2", clock.millis(), recoverable = Recoverable.UNRECOVERABLE))
-                .assert().isTrue()
+            ParkedAggregates(stored).park(
+                entry(ref, 2, "unrecoverable F2", clock.millis(), recoverable = Recoverable.UNRECOVERABLE),
+            ).changed.assert().isTrue()
 
             release.complete(Unit)
             eventually { stored.parked(subscriptionId, ref)?.nextAttemptAt == ParkedAggregate.NEVER }
-            staleClaim.get().assert().isNull()
+            staleClaim.get().assert().isEqualTo(false)
             executedV2.get().assert().isEqualTo(0)
             stored.parked(subscriptionId, ref)!!.retries.assert().isEqualTo(0)
         } finally {
@@ -205,22 +213,32 @@ class ParkedAmendmentFenceTest {
         val ref = cart("aba-take")
         val taking = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val staleTake = AtomicReference<ParkedAggregate?>()
-        val ledger = holdBeforeAmend(stored, { _, a -> a is ParkedAmendment.TakeRequest }, taking, release, staleTake)
+        val staleTake = AtomicReference<Boolean?>()
+        val ledger = holdBeforeReplace(
+            stored,
+            { before, after -> before.request != null && after.request == null },
+            taking,
+            release,
+            staleTake,
+        )
 
         val f1 = entry(ref, 1, "skip-only F1", clock.millis(), skipOnly = true, request = LedgerRequest.RETRY)
-        stored.park(f1).assert().isTrue()
+        ParkedAggregates(stored).park(f1).changed.assert().isTrue()
         val runtime = setupRuntime("aba-take", listOf(ref), ledger, clock)
         try {
             runtime.start(setOf(0))
             withTimeout(10.seconds) { taking.await() }
-            stored.resolveAnywhere(subscriptionId, ref, f1.failedAt).assert().isNotNull()
+            ParkedAggregates(
+                stored
+            ).resolveAnywhere(subscriptionId, ref, f1.failedAt).removedOrNull.assert().isNotNull()
             clock.advance(50.milliseconds)
-            stored.park(entry(ref, 2, "retryable F2", clock.millis(), request = LedgerRequest.RETRY)).assert().isTrue()
+            ParkedAggregates(stored).park(
+                entry(ref, 2, "retryable F2", clock.millis(), request = LedgerRequest.RETRY),
+            ).changed.assert().isTrue()
 
             release.complete(Unit)
             eventually { stored.parked(subscriptionId, ref) == null }
-            staleTake.get().assert().isNull()
+            staleTake.get().assert().isEqualTo(false)
         } finally {
             release.complete(Unit)
             runtime.stop()
@@ -234,24 +252,34 @@ class ParkedAmendmentFenceTest {
         val ref = cart("aba-claim-req")
         val claiming = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val staleClaim = AtomicReference<ParkedAggregate?>()
-        val ledger =
-            holdBeforeAmend(stored, { _, a -> a is ParkedAmendment.ClaimRequest }, claiming, release, staleClaim)
+        val staleClaim = AtomicReference<Boolean?>()
+        val ledger = holdBeforeReplace(
+            stored,
+            { before, after ->
+                before.request != null && after.request == before.request && after.nextAttemptAt != before.nextAttemptAt
+            },
+            claiming,
+            release,
+            staleClaim,
+        )
 
         val f1 = entry(ref, 1, "skip F1", clock.millis(), request = LedgerRequest.SKIP)
-        stored.park(f1).assert().isTrue()
+        ParkedAggregates(stored).park(f1).changed.assert().isTrue()
         val runtime = setupRuntime("aba-claim-req", listOf(ref), ledger, clock)
         try {
             runtime.start(setOf(0))
             withTimeout(10.seconds) { claiming.await() }
-            stored.resolveAnywhere(subscriptionId, ref, f1.failedAt).assert().isNotNull()
+            ParkedAggregates(
+                stored
+            ).resolveAnywhere(subscriptionId, ref, f1.failedAt).removedOrNull.assert().isNotNull()
             clock.advance(50.milliseconds)
-            stored.park(entry(ref, 2, "unrecoverable F2", clock.millis(), recoverable = Recoverable.UNRECOVERABLE))
-                .assert().isTrue()
+            ParkedAggregates(stored).park(
+                entry(ref, 2, "unrecoverable F2", clock.millis(), recoverable = Recoverable.UNRECOVERABLE),
+            ).changed.assert().isTrue()
 
             release.complete(Unit)
             eventually { stored.parked(subscriptionId, ref)?.nextAttemptAt == ParkedAggregate.NEVER }
-            staleClaim.get().assert().isNull()
+            staleClaim.get().assert().isEqualTo(false)
             stored.parked(subscriptionId, ref)!!.fromVersion.assert().isEqualTo(2)
         } finally {
             release.complete(Unit)
@@ -269,20 +297,18 @@ class ParkedAmendmentFenceTest {
             val release = CompletableDeferred<Unit>()
             val held = AtomicBoolean()
             val ledger = object : FailureLedger by stored {
-                override suspend fun amend(
-                    subscription: SubscriptionId,
-                    ref: AggregateRef,
-                    amendment: ParkedAmendment,
-                ): ParkedAggregate? = stored.amend(subscription, ref, amendment).also { result ->
-                    if (amendment is ParkedAmendment.ClaimRetry && result != null && held.compareAndSet(false, true)) {
-                        claimed.complete(Unit)
-                        release.await()
+                override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
+                    stored.replace(before, after).also { ok ->
+                        val claimedRetry = ok && before != null && after != null && after.retries == before.retries + 1
+                        if (claimedRetry && held.compareAndSet(false, true)) {
+                            claimed.complete(Unit)
+                            release.await()
+                        }
                     }
-                }
             }
 
             val f1 = entry(ref, 1, "transient F1", clock.millis() - 5_000)
-            stored.park(f1).assert().isTrue()
+            ParkedAggregates(stored).park(f1).changed.assert().isTrue()
             val executedV2 = AtomicInteger()
             val runtime = setupRuntime("aba-post", listOf(ref), ledger, clock) { e ->
                 if (e.version == 2) {
@@ -293,10 +319,12 @@ class ParkedAmendmentFenceTest {
             try {
                 runtime.start(setOf(0))
                 withTimeout(10.seconds) { claimed.await() }
-                stored.resolveAnywhere(subscriptionId, ref, f1.failedAt).assert().isNotNull()
+                ParkedAggregates(stored).resolveAnywhere(subscriptionId, ref, f1.failedAt).removedOrNull
+                    .assert().isNotNull()
                 clock.advance(50.milliseconds)
-                stored.park(entry(ref, 2, "unrecoverable F2", clock.millis(), recoverable = Recoverable.UNRECOVERABLE))
-                    .assert().isTrue()
+                ParkedAggregates(stored).park(
+                    entry(ref, 2, "unrecoverable F2", clock.millis(), recoverable = Recoverable.UNRECOVERABLE),
+                ).changed.assert().isTrue()
 
                 release.complete(Unit)
                 eventually { stored.parked(subscriptionId, ref)?.nextAttemptAt == ParkedAggregate.NEVER }

@@ -186,17 +186,12 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
             var broken = true
             var down = false
             val losing = object : FailureLedger by ledger {
-                override suspend fun resolve(
-                    subscription: SubscriptionId,
-                    ref: AggregateRef,
-                    partition: Int,
-                    parking: Long?,
-                    revision: Long?,
-                ): ParkedAggregate? {
+                override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                    if (before == null || after != null) return ledger.replace(before, after)
                     val resolved = withContext(NonCancellable) {
                         atResolve.complete(Unit)
                         proceed.await()
-                        ledger.resolve(subscription, ref, partition, parking, revision)
+                        ledger.replace(before, null)
                     }
                     currentCoroutineContext().ensureActive()
                     if (!broken) return resolved

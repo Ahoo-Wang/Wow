@@ -23,9 +23,11 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The [ReservationStore] contract (documentation/designs/01-programming-model.md §7) every backend passes: a row is a
@@ -37,6 +39,13 @@ import java.util.UUID
 abstract class ReservationStoreSpec {
     /** The store. Tests may share its storage: each uses namespaces of its own. */
     protected abstract fun createStore(): ReservationStore
+
+    /**
+     * A store over the same storage as [createStore] whose next `replace` lands in storage and then loses its answer
+     * (calls [lost] and throws as a dropped connection does), or null when this backend has no answer to lose or the
+     * kit cannot reach its writes.
+     */
+    protected open fun losingAnswer(lost: () -> Unit): ReservationStore? = null
 
     private val namespace = "ns-" + UUID.randomUUID()
     private val scope = ReservationScope.of(USER, TENANT, namespace)
@@ -201,6 +210,35 @@ abstract class ReservationStoreSpec {
     @Test
     fun `a replace that says neither what the row is nor what it becomes is refused`() {
         assertThrows<IllegalArgumentException> { runBlocking { store.replace(scope, alice, null, null) } }
+    }
+
+    @Test
+    fun `a replace whose write lost its answer stands, and never returns false`(): Unit = runBlocking {
+        val digest = scope.digestOf("lost-answer")
+        lostReplace(digest, before = null, after = ONE)
+        lostReplace(digest, before = ONE, after = TWO)
+        lostReplace(digest, before = TWO, after = null)
+    }
+
+    private suspend fun lostReplace(digest: String, before: String?, after: String?) {
+        val lost = AtomicBoolean()
+        val probe = losingAnswer { lost.set(true) }
+        Assumptions.assumeTrue(
+            probe != null,
+            "losingAnswer is null: this backend has no answer to lose, or the kit cannot reach its writes.",
+        )
+        val answer = try {
+            checkNotNull(probe).replace(scope, digest, before, after)
+        } catch (
+            // A throw signals an unknown outcome; only a false value would be wrong when the write landed.
+            @Suppress("TooGenericExceptionCaught", "SwallowedException")
+            thrown: Exception,
+        ) {
+            null
+        }
+        lost.get().assert().describedAs("losingAnswer's store lost the answer of its write").isTrue()
+        store.read(scope, digest, majority = true).assert().isEqualTo(after)
+        answer?.let { it.assert().describedAs("a replace whose write landed must not return false").isTrue() }
     }
 
     /** What [op] answers of each of [items], all of them at once. */

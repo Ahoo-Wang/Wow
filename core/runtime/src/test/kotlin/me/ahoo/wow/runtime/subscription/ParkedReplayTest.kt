@@ -27,6 +27,7 @@ import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -118,31 +119,35 @@ class ParkedReplayTest {
         ): List<ParkedAggregate> =
             inner.due(subscription, partitions, now, after, limit).also { scans.incrementAndGet() }
 
-        override suspend fun park(entry: ParkedAggregate): Boolean {
-            if (entry.ref == cart("x")) {
-                beforePark?.let { racing ->
-                    beforePark = null
+        override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean = when {
+            before == null && after != null -> {
+                if (after.ref == cart("x")) {
+                    beforePark?.let { racing ->
+                        beforePark = null
+                        racing()
+                    }
+                    if (refusing) {
+                        refused.incrementAndGet()
+                        error("The ledger is unavailable.")
+                    }
+                }
+                inner.replace(null, after).also { if (after.ref == cart("x")) xParks.incrementAndGet() }
+            }
+
+            before != null && after != null -> {
+                beforeRepark?.let { racing ->
+                    beforeRepark = null
                     racing()
                 }
-                if (refusing) {
-                    refused.incrementAndGet()
-                    error("The ledger is unavailable.")
+                inner.replace(before, after).also {
+                    afterRepark?.let { hold ->
+                        afterRepark = null
+                        hold()
+                    }
                 }
             }
-            return inner.park(entry).also { if (entry.ref == cart("x")) xParks.incrementAndGet() }
-        }
 
-        override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean {
-            beforeRepark?.let { racing ->
-                beforeRepark = null
-                racing()
-            }
-            return inner.repark(entry, from, parking).also {
-                afterRepark?.let { hold ->
-                    afterRepark = null
-                    hold()
-                }
-            }
+            else -> inner.replace(before, after)
         }
 
         override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
@@ -215,7 +220,7 @@ class ParkedReplayTest {
             parked(runtime())
             failing.set(false)
             // Resolved behind it, as a stalled old owner's late skip does; x3 then held back, which marks the parking.
-            inner.resolveAnywhere(ID, cart("x"))
+            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
             appender.append("x")
 
             untilOrScans(SCANS) { handled.versionsOf("x").size == 3 }
@@ -236,7 +241,7 @@ class ParkedReplayTest {
         val runtime = runtime()
         parked(runtime)
         val first = checkNotNull(inner.parked(ID, cart("x")))
-        inner.resolveAnywhere(ID, cart("x"))
+        ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
         appender.append("x")
 
         // Parked again as the worker finds it gone, and from its own failure once the replay fails, which it tells.
@@ -268,7 +273,7 @@ class ParkedReplayTest {
             parkedInLedger.complete(Unit)
             proceed.await()
         }
-        inner.resolveAnywhere(ID, cart("x"))
+        ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
         appender.append("x")
 
         parkedInLedger.await()
@@ -296,7 +301,7 @@ class ParkedReplayTest {
                 beforeLedgerWrite.complete(Unit)
                 proceed.await()
             }
-            inner.resolveAnywhere(ID, cart("x"))
+            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
             appender.append("x")
 
             beforeLedgerWrite.await()
@@ -316,7 +321,7 @@ class ParkedReplayTest {
         val runtime = runtime()
         appender.append("x")
         runtime.start(setOf(0, 1))
-        eventually { inner.parked(ID, cart("x")) != null }
+        eventually { inner.parked(ID, cart("x"))?.nextAttemptAt != null }
         failing.set(false)
         // x2 held back, and the ledger told of it: it marks the parking, which a scan checks, now and at the re-check.
         appender.append("x")
@@ -325,7 +330,7 @@ class ParkedReplayTest {
         val proceed = CompletableDeferred<Unit>()
         // Held at the check's read, which finds the entry gone, as one resolved behind the worker would be.
         onCheck = {
-            inner.resolveAnywhere(ID, cart("x"))
+            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
             read.complete(Unit)
             proceed.await()
         }
@@ -334,7 +339,7 @@ class ParkedReplayTest {
         untilOrScans(SCANS) { read.isCompleted }
         read.isCompleted.assert().isTrue()
         // Meanwhile the worker's own state moves on: an operator's skip of the parking it read.
-        inner.park(ParkedAggregate(ID, cart("x"), partitionOfX(), 1, "again", 1))
+        ParkedAggregates(inner).park(ParkedAggregate(ID, cart("x"), partitionOfX(), 1, "again", 1))
         val skipping = async { runtime.skip(NAME, cart("x")) }
         skipping.await().assert().isTrue()
         proceed.complete(Unit)
@@ -356,7 +361,7 @@ class ParkedReplayTest {
             present.isCompleted.assert().isTrue()
             failing.set(false)
             // Then resolved behind the worker, and no further entry of x comes to mark it again.
-            inner.resolveAnywhere(ID, cart("x"))
+            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
 
             untilOrScans(ParkStates.RECHECK.toInt() + SCANS) { handled.versionsOf("x").size == 2 }
             handled.versionsOf("x").assert().containsExactly(1, 2)
@@ -368,7 +373,7 @@ class ParkedReplayTest {
         val runtime = runtime()
         runtime.start(setOf(0, 1))
         // Another writer parks x first, as an owner the partition moved from would.
-        beforePark = { inner.park(elsewhere()) }
+        beforePark = { ParkedAggregates(inner).park(elsewhere()) }
         appender.append("x")
 
         untilOrScans(SCANS) { xParks.get() >= 1 }
@@ -381,8 +386,8 @@ class ParkedReplayTest {
     @Test
     fun `a parking gone that another writer parks meanwhile stands, neither put back nor told`(): Unit = runBlocking {
         parked(runtime())
-        beforePark = { inner.park(elsewhere()) }
-        inner.resolveAnywhere(ID, cart("x"))
+        beforePark = { ParkedAggregates(inner).park(elsewhere()) }
+        ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
         appender.append("x")
 
         untilOrScans(SCANS) { xParks.get() >= 2 }
@@ -400,10 +405,11 @@ class ParkedReplayTest {
             val raced = CompletableDeferred<Unit>()
             beforeRepark = {
                 val standing = checkNotNull(inner.parked(ID, cart("x")))
-                inner.repark(elsewhere().copyWith(failedAt = standing.failedAt + 1)).assert().isTrue()
+                ParkedAggregates(inner).repark(elsewhere().copyWith(failedAt = standing.failedAt + 1)).changed
+                    .assert().isTrue()
                 raced.complete(Unit)
             }
-            inner.resolveAnywhere(ID, cart("x"))
+            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
             appender.append("x")
 
             raced.await()
@@ -455,7 +461,7 @@ class ParkedReplayTest {
             // x2 held back: the worker holds the parking in memory, which it writes after the ledger's entry.
             passed(runtime)
             failing.set(false)
-            inner.resolveAnywhere(ID, cart("x"))
+            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
 
             runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
 
@@ -471,7 +477,7 @@ class ParkedReplayTest {
             passed(runtime)
             failing.set(false)
             refusing = true
-            inner.resolveAnywhere(ID, cart("x"))
+            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
 
             val failure = runCatching { withTimeout(10.seconds) { runtime.retry(NAME, cart("x")) } }.exceptionOrNull()
             checkNotNull(failure).message.assert().isEqualTo("The ledger is unavailable.")
@@ -492,12 +498,15 @@ class ParkedReplayTest {
             appender.append("x")
             appender.append(y)
             runtime.start(setOf(0, 1))
-            eventually { inner.parked(ID, cart("x")) != null && inner.parked(ID, cart(y)) != null }
+            eventually {
+                inner.parked(ID, cart("x"))?.nextAttemptAt != null &&
+                    inner.parked(ID, cart(y))?.nextAttemptAt != null
+            }
             failing.set(false)
             // Both resolved behind the worker once they held an entry back, as the check reads x, which fails.
             onCheck = {
-                inner.resolveAnywhere(ID, cart("x"))
-                inner.resolveAnywhere(ID, cart(y))
+                ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
+                ParkedAggregates(inner).resolveAnywhere(ID, cart(y))
                 failReadOf = cart("x")
             }
             appender.append(y)
@@ -528,10 +537,10 @@ class ParkedReplayTest {
             // The ledger is told of x2 and y2: only a scan finds a parking gone from here on.
             passed(runtime)
             refusing = true
-            inner.resolveAnywhere(ID, cart("x"))
+            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
             eventually { refused.get() > 0 }
 
-            inner.resolveAnywhere(ID, cart(y))
+            ParkedAggregates(inner).resolveAnywhere(ID, cart(y))
             eventually { handled.versionsOf(y) == listOf(1, 2) }
             handled.versionsOf("x").assert().isEmpty()
 
@@ -552,7 +561,7 @@ class ParkedReplayTest {
             stopped.await()
             error("The ledger is unavailable.")
         }
-        inner.resolveAnywhere(ID, cart("x"))
+        ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
         writing.await()
 
         runtime.stopPartition(partitionOfX())
@@ -567,6 +576,7 @@ class ParkedReplayTest {
         val runtime = runtime()
         parked(runtime)
         passed(runtime)
+        eventually { inner.parked(ID, cart("x"))?.nextAttemptAt != null }
         val reading = CompletableDeferred<Unit>()
         onCheck = {
             reading.complete(Unit)
@@ -586,13 +596,13 @@ class ParkedReplayTest {
         Unit = runBlocking {
         // Parked by an earlier run as skip-only: the start reads it so, and x1 is held back.
         appender.append("x")
-        inner.park(ParkedAggregate(ID, cart("x"), partitionOfX(), 1, "gone", 0, skipOnly = true))
+        ParkedAggregates(inner).park(ParkedAggregate(ID, cart("x"), partitionOfX(), 1, "gone", 0, skipOnly = true))
         // No check runs: the operator's retry is what finds the entry gone.
         val runtime = runtime(scan = 1.hours)
         runtime.start(setOf(0, 1))
         failing.set(false)
         passed(runtime)
-        inner.resolveAnywhere(ID, cart("x"))
+        ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
 
         runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.NOT_PARKED)
 
@@ -610,7 +620,7 @@ class ParkedReplayTest {
             val runtime = runtime()
             appender.append("x")
             runtime.start(setOf(0, 1))
-            eventually { inner.parked(ID, cart("x")) != null }
+            eventually { inner.parked(ID, cart("x"))?.nextAttemptAt != null }
             failing.set(false)
             // The ledger is told of x2 before a check finds the entry gone: at the next scan, or at the re-check.
             appender.append("x")
@@ -619,7 +629,7 @@ class ParkedReplayTest {
             val proceed = CompletableDeferred<Unit>()
             // Held at the check's read, which finds the entry gone.
             onCheck = {
-                inner.resolveAnywhere(ID, cart("x"))
+                ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
                 read.complete(Unit)
                 proceed.await()
             }
@@ -639,14 +649,14 @@ class ParkedReplayTest {
         runBlocking {
             // Parked by an earlier run as skip-only: the start reads it so, and x1 is held back.
             appender.append("x")
-            inner.park(ParkedAggregate(ID, cart("x"), partitionOfX(), 1, "gone", 0, skipOnly = true))
+            ParkedAggregates(inner).park(ParkedAggregate(ID, cart("x"), partitionOfX(), 1, "gone", 0, skipOnly = true))
             val runtime = runtime()
             runtime.start(setOf(0, 1))
             failing.set(false)
             passed(runtime)
             // A scan checks x1's mark while the entry is still there: nothing to do.
             untilOrScans(2) { false }
-            inner.resolveAnywhere(ID, cart("x"))
+            ParkedAggregates(inner).resolveAnywhere(ID, cart("x"))
             // x2 held back: the next scan finds the entry gone, and clears the parking.
             appender.append("x")
             untilOrScans(SCANS) { warnings.messages.any { "resolved elsewhere" in it } }

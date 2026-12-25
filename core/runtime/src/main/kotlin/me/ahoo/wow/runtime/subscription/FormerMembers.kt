@@ -19,8 +19,8 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
-import me.ahoo.wow.spi.ledger.FailureLedgerBatch
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 
@@ -38,9 +38,11 @@ internal class FormerMemberEntries(
     private val source: EntrySource,
     private val ledger: FailureLedger,
 ) {
+    private val entries = ParkedAggregates(ledger)
+
     /**
      * Adopts every entry of [partitions] parked under a former member name of [subscription] into [subscription]
-     * ([FailureLedger.adopt]), preserving operator state (request, unrecognized wire request, recoverability, retry
+     * ([ParkedAggregates.adopt]), preserving operator state (request, unrecognized wire request, recoverability, retry
      * spec) and any claimed request's claim TTL (#8961), then resolves it under the member's name, naming the parking
      * it took, so that one a node of the release before parked there since stays for a later run, and returns how many
      * each member left, those with none left out. Run twice, it converges on one entry: a crash between the two writes
@@ -67,10 +69,10 @@ internal class FormerMemberEntries(
             return emptyMap()
         }
         val memberIds = subscription.memberNames.map { SubscriptionId(subscription.context, it) }
-        val active = (ledger as? FailureLedgerBatch)?.parkedSubscriptions(memberIds)
+        val active = if (memberIds.size <= 1) memberIds.toSet() else ledger.parkedSubscriptions(memberIds)
         val adopted = LinkedHashMap<String, Int>()
         memberIds.forEach { memberId ->
-            if (active != null && memberId !in active) {
+            if (memberId !in active) {
                 return@forEach
             }
             val member = memberId.name
@@ -120,8 +122,8 @@ internal class FormerMemberEntries(
         }
         val adoptedEntry = (if (moved) rehomed(checkNotNull(source.topic), entry, targetPartition) else entry)
             .copyWith(subscription = subscription.id)
-        ledger.adopt(adoptedEntry)
-        ledger.resolve(memberId, entry.ref, entry.partition, entry.failedAt)
+        entries.adopt(adoptedEntry)
+        entries.resolve(memberId, entry.ref, entry.partition, entry.failedAt)
         if (moved) {
             logger.warn {
                 "${subscription.name} re-homes adopted ${entry.ref} to partition $targetPartition: " +
@@ -169,7 +171,11 @@ internal class FormerMemberEntries(
 
 /** Whether [this] carries any operator state that could conflict with a standing shared entry on adoption. */
 internal fun ParkedAggregate.hasOperatorState(): Boolean =
-    request != null || unknownRequest != null || recoverable != Recoverable.UNKNOWN || retrySpec != null
+    request != null ||
+        unknownRequest != null ||
+        recoverable != Recoverable.UNKNOWN ||
+        unknownRecoverable != null ||
+        retrySpec != null
 
 /** Logs a warning naming any operator state from [entry] that did not land on [standing] during adoption (#8961). */
 internal fun logDroppedAdoptedState(
@@ -194,8 +200,10 @@ internal fun droppedAdoptedState(entry: ParkedAggregate, standing: ParkedAggrega
     if (memberRequest != null && standingRequest != memberRequest) {
         add("request=$memberRequest (kept ${standingRequest ?: "none"})")
     }
-    if (entry.recoverable != Recoverable.UNKNOWN && standing.recoverable != entry.recoverable) {
-        add("recoverable=${entry.recoverable} (kept ${standing.recoverable})")
+    val memberRecoverable = entry.unknownRecoverable ?: entry.recoverable.takeIf { it != Recoverable.UNKNOWN }?.name
+    val standingRecoverable = standing.unknownRecoverable ?: standing.recoverable.name
+    if (memberRecoverable != null && standingRecoverable != memberRecoverable) {
+        add("recoverable=$memberRecoverable (kept $standingRecoverable)")
     }
     if (entry.retrySpec != null && standing.retrySpec != entry.retrySpec) {
         add("retrySpec=${entry.retrySpec} (kept ${standing.retrySpec})")

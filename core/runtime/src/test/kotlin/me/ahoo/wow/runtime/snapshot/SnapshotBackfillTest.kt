@@ -33,6 +33,7 @@ import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -229,7 +230,9 @@ class SnapshotBackfillTest {
             val parked = refs.first()
             val backfillId = SubscriptionId(CONTEXT, backfill)
             val partition = Partitioner.partitionOf(parked, PARTITIONS)
-            ledger.park(ParkedAggregate(backfillId, parked, partition, 1, "IllegalStateException", 0L))
+            ParkedAggregates(
+                ledger
+            ).park(ParkedAggregate(backfillId, parked, partition, 1, "IllegalStateException", 0L))
             checkpointed(backfill) { runBlocking { head(it) } }
             node.maintain()
             memory.table(type)!!.backfilled.assert().describedAs("marked with $parked parked").isFalse()
@@ -241,7 +244,7 @@ class SnapshotBackfillTest {
             val decoded = running.subscription.decoder.decode(entry.stream, entry.position, entry.decodedTransport)
             running.subscription.handle(decoded)
             memory.load(parked).assert().isNotNull()
-            ledger.resolve(backfillId, parked, partition)
+            me.ahoo.wow.spi.ledger.ParkedAggregates(ledger).resolve(backfillId, parked, partition)
             node.maintain()
             memory.table(type)!!.backfilled.assert().isTrue()
         }

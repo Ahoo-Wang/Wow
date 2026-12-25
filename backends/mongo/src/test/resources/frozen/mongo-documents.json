@@ -579,166 +579,64 @@
   "failure_ledger" : {
     "filter" : {
       "$and" : [ {
-        "$and" : [ {
-          "service" : "shop-service"
-        }, {
-          "subscription_context" : "shop"
-        }, {
-          "subscription" : "order.projector"
-        }, {
-          "context" : "shop"
-        }, {
-          "aggregate" : "order"
-        }, {
-          "tenant_id" : "t1"
-        }, {
-          "aggregate_id" : "ord-1"
-        } ]
+        "service" : "shop-service"
       }, {
-        "from_version" : {
-          "$gt" : {
-            "$numberInt" : "5"
-          }
-        }
+        "subscription_context" : "shop"
+      }, {
+        "subscription" : "order.projector"
+      }, {
+        "context" : "shop"
+      }, {
+        "aggregate" : "order"
+      }, {
+        "tenant_id" : "t1"
+      }, {
+        "aggregate_id" : "ord-1"
       } ]
     },
-    "pipeline" : [ {
-      "$set" : {
+    "update" : {
+      "$setOnInsert" : {
         "partition" : {
-          "$literal" : {
-            "$numberInt" : "2"
-          }
+          "$numberInt" : "2"
         },
         "from_version" : {
-          "$literal" : {
-            "$numberInt" : "5"
-          }
+          "$numberInt" : "5"
         },
-        "reason" : {
-          "$literal" : "downstream timeout"
-        },
+        "reason" : "downstream timeout",
         "failed_at" : {
-          "$cond" : [ {
-            "$eq" : [ {
-              "$type" : "$recoverable"
-            }, "missing" ]
-          }, {
-            "$literal" : {
-              "$numberLong" : "1760950800000"
-            }
-          }, {
-            "$cond" : [ {
-              "$eq" : [ "$failed_at", {
-                "$literal" : {
-                  "$numberLong" : "1760950800000"
-                }
-              } ]
-            }, {
-              "$add" : [ "$failed_at", {
-                "$numberLong" : "1"
-              } ]
-            }, {
-              "$literal" : {
-                "$numberLong" : "1760950800000"
-              }
-            } ]
-          } ]
+          "$numberLong" : "1760950800000"
         },
         "from_position" : {
-          "$literal" : {
-            "$numberLong" : "99"
-          }
+          "$numberLong" : "99"
         },
-        "skip_only" : {
-          "$literal" : false
-        },
-        "from_incarnation" : {
-          "$literal" : "inc-1"
-        },
+        "skip_only" : false,
         "retries" : {
-          "$cond" : [ {
-            "$eq" : [ {
-              "$type" : "$recoverable"
-            }, "missing" ]
-          }, {
-            "$literal" : {
-              "$numberInt" : "1"
-            }
-          }, "$retries" ]
+          "$numberInt" : "1"
         },
         "last_retry_at" : {
-          "$cond" : [ {
-            "$eq" : [ {
-              "$type" : "$recoverable"
-            }, "missing" ]
-          }, {
-            "$literal" : {
-              "$numberLong" : "1760950805000"
-            }
-          }, "$last_retry_at" ]
+          "$numberLong" : "1760950805000"
         },
         "retry_spec" : {
-          "$cond" : [ {
-            "$eq" : [ {
-              "$type" : "$recoverable"
-            }, "missing" ]
-          }, {
-            "$literal" : {
-              "max_retries" : {
-                "$numberInt" : "5"
-              },
-              "initial_backoff_millis" : {
-                "$numberLong" : "1000"
-              },
-              "claim_ttl_millis" : {
-                "$numberLong" : "30000"
-              }
-            }
-          }, "$retry_spec" ]
+          "max_retries" : {
+            "$numberInt" : "5"
+          },
+          "initial_backoff_millis" : {
+            "$numberLong" : "1000"
+          },
+          "claim_ttl_millis" : {
+            "$numberLong" : "30000"
+          }
         },
-        "recoverable" : {
-          "$cond" : [ {
-            "$eq" : [ {
-              "$type" : "$recoverable"
-            }, "missing" ]
-          }, {
-            "$literal" : "recoverable"
-          }, "$recoverable" ]
-        },
-        "request" : {
-          "$cond" : [ {
-            "$eq" : [ {
-              "$type" : "$recoverable"
-            }, "missing" ]
-          }, {
-            "$literal" : "retry"
-          }, null ]
-        },
+        "recoverable" : "recoverable",
+        "request" : "retry",
         "next_attempt_at" : {
-          "$cond" : [ {
-            "$eq" : [ {
-              "$type" : "$recoverable"
-            }, "missing" ]
-          }, {
-            "$literal" : {
-              "$numberLong" : "1760950810000"
-            }
-          }, null ]
+          "$numberLong" : "1760950810000"
         },
         "revision" : {
-          "$cond" : [ {
-            "$eq" : [ {
-              "$type" : "$recoverable"
-            }, "missing" ]
-          }, {
-            "$numberLong" : "0"
-          }, {
-            "$add" : [ "$revision", {
-              "$numberLong" : "1"
-            } ]
-          } ]
-        }
+          "$numberLong" : "0"
+        },
+        "from_incarnation" : "inc-1"
       }
-    } ]
+    }
   }
 }

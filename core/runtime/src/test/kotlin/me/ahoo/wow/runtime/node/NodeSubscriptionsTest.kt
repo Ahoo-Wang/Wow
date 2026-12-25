@@ -35,6 +35,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -86,7 +87,7 @@ class NodeSubscriptionsTest {
             stores.checkpoints.saveAll(RUNS_IN, old + Checkpoint.of("wow.transport-sink.account", 0, 7))
             val type = AggregateType(BANK, "account")
             repeat(3) {
-                stores.ledger.park(
+                ParkedAggregates(stores.ledger).park(
                     ParkedAggregate(SubscriptionId(BANK, "Old.onDeposit"), type.ref("t", "o-$it"), 0, 1, "x", 0)
                 )
             }

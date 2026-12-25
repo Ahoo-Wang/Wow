@@ -46,8 +46,8 @@ class InMemoryFailureLedgerOrderTest {
         for ((first, second) in cases) {
             val ledger = InMemoryFailureLedger()
             // Park the higher code-point entry first so insertion order cannot decide listing order.
-            ledger.park(parked(second)).assert().isTrue()
-            ledger.park(parked(first)).assert().isTrue()
+            ledger.replace(null, parked(second)).assert().isTrue()
+            ledger.replace(null, parked(first)).assert().isTrue()
             ledger.list(subscription).map { it.ref }.assert().containsExactly(first, second)
             ledger.due(subscription, listOf(0), now = 1).map { it.ref }.assert().containsExactly(first, second)
             // Paging after the first returns the second, never skipping it across the surrogate boundary.

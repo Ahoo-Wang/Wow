@@ -344,6 +344,17 @@ class StalledPartitionsTest {
             resume.complete(Unit)
         }
 
+        override suspend fun parkedSubscriptions(subscriptions: Collection<SubscriptionId>): Set<SubscriptionId> {
+            if (subscriptions.any { it.name == "hung" }) {
+                scans.incrementAndGet()
+                if (hold.compareAndSet(true, false)) {
+                    scanHeld.complete(Unit)
+                    resume.await()
+                }
+            }
+            return delegate.parkedSubscriptions(subscriptions)
+        }
+
         override suspend fun due(
             subscription: SubscriptionId,
             partitions: Collection<Int>,

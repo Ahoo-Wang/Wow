@@ -20,7 +20,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerStatus
@@ -45,16 +45,12 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
 
     /** The ledger, its operator's resolve held at [resolving]. */
     private val heldResolve = object : FailureLedger by ledger {
-        override suspend fun resolve(
-            subscription: SubscriptionId,
-            ref: AggregateRef,
-            partition: Int,
-            parking: Long?,
-            revision: Long?,
-        ): ParkedAggregate? {
-            atResolve.complete(Unit)
-            resolving.await()
-            return ledger.resolve(subscription, ref, partition, parking, revision)
+        override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+            if (before != null && after == null) {
+                atResolve.complete(Unit)
+                resolving.await()
+            }
+            return ledger.replace(before, after)
         }
     }
 
@@ -92,15 +88,12 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
     private val failingLedger = object : FailureLedger by ledger {
         private fun up(): FailureLedger = if (ledgerDown) error("The ledger is down.") else ledger
 
-        override suspend fun park(entry: ParkedAggregate): Boolean = up().park(entry)
+        override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
+            up().replace(before, after)
 
-        override suspend fun amend(
-            subscription: SubscriptionId,
-            ref: AggregateRef,
-            amendment: ParkedAmendment,
-        ): ParkedAggregate? {
+        override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean {
             keeping++
-            return up().amend(subscription, ref, amendment)
+            return up().hold(subscription, ref)
         }
     }
 
@@ -112,7 +105,9 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
         store.put(timer)
         val parked = timer.copyWith(status = TimerStatus.PARKED, attempts = 1, outcome = "down")
         store.settle(listOf(TimerChange(timer, parked))).single().assert().isTrue()
-        ledger.park(ParkedAggregate(parkedId, order("o-1"), 0, 1, "${timer.id}: down", clock.millis()))
+        ParkedAggregates(ledger).park(
+            ParkedAggregate(parkedId, order("o-1"), 0, 1, "${timer.id}: down", clock.millis()),
+        )
     }
 
     private fun recoveryWhileParking(skip: Boolean): Unit = runTimerTest {
@@ -210,7 +205,7 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
             val landing = object : TimerStore by store {
                 override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
                     if (changes.none { it.next.status == TimerStatus.PARKED }) return store.settle(changes)
-                    ledger.resolveAnywhere(parkedId, order("o-1")).assert().isNotNull()
+                    ParkedAggregates(ledger).resolveAnywhere(parkedId, order("o-1")).removedOrNull.assert().isNotNull()
                     return store.settle(changes).also {
                         atParking.complete(Unit)
                         parkingWrite.await()
@@ -238,7 +233,7 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
                 override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
                     if (changes.none { it.next.status == TimerStatus.PARKED }) return store.settle(changes)
                     // An operator's retry found nothing parked, and took the entry.
-                    ledger.resolveAnywhere(parkedId, order("o-1")).assert().isNotNull()
+                    ParkedAggregates(ledger).resolveAnywhere(parkedId, order("o-1")).removedOrNull.assert().isNotNull()
                     landing = changes
                     error("The connection broke before the store wrote.")
                 }

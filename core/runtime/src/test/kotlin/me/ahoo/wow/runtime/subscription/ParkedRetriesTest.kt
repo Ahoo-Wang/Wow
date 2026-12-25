@@ -28,7 +28,7 @@ import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -186,11 +186,7 @@ class ParkedRetriesTest {
         parked()!!.nextAttemptAt.assert().isEqualTo(ParkedAggregate.NEVER)
 
         // A spec with more retries an operator applies takes it up again.
-        ledger.amend(
-            SubscriptionId("shop", NAME),
-            cart("x"),
-            ParkedAmendment.ApplyRetrySpec(spec.copyWith(maxRetries = 4))
-        )
+        ParkedAggregates(ledger).applyRetrySpec(SubscriptionId("shop", NAME), cart("x"), spec.copyWith(maxRetries = 4))
         eventually { attempts.get() == 4 }
         runtime.stop()
         parked()!!.retries.assert().isEqualTo(3)
@@ -201,14 +197,10 @@ class ParkedRetriesTest {
         failures.set(1)
         val runtime = runtime()
         parkX(runtime)
-        ledger.amend(
-            SubscriptionId("shop", NAME),
-            cart("x"),
-            ParkedAmendment.MarkRecoverable(Recoverable.UNRECOVERABLE)
-        )
+        ParkedAggregates(ledger).markRecoverable(SubscriptionId("shop", NAME), cart("x"), Recoverable.UNRECOVERABLE)
         clock.advance(10.seconds)
         attemptedAfterScans(1)
-        ledger.amend(SubscriptionId("shop", NAME), cart("x"), ParkedAmendment.MarkRecoverable(Recoverable.RECOVERABLE))
+        ParkedAggregates(ledger).markRecoverable(SubscriptionId("shop", NAME), cart("x"), Recoverable.RECOVERABLE)
         eventually { parked() == null }
         attempts.get().assert().isEqualTo(2)
         runtime.stop()
@@ -245,11 +237,11 @@ class ParkedRetriesTest {
         // An operator's retry comes later than the failure it retries: failing again, it parks the aggregate anew at
         // its own failure time, another parking, which clears the request.
         clock.advance(1.seconds)
-        ledger.amend(SubscriptionId("shop", NAME), cart("x"), ParkedAmendment.Request(LedgerRequest.RETRY))
+        ParkedAggregates(ledger).request(SubscriptionId("shop", NAME), cart("x"), LedgerRequest.RETRY)
         eventually { attempts.get() == 2 && parked()?.request == null }
         parked()!!.retries.assert().isEqualTo(0)
 
-        ledger.amend(SubscriptionId("shop", NAME), cart("x"), ParkedAmendment.Request(LedgerRequest.SKIP))
+        ParkedAggregates(ledger).request(SubscriptionId("shop", NAME), cart("x"), LedgerRequest.SKIP)
         eventually { parked() == null }
         attempts.get().assert().isEqualTo(2)
         appender.append("x")
@@ -303,8 +295,11 @@ class ParkedRetriesTest {
             limit: Int,
         ): List<ParkedAggregate> = ledger.due(subscription, partitions, now, after, limit).also { page ->
             if (page.isNotEmpty() && armed.compareAndSet(true, false)) {
-                val change = ParkedAmendment.MarkRecoverable(Recoverable.RECOVERABLE)
-                page.forEach { ledger.amend(it.subscription, it.ref, change) }
+                page.forEach {
+                    ParkedAggregates(
+                        ledger
+                    ).markRecoverable(it.subscription, it.ref, Recoverable.RECOVERABLE)
+                }
             }
         }
     }
@@ -317,7 +312,7 @@ class ParkedRetriesTest {
         parkX(runtime)
         attemptedAfterScans(1)
         changing.armed.set(true)
-        ledger.amend(SubscriptionId("shop", NAME), cart("x"), ParkedAmendment.Request(LedgerRequest.RETRY))
+        ParkedAggregates(ledger).request(SubscriptionId("shop", NAME), cart("x"), LedgerRequest.RETRY)
         eventually { parked() == null }
         changing.armed.get().assert().isFalse()
         attempts.get().assert().isEqualTo(2)
@@ -331,7 +326,7 @@ class ParkedRetriesTest {
         parkX(runtime)
         attemptedAfterScans(1)
         changing.armed.set(true)
-        ledger.amend(SubscriptionId("shop", NAME), cart("x"), ParkedAmendment.Request(LedgerRequest.SKIP))
+        ParkedAggregates(ledger).request(SubscriptionId("shop", NAME), cart("x"), LedgerRequest.SKIP)
         eventually { parked() == null }
         changing.armed.get().assert().isFalse()
         attempts.get().assert().isEqualTo(1)
@@ -367,7 +362,7 @@ class ParkedRetriesTest {
                     after: DueCursor?,
                     limit: Int,
                 ): List<ParkedAggregate> = ledger.due(subscription, partitions, now, after, limit).onEach {
-                    ledger.amend(it.subscription, it.ref, ParkedAmendment.Hold)
+                    ledger.hold(it.subscription, it.ref)
                 }
             }
             val runtime = runtime(ledger = holding)
@@ -377,7 +372,7 @@ class ParkedRetriesTest {
             eventually { attempts.get() == 2 && parked()?.failedAt == clock.millis() }
             parked()!!.retries.assert().isEqualTo(1)
 
-            ledger.amend(SubscriptionId("shop", NAME), cart("x"), ParkedAmendment.Request(LedgerRequest.RETRY))
+            ParkedAggregates(ledger).request(SubscriptionId("shop", NAME), cart("x"), LedgerRequest.RETRY)
             eventually { parked() == null }
             attempts.get().assert().isEqualTo(3)
             runtime.stop()
@@ -414,22 +409,19 @@ class ParkedRetriesTest {
         val scheduling = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val held = AtomicBoolean()
-        val stale = AtomicReference<ParkedAggregate?>()
+        val stale = AtomicReference<Boolean?>()
         val ledger = object : FailureLedger by stored {
-            override suspend fun amend(
-                subscription: SubscriptionId,
-                ref: AggregateRef,
-                amendment: ParkedAmendment,
-            ): ParkedAggregate? {
-                if (amendment is ParkedAmendment.Schedule && amendment.at == ParkedAggregate.NEVER &&
-                    held.compareAndSet(false, true)
-                ) {
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                val schedulingNever = before != null && after != null &&
+                    after.nextAttemptAt == ParkedAggregate.NEVER &&
+                    before.nextAttemptAt != ParkedAggregate.NEVER
+                if (schedulingNever && held.compareAndSet(false, true)) {
                     // Only delays the owner's write; the condition is the store's.
                     scheduling.complete(Unit)
                     release.await()
-                    return stored.amend(subscription, ref, amendment).also { stale.set(it) }
+                    return stored.replace(before, after).also { stale.set(it) }
                 }
-                return stored.amend(subscription, ref, amendment)
+                return stored.replace(before, after)
             }
         }
         val broken = AtomicBoolean(true)
@@ -469,7 +461,7 @@ class ParkedRetriesTest {
             release.complete(Unit)
             // The schedule lost to the change, after which the entry is due: the next scan runs it.
             eventually { stored.parked(SubscriptionId("shop", name), ref) == null }
-            stale.get().assert().isNull()
+            stale.get().assert().isEqualTo(false)
             tried.get().assert().isEqualTo(2)
         } finally {
             release.complete(Unit)
@@ -507,8 +499,8 @@ class ParkedRetriesTest {
                 nextAttemptAt = null,
                 unknownRequest = "later-request",
             )
-            ledger.park(unretryable).assert().isTrue()
-            ledger.park(retryDue).assert().isTrue()
+            ParkedAggregates(ledger).park(unretryable).changed.assert().isTrue()
+            ParkedAggregates(ledger).park(retryDue).changed.assert().isTrue()
 
             failures.set(1)
             val runtime = runtime()
@@ -548,7 +540,7 @@ class ParkedRetriesTest {
             nextAttemptAt = clock.millis() - 1_000,
             unknownRequest = "later-request",
         )
-        ledger.park(scheduledDue).assert().isTrue()
+        ParkedAggregates(ledger).park(scheduledDue).changed.assert().isTrue()
 
         val runtime = runtime()
         runtime.start(all)

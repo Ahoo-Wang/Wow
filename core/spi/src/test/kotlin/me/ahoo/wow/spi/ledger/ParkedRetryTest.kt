@@ -34,7 +34,7 @@ class ParkedRetryTest {
             0,
             1,
             "boom",
-            FAILED_AT
+            FAILED_AT,
         )
 
     @Test
@@ -61,17 +61,10 @@ class ParkedRetryTest {
         assertThrownBy<IllegalArgumentException> { ParkedRetrySpec(initialBackoff = (-1).seconds) }
         assertThrownBy<IllegalArgumentException> { ParkedRetrySpec(claimTtl = Duration.INFINITE) }
         assertThrownBy<IllegalArgumentException> { entry.copyWith(retries = -1) }
-        assertThrownBy<IllegalArgumentException> { ParkedAmendment.ClaimRetry(-1, 0) }
-        assertThrownBy<IllegalArgumentException> { ParkedAmendment.Schedule(-1, 0) }
-        assertThrownBy<IllegalArgumentException> { ParkedAmendment.TakeRequest(-1) }
-        assertThrownBy<IllegalArgumentException> { ParkedAmendment.ClaimRequest(-1, 0) }
-        assertThrownBy<IllegalArgumentException> {
-            ParkedAmendment.Restate(-1, "r", 0, 0, null, null, Recoverable.UNKNOWN)
-        }
-        assertThrownBy<IllegalArgumentException> {
-            ParkedAmendment.Restate(0, "r", 0, -1, null, null, Recoverable.UNKNOWN)
-        }
         assertThrownBy<IllegalArgumentException> { entry.copyWith(revision = -1) }
+        assertThrownBy<IllegalArgumentException> {
+            entry.restated("r", 0, -1, null, null, Recoverable.UNKNOWN)
+        }
     }
 
     @Test
@@ -104,100 +97,35 @@ class ParkedRetryTest {
     }
 
     @Test
-    fun `amendments apply as the ledger applies them, each at the next revision`() {
-        entry.amended(ParkedAmendment.ClaimRetry(0, 5)).assert()
-            .isEqualTo(entry.copyWith(retries = 1, lastRetryAt = 5, revision = 1))
-        entry.amended(ParkedAmendment.ClaimRetry(1, 5)).assert().isNull()
-        entry.amended(ParkedAmendment.ApplyRetrySpec(spec))!!.retrySpec.assert().isEqualTo(spec)
-        entry.amended(ParkedAmendment.MarkRecoverable(Recoverable.RECOVERABLE))!!
-            .recoverable.assert().isEqualTo(Recoverable.RECOVERABLE)
-        val scheduled = entry.amended(ParkedAmendment.Schedule(0, ParkedAggregate.NEVER))!!
+    fun `pure transitions advance revision and update only the intended fields`() {
+        entry.claimedRetry(5).assert().isEqualTo(entry.copyWith(retries = 1, lastRetryAt = 5, revision = 1))
+        entry.withRetrySpec(spec).retrySpec.assert().isEqualTo(spec)
+        entry.markedRecoverable(Recoverable.RECOVERABLE).recoverable.assert().isEqualTo(Recoverable.RECOVERABLE)
+        val scheduled = entry.scheduled(ParkedAggregate.NEVER)
         scheduled.assert().isEqualTo(entry.copyWith(nextAttemptAt = ParkedAggregate.NEVER, revision = 1))
-        val requested = scheduled.amended(ParkedAmendment.Request(LedgerRequest.RETRY))!!
+        val requested = scheduled.requested(LedgerRequest.RETRY)
         requested.assert().isEqualTo(entry.copyWith(request = LedgerRequest.RETRY, revision = 2))
-        // A schedule computed before the request covers nothing: the request stays due.
-        requested.amended(ParkedAmendment.Schedule(1, ParkedAggregate.NEVER)).assert().isNull()
-        requested.amended(ParkedAmendment.TakeRequest(1)).assert().isNull()
-        requested.amended(ParkedAmendment.TakeRequest(2)).assert().isEqualTo(entry.copyWith(revision = 3))
-        // Claimed: the request stays, and the entry is scheduled for when the claim ends.
-        requested.amended(ParkedAmendment.ClaimRequest(1, 7)).assert().isNull()
-        requested.amended(ParkedAmendment.ClaimRequest(2, 7))
+        requested.takenRequest().assert().isEqualTo(entry.copyWith(revision = 3))
+        requested.claimedRequest(7)
             .assert().isEqualTo(entry.copyWith(request = LedgerRequest.RETRY, nextAttemptAt = 7, revision = 3))
-        // Held back behind: the revision alone, so the schedule stays.
-        scheduled.amended(ParkedAmendment.Hold).assert().isEqualTo(scheduled.copyWith(revision = 2))
     }
 
     @Test
-    fun `a restate replaces why and the retry state at the revision read, keeping a request, unscheduled`() {
+    fun `a restate replaces why and the retry state, keeping a request, unscheduled`() {
         val requested = entry.copyWith(request = LedgerRequest.RETRY, nextAttemptAt = 9, revision = 4)
-        val restate = ParkedAmendment.Restate.of(
-            4,
-            "again",
-            FAILED_AT + 1,
-            2,
-            FAILED_AT + 2,
-            spec,
-            Recoverable.UNRECOVERABLE
-        )
-        requested.amended(restate).assert().isEqualTo(
-            requested.copyWith(
-                reason = "again",
-                failedAt = FAILED_AT + 1,
-                retries = 2,
-                lastRetryAt = FAILED_AT + 2,
-                retrySpec = spec,
-                recoverable = Recoverable.UNRECOVERABLE,
-                nextAttemptAt = null,
-                revision = 5,
-            ),
-        )
-        entry.amended(restate).assert().isNull()
-    }
-
-    @Test
-    fun `revision amendments naming a parking apply only while the entry is that parking (#9385)`() {
-        val otherParking = FAILED_AT + 50
-        val requested = entry.copyWith(request = LedgerRequest.RETRY)
-
-        entry.amended(ParkedAmendment.ClaimRetry(0, 5, otherParking)).assert().isNull()
-        entry.amended(ParkedAmendment.ClaimRetry(0, 5, FAILED_AT))!!.retries.assert().isEqualTo(1)
-
-        entry.amended(ParkedAmendment.Schedule(0, ParkedAggregate.NEVER, otherParking)).assert().isNull()
-        entry.amended(ParkedAmendment.Schedule(0, ParkedAggregate.NEVER, FAILED_AT))!!
-            .nextAttemptAt.assert().isEqualTo(ParkedAggregate.NEVER)
-
-        requested.amended(ParkedAmendment.TakeRequest(0, otherParking)).assert().isNull()
-        requested.amended(ParkedAmendment.TakeRequest(0, FAILED_AT))!!.request.assert().isNull()
-
-        requested.amended(ParkedAmendment.ClaimRequest(0, 7, otherParking)).assert().isNull()
-        requested.amended(ParkedAmendment.ClaimRequest(0, 7, FAILED_AT))!!.nextAttemptAt.assert().isEqualTo(7)
-
-        val staleRestate = ParkedAmendment.Restate.of(
-            0,
-            "restated",
-            FAILED_AT + 1,
-            2,
-            FAILED_AT + 2,
-            spec,
-            Recoverable.UNRECOVERABLE,
-            otherParking,
-        )
-        entry.amended(staleRestate).assert().isNull()
-        val matchingRestate = ParkedAmendment.Restate.of(
-            0,
-            "restated",
-            FAILED_AT + 1,
-            2,
-            FAILED_AT + 2,
-            spec,
-            Recoverable.UNRECOVERABLE,
-            FAILED_AT,
-        )
-        entry.amended(matchingRestate)!!.let {
-            it.failedAt.assert().isEqualTo(FAILED_AT + 1)
-            it.retries.assert().isEqualTo(2)
-            it.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
-        }
+        requested.restated("again", FAILED_AT + 1, 2, FAILED_AT + 2, spec, Recoverable.UNRECOVERABLE).assert()
+            .isEqualTo(
+                requested.copyWith(
+                    reason = "again",
+                    failedAt = FAILED_AT + 1,
+                    retries = 2,
+                    lastRetryAt = FAILED_AT + 2,
+                    retrySpec = spec,
+                    recoverable = Recoverable.UNRECOVERABLE,
+                    nextAttemptAt = null,
+                    revision = 5,
+                ),
+            )
     }
 
     @Test
@@ -210,7 +138,7 @@ class ParkedRetryTest {
     }
 
     @Test
-    fun `an unknown request stays distinct from absent, survives non-request amendments, and clears on request changes`() {
+    fun `an unknown request stays distinct from absent, survives non-request changes, and clears on request changes`() {
         val withUnknown = entry.copyWith(unknownRequest = "later-request")
         withUnknown.request.assert().isNull()
         withUnknown.unknownRequest.assert().isEqualTo("later-request")
@@ -235,15 +163,14 @@ class ParkedRetryTest {
             assertThrownBy<IllegalArgumentException> { of(request = null, unknownRequest = invalid) }
         }
 
-        withUnknown.amended(ParkedAmendment.ApplyRetrySpec(spec))!!.unknownRequest.assert().isEqualTo("later-request")
-        withUnknown.amended(ParkedAmendment.MarkRecoverable(Recoverable.UNRECOVERABLE))!!
-            .unknownRequest.assert().isEqualTo("later-request")
-        withUnknown.amended(ParkedAmendment.Schedule(0, 123L))!!.unknownRequest.assert().isEqualTo("later-request")
-        withUnknown.amended(ParkedAmendment.Request(LedgerRequest.SKIP))!!.let {
+        withUnknown.withRetrySpec(spec).unknownRequest.assert().isEqualTo("later-request")
+        withUnknown.markedRecoverable(Recoverable.UNRECOVERABLE).unknownRequest.assert().isEqualTo("later-request")
+        withUnknown.scheduled(123L).unknownRequest.assert().isEqualTo("later-request")
+        withUnknown.requested(LedgerRequest.SKIP).let {
             it.request.assert().isEqualTo(LedgerRequest.SKIP)
             it.unknownRequest.assert().isNull()
         }
-        withUnknown.amended(ParkedAmendment.TakeRequest(0))!!.let {
+        withUnknown.takenRequest().let {
             it.request.assert().isNull()
             it.unknownRequest.assert().isNull()
         }
@@ -253,6 +180,68 @@ class ParkedRetryTest {
             .unknownRequest.assert().isEqualTo("later-request")
         withUnknown.placedAs(entry.copyWith(partition = 1, failedAt = FAILED_AT + 1))
             .unknownRequest.assert().isNull()
+    }
+
+    @Test
+    fun `an unknown recoverable stays distinct from unset, survives adoption and non-mark changes, and clears on explicit mark`() {
+        val withUnknown = entry.copyWith(unknownRecoverable = "later-mark")
+        withUnknown.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+        withUnknown.unknownRecoverable.assert().isEqualTo("later-mark")
+        withUnknown.assert().isNotEqualTo(entry)
+        withUnknown.toString().assert().contains("unknownRecoverable=later-mark")
+        assertThrownBy<IllegalArgumentException> {
+            entry.copyWith(recoverable = Recoverable.RECOVERABLE, unknownRecoverable = "later-mark")
+        }
+        listOf("", "  ", "unknown", "recoverable", "unrecoverable").forEach { invalid ->
+            assertThrownBy<IllegalArgumentException> {
+                ParkedAggregate.of(
+                    entry.subscription,
+                    entry.ref,
+                    entry.partition,
+                    entry.fromVersion,
+                    entry.reason,
+                    entry.failedAt,
+                    unknownRecoverable = invalid,
+                )
+            }
+        }
+
+        withUnknown.withRetrySpec(spec).unknownRecoverable.assert().isEqualTo("later-mark")
+        withUnknown.requested(LedgerRequest.RETRY).unknownRecoverable.assert().isEqualTo("later-mark")
+        withUnknown.scheduled(123L).unknownRecoverable.assert().isEqualTo("later-mark")
+        withUnknown.markedRecoverable(Recoverable.RECOVERABLE).let {
+            it.recoverable.assert().isEqualTo(Recoverable.RECOVERABLE)
+            it.unknownRecoverable.assert().isNull()
+        }
+        withUnknown.restated("restated", FAILED_AT + 1, 1, null, null, Recoverable.UNRECOVERABLE).let {
+            it.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+            it.unknownRecoverable.assert().isNull()
+        }
+
+        // Adopting an equal/later entry with a known mark does not overwrite a standing unknown mark.
+        val incomingKnown = entry.copyWith(fromVersion = 2, recoverable = Recoverable.RECOVERABLE)
+        withUnknown.adoptedWith(incomingKnown).assert().isNull()
+
+        // Adopting an equal/later entry carrying an unknown mark onto an unset standing entry adopts it.
+        val adopted = checkNotNull(
+            entry.adoptedWith(entry.copyWith(fromVersion = 2, unknownRecoverable = "later-mark"))
+        )
+        adopted.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+        adopted.unknownRecoverable.assert().isEqualTo("later-mark")
+
+        // Adopting an earlier unset entry preserves a standing unknown mark.
+        val standingLater = withUnknown.copyWith(fromVersion = 5)
+        val earlierUnset = entry.copyWith(fromVersion = 2)
+        val mergedEarlier = checkNotNull(standingLater.adoptedWith(earlierUnset))
+        mergedEarlier.unknownRecoverable.assert().isEqualTo("later-mark")
+        mergedEarlier.fromVersion.assert().isEqualTo(2)
+
+        // Adopting an earlier entry carrying an unknown mark replaces a standing known mark.
+        val standingKnown = entry.copyWith(fromVersion = 5, recoverable = Recoverable.RECOVERABLE)
+        val earlierUnknown = entry.copyWith(fromVersion = 2, unknownRecoverable = "later-mark")
+        val replaced = checkNotNull(standingKnown.adoptedWith(earlierUnknown))
+        replaced.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+        replaced.unknownRecoverable.assert().isEqualTo("later-mark")
     }
 
     private companion object {

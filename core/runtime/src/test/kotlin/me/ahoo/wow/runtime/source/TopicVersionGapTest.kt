@@ -38,7 +38,7 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -184,7 +184,7 @@ class TopicVersionGapTest : TopicSubscriptionsFixtures() {
         startRetrying(retries = 0)
         topics.publish(orderRecord("o-1", 1), orderRecord("o-1", 3), orderRecord("o-1", 4))
         eventually { ledger.parked(BOARD_ID, order("o-1")) != null }
-        ledger.amend(BOARD_ID, order("o-1"), ParkedAmendment.Request(LedgerRequest.RETRY))
+        ParkedAggregates(ledger).request(BOARD_ID, order("o-1"), LedgerRequest.RETRY)
         eventually { handled.versionsOf("o-1") == listOf(1, 3, 4) }
         eventually { ledger.parked(BOARD_ID, order("o-1")) == null }
     }
@@ -358,7 +358,7 @@ class TopicVersionGapTest : TopicSubscriptionsFixtures() {
         topics.publish(*(1..4).map { orderRecord("o-1", it) }.toTypedArray(), orderRecord("o-1", 6))
         eventually { ledger.parked(BOARD_ID, order("o-1")) != null }
         failing.set(true)
-        ledger.resolveAnywhere(BOARD_ID, order("o-1"))
+        ParkedAggregates(ledger).resolveAnywhere(BOARD_ID, order("o-1"))
         topics.publish(orderRecord("o-1", 5), orderRecord("o-1", 7))
         eventually { ledger.parked(BOARD_ID, order("o-1"))?.reason?.contains("IllegalStateException") == true }
         val reparked = ledger.parked(BOARD_ID, order("o-1"))!!

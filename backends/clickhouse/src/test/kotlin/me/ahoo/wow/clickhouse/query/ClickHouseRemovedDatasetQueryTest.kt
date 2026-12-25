@@ -35,6 +35,7 @@ import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.sink.CatalogFixtures
 import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
+import me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinks
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.RebuildingAware
@@ -167,7 +168,12 @@ class ClickHouseRemovedDatasetQueryTest {
     private fun queryOnlyCheckpoints(history: Boolean?): SinkCheckpoints = object : SinkCheckpoints {
         override suspend fun hasAdvanced(type: AggregateType, processor: String): Boolean = false
         override fun processorOf(type: AggregateType, sinkType: String): String? = null
-        override fun clickHouseHistory(type: AggregateType): Boolean? = history
+        override fun settingOf(type: AggregateType, sinkType: String, key: String): String? =
+            if (sinkType == ClickHouseSinkProvider.TYPE && key == ClickHouseSinkProvider.HISTORY_ENABLED.key) {
+                history?.toString()
+            } else {
+                null
+            }
     }
 
     @Test

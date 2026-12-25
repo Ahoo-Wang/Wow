@@ -13,54 +13,44 @@
 
 package me.ahoo.wow.tck.ledger
 
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.Parking
+import me.ahoo.wow.spi.subscription.SubscriptionId
 
 /** [this] entry as stored at [revision]. */
 internal fun ParkedAggregate.at(revision: Long) = copyWith(revision = revision)
 
-/** One of each amendment an operator makes, and a worker's hold, applied whatever the entry's revision. */
-internal fun operatorAmendments(spec: ParkedRetrySpec): List<ParkedAmendment> = listOf(
-    ParkedAmendment.MarkRecoverable(Recoverable.RECOVERABLE),
-    ParkedAmendment.ApplyRetrySpec(spec),
-    ParkedAmendment.Request(LedgerRequest.RETRY),
-    ParkedAmendment.Hold,
+/** A named change operation applied to a parked entry via [ParkedAggregates]. */
+internal class LedgerOp(
+    val name: String,
+    val run: suspend (ParkedAggregates, SubscriptionId, AggregateRef) -> Parking,
+) {
+    override fun toString(): String = name
+}
+
+/** One of each operator change that applies whatever the entry's revision. */
+internal fun operatorChanges(spec: ParkedRetrySpec): List<LedgerOp> = listOf(
+    LedgerOp("MarkRecoverable") { e, sub, ref -> e.markRecoverable(sub, ref, Recoverable.RECOVERABLE) },
+    LedgerOp("ApplyRetrySpec") { e, sub, ref -> e.applyRetrySpec(sub, ref, spec) },
+    LedgerOp("Request") { e, sub, ref -> e.request(sub, ref, LedgerRequest.RETRY) },
 )
 
-/** One of each amendment that acts on what its caller read, read at [revision]. */
-internal fun conditionalAmendments(
+/** One of each revision-conditional change decided at [revision]. */
+internal fun conditionalChanges(
     revision: Long,
     failedAt: Long,
     spec: ParkedRetrySpec,
-): List<ParkedAmendment> = listOf(
-    ParkedAmendment.ClaimRetry(revision, failedAt + 1),
-    ParkedAmendment.Schedule(revision, failedAt + 2),
-    ParkedAmendment.TakeRequest(revision),
-    ParkedAmendment.ClaimRequest(revision, failedAt + 3),
-    restateAmendment(revision, failedAt, spec),
+): List<LedgerOp> = listOf(
+    LedgerOp("ClaimRetry($revision)") { e, sub, ref -> e.claimRetry(sub, ref, revision, failedAt + 1) },
+    LedgerOp("Schedule($revision)") { e, sub, ref -> e.schedule(sub, ref, revision, failedAt + 2) },
+    LedgerOp("TakeRequest($revision)") { e, sub, ref -> e.takeRequest(sub, ref, revision) },
+    LedgerOp("ClaimRequest($revision)") { e, sub, ref -> e.claimRequest(sub, ref, revision, failedAt + 3) },
+    LedgerOp("Restate($revision)") { e, sub, ref ->
+        e.restate(sub, ref, revision, "restated", failedAt + 30, 3, failedAt + 20, spec, Recoverable.UNRECOVERABLE)
+    },
 )
-
-/** A restate read at [revision]: another reason and time, and a retry state that differs in every field. */
-internal fun restateAmendment(revision: Long, failedAt: Long, spec: ParkedRetrySpec) = ParkedAmendment.Restate(
-    revision = revision,
-    reason = "restated",
-    failedAt = failedAt + 30,
-    retries = 3,
-    lastRetryAt = failedAt + 20,
-    retrySpec = spec,
-    recoverable = Recoverable.UNRECOVERABLE,
-)
-
-/** Whether [amendment] applies only at the revision its caller read: over the sealed type, so none is forgotten. */
-internal fun classified(amendment: ParkedAmendment): Boolean = when (amendment) {
-    is ParkedAmendment.ClaimRetry, is ParkedAmendment.Schedule, is ParkedAmendment.TakeRequest,
-    is ParkedAmendment.ClaimRequest, is ParkedAmendment.Restate,
-    -> true
-
-    is ParkedAmendment.MarkRecoverable, is ParkedAmendment.ApplyRetrySpec, is ParkedAmendment.Request,
-    ParkedAmendment.Hold,
-    -> false
-}

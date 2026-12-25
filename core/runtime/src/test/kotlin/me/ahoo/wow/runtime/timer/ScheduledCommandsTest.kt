@@ -332,7 +332,7 @@ class ScheduledCommandsTest {
             rejection.commandType.assert().isEqualTo(Schedules.SET_SCHEDULE)
             rejection.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
             rejection.error.message.assert().isEqualTo("${Schedules.SET_SCHEDULE} needs an aggregate id.")
-            backends.backends(SHOP).ledger.isParked(SubscriptionId(SHOP, "NamelessSaga.onOrderPlaced"), order("o-1"))
+            (backends.backends(SHOP).ledger.parked(SubscriptionId(SHOP, "NamelessSaga.onOrderPlaced"), order("o-1")) != null)
                 .assert().isFalse()
         }
 

@@ -146,10 +146,10 @@ public final class me/ahoo/wow/tck/StoreTck$Timers : me/ahoo/wow/tck/timer/Timer
 public abstract class me/ahoo/wow/tck/ledger/FailureLedgerContextsSpec {
 	protected static final field Companion Lme/ahoo/wow/tck/ledger/FailureLedgerContextsSpec$Companion;
 	public fun <init> ()V
-	public final fun a count counts its own subscription's entries only ()V
+	public final fun a count and parkedSubscriptions count their own subscription's entries only ()V
 	public final fun a due scan reads its own subscription's entries only ()V
 	public final fun a listing reads its own subscription's entries only, with a tenant or after a key ()V
-	public final fun a repark replaces its own subscription's entry only ()V
+	public final fun a repark and hold replace their own subscription's entry only ()V
 	public final fun a resolve, fenced or not, removes its own subscription's entry only ()V
 	protected abstract fun createLedger ()Lme/ahoo/wow/spi/ledger/FailureLedger;
 	public final fun each context's subscription parks, and reads back, its own entry ()V
@@ -162,62 +162,38 @@ protected final class me/ahoo/wow/tck/ledger/FailureLedgerContextsSpec$Companion
 
 public abstract class me/ahoo/wow/tck/ledger/FailureLedgerParkingSpec {
 	public fun <init> ()V
-	public final fun a claimed request should stay on its entry, which a due read passes over until the claim lapses ()V
-	public final fun a hold racing a retry's resolve should find the parking gone, or void the resolve (#10760) ()V
-	public final fun a hold should change the revision alone, and void a resolve at the one read before it (#10760) ()V
-	public final fun a request of a later version should be adopted with its claim, and settled by a request or a take (#10969) ()V
+	public final fun a claimed request stays on its entry until claim lapses, and only one of two owners claims it ()V
+	public final fun a hold voids a resolve at a prior revision and races cleanly with resolve (#10760) ()V
 	public final fun a request should be cleared by a park or repark of another failure time, and kept by a re-home ()V
-	public final fun a retry's resolve or repark naming its parking should act only while the entry is that parking ()V
-	public final fun a retry's resolve racing a park anew of its parking should never remove the new one ()V
-	public final fun a skip asked of a parking a repark replaced should be refused in the ledger's write ()V
+	public final fun a retry's resolve or repark naming its parking acts only while the entry is that parking ()V
+	public final fun a retry's resolve racing a park anew never removes the new parking, and equal failedAt advances (#8988) ()V
 	public final fun a skip racing a repark should never be left on the parking the repark made ()V
-	public final fun adopting a new entry should keep a claimed request's TTL and clear an automatic retry schedule (#8961) ()V
-	public final fun adopting an earlier entry should keep its request, claim TTL, retry history, and advance equal failedAt (#8961) ()V
-	public final fun adopting into an equal or earlier entry should merge missing operator state and claim TTL (#8961) ()V
+	public final fun adopting merges operator state, preserves claim TTL, handles earlier versions, and converges concurrently (#8961) ()V
+	public final fun adopting preserves unknownRequest and unknownRecoverable across equal and earlier versions ()V
 	public final fun an entry should keep the incarnation of the topic it was parked in, and one parked without it reads none ()V
 	public final fun an operator's mark, retry spec or request should apply only to the parking it names ()V
-	public final fun applyRetrySpec racing a resolve and new park at revision 0 should never overwrite the new parking (#8969) ()V
-	public final fun concurrent adoptions of disjoint operator state at the same version should merge all fields atomically (#8961) ()V
+	public final fun applyRetrySpec and revision ops naming a parking never land on a resolved and reparked entry at rev 0 (#8969, #9385) ()V
+	public final fun concurrent disjoint adoptions merge all operator fields atomically (#8961) ()V
 	protected abstract fun createLedger ()Lme/ahoo/wow/spi/ledger/FailureLedger;
-	public final fun of two owners' claims of a request read at one revision, one should apply ()V
-	public final fun parking an earlier version at the same failure time should advance failedAt and clear any request (#8988) ()V
-	public final fun resolveAnywhere naming a parking should remove only that parking (#8949) ()V
-	public final fun revision amendments naming a parking must not land on a resolved and reparked entry at revision 0 (#9385) ()V
-	public final fun what a claimed request asks should settle it, and a repark of another failure time clear it ()V
 }
 
 public abstract class me/ahoo/wow/tck/ledger/FailureLedgerSpec {
 	protected static final field Companion Lme/ahoo/wow/tck/ledger/FailureLedgerSpec$Companion;
 	public fun <init> ()V
-	public final fun a claim, schedule or take read before another write never applies after it, the entry due again ()V
-	public final fun a later version's request stays until it is settled, replaced or parked anew (#10969) ()V
-	public final fun a new entry's retry state reads back with it, in its page and when resolved ()V
-	public final fun a parked aggregate reads back for its subscription only ()V
-	public final fun a repark or a worker's resolve from the partition an entry left writes nothing ()V
-	public final fun a request is left for the owner and taken once ()V
-	public final fun a restate replaces why the entry is parked and its retry state at the revision read, keeping a request ()V
-	public final fun a retry is claimed only at the revision read, once among concurrent claims ()V
-	public final fun a schedule, claim or take applies at the revision read, and a claim or operator's change unschedules ()V
-	public final fun a source position reads back with its entry, and moves with the earlier version or a repark ()V
-	public final fun a subscription's parked aggregates are counted up to the bound ()V
-	public final fun a subscription's parked aggregates are listed in pages, in aggregate order ()V
-	public final fun a tenant's parked aggregates are listed alone, in pages, in aggregate order ()V
-	public final fun amending an aggregate that is not parked writes nothing ()V
-	public final fun an entry that can only be skipped is parked so and stays so through every amendment ()V
-	public final fun an operator's retry spec and recoverability are applied and cleared ()V
+	public final fun a parked aggregate reads back for its subscription only and keeps earliest version on park ()V
+	public final fun a replace or hold whose write lost its answer stands, and never returns false ()V
+	public final fun a subscription's parked aggregates are listed in pages by code point, filtered by tenant, and counted ()V
 	public final fun concurrent parks of one aggregate keep the earliest from version ()V
-	public final fun concurrent retry specs all land, a revision each, the one applied last stored ()V
 	protected abstract fun createLedger ()Lme/ahoo/wow/spi/ledger/FailureLedger;
-	public final fun due cursor handles absent partitions, future timestamps, and exact boundary matches ()V
-	public final fun due pages across partitions, unscheduled, scheduled ties, and timestamp extremes ()V
-	public final fun every amendment is classified, as conditional on a revision read or as an unconditional write ()V
-	public final fun every stored change of an entry gives it the next revision ()V
-	public final fun parking an aggregate again keeps the earliest from version ()V
-	public final fun parking from an earlier version and reparking keep the retry state, but the request of another parking ()V
-	public final fun reparking an aggregate that is not parked writes nothing ()V
-	public final fun reparking replaces a parked entry, later or earlier, with its partition and reason ()V
-	public final fun resolving removes the entry, after which the aggregate may be parked anew ()V
-	public final fun the due entries are those of the partitions not scheduled yet or scheduled by now, in pages ()V
+	public final fun due pages across partitions, unscheduled, scheduled ties, cursor boundaries, and timestamp extremes ()V
+	public final fun hold increments revision alone in one write and returns false when absent ()V
+	protected fun losingAnswer (Lkotlin/jvm/functions/Function0;)Lme/ahoo/wow/spi/ledger/FailureLedger;
+	public final fun of many concurrent inserts or guarded replaces on one key, exactly one lands ()V
+	public final fun parkedSubscriptions returns the subset holding at least one parked entry ()V
+	public final fun reparking replaces a parked entry, respects partition fence, and does nothing when absent ()V
+	public final fun replace inserts if absent, rejects invalid inputs, and guards update and delete on all four fields ()V
+	public final fun revision increments, stale conditional changes refuse, and concurrent retry claims and specs converge ()V
+	public final fun unknownRequest and unknownRecoverable round-trip through replace, parked, list, due, and hold ()V
 }
 
 protected final class me/ahoo/wow/tck/ledger/FailureLedgerSpec$Companion {
@@ -391,11 +367,13 @@ public abstract class me/ahoo/wow/tck/reservation/ReservationStoreSpec {
 	public final fun a key without a row reads as null, and one with a row as its text ()V
 	public final fun a read of what a majority holds finds a write once it was answered ()V
 	public final fun a replace that says neither what the row is nor what it becomes is refused ()V
+	public final fun a replace whose write lost its answer stands, and never returns false ()V
 	public final fun a row is deleted only while it is still the text it was, and its key is then free again ()V
 	public final fun a row is replaced only while it is still the text it was ()V
 	public final fun a text is kept and compared character by character ()V
 	public final fun an insert of a key that has a row changes nothing, whatever its text ()V
 	protected abstract fun createStore ()Lme/ahoo/wow/spi/reservation/ReservationStore;
+	protected fun losingAnswer (Lkotlin/jvm/functions/Function0;)Lme/ahoo/wow/spi/reservation/ReservationStore;
 	public final fun no change is lost among many writers of one row ()V
 	public final fun of many inserts of one key at once exactly one lands ()V
 	public final fun of many replaces and deletes of one text at once exactly one lands ()V
@@ -555,6 +533,7 @@ public abstract class me/ahoo/wow/tck/timer/TimerStoreSpec {
 	public final fun a context with no timer type yet reads no timer, and finds the first type another node adds ()V
 	public final fun a later version reschedules, an earlier one is ignored ()V
 	public final fun a monthly timer advances slot after slot, each written from the claim of the one before ()V
+	public final fun a put or settle whose write lost its answer stands, and never returns false ()V
 	public final fun a store finds the timers of a type another store of the context wrote first ()V
 	public final fun a timer cancelled between the poll and its claim is not claimed ()V
 	public final fun a timer is claimed once, and its outcome is written from the claim ()V
@@ -573,6 +552,7 @@ public abstract class me/ahoo/wow/tck/timer/TimerStoreSpec {
 	public final fun firing a slot moves the timer to its next slot in one write ()V
 	protected fun getContext ()Ljava/lang/String;
 	protected fun getLogPartitions ()I
+	protected fun losingAnswer (Lkotlin/jvm/functions/Function0;)Lme/ahoo/wow/spi/timer/TimerStore;
 	public final fun of a batch two writers changed at once, each change reported is held ()V
 	public final fun owners whose tenant and id join alike keep their timers apart ()V
 	public final fun parked timers are found by their target and leave the due ones ()V

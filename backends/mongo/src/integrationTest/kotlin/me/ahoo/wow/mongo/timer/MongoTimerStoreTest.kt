@@ -27,6 +27,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.mongo.log.MongoLogFixture
+import me.ahoo.wow.mongo.losingFirstMongoWrite
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.timer.Timer
@@ -44,6 +45,16 @@ class MongoTimerStoreTest : TimerStoreSpec() {
     override val context: String = MongoLogFixture.newContext("timer")
 
     override fun createStore(): TimerStore = store(context)
+
+    override fun losingAnswer(lost: () -> Unit): TimerStore {
+        createStore()
+        return MongoTimerStore(
+            losingFirstMongoWrite("wow_timer__", lost),
+            MongoLogFixture.DATABASE,
+            context,
+            logPartitions,
+        )
+    }
 
     @Test
     fun `creating the schema twice is harmless`() {

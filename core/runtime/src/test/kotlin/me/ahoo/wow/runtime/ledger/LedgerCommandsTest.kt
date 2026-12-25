@@ -72,15 +72,11 @@ class LedgerCommandsTest {
     private val ledger: FailureLedger = ScanningLedger(InMemoryFailureLedger())
 
     private inner class ScanningLedger(private val inner: FailureLedger) : FailureLedger by inner {
-        override suspend fun resolve(
-            subscription: SubscriptionId,
-            ref: AggregateRef,
-            partition: Int,
-            parking: Long?,
-            revision: Long?,
-        ): ParkedAggregate? =
-            inner.resolve(subscription, ref, partition, parking, revision)
-                .also { if (scanOnResolve.get()) publisher.scan() }
+        override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
+            inner.replace(before, after).also { ok ->
+                val resolved = ok && before != null && after == null
+                if (resolved && scanOnResolve.get()) publisher.scan()
+            }
     }
 
     private val failing = AtomicBoolean(true)
@@ -309,7 +305,7 @@ class LedgerCommandsTest {
             .isEqualTo(FrameworkCodes.LEDGER_STALE)
         commands.execute(wire(RetryParked.of(NAME, X1, failedAt + 1)))!!.code.assert()
             .isEqualTo(FrameworkCodes.LEDGER_STALE)
-        ledger.isParked(SubscriptionId("shop", NAME), X1).assert().isTrue()
+        (ledger.parked(SubscriptionId("shop", NAME), X1) != null).assert().isTrue()
         // The parking it holds is acted on.
         commands.execute(wire(SkipParked.of(NAME, X1, failedAt))).assert().isNull()
         lastRecord()["outcome"].asString().assert().isEqualTo(LedgerResolution.SKIPPED)

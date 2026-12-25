@@ -215,17 +215,17 @@ class SnapshotRewriteGapTest {
             store.mark(type, 2, backfilled = true)
             maintenance.maintain()
 
-            ledger.isParked(parked, broken).assert().isTrue()
+            (ledger.parked(parked, broken) != null).assert().isTrue()
 
             // Still broken: retry MUST NOT resolve the parked entry!
             maintenance.retry(broken).assert().isFalse()
-            ledger.isParked(parked, broken).assert().isTrue()
+            (ledger.parked(parked, broken) != null).assert().isTrue()
             store.load(broken)!!.stateRevision.assert().isEqualTo(1)
 
             // Once repaired, retry rewrites at revision 2 and resolves the entry.
             log.override = null
             maintenance.retry(broken).assert().isTrue()
-            ledger.isParked(parked, broken).assert().isFalse()
+            (ledger.parked(parked, broken) != null).assert().isFalse()
             store.load(broken)!!.stateRevision.assert().isEqualTo(2)
             store.load(broken)!!.state.assert().contains("\"total\":60")
         }

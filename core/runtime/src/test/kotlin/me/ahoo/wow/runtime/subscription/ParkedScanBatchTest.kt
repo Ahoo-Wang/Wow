@@ -28,8 +28,8 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
-import me.ahoo.wow.spi.ledger.FailureLedgerBatch
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -39,13 +39,12 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies #9543 batch optimizations across [ParkedRetries.scan], [SubscriptionRuntime.start],
- * [SubscriptionRuntime.startPartition], and [FormerMemberEntries.adopt] when the ledger implements
- * [FailureLedgerBatch].
+ * [SubscriptionRuntime.startPartition], and [FormerMemberEntries.adopt] via [FailureLedger.parkedSubscriptions].
  */
 class ParkedScanBatchTest {
     private class CountingBatchLedger(
         private val delegate: InMemoryFailureLedger = InMemoryFailureLedger(),
-    ) : FailureLedger by delegate, FailureLedgerBatch {
+    ) : FailureLedger by delegate {
         val probeCalls = AtomicInteger()
         val dueCalls = AtomicInteger()
 
@@ -96,7 +95,7 @@ class ParkedScanBatchTest {
 
                 // 1 of 20 subscriptions has a parked entry: 1 batch probe + 1 due query, and it gets scheduled.
                 val target = subscriptions[7]
-                backing.park(ParkedAggregate(target, cart("x"), 5, 1, "boom", clock.millis()))
+                ParkedAggregates(backing).park(ParkedAggregate(target, cart("x"), 5, 1, "boom", clock.millis()))
                 retries.scan(scope, subscriptions, partitions) { entries -> entries.map { null } }
                 ledger.probeCalls.get().assert().isEqualTo(2)
                 ledger.dueCalls.get().assert().isEqualTo(1)
@@ -156,7 +155,7 @@ class ParkedScanBatchTest {
             val releaseProbe = CompletableDeferred<Unit>()
             val probeCalls = AtomicInteger()
             val dueCalls = AtomicInteger()
-            val waveLedger = object : FailureLedger by backing, FailureLedgerBatch {
+            val waveLedger = object : FailureLedger by backing {
                 override suspend fun parkedSubscriptions(
                     subscriptions: Collection<SubscriptionId>,
                 ): Set<SubscriptionId> {
@@ -223,7 +222,7 @@ class ParkedScanBatchTest {
 
             // 1 of 3 former members has a parked entry: 1 batch probe + 1 due call, adopts cleanly.
             val old2 = SubscriptionId("shop", "old-2")
-            backing.park(ParkedAggregate(old2, cart("m-1"), 2, 3, "boom", 42))
+            ParkedAggregates(backing).park(ParkedAggregate(old2, cart("m-1"), 2, 3, "boom", 42))
             formerMembers.adopt(shared, setOf(0, 1, 2, 3)).assert().isEqualTo(mapOf("old-2" to 1))
             ledger.probeCalls.get().assert().isEqualTo(2)
             ledger.dueCalls.get().assert().isEqualTo(1)

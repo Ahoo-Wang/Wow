@@ -406,7 +406,7 @@ enum class Recoverable {
 /**
  * An operator's request on a parked entry, left in the ledger by a node that cannot do it at once: one that does not
  * own the entry's partition, or, for a retry, its owner while events of the aggregate before the parked one are unread.
- * The owner claims it for a while (the ledger's `ParkedAmendment.ClaimRequest`) and runs it, and the request stays on
+ * The owner claims it in the ledger for a while and runs it, and the request stays on
  * the entry until what it asks is done.
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.

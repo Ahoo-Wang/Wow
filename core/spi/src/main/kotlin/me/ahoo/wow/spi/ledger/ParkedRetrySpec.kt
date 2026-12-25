@@ -25,7 +25,7 @@ import kotlin.time.Duration.Companion.minutes
  * retries, the first [initialBackoff] after the failure and each next one twice as long after the previous one started;
  * [claimTtl] is how long a claim on the entry holds before another owner may act on it, such as the partition's next
  * owner: a retry's claim, before another retry may start, and the claim of an operator's request the owner took
- * ([ParkedAmendment.ClaimRequest]), before it is run again. It cancels nothing: the run goes on. A [maxRetries] of 0
+ * ([ParkedAggregates.claimRequest]), before it is run again. It cancels nothing: the run goes on. A [maxRetries] of 0
  * turns automatic retries off.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow. Within the same `wow_format`,

@@ -20,6 +20,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.postgres.PostgresFixture
+import me.ahoo.wow.postgres.losingFirstUpdate
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.timer.Timer
@@ -32,6 +33,11 @@ class PostgresTimerStoreTest : TimerStoreSpec() {
     override val context: String = PostgresFixture.newContext("timer")
 
     override fun createStore(): TimerStore = store(context)
+
+    override fun losingAnswer(lost: () -> Unit): TimerStore {
+        store(context)
+        return PostgresTimerStore(losingFirstUpdate(PostgresFixture.dataSource, "wow_timer__", lost), context)
+    }
 
     @Test
     fun `creating the schema twice is harmless`() {

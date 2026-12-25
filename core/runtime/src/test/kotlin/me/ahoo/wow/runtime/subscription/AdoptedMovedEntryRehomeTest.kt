@@ -35,6 +35,7 @@ import me.ahoo.wow.runtime.source.ORDER
 import me.ahoo.wow.runtime.source.order
 import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
@@ -130,7 +131,7 @@ class AdoptedMovedEntryRehomeTest {
         rt.start(setOf(1))
 
         // A member entry sits in old partition 0, though its key now maps to partition 1.
-        ledger.park(
+        ParkedAggregates(ledger).park(
             ParkedAggregate(
                 subscription = memberId,
                 ref = moved,
@@ -168,7 +169,7 @@ class AdoptedMovedEntryRehomeTest {
             rt.start(setOf(0, 1))
 
             // A previous-release node parks under the former member's name in old partition 0 while both run.
-            ledger.park(
+            ParkedAggregates(ledger).park(
                 ParkedAggregate(
                     subscription = memberId,
                     ref = moved,
@@ -206,7 +207,9 @@ class AdoptedMovedEntryRehomeTest {
             // A node that read the topic before it grew parks after this run's listing, in partition 0, at its first
             // offset; partition 1, where the key maps to now, holds nothing to read up to it.
             publishReceipt(orderIn(0), "c-0")
-            ledger.park(ParkedAggregate(sharedId, moved, 0, 1, "failed", clock.millis(), fromPosition = 0L))
+            ParkedAggregates(
+                ledger
+            ).park(ParkedAggregate(sharedId, moved, 0, 1, "failed", clock.millis(), fromPosition = 0L))
 
             rt.retry(SHARED, moved).assert().isEqualTo(RetryOutcome.PARKED)
             ledger.parked(sharedId, moved)!!.skipOnly.assert().isTrue()
@@ -218,7 +221,7 @@ class AdoptedMovedEntryRehomeTest {
         val resolved = orderIn(1, skip = 1)
         val sub = sharedSubscription()
         val spec = ParkedRetrySpec(maxRetries = 5)
-        ledger.park(
+        ParkedAggregates(ledger).park(
             ParkedAggregate(
                 subscription = memberId,
                 ref = moved,
@@ -233,12 +236,12 @@ class AdoptedMovedEntryRehomeTest {
                 nextAttemptAt = 500L,
             ),
         )
-        ledger.park(ParkedAggregate(memberId, resolved, 0, 2, "failed", 100L, 5L))
+        ParkedAggregates(ledger).park(ParkedAggregate(memberId, resolved, 0, 2, "failed", 100L, 5L))
         val start = ParkedAtStart(source, ledger, runScope)
 
         // Starting partition 0 caches the listing; resolving `resolved` before partition 1 starts drops it cleanly.
         start.parkedIn(sub, listOf(0)).assert().isEmpty()
-        ledger.resolveAnywhere(memberId, resolved)
+        me.ahoo.wow.spi.ledger.ParkedAggregates(ledger).resolveAnywhere(memberId, resolved)
 
         val parkedIn1 = start.parkedIn(sub, listOf(1))
         parkedIn1[1]?.keys.assert().isEqualTo(setOf(moved))
@@ -259,8 +262,12 @@ class AdoptedMovedEntryRehomeTest {
         val stays = orderIn(0)
         val moved = orderIn(1)
         val incarnatedSource = MessageEntries.receipts(TOPIC, topics, PARTITIONS, incarnation = "inc-2")
-        ledger.park(ParkedAggregate(memberId, stays, 0, 1, "failed", 10L, 2L, fromIncarnation = "inc-2"))
-        ledger.park(ParkedAggregate(memberId, moved, 0, 1, "failed", 10L, 4L, fromIncarnation = "inc-1"))
+        ParkedAggregates(
+            ledger
+        ).park(ParkedAggregate(memberId, stays, 0, 1, "failed", 10L, 2L, fromIncarnation = "inc-2"))
+        ParkedAggregates(
+            ledger
+        ).park(ParkedAggregate(memberId, moved, 0, 1, "failed", 10L, 4L, fromIncarnation = "inc-1"))
 
         val adopted = FormerMemberEntries({ group }, incarnatedSource, ledger).adopt(sharedSubscription(), listOf(0))
 

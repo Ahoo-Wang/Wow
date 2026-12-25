@@ -174,7 +174,7 @@ class SnapshotForgottenWritesTest : SnapshotSubscriptionFixtures() {
         runtime.start(setOf(0))
         entries(1)
         val subscription = written.subscription.name
-        eventually { ledger.isParked(SubscriptionId("shop", subscription), ref("a")) }
+        eventually { ledger.parked(SubscriptionId("shop", subscription), ref("a")) != null }
         calls.calls.filter { it.startsWith("save") }.assert().containsExactly("saveAll [1]")
         runtime.retry(subscription, ref("a")).assert().isEqualTo(RetryOutcome.RESOLVED)
         calls.calls.filter { it.startsWith("save") }.assert().containsExactly("saveAll [1]", "save 1")

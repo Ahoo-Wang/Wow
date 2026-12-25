@@ -141,7 +141,7 @@ class SubscriptionSkippedOutcomeTest {
         eventually { watermark(runtime) == sequences.last() }
 
         // x@3 fails alone and parks; x@4 and x@5, which the run of x@2 to x@5 did not reach, are skipped behind it.
-        ledger.isParked(id, cart("x")).assert().isTrue()
+        (ledger.parked(id, cart("x")) != null).assert().isTrue()
         observer.outcomes.assert().isEqualTo(
             mapOf(
                 "x@1" to ObservedOutcome.OK,
@@ -221,12 +221,12 @@ class SubscriptionSkippedOutcomeTest {
         val reached = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
 
-        override suspend fun park(entry: ParkedAggregate): Boolean {
-            if (entry.ref.id == aggregate) {
+        override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+            if (before == null && after != null && after.ref.id == aggregate) {
                 reached.complete(Unit)
                 release.await()
             }
-            return delegate.park(entry)
+            return delegate.replace(before, after)
         }
     }
 

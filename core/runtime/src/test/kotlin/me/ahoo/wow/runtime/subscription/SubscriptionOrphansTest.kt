@@ -23,6 +23,7 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -58,7 +59,9 @@ class SubscriptionOrphansTest {
                     Checkpoint.of("wow.snapshot.rebuild", 0, 7),
                 ),
             )
-            ledger.park(ParkedAggregate(SubscriptionId("shop", "Old.onAdded"), cart("x1"), 0, 1, "failed", 0))
+            ParkedAggregates(
+                ledger
+            ).park(ParkedAggregate(SubscriptionId("shop", "Old.onAdded"), cart("x1"), 0, 1, "failed", 0))
             val runtime = SubscriptionRuntime(
                 CheckpointGroup.of(GROUP),
                 log,
@@ -100,7 +103,7 @@ class SubscriptionOrphansTest {
                     Checkpoint.of("wow.snapshot.rebuild", 0, 9),
                 ),
             )
-            ledger.park(
+            ParkedAggregates(ledger).park(
                 ParkedAggregate(
                     SubscriptionId("shop", "wow.elasticsearch-sink.account"),
                     cart("x1"),
@@ -201,7 +204,11 @@ class SubscriptionOrphansTest {
             )
             repeat(
                 3
-            ) { ledger.park(ParkedAggregate(SubscriptionId("shop", "Old.onAdded"), cart("x$it"), 0, 1, "failed", 0)) }
+            ) {
+                ParkedAggregates(
+                    ledger
+                ).park(ParkedAggregate(SubscriptionId("shop", "Old.onAdded"), cart("x$it"), 0, 1, "failed", 0))
+            }
             val runtime = SubscriptionRuntime(
                 CheckpointGroup.of(GROUP),
                 log,

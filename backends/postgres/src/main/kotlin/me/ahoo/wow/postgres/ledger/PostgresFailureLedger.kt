@@ -29,10 +29,7 @@ import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
-import me.ahoo.wow.spi.ledger.amendByRevision
-import me.ahoo.wow.spi.ledger.asAdopted
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.sql.Connection
 import java.sql.PreparedStatement
@@ -45,20 +42,16 @@ import kotlin.time.Duration.Companion.milliseconds
  * The [FailureLedger] of one service on PostgreSQL (documentation/designs/04-subscriptions.md §2), in the
  * service's own database: one row per parked (subscription, aggregate). The key starts with [service], the service the
  * ledger is of, then the subscription's context and name ([SubscriptionId]): services that share a database, and
- * subscriptions of one name in two contexts, see and resolve only their own entries. The table's layout is recorded as
+ * subscriptions of one name in two contexts, see and modify only their own entries. The table's layout is recorded as
  * format [PostgresFailureLedgerTables.FORMAT] ([PostgresFormat]), with an index answering what is due in a node's
  * partitions and one answering a tenant's listing.
  *
- * Every write is one autocommitted statement, whatever the autocommit default of the [dataSource]'s pool.
- * A park is an upsert that replaces the row's where and why only with an earlier from version, so concurrent
- * or replayed parks converge on the earliest without a transaction; a repark is one update of an
- * existing row; a resolve is one delete returning the removed row; an amendment with a statement of its own is one
- * update returning the amended row at the next revision, conditional on the revision read when it claims, takes or
- * schedules, and any other one ([amendByRevision]) a read and an update of its retry state conditional on the revision
- * and failure time it read (#8969). The table holds the
- * source partition and position of the entry, the retry state and the revision among its columns. A table of
- * another format, or without a format record, is refused ([PostgresFormat]): nothing is converted.
- * Key columns use the "C" collation, so [list] orders by code point on every database, whatever its default collation.
+ * Every write is one autocommitted statement, whatever the autocommit default of the [dataSource]'s pool: [replace]
+ * inserts if absent, deletes under the four-field guard `(partition, failed_at, from_version, revision)`, or updates
+ * only the columns that changed between `before` and `after` under that same guard; [hold] increments `revision` alone
+ * in one HOT-eligible update. A table of another format, or without a format record, is refused ([PostgresFormat]):
+ * nothing is converted. Key columns use the "C" collation, so [list] orders by code point on every database, whatever
+ * its default collation.
  *
  * JDBC calls run on [dispatcher], virtual threads by default (JDK 21).
  */
@@ -81,32 +74,8 @@ class PostgresFailureLedger(
                 connection,
                 ddl,
                 listOf(tables.name to PostgresFailureLedgerTables.FORMAT),
-                tables.ddls
+                tables.ddls,
             )
-        }
-    }
-
-    override suspend fun park(entry: ParkedAggregate): Boolean = upsert(tables.park, entry)
-
-    override suspend fun adopt(entry: ParkedAggregate): Boolean = upsert(tables.adopt, entry.asAdopted())
-
-    private suspend fun upsert(sql: String, entry: ParkedAggregate): Boolean = jdbc { connection ->
-        connection.prepareStatement(sql).use { statement ->
-            statement.setKey(entry.subscription, entry.ref)
-            statement.setPlace(KEY_COLUMNS + 1, entry)
-            statement.setRetryState(KEY_COLUMNS + PLACE_COLUMNS + 1, entry)
-            statement.executeQuery().use { rows -> rows.next() }
-        }
-    }
-
-    override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean = jdbc { connection ->
-        connection.prepareStatement(tables.repark).use { repark ->
-            repark.setPlace(1, entry)
-            repark.setLong(PLACE_COLUMNS + 1, entry.failedAt)
-            repark.setKey(entry.subscription, entry.ref, first = PLACE_COLUMNS + 2)
-            repark.setInt(PLACE_COLUMNS + KEY_COLUMNS + 2, from)
-            repark.setNullableLong(PLACE_COLUMNS + KEY_COLUMNS + 3, parking)
-            repark.executeUpdate() > 0
         }
     }
 
@@ -117,6 +86,121 @@ class PostgresFailureLedger(
                 query.executeQuery().use { rows -> if (rows.next()) entryOf(rows) else null }
             }
         }
+
+    override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+        require(before != null || after != null) {
+            "A replace names the entry it expects, the one it stores, or both."
+        }
+        if (before != null && after != null) {
+            require(before.subscription == after.subscription && before.ref == after.ref) {
+                "A replace cannot move a parked entry from (${before.subscription}, ${before.ref}) " +
+                    "to (${after.subscription}, ${after.ref})."
+            }
+        }
+        return when {
+            before == null -> insert(after!!)
+            after == null -> delete(before)
+            else -> update(before, after)
+        }
+    }
+
+    private suspend fun insert(entry: ParkedAggregate): Boolean = jdbc { connection ->
+        connection.prepareStatement(tables.insert).use { statement ->
+            statement.setKey(entry.subscription, entry.ref)
+            statement.setPlace(KEY_COLUMNS + 1, entry)
+            statement.setRetryState(KEY_COLUMNS + PLACE_COLUMNS + 1, entry)
+            statement.setLong(KEY_COLUMNS + PLACE_COLUMNS + RETRY_STATE_COLUMNS + 1, entry.revision)
+            statement.executeUpdate() == 1
+        }
+    }
+
+    private suspend fun delete(before: ParkedAggregate): Boolean = jdbc { connection ->
+        connection.prepareStatement(tables.delete).use { statement ->
+            statement.setKey(before.subscription, before.ref)
+            statement.setGuard(KEY_COLUMNS + 1, before)
+            statement.executeUpdate() == 1
+        }
+    }
+
+    private suspend fun update(before: ParkedAggregate, after: ParkedAggregate): Boolean {
+        val diff = ColumnDiff()
+        diff.appendPlacement(before, after)
+        diff.appendRetryAndOperator(before, after)
+        if (before.revision != after.revision || diff.assignments.isEmpty()) {
+            diff.column("revision") { setLong(it, after.revision) }
+        }
+        val sql = tables.update(diff.assignments)
+        return jdbc { connection ->
+            connection.prepareStatement(sql).use { statement ->
+                var next = 1
+                for (bind in diff.binders) {
+                    next = statement.bind(next)
+                }
+                statement.setKey(before.subscription, before.ref, first = next)
+                statement.setGuard(next + KEY_COLUMNS, before)
+                statement.executeUpdate() == 1
+            }
+        }
+    }
+
+    private class ColumnDiff {
+        val assignments = ArrayList<String>()
+        val binders = ArrayList<PreparedStatement.(Int) -> Int>()
+
+        fun column(name: String, bind: PreparedStatement.(Int) -> Unit) {
+            assignments += "$name = ?"
+            binders += { index ->
+                bind(index)
+                index + 1
+            }
+        }
+
+        fun appendPlacement(before: ParkedAggregate, after: ParkedAggregate) {
+            if (before.partition != after.partition) column("partition") { setInt(it, after.partition) }
+            if (before.fromVersion != after.fromVersion) column("from_version") { setInt(it, after.fromVersion) }
+            if (before.reason != after.reason) column("reason") { setString(it, after.reason) }
+            if (before.failedAt != after.failedAt) column("failed_at") { setLong(it, after.failedAt) }
+            if (before.fromPosition != after.fromPosition) {
+                column("from_position") { setNullableLong(it, after.fromPosition) }
+            }
+            if (before.skipOnly != after.skipOnly) column("skip_only") { setBoolean(it, after.skipOnly) }
+            if (before.fromIncarnation != after.fromIncarnation) {
+                column("from_incarnation") { setString(it, after.fromIncarnation) }
+            }
+        }
+
+        fun appendRetryAndOperator(before: ParkedAggregate, after: ParkedAggregate) {
+            if (before.retries != after.retries) column("retries") { setInt(it, after.retries) }
+            if (before.lastRetryAt != after.lastRetryAt) {
+                column("last_retry_at") { setNullableLong(it, after.lastRetryAt) }
+            }
+            if (before.retrySpec != after.retrySpec) {
+                assignments += "retry_max_retries = ?"
+                assignments += "retry_initial_backoff_millis = ?"
+                assignments += "retry_claim_ttl_millis = ?"
+                binders += { index ->
+                    setSpec(index, after.retrySpec)
+                    index + SPEC_COLUMNS
+                }
+            }
+            if (before.recoverable != after.recoverable || before.unknownRecoverable != after.unknownRecoverable) {
+                column("recoverable") { setString(it, storedRecoverableOf(after)) }
+            }
+            if (before.request != after.request || before.unknownRequest != after.unknownRequest) {
+                column("request") { setString(it, storedRequestOf(after)) }
+            }
+            if (before.nextAttemptAt != after.nextAttemptAt) {
+                column("next_attempt_at") { setNullableLong(it, after.nextAttemptAt) }
+            }
+        }
+    }
+
+    override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean = jdbc { connection ->
+        connection.prepareStatement(tables.hold).use { statement ->
+            statement.setKey(subscription, ref)
+            statement.executeUpdate() == 1
+        }
+    }
 
     override suspend fun list(
         subscription: SubscriptionId,
@@ -231,10 +315,30 @@ class PostgresFailureLedger(
         }
     }
 
+    override suspend fun parkedSubscriptions(subscriptions: Collection<SubscriptionId>): Set<SubscriptionId> {
+        val distinct = subscriptions.distinct()
+        if (distinct.isEmpty()) {
+            return emptySet()
+        }
+        return jdbc { connection ->
+            connection.prepareStatement(tables.parkedSubscriptions).use { query ->
+                query.setArray(1, connection.createArrayOf("text", distinct.map { it.context }.toTypedArray()))
+                query.setArray(2, connection.createArrayOf("text", distinct.map { it.name }.toTypedArray()))
+                query.setString(3, service)
+                query.executeQuery().use { rows ->
+                    buildSet {
+                        while (rows.next()) {
+                            add(SubscriptionId(rows.getString(1), rows.getString(2)))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /**
      * The rows [sql] selects: it starts with the service and the subscription ([setSubscription]), or with the key of
-     * [after] when given,
-     * and [bind] binds the rest from the parameter it is given.
+     * [after] when given, and [bind] binds the rest from the parameter it is given.
      */
     private suspend fun page(
         sql: String,
@@ -260,133 +364,6 @@ class PostgresFailureLedger(
         }
     }
 
-    override suspend fun resolveAnywhere(
-        subscription: SubscriptionId,
-        ref: AggregateRef,
-        parking: Long?,
-    ): ParkedAggregate? =
-        jdbc { connection ->
-            connection.prepareStatement(tables.resolve).use { delete ->
-                delete.setKey(subscription, ref)
-                delete.setNullableLong(KEY_COLUMNS + 1, parking)
-                delete.executeQuery().use { rows -> if (rows.next()) entryOf(rows) else null }
-            }
-        }
-
-    override suspend fun resolve(
-        subscription: SubscriptionId,
-        ref: AggregateRef,
-        partition: Int,
-        parking: Long?,
-        revision: Long?,
-    ): ParkedAggregate? =
-        jdbc { connection ->
-            connection.prepareStatement(tables.resolveIn).use { delete ->
-                delete.setKey(subscription, ref)
-                delete.setInt(KEY_COLUMNS + 1, partition)
-                delete.setNullableLong(KEY_COLUMNS + 2, parking)
-                delete.setNullableLong(KEY_COLUMNS + 3, revision)
-                delete.executeQuery().use { rows -> if (rows.next()) entryOf(rows) else null }
-            }
-        }
-
-    override suspend fun amend(
-        subscription: SubscriptionId,
-        ref: AggregateRef,
-        amendment: ParkedAmendment,
-    ): ParkedAggregate? {
-        val (sql, bind) = statementOf(amendment, subscription, ref)
-            ?: return amendByRevision(amendment, { parked(subscription, ref) }, ::replace)
-        return jdbc { connection ->
-            connection.prepareStatement(sql).use { update ->
-                update.bind()
-                update.executeQuery().use { rows -> if (rows.next()) entryOf(rows) else null }
-            }
-        }
-    }
-
-    /**
-     * The statement of [amendment] of [subscription]'s entry of [ref], with what binds its parameters; null for one
-     * that takes the generic path ([amendByRevision]): an operator's retry spec, sent for one entry at a time, and any
-     * amendment a later version adds.
-     */
-    private fun statementOf(
-        amendment: ParkedAmendment,
-        subscription: SubscriptionId,
-        ref: AggregateRef,
-    ): Pair<String, PreparedStatement.() -> Unit>? = when (amendment) {
-        is ParkedAmendment.ClaimRetry -> tables.claimRetry to {
-            setLong(1, amendment.at)
-            setKey(subscription, ref, first = 2)
-            setLong(KEY_COLUMNS + 2, amendment.revision)
-            setNullableLong(KEY_COLUMNS + 3, amendment.failedAt)
-        }
-
-        is ParkedAmendment.MarkRecoverable -> tables.markRecoverable to {
-            setString(1, WireNames.of(amendment.recoverable))
-            setKey(subscription, ref, first = 2)
-            setNullableLong(KEY_COLUMNS + 2, amendment.failedAt)
-        }
-
-        is ParkedAmendment.Request -> tables.request to {
-            setString(1, WireNames.of(amendment.request))
-            setKey(subscription, ref, first = 2)
-            setNullableLong(KEY_COLUMNS + 2, amendment.failedAt)
-        }
-
-        is ParkedAmendment.Schedule -> tables.schedule to {
-            setLong(1, amendment.at)
-            setKey(subscription, ref, first = 2)
-            setLong(KEY_COLUMNS + 2, amendment.revision)
-            setNullableLong(KEY_COLUMNS + 3, amendment.failedAt)
-        }
-
-        // A claim schedules the entry for when it ends: the request stays, for what it asks to settle.
-        is ParkedAmendment.ClaimRequest -> tables.schedule to {
-            setLong(1, amendment.until)
-            setKey(subscription, ref, first = 2)
-            setLong(KEY_COLUMNS + 2, amendment.revision)
-            setNullableLong(KEY_COLUMNS + 3, amendment.failedAt)
-        }
-
-        is ParkedAmendment.TakeRequest -> tables.takeRequest to {
-            setKey(subscription, ref)
-            setLong(KEY_COLUMNS + 1, amendment.revision)
-            setNullableLong(KEY_COLUMNS + 2, amendment.failedAt)
-        }
-
-        ParkedAmendment.Hold -> tables.hold to { setKey(subscription, ref) }
-
-        is ParkedAmendment.Restate -> tables.restate to {
-            setString(1, amendment.reason)
-            setLong(2, amendment.failedAt)
-            setInt(3, amendment.retries)
-            setNullableLong(4, amendment.lastRetryAt)
-            setSpec(RESTATE_SPEC, amendment.retrySpec)
-            setString(RESTATE_SPEC + SPEC_COLUMNS, WireNames.of(amendment.recoverable))
-            setKey(subscription, ref, first = RESTATE_SPEC + SPEC_COLUMNS + 1)
-            setLong(RESTATE_SPEC + SPEC_COLUMNS + KEY_COLUMNS + 1, amendment.revision)
-            setNullableLong(RESTATE_SPEC + SPEC_COLUMNS + KEY_COLUMNS + 2, amendment.parking)
-        }
-
-        else -> null
-    }
-
-    /**
-     * Stores [amended]'s retry state while the stored entry is still [current] (its revision and failure time): the
-     * generic path's write (#8969).
-     */
-    private suspend fun replace(amended: ParkedAggregate, current: ParkedAggregate): Boolean = jdbc { connection ->
-        connection.prepareStatement(tables.replace).use { update ->
-            update.setRetryState(1, amended)
-            update.setLong(RETRY_STATE_COLUMNS + 1, amended.revision)
-            update.setKey(amended.subscription, amended.ref, first = RETRY_STATE_COLUMNS + 2)
-            update.setLong(RETRY_STATE_COLUMNS + KEY_COLUMNS + 2, current.revision)
-            update.setLong(RETRY_STATE_COLUMNS + KEY_COLUMNS + 3, current.failedAt)
-            update.executeUpdate() > 0
-        }
-    }
-
     /** Binds where [entry] is parked and why to the [PLACE_COLUMNS] parameters from [first]. */
     private fun PreparedStatement.setPlace(first: Int, entry: ParkedAggregate) {
         setInt(first, entry.partition)
@@ -403,9 +380,17 @@ class PostgresFailureLedger(
         setInt(first, entry.retries)
         setNullableLong(first + 1, entry.lastRetryAt)
         setSpec(first + 2, entry.retrySpec)
-        setString(first + 2 + SPEC_COLUMNS, WireNames.of(entry.recoverable))
-        setString(first + 3 + SPEC_COLUMNS, entry.request?.let(WireNames::of) ?: entry.unknownRequest)
+        setString(first + 2 + SPEC_COLUMNS, storedRecoverableOf(entry))
+        setString(first + 3 + SPEC_COLUMNS, storedRequestOf(entry))
         setNullableLong(first + 4 + SPEC_COLUMNS, entry.nextAttemptAt)
+    }
+
+    /** Binds the four guard columns (partition, failed_at, from_version, revision) from [first]. */
+    private fun PreparedStatement.setGuard(first: Int, before: ParkedAggregate) {
+        setInt(first, before.partition)
+        setLong(first + 1, before.failedAt)
+        setInt(first + 2, before.fromVersion)
+        setLong(first + 3, before.revision)
     }
 
     /**
@@ -454,9 +439,6 @@ class PostgresFailureLedger(
         /** The values of a later version this JVM's ledgers read, each warned of once. */
         internal val unknown = UnknownStoredValues("the failure ledger")
 
-        /** The first parameter of a restate's spec: after its reason, failure time, retries and last retry's start. */
-        const val RESTATE_SPEC = 5
-
         /** Binds [service]'s key of [subscription] and [ref] to the [KEY_COLUMNS] parameters from [first]. */
         fun PreparedStatement.bindKey(service: String, subscription: SubscriptionId, ref: AggregateRef, first: Int) {
             setString(first, service)
@@ -481,11 +463,21 @@ class PostgresFailureLedger(
 
         fun ResultSet.nullableLong(column: String): Long? = getLong(column).takeUnless { wasNull() }
 
+        fun storedRecoverableOf(entry: ParkedAggregate): String =
+            entry.unknownRecoverable ?: WireNames.of(entry.recoverable)
+
+        fun storedRequestOf(entry: ParkedAggregate): String? =
+            entry.request?.let(WireNames::of) ?: entry.unknownRequest
+
         fun entryOf(row: ResultSet): ParkedAggregate {
             val storedRequest = row.getString("request")
             val request = storedRequest?.let { stored ->
                 WireNames.entryOf<LedgerRequest>(stored).also { if (it == null) unknown.warn("request", stored) }
             }
+            val storedRecoverable = row.getString("recoverable")
+            val knownRecoverable = WireNames.entryOf<Recoverable>(storedRecoverable)
+            val recoverable = knownRecoverable
+                ?: Recoverable.UNKNOWN.also { unknown.warn("recoverable", storedRecoverable) }
             return ParkedAggregate(
                 subscription = SubscriptionId(row.getString("subscription_context"), row.getString("subscription")),
                 ref = AggregateType(row.getString("context"), row.getString("aggregate"))
@@ -505,19 +497,13 @@ class PostgresFailureLedger(
                         claimTtl = row.getLong("retry_claim_ttl_millis").milliseconds,
                     )
                 },
-                // Read by their wire names; one this node does not know (a later version's) keeps the row, read as
-                // nobody said and as an unknown request (null in request, raw wire name in unknownRequest), kept as
-                // it is by the write of the whole entry that writes back what was read (replace: KEPT_RECOVERABLE,
-                // KEPT_REQUEST), and warned of once.
-                recoverable = row.getString("recoverable").let { stored ->
-                    WireNames.entryOf<Recoverable>(stored)
-                        ?: Recoverable.UNKNOWN.also { unknown.warn("recoverable", stored) }
-                },
+                recoverable = recoverable,
                 request = request,
                 nextAttemptAt = row.nullableLong("next_attempt_at"),
                 revision = row.getLong("revision"),
                 fromIncarnation = row.getString("from_incarnation"),
                 unknownRequest = storedRequest?.takeIf { request == null },
+                unknownRecoverable = storedRecoverable.takeIf { knownRecoverable == null },
             )
         }
     }

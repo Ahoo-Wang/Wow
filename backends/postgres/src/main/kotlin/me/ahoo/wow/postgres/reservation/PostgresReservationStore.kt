@@ -111,7 +111,7 @@ class PostgresReservationStore(
             try {
                 connection.prepareStatement(sql(tables)).use(block)
             } catch (failure: SQLException) {
-                throw if (failure.sqlState == UNDEFINED_COLUMN) olderLayout(tables, failure) else failure
+                throw if (failure.sqlState == UNDEFINED_COLUMN) unexpectedLayout(tables, failure) else failure
             }
         }
     }
@@ -119,10 +119,9 @@ class PostgresReservationStore(
     private companion object {
         const val UNDEFINED_COLUMN = "42703"
 
-        /** A table a release candidate created, in this format's number: it has no column `reservation`. */
-        fun olderLayout(tables: PostgresReservationTables, cause: SQLException) = IllegalStateException(
-            "The table ${tables.name} holds reserved keys as a release candidate of Wow 10 wrote them, without the " +
-                "column reservation. What a release candidate stored is not carried over: start from an empty database.",
+        /** A table whose schema does not match this format: it lacks the `reservation` column. */
+        fun unexpectedLayout(tables: PostgresReservationTables, cause: SQLException) = IllegalStateException(
+            "The table ${tables.name} does not match the reservation format: column `reservation` is missing.",
             cause,
         )
 

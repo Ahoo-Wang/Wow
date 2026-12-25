@@ -26,7 +26,7 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.timer.TestClock
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
@@ -176,7 +176,7 @@ class ParkedRetriesBoundTest {
         ids.forEach { reads[it] = CompletableDeferred() }
         parked(*ids.toTypedArray(), due = false)
         // Resolve every entry behind the worker, then hold back a second entry for each so all 5 are due for replay.
-        ids.forEach { ledger.resolveAnywhere(id, cart(it)) }
+        ids.forEach { ParkedAggregates(ledger).resolveAnywhere(id, cart(it)) }
         ids.forEach { appender.append(it) }
 
         eventually { openedReads.size == IN_FLIGHT }
@@ -205,7 +205,7 @@ class ParkedRetriesBoundTest {
         reads["b"] = CompletableDeferred()
         parked("a", "b", "c", due = false)
         // Resolve c behind the worker and hold back a second entry for c, while a and b hold all retry permits.
-        ledger.resolveAnywhere(id, cart("c"))
+        ParkedAggregates(ledger).resolveAnywhere(id, cart("c"))
         clock.advance(SPEC.initialBackoff)
         eventually { retries("a") == 1 && retries("b") == 1 }
         appender.append("c")
@@ -225,9 +225,9 @@ class ParkedRetriesBoundTest {
             reads["a"] = CompletableDeferred()
             reads["b"] = CompletableDeferred()
             parked("a", "b", "c", due = false)
-            listOf("a", "b").forEach { ledger.amend(id, cart(it), ParkedAmendment.Request(LedgerRequest.RETRY)) }
+            listOf("a", "b").forEach { ParkedAggregates(ledger).request(id, cart(it), LedgerRequest.RETRY) }
             eventually { openedReads.size == IN_FLIGHT }
-            ledger.resolveAnywhere(id, cart("c")).assert().isNotNull()
+            ParkedAggregates(ledger).resolveAnywhere(id, cart("c")).removedOrNull.assert().isNotNull()
 
             // The checkpoint passes it, parked again: the retries that hold the permits may wait for that (#8967).
             val held = appender.append("c")

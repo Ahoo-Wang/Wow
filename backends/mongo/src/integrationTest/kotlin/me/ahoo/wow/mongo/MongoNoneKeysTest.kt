@@ -111,7 +111,7 @@ class MongoNoneKeysTest {
         val database = newDatabase()
         ledger(client, database, Ddl.AUTO)
         val ledger = ledger(counted, database, Ddl.NONE)
-        checkedOnce(LEDGER) { ledger.park(parked("a-$it")).assert().isTrue() }
+        checkedOnce(LEDGER) { ledger.replace(null, parked("a-$it")).assert().isTrue() }
     }
 
     @Test

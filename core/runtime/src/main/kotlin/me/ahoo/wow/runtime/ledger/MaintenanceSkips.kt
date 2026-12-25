@@ -24,6 +24,8 @@ import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.Parking
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work
@@ -166,11 +168,14 @@ class MaintenanceSkips(
             return RetryOutcome.PARKED
         }
         if (ledger != null) {
-            val removed = ledger.resolveAnywhere(subscription, ref, failedAt)
-            if (removed != null || failedAt == null) {
-                parked[ledger]?.remove(ref)
-            } else {
-                return if (ledger.parked(subscription, ref) != null) RetryOutcome.PARKED else RetryOutcome.NOT_PARKED
+            when (ParkedAggregates(ledger).resolveAnywhere(subscription, ref, failedAt)) {
+                is Parking.Changed -> parked[ledger]?.remove(ref)
+                Parking.Absent -> if (failedAt == null) {
+                    parked[ledger]?.remove(ref)
+                } else {
+                    return RetryOutcome.NOT_PARKED
+                }
+                is Parking.Refused -> return RetryOutcome.PARKED
             }
         }
         return RetryOutcome.RESOLVED
@@ -193,8 +198,8 @@ class MaintenanceSkips(
      */
     suspend fun skip(ref: AggregateRef, failedAt: Long? = null): Boolean {
         val ledger = ledgers(ref.type)?.ledger ?: return true
-        val removed = ledger.resolveAnywhere(subscription, ref, failedAt)
-        if (removed != null || failedAt == null) {
+        val removed = ParkedAggregates(ledger).resolveAnywhere(subscription, ref, failedAt)
+        if (removed.changed || failedAt == null) {
             parked[ledger]?.remove(ref)
             return true
         }
@@ -203,7 +208,7 @@ class MaintenanceSkips(
 
     /** Resolves [ref]'s entry in [ledger], and forgets it from the listing, so [parked] answers as the ledger does. */
     private suspend fun resolved(ledger: FailureLedger, ref: AggregateRef) {
-        ledger.resolveAnywhere(subscription, ref)
+        ParkedAggregates(ledger).resolveAnywhere(subscription, ref)
         parked[ledger]?.remove(ref)
     }
 
@@ -227,7 +232,7 @@ class MaintenanceSkips(
     private suspend fun park(target: SkipLedger, ref: AggregateRef, reason: String, failure: Exception?) {
         val partition = Partitioner.partitionOf(ref, target.partitions)
         val entry = ParkedAggregate(subscription, ref, partition, 1, reason, clock.millis())
-        val parkedHere = target.ledger.park(entry)
+        val parkedHere = ParkedAggregates(target.ledger).park(entry).changed
         // Parked here or by another node since the listing: listed either way, so [parked] answers as the ledger does.
         parked[target.ledger]?.add(ref)
         if (!parkedHere) {

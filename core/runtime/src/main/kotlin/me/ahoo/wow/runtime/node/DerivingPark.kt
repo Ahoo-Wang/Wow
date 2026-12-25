@@ -33,7 +33,9 @@ import me.ahoo.wow.runtime.subscription.isOf
 import me.ahoo.wow.runtime.subscription.notifyQuietly
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.Parking
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -53,7 +55,7 @@ import kotlin.time.Duration.Companion.seconds
  * re-parks it with its accumulated retry count so exponential backoff and [ParkedRetrySpec.maxRetries] still hold.
  *
  * A rejection that finds the aggregate already parked, at its execution's version or an earlier one, parks it anew in
- * that entry's place, at a failure time later than the one it holds ([FailureLedger.repark] naming that parking): its
+ * that entry's place, at a failure time later than the one it holds ([ParkedAggregates.repark] naming that parking): its
  * retry state kept, an operator's request made for the earlier parking cleared. A retry of the aggregate running on
  * another node, whose resolve or repark names the parking it ran from by its failure time, then leaves it parked
  * (#8834); on this node the park waits for that retry to end first. A copy of a rejection it answered, read again at
@@ -186,7 +188,7 @@ internal class DerivingPark(
      * parked from [entry]'s earlier version), now or as [receipt] was handled before ([unanswered]). When the ledger
      * kept the entry that parks it from [entry]'s version or an earlier one, a receipt that is no copy parks it anew in
      * its place: the same version and position, at a failure time later than its own, written while the entry is still
-     * that parking ([FailureLedger.repark] naming it), so a retry's resolve or repark naming the parking it ran from
+     * that parking ([ParkedAggregates.repark] naming it), so a retry's resolve or repark naming the parking it ran from
      * leaves it standing (#8834). Its reason is [entry]'s at [entry]'s version, its own at an earlier one; its retry
      * state stays, and an operator's request made for the parking it replaces is cleared, as for any parking of another
      * failure time. It is read again when another writer changed it first. An entry that can only be skipped is left as
@@ -197,36 +199,34 @@ internal class DerivingPark(
         entry: ParkedAggregate,
         receipt: Pair<Key, LogPosition?>,
     ): Boolean {
+        val entries = ParkedAggregates(ledger)
         while (true) {
             val again = synchronized(unanswered) { unanswered.put(receipt, entry.failedAt) } != null
-            if (ledger.park(entry)) {
-                return true
+            val stored = when (val parked = entries.park(entry)) {
+                is Parking.Changed -> return true
+                is Parking.Refused -> parked.held
+                Parking.Absent -> error("ParkedAggregates.park never returns Parking.Absent.")
             }
-            val stored = ledger.parked(entry.subscription, entry.ref)
-            if (again && stored?.isOf(entry) == true) {
+            if (again && stored.isOf(entry)) {
                 return true
             }
             // Another writer's, if any: what parks the aggregate anew in its place is not this park.
             synchronized(unanswered) { unanswered -= receipt }
-            if (stored == null) {
-                continue
-            }
             if (isCopy(receipt) || stored.skipOnly) {
                 return false
             }
-            if (stored.fromVersion > entry.fromVersion) {
-                // Reparked later since the park: the park now writes the earlier version.
-                continue
-            }
-            val anew = stored.copyWith(
-                reason = if (stored.fromVersion == entry.fromVersion) entry.reason else stored.reason,
-                failedAt = maxOf(entry.failedAt, stored.failedAt + 1),
-            )
-            if (ledger.repark(anew, stored.partition, stored.failedAt)) {
+            if (stored.fromVersion <= entry.fromVersion &&
+                entries.repark(stored.reparkedAnew(entry), stored.partition, stored.failedAt).changed
+            ) {
                 return false
             }
         }
     }
+
+    private fun ParkedAggregate.reparkedAnew(entry: ParkedAggregate): ParkedAggregate = copyWith(
+        reason = if (fromVersion == entry.fromVersion) entry.reason else reason,
+        failedAt = maxOf(entry.failedAt, failedAt + 1),
+    )
 
     /**
      * Tells the node holding [entry]'s log partition that [entry] is parked (#8940), so its worker holds later commits

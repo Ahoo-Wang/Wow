@@ -144,7 +144,7 @@ class RetriedWaitTest {
             val runtime = startRuntime(gatedLog(holdAtVersion = 2, gate, reached), saga)
 
             appender.append("x")
-            eventually { ledger.isParked(SAGA_ID, cart("x")) }
+            eventually { ledger.parked(SAGA_ID, cart("x")) != null }
 
             val plan = listOf(Hop.handled(SAGA, "shop"), Hop.committed("other"))
             appender.append("x", transport = waitTransport("w-x2", *plan.toTypedArray()))
@@ -194,7 +194,7 @@ class RetriedWaitTest {
             val runtime = startRuntime(gatedLog(holdAtVersion = 2, gate, reached), saga)
 
             appender.append("x")
-            eventually { ledger.isParked(SAGA_ID, cart("x")) }
+            eventually { ledger.parked(SAGA_ID, cart("x")) != null }
 
             val plan = listOf(Hop.handled(SAGA, "shop"), Hop.committed("other"))
             appender.append("x", transport = waitTransport("w-x2", *plan.toTypedArray()))
@@ -240,7 +240,7 @@ class RetriedWaitTest {
             val runtime = startRuntime(gatedLog(holdAtVersion = 2, gate, reached), saga, signals)
 
             appender.append("x")
-            eventually { ledger.isParked(SAGA_ID, cart("x")) }
+            eventually { ledger.parked(SAGA_ID, cart("x")) != null }
 
             val plan = listOf(Hop.handled(SAGA, "shop"), Hop.committed("other"))
             appender.append("x", transport = waitTransport("w-x2", *plan.toTypedArray()))
@@ -280,7 +280,7 @@ class RetriedWaitTest {
         val runtime = startRuntime(gatedLog(holdAtVersion = 2, gate, reached), saga, signals)
 
         appender.append("x")
-        eventually { ledger.isParked(SAGA_ID, cart("x")) }
+        eventually { ledger.parked(SAGA_ID, cart("x")) != null }
 
         val plan = listOf(Hop.handled(SAGA, "shop"), Hop.committed("other"))
         appender.append("x", transport = waitTransport("w-x2", *plan.toTypedArray()))
@@ -312,7 +312,7 @@ class RetriedWaitTest {
             val runtime = startRuntime(gatedLog(holdAtVersion = 2, gate, reached), saga)
 
             appender.append("x")
-            eventually { ledger.isParked(SAGA_ID, cart("x")) }
+            eventually { ledger.parked(SAGA_ID, cart("x")) != null }
 
             val plan = listOf(Hop.handled(SAGA, "shop"), Hop.committed("other"))
             appender.append("x", transport = waitTransport("w-x2", *plan.toTypedArray()))
@@ -347,7 +347,7 @@ class RetriedWaitTest {
         val runtime = startRuntime(gatedLog(holdAtVersion = 2, gate, reached), saga)
 
         appender.append("x")
-        eventually { ledger.isParked(SAGA_ID, cart("x")) }
+        eventually { ledger.parked(SAGA_ID, cart("x")) != null }
 
         val plan = listOf(Hop.handled(SAGA, "shop"), Hop.committed("other"))
         appender.append(
@@ -389,7 +389,7 @@ class RetriedWaitTest {
         val first = startRuntime(gatedLog(holdAtVersion = 2, gate, reached), saga)
 
         appender.append("x")
-        eventually { ledger.isParked(SAGA_ID, cart("x")) }
+        eventually { ledger.parked(SAGA_ID, cart("x")) != null }
 
         val plan = listOf(Hop.handled(SAGA, "shop"), Hop.committed("other"))
         appender.append("x", transport = waitTransport("w-x2", *plan.toTypedArray()))
@@ -437,7 +437,7 @@ class RetriedWaitTest {
         val runtime = startRuntime(log, projection, failureLedger = pausingLedger)
 
         appender.append("x")
-        eventually { ledger.isParked(SAGA_ID, cart("x")) }
+        eventually { ledger.parked(SAGA_ID, cart("x")) != null }
 
         failV1.set(false)
         reads.set(0)

@@ -74,11 +74,11 @@ class LedgerBlankIdTest : CommandIntakeFixtures() {
         stockNode().also { it.start() }
         val broken = reserve("c-broken-ledger", BREAKING, item = "i-broken-ledger")
         val ledger = stockBackends.backends(STOCK).ledger
-        eventually { ledger.isParked(INTAKE, broken.ref) }
+        eventually { ledger.parked(INTAKE, broken.ref) != null }
         stock.broken = false
         LoggedEvents.of<CommandIntake>().use { logged ->
             send(ledgerWire("l-accepted", source = Ledger.OPS_CONTEXT, parked = broken.ref)) { it.put("id", "") }
-            eventually { !ledger.isParked(INTAKE, broken.ref) }
+            eventually { ledger.parked(INTAKE, broken.ref) == null }
             stock.decided.assert().contains(broken.id)
             logged.messages.filter { it.startsWith("Settling") }.assert().isEmpty()
         }
@@ -103,7 +103,7 @@ class LedgerBlankIdTest : CommandIntakeFixtures() {
                     "answered: its id is blank, refused as ${FrameworkCodes.AUTH_FORBIDDEN}.",
             )
         }
-        stockBackends.backends(STOCK).ledger.isParked(INTAKE, target).assert().isFalse()
+        (stockBackends.backends(STOCK).ledger.parked(INTAKE, target) != null).assert().isFalse()
     }
 
     private fun receiptIds(): List<String> =

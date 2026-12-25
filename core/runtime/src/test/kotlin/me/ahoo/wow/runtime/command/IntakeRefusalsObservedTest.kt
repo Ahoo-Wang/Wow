@@ -304,7 +304,7 @@ class IntakeRefusalsObservedTest : CommandIntakeFixtures() {
     fun `a node's observer is told of the record its intake refuses, and of none it parks`(): Unit = runBlocking {
         val node = stockNode(observer = observer).also { it.start() }
         val broken = reserve("c-broken", BREAKING, item = "i-broken")
-        eventually { stockBackends.backends(STOCK).ledger.isParked(INTAKE, broken.ref) }
+        eventually { stockBackends.backends(STOCK).ledger.parked(INTAKE, broken.ref) != null }
         val unknown = wire("stock.item.Unknown")
         topics.send(COMMANDS, CommandMessages.command(unknown, Partitioner.partitionOf(unknown.ref, PARTITIONS)))
         val later = reserve("c-later", 1, item = "i-1")

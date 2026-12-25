@@ -28,6 +28,7 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
@@ -163,10 +164,10 @@ class StandingFirstCheckpointTest {
     /** Another owner started the partition, handled a, parked p at its first version, and passed b. */
     private suspend fun anotherOwnerRead() {
         store.saveAll(group, listOf(Checkpoint.of(BOARD, 0, 3L, leaderEpoch = 5)))
-        ledger.park(
+        ParkedAggregates(ledger).park(
             ParkedAggregate.of(BOARD_ID, cart("p"), 0, 1, "failed", System.currentTimeMillis(), fromPosition = 1L)
                 .copyWith(recoverable = Recoverable.UNRECOVERABLE),
-        ).assert().isTrue()
+        ).changed.assert().isTrue()
     }
 
     private val read = listOf(entry(1, "a", 1), entry(2, "p", 1), entry(3, "b", 1))
@@ -226,10 +227,10 @@ class StandingFirstCheckpointTest {
         feed += read
         before = {
             store.saveAll(group, listOf(Checkpoint.of(BOARD, 0, 3L)))
-            ledger.park(
+            ParkedAggregates(ledger).park(
                 ParkedAggregate.of(BOARD_ID, cart("p"), 0, 1, "failed", System.currentTimeMillis(), fromPosition = 1L)
                     .copyWith(recoverable = Recoverable.UNRECOVERABLE),
-            ).assert().isTrue()
+            ).changed.assert().isTrue()
         }
         after = {
             feed += listOf(entry(4, "p", 2), entry(5, "c", 1))

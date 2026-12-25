@@ -268,7 +268,7 @@ class ScheduleJobsNodeTest {
         val once = mapOf("heartbeat" to JobOptions(retry = HandlerRetry(maxAttempts = 1)))
         node("node-1", backends, listOf(EVERY_SECOND_SYSTEM), once, listOf(failing)).also { it.start() }
         val instance = ScheduleJobModel.refOf(SHOP, "heartbeat")
-        eventually { backends.backends(SHOP).ledger.isParked(SubscriptionId(SHOP, "Jobs.onheartbeat"), instance) }
+        eventually { backends.backends(SHOP).ledger.parked(SubscriptionId(SHOP, "Jobs.onheartbeat"), instance) != null }
         attempts.get().assert().isEqualTo(1)
     }
 

@@ -54,6 +54,7 @@ import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
@@ -297,7 +298,9 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             after: suspend () -> Unit = {},
             meanwhile: suspend () -> Unit = {},
         ) {
-            ledger.park(ParkedAggregate(subscription.id, ref(id), 0, from, "It failed.", 1)).assert().isTrue()
+            ParkedAggregates(
+                ledger
+            ).park(ParkedAggregate(subscription.id, ref(id), 0, from, "It failed.", 1)).changed.assert().isTrue()
             val runs = SubscriptionRuntime(
                 testGroup("office"),
                 reading(Meanwhile().also { it += meanwhile }),
@@ -661,7 +664,9 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             val service = Service()
             service.walkedBefore("d-1")
             val walk = SubscriptionId("office", MaintenanceSkips.ACCESS_WALK)
-            service.ledger.park(ParkedAggregate(walk, ref("d-1"), 0, 1, "Its snapshot was refused.", 1))
+            ParkedAggregates(
+                service.ledger
+            ).park(ParkedAggregate(walk, ref("d-1"), 0, 1, "Its snapshot was refused.", 1))
             service.retries(service.stamping, "d-1")
             history(service.log, "d-1").assert().isEqualTo(List(2) { access("eng") })
             service.walkSkips("d-1").assert().isTrue()

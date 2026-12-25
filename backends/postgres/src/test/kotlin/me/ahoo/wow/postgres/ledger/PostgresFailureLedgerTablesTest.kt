@@ -25,20 +25,19 @@ import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.postgres.PostgresIdentifiers
 import me.ahoo.wow.postgres.answersSession
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
-import java.sql.Types
 import javax.sql.DataSource
 import kotlin.time.Duration.Companion.seconds
 
 /**
  * The failure ledger's derived index names stay within PostgreSQL's 63-byte identifier limit and distinct from each
- * other and from the table name, through [PostgresIdentifiers.limited] (#7928).
+ * other and from the table name (#7928), `entryOf` preserves unknown request and recoverability wire names, and
+ * `replace` / `hold` emit minimal column-diffed guarded statements.
  */
 class PostgresFailureLedgerTablesTest {
     private fun indexNamesOf(tables: PostgresFailureLedgerTables): List<String> =
@@ -77,8 +76,8 @@ class PostgresFailureLedgerTablesTest {
     }
 
     @Test
-    fun `entryOf keeps an unrecognized request apart from no request`() {
-        fun rowWith(request: String?): ResultSet = mockk {
+    fun `entryOf keeps unrecognized request and recoverable apart from known and absent values`() {
+        fun rowWith(request: String?, recoverable: String = "unknown"): ResultSet = mockk {
             every { getString("subscription_context") } returns "shop"
             every { getString("subscription") } returns "projection"
             every { getString("context") } returns "shop"
@@ -95,42 +94,50 @@ class PostgresFailureLedgerTablesTest {
             every { getInt("retries") } returns 0
             every { getLong("last_retry_at") } returns 0L
             every { getInt("retry_max_retries") } returns 0
-            every { getString("recoverable") } returns "unknown"
+            every { getString("recoverable") } returns recoverable
             every { getString("request") } returns request
             every { getLong("next_attempt_at") } returns 0L
             every { getLong("revision") } returns 1L
             every { getString("from_incarnation") } returns null
         }
 
-        val unknown = PostgresFailureLedger.entryOf(rowWith("later-request"))
+        val unknown = PostgresFailureLedger.entryOf(rowWith("later-request", "later-mark"))
         unknown.request.assert().isNull()
         unknown.unknownRequest.assert().isEqualTo("later-request")
         unknown.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+        unknown.unknownRecoverable.assert().isEqualTo("later-mark")
 
-        val known = PostgresFailureLedger.entryOf(rowWith("retry"))
+        val known = PostgresFailureLedger.entryOf(rowWith("retry", "recoverable"))
         known.request.assert().isEqualTo(LedgerRequest.RETRY)
         known.unknownRequest.assert().isNull()
+        known.recoverable.assert().isEqualTo(Recoverable.RECOVERABLE)
+        known.unknownRecoverable.assert().isNull()
 
-        val absent = PostgresFailureLedger.entryOf(rowWith(null))
+        val absent = PostgresFailureLedger.entryOf(rowWith(null, "unknown"))
         absent.request.assert().isNull()
         absent.unknownRequest.assert().isNull()
+        absent.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+        absent.unknownRecoverable.assert().isNull()
     }
 
     @Test
-    fun `revision amendments fence on both revision and parking failure time (#9385)`(): Unit = runBlocking {
-        val tables = PostgresFailureLedgerTables(PostgresFailureLedger.DEFAULT_TABLE)
-        listOf(tables.claimRetry, tables.schedule, tables.takeRequest, tables.restate).forEach { sql ->
-            sql.assert().contains("AND revision = ? AND failed_at = coalesce(?::bigint, failed_at)")
-        }
-
+    fun `replace diffs columns under four-field guard and hold updates revision alone`(): Unit = runBlocking {
         val subscription = SubscriptionId("shop", "projection")
         val ref = AggregateType("shop", "order").ref("t", "o-1")
-        val spec = ParkedRetrySpec.of(3, 5.seconds, 10.seconds)
+        val base = ParkedAggregate(
+            subscription = subscription,
+            ref = ref,
+            partition = 2,
+            fromVersion = 3,
+            reason = "boom",
+            failedAt = 100L,
+            retrySpec = ParkedRetrySpec.of(3, 5.seconds, 10.seconds),
+            revision = 4L,
+        )
 
-        suspend fun runAmend(amendment: ParkedAmendment): Pair<String, PreparedStatement> {
+        suspend fun captureSql(op: suspend (PostgresFailureLedger) -> Boolean): Pair<String, PreparedStatement> {
             val capturedSql = mutableListOf<String>()
-            val rows: ResultSet = mockk(relaxed = true) { every { next() } returns false }
-            val statement: PreparedStatement = mockk(relaxed = true) { every { executeQuery() } returns rows }
+            val statement: PreparedStatement = mockk(relaxed = true) { every { executeUpdate() } returns 1 }
             val connection: Connection = mockk(relaxed = true) {
                 answersSession()
                 every { autoCommit } returns true
@@ -140,135 +147,34 @@ class PostgresFailureLedgerTablesTest {
                 }
             }
             val dataSource: DataSource = mockk { every { getConnection() } returns connection }
-            val ledger = PostgresFailureLedger(dataSource, dispatcher = Dispatchers.Unconfined)
-            ledger.amend(subscription, ref, amendment).assert().isNull()
+            op(PostgresFailureLedger(dataSource, dispatcher = Dispatchers.Unconfined)).assert().isTrue()
             return capturedSql.single() to statement
         }
 
-        runAmend(ParkedAmendment.ClaimRetry(2L, 500L, 100L)).let { (sql, stmt) ->
-            sql.assert().isEqualTo(tables.claimRetry)
-            verify { stmt.setLong(PostgresFailureLedger.KEY_COLUMNS + 2, 2L) }
-            verify { stmt.setLong(PostgresFailureLedger.KEY_COLUMNS + 3, 100L) }
-        }
-        runAmend(ParkedAmendment.ClaimRetry(2L, 500L, null)).let { (_, stmt) ->
-            verify { stmt.setNull(PostgresFailureLedger.KEY_COLUMNS + 3, Types.BIGINT) }
+        // Schedule change touches only next_attempt_at and revision, leaving retry_spec, recoverable, request untouched.
+        captureSql { it.replace(base, base.copyWith(nextAttemptAt = 999L, revision = 5L)) }.let { (sql, stmt) ->
+            sql.assert()
+                .contains("SET next_attempt_at = ?, revision = ?")
+                .contains("AND partition = ? AND failed_at = ? AND from_version = ? AND revision = ?")
+                .doesNotContain("retry_max_retries", "recoverable", "request", "reason")
+            verify { stmt.setLong(1, 999L) }
+            verify { stmt.setLong(2, 5L) }
         }
 
-        runAmend(ParkedAmendment.Schedule(3L, 600L, 101L)).let { (sql, stmt) ->
-            sql.assert().isEqualTo(tables.schedule)
-            verify { stmt.setLong(PostgresFailureLedger.KEY_COLUMNS + 2, 3L) }
-            verify { stmt.setLong(PostgresFailureLedger.KEY_COLUMNS + 3, 101L) }
+        // Delete uses the four-field guard.
+        captureSql { it.replace(base, null) }.let { (sql, _) ->
+            sql.assert()
+                .startsWith("DELETE FROM")
+                .contains("AND partition = ? AND failed_at = ? AND from_version = ? AND revision = ?")
         }
-        runAmend(ParkedAmendment.ClaimRequest(4L, 700L, 102L)).let { (sql, stmt) ->
-            sql.assert().isEqualTo(tables.schedule)
-            verify { stmt.setLong(PostgresFailureLedger.KEY_COLUMNS + 2, 4L) }
-            verify { stmt.setLong(PostgresFailureLedger.KEY_COLUMNS + 3, 102L) }
-        }
-        runAmend(ParkedAmendment.TakeRequest(5L, 103L)).let { (sql, stmt) ->
-            sql.assert().isEqualTo(tables.takeRequest)
-            verify { stmt.setLong(PostgresFailureLedger.KEY_COLUMNS + 1, 5L) }
-            verify { stmt.setLong(PostgresFailureLedger.KEY_COLUMNS + 2, 103L) }
-        }
-        // Sent for whatever a parked aggregate holds back, it is one write too (#10760).
-        runAmend(ParkedAmendment.Hold).let { (sql, _) -> sql.assert().isEqualTo(tables.hold) }
-        runAmend(
-            ParkedAmendment.Restate(6L, "restated", 200L, 1, 150L, spec, Recoverable.UNRECOVERABLE, 104L),
-        ).let { (sql, stmt) ->
-            sql.assert().isEqualTo(tables.restate)
-            val revIndex = PostgresFailureLedger.RESTATE_SPEC +
-                PostgresFailureLedger.SPEC_COLUMNS +
-                PostgresFailureLedger.KEY_COLUMNS + 1
-            verify { stmt.setLong(revIndex, 6L) }
-            verify { stmt.setLong(revIndex + 1, 104L) }
+
+        // Hold is a single HOT-eligible revision increment with no guard beyond the key.
+        captureSql { it.hold(subscription, ref) }.let { (sql, _) ->
+            sql.assert()
+                .isEqualTo(PostgresFailureLedgerTables(PostgresFailureLedger.DEFAULT_TABLE).hold)
+                .doesNotContain("retry_max_retries", "failed_at")
         }
     }
-
-    @Test
-    fun `adopt uses atomic upsert SQL and preserves request claim TTL and unknownRequest (#8961)`(): Unit =
-        runBlocking {
-            val tables = PostgresFailureLedgerTables(PostgresFailureLedger.DEFAULT_TABLE)
-            tables.adopt.assert()
-                .contains("ON CONFLICT")
-                .contains("COALESCE(parked.request, excluded.request)")
-                .contains("WHERE excluded.from_version < parked.from_version")
-                .contains("parked.request IS NULL AND excluded.request IS NOT NULL")
-
-            val subscription = SubscriptionId("shop", "OrderSaga.shared")
-            val ref = AggregateType("shop", "order").ref("t", "o-1")
-
-            suspend fun runAdopt(entry: ParkedAggregate, changed: Boolean): Pair<Boolean, PreparedStatement> {
-                val capturedSql = mutableListOf<String>()
-                val rows: ResultSet = mockk(relaxed = true) { every { next() } returns changed }
-                val statement: PreparedStatement = mockk(relaxed = true) { every { executeQuery() } returns rows }
-                val connection: Connection = mockk(relaxed = true) {
-                    answersSession()
-                    every { autoCommit } returns true
-                    every { prepareStatement(any()) } answers {
-                        capturedSql += firstArg<String>()
-                        statement
-                    }
-                }
-                val dataSource: DataSource = mockk { every { getConnection() } returns connection }
-                val ledger = PostgresFailureLedger(dataSource, dispatcher = Dispatchers.Unconfined)
-                val result = ledger.adopt(entry)
-                capturedSql.single().assert().isEqualTo(tables.adopt)
-                return result to statement
-            }
-
-            val nextAttemptIndex =
-                PostgresFailureLedger.KEY_COLUMNS + PostgresFailureLedger.PLACE_COLUMNS + 5 + PostgresFailureLedger.SPEC_COLUMNS
-            val requestIndex = nextAttemptIndex - 1
-
-            // Claimed unknown request preserves both raw wire request and nextAttemptAt claim TTL.
-            val unknownEntry = ParkedAggregate(
-                subscription = subscription,
-                ref = ref,
-                partition = 0,
-                fromVersion = 2,
-                reason = "boom",
-                failedAt = 100L,
-                nextAttemptAt = 500L,
-                unknownRequest = "later-request",
-            )
-            runAdopt(unknownEntry, changed = true).let { (changed, stmt) ->
-                changed.assert().isTrue()
-                verify { stmt.setString(requestIndex, "later-request") }
-                verify { stmt.setLong(nextAttemptIndex, 500L) }
-            }
-
-            // Entry without a request clears automatic nextAttemptAt before upsert and returns false when unchanged.
-            val scheduledEntry = ParkedAggregate(
-                subscription = subscription,
-                ref = ref,
-                partition = 0,
-                fromVersion = 2,
-                reason = "boom",
-                failedAt = 100L,
-                nextAttemptAt = 500L,
-            )
-            runAdopt(scheduledEntry, changed = false).let { (changed, stmt) ->
-                changed.assert().isFalse()
-                verify { stmt.setString(requestIndex, null) }
-                verify { stmt.setNull(nextAttemptIndex, Types.BIGINT) }
-            }
-
-            // park still routes through tables.park keeping nextAttemptAt untouched on insert.
-            val capturedParkSql = mutableListOf<String>()
-            val parkRows: ResultSet = mockk(relaxed = true) { every { next() } returns true }
-            val parkStmt: PreparedStatement = mockk(relaxed = true) { every { executeQuery() } returns parkRows }
-            val parkConn: Connection = mockk(relaxed = true) {
-                answersSession()
-                every { autoCommit } returns true
-                every { prepareStatement(any()) } answers {
-                    capturedParkSql += firstArg<String>()
-                    parkStmt
-                }
-            }
-            val parkDs: DataSource = mockk { every { getConnection() } returns parkConn }
-            PostgresFailureLedger(parkDs, dispatcher = Dispatchers.Unconfined).park(scheduledEntry).assert().isTrue()
-            capturedParkSql.single().assert().isEqualTo(tables.park)
-            verify { parkStmt.setLong(nextAttemptIndex, 500L) }
-        }
 
     private companion object {
         val IDENTIFIER = Regex("[a-z_][a-z0-9_]{0,62}")

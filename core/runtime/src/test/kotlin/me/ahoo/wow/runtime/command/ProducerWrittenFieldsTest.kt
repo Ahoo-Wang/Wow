@@ -142,13 +142,13 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
             send(wire, Field("replyTo.version", "0", Answer.PARKED, Answer.PARKED))
             val held = reserve("c-held-reply", 1, item = ref.id)
             val ledger = stockBackends.backends(STOCK).ledger
-            eventually { ledger.isParked(INTAKE, ref) }
+            eventually { ledger.parked(INTAKE, ref) != null }
             // The held command waits behind the parking only once read past it: the checkpoint at the end says it was.
             val partition = Partitioner.partitionOf(ref, PARTITIONS)
             eventually { checkpoint(node, ref) == topics.offsets(COMMANDS, partition).end }
             val intake = node.context(STOCK).intake!!
             intake.retry(CommandIntake.NAME, ref).assert().isEqualTo(RetryOutcome.PARKED)
-            ledger.isParked(INTAKE, ref).assert().isTrue()
+            (ledger.parked(INTAKE, ref) != null).assert().isTrue()
             intake.skip(CommandIntake.NAME, ref).assert().isTrue()
             val later = reserve("c-later-reply", 1, item = ref.id)
             eventually { later.id in stock.decided }
@@ -165,7 +165,7 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
         stockNode().also { it.start() }
         val broken = reserve("c-broken-ops", BREAKING, item = "i-broken-ops")
         val ledger = stockBackends.backends(STOCK).ledger
-        eventually { ledger.isParked(INTAKE, broken.ref) }
+        eventually { ledger.parked(INTAKE, broken.ref) != null }
         stock.broken = false
         val wire = ledgerWire("l-ops", broken.ref, source = Ledger.OPS_CONTEXT)
         send(wire, Field("replyTo.version", "0", Answer.PARKED, Answer.PARKED))
@@ -173,7 +173,7 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
         LoggedEvents.of<CommandIntake>().use { logged ->
             assertAnswered(Answer.PARKED, wire.ref, wire.id, logged) { false }
         }
-        ledger.isParked(INTAKE, broken.ref).assert().isTrue()
+        (ledger.parked(INTAKE, broken.ref) != null).assert().isTrue()
         stock.decided.assert().doesNotContain(broken.id)
     }
 
@@ -203,7 +203,7 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
             send(wire, Field("replyTo.version", "0", Answer.PARKED, Answer.PARKED))
             val ledger = stockBackends.backends(STOCK).ledger
             val lane = SubscriptionId(STOCK, CommandIntake.LEDGER_NAME)
-            eventually { ledger.isParked(lane, ref) }
+            eventually { ledger.parked(lane, ref) != null }
             ledger.parked(lane, ref)!!.reason.assert().startsWith(
                 "me.ahoo.wow.runtime.subscription.UndecodableEntryException: not decodable by this version; ",
             )
@@ -236,7 +236,7 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
         val partition = Partitioner.partitionOf(lane, PARTITIONS)
         when (answer) {
             Answer.PARKED -> {
-                eventually { ledger.isParked(INTAKE, lane) }
+                eventually { ledger.parked(INTAKE, lane) != null }
                 // The cause is the decode's (Jackson's, wrapping what a type refused) or the entry's stream's.
                 ledger.parked(INTAKE, lane)!!.reason.assert().startsWith(
                     "me.ahoo.wow.runtime.subscription.UndecodableEntryException: not decodable by this version; " +
@@ -258,7 +258,7 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
             Answer.ACCEPTED -> eventually { decided() }
         }
         if (answer != Answer.PARKED) {
-            ledger.isParked(INTAKE, lane).assert().isFalse()
+            (ledger.parked(INTAKE, lane) != null).assert().isFalse()
             decided().assert().isEqualTo(answer == Answer.ACCEPTED)
         }
     }

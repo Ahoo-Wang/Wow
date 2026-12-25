@@ -27,6 +27,7 @@ import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -59,7 +60,9 @@ class ParkedRequestRefusedTest {
     @Test
     fun `a retry asked of an entry that can only be skipped is refused, its request taken off, and nothing runs`():
         Unit = runTest {
-        ledger.park(ParkedAggregate(id, ref, 0, 1, "gone", 0, skipOnly = true, request = LedgerRequest.RETRY))
+        ParkedAggregates(
+            ledger
+        ).park(ParkedAggregate(id, ref, 0, 1, "gone", 0, skipOnly = true, request = LedgerRequest.RETRY))
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
         try {
             retries.scan(scope, listOf(id), setOf(0)) { entries -> entries.map { worker } }

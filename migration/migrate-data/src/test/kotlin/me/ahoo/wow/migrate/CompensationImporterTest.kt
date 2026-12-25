@@ -36,7 +36,7 @@ import me.ahoo.wow.migrate.example.NineXCompensationExample.TENANT
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -53,6 +53,7 @@ class CompensationImporterTest {
     private val cart = NineXAggregate("example-service", "cart")
     private val log = InMemoryEventLog(4)
     private val ledger = InMemoryFailureLedger()
+    private val ledgerEntries = ParkedAggregates(ledger)
     private val checkpoints = InMemoryCheckpointRepository()
     private val plan = NineXCompensationExample.plan
     private val ref = NineXExample.orderModel.type.ref(TENANT, ORDER_ID)
@@ -228,9 +229,9 @@ class CompensationImporterTest {
                 "longer unresolved in 9.x",
         )
 
-        ledger.resolveAnywhere(cartSaga, ref)
-        ledger.resolveAnywhere(orderCreated, ref)
-        ledger.park(ParkedAggregate.of(orderCreated, ref, 0, 2, "later", FAILED_AT))
+        ledgerEntries.resolveAnywhere(cartSaga, ref)
+        ledgerEntries.resolveAnywhere(orderCreated, ref)
+        ledgerEntries.park(ParkedAggregate.of(orderCreated, ref, 0, 2, "later", FAILED_AT))
         val result = comparison().compare()
         result.assert().isEqualTo(CompensationComparisonResult(3, 2, 1))
         result.passed.assert().isFalse()
@@ -249,7 +250,7 @@ class CompensationImporterTest {
         source.update(NineXCompensationExample.execution(2).copy(deleted = true))
         // A run on a complete checkpoint does not walk again, so it does not converge either.
         importer().importAll().resolved.assert().isEqualTo(0)
-        ledger.isParked(cartSaga, ref).assert().isTrue()
+        ledger.parked(cartSaga, ref).assert().isNotNull()
 
         importer(ImportOptions(pageSize = 2, restart = true)).importAll()
             .assert().isEqualTo(CompensationProgress(0, 1, 1, 0, true, resolved = 2))
@@ -275,7 +276,7 @@ class CompensationImporterTest {
             assertThrows<MigrationException> {
                 importer(ImportOptions(pageSize = 2, restart = true)).importAll()
             }.message.assert().contains("9.x execution 0VYC0mp1nA0001 holds what V10 cannot park: ")
-            ledger.isParked(cartSaga, ref).assert().isTrue()
+            ledger.parked(cartSaga, ref).assert().isNotNull()
 
             source.update(refused.copy(deleted = true))
             importer(ImportOptions(pageSize = 2, restart = true)).importAll().resolved.assert().isEqualTo(1)
@@ -367,7 +368,7 @@ class CompensationImporterTest {
                 listOf(first, later, NineXCompensationExample.execution(2))
             )
             importer(from = executions).importAll()
-            ledger.repark(ledger.parked(orderCreated, ref)!!.copyWith(reason = "Conflict: again"))
+            ledgerEntries.repark(ledger.parked(orderCreated, ref)!!.copyWith(reason = "Conflict: again"))
             val entries = ledger.list(cartSaga) + ledger.list(orderCreated)
             executions.update(retriedInNineX(later))
             executions.update(retriedInNineX(NineXCompensationExample.execution(2)))
@@ -380,7 +381,7 @@ class CompensationImporterTest {
             val marking = object : FailureLedger by ledger {
                 override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
                     ledger.parked(subscription, ref).also {
-                        ledger.amend(subscription, ref, ParkedAmendment.MarkRecoverable(Recoverable.RECOVERABLE))
+                        ledgerEntries.markRecoverable(subscription, ref, Recoverable.RECOVERABLE)
                     }
             }
             CompensationImporter(
@@ -403,14 +404,14 @@ class CompensationImporterTest {
         importStreams()
         importer().importAll()
         val other = NineXExample.orderModel.type.ref(TENANT, "another")
-        ledger.park(ParkedAggregate.of(cartSaga, other, 0, 1, "IllegalState: boom", FAILED_AT))
+        ledgerEntries.park(ParkedAggregate.of(cartSaga, other, 0, 1, "IllegalState: boom", FAILED_AT))
         // A resume that failed again re-parked the imported entry with its own reason.
-        ledger.repark(ledger.parked(orderCreated, ref)!!.copyWith(reason = "Conflict: again"))
+        ledgerEntries.repark(ledger.parked(orderCreated, ref)!!.copyWith(reason = "Conflict: again"))
 
         source.update(NineXCompensationExample.execution(2).copy(status = NineXExecutionFailed.SUCCEEDED))
         importer(ImportOptions(pageSize = 2, restart = true, overwriteCompensation = true)).importAll()
             .resolved.assert().isEqualTo(0)
-        ledger.isParked(cartSaga, other).assert().isTrue()
+        ledger.parked(cartSaga, other).assert().isNotNull()
         ledger.parked(orderCreated, ref)!!.reason.assert().isEqualTo("Conflict: again")
         comparison().compare().stale.assert().isEqualTo(0)
     }
@@ -511,14 +512,14 @@ class CompensationImporterTest {
         merged.failedAt.assert().isEqualTo(standing + 1)
 
         // A resolve or retry repark naming the replaced parking (standing) must be rejected by the fence.
-        ledger.resolve(cartSaga, ref, merged.partition, parking = standing).assert().isNull()
+        ledgerEntries.resolve(cartSaga, ref, merged.partition, parking = standing).removedOrNull.assert().isNull()
         ledger.parked(cartSaga, ref).assert().isNotNull()
         val retryRepark = merged.copyWith(
             fromVersion = 7,
             reason = "retry failed again",
             failedAt = merged.failedAt + 5
         )
-        ledger.repark(retryRepark, from = merged.partition, parking = standing).assert().isFalse()
+        ledgerEntries.repark(retryRepark, from = merged.partition, parking = standing).changed.assert().isFalse()
         ledger.parked(cartSaga, ref)!!.fromVersion.assert().isEqualTo(1)
 
         // Compare passes right after import, and a restart over the same 9.x state restates nothing.
@@ -557,13 +558,13 @@ class CompensationImporterTest {
         val merged = ledger.parked(cartSaga, ref)!!
         merged.fromVersion.assert().isEqualTo(1)
         merged.failedAt.assert().isEqualTo(standing + 1)
-        ledger.resolve(cartSaga, ref, merged.partition, parking = standing).assert().isNull()
+        ledgerEntries.resolve(cartSaga, ref, merged.partition, parking = standing).removedOrNull.assert().isNull()
         val retryRepark = merged.copyWith(
             fromVersion = 7,
             reason = "retry failed again",
             failedAt = merged.failedAt + 5
         )
-        ledger.repark(retryRepark, from = merged.partition, parking = standing).assert().isFalse()
+        ledgerEntries.repark(retryRepark, from = merged.partition, parking = standing).changed.assert().isFalse()
         ledger.parked(cartSaga, ref)!!.fromVersion.assert().isEqualTo(1)
         CompensationComparison(executions, plan, { log }, { ledger }, 2).compare().passed.assert().isTrue()
     }
@@ -589,13 +590,15 @@ class CompensationImporterTest {
         CompensationComparison(distinctTime, plan, { log }, { ledger }, 2).compare().passed.assert().isTrue()
 
         // Concurrent resolve right after park() merges an earlier version: import completes without failing.
-        ledger.resolveAnywhere(cartSaga, ref)
+        ledgerEntries.resolveAnywhere(cartSaga, ref)
         val resolvingAfterPark = object : FailureLedger by ledger {
-            override suspend fun park(entry: ParkedAggregate): Boolean = ledger.park(entry).also { changed ->
-                if (changed && entry.fromVersion == 1) {
-                    ledger.resolveAnywhere(entry.subscription, entry.ref)
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
+                ledger.replace(before, after).also { changed ->
+                    val mergedToV1 = changed && before != null && after != null
+                    if (mergedToV1 && after.fromVersion == 1) {
+                        ledgerEntries.resolveAnywhere(after.subscription, after.ref)
+                    }
                 }
-            }
         }
         val pair = InMemoryNineXCompensationSource(
             listOf(base.copy(id = "c", version = 3), base.copy(id = "d", version = 1)),
@@ -614,7 +617,7 @@ class CompensationImporterTest {
             override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
                 ledger.parked(subscription, ref).also {
                     if (it == null) {
-                        ledger.park(
+                        ledgerEntries.park(
                             ParkedAggregate.of(subscription, ref, 0, 1, "concurrent", base.executeAt + 5),
                         )
                     }
@@ -644,8 +647,8 @@ class CompensationImporterTest {
             override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
                 ledger.parked(subscription, ref).also { read ->
                     if (read != null && read.failedAt == imported.failedAt) {
-                        ledger.resolveAnywhere(subscription, ref, read.failedAt)
-                        ledger.park(
+                        ledgerEntries.resolveAnywhere(subscription, ref, read.failedAt)
+                        ledgerEntries.park(
                             ParkedAggregate.of(
                                 subscription,
                                 ref,
@@ -675,7 +678,7 @@ class CompensationImporterTest {
         importer().importAll().imported.assert().isEqualTo(3)
 
         // 1. Operator marks recoverable in V10 (orderState was UNRECOVERABLE in 9.x).
-        ledger.amend(orderState, ref, ParkedAmendment.MarkRecoverable(Recoverable.RECOVERABLE)).assert().isNotNull()
+        ledgerEntries.markRecoverable(orderState, ref, Recoverable.RECOVERABLE).afterOrNull.assert().isNotNull()
         assertThrows<MigrationException> {
             importer(ImportOptions(restart = true)).importAll()
         }.message!!.assert()
@@ -695,7 +698,7 @@ class CompensationImporterTest {
 
         // 2. Operator applies a custom retry spec in V10.
         val customSpec = ParkedRetrySpec.of(20, 30.seconds, 15.seconds)
-        ledger.amend(cartSaga, ref, ParkedAmendment.ApplyRetrySpec(customSpec)).assert().isNotNull()
+        ledgerEntries.applyRetrySpec(cartSaga, ref, customSpec).afterOrNull.assert().isNotNull()
         assertThrows<MigrationException> {
             importer(ImportOptions(restart = true)).importAll()
         }.message!!.assert().contains(CART_SAGA).contains("operator marks modified in V10")
@@ -703,31 +706,31 @@ class CompensationImporterTest {
         importer(ImportOptions(restart = true, overwriteCompensation = true)).importAll().restated.assert().isEqualTo(1)
 
         // 3. Operator leaves a RETRY/SKIP request in V10.
-        ledger.amend(cartSaga, ref, ParkedAmendment.Request(LedgerRequest.SKIP)).assert().isNotNull()
+        ledgerEntries.request(cartSaga, ref, LedgerRequest.SKIP).afterOrNull.assert().isNotNull()
         assertThrows<MigrationException> {
             importer(ImportOptions(restart = true)).importAll()
         }.message!!.assert().contains(CART_SAGA).contains("carries an operator request (SKIP)")
-        ledger.amend(cartSaga, ref, ParkedAmendment.TakeRequest(ledger.parked(cartSaga, ref)!!.revision))
+        ledgerEntries.takeRequest(cartSaga, ref, ledger.parked(cartSaga, ref)!!.revision)
 
         // 4. A running V10 node schedules the entry (sets nextAttemptAt).
         val scheduled = ledger.parked(orderCreated, ref)!!
-        ledger.amend(orderCreated, ref, ParkedAmendment.Schedule(scheduled.revision, FAILED_AT + 500_000))
-            .assert().isNotNull()
+        ledgerEntries.schedule(orderCreated, ref, scheduled.revision, FAILED_AT + 500_000)
+            .afterOrNull.assert().isNotNull()
         assertThrows<MigrationException> {
             importer(ImportOptions(restart = true)).importAll()
         }.message!!.assert().contains(ORDER_CREATED).contains("already scheduled by a running V10 node")
 
         // 5. A running V10 node claims a retry (clears nextAttemptAt, increments retries above 9.x).
         val retried = ledger.parked(orderCreated, ref)!!
-        ledger.amend(orderCreated, ref, ParkedAmendment.ClaimRetry(retried.revision, FAILED_AT + 600_000))
-            .assert().isNotNull()
+        ledgerEntries.claimRetry(orderCreated, ref, retried.revision, FAILED_AT + 600_000)
+            .afterOrNull.assert().isNotNull()
         assertThrows<MigrationException> {
             importer(ImportOptions(restart = true)).importAll()
         }.message!!.assert().contains(ORDER_CREATED).contains("was retried in V10")
 
         // 6. V10 parks its own entries (more than 5 findings verifies the summary truncation).
         (1..6).forEach { n ->
-            ledger.park(
+            ledgerEntries.park(
                 ParkedAggregate.of(
                     cartSaga,
                     NineXExample.orderModel.type.ref(TENANT, "v10-own-$n"),

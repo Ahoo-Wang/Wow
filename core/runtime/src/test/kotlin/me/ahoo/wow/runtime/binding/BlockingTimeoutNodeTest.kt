@@ -107,7 +107,7 @@ class BlockingTimeoutNodeTest {
     private suspend fun parkedOnTimeout(order: String) {
         val id = SubscriptionId(SHOP, SAGA)
         val ref = ORDER.ref(TENANT, order)
-        eventually { backends.opened.getValue(SHOP).ledger.isParked(id, ref) }
+        eventually { backends.opened.getValue(SHOP).ledger.parked(id, ref) != null }
         backends.opened.getValue(SHOP).ledger.parked(id, ref)!!.reason.assert()
             .startsWith(HandlerTimeoutException::class.java.name)
         // Every attempt that reached its block was interrupted there (one whose timeout came first was cancelled

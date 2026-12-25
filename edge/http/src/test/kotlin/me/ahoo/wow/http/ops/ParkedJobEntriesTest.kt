@@ -76,7 +76,7 @@ class ParkedJobEntriesTest {
             val schedules = ScheduleJobs.typeOf("shop")
             jobs.forEach { job ->
                 val ref = schedules.ref(Caller.DEFAULT_TENANT, job)
-                ledger.park(ParkedAggregate(SubscriptionId("shop", NAME), ref, 0, 1, "$job failed", FAILED_AT))
+                ledger.replace(null, ParkedAggregate(SubscriptionId("shop", NAME), ref, 0, 1, "$job failed", FAILED_AT))
             }
             fun post(action: String, job: String, members: String, crossScope: Boolean = false) =
                 web.post().uri("${OpsPaths.PARKED}/$action").headers {

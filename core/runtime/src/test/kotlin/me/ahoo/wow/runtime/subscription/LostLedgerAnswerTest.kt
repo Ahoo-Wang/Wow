@@ -28,7 +28,7 @@ import me.ahoo.wow.runtime.node.ParkedOps
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
@@ -110,33 +110,28 @@ class LostLedgerAnswerTest {
             return inner.parked(subscription, ref)
         }
 
-        override suspend fun park(entry: ParkedAggregate): Boolean = befalling(parkMeets) { inner.park(entry) }
-
-        override suspend fun resolve(
-            subscription: SubscriptionId,
-            ref: AggregateRef,
-            partition: Int,
-            parking: Long?,
-            revision: Long?,
-        ): ParkedAggregate? {
-            unseen.set(0)
-            return befalling(resolveMeets) {
-                inner.resolve(subscription, ref, partition, parking, revision).also { taken ->
-                    unseenOnceLost.getAndSet(0).takeIf { it > 0 }?.let {
-                        removed = taken
-                        unseen.set(it)
+        override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean = when {
+            before == null && after != null -> befalling(parkMeets) { inner.replace(null, after) }
+            before != null && after == null -> {
+                unseen.set(0)
+                befalling(resolveMeets) {
+                    inner.replace(before, null).also { ok ->
+                        if (ok) {
+                            unseenOnceLost.getAndSet(0).takeIf { it > 0 }?.let {
+                                removed = before
+                                unseen.set(it)
+                            }
+                        }
                     }
                 }
             }
+
+            else -> inner.replace(before, after)
         }
 
-        override suspend fun amend(
-            subscription: SubscriptionId,
-            ref: AggregateRef,
-            amendment: ParkedAmendment,
-        ): ParkedAggregate? {
-            if (amendment == ParkedAmendment.Hold) beforeHold.getAndSet(null)?.invoke()
-            return inner.amend(subscription, ref, amendment)
+        override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean {
+            beforeHold.getAndSet(null)?.invoke()
+            return inner.hold(subscription, ref)
         }
     }
 
@@ -324,7 +319,7 @@ class LostLedgerAnswerTest {
         val seen = scans.get()
         eventually { scans.get() > seen }
         // Gone behind the worker, which puts it back as the next event comes, to be replayed by the next scan.
-        inner.resolveAnywhere(ID, X)
+        ParkedAggregates(inner).resolveAnywhere(ID, X)
         appender.append("x")
         passed(runtime)
         runtime.skipLosesItsAnswer(checkNotNull(inner.parked(ID, X)))
@@ -347,7 +342,7 @@ class LostLedgerAnswerTest {
         appender.append("x")
         passed(runtime)
 
-        inner.resolveAnywhere(ID, X)
+        ParkedAggregates(inner).resolveAnywhere(ID, X)
         appender.append("x")
         passed(runtime)
 
@@ -383,13 +378,13 @@ class LostLedgerAnswerTest {
             }
             val retry = async { runCatching { runtime.retry(NAME, X) } }
             reading.await()
-            if (told == Told.BY_PARKING_ANEW) inner.resolveAnywhere(ID, X)
+            if (told == Told.BY_PARKING_ANEW) ParkedAggregates(inner).resolveAnywhere(ID, X)
             if (told == Told.ASKED_BEFORE) ask.complete(Unit) else appender.append("x")
             passed(runtime)
             read.complete(Unit)
             retry.await().isFailure.assert().isTrue()
 
-            inner.resolveAnywhere(ID, X)
+            ParkedAggregates(inner).resolveAnywhere(ID, X)
             appender.append("x")
             passed(runtime)
 
@@ -419,7 +414,7 @@ class LostLedgerAnswerTest {
             beforeRead.set {
                 ask.complete(Unit)
                 passed(runtime)
-                inner.resolveAnywhere(ID, X)
+                ParkedAggregates(inner).resolveAnywhere(ID, X)
             }
             runtime.retry(NAME, X).assert().isEqualTo(RetryOutcome.RESOLVED)
 
@@ -446,7 +441,7 @@ class LostLedgerAnswerTest {
         val runtime = runtime(scan = SCAN)
         parked(runtime)
         parkMeets.set(fate)
-        inner.resolveAnywhere(ID, X)
+        ParkedAggregates(inner).resolveAnywhere(ID, X)
 
         eventually { handled.versionsOf("x") == listOf(1, 2) }
     }
@@ -458,7 +453,7 @@ class LostLedgerAnswerTest {
             val runtime = runtime(scan = SCAN)
             parked(runtime, held = 0)
             parkMeets.set(fate)
-            inner.resolveAnywhere(ID, X)
+            ParkedAggregates(inner).resolveAnywhere(ID, X)
             appender.append("x")
 
             eventually { handled.versionsOf("x") == listOf(1, 2) }

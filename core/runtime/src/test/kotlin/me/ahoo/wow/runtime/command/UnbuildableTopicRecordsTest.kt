@@ -72,7 +72,7 @@ class UnbuildableTopicRecordsTest : CommandIntakeFixtures() {
             topics.send(COMMANDS, blankTyped(ref, partition, wait = wait))
             val after = reserve("c-after-blank", 1, item = ref.id)
             val ledger = stockBackends.backends(STOCK).ledger
-            eventually { ledger.isParked(INTAKE, ref) }
+            eventually { ledger.parked(INTAKE, ref) != null }
             val parked = ledger.parked(INTAKE, ref)!!
             parked.fromPosition.assert().isEqualTo(offset)
             parked.reason.assert().isEqualTo(
@@ -96,16 +96,16 @@ class UnbuildableTopicRecordsTest : CommandIntakeFixtures() {
             topics.send(COMMANDS, blankTyped(ref, Partitioner.partitionOf(ref, PARTITIONS)))
             val held = reserve("c-held-blank", 1, item = ref.id)
             val ledger = stockBackends.backends(STOCK).ledger
-            eventually { ledger.isParked(INTAKE, ref) }
+            eventually { ledger.parked(INTAKE, ref) != null }
             // The held command waits behind the parking only once read past it: the checkpoint at the end says it was.
             val partition = Partitioner.partitionOf(ref, PARTITIONS)
             eventually { checkpoint(node, ref) == topics.offsets(COMMANDS, partition).end }
             val intake = node.context(STOCK).intake!!
             intake.retry(CommandIntake.NAME, ref).assert().isEqualTo(RetryOutcome.PARKED)
             stock.decided.assert().doesNotContain(held.id)
-            ledger.isParked(INTAKE, ref).assert().isTrue()
+            (ledger.parked(INTAKE, ref) != null).assert().isTrue()
             intake.skip(CommandIntake.NAME, ref).assert().isTrue()
-            ledger.isParked(INTAKE, ref).assert().isFalse()
+            (ledger.parked(INTAKE, ref) != null).assert().isFalse()
             val later = reserve("c-later-blank", 1, item = ref.id)
             eventually { later.id in stock.decided }
             stock.decided.assert().doesNotContain(held.id)
@@ -128,7 +128,7 @@ class UnbuildableTopicRecordsTest : CommandIntakeFixtures() {
         val after = reserve("c-after-keyless", 1, item = ref.id)
         eventually { after.id in stock.decided }
         eventually { checkpoint(node, ref) == topics.offsets(COMMANDS, partition).end }
-        stockBackends.backends(STOCK).ledger.isParked(INTAKE, ref).assert().isFalse()
+        (stockBackends.backends(STOCK).ledger.parked(INTAKE, ref) != null).assert().isFalse()
         undecodable.map { it.offset to it.parked }.assert().containsExactly(0L to false)
         topics.messages(RECEIPTS).assert().isEmpty()
     }
@@ -144,7 +144,7 @@ class UnbuildableTopicRecordsTest : CommandIntakeFixtures() {
             topics.send(COMMANDS, TopicMessage.of(ref.toString(), receipt.value, receipt.headers, partition))
             val other = reserve("c-other-receipt", 1, item = itemIn(partition, except = ref))
             val ledger = stockBackends.backends(STOCK).ledger
-            eventually { ledger.isParked(INTAKE, ref) }
+            eventually { ledger.parked(INTAKE, ref) != null }
             ledger.parked(INTAKE, ref)!!.reason.assert().isEqualTo(
                 "me.ahoo.wow.runtime.subscription.UndecodableEntryException: not decodable by this version; caused by " +
                     "java.lang.IllegalArgumentException",
@@ -169,7 +169,7 @@ class UnbuildableTopicRecordsTest : CommandIntakeFixtures() {
             topics.send(RECEIPTS, TopicMessage.of(next.key, next.value, next.headers, 0))
             val ledger = salesBackends.backends(SALES).ledger
             val receipts = SubscriptionId(SALES, Receipts.nameOf(SALES))
-            eventually { ledger.isParked(receipts, order) }
+            eventually { ledger.parked(receipts, order) != null }
             ledger.parked(receipts, order)!!.reason.assert().isEqualTo(
                 "me.ahoo.wow.runtime.subscription.UndecodableEntryException: not decodable by this version; caused by " +
                     "java.lang.IllegalArgumentException",

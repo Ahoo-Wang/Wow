@@ -258,12 +258,12 @@ A backend's correctness is the contract, not its own tests. The TCK holds at lea
 | `SnapshotStoreSpec` | `wow-tck` | `createStore(context)` | `removeTable(aggregate)`, `createGatedStore(context, beforeRecordWrite)`, `refusedTypeStore(context, made)`, `writeRecordField(aggregate, field, value)` with `recordField(aggregate, field)` |
 | `CheckpointStoreSpec` | `wow-tck` | `createStore()` | |
 | `LeaseStoreSpec` | `wow-tck` | `createStore(clock)`: the spec moves the clock | |
-| `FailureLedgerSpec` | `wow-tck` | `createLedger()` | |
+| `FailureLedgerSpec` | `wow-tck` | `createLedger()` | `losingAnswer(lost)` |
 | `FailureLedgerContextsSpec` | `wow-tck` | `createLedger()` | |
 | `FailureLedgerParkingSpec` | `wow-tck` | `createLedger()` | |
-| `ReservationStoreSpec` | `wow-tck` | `createStore()` | |
+| `ReservationStoreSpec` | `wow-tck` | `createStore()` | `losingAnswer(lost)` |
 | `ReservationHoldsSpec` | `wow-tck` | `createStore()`, `createLog(context, partitions)` | |
-| `TimerStoreSpec` | `wow-tck` | `createStore()` | `context`, `logPartitions` |
+| `TimerStoreSpec` | `wow-tck` | `createStore()` | `context`, `logPartitions`, `losingAnswer(lost)` |
 | `SinkSpec` | `wow-tck` | `createSink()`, `written(ref)`: the versions the destination holds | `aggregateType`, `record(ref, version)`, `visibleWithin`, `provided()` |
 | `TopicTransportSpec` | `wow-tck` | `producer`, `source`, `newTopic(partitions)` | `readTimeout`, `provided()` |
 | `QueryBackendSpec` | `wow-query-tck` | `store(snapshots)`, `binding(type)` | `semanticDivergences`, `matrixColumn` |

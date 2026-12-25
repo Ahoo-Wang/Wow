@@ -60,7 +60,7 @@ class IntakeShownGroupTest : CommandIntakeFixtures() {
             val node = stockNode(source = told, observer = observer).also { it.start() }
             val broken = reserve("c-broken", BREAKING, item = "i-b")
             val ledger = stockBackends.backends(STOCK).ledger
-            eventually { ledger.isParked(INTAKE, broken.ref) }
+            eventually { ledger.parked(INTAKE, broken.ref) != null }
 
             node.subscriptionsView(NodeSample.EMPTY, maxParked = 10).subscriptions.single { it.id == INTAKE }
                 .group.assert().isEqualTo(SHOWN)

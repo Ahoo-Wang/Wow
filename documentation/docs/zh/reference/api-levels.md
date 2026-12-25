@@ -78,9 +78,6 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.spi.ledger.FailureLedger` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.ledger.DueCursor` | class | `wow-spi` |
 | `me.ahoo.wow.spi.ledger.ParkedAggregate` | class | `wow-spi` |
-| `me.ahoo.wow.spi.ledger.amended` | fun | `wow-spi` |
-| `me.ahoo.wow.spi.ledger.amendByRevision` | fun | `wow-spi` |
-| `me.ahoo.wow.spi.ledger.ParkedAmendment` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.ledger.ParkedRetrySpec` | class | `wow-spi` |
 | `me.ahoo.wow.spi.log.CommittedRequest` | class | `wow-spi` |
 | `me.ahoo.wow.spi.log.AggregateTail` | class | `wow-spi` |

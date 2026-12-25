@@ -40,7 +40,14 @@ internal class ClickHouseSinkTableGuard(
      */
     private fun keepsHistory(type: AggregateType): Boolean? {
         val checkpoints = sinkCheckpoints ?: return false
-        checkpoints.clickHouseHistory(type)?.let { return it }
+        checkpoints.settingOf(type, ClickHouseSinkProvider.TYPE, ClickHouseSinkProvider.HISTORY_ENABLED.key)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { raw ->
+                val where = "wow.aggregates.[${type.context}.${type.name}].sinks." +
+                    "${ClickHouseSinkProvider.TYPE}.${ClickHouseSinkProvider.HISTORY_ENABLED.key}"
+                return ClickHouseSinkProvider.HISTORY_ENABLED.parse(raw, where)
+            }
         return if (checkpoints.processorOf(type, ClickHouseSinkProvider.TYPE) != null) true else null
     }
 

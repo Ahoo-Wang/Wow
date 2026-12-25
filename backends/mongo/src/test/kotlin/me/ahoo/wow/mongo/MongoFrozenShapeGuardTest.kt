@@ -618,7 +618,7 @@ class MongoFrozenShapeGuardTest {
 
     private fun captureLedgerWrite(): Map<String, Any?> {
         var ledgerFilter: Bson? = null
-        var ledgerPipeline: List<Bson>? = null
+        var ledgerUpdate: Bson? = null
         val ledgerCol = mockk<MongoCollection<Document>>(relaxed = true) {
             every { listIndexes() } returns listIndexesOf(
                 listOf(
@@ -630,9 +630,9 @@ class MongoFrozenShapeGuardTest {
                     ),
                 ),
             )
-            every { updateOne(any<Bson>(), any<List<Bson>>(), any<UpdateOptions>()) } answers {
+            every { updateOne(any<Bson>(), any<Bson>(), any<UpdateOptions>()) } answers {
                 ledgerFilter = firstArg()
-                ledgerPipeline = secondArg()
+                ledgerUpdate = secondArg()
                 UpdateResult.acknowledged(1L, 1L, null)
             }
         }
@@ -645,7 +645,8 @@ class MongoFrozenShapeGuardTest {
             ddl = Ddl.NONE,
         )
         runBlocking {
-            ledger.park(
+            ledger.replace(
+                null,
                 ParkedAggregate(
                     subscription = SubscriptionId("shop", "order.projector"),
                     ref = ORDER_TYPE.ref("t1", "ord-1"),
@@ -668,7 +669,7 @@ class MongoFrozenShapeGuardTest {
         }
         return linkedMapOf(
             "filter" to extendedJson(checkNotNull(ledgerFilter)),
-            "pipeline" to checkNotNull(ledgerPipeline).map(::extendedJson),
+            "update" to extendedJson(checkNotNull(ledgerUpdate)),
         )
     }
 

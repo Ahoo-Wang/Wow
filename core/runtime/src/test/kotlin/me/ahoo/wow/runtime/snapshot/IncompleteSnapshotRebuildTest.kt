@@ -136,20 +136,20 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
         val parked = placed("parked", 4)
         leftIncomplete(parked)
         n1.round()
-        ledger.isParked(REWRITES, parked).assert().isTrue()
+        (ledger.parked(REWRITES, parked) != null).assert().isTrue()
         rebuilding().assert().isFalse()
         val ref = placed("rest")
         leftIncomplete(ref)
 
         n.round()
-        ledger.isParked(REWRITES, parked).assert().isTrue()
+        (ledger.parked(REWRITES, parked) != null).assert().isTrue()
         // Nor does it park one it cannot complete: nothing failed.
-        ledger.isParked(REWRITES, ref).assert().isFalse()
+        (ledger.parked(REWRITES, ref) != null).assert().isFalse()
         assertLeftFor("N+1", parked, ref)
 
         n1.round()
         totalOf(ref).assert().isEqualTo(7)
-        ledger.isParked(REWRITES, parked).assert().isTrue()
+        (ledger.parked(REWRITES, parked) != null).assert().isTrue()
         rebuilding().assert().isFalse()
     }
 
@@ -316,20 +316,20 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
             val ref = placed("a", 4)
             leftIncomplete(ref)
             broken.round()
-            ledger.isParked(REWRITES, ref).assert().isTrue()
+            (ledger.parked(REWRITES, ref) != null).assert().isTrue()
             rebuilding().assert().isFalse()
 
             n.maintenance.retry(ref).assert().isFalse()
-            ledger.isParked(REWRITES, ref).assert().isTrue()
+            (ledger.parked(REWRITES, ref) != null).assert().isTrue()
             assertLeftFor("N+1", ref)
 
             n.requestRebuild(ref)
-            ledger.isParked(REWRITES, ref).assert().isTrue()
+            (ledger.parked(REWRITES, ref) != null).assert().isTrue()
             assertLeftFor("N+1", ref)
 
             fixed.round()
             totalOf(ref).assert().isEqualTo(6)
-            ledger.isParked(REWRITES, ref).assert().isFalse()
+            (ledger.parked(REWRITES, ref) != null).assert().isFalse()
             rebuilding().assert().isFalse()
         }
 

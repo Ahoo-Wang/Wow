@@ -114,7 +114,7 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
 
     /** Waits until the entry of [ref] is parked, then checks the partition's later command of another item goes on. */
     private suspend fun parkedAlone(node: ServiceNode, ref: AggregateRef): String {
-        eventually { ledger.isParked(INTAKE, ref) }
+        eventually { ledger.parked(INTAKE, ref) != null }
         // Retried within its budget first, as any failure of the entry's own.
         broker.failed.get().assert().isGreaterThanOrEqualTo(MAX_ATTEMPTS)
         val neighbour = reserve("c-${ref.id}-neighbour", 1, item = neighbourOf(ref).id)
@@ -144,7 +144,7 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
             receiptsRead(topics, RECEIPTS, salesBackends.backends(SALES).checkpoints, SALES_SERVICE, SALES)
             rejections.size.assert().isEqualTo(1)
             topics.messages(RECEIPTS).size.assert().isEqualTo(1)
-            ledger.isParked(INTAKE, item).assert().isFalse()
+            (ledger.parked(INTAKE, item) != null).assert().isFalse()
         }
 
     @Test
@@ -232,14 +232,14 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
         sales.place("o-4", AVAILABLE + 1).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         // More attempts than the entry's budget: a failure of its own would have been parked after it.
         eventually { broker.failed.get() >= MAX_ATTEMPTS + 2 }
-        ledger.isParked(INTAKE, item).assert().isFalse()
+        (ledger.parked(INTAKE, item) != null).assert().isFalse()
         checkpoint(node, item).assert().isZero()
         rejections.assert().isEmpty()
         broker.down = false
         eventually { cancelled.size == 1 }
         eventually { checkpoint(node, item) == 1L }
         rejections.size.assert().isEqualTo(1)
-        ledger.isParked(INTAKE, item).assert().isFalse()
+        (ledger.parked(INTAKE, item) != null).assert().isFalse()
     }
 
     @Test
@@ -256,7 +256,7 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
         sales.place("o-5", AVAILABLE + 1).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         // The attempt's own timeout cancels the describe: retried and parked as a timeout, never taken for the
         // broker's outage, which would pause the partition and park nothing.
-        eventually { ledger.isParked(INTAKE, item) }
+        eventually { ledger.parked(INTAKE, item) != null }
         ledger.parked(INTAKE, item)!!.reason.assert().startsWith(HandlerTimeoutException::class.java.name)
         broker.failed.get().assert().isGreaterThanOrEqualTo(MAX_ATTEMPTS)
         val end = end(item)
@@ -278,7 +278,7 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
                 AVAILABLE + 1
             ).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         }
-        items.forEach { item -> eventually { ledger.isParked(INTAKE, item) } }
+        items.forEach { item -> eventually { ledger.parked(INTAKE, item) != null } }
         items.forEach {
             ledger.parked(
                 INTAKE,
@@ -310,7 +310,7 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
         val sales = salesNode().also { it.start() }
         val item = ITEM.ref(TENANT, "o-7")
         sales.place("o-7", AVAILABLE + 1).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-        eventually { ledger.isParked(INTAKE, item) }
+        eventually { ledger.parked(INTAKE, item) != null }
         ledger.parked(INTAKE, item)!!.reason.assert()
             .contains("does not take writes of this node while the broker answers")
             .contains("or wait until its partitions take writes again then retry")
@@ -318,7 +318,7 @@ class UndeliverableReceiptsTest : CommandIntakeFixtures() {
         // Its partitions take writes again: an automatic retry of the parked command sends the receipt, no operator.
         broker.stalled.clear()
         eventually { cancelled.size == 1 }
-        eventually { !ledger.isParked(INTAKE, item) }
+        eventually { ledger.parked(INTAKE, item) == null }
         rejections.size.assert().isEqualTo(1)
     }
 

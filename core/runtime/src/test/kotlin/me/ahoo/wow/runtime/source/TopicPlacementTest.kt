@@ -24,6 +24,7 @@ import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.transport.EnvelopeCodec
@@ -211,7 +212,9 @@ class TopicPlacementTest : TopicSubscriptionsFixtures() {
             topics.create(topic, LOG)
             reading(topic)
             val ref = order("e-1")
-            ledger.park(ParkedAggregate(BOARD_ID, ref, Partitioner.partitionOf(ref, LOG), 1, "failed", 0, 7))
+            ParkedAggregates(
+                ledger
+            ).park(ParkedAggregate(BOARD_ID, ref, Partitioner.partitionOf(ref, LOG), 1, "failed", 0, 7))
             // Routed where its later entries are, then retried: nothing from its offset on, so it resolves.
             eventually { ledger.parked(BOARD_ID, ref) == null }
         }

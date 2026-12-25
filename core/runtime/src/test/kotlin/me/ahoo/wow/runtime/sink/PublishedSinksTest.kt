@@ -485,9 +485,11 @@ class PublishedSinksTest {
         node.place("o-1")
         eventually { topics.messages("dev.wow.shop.order.state").isNotEmpty() }
         records("dev.wow.shop.order.state").map { it.id }.assert().containsExactly("shop.order/t/o-1@1")
-        backends.opened.getValue(
-            SHOP
-        ).ledger.isParked(SubscriptionId(SHOP, "wow.transport-sink.order"), ORDER.ref(TENANT, "o-1")).assert().isFalse()
+        (
+            backends.opened.getValue(
+                SHOP
+            ).ledger.parked(SubscriptionId(SHOP, "wow.transport-sink.order"), ORDER.ref(TENANT, "o-1")) != null
+            ).assert().isFalse()
     }
 
     @Test
@@ -581,17 +583,19 @@ class PublishedSinksTest {
                     (initial + listOf("ok-1", "ok-2", "ok-3")).toSet()
             }
             eventually {
-                backends.opened.getValue(SHOP).ledger.isParked(
+                backends.opened.getValue(SHOP).ledger.parked(
                     SubscriptionId(SHOP, "wow.transport-sink.order"),
                     ORDER.ref(TENANT, "bad"),
-                )
+                ) != null
             }
             // At least one send after the first carried multiple records in a single batch.
             batches.any { it.size > 1 }.assert().isTrue()
-            backends.opened.getValue(SHOP).ledger.isParked(
-                SubscriptionId(SHOP, "wow.transport-sink.order"),
-                ORDER.ref(TENANT, "ok-1"),
-            ).assert().isFalse()
+            (
+                backends.opened.getValue(SHOP).ledger.parked(
+                    SubscriptionId(SHOP, "wow.transport-sink.order"),
+                    ORDER.ref(TENANT, "ok-1"),
+                ) != null
+                ).assert().isFalse()
         }
 
     @Test

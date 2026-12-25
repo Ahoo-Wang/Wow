@@ -85,7 +85,7 @@ class PostgresReservationTablesTest {
         failure = SQLException("column \"reservation\" does not exist", "42703")
         calls.forEach { call ->
             assertThrows<IllegalStateException> { runBlocking { call() } }.message.assert()
-                .contains(tables.name, "release candidate", "start from an empty database")
+                .contains(tables.name, "reservation")
                 .doesNotContain("alice").doesNotContain(digest)
         }
         val other = SQLException("relation does not exist", "42P01").also { failure = it }

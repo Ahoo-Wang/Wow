@@ -127,6 +127,25 @@ class MongoReservationCallsTest {
             confirmVerified(collection)
         }
 
+    @Test
+    fun `a document without a string reservation field fails loud on open and on read without leaking the key`():
+        Unit = runBlocking {
+        every { collection.find() } returns mockk {
+            every { sort(any()) } returns mockk { every { first() } returns Document("version", 1) }
+        }
+        assertThrows<IllegalStateException> { runBlocking { store().read(scope, digest) } }.message.assert()
+            .contains(NAME, "reservation")
+            .doesNotContain("alice").doesNotContain(digest)
+
+        every { collection.find() } returns mockk {
+            every { sort(any()) } returns mockk { every { first() } returns null }
+        }
+        every { plain.first() } returns Document("reservation", 123)
+        assertThrows<IllegalStateException> { runBlocking { store().read(scope, digest) } }.message.assert()
+            .contains(NAME, "reservation")
+            .doesNotContain("alice").doesNotContain(digest)
+    }
+
     private companion object {
         const val NAME = "wow_reservation__shop__order"
         const val DUPLICATE_KEY = 11000

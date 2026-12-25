@@ -38,7 +38,7 @@ import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
@@ -77,20 +77,17 @@ class HeldEntriesTest {
     /** Run once, before the ledger is next told of an entry held back. */
     private val beforeHold = AtomicReference<(suspend () -> Unit)?>()
 
-    /** Run once, after the ledger was next told of an entry held back, with the parking it answered. */
-    private val afterHold = AtomicReference<(suspend (ParkedAggregate?) -> Unit)?>()
+    /** Run once, after the ledger was next told of an entry held back, with whether the entry stood. */
+    private val afterHold = AtomicReference<(suspend (Boolean) -> Unit)?>()
     private val ledger = object : FailureLedger by inner {
-        override suspend fun park(entry: ParkedAggregate): Boolean =
-            inner.park(entry).also { afterPark.getAndSet(null)?.invoke(it) }
+        override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
+            inner.replace(before, after).also { ok ->
+                if (before == null && after != null) afterPark.getAndSet(null)?.invoke(ok)
+            }
 
-        override suspend fun amend(
-            subscription: SubscriptionId,
-            ref: AggregateRef,
-            amendment: ParkedAmendment,
-        ): ParkedAggregate? {
-            if (amendment != ParkedAmendment.Hold) return inner.amend(subscription, ref, amendment)
+        override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean {
             beforeHold.getAndSet(null)?.invoke()
-            return inner.amend(subscription, ref, amendment).also { afterHold.getAndSet(null)?.invoke(it) }
+            return inner.hold(subscription, ref).also { afterHold.getAndSet(null)?.invoke(it) }
         }
     }
 
@@ -126,7 +123,8 @@ class HeldEntriesTest {
     private suspend fun parked(): ParkedAggregate? = inner.parked(ID, cart("x"))
 
     /** Takes `x`'s parking off behind the worker, as an owner before that handled what it had read of it does. */
-    private suspend fun resolvedElsewhere() = inner.resolveAnywhere(ID, cart("x")).assert().isNotNull()
+    private suspend fun resolvedElsewhere() =
+        ParkedAggregates(inner).resolveAnywhere(ID, cart("x")).removedOrNull.assert().isNotNull()
 
     /** The log as a node that stalled reads it: its tail ends at [through], while a retry reads on from the store. */
     private fun stalledAt(through: Long): EventLog = object : EventLog by log {
@@ -178,7 +176,7 @@ class HeldEntriesTest {
         first.start(setOf(0))
         eventually { parked() != null }
         passed(first)
-        val gone = checkNotNull(inner.resolveAnywhere(ID, cart("x")))
+        val gone = checkNotNull(ParkedAggregates(inner).resolveAnywhere(ID, cart("x")).removedOrNull)
         appender.append("x")
         passed(first)
 
@@ -215,7 +213,7 @@ class HeldEntriesTest {
                 request = LedgerRequest.SKIP,
                 nextAttemptAt = ParkedAggregate.NEVER,
             )
-            inner.park(before)
+            ParkedAggregates(inner).park(before)
             val runtime = runtime(recording(Handled()))
             runtime.start(setOf(0))
             resolvedElsewhere()
@@ -256,7 +254,7 @@ class HeldEntriesTest {
             passed(runtime)
             val holding = CompletableDeferred<Unit>()
             val resolved = CompletableDeferred<Unit>()
-            val answered = CompletableDeferred<ParkedAggregate?>()
+            val answered = CompletableDeferred<Boolean>()
             val parkedAnew = CompletableDeferred<Unit>()
             beforeHold.set {
                 holding.complete(Unit)
@@ -272,7 +270,7 @@ class HeldEntriesTest {
             failing -= 1
             runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
             resolved.complete(Unit)
-            answered.await().assert().isNull()
+            answered.await().assert().isFalse()
 
             // Then x3 parks x anew, before the worker takes up that answer: its wait is told once it did.
             val waits = WaitContext("w-3", Origin("shop", "node-1"), listOf(Hop.handled(NAME, "shop")), Long.MAX_VALUE)
@@ -507,7 +505,9 @@ class HeldEntriesTest {
             runtime.start(setOf(0))
             entered.await()
             // Another owner parked x1 as well, unknown to this worker, whose run of x1 goes on: the retry waits for it.
-            inner.park(ParkedAggregate(ID, cart("x"), 0, fromVersion = 1, reason = "elsewhere", failedAt = 1L))
+            ParkedAggregates(inner).park(
+                ParkedAggregate(ID, cart("x"), 0, fromVersion = 1, reason = "elsewhere", failedAt = 1L),
+            )
             val retrying = async { runtime.retry(NAME, cart("x"), failedAt = 1L) }
             // Queued once there is one to wait for.
             eventually {
@@ -534,11 +534,12 @@ class HeldEntriesTest {
             passed(runtime)
             // Another owner parked x1, and a retry of it read the source before x2 came.
             val read = ParkedAggregate(ID, cart("x"), 0, fromVersion = 1, reason = "elsewhere", failedAt = 1L)
-            inner.park(read)
+            ParkedAggregates(inner).park(read)
             appender.append("x")
             passed(runtime)
 
-            inner.resolve(ID, cart("x"), 0, read.failedAt, read.revision).assert().isNull()
+            ParkedAggregates(inner).resolve(ID, cart("x"), 0, read.failedAt, read.revision).removedOrNull
+                .assert().isNull()
             parked()!!.fromVersion.assert().isEqualTo(1)
         }
 
@@ -550,7 +551,9 @@ class HeldEntriesTest {
             appender.append("x")
             runtime.start(setOf(0))
             passed(runtime)
-            inner.park(ParkedAggregate(ID, cart("x"), 0, fromVersion = 1, reason = "elsewhere", failedAt = 1L))
+            ParkedAggregates(inner).park(
+                ParkedAggregate(ID, cart("x"), 0, fromVersion = 1, reason = "elsewhere", failedAt = 1L),
+            )
             afterPark.set { changed ->
                 changed.assert().isFalse()
                 resolvedElsewhere()

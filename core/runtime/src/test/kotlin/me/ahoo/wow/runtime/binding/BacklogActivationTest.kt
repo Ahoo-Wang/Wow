@@ -39,6 +39,7 @@ import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
@@ -161,7 +162,7 @@ class BacklogActivationTest {
             }
             if (cart % PARKED_EVERY == 0) {
                 val partition = Partitioner.partitionOf(ref, PARTITIONS)
-                ledgerStore.park(
+                ParkedAggregates(ledgerStore).park(
                     ParkedAggregate.of(SUBSCRIPTION_ID, ref, partition, 1, "imported", failedAt = 0L)
                 )
             }

@@ -41,7 +41,7 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.json.WowJson
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -158,7 +158,8 @@ class LedgerPublisherTest {
 
             // An entry its source no longer holds is published so, by the field: never retried, only skipped.
             val parked = checkNotNull(ledger.parked(SubscriptionId("shop", NAME), cart("x1")))
-            ledger.repark(parked.copyWith(reason = "gone", skipOnly = true)).assert().isTrue()
+            ParkedAggregates(ledger).repark(parked.copyWith(reason = "gone", skipOnly = true)).changed
+                .assert().isTrue()
             publisher.scan()
             ClusterCodec.mapper.treeToValue(sent.last().record, LedgerEntry::class.java).let {
                 it.skipOnly.assert().isTrue()
@@ -174,13 +175,14 @@ class LedgerPublisherTest {
         runBlocking {
             parkAll("x1")
             val parked = checkNotNull(ledger.parked(ID, cart("x1")))
-            ledger.amend(ID, cart("x1"), ParkedAmendment.Request(LedgerRequest.SKIP, parked.failedAt))
+            ParkedAggregates(ledger).request(ID, cart("x1"), LedgerRequest.SKIP, parked.failedAt)
             publisher.scan()
             ClusterCodec.mapper.treeToValue(sent.last().record, LedgerEntry::class.java).request
                 .assert().isEqualTo("skip")
 
             // The skip was asked of that parking: the one a failed retry makes is another, which nobody looked at.
-            ledger.repark(parked.copyWith(reason = "failed again", failedAt = parked.failedAt + 1)).assert().isTrue()
+            ParkedAggregates(ledger).repark(parked.copyWith(reason = "failed again", failedAt = parked.failedAt + 1))
+                .changed.assert().isTrue()
             publisher.scan()
             ClusterCodec.mapper.treeToValue(sent.last().record, LedgerEntry::class.java).let {
                 it.request.assert().isNull()
@@ -194,8 +196,9 @@ class LedgerPublisherTest {
         runBlocking {
             parkAll("x1")
             val parked = checkNotNull(ledger.parked(ID, cart("x1")))
-            ledger.resolveAnywhere(ID, cart("x1")).assert().isNotNull()
-            ledger.park(parked.copyWith(request = null, unknownRequest = "later-request")).assert().isTrue()
+            ParkedAggregates(ledger).resolveAnywhere(ID, cart("x1")).removedOrNull.assert().isNotNull()
+            ParkedAggregates(ledger).park(parked.copyWith(request = null, unknownRequest = "later-request")).changed
+                .assert().isTrue()
             publisher.scan()
             ClusterCodec.mapper.treeToValue(sent.last().record, LedgerEntry::class.java).request
                 .assert().isEqualTo("later-request")
@@ -373,7 +376,7 @@ class LedgerPublisherTest {
         publisher.resolved(ID, cart("x1"), LedgerResolution.SKIPPED)
         // x1's next version fails too: the new parking is published, and supersedes the resolution of the last one.
         appender.append("x1")
-        eventually { ledger.isParked(SubscriptionId("shop", NAME), cart("x1")) }
+        eventually { ledger.parked(SubscriptionId("shop", NAME), cart("x1")) != null }
         sent.clear()
         repeat(2) { publisher.scan() }
         attempts.get().assert().isEqualTo(1L)

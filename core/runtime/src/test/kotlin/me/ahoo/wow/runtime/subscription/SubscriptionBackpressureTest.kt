@@ -151,7 +151,7 @@ class SubscriptionBackpressureTest {
         val runtime = runtime(saga)
         listOf("x", "y").forEach { appender.append(it) }
         runtime.start(setOf(0))
-        eventually { ledger.isParked(SubscriptionId("shop", "saga"), cart("x")) && handled.size == 1 }
+        eventually { ledger.parked(SubscriptionId("shop", "saga"), cart("x")) != null && handled.size == 1 }
         runtime.stop()
 
         attempts.get().assert().isEqualTo(BACKPRESSURE_ATTEMPTS)

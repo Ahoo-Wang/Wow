@@ -22,7 +22,7 @@ import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -33,7 +33,7 @@ import kotlin.time.Duration.Companion.minutes
  * The [FailureLedger] keys an entry by its subscription's identity, its context and name ([SubscriptionId]), every
  * backend alike: names are unique within a context only, and the contexts of a service whose stores are one store
  * share one ledger. Two subscriptions of one name in two contexts, which park the same aggregate in the same partition,
- * never see, list, count, re-park, amend or resolve each other's entries, through any method of the port.
+ * never see, list, count, hold, re-park, amend or resolve each other's entries, through any method of the port.
  *
  * A backend's test extends it and supplies a ledger from [createLedger].
  */
@@ -51,31 +51,29 @@ abstract class FailureLedgerContextsSpec {
     private val ref = AggregateType("sales", "order").ref("tenant", "o-1")
 
     private val ledger: FailureLedger by lazy { createLedger() }
+    private val entries: ParkedAggregates by lazy { ParkedAggregates(ledger) }
 
     private fun entry(subscription: SubscriptionId, fromVersion: Int, reason: String = "$subscription failed") =
         ParkedAggregate(subscription, ref, PARTITION, fromVersion, reason, FAILED_AT + fromVersion)
 
     /** Both subscriptions park [ref], from different versions; returns the other's entry as stored. */
     private suspend fun bothParked(): ParkedAggregate {
-        ledger.park(entry(board, 3)).assert().isTrue()
-        ledger.park(entry(other, 5)).assert().isTrue()
+        entries.park(entry(board, 3)).changed.assert().isTrue()
+        entries.park(entry(other, 5)).changed.assert().isTrue()
         return entry(other, 5)
     }
 
     @Test
     fun `each context's subscription parks, and reads back, its own entry`(): Unit = runBlocking {
-        ledger.park(entry(board, 3)).assert().isTrue()
-        ledger.isParked(other, ref).assert().isFalse()
+        entries.park(entry(board, 3)).changed.assert().isTrue()
         ledger.parked(other, ref).assert().isNull()
-        // Not an earlier version of the first one: an entry of its own.
-        ledger.park(entry(other, 5)).assert().isTrue()
+        entries.park(entry(other, 5)).changed.assert().isTrue()
         ledger.parked(board, ref).assert().isEqualTo(entry(board, 3))
         ledger.parked(other, ref).assert().isEqualTo(entry(other, 5))
         ledger.parked(other, ref)!!.subscription.context.assert().isEqualTo(other.context)
-        // An earlier version parks over its own subscription's entry only.
-        ledger.park(entry(other, 1)).assert().isTrue()
+        entries.park(entry(other, 1)).changed.assert().isTrue()
         ledger.parked(board, ref).assert().isEqualTo(entry(board, 3))
-        ledger.isParked(SubscriptionId("third-$unique", NAME), ref).assert().isFalse()
+        ledger.parked(SubscriptionId("third-$unique", NAME), ref).assert().isNull()
     }
 
     @Test
@@ -100,61 +98,68 @@ abstract class FailureLedgerContextsSpec {
     }
 
     @Test
-    fun `a count counts its own subscription's entries only`(): Unit = runBlocking {
+    fun `a count and parkedSubscriptions count their own subscription's entries only`(): Unit = runBlocking {
         bothParked()
         ledger.count(board, 10).assert().isEqualTo(1)
         ledger.count(other, 10).assert().isEqualTo(1)
-        ledger.resolveAnywhere(other, ref)
+        ledger.parkedSubscriptions(listOf(board, other)).assert().containsExactlyInAnyOrder(board, other)
+        entries.resolveAnywhere(other, ref)
         ledger.count(board, 10).assert().isEqualTo(1)
         ledger.count(other, 10).assert().isEqualTo(0)
+        ledger.parkedSubscriptions(listOf(board, other)).assert().containsExactly(board)
     }
 
     @Test
-    fun `a repark replaces its own subscription's entry only`(): Unit = runBlocking {
+    fun `a repark and hold replace their own subscription's entry only`(): Unit = runBlocking {
         val others = bothParked()
         val again = entry(board, 4, reason = "failed again")
-        ledger.repark(again).assert().isTrue()
+        entries.repark(again).changed.assert().isTrue()
         ledger.parked(board, ref).assert().isEqualTo(again.copyWith(revision = 1))
         ledger.parked(other, ref).assert().isEqualTo(others)
-        // A subscription with nothing parked re-parks nothing, whoever else parks the aggregate.
-        ledger.resolveAnywhere(other, ref)
-        ledger.repark(entry(other, 2)).assert().isFalse()
+        ledger.hold(board, ref).assert().isTrue()
+        ledger.parked(board, ref)!!.revision.assert().isEqualTo(2L)
+        ledger.parked(other, ref).assert().isEqualTo(others)
+        entries.resolveAnywhere(other, ref)
+        entries.repark(entry(other, 2)).changed.assert().isFalse()
+        ledger.hold(other, ref).assert().isFalse()
         ledger.parked(other, ref).assert().isNull()
     }
 
     @Test
     fun `every amendment changes its own subscription's entry only`(): Unit = runBlocking {
         val others = bothParked()
-        val amendments = listOf(
-            ParkedAmendment.MarkRecoverable(Recoverable.RECOVERABLE),
-            ParkedAmendment.ApplyRetrySpec(SPEC),
-            ParkedAmendment.Request(LedgerRequest.SKIP),
-            ParkedAmendment.TakeRequest(3),
-            ParkedAmendment.ClaimRetry(4, FAILED_AT + 10),
-            ParkedAmendment.Schedule(5, FAILED_AT + 20),
-            ParkedAmendment.Restate(6, "restated", FAILED_AT + 30, 3, FAILED_AT + 25, SPEC, Recoverable.UNRECOVERABLE),
+        val ops = listOf<suspend (SubscriptionId) -> Boolean>(
+            { entries.markRecoverable(it, ref, Recoverable.RECOVERABLE).changed },
+            { entries.applyRetrySpec(it, ref, SPEC).changed },
+            { entries.request(it, ref, LedgerRequest.SKIP).changed },
+            { entries.takeRequest(it, ref, 3).changed },
+            { entries.claimRetry(it, ref, 4, FAILED_AT + 10).changed },
+            { entries.schedule(it, ref, 5, FAILED_AT + 20).changed },
+            {
+                entries.restate(it, ref, 6, "restated", FAILED_AT + 30, 3, FAILED_AT + 25, SPEC, Recoverable.UNRECOVERABLE)
+                    .changed
+            },
         )
-        amendments.forEach { amendment ->
-            ledger.amend(board, ref, amendment).assert().isNotNull()
+        ops.forEach { op ->
+            op(board).assert().isTrue()
             ledger.parked(other, ref).assert().isEqualTo(others)
         }
-        ledger.parked(board, ref)!!.revision.assert().isEqualTo(amendments.size.toLong())
-        // Of a subscription with nothing parked, nothing is amended, whoever else parks the aggregate.
-        ledger.resolveAnywhere(other, ref)
-        amendments.forEach { ledger.amend(other, ref, it).assert().isNull() }
-        ledger.parked(board, ref)!!.revision.assert().isEqualTo(amendments.size.toLong())
+        ledger.parked(board, ref)!!.revision.assert().isEqualTo(ops.size.toLong())
+        entries.resolveAnywhere(other, ref)
+        ops.forEach { op -> op(other).assert().isFalse() }
+        ledger.parked(board, ref)!!.revision.assert().isEqualTo(ops.size.toLong())
     }
 
     @Test
     fun `a resolve, fenced or not, removes its own subscription's entry only`(): Unit = runBlocking {
         val others = bothParked()
-        ledger.resolve(board, ref, PARTITION).assert().isEqualTo(entry(board, 3))
+        entries.resolve(board, ref, PARTITION).removedOrNull.assert().isEqualTo(entry(board, 3))
         ledger.parked(other, ref).assert().isEqualTo(others)
-        ledger.resolve(board, ref, PARTITION).assert().isNull()
-        ledger.resolveAnywhere(board, ref).assert().isNull()
+        entries.resolve(board, ref, PARTITION).removedOrNull.assert().isNull()
+        entries.resolveAnywhere(board, ref).removedOrNull.assert().isNull()
         ledger.parked(other, ref).assert().isEqualTo(others)
-        ledger.park(entry(board, 3)).assert().isTrue()
-        ledger.resolveAnywhere(other, ref).assert().isEqualTo(others)
+        entries.park(entry(board, 3)).changed.assert().isTrue()
+        entries.resolveAnywhere(other, ref).removedOrNull.assert().isEqualTo(others)
         ledger.parked(board, ref).assert().isEqualTo(entry(board, 3))
     }
 

@@ -40,6 +40,7 @@ import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.SkipLedger
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
@@ -307,7 +308,7 @@ class SnapshotFinalMarkTest {
     /** [ref] parked under `wow.snapshot.rewrite` in the ledger, as a node that could not rewrite it parks it. */
     private suspend fun parkedElsewhere(ref: AggregateRef) {
         val subscription = SubscriptionId(CONTEXT, MaintenanceSkips.SNAPSHOT_REWRITE)
-        ledger.park(ParkedAggregate(subscription, ref, 0, 1, "skipped", 1))
+        ParkedAggregates(ledger).park(ParkedAggregate(subscription, ref, 0, 1, "skipped", 1))
     }
 
     @Test

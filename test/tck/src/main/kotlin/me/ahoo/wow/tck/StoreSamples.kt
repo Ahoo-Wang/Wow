@@ -373,7 +373,7 @@ private class LedgerSample(type: AggregateType) : StoreSample(StorePort.LEDGER, 
     override fun open(store: Store): Any = store.ledger
 
     override suspend fun write(store: Store) {
-        store.ledger.park(entry).assert().isTrue()
+        store.ledger.replace(null, entry).assert().isTrue()
     }
 
     override suspend fun assertKept(store: Store) {
@@ -381,7 +381,7 @@ private class LedgerSample(type: AggregateType) : StoreSample(StorePort.LEDGER, 
     }
 
     override val uses = listOf(
-        StoreUse("park") { it.ledger.park(entry) },
+        StoreUse("replace") { it.ledger.replace(null, entry) },
         StoreUse("parked") { assertKept(it) },
     )
 }

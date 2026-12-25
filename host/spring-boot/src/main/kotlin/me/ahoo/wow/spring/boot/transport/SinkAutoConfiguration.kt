@@ -317,12 +317,9 @@ internal class HostSinkCheckpoints(
     override fun processorOf(type: AggregateType, sinkType: String): String? =
         providedSinks.ifAvailable?.processorOf(type, sinkType)
 
-    override fun clickHouseHistory(type: AggregateType): Boolean? {
-        val key = "${type.context}.${type.name}"
-        val raw = properties.ifAvailable?.aggregates?.get(key)?.sinks?.get("clickhouse")?.get("history.enabled")
-            ?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        return !raw.equals("false", ignoreCase = true)
-    }
+    override fun settingOf(type: AggregateType, sinkType: String, key: String): String? =
+        properties.ifAvailable?.aggregates?.get("${type.context}.${type.name}")
+            ?.sinks?.get(sinkType)?.get(key)?.trim()?.takeIf { it.isNotEmpty() }
 }
 
 /**

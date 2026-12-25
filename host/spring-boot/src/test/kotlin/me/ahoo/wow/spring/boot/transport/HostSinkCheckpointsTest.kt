@@ -37,7 +37,7 @@ import org.springframework.beans.factory.ObjectProvider
 
 /**
  * Unit coverage of [HostSinkCheckpoints]: default and named log groups, [ProvidedSinks.processorOf], nullable
- * [HostSinkCheckpoints.clickHouseHistory], and fail-loud errors when host beans/contexts are missing (#10433).
+ * [HostSinkCheckpoints.settingOf], and fail-loud errors when host beans/contexts are missing (#10433).
  */
 class HostSinkCheckpointsTest {
     private val order = AggregateType("shop", "order")
@@ -81,7 +81,7 @@ class HostSinkCheckpointsTest {
         )
         val properties = WowProperties().apply {
             aggregates["shop.order"] = AggregateProperties().apply {
-                sinks["clickhouse"] = linkedMapOf("history.enabled" to "false")
+                sinks["clickhouse"] = linkedMapOf("history.enabled" to " false ", "blank.key" to "   ")
             }
             aggregates["shop.invoice"] = AggregateProperties().apply {
                 sinks["clickhouse"] = linkedMapOf("history.enabled" to "true")
@@ -108,12 +108,15 @@ class HostSinkCheckpointsTest {
         namedCheckpoints.saveAll(namedCpGroup, listOf(Checkpoint("wow.clickhouse-sink@2.invoice", 0, 3L)))
         sinkCheckpoints.hasAdvanced(invoice, "wow.clickhouse-sink@2").assert().isTrue()
 
-        // processorOf and clickHouseHistory (false / true / null when unset).
+        // processorOf and settingOf (trimmed value / null when blank, unset key, unset sink type, or unset aggregate).
         sinkCheckpoints.processorOf(order, "clickhouse").assert().isEqualTo("wow.clickhouse-sink@2")
         sinkCheckpoints.processorOf(invoice, "clickhouse").assert().isNull()
-        sinkCheckpoints.clickHouseHistory(order).assert().isEqualTo(false)
-        sinkCheckpoints.clickHouseHistory(invoice).assert().isEqualTo(true)
-        sinkCheckpoints.clickHouseHistory(AggregateType("shop", "unset")).assert().isNull()
+        sinkCheckpoints.settingOf(order, "clickhouse", "history.enabled").assert().isEqualTo("false")
+        sinkCheckpoints.settingOf(order, "clickhouse", "blank.key").assert().isNull()
+        sinkCheckpoints.settingOf(order, "clickhouse", "missing.key").assert().isNull()
+        sinkCheckpoints.settingOf(order, "elasticsearch", "history.enabled").assert().isNull()
+        sinkCheckpoints.settingOf(invoice, "clickhouse", "history.enabled").assert().isEqualTo("true")
+        sinkCheckpoints.settingOf(AggregateType("shop", "unset"), "clickhouse", "history.enabled").assert().isNull()
     }
 
     @Test

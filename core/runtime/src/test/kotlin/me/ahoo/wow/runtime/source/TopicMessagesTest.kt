@@ -24,7 +24,7 @@ import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.UndecodableMessage
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.json.WowJson
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.EnvelopeHeaders
@@ -300,7 +300,9 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             parked.fromPosition.assert().isEqualTo(position)
             // Marked once: a retry no longer tries, whatever an operator marks the entry; the entry stays as it is.
             subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.PARKED)
-            val marked = ledger.amend(BOARD_ID, order("o-1"), ParkedAmendment.MarkRecoverable(Recoverable.RECOVERABLE))
+            val marked = ParkedAggregates(
+                ledger
+            ).markRecoverable(BOARD_ID, order("o-1"), Recoverable.RECOVERABLE).afterOrNull
             subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.PARKED)
             ledger.parked(BOARD_ID, order("o-1")).assert().isEqualTo(marked)
             subscriptions.skip(BOARD, order("o-1")).assert().isTrue()

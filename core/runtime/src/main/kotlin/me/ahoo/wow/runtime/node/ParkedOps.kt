@@ -27,8 +27,9 @@ import me.ahoo.wow.runtime.timer.TimerRunner
 import me.ahoo.wow.runtime.wait.AcceptedCommands
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.Parking
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -149,7 +150,8 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
             RetryOutcome.RESOLVED -> Outcome.RESOLVED
             RetryOutcome.STALE -> Outcome.STALE
             RetryOutcome.NOT_PARKED -> Outcome.NOT_PARKED
-            RetryOutcome.PARKED -> if (scope.ledger.isParked(subscription, ref)) Outcome.PARKED else Outcome.NOT_PARKED
+            RetryOutcome.PARKED ->
+                if (scope.ledger.parked(subscription, ref) != null) Outcome.PARKED else Outcome.NOT_PARKED
         }
     }
 
@@ -198,7 +200,13 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         ref: AggregateRef,
         recoverable: Recoverable,
         failedAt: Long? = null,
-    ): ParkedView? = amend(subscription, ref, ParkedAmendment.MarkRecoverable(recoverable, failedAt))
+    ): ParkedView? {
+        val (scope, _) = locate(subscription, ref) ?: return null
+        return ParkedAggregates(scope.ledger)
+            .markRecoverable(subscription, ref, recoverable, failedAt)
+            .afterOrNull
+            ?.let(scope::view)
+    }
 
     /**
      * Applies [spec] to [subscription]'s parked [ref], or its subscription's spec again when null: only to the parking
@@ -209,7 +217,13 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         ref: AggregateRef,
         spec: ParkedRetrySpec?,
         failedAt: Long? = null,
-    ): ParkedView? = amend(subscription, ref, ParkedAmendment.ApplyRetrySpec(spec, failedAt))
+    ): ParkedView? {
+        val (scope, _) = locate(subscription, ref) ?: return null
+        return ParkedAggregates(scope.ledger)
+            .applyRetrySpec(subscription, ref, spec, failedAt)
+            .afterOrNull
+            ?.let(scope::view)
+    }
 
     /**
      * Why an operator's change of [subscription]'s [ref] naming the parking at [failedAt] changed nothing:
@@ -220,11 +234,6 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         return if (failedAt != null && held.failedAt != failedAt) Outcome.STALE else Outcome.NOT_PARKED
     }
 
-    private suspend fun amend(subscription: SubscriptionId, ref: AggregateRef, amendment: ParkedAmendment): ParkedView? {
-        val (scope, _) = locate(subscription, ref) ?: return null
-        return scope.ledger.amend(subscription, ref, amendment)?.let { scope.view(it) }
-    }
-
     /** Leaves [request] for the parking at [failedAt], checked in the ledger's write, or whichever is there when null. */
     private suspend fun request(
         scope: Scope,
@@ -232,10 +241,14 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         ref: AggregateRef,
         request: LedgerRequest,
         failedAt: Long?,
-    ): Outcome = if (scope.ledger.amend(subscription, ref, ParkedAmendment.Request(request, failedAt)) != null) {
-        Outcome.REQUESTED
-    } else {
-        missed(subscription, ref, failedAt)
+    ): Outcome = when (val outcome = ParkedAggregates(scope.ledger).request(subscription, ref, request, failedAt)) {
+        is Parking.Changed -> Outcome.REQUESTED
+        Parking.Absent -> Outcome.NOT_PARKED
+        is Parking.Refused -> if (failedAt != null && outcome.held.failedAt != failedAt) {
+            Outcome.STALE
+        } else {
+            Outcome.NOT_PARKED
+        }
     }
 
     /**

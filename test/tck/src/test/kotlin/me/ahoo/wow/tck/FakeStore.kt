@@ -375,8 +375,10 @@ internal class FakeStore(
     override fun openLedger(): Opened<FailureLedger> = shared(
         StorePort.LEDGER,
         object : FailureLedger by unused() {
-            override suspend fun park(entry: ParkedAggregate): Boolean =
-                storage.parked.putIfAbsent(entry.subscription to entry.ref, entry) == null
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                require(before == null && after != null) { "A sample only inserts." }
+                return storage.parked.putIfAbsent(after.subscription to after.ref, after) == null
+            }
 
             override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
                 storage.parked[subscription to ref]

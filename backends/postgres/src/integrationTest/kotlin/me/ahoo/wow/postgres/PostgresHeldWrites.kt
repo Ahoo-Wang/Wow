@@ -63,8 +63,41 @@ private fun interceptingWrites(target: DataSource, write: (PreparedStatement) ->
         }
     }
 
+/**
+ * [target], whose first DML statement touching a table containing [tablePrefix] runs and commits, and then fails as a
+ * statement does whose connection is lost before the server's reply (`08006`), [lost] told: what the TCK's
+ * `losingAnswer` asks for on row stores (`FailureLedger`, `ReservationStore`, `TimerStore`).
+ */
+internal fun losingFirstUpdate(target: DataSource, tablePrefix: String, lost: () -> Unit): DataSource {
+    val first = AtomicBoolean(true)
+    return proxied(DataSource::class.java, target) { name, _ ->
+        if (name != "getConnection") return@proxied null
+        val connection = target.connection
+        proxied(Connection::class.java, connection) { method, arguments ->
+            val sql = arguments.singleOrNull() as? String
+            val isDml = sql != null &&
+                sql.contains(tablePrefix) &&
+                (sql.startsWith("INSERT ") || sql.startsWith("UPDATE ") || sql.startsWith("DELETE "))
+            if (method != "prepareStatement" || !isDml) return@proxied null
+            val statement = connection.prepareStatement(sql)
+            proxied(PreparedStatement::class.java, statement) { call, _ ->
+                if (call !in DML_EXECUTIONS || !first.compareAndSet(true, false)) return@proxied null
+                when (call) {
+                    "executeUpdate" -> statement.executeUpdate()
+                    "executeBatch" -> statement.executeBatch()
+                    "executeQuery" -> statement.executeQuery().close()
+                    else -> statement.execute()
+                }
+                lost()
+                throw PSQLException("An I/O error occurred while sending to the backend.", PSQLState.CONNECTION_FAILURE)
+            }
+        }
+    }
+}
+
 /** What every statement that appends streams says, and no other: it bumps a partition's counter. */
 private const val APPENDS = "SET sequence = "
+private val DML_EXECUTIONS = setOf("executeUpdate", "executeBatch", "executeQuery", "execute")
 
 private fun <T : Any> proxied(type: Class<T>, delegate: T, intercept: (String, Array<out Any?>) -> Any?): T = type.cast(
     Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->

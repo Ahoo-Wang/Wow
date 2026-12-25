@@ -153,7 +153,7 @@ class SagaAcceptedRejectionTest {
         last.error!!.code.assert().isEqualTo(FORBIDDEN)
         last.derived.assert().containsExactly(removalId("o-1"))
         handled.single().commandId.assert().isEqualTo(removalId("o-1"))
-        ledger.isParked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-1")).assert().isFalse()
+        (ledger.parked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-1")) != null).assert().isFalse()
         lines().assert().containsExactly(
             "INFO CartSaga.onRemoveRejected in shop accepted the rejection of shop.cart.RemoveItems " +
                 "${removalId("o-1")} on $cart: $FORBIDDEN.",
@@ -168,7 +168,7 @@ class SagaAcceptedRejectionTest {
             last.status.assert().isEqualTo(CommandResult.Status.REJECTED)
             last.hop.subscription.assert().isEqualTo(SAGA)
             last.error!!.code.assert().isEqualTo(FORBIDDEN)
-            eventually { ledger.isParked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-2")) }
+            eventually { ledger.parked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-2")) != null }
             ledger.parked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, "o-2"))!!.reason.assert().startsWith(
                 "me.ahoo.wow.kernel.UnacceptedRejectionHandlingException: CartSaga.onRemoveRejected accepts " +
                     "${FrameworkCodes.COMMAND_INVALID}, not the rejection of shop.cart.RemoveItems " +
@@ -192,7 +192,7 @@ class SagaAcceptedRejectionTest {
         payloads.joinToString().assert().contains("restored")
         lines().single().assert().contains("accepted the rejection of shop.cart.RemoveItems ${removalId("o-4")}")
         listOf("o-3", "o-4").forEach {
-            ledger.isParked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, it)).assert().isFalse()
+            (ledger.parked(SubscriptionId(SHOP, SAGA), ORDER.ref(TENANT, it)) != null).assert().isFalse()
         }
     }
 

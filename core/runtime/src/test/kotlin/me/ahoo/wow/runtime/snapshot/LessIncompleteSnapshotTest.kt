@@ -144,12 +144,12 @@ class LessIncompleteSnapshotTest : IncompleteSnapshotFixtures() {
         val ref = priced("a")
         leftBy(modelOfN, ref)
         n2.round()
-        ledger.isParked(REWRITES, ref).assert().isTrue()
+        (ledger.parked(REWRITES, ref) != null).assert().isTrue()
         leftStale(ref)
 
         n1.round()
 
         assertLeftAs(modelOfN1, ref)
-        ledger.isParked(REWRITES, ref).assert().isTrue()
+        (ledger.parked(REWRITES, ref) != null).assert().isTrue()
     }
 }

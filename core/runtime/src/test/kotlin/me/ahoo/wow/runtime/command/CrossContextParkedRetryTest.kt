@@ -153,8 +153,8 @@ class CrossContextParkedRetryTest : CommandIntakeFixtures() {
 
             sales.place("o-1", AVAILABLE + 1)
             val order = ORDER.ref(TENANT, "o-1")
-            eventually { ledger.isParked(SAGA_SUBSCRIPTION, order) }
-            ledger.isParked(RECEIPTS_SUBSCRIPTION, order).assert().isFalse()
+            eventually { ledger.parked(SAGA_SUBSCRIPTION, order) != null }
+            (ledger.parked(RECEIPTS_SUBSCRIPTION, order) != null).assert().isFalse()
             ledger.parked(SAGA_SUBSCRIPTION, order)!!.fromVersion.assert().isEqualTo(1)
 
             // Wait for at least one rejected retry, then make the prerequisite available: the next retry commits.
@@ -165,8 +165,8 @@ class CrossContextParkedRetryTest : CommandIntakeFixtures() {
             eventually {
                 stockBackends.backends(STOCK).log.read(item).toList().isNotEmpty()
             }
-            eventually { !ledger.isParked(SAGA_SUBSCRIPTION, order) }
-            ledger.isParked(RECEIPTS_SUBSCRIPTION, order).assert().isFalse()
+            eventually { ledger.parked(SAGA_SUBSCRIPTION, order) == null }
+            (ledger.parked(RECEIPTS_SUBSCRIPTION, order) != null).assert().isFalse()
             // Every attempt derived the exact same command id, decided anew until it committed.
             decided.distinct().assert().hasSize(1)
             notices.filter { it.kind == ParkedNotice.Kind.PARKED }.map { it.entry.subscription }
@@ -192,7 +192,7 @@ class CrossContextParkedRetryTest : CommandIntakeFixtures() {
             parked.retries.assert().isEqualTo(2)
             parked.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
             sales.parked.get(SAGA_SUBSCRIPTION, order)!!.status.assert().isEqualTo(ParkedView.Status.EXHAUSTED)
-            ledger.isParked(RECEIPTS_SUBSCRIPTION, order).assert().isFalse()
+            (ledger.parked(RECEIPTS_SUBSCRIPTION, order) != null).assert().isFalse()
 
             // Wait several scan intervals past backoff: no further automatic retries run once exhausted.
             val decidedAtExhaustion = stock.decided.size
@@ -204,14 +204,14 @@ class CrossContextParkedRetryTest : CommandIntakeFixtures() {
 
             // An operator can still retry manually (still rejected -> stays exhausted, no duplicate EXHAUSTED notice).
             sales.parked.retry(SAGA_SUBSCRIPTION, order).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
-            eventually { stock.decided.size == 4 && ledger.isParked(SAGA_SUBSCRIPTION, order) }
+            eventually { stock.decided.size == 4 && ledger.parked(SAGA_SUBSCRIPTION, order) != null }
             ledger.parked(SAGA_SUBSCRIPTION, order)!!.retries.assert().isEqualTo(3)
             notices.filter { it.kind == ParkedNotice.Kind.EXHAUSTED }.assert().hasSize(1)
 
             // An operator can skip the parked entry on the deriving subscription.
             val failedAt = ledger.parked(SAGA_SUBSCRIPTION, order)!!.failedAt
             sales.parked.skip(SAGA_SUBSCRIPTION, order, failedAt).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
-            ledger.isParked(SAGA_SUBSCRIPTION, order).assert().isFalse()
+            (ledger.parked(SAGA_SUBSCRIPTION, order) != null).assert().isFalse()
         }
 
     @Test
@@ -241,7 +241,7 @@ class CrossContextParkedRetryTest : CommandIntakeFixtures() {
 
             val order = ORDER.ref(TENANT, "o-hold")
             sales.place("o-hold", AVAILABLE + 1)
-            eventually { ledger.isParked(SAGA_SUBSCRIPTION, order) }
+            eventually { ledger.parked(SAGA_SUBSCRIPTION, order) != null }
             seenVersions.assert().containsExactly(1)
 
             // Commit version 2 while version 1 is parked: held back by the deriving subscription's worker.
@@ -260,7 +260,7 @@ class CrossContextParkedRetryTest : CommandIntakeFixtures() {
                     stockBackends.backends(STOCK).log.read(ITEM.ref(TENANT, "o-hold-confirmed")).toList().isNotEmpty()
             }
             seenVersions.assert().containsExactly(1, 1, 2)
-            ledger.isParked(SAGA_SUBSCRIPTION, order).assert().isFalse()
+            (ledger.parked(SAGA_SUBSCRIPTION, order) != null).assert().isFalse()
         }
 
     @Test
@@ -284,7 +284,7 @@ class CrossContextParkedRetryTest : CommandIntakeFixtures() {
 
             val order = ORDER.ref(TENANT, "o-race")
             sales.place("o-race", AVAILABLE + 1)
-            eventually { ledger.isParked(SAGA_SUBSCRIPTION, order) }
+            eventually { ledger.parked(SAGA_SUBSCRIPTION, order) != null }
             sales.context(SALES).coordinator.execute(
                 sales.context(SALES).models.first(),
                 Command("confirm-o-race", "confirm-o-race", order, ConfirmOrder(), wait = WaitPlan.COMMITTED),
@@ -300,7 +300,7 @@ class CrossContextParkedRetryTest : CommandIntakeFixtures() {
             // Release v2 so the retry finishes and calls resolve; DerivingPark waited for it and re-parks cleanly.
             releaseV2.complete(Unit)
             retryCall.await().assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
-            eventually { ledger.isParked(SAGA_SUBSCRIPTION, order) }
+            eventually { ledger.parked(SAGA_SUBSCRIPTION, order) != null }
             ledger.parked(SAGA_SUBSCRIPTION, order)!!.retries.assert().isEqualTo(1)
         }
 
@@ -338,7 +338,7 @@ class CrossContextParkedRetryTest : CommandIntakeFixtures() {
             // 1) A compensation's rejection parks under wow.receipts.sales as UNRECOVERABLE.
             sales.place("o-comp", AVAILABLE + 1)
             val compOrder = ORDER.ref(TENANT, "o-comp")
-            eventually { ledger.isParked(RECEIPTS_SUBSCRIPTION, compOrder) }
+            eventually { ledger.parked(RECEIPTS_SUBSCRIPTION, compOrder) != null }
             val compView = sales.parked.get(RECEIPTS_SUBSCRIPTION, compOrder)!!
             compView.entry.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
             compView.status.assert().isEqualTo(ParkedView.Status.UNRECOVERABLE)
@@ -358,7 +358,7 @@ class CrossContextParkedRetryTest : CommandIntakeFixtures() {
                     ),
                 ),
             )
-            eventually { ledger.isParked(RECEIPTS_SUBSCRIPTION, goneOrder) }
+            eventually { ledger.parked(RECEIPTS_SUBSCRIPTION, goneOrder) != null }
             val goneView = sales.parked.get(RECEIPTS_SUBSCRIPTION, goneOrder)!!
             goneView.entry.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
             goneView.status.assert().isEqualTo(ParkedView.Status.UNRECOVERABLE)
@@ -375,8 +375,8 @@ class CrossContextParkedRetryTest : CommandIntakeFixtures() {
                 .assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
             sales.parked.skip(RECEIPTS_SUBSCRIPTION, goneOrder, goneView.entry.failedAt)
                 .assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
-            ledger.isParked(RECEIPTS_SUBSCRIPTION, compOrder).assert().isFalse()
-            ledger.isParked(RECEIPTS_SUBSCRIPTION, goneOrder).assert().isFalse()
+            (ledger.parked(RECEIPTS_SUBSCRIPTION, compOrder) != null).assert().isFalse()
+            (ledger.parked(RECEIPTS_SUBSCRIPTION, goneOrder) != null).assert().isFalse()
         }
 
     private companion object {

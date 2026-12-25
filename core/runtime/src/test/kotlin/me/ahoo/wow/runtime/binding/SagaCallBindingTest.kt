@@ -407,7 +407,7 @@ class SagaCallBindingTest {
             last.status.assert().isEqualTo(CommandResult.Status.REJECTED)
             last.error!!.code.assert().isEqualTo("mail.box.full")
             val ledger = backends.opened.getValue(SHOP).ledger
-            eventually { ledger.isParked(SubscriptionId(SHOP, saga.name), ORDER.ref(TENANT, "o-2")) }
+            eventually { ledger.parked(SubscriptionId(SHOP, saga.name), ORDER.ref(TENANT, "o-2")) != null }
             // A rejection is not retried.
             calls.assert().hasSize(1)
         }
@@ -432,9 +432,11 @@ class SagaCallBindingTest {
         eventually { log.read(CART.ref(TENANT, "erin")).toList().isNotEmpty() }
         log.read(CART.ref(TENANT, "erin")).toList().flatMap { it.events }.map { it.body }
             .assert().containsExactly("""{"items":["undelivered"]}""")
-        backends.opened.getValue(
-            SHOP
-        ).ledger.isParked(SubscriptionId(SHOP, compensating.name), ORDER.ref(TENANT, "o-6")).assert().isFalse()
+        (
+            backends.opened.getValue(
+                SHOP
+            ).ledger.parked(SubscriptionId(SHOP, compensating.name), ORDER.ref(TENANT, "o-6")) != null
+            ).assert().isFalse()
         calls.assert().hasSize(1)
     }
 
@@ -448,7 +450,7 @@ class SagaCallBindingTest {
         last.status.assert().isEqualTo(CommandResult.Status.REJECTED)
         last.error!!.code.assert().isEqualTo("mail.box.full")
         val ledger = backends.opened.getValue(SHOP).ledger
-        eventually { ledger.isParked(SubscriptionId(SHOP, mailingOnCommitted.name), ORDER.ref(TENANT, "o-c")) }
+        eventually { ledger.parked(SubscriptionId(SHOP, mailingOnCommitted.name), ORDER.ref(TENANT, "o-c")) != null }
         // As a rejection of a command the handler derives: a business outcome, which no retry changes.
         calls.assert().hasSize(1)
     }
@@ -463,7 +465,7 @@ class SagaCallBindingTest {
         last.status.assert().isEqualTo(CommandResult.Status.REJECTED)
         last.error!!.code.assert().isEqualTo("mail.box.full")
         val ledger = backends.opened.getValue(SHOP).ledger
-        eventually { ledger.isParked(SubscriptionId(SHOP, mailingOnRejected.name), ORDER.ref(TENANT, "o-r")) }
+        eventually { ledger.parked(SubscriptionId(SHOP, mailingOnRejected.name), ORDER.ref(TENANT, "o-r")) != null }
         // A compensation's rejection goes to no @OnRejected handler again.
         calls.assert().hasSize(1)
     }
@@ -528,7 +530,7 @@ class SagaCallBindingTest {
             val last = place("o-7", "frank", toSaga, on = node).toList().last()
             last.status.assert().isEqualTo(CommandResult.Status.FAILED)
             val ledger = backends.opened.getValue(SHOP).ledger
-            eventually { ledger.isParked(SubscriptionId(SHOP, undeclared.name), ORDER.ref(TENANT, "o-7")) }
+            eventually { ledger.parked(SubscriptionId(SHOP, undeclared.name), ORDER.ref(TENANT, "o-7")) != null }
             ledger.parked(SubscriptionId(SHOP, undeclared.name), ORDER.ref(TENANT, "o-7"))!!.reason
                 .assert().isEqualTo("me.ahoo.wow.kernel.UndeclaredSendException")
             calls.assert().isEmpty()
@@ -541,7 +543,7 @@ class SagaCallBindingTest {
         val last = place("o-3", "carol", toSaga).toList().last()
         last.status.assert().isEqualTo(CommandResult.Status.FAILED)
         val ledger = backends.opened.getValue(SHOP).ledger
-        eventually { ledger.isParked(SubscriptionId(SHOP, saga.name), ORDER.ref(TENANT, "o-3")) }
+        eventually { ledger.parked(SubscriptionId(SHOP, saga.name), ORDER.ref(TENANT, "o-3")) != null }
         ledger.parked(
             SubscriptionId(SHOP, saga.name),
             ORDER.ref(TENANT, "o-3")
