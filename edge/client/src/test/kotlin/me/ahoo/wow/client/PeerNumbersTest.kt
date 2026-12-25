@@ -164,13 +164,21 @@ class PeerNumbersTest {
     fun `a query answered so should fail as on malformed JSON`() {
         val boxes = client.queries.of(alice).snapshots(BOX)
         val body = """{"list":[{"limit":1e2147483648}],"limited":false}"""
+        fun assertMalformedQuery(call: suspend () -> Any?) {
+            caught<WowProblemException> { runBlocking { call() } }.apply {
+                status.assert().isEqualTo(502)
+                code.assert().isEqualTo(FrameworkCodes.QUERY_FAILED)
+                retry.assert().isEqualTo(RetryAdvice.NONE)
+                cause.assert().isInstanceOf(StreamReadException::class.java)
+            }
+        }
         peer.reply(raw(body))
-        caught<StreamReadException> { runBlocking { boxes.single(SingleQuery(MatchAllFilter)) } }
-        caught<StreamReadException> { runBlocking { boxes.state("b-1") } }
-        caught<StreamReadException> { runBlocking { boxes.list(ListQuery(MatchAllFilter)).toList() } }
+        assertMalformedQuery { boxes.single(SingleQuery(MatchAllFilter)) }
+        assertMalformedQuery { boxes.state("b-1") }
+        assertMalformedQuery { boxes.list(ListQuery(MatchAllFilter)).toList() }
         listOf("row", "end").forEach { name ->
             peer.reply(Reply.events("event: $name\ndata: {\"n\":1e2147483648}\n\n"))
-            caught<StreamReadException> { runBlocking { boxes.stream(ListQuery(MatchAllFilter)).toList() } }
+            assertMalformedQuery { boxes.stream(ListQuery(MatchAllFilter)).toList() }
         }
         peer.reply(Reply.events("event: error\ndata: {\"status\":409,\"n\":1e2147483648}\n\n"))
         caught<WowProblemException> { runBlocking { boxes.stream(ListQuery(MatchAllFilter)).toList() } }

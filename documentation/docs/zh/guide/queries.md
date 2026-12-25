@@ -76,7 +76,7 @@ val streamed = events.dropLast(1).map { (_, data) -> WowJson.mapper.readTree(dat
 streamed.assert().containsExactlyInAnyOrderElementsOf(filed)
 ```
 
-流正常结束返回 `{"reason":"complete","resumable":false}`，达到 `wow.query.stream.max-hold`（30 秒）时返回 `{"reason":"hold-expired","resumable":true}`，客户端通过 `Last-Event-ID` 断点续传。若收到非 `text/event-stream` 的 2xx 响应（如中间代理报错页），客户端立即以不可重试的 `502 wow.query.failed` 失败。
+流正常结束返回 `{"reason":"complete","resumable":false}`，达到 `wow.query.stream.max-hold`（30 秒）时返回 `{"reason":"hold-expired","resumable":true}`，客户端通过 `Last-Event-ID` 断点续传。若收到非 `text/event-stream` 的 2xx 响应（如中间代理报错页），客户端立即以不可重试的 `502 wow.query.failed` 失败。在 Kotlin 客户端中，携带格式错误 JSON 的 2xx 查询响应、状态响应或 `row`/`end` 事件也会立即以不可重试的 `502 wow.query.failed` 失败。
 
 ## 谁能看到什么 {#who-sees-what}
 
