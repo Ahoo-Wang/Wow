@@ -33,11 +33,10 @@ import java.math.BigDecimal
 
 /**
  * The cases of the snapshot contract ([QueryBackendSpec], which extends this class and is the one a backend's test
- * extends) on a HAVING operand (#9037): the number its text spells, so a sum of 2^53 + 1 equals `9007199254740993`
- * and a sum of 2^53 does not, where a double operand is 2^53 and meets both. A metric computed in doubles meets the
- * operand's double; a backend that computes a plain field's sum in doubles lists [EXACT_PLAIN_AGGREGATE] and is held
- * to the doubles' answer. They read [SnapshotQueryFixtures]' fixtures and hooks; see there for the chain of families
- * this class is part of.
+ * extends) on numeric precision and double normalization: HAVING operands (#9037), exact sums past 2^63 (#10641),
+ * and canonicalizing `-0.0` to `+0.0` across computed expressions. A backend that computes a plain field's sum in
+ * doubles lists [EXACT_PLAIN_AGGREGATE] and is held to the doubles' answer. They read [SnapshotQueryFixtures]'
+ * fixtures and hooks; see there for the chain of families this class is part of.
  */
 @WowSpi
 abstract class SnapshotHavingOperandCases internal constructor() : SnapshotValueComparisonCases() {

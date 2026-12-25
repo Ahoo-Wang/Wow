@@ -339,6 +339,22 @@ abstract class SnapshotDateBucketCases internal constructor() : SnapshotAggregat
             Unit
         }
 
+    @Test
+    fun `a daily bucket whose local midnight a spring-forward skipped begins at the transition`() = blocking {
+        // America/Havana 2026-03-08 skips local 00:00..01:00 (00:00-05:00 becomes 01:00-04:00 at 05:00Z).
+        createdAtBuckets(
+            listOf("2026-03-07T12:00:00Z", "2026-03-08T05:30:00Z", "2026-03-09T12:00:00Z"),
+            AggregationDateUnit.DAY,
+            "America/Havana",
+            dense = true,
+        ).assert().containsExactly(
+            "2026-03-07T05:00:00Z" to 1L,
+            "2026-03-08T05:00:00Z" to 1L,
+            "2026-03-09T04:00:00Z" to 1L,
+        )
+        Unit
+    }
+
     companion object {
         /**
          * The case id of an hour whose local start lies inside an off-hour spring-forward gap (Pacific/Chatham's

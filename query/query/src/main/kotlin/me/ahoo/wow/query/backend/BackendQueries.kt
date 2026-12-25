@@ -61,6 +61,8 @@ import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
+import java.time.Instant
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.time.toKotlinDuration
@@ -372,15 +374,17 @@ private fun ObjectNode.canonicalizeNegativeZeros() {
 /**
  * Region-zone `DAY` and coarser `DATE_HISTOGRAM` groups of this query: backends whose `date_trunc` / `$dateTrunc`
  * resolves a repeated DST midnight to its later offset (e.g. `Atlantic/Azores`, `America/Havana`) emit a bucket key
- * after its first-hour records, so core re-keys each such bucket to its period's first instant via [DateBuckets]
- * before dense fill and `PREVIOUS` windows run.
+ * after its first-hour records, so core re-keys each proven later-offset repeated midnight at the start of its period
+ * to its period's first instant via [DateBuckets] before dense fill and `PREVIOUS` windows run.
  */
-private fun AggregationQuery.calendarDateBuckets(): List<Pair<String, DateBuckets>> =
+private class CalendarBucket(val alias: String, val zone: ZoneId, val buckets: DateBuckets)
+
+private fun AggregationQuery.calendarDateBuckets(): List<CalendarBucket> =
     groupBy.mapNotNull { group ->
         if (group !is AggregationGroup.DateHistogram || !group.unit.isCalendarDate) return@mapNotNull null
         val zone = ZoneId.of(group.effectiveTimeZone())
         if (zone.normalized() is ZoneOffset) return@mapNotNull null
-        group.alias to DateBuckets(group.unit, zone)
+        CalendarBucket(group.alias, zone, DateBuckets(group.unit, zone))
     }
 
 private val AggregationDateUnit.isCalendarDate: Boolean
@@ -397,12 +401,18 @@ private val AggregationDateUnit.isCalendarDate: Boolean
         -> false
     }
 
-private fun ObjectNode.canonicalizeCalendarBuckets(buckets: List<Pair<String, DateBuckets>>): ObjectNode {
+private fun ObjectNode.canonicalizeCalendarBuckets(buckets: List<CalendarBucket>): ObjectNode {
     if (buckets.isEmpty()) return this
-    for ((alias, dateBuckets) in buckets) {
-        val key = get(alias)?.takeIf(JsonNode::isIntegralNumber)?.longValue() ?: continue
-        val canonical = dateBuckets.keyOf(key)
-        if (canonical != key) put(alias, canonical)
+    for (bucket in buckets) {
+        val key = get(bucket.alias)?.takeIf(JsonNode::isIntegralNumber)?.longValue() ?: continue
+        val instant = Instant.ofEpochMilli(key)
+        val zoned = instant.atZone(bucket.zone)
+        if (zoned.toLocalTime() == LocalTime.MIDNIGHT) {
+            val dayStart = zoned.toLocalDate().atStartOfDay(bucket.zone).toInstant()
+            if (dayStart < instant && bucket.buckets.start(dayStart) == dayStart) {
+                put(bucket.alias, dayStart.toEpochMilli())
+            }
+        }
     }
     return this
 }

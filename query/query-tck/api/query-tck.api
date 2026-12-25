@@ -542,6 +542,7 @@ public abstract class me/ahoo/wow/query/tck/SnapshotDateBucketCases : me/ahoo/wo
 	public static final field GAP_MID_UNIT Ljava/lang/String;
 	public static final field GAP_START Ljava/lang/String;
 	public final fun a daily bucket across Azores repeated midnight starts at its first instant, dense-fills and joins PREVIOUS ()V
+	public final fun a daily bucket whose local midnight a spring-forward skipped begins at the transition ()V
 	public final fun a dense hourly histogram fills an hour a half-hour fall-back makes 90 minutes long ()V
 	public final fun a dense hourly histogram fills the buckets between, a repeated hour twice ()V
 	public final fun a minute whose local start a change skipped begins at the transition, not after its records ()V

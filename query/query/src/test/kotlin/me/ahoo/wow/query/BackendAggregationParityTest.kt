@@ -26,7 +26,6 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.admission.QueryAdmission
-import me.ahoo.wow.query.aggregation.DateBuckets
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.StorageSupport
@@ -34,7 +33,6 @@ import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import java.time.Instant
-import java.time.ZoneId
 
 /** Parity normalization in core `QueryBackend.aggregate`: repeated-midnight calendar buckets and `-0.0` floats. */
 internal class BackendAggregationParityTest : BackendQueriesFixtures() {
@@ -88,14 +86,24 @@ internal class BackendAggregationParityTest : BackendQueriesFixtures() {
             )
             val nov1Second = Instant.parse("2026-11-01T05:00:00Z").toEpochMilli()
             val nov1First = Instant.parse("2026-11-01T04:00:00Z").toEpochMilli()
-            val coarserUnits = listOf(
-                AggregationDateUnit.WEEK,
-                AggregationDateUnit.MONTH,
-                AggregationDateUnit.QUARTER,
-                AggregationDateUnit.YEAR,
+            // America/Havana 2026-11-01 is a Sunday and the 1st of November: DAY and MONTH begin on it, whereas
+            // WEEK (Monday), QUARTER (Oct 1), and YEAR (Jan 1) do not, so only MONTH re-keys on this date.
+            val monthBackend = RecordingBackend(groups = { flowOf(bucket(nov1Second, 1)) })
+            val monthQuery = AggregationQuery(
+                groupBy = listOf(
+                    AggregationGroup.DateHistogram(
+                        QueryField("createdAt"),
+                        "day",
+                        AggregationDateUnit.MONTH,
+                        "America/Havana",
+                    ),
+                ),
+                metrics = listOf(AggregationMetric.Count("count")),
             )
-            for (unit in coarserUnits) {
-                val expected = DateBuckets(unit, ZoneId.of("America/Havana")).keyOf(nov1Second)
+            monthBackend.aggregate(QueryAdmission.Trusted.aggregate(monthQuery, residualDense)).toList()
+                .single()["day"].longValue().assert().isEqualTo(nov1First)
+
+            for (unit in listOf(AggregationDateUnit.WEEK, AggregationDateUnit.QUARTER, AggregationDateUnit.YEAR)) {
                 val backend = RecordingBackend(groups = { flowOf(bucket(nov1Second, 1)) })
                 val query = AggregationQuery(
                     groupBy = listOf(
@@ -104,7 +112,7 @@ internal class BackendAggregationParityTest : BackendQueriesFixtures() {
                     metrics = listOf(AggregationMetric.Count("count")),
                 )
                 backend.aggregate(QueryAdmission.Trusted.aggregate(query, residualDense)).toList()
-                    .single()["day"].longValue().assert().isEqualTo(expected)
+                    .single()["day"].longValue().assert().isEqualTo(nov1Second)
             }
             for (unit in listOf(AggregationDateUnit.HOUR, AggregationDateUnit.MINUTE, AggregationDateUnit.SECOND)) {
                 val backend = RecordingBackend(groups = { flowOf(bucket(nov1Second, 1)) })
@@ -126,6 +134,49 @@ internal class BackendAggregationParityTest : BackendQueriesFixtures() {
             )
             utcBackend.aggregate(QueryAdmission.Trusted.aggregate(utcQuery, residualDense)).toList()
                 .single()["day"].longValue().assert().isEqualTo(nov1First)
+        }
+    }
+
+    @Test
+    fun `tzdata-skewed keys reading 23_00 local pass through unchanged without colliding with prior periods`() {
+        runTest {
+            // Simulate a store on older tzdata emitting UTC-01 midnights that read as 23:00 local in JVM tzdata:
+            // Africa/Casablanca permanent +00 after 2026-09-20 (Sep = Aug 31 23:00Z, Oct = Sep 30 23:00Z, Nov = Oct 31 23:00Z).
+            val sep = Instant.parse("2026-08-31T23:00:00Z").toEpochMilli()
+            val oct = Instant.parse("2026-09-30T23:00:00Z").toEpochMilli()
+            val nov = Instant.parse("2026-10-31T23:00:00Z").toEpochMilli()
+            val backend = RecordingBackend(groups = { flowOf(bucket(sep, 1), bucket(oct, 2), bucket(nov, 3)) })
+            val monthQuery = AggregationQuery(
+                groupBy = listOf(
+                    AggregationGroup.DateHistogram(
+                        QueryField("createdAt"),
+                        "day",
+                        AggregationDateUnit.MONTH,
+                        "Africa/Casablanca",
+                    ),
+                ),
+                metrics = listOf(AggregationMetric.Count("count")),
+                sort = listOf(Sort(QueryField("day"), Sort.Direction.ASC)),
+            )
+            backend.aggregate(QueryAdmission.Trusted.aggregate(monthQuery, schema)).toList()
+                .map { it["day"].longValue() to it["count"].longValue() }
+                .assert().containsExactly(sep to 1L, oct to 2L, nov to 3L)
+
+            val oct10Skewed = Instant.parse("2026-10-09T23:00:00Z").toEpochMilli()
+            val dayBackend = RecordingBackend(groups = { flowOf(bucket(oct10Skewed, 1)) })
+            val dayQuery = AggregationQuery(
+                groupBy = listOf(
+                    AggregationGroup.DateHistogram(
+                        QueryField("createdAt"),
+                        "day",
+                        AggregationDateUnit.DAY,
+                        "Africa/Casablanca",
+                    ),
+                ),
+                metrics = listOf(AggregationMetric.Count("count")),
+            )
+            dayBackend.aggregate(QueryAdmission.Trusted.aggregate(dayQuery, schema)).toList()
+                .single()["day"].longValue().assert().isEqualTo(oct10Skewed)
         }
     }
 
