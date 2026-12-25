@@ -270,6 +270,44 @@ class ImportCoverageTest {
     }
 
     @Test
+    fun `a checkpoint left ahead of the clock checks to the end and saves no future coverage`() = runTest {
+        importer().importAll(order)
+        val ahead = START + 86_400_000L
+        now = START + 10_000L
+        // As an earlier version left it once its tail read a stream stamped a day ahead.
+        checkpoints.update {
+            it.with(order, AggregateCheckpoint(START, completed = true, tailedTo = ahead, tailedAt = now))
+        }
+        val missing = streams[2].copy(createTime = START + 5_000L)
+        source.add(missing)
+
+        coverage().check(order).also {
+            it.passed.assert().isFalse()
+            it.missing.assert().isEqualTo(1)
+            it.from.assert().isEqualTo(START - LOOKBACK)
+        }
+        checkpoints.load().coverageOf(order).assert().isNull()
+
+        // Once the stream is imported, a future coverage position left by an earlier compare is ignored too.
+        importer().tailOnce(order).imported.assert().isEqualTo(1)
+        checkpoints.update { it.with(order, CoverageCheckpoint(ahead)) }
+        val later = streams[3].copy(createTime = START + 4_500L)
+        source.add(later)
+        coverage().check(order).also {
+            it.passed.assert().isFalse()
+            it.missing.assert().isEqualTo(1)
+            it.from.assert().isEqualTo(START - LOOKBACK)
+        }
+        importer().tailOnce(order).imported.assert().isEqualTo(1)
+        coverage().check(order).also {
+            it.passed.assert().isTrue()
+            it.from.assert().isEqualTo(START - LOOKBACK)
+            it.to.assert().isEqualTo(START + 5_000L)
+        }
+        checkpoints.load().coverageOf(order).assert().isEqualTo(CoverageCheckpoint(START + 5_000L))
+    }
+
+    @Test
     fun `options refuse impossible values`() {
         assertThrows<IllegalArgumentException> { CoverageOptions(pageSize = 0) }
         assertThrows<IllegalArgumentException> { CoverageOptions(concurrency = 0) }
