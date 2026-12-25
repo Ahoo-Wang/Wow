@@ -115,4 +115,17 @@ class CoSecIdentityTest {
         // IDN-38: a forwarded identity whose sub is blank is malformed, answered 400 before the service's routes.
         assertThrows<IdentityFormatException> { IdentityCodec.decode(CoSecIdentity(" ").header()) }
     }
+
+    @Test
+    fun `CoSecIdentity validates attribute keys, values, commas, and CoSec's 1024-char claim limit`() {
+        assertThrows<IllegalArgumentException> { CoSecIdentity("alice", attributes = mapOf("" to listOf("a"))) }
+        assertThrows<IllegalArgumentException> { CoSecIdentity("alice", attributes = mapOf("k" to emptyList())) }
+        assertThrows<IllegalArgumentException> { CoSecIdentity("alice", attributes = mapOf("k" to listOf("   "))) }
+        assertThrows<IllegalArgumentException> { CoSecIdentity("alice", attributes = mapOf("k" to listOf("a,b"))) }
+        assertThrows<IllegalArgumentException> {
+            CoSecIdentity("alice", attributes = mapOf("k" to listOf("a".repeat(1025))))
+        }
+        val boundary = CoSecIdentity("alice", attributes = mapOf("k" to listOf("a".repeat(1024)))).header()
+        IdentityCodec.decode(boundary).claims["k"].assert().isEqualTo("a".repeat(1024))
+    }
 }

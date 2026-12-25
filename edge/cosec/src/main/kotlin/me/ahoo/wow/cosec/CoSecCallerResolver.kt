@@ -165,7 +165,7 @@ class CoSecCallerResolver(private val options: CoSecCallerOptions = CoSecCallerO
             claims: Map<String, List<String>>,
         ): Caller {
             val tenantId = tenantOf(rawTenant, options.defaultTenant)
-            val roles = rawRoles.mapNotNull { it.trim().ifEmpty { null } }.distinct().sorted()
+            val roles = rawRoles.distinct().sorted()
             val app = rawApp?.trim()?.ifEmpty { null }
             val space = rawSpace?.trim()?.ifEmpty { null }
             val tenantLevel = roles.any { it in options.tenantRoles }

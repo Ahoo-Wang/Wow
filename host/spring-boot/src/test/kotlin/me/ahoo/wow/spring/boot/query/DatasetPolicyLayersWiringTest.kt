@@ -112,9 +112,7 @@ import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.coRouter
 import tools.jackson.databind.node.ObjectNode
 import java.net.URI
-import java.nio.charset.StandardCharsets
-import java.time.Instant
-import java.util.Base64
+import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -163,26 +161,15 @@ class DatasetPolicyLayersWiringTest {
         subject: String,
         tenant: String = "t1",
         roles: List<String> = emptyList(),
-        attributes: Map<String, Any> = emptyMap(),
-        exp: Long = Instant.now().epochSecond + 300,
-    ): String {
-        val claims = attributes.mapValues { (_, value) ->
-            when (value) {
-                is Iterable<*> -> value.joinToString(",")
-                else -> value
-            }
-        }
-        val payload = linkedMapOf<String, Any>(
-            "v" to 1,
-            "sub" to subject,
-            "tenant" to tenant,
-            "roles" to roles,
-            "claims" to claims,
-            "auth" to mapOf("exp" to exp),
-        )
-        val json = WowJson.mapper.writeValueAsString(payload)
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray(StandardCharsets.UTF_8))
-    }
+        attributes: Map<String, List<String>> = emptyMap(),
+        ttl: Duration = Duration.ofMinutes(5),
+    ): String = CoSecIdentity(
+        subject = subject,
+        roles = roles,
+        tenant = tenant,
+        ttl = ttl,
+        attributes = attributes,
+    ).header()
 
     private fun wideDataset(
         crmMode: DatasetJoinAccessMode = DatasetJoinAccessMode.MASK_COLUMNS,

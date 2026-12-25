@@ -23,6 +23,7 @@ import me.ahoo.cosec.runtime.http.Headers
 import me.ahoo.cosec.runtime.http.HttpFacts
 import me.ahoo.cosec.runtime.identity.IdentityGate
 import me.ahoo.cosec.spi.identity.Identity
+import me.ahoo.cosec.spi.identity.IdentityFormatException
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessAttributes
@@ -46,6 +47,7 @@ import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.spi.access.AccessPredicateJson
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.springframework.http.MediaType
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest
 import org.springframework.mock.web.server.MockServerWebExchange
@@ -70,6 +72,21 @@ class CoSecIdentityCallerResolverTest {
 
     private fun encodeJson(json: String): String =
         Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray())
+
+    private fun fullPayload(
+        exp: Long = Instant.now().plusSeconds(300).epochSecond,
+        iat: Long = Instant.now().epochSecond,
+        tenant: String = "\"acme\"",
+        sub: String = "\"alice\"",
+        scope: String = """{"app":"","space":""}""",
+        roles: String = "[]",
+        auth: String = """{"method":"jwt","kind":"person","jti":"jti-1","exp":$exp}""",
+        rid: String = "\"rid-1\"",
+        extra: String = "",
+    ): String {
+        val tail = if (extra.isEmpty()) "" else ",$extra"
+        return """{"v":1,"tenant":$tenant,"sub":$sub,"scope":$scope,"roles":$roles,"auth":$auth,"iat":$iat,"rid":$rid$tail}"""
+    }
 
     private fun requestWith(header: String?): ServerRequest {
         val builder = MockServerHttpRequest.post("/wow/internal/access/resolve")
@@ -128,6 +145,16 @@ class CoSecIdentityCallerResolverTest {
         bob.scope.ownerId.assert().isNull()
         bob.crossScope.assert().isFalse()
 
+        // Role identifiers are matched verbatim without trimming.
+        val paddedRole = CoSecIdentity(
+            subject = "bob",
+            roles = listOf(" tenant-admin "),
+            tenant = CoSecIdentity.DEFAULT_TENANT,
+        ).header()
+        val ownerCaller = resolver.resolve(requestWith(paddedRole))!!
+        ownerCaller.scope.ownerId.assert().isEqualTo("bob")
+        ownerCaller.roles.assert().containsExactly(" tenant-admin ")
+
         val platformOps = CoSecIdentity(
             subject = "ops",
             roles = listOf("platform-ops"),
@@ -179,6 +206,11 @@ class CoSecIdentityCallerResolverTest {
                     "tier" to 3L,
                     "active" to true,
                     "ratio" to 1.5,
+                    "largeDecimal" to 1.0E10,
+                    "smallDecimal" to 0.000010,
+                    "preciseDecimal" to 123456789.125,
+                    "blankString" to "   ",
+                    " " to "blank-key",
                     Caller.ROLES to "ignored-role",
                     Caller.APP to "ignored-app",
                 ),
@@ -225,12 +257,25 @@ class CoSecIdentityCallerResolverTest {
             val fromGate = callerThroughCoSecGate(gate, contextResolver, encoded)
             fromHeader.assert().isEqualTo(fromGate)
         }
+
+        // Non-canonical JSON decimal spellings match CoSec's Double representation identically.
+        val rawDecimals = encodeJson(
+            fullPayload(
+                exp = now.plusSeconds(600).epochSecond,
+                iat = now.epochSecond,
+                extra = """"claims":{"a":1.0E+10,"b":0.000010,"c":123456789.125}""",
+            ),
+        )
+        val fromRaw = identityResolver.parseHeader(rawDecimals)!!
+        fromRaw.assert().isEqualTo(callerThroughCoSecGate(gate, contextResolver, rawDecimals))
+        fromRaw.attributes["a"].assert().containsExactly("1.0E10")
+        fromRaw.attributes["b"].assert().containsExactly("1.0E-5")
+        fromRaw.attributes["c"].assert().containsExactly("1.23456789125E8")
     }
 
     @Test
-    fun `missing, malformed, wrong-version, blank-subject or expired CoSec-Identity fails closed as null`() = runTest {
+    fun `missing, expired, duplicate, or invalid base64 headers fail closed as null`() = runTest {
         val now = Instant.now()
-        val exp = now.plusSeconds(300).epochSecond
         val futureClock = Clock.fixed(now.plusSeconds(600), ZoneOffset.UTC)
         val resolver = CoSecIdentityCallerResolver()
 
@@ -240,46 +285,109 @@ class CoSecIdentityCallerResolverTest {
         resolver.resolve(requestWith("!!!not-base64!!!")).assert().isNull()
         resolver.resolve(requestWith(encodeJson("not-json"))).assert().isNull()
         resolver.parseHeader(encodeJson("   ")).assert().isNull()
-
-        val wrongVersion = encodeJson("""{"v":2,"tenant":"acme","sub":"alice","auth":{"exp":$exp}}""")
-        resolver.resolve(requestWith(wrongVersion)).assert().isNull()
-
-        val blankSubject = encodeJson("""{"v":1,"tenant":"acme","sub":"  ","auth":{"exp":$exp}}""")
-        resolver.resolve(requestWith(blankSubject)).assert().isNull()
-
-        val missingExp = encodeJson("""{"v":1,"tenant":"acme","sub":"alice","auth":{}}""")
-        resolver.resolve(requestWith(missingExp)).assert().isNull()
+        resolver.resolve(requestWith(encodeJson("[]"))).assert().isNull()
 
         val shortLived = CoSecIdentity("alice", ttl = Duration.ofMinutes(1)).header()
         CoSecIdentityCallerResolver(clock = futureClock).resolve(requestWith(shortLived)).assert().isNull()
 
-        // Non-object JSON and non-integral version are refused cleanly.
-        resolver.resolve(requestWith(encodeJson("[]"))).assert().isNull()
-        val stringVersion = encodeJson("""{"v":"1","tenant":"acme","sub":"alice","auth":{"exp":$exp}}""")
-        resolver.resolve(requestWith(stringVersion)).assert().isNull()
+        val validHeader = CoSecIdentity("alice", ttl = Duration.ofMinutes(5)).header()
+        val duplicateRequest = ServerRequest.create(
+            MockServerWebExchange.from(
+                MockServerHttpRequest.post("/wow/internal/access/resolve")
+                    .header(CoSecIdentity.HEADER, validHeader)
+                    .header(CoSecIdentity.HEADER, validHeader)
+                    .build(),
+            ),
+            emptyList(),
+        )
+        resolver.resolve(duplicateRequest).assert().isNull()
     }
+
+    private fun refusedPayloads(exp: Long, iat: Long): List<String> = listOf(
+        // Version defects.
+        """{"tenant":"acme","sub":"alice","scope":{"app":"","space":""},"roles":[],"auth":{"method":"jwt","jti":"j","exp":$exp},"iat":$iat,"rid":"r"}""",
+        fullPayload(exp, iat).replace("\"v\":1", "\"v\":2"),
+        fullPayload(exp, iat).replace("\"v\":1", "\"v\":\"1\""),
+        // Tenant defects.
+        """{"v":1,"sub":"alice","scope":{"app":"","space":""},"roles":[],"auth":{"method":"jwt","jti":"j","exp":$exp},"iat":$iat,"rid":"r"}""",
+        fullPayload(exp, iat, tenant = "\"\""),
+        fullPayload(exp, iat, tenant = "\"   \""),
+        fullPayload(exp, iat, tenant = "null"),
+        fullPayload(exp, iat, tenant = "123"),
+        // Subject defects (including unpaired surrogates).
+        fullPayload(exp, iat, sub = "\"  \""),
+        fullPayload(exp, iat, sub = "123"),
+        fullPayload(exp, iat, sub = "\"bad\\uD800\""),
+        fullPayload(exp, iat, sub = "\"bad\\uDC00\""),
+        fullPayload(exp, iat, sub = "\"bad\\uD800x\""),
+        // Scope defects.
+        """{"v":1,"tenant":"acme","sub":"alice","roles":[],"auth":{"method":"jwt","jti":"j","exp":$exp},"iat":$iat,"rid":"r"}""",
+        fullPayload(exp, iat, scope = "\"bad\""),
+        fullPayload(exp, iat, scope = """{"space":""}"""),
+        fullPayload(exp, iat, scope = """{"app":""}"""),
+        fullPayload(exp, iat, scope = """{"app":1,"space":""}"""),
+        fullPayload(exp, iat, scope = """{"app":"","space":true}"""),
+        // Roles defects (missing, non-array, non-string, empty, duplicate).
+        """{"v":1,"tenant":"acme","sub":"alice","scope":{"app":"","space":""},"auth":{"method":"jwt","jti":"j","exp":$exp},"iat":$iat,"rid":"r"}""",
+        fullPayload(exp, iat, roles = "\"viewer\""),
+        fullPayload(exp, iat, roles = """["viewer",123]"""),
+        fullPayload(exp, iat, roles = """[""]"""),
+        fullPayload(exp, iat, roles = """["viewer","viewer"]"""),
+        // Auth defects.
+        fullPayload(exp, iat, auth = "\"bad\""),
+        fullPayload(exp, iat, auth = """{"jti":"j","exp":$exp}"""),
+        fullPayload(exp, iat, auth = """{"method":"","jti":"j","exp":$exp}"""),
+        fullPayload(exp, iat, auth = """{"method":"jwt","exp":$exp}"""),
+        fullPayload(exp, iat, auth = """{"method":"jwt","jti":"","exp":$exp}"""),
+        fullPayload(exp, iat, auth = """{"method":"jwt","jti":"j"}"""),
+        fullPayload(exp, iat, auth = """{"method":"jwt","jti":"j","exp":"$exp"}"""),
+        fullPayload(exp, iat, auth = """{"method":"jwt","jti":"j","exp":99999999999999999999999}"""),
+        fullPayload(exp, iat, auth = """{"method":"jwt","jti":"j","exp":${Long.MAX_VALUE}}"""),
+        fullPayload(exp, iat, auth = """{"method":"jwt","jti":"j","exp":253402300800}"""),
+        fullPayload(exp, iat, auth = """{"method":"jwt","jti":"j","exp":-1}"""),
+        // iat and rid defects.
+        """{"v":1,"tenant":"acme","sub":"alice","scope":{"app":"","space":""},"roles":[],"auth":{"method":"jwt","jti":"j","exp":$exp},"rid":"r"}""",
+        fullPayload(exp, iat = 253402300800L),
+        """{"v":1,"tenant":"acme","sub":"alice","scope":{"app":"","space":""},"roles":[],"auth":{"method":"jwt","jti":"j","exp":$exp},"iat":$iat}""",
+        fullPayload(exp, iat, rid = "\"  \""),
+        // Claims defects.
+        fullPayload(exp, iat, extra = """"claims":[]"""),
+        fullPayload(exp, iat, extra = """"claims":null"""),
+        fullPayload(exp, iat, extra = """"claims":{"":"x"}"""),
+        fullPayload(exp, iat, extra = """"claims":{"tags":["a","b"]}"""),
+        fullPayload(exp, iat, extra = """"claims":{"nested":{"k":1}}"""),
+        fullPayload(exp, iat, extra = """"claims":{"empty":null}"""),
+        fullPayload(exp, iat, extra = """"claims":{"long":"${"x".repeat(1025)}"}"""),
+        fullPayload(exp, iat, extra = """"claims":{"big":99999999999999999999999}"""),
+        fullPayload(exp, iat, extra = """"claims":{"inf":1e400}"""),
+        // Duplicate JSON keys.
+        """{"v":1,"tenant":"acme","tenant":"(0)","sub":"alice","scope":{"app":"","space":""},"roles":[],"auth":{"method":"jwt","jti":"j","exp":$exp},"iat":$iat,"rid":"r"}""",
+    )
 
     @Test
-    fun `an identity missing or carrying a malformed tenant is refused`() = runTest {
-        val exp = Instant.now().plusSeconds(300).epochSecond
-        val resolver = CoSecIdentityCallerResolver(CoSecCallerOptions(defaultTenant = "home"))
+    fun `an identity missing a required member or carrying a malformed member is refused in parity with CoSec`() =
+        runTest {
+            val now = Instant.parse("2026-12-25T12:00:00Z")
+            val exp = now.plusSeconds(600).epochSecond
+            val iat = now.epochSecond
+            val resolver = CoSecIdentityCallerResolver(clock = Clock.fixed(now, ZoneOffset.UTC))
 
-        listOf(
-            """{"v":1,"sub":"alice","auth":{"exp":$exp}}""",
-            """{"v":1,"tenant":"","sub":"alice","auth":{"exp":$exp}}""",
-            """{"v":1,"tenant":"   ","sub":"alice","auth":{"exp":$exp}}""",
-            """{"v":1,"tenant":null,"sub":"alice","auth":{"exp":$exp}}""",
-            """{"v":1,"tenant":123,"sub":"alice","auth":{"exp":$exp}}""",
-            """{"v":1,"tenant":true,"sub":"alice","auth":{"exp":$exp}}""",
-            """{"v":1,"tenant":[],"sub":"alice","auth":{"exp":$exp}}""",
-            """{"v":1,"tenant":{},"sub":"alice","auth":{"exp":$exp}}""",
-        ).forEach { json ->
-            resolver.parseHeader(encodeJson(json)).assert().describedAs(json).isNull()
+            for (json in refusedPayloads(exp, iat)) {
+                val encoded = encodeJson(json)
+                assertThrows<IdentityFormatException> { IdentityCodec.decode(encoded) }
+                resolver.parseHeader(encoded).assert().describedAs(json).isNull()
+            }
+
+            // Overflowing version integer fails both CoSec and this resolver.
+            val overflowVersion = encodeJson(fullPayload(exp, iat).replace("\"v\":1", "\"v\":999999999999999999999"))
+            runCatching { IdentityCodec.decode(overflowVersion) }.isFailure.assert().isTrue()
+            resolver.parseHeader(overflowVersion).assert().isNull()
+
+            // A valid surrogate pair in an identifier is accepted.
+            val validSurrogate = encodeJson(fullPayload(exp, iat, sub = "\"alice-\\uD83D\\uDE00\""))
+            IdentityCodec.decode(validSurrogate).subject.assert().isEqualTo("alice-\uD83D\uDE00")
+            resolver.parseHeader(validSurrogate)!!.subject.assert().isEqualTo("alice-\uD83D\uDE00")
         }
-
-        val defaultTenant = encodeJson("""{"v":1,"tenant":"(0)","sub":"alice","auth":{"exp":$exp}}""")
-        resolver.parseHeader(defaultTenant)!!.tenantId.assert().isEqualTo("home")
-    }
 
     @Test
     fun `an identity naming a critical extension this resolver does not handle or omitting a listed member is refused`() =
@@ -287,141 +395,98 @@ class CoSecIdentityCallerResolverTest {
             val exp = Instant.now().plusSeconds(300).epochSecond
             val resolver = CoSecIdentityCallerResolver()
 
-            val emptyCrit = encodeJson("""{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":$exp},"crit":[]}""")
+            val emptyCrit = encodeJson(fullPayload(exp, extra = """"crit":[]"""))
             resolver.parseHeader(emptyCrit)!!.subject.assert().isEqualTo("alice")
 
             val handledCrit = encodeJson(
-                """{
-                    "v":1,
-                    "tenant":"acme",
-                    "sub":"alice",
-                    "scope":{"app":"shop","space":"east"},
-                    "roles":["viewer"],
-                    "auth":{"exp":$exp},
-                    "claims":{"region":"east"},
-                    "crit":["tenant","scope.app","claims","auth.exp"]
-                }""",
+                fullPayload(
+                    exp = exp,
+                    scope = """{"app":"shop","space":"east"}""",
+                    roles = """["viewer"]""",
+                    extra = """"claims":{"region":"east"},"crit":["tenant","scope.app","claims","auth.exp"]""",
+                ),
             )
             val caller = resolver.parseHeader(handledCrit)!!
             caller.tenantId.assert().isEqualTo("acme")
             caller.app.assert().isEqualTo("shop")
             caller.attributes["region"].assert().containsExactly("east")
 
-            val tooManyCrit = (1..17).joinToString(",") { "\"ext_$it\"" }
             listOf(
                 // Unknown critical extension.
-                """{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":$exp},"x_ext":true,"crit":["x_ext"]}""",
+                fullPayload(exp, extra = """"x_ext":true,"crit":["x_ext"]"""),
                 // CoSec members this resolver does not read or enforce.
-                """{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":$exp,"capped":true},"crit":["auth.capped"]}""",
-                """{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":$exp},"memberships":{"spaces":{},"attachments":[]},"crit":["memberships"]}""",
-                // Known member named in crit but absent from the payload.
-                """{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":$exp},"crit":["claims"]}""",
-                """{"v":1,"tenant":"acme","sub":"alice","scope":{"app":"shop"},"auth":{"exp":$exp},"crit":["scope.space"]}""",
-                """{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":$exp},"crit":["scope.app"]}""",
-                // Malformed crit shapes, invalid paths, duplicates, and > 16 entries.
-                """{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":$exp},"crit":null}""",
-                """{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":$exp},"crit":"tenant"}""",
-                """{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":$exp},"crit":[123]}""",
-                """{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":$exp},"crit":["BAD"]}""",
-                """{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":$exp},"crit":["tenant","tenant"]}""",
-                """{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":$exp},"crit":[$tooManyCrit]}""",
-            ).forEach { json ->
-                resolver.parseHeader(encodeJson(json)).assert().describedAs(json).isNull()
-            }
-        }
-
-    @Test
-    fun `oversized integral version or exp, malformed framing or members, and duplicate headers fail closed as null`() =
-        runTest {
-            val now = Instant.now()
-            val exp = now.plusSeconds(300).epochSecond
-            val resolver = CoSecIdentityCallerResolver()
-
-            val overflowVersion = encodeJson(
-                """{"v":999999999999999999999,"tenant":"acme","sub":"alice","auth":{"exp":$exp}}""",
-            )
-            resolver.resolve(requestWith(overflowVersion)).assert().isNull()
-
-            val overflowExp = encodeJson(
-                """{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":99999999999999999999999}}""",
-            )
-            resolver.resolve(requestWith(overflowExp)).assert().isNull()
-
-            val missingVersion = encodeJson("""{"tenant":"acme","sub":"alice","auth":{"exp":$exp}}""")
-            resolver.resolve(requestWith(missingVersion)).assert().isNull()
-
-            val nonIntegralExp = encodeJson("""{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":"$exp"}}""")
-            resolver.resolve(requestWith(nonIntegralExp)).assert().isNull()
-
-            // Padded base64url, oversize headers, duplicate JSON keys, and wrong-typed members are refused.
-            val padded = Base64.getUrlEncoder().encodeToString(
-                """{"v":1,"tenant":"acme","sub":"ali","auth":{"exp":$exp}}""".toByteArray(),
-            )
-            padded.endsWith('=').assert().isTrue()
-            resolver.parseHeader(padded).assert().isNull()
-
-            val oversize = "a".repeat(8193)
-            resolver.parseHeader(oversize).assert().isNull()
-
-            listOf(
-                """{"v":1,"tenant":"acme","tenant":"(0)","sub":"alice","auth":{"exp":$exp}}""",
-                """{"v":1,"tenant":"acme","sub":"alice","auth":"bad"}""",
-                """{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":$exp},"scope":"bad"}""",
-                """{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":$exp},"scope":{"app":1}}""",
-                """{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":$exp},"scope":{"space":true}}""",
-                """{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":$exp},"roles":"viewer"}""",
-                """{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":$exp},"claims":[]}""",
-                """{"v":1,"tenant":"acme","sub":"alice","auth":{"exp":$exp},"claims":null}""",
-            ).forEach { json ->
-                resolver.parseHeader(encodeJson(json)).assert().describedAs(json).isNull()
-            }
-
-            val validHeader = CoSecIdentity("alice", ttl = Duration.ofMinutes(5)).header()
-            val duplicateRequest = ServerRequest.create(
-                MockServerWebExchange.from(
-                    MockServerHttpRequest.post("/wow/internal/access/resolve")
-                        .header(CoSecIdentity.HEADER, validHeader)
-                        .header(CoSecIdentity.HEADER, validHeader)
-                        .build(),
+                fullPayload(
+                    exp,
+                    auth = """{"method":"jwt","kind":"person","jti":"j","exp":$exp,"capped":true}""",
+                    extra = """"crit":["auth.capped"]""",
                 ),
-                emptyList(),
-            )
-            resolver.resolve(duplicateRequest).assert().isNull()
+                fullPayload(exp, extra = """"memberships":{"spaces":{},"attachments":[]},"crit":["memberships"]"""),
+                // Handled member named in crit but absent from the payload.
+                fullPayload(exp, extra = """"crit":["claims"]"""),
+                // Malformed crit shapes, invalid entries, and duplicates.
+                fullPayload(exp, extra = """"crit":null"""),
+                fullPayload(exp, extra = """"crit":"tenant""""),
+                fullPayload(exp, extra = """"crit":[123]"""),
+                fullPayload(exp, extra = """"crit":["BAD"]"""),
+                fullPayload(exp, extra = """"crit":["tenant","tenant"]"""),
+            ).forEach { json ->
+                resolver.parseHeader(encodeJson(json)).assert().describedAs(json).isNull()
+            }
         }
 
     @Test
-    fun `parses published claims member while ignoring non-published attributes member, blank keys and nested objects`() =
+    fun `padded base64url and valid headers past 8192 characters are refused while valid headers under 8192 pass`() =
         runTest {
             val exp = Instant.now().plusSeconds(300).epochSecond
-            val raw = encodeJson(
-                """{
-                    "v":1,
-                    "tenant":"acme",
-                    "sub":"carol",
-                    "roles":["viewer", 123, " "],
-                    "auth":{"exp":$exp},
-                    "attributes":{"legacy":["ignored"]},
-                    "claims":{
-                        "depts":"sales, , ops , sales",
-                        "tier":3,
-                        "tags":["a", null, {"nested":1}, ["inner"], "b", " "],
-                        "nested":{"ignored":true},
-                        "empty":null,
-                        " ":"blank-key"
-                    }
-                }""",
-            )
-            val caller = CoSecIdentityCallerResolver().parseHeader(raw)!!
-            caller.tenantId.assert().isEqualTo("acme")
-            caller.roles.assert().containsExactly("viewer")
-            caller.attributes["depts"].assert().containsExactly("sales", "ops")
-            caller.attributes["tier"].assert().containsExactly("3")
-            caller.attributes["tags"].assert().containsExactly("a", "b")
-            caller.attributes.containsKey("legacy").assert().isFalse()
-            caller.attributes.containsKey("nested").assert().isFalse()
-            caller.attributes.containsKey("empty").assert().isFalse()
-            caller.attributes.containsKey(" ").assert().isFalse()
+            val resolver = CoSecIdentityCallerResolver()
+
+            // Padded base64url is refused in parity with CoSec.
+            val rawJson = fullPayload(exp, sub = "\"al\"").toByteArray()
+            val paddedJson = if (rawJson.size % 3 == 0) rawJson + ' '.code.toByte() else rawJson
+            val padded = Base64.getUrlEncoder().encodeToString(paddedJson)
+            padded.endsWith('=').assert().isTrue()
+            assertThrows<IdentityFormatException> { IdentityCodec.decode(padded) }
+            resolver.parseHeader(padded).assert().isNull()
+
+            // Valid unpadded base64url headers just under and just over the 8192-character limit.
+            fun sizedHeader(claimCount: Int, lastLength: Int): String {
+                val entries = (1 until claimCount).map { i -> "\"c$i\":\"${"a".repeat(1000)}\"" } +
+                    "\"c$claimCount\":\"${"a".repeat(lastLength)}\""
+                return encodeJson(fullPayload(exp, extra = """"claims":{${entries.joinToString(",")}}"""))
+            }
+
+            val underLimit = sizedHeader(claimCount = 6, lastLength = 900)
+            (underLimit.length in 8100..8192).assert().isTrue()
+            IdentityCodec.decode(underLimit).subject.assert().isEqualTo("alice")
+            resolver.parseHeader(underLimit)!!.subject.assert().isEqualTo("alice")
+
+            val overLimit = sizedHeader(claimCount = 6, lastLength = 980)
+            (overLimit.length > 8192).assert().isTrue()
+            // Confirm overLimit is valid base64url JSON that fails strictly due to the size limit.
+            Base64.getUrlDecoder().decode(overLimit).isNotEmpty().assert().isTrue()
+            assertThrows<IdentityFormatException> { IdentityCodec.decode(overLimit) }
+            resolver.parseHeader(overLimit).assert().isNull()
         }
+
+    @Test
+    fun `reads published claims member while ignoring non-published attributes member`() = runTest {
+        val exp = Instant.now().plusSeconds(300).epochSecond
+        val raw = encodeJson(
+            fullPayload(
+                exp = exp,
+                sub = "\"carol\"",
+                roles = """["viewer"]""",
+                extra = """"attributes":{"legacy":["ignored"]},"claims":{"depts":"sales, , ops , sales","tier":3," ":"blank-key"}""",
+            ),
+        )
+        val caller = CoSecIdentityCallerResolver().parseHeader(raw)!!
+        caller.tenantId.assert().isEqualTo("acme")
+        caller.roles.assert().containsExactly("viewer")
+        caller.attributes["depts"].assert().containsExactly("sales", "ops")
+        caller.attributes["tier"].assert().containsExactly("3")
+        caller.attributes.containsKey("legacy").assert().isFalse()
+        caller.attributes.containsKey(" ").assert().isFalse()
+    }
 
     @Test
     fun `accessResolveRoutes with CoSecIdentityCallerResolver preserves roles and claims end-to-end`() {
