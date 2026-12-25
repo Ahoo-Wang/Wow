@@ -204,7 +204,7 @@ Every rejection is a [`ViewStoreError`](../../reference/typescript/wow-view-engi
 | `CONFLICT` | `wow.aggregate.version-mismatch`, `wow.command.request-id-reused`; 409, 412 | Someone wrote first |
 | `NOT_FOUND` | `wow.aggregate.not-found`, `wow.aggregate.deleted`; 404, 410 | The view is gone, or is not the caller's to see |
 | `FORBIDDEN` | `wow.auth.*`, `wow.aggregate.forbidden`, a read-only system view; 401, 403 | Not this caller's to change |
-| `INVALID` | The view store's validation, a missing application; 400, 422; a decision of the service that threw, a 500 | The request is wrong as built, or the service cannot carry it out |
+| `INVALID` | The view store's validation, a missing application, a request `wow-client` refused before sending (`WowRequestError`); 400, 422; a decision of the service that threw, a 500 | The request is wrong as built, or the service cannot carry it out |
 | `UNAVAILABLE` | A retryable problem (unless it settles the command), a timeout, no answer | Unknown outcome: a retry with the same request id is safe |
 | `UNSUPPORTED` | A 404 with no error code of the service's; a gateway's own is none | The server offers no view store |
 

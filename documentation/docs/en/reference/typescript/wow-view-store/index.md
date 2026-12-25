@@ -133,8 +133,8 @@ Every rejection is the engine's `ViewStoreError`, read by the problem's code, an
 | `wow.aggregate.version-mismatch`, `wow.command.request-id-reused`; a rejection without a problem; without a known code, 409 and 412 | `CONFLICT` |
 | `wow.aggregate.not-found`, `wow.aggregate.deleted`, `wow.query.not-found`, `view-store.not-found`; without a known code, 404 with another code of the service's, and 410 | `NOT_FOUND` |
 | `wow.auth.unauthenticated`, `wow.auth.forbidden`, `wow.aggregate.forbidden`, `view-store.system-view-read-only`; without a known code, 401 and 403 | `FORBIDDEN` |
-| `view-store.invalid`, `view-store.app-required`, `view-store.owner-required`, `view-store.referenced-by-shared-dashboard`, `wow.aggregate.exists`, `wow.command.malformed`, `wow.command.invalid`, `wow.command.unhandled`, `wow.wait.invalid`, `wow.query.malformed`, `wow.query.invalid`; without a known code, 400 and 422 | `INVALID` |
-| Any other problem the service says may be retried (its `retry` is not `none`); without a known code, any other status; no answer at all | `UNAVAILABLE` |
+| `view-store.invalid`, `view-store.app-required`, `view-store.owner-required`, `view-store.referenced-by-shared-dashboard`, `wow.aggregate.exists`, `wow.command.malformed`, `wow.command.invalid`, `wow.command.unhandled`, `wow.wait.invalid`, `wow.query.malformed`, `wow.query.invalid`; without a known code, 400 and 422; a request `wow-client` refused before sending (`WowRequestError`) | `INVALID` |
+| Any other problem the service says may be retried (its `retry` is not `none`); without a known code, any other status; no answer at all (other than a pre-send `WowRequestError`) | `UNAVAILABLE` |
 | `404` without a code of the service's, a gateway's own `code` included: a route the service does not serve | `UNSUPPORTED` |
 
 Every `ViewStoreError` keeps what it was read from: the request's failure as `cause` and the problem's code as `detail.code`, so a host tells `view-store.app-required` from `view-store.invalid`, both `INVALID`.

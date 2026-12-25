@@ -12,6 +12,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
+import { WowRequestError } from '@ahoo-wang/wow-client';
 import { WowDatasetWordings } from '../src/index.js';
 import {
   actingAs,
@@ -253,5 +254,29 @@ describe('the V10 WowDatasetWordings', () => {
       name: 'ViewStoreError',
       code: 'UNAVAILABLE',
     });
+  });
+
+  it('refuses a bad requestId as INVALID and undecided without sending a request (#11178)', async () => {
+    const fake = installFake();
+    const writer = new WowDatasetWordings({ fetcher: actingAs(WRITER) });
+    for (const run of [
+      () =>
+        writer.set('sales.orders', { title: 'Orders' }, '0', {
+          requestId: ' r-1',
+        }),
+      () => writer.clear('sales.orders', '0', { requestId: ' r-1' }),
+    ]) {
+      const error = await run().catch((thrown: unknown) => thrown);
+      expect(error).toMatchObject({
+        name: 'ViewStoreError',
+        code: 'INVALID',
+        undecided: true,
+      });
+      expect((error as { cause: unknown }).cause).toBeInstanceOf(
+        WowRequestError,
+      );
+      expect((error as { reachable?: boolean }).reachable).toBeUndefined();
+    }
+    expect(fake.requests).toEqual([]);
   });
 });

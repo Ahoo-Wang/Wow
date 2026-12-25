@@ -14,6 +14,7 @@
 import {
   FrameworkErrorCodes,
   CommandRejectedError,
+  isWowRequestError,
   mayHaveCommitted,
   settlesCommand,
   toWowProblemError,
@@ -87,11 +88,16 @@ export class Failure {
   /**
    * This failure of a write that one attempt sent once more, after `before`:
    * what had settled the write there holds, unless this answer says the new
-   * send may have committed (#10749, #10972).
+   * send may have committed (#10749, #10972). A pre-send `WowRequestError`
+   * sent nothing either, so a prior settled refusal still holds (#11178).
    */
   after(before: Failure | undefined): Failure {
     const answer = this.rejection ?? this.problem;
-    if (answer === undefined || mayHaveCommitted(answer)) return this;
+    if (
+      !isWowRequestError(this.cause) &&
+      (answer === undefined || mayHaveCommitted(answer))
+    )
+      return this;
     const settled =
       before !== undefined &&
       (before.settled || settlesCommand(before.rejection ?? before.problem));
@@ -112,12 +118,15 @@ export class Failure {
    * `UNAVAILABLE` whatever its status, unless it settles the command. A
    * `404` without a code of the service's is a route the server does not
    * serve, whatever code a gateway gives it: no view store there (or, on the
-   * memory backend, no snapshot query), so `UNSUPPORTED`. No answer at all is
+   * memory backend, no snapshot query), so `UNSUPPORTED`. A request
+   * `wow-client` refused before sending (`WowRequestError`) is `INVALID`:
+   * nothing went out (#11178). Any other failure without an answer is
    * `UNAVAILABLE`: the outcome is unknown, and a retry under the same request
    * id is safe, since the server deduplicates it.
    */
   get code(): ViewStoreErrorCode {
     if (mayHaveCommitted(this.rejection ?? this.problem)) return 'UNAVAILABLE';
+    if (isWowRequestError(this.cause)) return 'INVALID';
     const code = this.problemCode;
     const known =
       code !== undefined && Object.prototype.hasOwnProperty.call(CODES, code)
@@ -170,6 +179,7 @@ export class Failure {
   get message(): string {
     if (this.problem) return this.problem.message;
     if (this.rejection) return this.rejection.message;
+    if (isWowRequestError(this.cause)) return this.cause.message;
     return `The view store could not be reached: ${reasonOf(this.cause)}`;
   }
 
@@ -184,12 +194,13 @@ export class Failure {
    * host tells `view-store.app-required` from `view-store.invalid` by it),
    * for `UNAVAILABLE` whether the server answered (`reachable`), and whether
    * it says nothing of an earlier attempt of the write (`undecided`): for a
-   * refusal as wow-client's `settlesCommand` tells, a gateway's, the door's
-   * and one at admission; for `UNAVAILABLE` an answer that committed nothing
-   * itself (`mayHaveCommitted`), a busy or closing node's, a store's out of
-   * reach. Where an answer before it, to the same attempt, had settled the
-   * write, a refusal says nothing more of it, and an `UNAVAILABLE` that
-   * committed nothing says so with `false`.
+   * refusal as wow-client's `settlesCommand` tells, a gateway's, the door's,
+   * one at admission, or a pre-send `WowRequestError` (nothing went out); for
+   * `UNAVAILABLE` an answer that committed nothing itself (`mayHaveCommitted`),
+   * a busy or closing node's, a store's out of reach. Where an answer before
+   * it, to the same attempt, had settled the write, a refusal says nothing
+   * more of it, and an `UNAVAILABLE` that committed nothing says so with
+   * `false`.
    */
   held(): {
     cause: unknown;
@@ -250,8 +261,9 @@ export function boardTitles(
 
 /**
  * Runs one of the port's methods, so that everything it rejects with is a
- * `ViewStoreError`: a failed request as its code says, anything else — a
- * body that did not parse — as `UNAVAILABLE`, the outcome unknown.
+ * `ViewStoreError`: a failed request as its code says, a pre-send
+ * `WowRequestError` as `INVALID`, anything else — a body that did not parse —
+ * as `UNAVAILABLE`, the outcome unknown.
  */
 export async function guard<T>(run: () => Promise<T>): Promise<T> {
   try {
@@ -265,6 +277,7 @@ export async function guard<T>(run: () => Promise<T>): Promise<T> {
 function storeErrorOf(thrown: unknown): ViewStoreError {
   if (thrown instanceof Failure) return thrown.toStoreError();
   if (isViewStoreError(thrown)) return thrown;
+  if (isWowRequestError(thrown)) return new Failure(thrown).toStoreError();
   // A body that did not parse came back from something — a login wall's
   // page, a proxy's: answered, so not "could not be reached".
   return new ViewStoreError(

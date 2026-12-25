@@ -25,6 +25,7 @@ import {
   DevelopmentCallerHeaders,
   Stage,
   WowHeaders,
+  WowRequestError,
 } from '@ahoo-wang/wow-client';
 import { developmentCaller } from '@ahoo-wang/wow-client/testing';
 import {
@@ -635,6 +636,151 @@ describe('the V10 WowViewStore', () => {
         expect((await storeOf().list('boards')).items).toHaveLength(1);
       },
     );
+
+    it('stays unknown when reading back a landed write hits a WowRequestError (#11178)', async () => {
+      const fake = installFake();
+      const { engine, board, creates } = boardUnsaved(fake);
+      const real = fake.fetch;
+      let poisoned = false;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const response = await real(input, init);
+          if (poisoned || !String(input).endsWith('/create-view'))
+            return response;
+          poisoned = true;
+          const body = (await response.json()) as {
+            ref: { id: string; [key: string]: unknown };
+            [key: string]: unknown;
+          };
+          return new Response(
+            JSON.stringify({ ...body, ref: { ...body.ref, id: '\ud800' } }),
+            { headers: { 'Content-Type': 'application/json' } },
+          );
+        }),
+      );
+
+      const unread = await failedWrite(engine.save(board));
+      expect(unread.state.kind).toBe('unknown');
+      expect(unread.state).not.toHaveProperty('issue');
+
+      await engine.retryWrite(unread.handle);
+      expect(creates()).toHaveLength(2);
+      expect(new Set(creates()).size).toBe(1);
+      expect((await storeOf().list('boards')).items).toHaveLength(1);
+
+      // Direct store call verifies the exact ViewStoreError fields from readLanded.
+      poisoned = false;
+      const direct = await storeOf()
+        .create(
+          { definitionId: 'orders', title: 'Mine', scope: 'personal', config },
+          write(),
+        )
+        .catch((thrown: unknown) => thrown);
+      expect(direct).toMatchObject({
+        name: 'ViewStoreError',
+        code: 'UNAVAILABLE',
+      });
+      const cause = (direct as { cause: unknown }).cause;
+      expect(cause).toBeInstanceOf(WowRequestError);
+      expect((direct as { message: string }).message).toBe(
+        (cause as WowRequestError).message,
+      );
+      expect((direct as { undecided?: boolean }).undecided).toBeUndefined();
+      expect((direct as { reachable?: boolean }).reachable).toBeUndefined();
+    });
+  });
+
+  describe('pre-send request refusals (#11178)', () => {
+    it.each<[string, () => Promise<unknown>]>([
+      [
+        'a bad requestId',
+        () =>
+          storeOf().create(
+            {
+              definitionId: 'orders',
+              title: 'Mine',
+              scope: 'personal',
+              config,
+            },
+            write(' r-1'),
+          ),
+      ],
+      ['a lone-surrogate view id', () => storeOf().get('\ud800')],
+      [
+        'a non-serializable bigint in config',
+        () =>
+          storeOf().create(
+            {
+              definitionId: 'orders',
+              title: 'Mine',
+              scope: 'personal',
+              config: {
+                kind: 'record',
+                pageSize: 1n,
+              } as unknown as ViewConfig,
+            },
+            write(),
+          ),
+      ],
+      [
+        'a bad spaceHeader',
+        () =>
+          new WowViewStore({
+            fetcher: actingAs(ALICE),
+            spaceHeader: 'bad header',
+          }).list('orders'),
+      ],
+    ])(
+      'maps %s to INVALID and undecided without sending a request',
+      async (_label, run) => {
+        const fake = installFake();
+        const error = await run().catch((thrown: unknown) => thrown);
+        expect(fake.requests).toEqual([]);
+        expect(error).toMatchObject({
+          name: 'ViewStoreError',
+          code: 'INVALID',
+          undecided: true,
+        });
+        const cause = (error as { cause: unknown }).cause;
+        expect(cause).toBeInstanceOf(WowRequestError);
+        expect((error as { message: string }).message).toBe(
+          (cause as WowRequestError).message,
+        );
+        expect((error as { reachable?: boolean }).reachable).toBeUndefined();
+      },
+    );
+
+    it('rejects a save with view.write.invalid when newRequestId produces a bad id, letting the next save succeed', async () => {
+      const fake = installFake();
+      const definition = { id: 'boards', title: 'Boards', kind: 'dashboard' };
+      const ids = [' r-1', 'r-2'];
+      const engine = new ViewEngine({
+        resources: [{ definition } as ViewResource],
+        store: storeOf(),
+        newRequestId: () => ids.shift()!,
+      });
+      const board = engine.create('boards', {
+        title: 'Mine',
+        audience: 'personal',
+        config: emptyDashboardConfig(),
+      });
+
+      const rejected = await failedWrite(engine.save(board));
+      expect(rejected.state).toMatchObject({
+        kind: 'rejected',
+        issue: { code: 'view.write.invalid' },
+      });
+      expect(fake.requests).toEqual([]);
+
+      await engine.save(board);
+      const creates = fake.requests.filter(({ path }) =>
+        path.endsWith('/create-view'),
+      );
+      expect(creates).toHaveLength(1);
+      expect(creates[0].headers.get(WowHeaders.REQUEST_ID)).toBe('r-2');
+      expect((await storeOf().list('boards')).items).toHaveLength(1);
+    });
   });
 
   describe('stored system views', () => {
