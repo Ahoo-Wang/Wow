@@ -6,22 +6,22 @@ outline: deep
 
 # Call Wow from Other Services
 
-An application that is not a Wow service, such as a backend for a front end, an older service, a job written in another language or a partner's system, reaches a Wow service in one of four ways. Each way goes to one port of the service and calls it as one identity. This page says which way fits which caller, what each request carries, and what comes back. A Wow service calling another uses its own `CommandClient` instead: [Call Other Services](./calling-services).
+An application does not need to adopt the Wow runtime to integrate cleanly with a Wow service. Whether you are building a BFF, migrating a legacy backend, running a polyglot job, or integrating a partner system, you can choose from four clear entry paths—each bound to a single port and a single trust model. (For one Wow service calling another, use the host's `CommandClient`: [Call Other Services](./calling-services).)
 
 ## Choose the way in
 
-| Caller | Goes to | As |
+| Caller | Entry path | Identity |
 | --- | --- | --- |
-| Outside the platform: a browser, a mobile app, a partner | The gateway, then the service's public routes | The end user, whom the gateway authenticates; the service maps the identity the gateway asserts to its caller |
-| A JVM application of the platform | `WowClient`: in user mode the public routes, in service mode the internal port | User mode: the end user, by the credential it forwards. Service mode: the service it names, acting for the caller it sends as |
-| An application in another language | A client generated from the service's OpenAPI document, through the gateway | The end user, or the service account the gateway authenticates |
-| An application that reacts to what happened | The context's published streams on Kafka | Nobody: it reads, as a consumer group of its own, and sends no command |
+| External client (browser, mobile app, partner) | API gateway → public routes | End user authenticated by the gateway; service maps the asserted identity to a `Caller` |
+| Platform JVM application | `WowClient` (`user` mode → public routes; `service` mode → internal port) | `user` mode: end user via forwarded credential. `service` mode: named service acting for its caller |
+| Non-JVM application | Client generated from `GET /wow/openapi` (or TypeScript `wow-generator`), via gateway | End user or gateway-authenticated service account |
+| Reactive / downstream consumer | Context's published Kafka streams | None—reads as an independent consumer group without sending commands |
 
-The public port is reachable from the gateway alone, unless CoSec decides in the service itself, and the internal port from the platform's own services alone ([Secure a Deployment](../operate/security)). The internal port takes each caller at its word for the service it names, so only an application of the platform, deployed and reviewed as its services are, calls in service mode. Every other application goes through the gateway, as the end user it acts for.
+Keep the trust boundaries strict: the public port accepts traffic from the gateway (unless CoSec enforces authentication in-service), while the internal port is isolated to trusted platform services ([Secure a Deployment](../operate/security)). Because the internal port trusts the caller's declared service name, reserve `service` mode strictly for reviewed platform applications; everything else routes through the gateway as the end user.
 
 ## From the JVM
 
-`WowClient` sends command objects and reads states, as a Wow service's own clients do. It takes the peer's contract from the peer's `*-api` module, whose feature `contract` holds it: the application asks for it, `implementation("com.example:ordering-api:1.0.0") { capabilities { requireFeature("contract") } }`, or, with Maven, the module's jar of classifier `contract` beside it. Build it with where each context's service is, and its mode:
+`WowClient` provides the same typed `CommandClient` and `QueryApi` experience outside a Wow host. Depend on each peer's `*-api` `contract` feature—in Gradle, `implementation("com.example:ordering-api:1.0.0") { capabilities { requireFeature("contract") } }`, or in Maven, the companion `contract` classifier JAR—then construct the client in either mode:
 
 <!-- sample: fragment -->
 
@@ -44,25 +44,24 @@ val asService = WowClient.service(
 )
 ```
 
-`client.commands` is the same `CommandClient` a Wow service has, and `client.queries` the same `QueryApi`. In service mode the name goes in the `Wow-Service` header of each request, and the called service may list what that name may call (`wow.callers.<service>`).
-
-On a Spring Cloud registry the client finds the service's instances as `lb://<service>`, through Spring Cloud LoadBalancer ([Resolve `lb://`](../operate/spring-cloud#load-balancer)). An `EndpointResolver` of your own that looks instances up (in a registry, DNS or a sidecar) also overrides `reaches` to say which contexts it serves: a lookup of one of them that finds no instance then fails as `wow.peer.unavailable`, which the client retries, and not as a context with no URL, which is the code's mistake and is not retried.
+- **`client.commands` and `client.queries`:** Identical API to a Wow service's own beans. In `service` mode, each request carries `Wow-Service`, subject to the peer's `wow.callers.<service>` allow-list.
+- **Dynamic service discovery:** On Spring Cloud, pass `lb://<service>` endpoints resolved via Spring Cloud LoadBalancer ([Resolve `lb://`](../operate/spring-cloud#load-balancer)). If you implement a custom `EndpointResolver` (registry, DNS, or sidecar), also override `reaches` to declare the contexts it serves: an empty lookup then fails as retryable `wow.peer.unavailable` instead of an unretryable missing-URL configuration error.
 
 ## From other languages
 
-`GET /wow/openapi` serves the OpenAPI 3.1 document of a service's public routes, its internal commands left out ([OpenAPI and springdoc](./openapi)). Generate a client from it with the OpenAPI tool of the language, and point it at the gateway. A TypeScript application generates its client from the Manifest instead, with `wow-generator`, which keeps the wait plans and the query fields OpenAPI cannot describe ([Generated clients](./http#generated-clients)).
+`GET /wow/openapi` exposes the OpenAPI 3.1 specification for all public routes (internal commands omitted; see [OpenAPI and springdoc](./openapi)). Generate a client in your target language and point it at the gateway. For TypeScript, prefer `wow-generator` from the Manifest—it preserves typed wait plans and query fields that OpenAPI cannot express ([Generated clients](./http#generated-clients)).
 
 ## Send the headers
 
-A command is a `POST` of its JSON body to its route, `/<context>/<aggregate>/{id}/<command>`. The headers that make it safe to retry, and say how long to wait:
+Commands are JSON `POST` requests to `/<context>/<aggregate>/{id}/<command>`. Include these headers for idempotency, wait control, and optimistic concurrency:
 
-| Header | Send | Why |
+| Header | When to send | Purpose |
 | --- | --- | --- |
-| `Wow-Request-Id` | On every command, a new UUID for each command; the same one when you send it again | A retry with the same id is answered as done (`duplicate`), never decided twice |
-| `Wow-Wait` | When the default wait, `snapshot`, does not fit | How far the command goes before the answer: `accepted`, `committed`, `snapshot`, `queryable` (the store the aggregate's snapshot queries read has the commit), or a subscription it waits for (`handled(<processor>.<function>)`) |
-| `Wow-Wait-Timeout` | When the default 10 seconds does not fit | How long to wait, at most `wow.wait.max-timeout` |
-| `If-Match` | When the command must apply to the version you read | A command on another version is refused with 412 |
-| `Authorization` | What the gateway authenticates | The gateway turns it into the identity the service reads |
+| `Wow-Request-Id` | Every command (new UUID per logical command; same UUID on retry) | Guarantees idempotency: retries return the original result as `duplicate`, never deciding twice |
+| `Wow-Wait` | When default `snapshot` does not fit | Sets the wait target: `accepted`, `committed`, `snapshot`, `queryable`, or `handled(<processor>.<function>)` |
+| `Wow-Wait-Timeout` | When default `10s` does not fit | Caps wait duration (up to `wow.wait.max-timeout`) |
+| `If-Match` | When enforcing optimistic concurrency | Rejects with `412` if the aggregate version differs |
+| `Authorization` | Per gateway authentication scheme | Gateway verifies credentials and forwards caller identity |
 
 <!-- sample: fragment -->
 
@@ -76,41 +75,41 @@ curl -X POST https://gateway.example.com/bank/account/alice/deposit \
   -d '{"amount": 100}'
 ```
 
-A client that lost an answer sends the command again with the same `Wow-Request-Id`. A new id makes it another command, which runs again. A request id identifies the request: send a changed command under a new id, since a retry of the same command type under the same id is answered with the first outcome whatever its body (the body is not compared). [HTTP API](../reference/http#request-headers) lists every header; `WowClient` sends these itself.
+Reuse the same `Wow-Request-Id` after any lost response, and always generate a new id when changing a command's body (the server matches reused ids by command type without comparing bodies). See [HTTP API](../reference/http#request-headers) for all headers and [Retry and Idempotency](../reference/retry-and-idempotency) for full idempotency rules; `WowClient` manages these automatically.
 
 ## Read the answer
 
-A command that succeeded answers `200` with its result (`202` when its wait ends at `accepted`). Anything else is an `application/problem+json` problem whose `code` says what happened and whose `retry` says what a retry may do:
+A succeeded command returns `200` with its result (`202` when waiting only for `accepted`). Every other response is an `application/problem+json` problem carrying `code` and `retry`:
 
-| `retry` | Do |
+| `retry` | Action |
 | --- | --- |
-| `none` | Do not send it again as it is. Fix the request or tell the user only once you know the command was refused before it ran: `wow.subscription.parked` carries `none` too, at the default wait, and the command has already committed (at `HANDLED`) or is held behind an earlier command and may still run (at `COMMITTED`); sending a fixed copy under a new id carries it out twice ([what failed came after the command](./calling-services#when-what-failed-came-after-the-command)) |
-| `same-request` | Send it again with the same `Wow-Request-Id`, after `Retry-After` |
-| `new-request` | Send it again as a new request, after `Retry-After` |
+| `none` | Do not resend as-is. Before fixing and resending under a new id, verify the refusal occurred before commit: `wow.subscription.parked` carries `none` even though the command already committed (`HANDLED`) or is queued behind an earlier command (`COMMITTED`) ([what failed came after the command](./calling-services#when-what-failed-came-after-the-command)) |
+| `same-request` | Retry with the same `Wow-Request-Id` after `Retry-After` |
+| `new-request` | Retry as a new request after `Retry-After` |
 
-This holds for a command whose every answer arrived. After a lost answer, the answer to the retry may speak of the retry alone: only a `result` at `committed` whose `retry` is not `same-request`, or `wow.command.request-voided`, says what came of the first. Until then the command may have committed, and a corrected one under a new id would do it twice: ask for the aggregate's state first ([Retry safely](./http#retry-safely)). Even such a `result` leaves the command standing where it is `wow.subscription.parked`, which holds the command back, or where its `commandId` is not its `correlationId`: [what failed came after the command](./calling-services#when-what-failed-came-after-the-command).
+After a lost response, keep reusing the original `Wow-Request-Id` until an answer settles from command handling (`result` at `committed` with `retry != same-request`, or `wow.command.request-voided`)—never switch to a new id while the first attempt may have committed (check aggregate state first, and watch for `wow.subscription.parked` or `commandId != correlationId`). See [Retry and Idempotency](../reference/retry-and-idempotency) for the full settlement rules.
 
-The codes a caller meets most:
+Most common status and error codes:
 
-| Code | Status | Means |
+| Code | Status | Meaning |
 | --- | --- | --- |
-| `wow.command.invalid` | 400 | The command failed validation; `violations` names each field |
-| `wow.auth.unauthenticated`, `wow.auth.forbidden` | 401, 403 | No valid identity, or one that may not send the command |
-| `wow.aggregate.not-found` | 404 | No aggregate of that id |
-| A domain code, such as `bank.account.insufficient-balance` | 422 by default | The aggregate rejected the command; the code is the domain's contract |
-| `wow.aggregate.version-mismatch` | 409, 412 with `If-Match` | The aggregate is not at the version the command expects |
-| `wow.command.busy` | 429 | Too many commands waiting; retry later with the same request id |
-| `wow.node.closing`, `wow.storage.unavailable` | 503 | A node shutting down, a store out of reach; retry with the same request id |
-| `wow.wait.timeout` | 504 | The wait ran out; the command may have committed, so retry with the same request id |
+| `wow.command.invalid` | 400 | Command failed validation; see `violations` per field |
+| `wow.auth.unauthenticated`, `wow.auth.forbidden` | 401, 403 | Missing/invalid identity, or caller lacks permission |
+| `wow.aggregate.not-found` | 404 | Aggregate does not exist (or is hidden by scope/access policy) |
+| Domain code (e.g., `bank.account.insufficient-balance`) | 422 (default) | Business rejection declared by the domain contract |
+| `wow.aggregate.version-mismatch` | 409 (`412` with `If-Match`) | Aggregate version did not match expected version |
+| `wow.command.busy` | 429 | Backpressure; retry after `Retry-After` with the same `Wow-Request-Id` |
+| `wow.node.closing`, `wow.storage.unavailable` | 503 | Node shutting down or store unreachable; retry with the same `Wow-Request-Id` |
+| `wow.wait.timeout` | 504 | Wait timed out; command may have committed—retry with the same `Wow-Request-Id` |
 
-[Error Codes](../reference/error-codes) lists every framework code, and [Rejections and Error Codes](./rejections) how a domain declares its own.
+See [Error Codes](../reference/error-codes) for all framework codes and [Rejections and Error Codes](./rejections) for domain codes.
 
 ## Consume the published streams
 
-An application that reacts to what happens in a context reads the context's published streams: on Kafka, `wow.<context>.<aggregate>.state` holds one record per commit, with its events and the state after it ([External consumers](./published-streams#external-consumers)). A stream is part of the context's contract, and the Manifest's compatibility check guards its fields as it guards the commands.
+Downstream applications reacting to domain changes consume the context's published Kafka streams: `wow.<context>.<aggregate>.state` emits one record per commit with its events and resulting state ([External consumers](./published-streams#external-consumers)). Published streams are contract-governed and protected by Manifest compatibility checks just like commands.
 
-To change something in the context, call its HTTP API instead of writing to its command topic `wow.<context>.commands`:
+To mutate state in a Wow context, always call its HTTP API—never write directly to its command topic (`wow.<context>.commands`):
 
-- The service does not authenticate a record on a command topic, so whoever writes it can name any operator, tenant and scope. The topic is open only to the platform's own services ([Restrict the command topics](../operate/security#restrict-the-command-topics)).
-- A record gets no answer: no result, no rejection code, no wait.
-- The command topic is how the platform's own services reach a context, not a contract for anyone else.
+- **No caller authentication:** The service does not authenticate records on the command topic; anyone who can write to it can spoof any operator, tenant, and scope. Keep the topic restricted to platform services ([Restrict the command topics](../operate/security#restrict-the-command-topics)).
+- **No feedback loop:** Topic writes receive no result, rejection code, or wait signal.
+- **Internal transport only:** The command topic is an internal Wow service-to-service mechanism, not an external integration contract.

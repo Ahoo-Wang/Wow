@@ -6,18 +6,19 @@ outline: deep
 
 # Spring Cloud 服务发现
 
-在 Kubernetes 上，服务经对端内部端口的 headless Service，用 DNS 找到对端的节点（[配置经 HTTP 访问的对端](../guide/calling-services#configure-a-peer-over-http)）。在带注册中心的虚拟机上，`wow-spring-cloud` 改从注册中心找：
+在 Kubernetes 上，Wow 服务通过内部端口的 Headless Service 借助 DNS 发现对端节点（[配置经 HTTP 访问的对端](../guide/calling-services#configure-a-peer-over-http)）。而在部署了服务注册中心的虚拟机或物理机环境中，`wow-spring-cloud` 可直接接入现有注册中心，**无需硬编码对端 URL**：
 
-- 每个节点把自己的内部地址写进实例的元数据；
-- 调用对端的服务用 `wow.peer.discovery: spring-cloud` 读取对端的实例，不需要 `wow.peers.<context>.url`。
+- 每个节点在注册实例时自动将内部地址写入元数据；
+- 调用方只需配置 `wow.peer.discovery: spring-cloud`，即可自动发现对端实例，无需填写 `wow.peers.<context>.url`。
 
-一个适配覆盖所有有 Spring Cloud starter 的注册中心：CoSky、Consul、Eureka、Nacos 与 Zookeeper。注册中心由你添加的 starter 决定。本页的示例用 [CoSky](https://cosky.ahoo.me/zh/)，与 Wow 一同维护的注册中心，本模块的测试就运行在它上面。同一服务的节点仍经数据库里的租约表互相发现：只有服务之间的调用经过注册中心。
+同一套适配层支持所有提供 Spring Cloud Starter 的注册中心——**CoSky、Consul、Eureka、Nacos 与 Zookeeper**，只需引入对应的 Starter 依赖即可切换。本文示例采用与 Wow 同步维护的轻量级注册中心 [CoSky](https://cosky.ahoo.me/zh/)（也是本模块测试套件运行的环境）。注意：同一服务内部节点仍通过数据库租约表互相发现，仅跨服务调用经过注册中心。
 
-模块是实验性的，与它实现的对端发现一样：其形态在 10.x 中仍可能变化。
+> [!NOTE]
+> `wow-spring-cloud` 及其对端发现 SPI 目前处于实验阶段（`@ExperimentalWowApi`），接口形态在 10.x 内仍可能调整。
 
 ## 添加模块 {#add-the-module}
 
-添加本模块、所用注册中心的 starter，以及与 Spring Boot 4.2 配套的 Spring Cloud 版本系列 `2026.0.x` 的 BOM：
+引入 `wow-spring-cloud`、所用注册中心的 Starter，以及与 Spring Boot 4.2 匹配的 Spring Cloud `2026.0.x` 版本系列 BOM：
 
 <!-- sample: fragment -->
 
@@ -29,13 +30,13 @@ dependencies {
 }
 ```
 
-应用与 CoSky 服务器通信，服务器把注册信息存在 Redis 上：如何运行它见 [CoSky 的部署指南](https://cosky.ahoo.me/zh/guide/deployment)。CoSky 8.0.1 已正式发布；Wow 10 仍是预发布版本。
+应用连接 CoSky 服务端，由其将注册信息持久化在 Redis 中，部署方式见 [CoSky 部署指南](https://cosky.ahoo.me/zh/guide/deployment)。Wow 10 配套 Spring Boot 4.2、Spring Cloud `2026.0.x` 以及 CoSky `8.0.1`+（或该 Spring Cloud 版本系列兼容的其他注册中心 Starter）。
 
-带本模块的服务，其每个节点在 Spring Cloud 登记实例时就写入自己的内部地址。仍用别的方式找对端的节点，会在启动时记一条日志，说明如何切换。
+引入本模块后，只要 Spring Cloud 完成实例注册，节点便会自动上报内部地址。若节点当前仍使用其他对端发现方式，启动时会打印一条提示日志说明如何切换。
 
-## 找到对端 {#find-the-peers}
+## 发现对端服务 {#find-the-peers}
 
-调用对端的服务设置发现方式，并在列出对端时不写 `url`：
+在调用方开启 Spring Cloud 服务发现，声明对端时省略 `url`：
 
 <!-- sample: fragment -->
 
@@ -53,58 +54,60 @@ wow:
       mode: service
 ```
 
-客户端按对端的服务名查找它，即类路径上对端契约声明的服务名。各注册中心默认都以实例的 `spring.application.name` 登记，因此请让每个服务在注册中心的名字保持这个默认值。
+客户端按类路径上对端契约中声明的服务名查找实例。各类注册中心默认均以 `spring.application.name` 作为服务名，保持该默认值一致即可。
 
-| 步骤 | 发生什么 |
+| 阶段 | 行为说明 |
 | --- | --- |
-| 读取 | 对端的实例经应用的 `ReactiveDiscoveryClient`（默认是 Spring Cloud 自己的）读取，在对该对端的第一个请求时读取。此后每 30 秒重读一次；没有节点接受连接时立即重读（每 30 秒至多一次）。 |
-| 映射 | 每个实例对应其元数据所写的基础 URL `http://<wow-internal-host>:<wow-internal-port>`。没有 `wow-internal-host` 的实例取它自己的主机。 |
-| 跳过 | 元数据没写内部端口，或写的是别的服务、没写服务（`wow-service`）的实例被跳过，每个服务只警告一次。 |
-| 保留 | 读取失败、超过 5 秒或读到零个实例时，保留上一次读到的实例。 |
-| 调用 | 请求依次发往各节点。不接受连接，或答复正在关闭、正在启动或处于待命的节点，在同一次尝试中被跳过，换下一个；因此注册中心跟不上滚动发布，也不会拖慢调用。 |
+| 读取 | 首次请求该对端时通过 `ReactiveDiscoveryClient`（默认由 Spring Cloud 提供）拉取实例列表；此后每 30 秒刷新一次，当所有节点均无法建立连接时立即触发刷新（每 30 秒最多一次）。 |
+| 映射 | 将每个实例元数据中的地址拼装为 `http://<wow-internal-host>:<wow-internal-port>`；未设置 `wow-internal-host` 时回退到实例注册主机。 |
+| 过滤 | 缺少内部端口、缺少 `wow-service` 或声明了其他服务名的实例会被跳过，每个服务仅记录一次警告日志。 |
+| 兜底 | 拉取失败、超过 5 秒超时或返回空列表时，沿用上一次有效实例列表。 |
+| 调用 | 请求在各实例间轮询发送。遇到拒连或返回“启动中 / 关闭中 / 待命”的节点时，在同一次调用尝试中立即切换至下一节点，避免注册中心同步延迟拖慢滚动发布期间的调用。 |
 
-对端的 `url` 仍优先于注册中心。
+若显式配置了 `wow.peers.<context>.url`，仍优先于注册中心生效。
 
-这种发现方式没有 `wow.peer.spring-cloud.*` 配置项。它需要 Spring Cloud 的响应式发现客户端，各 starter 都会提供，除非 `spring.cloud.discovery.reactive.enabled` 为 `false`：没有它时，`wow.peer.discovery: spring-cloud` 的节点拒绝启动，并指出这个键。
+该发现方式无需配置任何 `wow.peer.spring-cloud.*` 参数，但依赖 `ReactiveDiscoveryClient` Bean（各注册中心 Starter 默认提供，除非关闭了 `spring.cloud.discovery.reactive.enabled`）。若缺少该 Bean，配置了 `wow.peer.discovery: spring-cloud` 的节点将拒绝启动并指出对应配置键。
 
-## 节点登记什么 {#what-a-node-registers}
+## 节点注册的元数据 {#what-a-node-registers}
 
-| 元数据键 | 值 |
+| 元数据键 | 含义 |
 | --- | --- |
-| `wow-service` | 节点所属的服务：`wow.service`，否则 `spring.application.name` |
-| `wow-node` | 节点的 ID（`wow.node.id` 或生成的 ID），用于直接解析等待来源而不必查询 `/wow/internal/members` |
-| `wow-internal-host` | 节点内部地址的主机 |
-| `wow-internal-port` | 节点内部地址的端口 |
+| `wow-service` | 所属服务名：优先取 `wow.service`，未设置时取 `spring.application.name` |
+| `wow-node` | 节点 ID（`wow.node.id` 或自动生成的 ID），用于直接定位等待来源而无需查询 `/wow/internal/members` |
+| `wow-internal-host` | 节点内部通信地址的主机名或 IP |
+| `wow-internal-port` | 节点内部通信端口 |
 
-内部地址就是节点在租约成员中告诉本服务其他节点的地址：`wow.node.address`，否则是内部服务器绑定的主机与端口：除非 `wow.internal.host` 指定了地址，就是机器名字解析到的地址。因此注册中心写的是节点自己的成员访问它的地址，而不是 Spring Cloud 自行探测的地址。在有多块网卡的机器上，把 `wow.node.address`（或 `wow.internal.host`）设为其他机器能访问的私有地址。
+注册的内部地址与节点写入租约表的地址一致：优先取 `wow.node.address`，否则取内部服务器绑定的主机与端口（未设 `wow.internal.host` 时取主机名解析出的地址）。在多网卡机器上，请将 `wow.node.address`（或 `wow.internal.host`）设为其他主机可达的私网地址，避免注册不可达网卡。
 
-Spring Cloud 在发送每次登记之前宣告它，时机在公开服务器启动之后，因此内部端口已经绑定，系统选定的端口也不例外。CoSky、Consul、Nacos 与 Zookeeper 发送登记信息里的元数据，节点就把这些键写在那里。Eureka 更早就复制了元数据，所以节点同时把这些键交给 Eureka 的 `ApplicationInfoManager`。登记信息不接受元数据时，节点拒绝启动。
+Spring Cloud 在公开端口启动后触发注册，此时内部端口（包括系统随机分配的端口）已完成绑定。CoSky、Consul、Nacos 与 Zookeeper 直接上报注册对象的元数据；Eureka 复制元数据更早，适配器会额外将上述键写入 Eureka 的 `ApplicationInfoManager`。若注册实现不支持元数据，节点将拒绝启动。
 
-不是由 Wow 节点自己登记的实例，在注册中心自己的元数据配置里写这三个键：`cosky.registry.metadata.*`、`spring.cloud.consul.discovery.metadata.*`、`eureka.instance.metadata-map.*`、`spring.cloud.nacos.discovery.metadata.*` 或 `spring.cloud.zookeeper.discovery.metadata.*`。键用短横线，因为 Consul 不接受带点的元数据键。
+对于非 Wow 节点自行注册的实例，可通过各注册中心原生配置写入这些键：`cosky.registry.metadata.*`、`spring.cloud.consul.discovery.metadata.*`、`eureka.instance.metadata-map.*`、`spring.cloud.nacos.discovery.metadata.*` 或 `spring.cloud.zookeeper.discovery.metadata.*`。键名统一使用短横线，因为 Consul 不允许元数据键包含点号。
 
-CoSky 不做健康检查：只要进程续租，实例就一直登记着。在 CoSky 8.0.0-beta.11 上用默认租约测得：正常停止的节点在停止返回时已从其他服务的视图中消失，用 `SIGKILL` 杀掉的节点约 38 秒后消失（[CoSky 的租约](https://cosky.ahoo.me/zh/guide/service-discovery#租约)）。从 8.0.0-rc.1 起，CoSky 的 starter 在应用开始关闭时就注销，早于 Web 服务器停止接收请求，消费方因此更早离开正在停止的节点（[CoSky 8.0.0-rc.1](https://github.com/Ahoo-Wang/CoSky/releases/tag/v8.0.0-rc.1)）；上面的数字没有在它上面重新测量。在此期间，客户端会跳过不答复的节点。有健康检查的注册中心（Consul、Eureka、Nacos）访问公开端口，与任何 Spring Boot 应用一样。
+**健康检查与下线行为：**
 
-CoSky 把实例登记在 Spring Cloud 找到的第一个非回环地址上，自己没有相应的配置：用 `spring.cloud.inetutils.preferred-networks`（或 `ignored-interfaces`）选择网卡。只有公开端口在这个地址上被调用；内部地址来自元数据。
+- **CoSky** 不做主动健康探测，实例只要持续续租便保持在线。在 CoSky `8.0.0-beta.11` 默认租约配置下实测：正常停机节点在关闭返回前即从对端视图消失；被 `SIGKILL` 强杀的节点约 38 秒后消失（[CoSky 租约机制](https://cosky.ahoo.me/zh/guide/service-discovery#租约)）。自 `8.0.0-rc.1` 起，CoSky Starter 在应用开始关闭、Web 服务器停服之前即主动注销，消费方能更早切离下线节点（[CoSky 8.0.0-rc.1](https://github.com/Ahoo-Wang/CoSky/releases/tag/v8.0.0-rc.1)）；上述实测数据未在该版本复测。在此窗口期，Wow 客户端会自动跳过无响应节点。
+- **Consul、Eureka 与 Nacos** 对公开端口执行常规 Spring Boot 健康检查。
+- **CoSky 网卡选择：** CoSky 默认注册 Spring Cloud 发现的第一个非回环地址，本身无独立网卡参数，可通过 `spring.cloud.inetutils.preferred-networks`（或 `ignored-interfaces`）控制。该地址仅用于公开端口，内部调用始终走元数据中的内部地址。
 
-## 用防火墙挡住内部端口 {#keep-the-internal-port-behind-a-firewall}
+## 用防火墙隔离内部端口 {#keep-the-internal-port-behind-a-firewall}
 
-内部端口不用令牌：每个调用方声明自己的服务名，端口照单全收（[关上内部端口](./security#close-the-internal-port)）。在 Kubernetes 上，边界是 NetworkPolicy；离开 Kubernetes，边界就是网络：每台机器的防火墙与云上的安全组。把内部端口登记在共享的注册中心里，能读注册中心的人都会知道它的地址，所以网络必须拒绝其他所有人：
+内部端口不校验访问令牌：调用方只需声明自身服务名，内部端口信任网络边界（[关闭内部端口](./security#close-the-internal-port)）。在 Kubernetes 中由 `NetworkPolicy` 守卫边界；离开 Kubernetes 后，必须由宿主机防火墙与云安全组严格隔离——尤其当内部端口写入共享注册中心后，任何能读注册中心的人都能看到这些地址：
 
-1. **只允许平台自己的机器访问内部端口。** 在每个节点上，以内部端口 9093、平台机器在 `10.0.1.0/24` 为例：
+1. **仅对平台内主机放行内部端口。** 例如内部端口为 `9093`、平台网段为 `10.0.1.0/24` 时，在每个节点配置：
 
    ```bash
    iptables -A INPUT -p tcp --dport 9093 -s 10.0.1.0/24 -j ACCEPT
    iptables -A INPUT -p tcp --dport 9093 -j DROP
    ```
 
-   在云上，在节点的安全组里只对平台自己的安全组放行这个端口，不对比它更宽的地址段放行。
-2. **把它绑定到私有网卡**，用 `wow.internal.host`；有公网地址的机器上，绝不绑定到所有网卡。不设置时，端口绑定机器名字解析到的地址，这个地址是公网地址时节点拒绝启动。
-3. **限制谁能读注册中心**，用注册中心自己的认证（CoSky 的令牌、Consul 的 ACL、Nacos 的鉴权），让其中的内部地址列表留在平台之内。已发布事件流的记录只携带等待来源的服务名与节点 ID，从不携带内部地址（[已发布的主题](./security#published-topics)），因此限制注册中心访问就能把内部地址留在平台之内。
-4. **让公开端口留在网关之后**，与 Kubernetes 上一样（[把网关放在前面](./security#put-the-gateway-in-front)）。
+   在云环境中，仅允许平台自身安全组访问该端口，切勿向更宽网段放行。
+2. **绑定到私有网卡。** 通过 `wow.internal.host` 指定私网地址，绝不在带公网 IP 的机器上绑定所有网卡。未显式配置时，内部端口绑定到主机名解析出的地址；若该地址为公网地址，节点将拒绝启动。
+3. **开启注册中心访问控制。** 启用 CoSky 令牌、Consul ACL 或 Nacos 鉴权，把内部地址列表限制在平台内部。已发布事件流中的记录仅携带等待来源的服务名与节点 ID，从不暴露内部地址（[已发布的主题](./security#published-topics)），因此管住注册中心读权限即可守住内部拓扑隐私。
+4. **将公开端口置于网关之后**，与 Kubernetes 部署保持一致（[将网关置于前端](./security#put-the-gateway-in-front)）。
 
 ## 在非 Wow 应用中解析 `lb://` {#load-balancer}
 
-用 `WowClient` 调用 Wow 服务、自己却不是 Wow 服务的应用，可以经 Spring Cloud LoadBalancer 找到服务的实例。添加 `spring-cloud-starter-loadbalancer`，并把 `LoadBalancedEndpoints` 交给客户端，每个上下文的服务写作 `lb://<服务>`：
+使用 `WowClient` 调用 Wow 服务的非 Wow 应用，可通过 Spring Cloud LoadBalancer 解析服务实例。引入 `spring-cloud-starter-loadbalancer`，并将 `LoadBalancedEndpoints` 传入客户端，各上下文以 `lb://<service>` 标识：
 
 <!-- sample: fragment -->
 
@@ -119,19 +122,19 @@ val client = WowClient.service(
 )
 ```
 
-`loadBalancers` 是应用的 `ReactiveLoadBalancer.Factory<ServiceInstance>` bean。负载均衡器为每次尝试选一个实例，所以重试可能到达另一个实例：
+`loadBalancers` 为应用中的 `ReactiveLoadBalancer.Factory<ServiceInstance>` Bean。每次请求尝试都会重新选取实例，重试时可自动避开故障节点：
 
-- service 模式下，客户端调用所选实例元数据写的内部地址。
-- user 模式下（`WowClient.user(credential, endpoints)`），它调用实例自己的 URI，即公开端口。
+- **服务模式（`service`）**：访问所选实例元数据中的内部地址。
+- **用户模式（`WowClient.user(credential, endpoints)`）**：访问实例自身的公开端口 URI。
 
-只有平台自己的服务以 service 模式调用：哪种调用方走哪里，见[从其他服务调用 Wow](../guide/calling-from-other-services)。
+仅平台内部可信服务应使用服务模式，调用模式选择见[从其他服务调用 Wow](../guide/calling-from-other-services)。
 
-## Spring Cloud 的其余部分 {#the-rest-of-spring-cloud}
+## Spring Cloud 其他组件适配 {#the-rest-of-spring-cloud}
 
-| 部分 | 与 Wow 一起 |
+| 组件 | 与 Wow 的协作方式 |
 | --- | --- |
-| Spring Cloud Gateway | 公开端口前的网关；CoSec 的网关基于它构建（[把网关放在前面](./security#put-the-gateway-in-front)） |
-| Spring Cloud Config、Nacos 配置中心 | `wow.*` 键可以来自那里；节点不认识的键照样拒绝启动（[写错的设置](./security#mistyped-settings)） |
-| 链路追踪 | 与任何 Spring Boot 应用一样：`wow-observability` 的 span 经应用的 OpenTelemetry 发出（[指标与追踪](./observability#metrics-and-traces)） |
-| Spring Cloud Stream | 不适配：Wow 的主题走它自己的传输（[Kafka](./kafka)） |
-| Wow 服务之间的 LoadBalancer 或 OpenFeign | 不用于命令：Wow 服务把每条命令路由到持有其聚合的节点，并用 `CommandClient` 调用对端（[调用其他服务](../guide/calling-services)） |
+| Spring Cloud Gateway | 部署在公开端口前作为统一网关；CoSec 网关即基于其构建（[将网关置于前端](./security#put-the-gateway-in-front)） |
+| Spring Cloud Config / Nacos 配置中心 | 可正常提供 `wow.*` 配置；节点不识别的 `wow.*` 键仍会在启动时快速失败（[写错的配置](./security#mistyped-settings)） |
+| 分布式链路追踪 | 与标准 Spring Boot 应用一致：`wow-observability` 的 Span 通过 OpenTelemetry 上报（[指标与追踪](./observability#metrics-and-traces)） |
+| Spring Cloud Stream | 不做适配：Wow 的事件与命令主题使用自有传输层（[Kafka](./kafka)） |
+| Wow 服务间的 LoadBalancer / OpenFeign | 不用于命令调用：Wow 将每条命令直接路由至分区属主节点，并通过 `CommandClient` 调用对端（[调用其他服务](../guide/calling-services)） |

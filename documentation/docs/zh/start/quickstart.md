@@ -1,25 +1,38 @@
 ---
 title: 快速开始
-description: 在一个 Gradle 模块中构建一个小服务，从构建到一个能接收命令、回答查询的运行节点，大约三十分钟。
+description: 两分钟运行内置银行服务示例，或在一个 Gradle 模块中从零构建聚合、单元测试、HTTP 路由、RFC 9457 业务拒绝与快照查询。
 outline: deep
 ---
 
 # 快速开始
 
-在 Wow 中，你用普通的 Kotlin 编写领域：命令、事件、一个状态，以及一个做出决定的聚合。编译器把它们变成模型和契约，Spring Boot 宿主经 HTTP 提供它们，不需要写控制器或仓储。本页在一个 Gradle 模块中构建一个小的银行服务：一个 `account` 聚合、它的测试，以及一个把数据放在内存中的服务器。
+在 Wow 中，你只需用纯 Kotlin 编写领域模型：命令、事件、状态与做出决定的聚合。编译器会在构建期将它们绑定为内核模型与 Manifest，Spring Boot 宿主据此自动提供 HTTP 路由、参数校验、RFC 9457 错误响应与快照查询——无需手写控制器或仓储层。
 
 ::: warning 预发布版本
-Wow 10.0.0-rc.32 是预发布版本。在 10.0.0 之前，它的 API、配置和存储格式仍可能改变。
+Wow 10.0.0-rc.32 为预发布版本。在 10.0.0 正式发布前，API、配置项与存储格式仍可能调整。
 :::
 
-## 你需要什么 {#what-you-need}
+## 方式 A：两分钟直接跑起来 {#option-a-run-it-in-two-minutes}
 
-- JDK 21 或更高版本；生产环境在 JDK 25 上运行（[JDK](../operate/kubernetes#the-jdk)）。
-- 带 Kotlin JVM 插件的 Gradle 9。Wow Gradle 插件会应用 KSP 和 Wow 编译器。
+本地已安装 JDK 21+？直接克隆仓库并以内存模式启动银行示例服务，无需任何外部中间件：
 
-## 准备构建 {#set-up-the-build}
+```bash
+git clone https://github.com/Ahoo-Wang/Wow.git && cd Wow
+./gradlew :quickstart:run
+```
 
-`settings.gradle.kts`：
+看到服务监听 `8080` 端口后，直接跳到下方[发送命令](#send-commands)体验接口。
+
+## 方式 B：从零构建自己的服务 {#option-b-build-it-from-scratch}
+
+### 环境准备 {#what-you-need}
+
+- 构建需 **JDK 21+**；生产环境推荐 **JDK 25**（[JDK 说明](../operate/kubernetes#the-jdk)）。
+- **Gradle 9** 与 Kotlin JVM 插件。Wow Gradle 插件会自动引入 KSP、`wow-compiler` 与 `wow-bom`。
+
+### 1. 配置构建 {#_1-set-up-the-build}
+
+创建 `settings.gradle.kts`：
 
 ```kotlin
 pluginManagement {
@@ -38,13 +51,12 @@ dependencyResolutionManagement {
 rootProject.name = "bank"
 ```
 
-`build.gradle.kts`：
+创建 `build.gradle.kts`：
 
 ```kotlin
 plugins {
     kotlin("jvm") version "2.4.21"
-    // The service in one module: KSP with wow-compiler, the BOM and the kernel of the same version, and the
-    // service's Manifest.
+    // 单模块服务插件：自动配置 KSP + wow-compiler、wow-bom、wow-kernel 与服务 Manifest。
     id("me.ahoo.wow.service") version "10.0.0-rc.32"
     application
 }
@@ -53,7 +65,7 @@ kotlin {
     jvmToolchain(21)
 }
 
-// The service as it names itself (spring.application.name), which its Manifest names.
+// 服务名称，与 spring.application.name 及编译产出的 Manifest 保持一致。
 wow {
     service = "bank-service"
 }
@@ -62,18 +74,14 @@ application {
     mainClass.set("me.ahoo.wow.example.quickstart.BankServerKt")
 }
 
-// `./gradlew run` runs the service for development, the `dev` profile: its data in memory, its internal port on the
-// loopback interface alone, its callers named by request headers.
+// 开发 profile：内存存储、内部端口仅绑定回环地址、从请求头读取调用方身份。
 tasks.named<JavaExec>("run") {
     systemProperty("spring.profiles.include", "dev")
 }
 
 dependencies {
-    // The Spring Boot host: auto-configuration, the HTTP routes, the memory backend.
     implementation("me.ahoo.wow:wow-spring-boot")
-    // Jakarta Bean Validation: the host checks the commands' constraints (@field:Positive) at admission.
     implementation("org.springframework.boot:spring-boot-starter-validation")
-    // The aggregate test DSL, package me.ahoo.wow.test.
     testImplementation("me.ahoo.wow:wow-test")
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
@@ -86,21 +94,11 @@ tasks.test {
 }
 ```
 
-插件连同它的 marker 一起发布到 Maven Central，所以 `pluginManagement` 需要 `mavenCentral()`。预发布版本在那里只有确切的版本号：要写 `10.0.0-rc.32`，不能写范围。真实的服务会拆成 api、domain 和 server 三个模块（[在已有服务中引入 Wow](./existing-project)）；试用时一个模块就够了。
+Wow 插件连同 marker 一起发布到 Maven Central，因此 `pluginManagement` 必须包含 `mavenCentral()`。预发布版本需填写确切版本号（`10.0.0-rc.32`）。
 
-插件还会注册测试套件 `integrationTest`，供在容器里的真实存储上运行的测试使用：源码放在 `src/integrationTest/kotlin`，用 `./gradlew integrationTest` 运行，不属于 `check`（[在真实存储上运行](../guide/testing-services#run-it-on-real-stores)）。这个银行用不到它：它的测试都在内存中运行。
+### 2. 编写命令与事件 {#_2-write-the-commands-and-events}
 
-`./gradlew build` 还会把服务的 Manifest（客户端看到的契约）与提交在构建文件旁边的基线 `manifest/baseline.json` 比较，没有基线时会失败。写好下面的代码后，记录一次基线，并与代码一起提交：
-
-```bash
-./gradlew updateWowManifestBaseline
-```
-
-此后 `check` 会让基线没有记录的改变失败，这样每次改变的评审都能看到客户端会看到什么（[Manifest](../guide/manifest#the-compatibility-check)）。
-
-## 编写命令和事件 {#write-the-commands-and-events}
-
-用 `@BoundedContext` 命名一次上下文。命令和事件都是数据类。命令不带聚合 ID：ID 来自路由。存款和取款的金额为正：这是命令的形状，一个由宿主在账户决定之前检查的 Jakarta 约束。
+用 `@BoundedContext` 声明一次限界上下文。命令和事件都是普通 Kotlin 数据类：命令无需携带聚合 ID（由路由路径传入），输入格式约束直接用标准 Jakarta Bean Validation 注解声明，在命令进入聚合前由准入层统一校验：
 
 <!-- sample: examples/quickstart/src/main/kotlin/me/ahoo/wow/example/quickstart/Bank.kt -->
 
@@ -135,9 +133,9 @@ data class Deposited(val amount: Long)
 data class Withdrawn(val amount: Long)
 ```
 
-## 编写状态和聚合 {#write-the-state-and-the-aggregate}
+### 3. 编写状态与聚合 {#_3-write-the-state-and-the-aggregate}
 
-状态在 `onSourcing` 函数中应用每个事件。聚合在 `onCommand` 函数中决定每条命令：它返回事件，或者返回一个以错误码拒绝命令的 `Decision`，这时什么都不写。它只拒绝需要它状态的命令：余额不足以支付的取款。
+`AccountState` 在纯函数 `onSourcing` 中根据事件演化状态；`Account` 在 `onCommand` 中基于最新状态做出决定，返回事件——若业务规则不满足，则调用 `reject(...)` 抛出声明过的 `@ErrorCode`：
 
 <!-- sample: examples/quickstart/src/main/kotlin/me/ahoo/wow/example/quickstart/Account.kt -->
 
@@ -188,11 +186,11 @@ class Account(private val state: AccountState) {
 }
 ```
 
-每个函数返回它产生的事件，`Withdraw` 通过抛出 `RejectedException` 拒绝；契约从返回类型读出事件。所有规则见[编写聚合](../guide/aggregates)。
+编译器会直接从返回类型推断每条命令可能产生的事件。更多多事件返回、异步检查与唯一键规则见[编写聚合](../guide/aggregates)。
 
-## 测试 {#test-it}
+### 4. 毫秒级单元测试 {#_4-test-it-in-milliseconds}
 
-编译器在 `Account` 旁边生成了 `accountModel`。`aggregateSpec` 在真实的内核和内存日志上运行它：给定这些事件，执行这条命令，期望得到这些事件和这个状态。
+KSP 会在 `Account` 旁生成 `accountModel()`。`aggregateSpec` 直接在真实内核与内存日志上执行测试，无需启动 Spring 容器或数据库：
 
 <!-- sample: examples/quickstart/src/test/kotlin/me/ahoo/wow/example/quickstart/AccountSpec.kt -->
 
@@ -239,11 +237,11 @@ class AccountSpec {
 ./gradlew test
 ```
 
-全部断言见[测试领域代码](../guide/testing)。
+并发冲突、Saga、投影与定时任务的测试写法见[测试领域代码](../guide/testing)。
 
-## 运行服务 {#run-the-service}
+### 5. 启动服务 {#_5-run-the-service}
 
-服务器是一个 Spring Boot 应用。宿主在类路径上找到生成的模型并提供它们：
+编写一个标准 Spring Boot 入口类，宿主会自动发现类路径上生成的模型并挂载全部路由：
 
 <!-- sample: examples/quickstart/src/main/kotlin/me/ahoo/wow/example/quickstart/BankServer.kt -->
 
@@ -261,7 +259,7 @@ fun main(args: Array<String>) {
 }
 ```
 
-`src/main/resources/application.yaml` 运行一个把数据放在内存中的节点，并且也从内存提供快照查询：
+添加 `src/main/resources/application.yaml`：
 
 <!-- sample: examples/quickstart/src/main/resources/application.yaml -->
 
@@ -278,17 +276,17 @@ wow:
     port: 9090
 ```
 
+启动服务：
+
 ```bash
 ./gradlew run
 ```
 
-类路径上有 `wow-mongo`，或者有 `wow-postgres` 和连接池（`com.zaxxer:HikariCP`，宿主用它创建 `DataSource`）时，`--args='--spring.profiles.active=mongo'`（或 `postgres`）会改为把数据放在 MongoDB 或 PostgreSQL 中，配置见模块的 `application-mongo.yaml` 和 `application-postgres.yaml`（[MongoDB](../operate/mongodb)、[PostgreSQL](../operate/postgresql)）。
-
-节点在 8080 端口上提供路由，在 9090 端口上提供内部端口，内部端口只绑定回环接口：开发 profile 中都是这样，除非 `wow.internal.host` 指定了别的地址。它会警告数据在内存中，并且在应用认证调用方之前，调用方取自请求头（[提供和调用 HTTP API](../guide/http#who-the-caller-is)）：不带 `Wow-User` 的请求是匿名调用方。只有开发中的节点（这里是 `./gradlew run` 加上的 `dev` profile）才能在没有调用方解析器时启动。
+服务会在 `8080` 端口暴露公开 HTTP API，并在 `9090` 端口监听内部集群通信端口（`dev` 模式下仅绑定回环地址）。开发模式下不带 `Wow-User` 的请求默认视为匿名调用方，方便本地调试；非开发模式下，若未配置真正的 `CallerResolver`，宿主会直接拒绝启动（[提供和调用 HTTP API](../guide/http#who-the-caller-is)）。
 
 ## 发送命令 {#send-commands}
 
-每条命令都有一个路由 `POST /<context>/<aggregate>/<id>/<command>`，命令名采用 kebab case：
+每条命令都会自动生成路由 `POST /<context>/<aggregate>/<id>/<command>`（kebab-case 命名）：
 
 ```bash
 curl -X POST localhost:8080/bank/account/alice/open-account \
@@ -299,20 +297,21 @@ curl -X POST localhost:8080/bank/account/alice/withdraw \
   -H 'Content-Type: application/json' -d '{"amount":150}'
 ```
 
-命令在快照包含它的提交后返回结果：`"status":"succeeded"`，以及账户新的 `version`，所以紧接着的读取能看到这次改变。取款被拒绝：回答是一个 RFC 9457 problem，状态 409，带 `"code":"bank.account.insufficient-balance"`。
+- `open-account` 与 `deposit` 会在快照更新完成后返回 `"status":"succeeded"` 及最新 `version`，因此紧接着的查询立即可见。
+- `withdraw`（`150 > 100`）返回标准 **RFC 9457 `application/problem+json`**，状态码 `409`，错误码 `"code":"bank.account.insufficient-balance"`。
 
-金额为零的存款根本到不了账户：
+不合法的输入在准入层即被拦截，不会进入聚合：
 
 ```bash
 curl -X POST localhost:8080/bank/account/alice/deposit \
   -H 'Content-Type: application/json' -d '{"amount":0}'
 ```
 
-它回答状态 400，带 `"code":"wow.command.invalid"` 及其 `violations`：`[{"path":"amount","code":"positive","message":"must be greater than 0"}]`。
+接口返回状态码 `400`、`"code":"wow.command.invalid"` 以及明细 `violations: [{"path":"amount","code":"positive","message":"must be greater than 0"}]`。
 
 ## 读取与查询 {#read-and-query}
 
-读取一个账户的状态，再按余额查询所有账户：
+无需手写任何投影或 SQL，即可直接读取聚合最新状态，并对全部快照执行结构化查询：
 
 ```bash
 curl localhost:8080/bank/account/alice/state
@@ -321,11 +320,20 @@ curl -X POST localhost:8080/bank/account/snapshot/query \
   -d '{"kind":"list","filter":{"op":"gte","field":"state.balance","value":100}}'
 ```
 
-第一个请求返回版本和状态 `{"balance":100,"owner":"Alice"}`；第二个返回快照列表，其中有 `alice` 的。过滤、排序、分页和其他种类的查询见[查询快照](../guide/queries)。在内存后端上，查询默认就由内存提供，`wow.query.memory.enabled: false` 关闭它；PostgreSQL 和 MongoDB 自己就能提供。
+第一条请求返回版本与状态 `{"balance":100,"owner":"Alice"}`；第二条返回符合条件的快照列表。更多过滤、排序、分页与聚合指标见[查询快照](../guide/queries)。接入 PostgreSQL 或 MongoDB 后，这些查询由数据库原生执行（内存后端默认开启内存查询，可通过 `wow.query.memory.enabled: false` 关闭）。
 
-## 从代码发送命令 {#send-commands-from-code}
+## 你还免费获得了什么 {#see-what-else-you-got-for-free}
 
-应用代码通过宿主的 `CommandClient` 发送命令对象，经过与 HTTP 路由相同的准入：
+仅凭上面这几个 Kotlin 类，执行 `./gradlew assemble` 还会自动产出：
+
+- **服务 Manifest（`build/wow/manifest.json`）**——统一描述所有命令、事件、业务错误码、状态 Schema 与查询能力。
+- **OpenAPI 3.1 文档（`build/wow/openapi.json`）**——类路径引入 `springdoc-openapi-starter-webflux-ui` 后自动融合进 Swagger UI（`/swagger-ui.html`）。
+- **强类型 TypeScript 客户端**——用 `wow-generator` 读取 `build/wow/manifest.json` 即可生成带类型校验的命令、状态与查询客户端（[生成客户端](../typescript/generate)）。
+- **生产部署脚手架**——自动生成 Helm chart values（`build/wow/helm/values.yaml`）与多阶段非 root `Dockerfile`（`build/wow/docker/Dockerfile`）。
+
+## 在 Kotlin 代码中发送命令 {#send-commands-from-kotlin-code}
+
+应用内部注入 `CommandClient` 即可发送命令，同样经过完整的准入与校验链路：
 
 <!-- sample: examples/quickstart/src/main/kotlin/me/ahoo/wow/example/quickstart/Teller.kt -->
 
@@ -344,11 +352,24 @@ class Teller(private val commands: CommandClient) {
 }
 ```
 
-`wait` 在命令的等待结束时回答，默认是快照；`send` 在命令被接受后就回答。其余用法见[调用其他服务](../guide/calling-services)。
+`wait` 在等待计划完成后返回（默认等待快照落库）；`send` 在准入通过后立即返回（[调用其他服务](../guide/calling-services)）。
 
-## 本地运行多个服务 {#run-several-services-locally}
+## 下一步：生产护栏与本地多服务联调 {#next-production-guardrails-local-multi-service-runs}
 
-由多个服务组成的系统可以在一个 JVM 里运行，用于开发、前端联调或演示。`wow-test-spring-boot` 的 `runWowLocal` 启动每个服务，各自只服务自己的上下文，全部使用内存后端，并共用一份内存中的主题。于是 Saga 发往另一个服务的命令、各服务发布的流，都像在 Kafka 上一样在它们之间流转。把它的 `main` 写在类路径上有全部服务的源码集里，例如 `integrationTest` 套件：
+准备把项目纳入团队正式仓库时，可以按需开启以下能力：
+
+- **在 CI 中锁住接口契约：** `./gradlew build` 会执行 `checkWowManifest`，将 `build/wow/manifest.json` 与提交在仓库里的 `manifest/baseline.json` 对比，防止意外引入破坏性变更。首次建好领域模型后执行一次并提交基线即可：
+
+```bash
+./gradlew updateWowManifestBaseline
+```
+
+- **切换到 PostgreSQL 或 MongoDB：** 引入 `me.ahoo.wow:wow-postgres`（及 `com.zaxxer:HikariCP`）或 `me.ahoo.wow:wow-mongo`，以 `--args='--spring.profiles.active=postgres'`（或 `mongo`）启动。详见 [PostgreSQL](../operate/postgresql) 与 [MongoDB](../operate/mongodb)。
+- **容器集成测试：** 插件会自动注册 `integrationTest` 源码集（`src/integrationTest/kotlin`，通过 `./gradlew integrationTest` 运行），与日常 `check` 隔离（[在真实存储上运行](../guide/testing-services#run-it-on-real-stores)）。
+
+### 本地运行多个服务 {#run-several-services-locally}
+
+借助 `wow-test-spring-boot` 提供的 `runWowLocal`（测试中用 `wowLocal { … }`），你可以把多个微服务拉起在同一个 JVM 里做本地开发、前端联调或端到端测试。各服务以 `dev` 模式运行在内存后端上，并共享同一份进程内主题，跨上下文 Saga 与事件流的行为与 Kafka 一致：
 
 <!-- sample: fragment -->
 
@@ -360,28 +381,12 @@ fun main() = runWowLocal {
 }
 ```
 
-- 每个服务在 `dev` profile 下运行，所以请求用 `Wow-*` 头指名调用者。服务以 `spring.application.name` 命名，只服务自己的上下文（`wow.contexts.include`）；`properties` 加上它自己的设置。这个名字就是它的构建给它的名字：用 Wow 的 Gradle 插件构建的服务以别的名字运行时拒绝启动，所以一个构建的上下文作为一个服务运行，而不是作为名字不同的两个服务。
-- 服务按列出的顺序启动，每个服务调用列在它前面的服务：它的 `wow.peers.<context>.url` 指向那些服务的内部端口。把被调用的服务列在调用方之前，这里是 ordering 在 basket 之前，basket 的结账会调用它。
-- 端口是每个服务自己的；`-Dwow-local.ports=random` 让系统选择每一个端口，这时服务可以不指定端口。
-- 所有服务都开始监听后，它打印一行公开端口清单：`wow-local ready {"eshop-inventory-service":8084,…}`。加上 `-Dwow-local.exit-on-stdin-eof=true`，JVM 会在标准输入关闭时退出，所以启动它的进程（例如前端的端到端测试）不会把它留在运行中。
-- `wowLocal { … }` 在测试里启动同样的服务，并把它们交还（`servers`、`publicPorts`）以便关闭。
-
-由构建的一个任务运行它：
-
-<!-- sample: fragment -->
-
-```kotlin
-tasks.register<JavaExec>("runLocal") {
-    classpath = sourceSets["integrationTest"].runtimeClasspath
-    mainClass.set("com.example.shop.LocalKt")
-}
-```
+将被调用服务排在调用方之前，系统会自动为其注入对端内部地址（`wow.peers.<context>.url`）。加上 `-Dwow-local.ports=random` 可使用随机端口，加上 `-Dwow-local.exit-on-stdin-eof=true` 可在父进程关闭标准输入时自动退出。完整的五服务配置见 [eShop](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop)（`./gradlew :eshop-e2e:eshopLocal`）。
 
 ## 接下来读什么 {#where-to-go-next}
 
-- **概念。** [架构总览](../concepts/)说明宿主为你做了什么。
-- **真实的服务。** [在已有服务中引入 Wow](./existing-project) 把服务按模块组织起来。
-- **指南。** [开发指南](../guide/)说明每项任务：Saga、投影、查询、测试。
-- **完整的示例。** [eShop](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop) 是基于 PostgreSQL、Kafka 和 ClickHouse 的五个服务，带有上下文之间的 Saga、定时命令、数据集和一个 Web 界面。
-- **部署它。**[Kubernetes](../operate/kubernetes) 用 Wow 的 Helm chart、构建生成的 values 和你自己的 values 安装一个服务。
-- **这个示例**就是 [`examples/quickstart`](https://github.com/Ahoo-Wang/Wow/tree/main/examples/quickstart)，作为本仓库 Gradle 构建的一个模块构建和测试（其第三方库版本和测试栈由根构建提供）。在仓库外独立建项目时，请使用上面的 `settings.gradle.kts` 和 `build.gradle.kts`，并为 `wow-bom` 和 Spring Boot BOM 之外的可选库显式指定版本（例如 Swagger UI 的 `org.springdoc:springdoc-openapi-starter-webflux-ui:3.2.1`）。
+- **跨上下文端到端实战：** 在[端到端教程](./tutorial)中跟踪购物篮结账经过 Saga、投影与 TypeScript 前端。
+- **多模块拆分与老项目接入：** 见[多模块布局与接入已有服务](./existing-project)。
+- **理解核心心智模型：** 阅读[架构总览](../concepts/)与[从模型到视图、数据集与 AI](../concepts/views-datasets-ai)。
+- **部署上线：** 查阅[运行 Wow](../operate/)与 [Kubernetes](../operate/kubernetes)。
+- **示例源码：** 本页对应 [`examples/quickstart`](https://github.com/Ahoo-Wang/Wow/tree/main/examples/quickstart)。在 Wow 仓库之外独立建项目时，请直接使用上方的 `settings.gradle.kts` 与 `build.gradle.kts`，并为 `wow-bom` 与 Spring Boot BOM 之外的可选第三方依赖指定明确版本（例如 `org.springdoc:springdoc-openapi-starter-webflux-ui:3.2.1`）。

@@ -1,96 +1,100 @@
 ---
 title: Migrate the Source
-description: Rewrite a 9.x service's Kotlin source for V10 with the wow-migrate Skill, what each 9.x construct becomes, what the migration map records, and what the Skill cannot do for you.
+description: Rewrite a 9.x service's Kotlin source for V10 with the wow-migrate Skill—what every 9.x construct becomes, what `migration-map.json` records, and what requires manual decisions.
 ---
 
 # Migrate the Source
 
-A 9.x service's source is rewritten for V10, not upgraded: annotations lose their 9.x attributes, command bodies lose their identity, exceptions become rejections, and processors become subscriptions. The `wow-migrate` agent Skill does the rewrite with you and records every change of name and shape in `migration-map.json`, which the data tool reads next ([Migrate the Data](./data)). This page is what the rewrite does; the Skill's reference, `skills/wow-migrate/references/v9-to-v10.md`, is the complete map it follows.
+Rewriting a 9.x service for V10 turns reflection-based plumbing into compile-time Kotlin contracts: annotations drop 9.x attributes, command bodies carry only business data, domain exceptions become typed rejections, and processors become independent subscriptions. The `wow-migrate` Agent Skill walks you through the rewrite and writes every rename and structural change into `migration-map.json` for [Migrate the Data](./data). For the exhaustive lookup reference the Skill follows, see `skills/wow-migrate/references/v9-to-v10.md`.
 
 ## Before you start
 
-- **The estate first.** List the estate and its API dependency graph, cycles included, before any code, and rewrite in its order: shared libraries, then api modules, then domains, then servers, a service others depend on before its consumers ([Cut Over](./cutover#find-the-estate)).
-- **The last 9.x minor.** V10 migrates from it only. Upgrade within 9.x first.
-- **Gradle, JDK 21, Kotlin with KSP.** V10 binds models and the Manifest at build time, in Gradle. A 9.x service built with Maven moves to Gradle as part of the migration, or stays on 9.x.
-- **Pin the target.** Name the exact V10 version, and verify every annotation, signature, route and key against it.
-- **Source is rewritten, data is converted.** Never edit stored events to fit the new source: the map and the data tool do that.
+- **Map the estate first.** Build the estate's API dependency graph (cycles included) before editing code, and rewrite from the leaves up: shared libraries → api modules → domains → servers, base services before consumers ([Cut Over](./cutover#find-the-estate)).
+- **Start on the last 9.x minor.** V10 migrates from the last 9.x minor release only; upgrade within 9.x first.
+- **Use Gradle, JDK 21, and Kotlin with KSP.** V10 generates model bindings and Manifests at build time in Gradle. Maven services move to Gradle as part of migration.
+- **Pin the target V10 version.** Verify every annotation, signature, route, and config key against the exact V10 version you target.
+- **Rewrite source; convert data.** Never edit stored 9.x events to fit new code—`migration-map.json` and `migrate-data` handle the conversion.
 
 ## Run the Skill
 
-Install the `ahoo-wow-skills` plugin from the Ahoo Skills Hub, or copy `skills/wow-migrate` of the pinned Wow tag into your agent's Skills directory, then ask the agent to migrate the service, naming the 9.x and V10 versions. It works in stages, each with its own gate: the build, the source, the map, then the runtime against real HTTP requests. Where it cannot decide a rewrite, the uniqueness of a key or the owner of a resource, it asks, or leaves a `TODO(wow-migrate)` in code that does not compile; it never guesses a rewrite into code that compiles.
+Install the `ahoo-wow-skills` plugin from the Ahoo Skills Hub—or copy `skills/wow-migrate` from your pinned Wow tag into your agent's skills directory—and ask the agent to migrate your service, naming both the 9.x and V10 versions.
 
-The rewrite is accepted when the service compiles under the V10 compiler and its domain tests pass. That proves the source, not the data: the data is proved when every rebuilt aggregate matches its 9.x snapshot.
+- **Staged gates:** The Skill works through build → source → map → runtime verification against real HTTP requests.
+- **Never guesses:** Whenever a semantic decision cannot be inferred (such as key tenancy or resource ownership), it asks or leaves a non-compiling `TODO(wow-migrate)` marker.
+
+A source rewrite is accepted once the service compiles under the V10 compiler and its domain tests pass. Data correctness is proven next, when `migrate-data compare` verifies rebuilt states against 9.x snapshots.
 
 ## The build
 
 | 9.x | V10 |
 | --- | --- |
 | `wow-spring-boot-starter` with capability variants | `wow-spring-boot` plus one module per technology: `wow-postgres`, `wow-mongo`, `wow-kafka`, `wow-http`, `wow-cosec` |
-| `wow-core`, `wow-spring`, `wow-webflux`, `wow-metadata`, `wow-schema` | `wow-kernel` and `wow-runtime`, `wow-http`, `wow-manifest` |
-| `ksp("me.ahoo.wow:wow-compiler")` by hand | The Gradle plugins by role: `id("me.ahoo.wow")` on a domain module (KSP), `id("me.ahoo.wow.api")` on its api module, `id("me.ahoo.wow.service")` on the server (the Manifest tasks) |
-| `wow-query` in domain code | `wow-query-api`: the query types, the Kotlin DSL and the field annotations |
-| `ISingleQuery`, `IListQuery`, `IPagedQuery`, `ICursorQuery`, `ICountQuery`, `IPagedList` | The classes `SingleQuery`, `ListQuery`, `PagedQuery`, `CursorQuery`, `CountQuery`, `PagedList`, built with their `of` factories or the DSL; code generic over queries takes `Queryable<Q>` or `FilterCapable<Q>` |
-| A query built with a DSL class's constructor, `ListQueryDsl().apply { … }.build()` | The entry function, `listQuery { … }` (and `pagedQuery`, `singleQuery`, `cursorQuery`, `countQuery`, `aggregation`, `filter`, `projection`, `sort`, `pagination`): a DSL class's constructor and `build()` are internal. An extension function on a DSL class, `fun ListQueryDsl.mine()`, still works |
-| `ListQuery(limit = 0)`, every match on the query gateway | `limit` left out takes the entry's default list size, a list that matches more is then refused, and so is `0`; every match is `queryApi.trusted().unbounded()` or `stream` |
-| `CursorQuery` without a `size`, a page of `CursorQuery.DEFAULT_SIZE` (10) | `size` left out takes the entry's default list size (`default-list-size`, 100), at most `max-page-size` (100); `DEFAULT_SIZE` is gone, so name `size = 10` to keep pages of 10 |
-| A custom `MaskStrategy`, `mask(value: String)` | `mask(value: SensitiveValue)`: the raw string is `value.value`, beside the field's declared `level`; a lambda reads `it.value` |
-| `limit(Int.MAX_VALUE)` for every match | Refused: an in-process list returns at most `max-list-size` (1,000), and a larger limit fails (`size-out-of-range`). A page is capped too, at `max-page-size` (100): a 9.x job that read "the first page of 200" fails on its first run (`In-process page size[200] must be between 1 and 100.`), is retried, and then parks, so it pages by 100 or reads with `unbounded()` ([Queries](../guide/queries#bounds)). Code that must see every match, such as a job, a backfill or a migration step, reads them with `NodeQueryApi.trusted().unbounded()` or streams them; a read for a caller pages instead |
-| An aggregation cut at its `limit` in key order | A `sort` and a `limit` for a top-N; an aggregation that does not name both, a sorted one without a `limit` included, fails with `wow.query.too-many-groups` (400) when it has more groups than its limit, 100 when it names none |
-| `Pagination.offset()` as an `Int` | A `Long` |
-| `wow-test` (`AggregateSpec`) | `wow-test`, with the functional `aggregateSpec` and `sagaSpec` |
-| `wow-redis`, `wow-bi`, `wow-apiclient`, `wow-compensation-*` | Removed: no Redis backend, the ClickHouse sink, the `CommandClient` and `QueryApi` clients, each node's failure ledger |
-| `wow-cocache` | `wow-cocache` of V10: the owning context writes one shared cache per aggregate type, and readers inject `StateViewCache<V>`; a reader's own index and join caches have no counterpart |
-| Handlers returning `Mono` or `Flux` | `suspend` functions, or Reactor through `wow-reactor` |
+| `wow-core`, `wow-spring`, `wow-webflux`, `wow-metadata`, `wow-schema` | `wow-kernel`, `wow-runtime`, `wow-http`, `wow-manifest` |
+| Manual `ksp("me.ahoo.wow:wow-compiler")` | Role-based Gradle plugins: `id("me.ahoo.wow")` on domain modules (KSP), `id("me.ahoo.wow.api")` on api modules, `id("me.ahoo.wow.service")` on server modules (Manifest tasks) |
+| `wow-query` in domain code | `wow-query-api`: query types, Kotlin DSL, and field annotations |
+| `ISingleQuery`, `IListQuery`, `IPagedQuery`, `ICursorQuery`, `ICountQuery`, `IPagedList` | Final classes `SingleQuery`, `ListQuery`, `PagedQuery`, `CursorQuery`, `CountQuery`, `PagedList` built via `of` factories or DSL; generic helpers take `Queryable<Q>` or `FilterCapable<Q>` |
+| Constructing DSL classes (`ListQueryDsl().apply { … }.build()`) | Entry functions (`listQuery { … }`, `pagedQuery`, `singleQuery`, `cursorQuery`, `countQuery`, `aggregation`, `filter`, `projection`, `sort`, `pagination`): constructors and `build()` are internal. Extension functions like `fun ListQueryDsl.mine()` still work |
+| `ListQuery(limit = 0)` for all matches | Omitting `limit` uses the entry's default list size and rejects larger results (and `0`); read all matches via `queryApi.trusted().unbounded()` or `stream` |
+| `CursorQuery` without `size` (`CursorQuery.DEFAULT_SIZE` = 10) | Omitting `size` uses `default-list-size` (100), capped at `max-page-size` (100); `DEFAULT_SIZE` is gone—pass `size = 10` explicitly to keep pages of 10 |
+| Custom `MaskStrategy`, `mask(value: String)` | `mask(value: SensitiveValue)`: read raw text via `value.value` alongside `level` (lambdas read `it.value`) |
+| `limit(Int.MAX_VALUE)` for all matches | Refused: in-process lists cap at `max-list-size` (1,000, failing with `size-out-of-range`) and pages cap at `max-page-size` (100). A 9.x job reading a page of 200 fails (`In-process page size[200] must be between 1 and 100.`), retries, and parks—page by 100 or use `NodeQueryApi.trusted().unbounded()` / `stream` ([Queries](../guide/queries#bounds)). Caller-facing reads must paginate |
+| Aggregation truncated at `limit` in key order | Requires both `sort` and `limit` for top-N; any aggregation without both (including sorted without `limit`) fails with `wow.query.too-many-groups` (400) if groups exceed the limit (100 by default) |
+| `Pagination.offset()` returning `Int` | Returns `Long` |
+| `wow-test` (`AggregateSpec`) | `wow-test` with functional `aggregateSpec` and `sagaSpec` |
+| `wow-redis`, `wow-bi`, `wow-apiclient`, `wow-compensation-*` | Removed: no Redis backend; replaced by ClickHouse sink, `CommandClient` / `QueryApi`, and per-node failure ledgers |
+| `wow-cocache` | V10 `wow-cocache`: owning context writes one shared cache per aggregate type, readers inject `StateViewCache<V>`; reader-side index/join caches have no counterpart |
+| Handlers returning `Mono` or `Flux` | `suspend` functions, or Reactor via `wow-reactor` |
 
-The plugins need Gradle 9 or later and the Kotlin JVM plugin 2.3 or later: upgrade a Gradle 8 wrapper first. KSP reads whole source directories and ignores a source set's `exclude`, so a migration that compiles part of a domain at a time syncs those files into a directory of their own. Such a part is an aggregate with its closure, not an aggregate alone: a state's typed queries (`<State>Properties`) exist only where its root is compiled. Find the closure from the part's imports: every other state's `<State>Properties` it queries by and, in a saga, every command class it sends; add their aggregates to the part, and repeat until nothing is added. When the domain compiles whole again and its source sets point back at `src/`, build it clean once (`./gradlew :<module>:clean build`): Gradle compares sources by their paths under their root, so the switch can leave the Kotlin compile and KSP up to date while their incremental caches still describe the synced directory, and the next change can then hand the processor too few files. Under Wow's plugins neither happens: they make the source roots an input of both tasks, which reruns them in full after a switch. A module that runs KSP without them fails that next build with the compiler's "No Manifest fragment and no model provider" error ([A build fails over contracts](../operate/troubleshooting#a-build-fails-over-contracts)), rather than going green with a model missing; a clean build fixes it.
+Build requirements and staged-migration pitfalls:
 
-Each domain module whose api module carries its contract sets `wow { contractPackage = "…" }`, the package of the generated `<Context>Contract` other services import; a staged migration sets it from the first aggregate on, so the package does not move as the others arrive. Without it the module's `generateWowContract` fails and prints the line, with the package the context's command and event classes share then ([The contract code of the api module](../guide/generated-code#the-contract-code-of-the-api-module)). A context's commands and events are all in that one api module: a 9.x project that kept some of them in a second api module, which the first depends on, moves them into it, whether the build fails naming the lines to add or the classes that are not in the module.
-
-A migration that moves the api module first may declare the api plugin on the root build, `id("me.ahoo.wow.api") version "…" apply false`: it brings no KSP, so the 9.x modules keep their own `id("com.google.devtools.ksp") version "…"`. Declaring `me.ahoo.wow` or `me.ahoo.wow.service` there brings the plugin's KSP onto every module's class path, and a 9.x module that still names a KSP version then fails in Gradle, before any Wow code runs:
+- **Gradle 9+ and Kotlin 2.3+.** Upgrade any Gradle 8 wrapper first.
+- **Staged compilation needs aggregate closures.** KSP reads entire source roots and ignores source-set `exclude` rules, so migrating part of a domain requires syncing those files into a separate source directory. Include each aggregate's full closure—every other aggregate whose `<State>Properties` it queries and every target aggregate a saga sends commands to—repeating until closed. When switching back to `src/`, run one clean build (`./gradlew :<module>:clean build`): Wow's plugins declare source roots as task inputs to force full rebuilds, whereas standalone KSP modules can otherwise hit `"No Manifest fragment and no model provider"` ([A build fails over contracts](../operate/troubleshooting#a-build-fails-over-contracts)).
+- **Pin `contractPackage` and consolidate api modules.** Every domain module whose api module carries its contract must set `wow { contractPackage = "…" }` from the first aggregate onward so `<Context>Contract` stays at a stable package; otherwise `generateWowContract` fails and prints the exact line ([The contract code of the api module](../guide/generated-code#the-contract-code-of-the-api-module)). All commands and events of one context must live in that single api module.
+- **Avoid KSP classpath clashes during mixed-version builds.** If migrating an api module first, declare only `id("me.ahoo.wow.api") version "…" apply false` on the root build (it brings no KSP, leaving 9.x modules on their own KSP version). Applying `me.ahoo.wow` or `me.ahoo.wow.service` at the root adds Wow's KSP to every module's classpath, causing 9.x modules that still pin a KSP version to fail before Wow runs:
 
 ```text
 Error resolving plugin [id: 'com.google.devtools.ksp', version: '2.3.6']
 > The request for this plugin could not be satisfied because the plugin is already on the classpath with an unknown version, so compatibility cannot be checked.
 ```
 
-Drop the version from those modules' line, `id("com.google.devtools.ksp")`, and they run the plugin's KSP; or keep the Wow plugins' versions in `settings.gradle.kts`, as [Add Wow to an Existing Service](../start/existing-project) does, so no module's class path holds a KSP it did not ask for. A domain module that applies `me.ahoo.wow` from a root build declaring the api plugin alone finds no KSP, and fails naming the line to add to it: `id("com.google.devtools.ksp") version` the plugin's KSP version.
+Drop the version in those modules (`id("com.google.devtools.ksp")`), or declare Wow plugin versions in `settings.gradle.kts` ([Add Wow to an Existing Service](../start/existing-project)). If a domain module applies `me.ahoo.wow` under a root build declaring only the api plugin, Gradle fails naming the exact `id("com.google.devtools.ksp") version …` line to add.
 
-[9.x Capabilities in V10](./capabilities) says where every 9.x capability went.
+See [9.x Capabilities in V10](./capabilities) for where every other 9.x feature went.
 
 ## Annotations
 
-The package stays `me.ahoo.wow.api.annotation`, so kept names need no new import. The V10 compiler reports a removed annotation as an error that names its replacement.
+All retained annotations stay in `me.ahoo.wow.api.annotation`. The V10 compiler reports every removed annotation as a compile error naming its replacement.
 
 | 9.x | V10 |
 | --- | --- |
-| `@BoundedContext(name, alias, …, aggregates)` | `@BoundedContext(name, description)`; the context name is part of every command, event and route name, so choose it on purpose |
-| `@AggregateRoot(commands = [...])` | `@AggregateRoot(lifecycle, published, publishState, topic, ownership, idSource, snapshot, stateRevision, retiredEvents)`; a mounted command is `@MountedCommand` with a `CommandTransformer`, its class in the domain module of its aggregate, where the compiler finds it |
-| `@OnCommand(returns = [...])` | `@OnCommand(produces = [...])`, needed only for a function returning `Decision` |
-| `@Event(revision = "0.0.1")` | `@Revision(n)`; a migrated 9.x shape is revision 1 |
-| `EventUpgrader` | `@Upgrade(event, from)` on a function from `ObjectNode` to `ObjectNode` |
+| `@BoundedContext(name, alias, …, aggregates)` | `@BoundedContext(name, description)`; the context name appears in every command, event, and route name, so choose it deliberately |
+| `@AggregateRoot(commands = [...])` | `@AggregateRoot(lifecycle, published, publishState, topic, ownership, idSource, snapshot, stateRevision, retiredEvents)`; mounted commands use `@MountedCommand` with a `CommandTransformer` placed in the aggregate's domain module |
+| `@OnCommand(returns = [...])` | `@OnCommand(produces = [...])`, needed only when the function returns `Decision` |
+| `@Event(revision = "0.0.1")` | `@Revision(n)`; migrated 9.x shapes are revision `1` |
+| `EventUpgrader` | `@Upgrade(event, from)` on an `ObjectNode -> ObjectNode` function |
 | `DroppedEvent` | `@AggregateRoot(retiredEvents = ["<stored name>"])` |
 | `@StatelessSaga`, `@ProjectionProcessor`, `@EventProcessor` | `@Saga`, `@Projection`, `@Reactor` |
-| `@OnEvent(vararg aggregates)`, `@OnStateEvent`, `@OnMessage` | `@OnEvent`, one handler kind taking a `StateEvent` |
-| `@Retry(maxRetries, minBackoff, executionTimeout)` | `@Retry(maxAttempts, initialBackoff, maxBackoff, multiplier, timeout)` for the in-process budget; the 9.x values become the parked entry's retries, `wow.subscriptions.[<context>.<processor.function>].parked.*` (`executionTimeout` as `claim-ttl`). An attempt runs at most 5 minutes unless `timeout` says otherwise (`0` for none): a 9.x handler or job that ran longer sets its own |
-| `@OnError` | Removed: return a rejection, with the events to record (`reject(code, message, events)`), each declared in the function's `@OnCommand(produces = […])` ([Rejections](../guide/rejections#reject-with-events)), and compensate in a `@Saga`'s `@OnRejected` handler. One that turned the framework's duplicate-id error into a domain message has no V10 form: a creation of an existing aggregate is answered `wow.aggregate.exists` before decide runs, and clients match that code |
+| `@OnEvent(vararg aggregates)`, `@OnStateEvent`, `@OnMessage` | `@OnEvent`, taking `StateEvent` or `StateTypedEvent<S, E>` |
+| `@Retry(maxRetries, minBackoff, executionTimeout)` | `@Retry(maxAttempts, initialBackoff, maxBackoff, multiplier, timeout)` for in-process retries; 9.x long-horizon values move to `wow.subscriptions.[<context>.<processor.function>].parked.*` (`executionTimeout` → `claim-ttl`). Each attempt caps at 5 minutes by default (`0` for unlimited)—set `timeout` explicitly for longer 9.x handlers |
+| `@OnError` | Removed: return a rejection with events (`reject(code, message, events)`) declared in `@OnCommand(produces = […])` ([Rejections](../guide/rejections#reject-with-events)), and compensate in a `@Saga`'s `@OnRejected` handler. Rewriting duplicate-id errors has no V10 form: creating an existing aggregate returns `wow.aggregate.exists` before decide runs |
 | `@PreparableKey` | `DecideScope.reserve(namespace, key, tenancy)` |
-| `@AggregateId` on a command property | Kept, with the same meaning: the body names the aggregate, and the command's route has no `{id}`. A field 9.x bound from the path only repeated the route: delete it ([What a command body holds](#what-a-command-body-holds)) |
-| `@TenantId`, `@OwnerId`, `@AggregateVersion` on command fields | Removed: the tenant and owner are the caller's, the expected version is `If-Match` |
-| `@StaticTenantId` | Host configuration: `wow.aggregates.[<context>.<aggregate>].tenant`; the same in `migrate-data.json`'s `tenants` for the data's check ([Check the map](./data#_2-check-the-map)) |
-| `@StaticAggregateId` | Removed: no fixed aggregate id ([9.x Capabilities in V10](./capabilities)) |
-| `@AggregateRoute`, `@CommandRoute` | Removed: routes come from the Manifest |
-| `@CommandRoute(enabled = false)` | It depends on who sent the command. Only the platform (sagas, timers, the in-process gateway, other services on the internal port): `@InternalCommand` on the command class, and the public port serves no route of it; a service on the internal port may still send it unless `wow.callers.<service>.commands` names domain commands for that service, and not this one ([Keep a command internal](../guide/aggregates#keep-a-command-internal)). A hand-written user route of the 9.x service: the command stays public on its generated route ([Routes, tenancy and ownership](#routes-tenancy-and-ownership)) |
-| `@AggregateOwner(OwnerPolicy.*)`, `@Spaced` | `@AggregateRoot(ownership = Ownership.OWNER \| TENANT)`; owner and space come from the caller. `OwnerPolicy.AGGREGATE_ID` is `@AggregateRoot(idSource = AggregateIdSource.OWNER)`; an instance a 9.x saga or service code created records no owner, which the data's import fills only when the map says so ([Check the map](./data#_2-check-the-map)). A `TENANT` aggregate has no owner to transfer, so its default lifecycle has no `wow.lifecycle.TransferOwner`, and neither does one with `idSource = OWNER` ([Lifecycle commands](../guide/aggregates#lifecycle-commands)) |
+| `@AggregateId` on a command property | Kept: the body names the aggregate and the route omits `{id}`. Delete fields that 9.x only bound from the path ([What a command body holds](#what-a-command-body-holds)) |
+| `@TenantId`, `@OwnerId`, `@AggregateVersion` on command fields | Removed: tenant and owner come from the caller; expected version comes from `If-Match` |
+| `@StaticTenantId` | Host config `wow.aggregates.[<context>.<aggregate>].tenant`, mirrored in `migrate-data.json`'s `tenants` ([Check the map](./data#_2-check-the-map)) |
+| `@StaticAggregateId` | Removed ([9.x Capabilities in V10](./capabilities)) |
+| `@AggregateRoute`, `@CommandRoute` | Removed: routes derive from the Manifest |
+| `@CommandRoute(enabled = false)` | Platform-only commands (sagas, timers, in-process gateway, internal peers) take `@InternalCommand` so the public port hides them while the internal port accepts them unless restricted by `wow.callers.<service>.commands` ([Keep a command internal](../guide/aggregates#keep-a-command-internal)). Commands formerly called by hand-written user routes stay public on generated routes ([Routes, tenancy and ownership](#routes-tenancy-and-ownership)) |
+| `@AggregateOwner(OwnerPolicy.*)`, `@Spaced` | `@AggregateRoot(ownership = Ownership.OWNER \| TENANT)`; owner and space come from the caller. `OwnerPolicy.AGGREGATE_ID` becomes `idSource = AggregateIdSource.OWNER` (legacy instances created without an owner are filled only when the map opts in: [Check the map](./data#_2-check-the-map)). Neither `TENANT` nor `idSource = OWNER` aggregates expose `wow.lifecycle.TransferOwner` ([Lifecycle commands](../guide/aggregates#lifecycle-commands)) |
 | `@VoidCommand`, `@Order`, `@EntityObject`, `@ValueObject` | Removed |
-| none | `@ErrorCode` on a rejection code, `@Alias` for a later rename, `@QueryIndex`, `@Access` |
+| *(none)* | `@ErrorCode`, `@Alias`, `@QueryIndex`, `@Access` |
 
-A 9.x read model interface often keeps `@Sensitive` and the `@Query…` annotations on its getters (`@get:Sensitive`), shared by the state and its DTOs. V10 reads them from the members a property overrides, so the state that overrides such a getter carries them: [Annotations a property inherits](../guide/queries#annotations-a-property-inherits). `@Sensitive` cannot be dropped by the override, so a field that was served in clear text because the 9.x state did not repeat it is now masked: read the merged Manifest's `x-wow-sensitive` once.
+**Inherited read-model annotations:** V10 inherits `@Sensitive` and `@Query…` annotations from overridden interface getters (such as `@get:Sensitive` on a shared 9.x read interface) onto the state class ([Annotations a property inherits](../guide/queries#annotations-a-property-inherits)). Because `@Sensitive` cannot be dropped by an override, fields previously returned unmasked when the 9.x state did not repeat the annotation are now masked—inspect `x-wow-sensitive` in your merged Manifest once.
 
 ## What a command body holds
 
-A command body holds business data. The tenant is the caller's, the owner and space are `command.scope`, taken from the authenticated caller, and the expected version comes from `If-Match`: delete the tenant, owner and version fields and the route annotations. The aggregate is `command.ref`, taken from the route, unless the body names it.
+A command body holds pure business data. Delete tenant, owner, version, and route annotations: tenant, owner, and space come from `command.scope` (the authenticated caller), expected version comes from `If-Match`, and the aggregate reference is `command.ref` unless the body names it.
 
-A 9.x id field bound from the path (`@CommandRoute.PathVariable` with `@AggregateId`) only repeated the route: delete it and read `command.ref.id`, and the command keeps its route with `{id}`. The eShop's order is created by a command that carries only its items, the id coming from the route (a command left with no fields becomes an `object`):
+- **Path-bound ids (`@CommandRoute.PathVariable` + `@AggregateId`):** Delete the field and read `command.ref.id`; the command keeps its `/{id}/` route (a fieldless command becomes an `object`).
 
 <!-- sample: examples/eshop/ordering/ordering-api/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/api/order/OrderCommands.kt#submit-order -->
 
@@ -108,7 +112,7 @@ data class SubmitOrder(
 )
 ```
 
-A 9.x id the body took from its own business data, a field such as `productId` or a getter such as `"$warehouseId-$code"`, keeps `@AggregateId`, with the same name, package and meaning ([Name the aggregate in the body](../guide/aggregates#name-the-aggregate-in-the-body)). The command's route then has no `{id}`, a saga or a client sends it without one, and it needs no `CommandTransformer`. A computed id stays a getter, which the service computes from the fields. The mark goes on the property, `@AggregateId`, not on its getter: a 9.x `@get:AggregateId` does not compile, and a `@get:JsonIgnore` beside it fails the build, since Wow's JSON writes the id:
+- **Business-key or computed ids:** Keep `@AggregateId` on the property (never `@get:AggregateId`, which does not compile, and never alongside `@get:JsonIgnore`, which fails the build because Wow JSON serializes the id). Its route omits `{id}`, requires no `CommandTransformer`, and clients send to the route without `{id}` ([HTTP and TypeScript Clients](./http-and-clients#routes); [Name the aggregate in the body](../guide/aggregates#name-the-aggregate-in-the-body)):
 
 <!-- sample: fragment -->
 
@@ -119,9 +123,7 @@ data class AdjustStock(val warehouseId: String, val code: String, val delta: Int
 }
 ```
 
-A client that sent such a command to a route with the id sends it to the route without one ([HTTP and TypeScript Clients](./http-and-clients#routes)).
-
-A 9.x command with no `@AggregateId` whose `id`, often a 9.x `Identifier.id`, named its aggregate was routed by that id. V10 infers nothing from a property's name, so mark that `id` `@AggregateId`; the compiler's `UnmarkedAggregateId` lists every command that has such an `id` and no mark, wherever the command is compiled, the context's api module included: an error for a command that creates its aggregate, a warning for any other ([Name the aggregate in the body](../guide/aggregates#name-the-aggregate-in-the-body)). When the id is an interface's default getter that the command cannot mark there, an interface of a peer's jar, or one that commands of other aggregates implement too, override it in the command:
+- **Unmarked `id` properties (`Identifier.id`):** V10 never infers an aggregate id from a property's name. Compiler check `UnmarkedAggregateId` flags every unmarked `id` property across domain and api modules (compile error on creating commands, warning on others). If `id` comes from an external or shared interface default getter, override it on the command:
 
 <!-- sample: fragment -->
 
@@ -133,15 +135,14 @@ data class CreateShelf(override val warehouseId: String, override val code: Stri
 }
 ```
 
-Left unmarked, a creating command sent without an id, by a saga's `body.toCommandRequest()` or by a client, gets a generated id: another aggregate than the one 9.x addressed, and a second creation with the same business key is accepted instead of answered `wow.aggregate.exists`.
+Leaving a creating command's `id` unmarked causes sagas (`body.toCommandRequest()`) and clients to mint a random generated id—creating a different aggregate and accepting duplicates instead of returning `wow.aggregate.exists`.
 
-In decide, `CommandMessage<X>` is `Command<X>`, `command.aggregateId.id` is `command.ref.id`, `command.ownerId` is `command.scope.ownerId`, a 9.x `CommandResultAccessor` is `DecideScope.putResult`, and an id generated inside decide comes from `scope.ids.next()`.
-
-A query in decide reads the query side, whose snapshots are written after each commit, not with it, as 9.x's were. A write the same flow made a moment before, through a saga, may not be visible yet: a decide function that refuses because a row is missing can be refusing too early. Let the caller retry such a refusal, or have the saga carry the fact the check needs in its command.
+- **Inside decide:** `CommandMessage<X>` → `Command<X>`, `command.aggregateId.id` → `command.ref.id`, `command.ownerId` → `command.scope.ownerId`, `CommandResultAccessor` → `DecideScope.putResult`, and in-decide id generation → `scope.ids.next()`.
+- **Querying inside decide:** Snapshots update asynchronously after each commit (as in 9.x), so a recent saga write may not be visible yet. Let callers retry missing-row refusals, or have the saga pass the required fact in its command.
 
 ## Exceptions become rejections
 
-A `require`, a `check` or a thrown domain exception becomes `Decision.reject(code, message)`, with the code declared once by `@ErrorCode` beside the aggregate. Its HTTP status defaults to 422; a 9.x code whose status clients rely on keeps it with `status`:
+Replace `require`, `check`, and thrown domain exceptions with `Decision.reject(code, message)` backed by `@ErrorCode` declarations beside the aggregate (default HTTP status 422; set `status` to preserve a 9.x status clients expect):
 
 <!-- sample: examples/eshop/ordering/ordering-domain/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/Order.kt#rejections -->
 
@@ -180,23 +181,24 @@ fun onCommand(command: SubmitOrder): OrderSubmitted {
 }
 ```
 
-A rejection carries a code, a message and optional structured `extensions` (`Decision.reject`), which the problem answers as members: 9.x `bindingErrors` go into `extensions` (or the message) so a client need not parse the message, and the clients that read them change. A 9.x `CommandValidator`, or a `require` on the command's own fields, becomes a Jakarta constraint on the command class, as `SubmitOrder`'s `@field:NotEmpty @field:Valid` items above: the gateway checks it at admission and answers `wow.command.invalid` (400) with the violations. A rule that needs the state stays a rejection.
+- **Structured details:** Move 9.x `bindingErrors` into rejection `extensions` (or `message`), which RFC 9457 problems expose as top-level members; update clients accordingly.
+- **Input validation vs domain rejections:** Replace `CommandValidator` and stateless `require` checks on command fields with Jakarta Bean Validation constraints (like `@field:NotEmpty @field:Valid` on `SubmitOrder`): admission checks them and answers `wow.command.invalid` (400). Rules needing aggregate state remain rejections.
 
 ## Events and state
 
-- **Names.** A V10 event is `<context>.<aggregate>.<Name>`; 9.x used snake case (`order_created`). Do not keep the 9.x spelling with `@Name`: map it in the migration map.
-- **Revisions.** An event whose V10 shape differs from what 9.x stored (an identity field removed, a computed property dropped) gets a higher `@Revision` and an `@Upgrade` function from revision 1, which a test covers with a real 9.x payload.
-- **State.** `onSourcing` functions are not private, every event a command produces has one, even an empty one, and every property has a value once the creation event is applied: a `lateinit` its `onSourcing` assigns is fine. A handler 9.x found while private, an `@OnCommand`, `@OnSourcing` or `@OnEvent` function, is a compile error in V10, as a Kotlin `protected` one is: make it `internal`. Only a private function bound by its name alone, without the annotation, is ignored. A 9.x `StateAggregateTagsExtractor`, and the tags 9.x applied, become access attributes of the state ([Tags and attribute-based access](#tags-and-attribute-based-access)).
-- **Properties with no setter.** A 9.x state, event or command that holds a collection or map in a `val` it fills as it goes (`val items = sortedSetOf<…>()`, a `MutableList` or `MutableMap` `val`), or a value in a `val` of its body, reads back as 9.x read it: Wow's JSON writes such a property's field (`ALLOW_FINAL_FIELDS_AS_MUTATORS`, which 9.x's JSON turned on too and Jackson 3 leaves off). A computed property, a getter with no field behind it, is written and not read.
-- **Date-times with an offset.** An `OffsetDateTime` or a `ZonedDateTime` that Wow's JSON reads (a state rebuilt from its log or its snapshot, an event, a query result) keeps the offset it was written with: `"2026-01-02T03:04:05+08:00"` reads as `+08:00`. 9.x read it at UTC, `2026-01-01T19:04:05Z`, the same instant. Code that compares such a value with `==` against one at another offset now sees them differ: compare instants with `isEqual` or `toInstant()`. A `ZonedDateTime` is written with its offset, not its region's name, so it reads back in that fixed offset.
-- **A sourcing function that stamps the clock.** A 9.x `onSourcing` that set a time from the clock (`System.currentTimeMillis()`, `LocalDateTime.now()`) takes the event's time instead: a field of the event, or its commit's `commit.commitTime`. A spec fails one that reads the clock, every run ([Testing](../guide/testing#expect)).
-- **Deleted events** are retired: delete the class and its sourcing function, list the stored name in `retiredEvents`, and map it with `"retire": true`.
-- **Wow types in events and state.** A stored `Condition`, `Sort` or `Projection` (a saved filter, say) has no V10 form: the `Condition` protocol is gone, the kernel's JSON has no codec for the query protocol, and its enumerations are lower case now. Store a type of your own, and upgrade the 9.x JSON into it with an `@Upgrade` function and a test. The build refuses a command, an event, a state, or a service route that still holds a type of the query protocol (`me.ahoo.wow.api.query`), naming the path to each.
-- **The event's envelope.** A 9.x sourcing function that took `DomainEvent<E>` to read `createTime` or the operator takes the event and, second, the commit it belongs to (`commit: EventStream`): `createTime` is `commit.commitTime`, `header.operator` is `commit.operator?.id`, `version` is `commit.version` ([Read the commit](../guide/aggregates#read-the-commit)). The data migration imports each 9.x stream's create time and operator as its commit's, so states rebuilt from 9.x history read what 9.x recorded. A command function that read the system clock, or took a `Clock` to read it, reads `scope.now` instead: the decision's time in epoch milliseconds (`LocalDateTime.ofInstant(Instant.ofEpochMilli(scope.now), zone)`). A shared helper whose parameter defaults to `LocalDate.now()` or `LocalDateTime.now()` still reads the system clock, so pass it the decision's date. A test sets the time with `aggregateSpec(…, start = instant)` and `advanceTime` instead of injecting a clock.
+- **Names.** V10 events use `<context>.<aggregate>.<Name>` (9.x used snake_case like `order_created`). Map old names in `migration-map.json` rather than pinning 9.x spellings with `@Name`.
+- **Revisions.** Whenever a V10 event shape differs from what 9.x stored (removed identity field, dropped computed property), bump `@Revision` and write an `@Upgrade` from revision `1` covered by a test using a real 9.x payload.
+- **Visibility & completeness.** Annotated `@OnCommand`, `@OnSourcing`, and `@OnEvent` functions cannot be `private` or Kotlin `protected` (compile error—use `internal` or `public`; only unannotated private functions are ignored). Every emitted event must have an `onSourcing` function (empty if state is unchanged), and every non-null state property must be initialized by the creation event (`lateinit` assigned in `onSourcing` is fine). `StateAggregateTagsExtractor` and applied tags become `@Access` attributes ([Tags and attribute-based access](#tags-and-attribute-based-access)).
+- **Mutable `val` collections and fields without setters.** Properties like `val items = sortedSetOf<…>()` or body `val`s deserialize as in 9.x (`ALLOW_FINAL_FIELDS_AS_MUTATORS` is enabled in Wow JSON even though Jackson 3 defaults it off). Computed getters without backing fields are written and not read.
+- **Date-times with offsets.** `OffsetDateTime` and `ZonedDateTime` preserve their serialized offset (`+08:00` stays `+08:00` instead of normalizing to UTC as in 9.x). Compare instants with `isEqual` or `toInstant()`, not `==`. `ZonedDateTime` serializes with its offset rather than region id and reads back as a fixed offset.
+- **No wall-clock calls in `onSourcing`.** Replace `System.currentTimeMillis()` / `LocalDateTime.now()` in `onSourcing` with an event field or `commit.commitTime`; specs fail any sourcing function that reads the clock ([Testing](../guide/testing#expect)).
+- **Deleted events.** Delete the class and sourcing function, list the stored name in `retiredEvents`, and map it with `"retire": true`.
+- **Wow query types stored in events or state.** The `Condition` protocol is gone and kernel JSON has no codec for `me.ahoo.wow.api.query` types (builds refuse any command, event, state, or route holding them). Store your own model and write an `@Upgrade` from the 9.x JSON.
+- **Commit metadata and decision time.** Replace `DomainEvent<E>` parameters in `onSourcing` with `(event: E, commit: EventStream)`: `createTime` → `commit.commitTime`, `header.operator` → `commit.operator?.id`, `version` → `commit.version` ([Read the commit](../guide/aggregates#read-the-commit)). In command functions, replace system clock / injected `Clock` calls with `scope.now` (epoch millis), and pass the decision date into helpers whose defaults call `LocalDate.now()` / `LocalDateTime.now()`. In tests, control time with `aggregateSpec(…, start = instant)` and `advanceTime`.
 
 ## Processors
 
-A saga, a projection or a reactor carries exactly one of `@Saga`, `@Projection`, `@Reactor`; each handler is by default its own subscription named `processor.function`. A handler takes the commit's `StateEvent` (or one event of it, `StateTypedEvent<S, E>`), and a saga returns the commands it derives as `CommandRequest`s, which the runtime turns into commands with deterministic ids:
+Every processor carries exactly one of `@Saga`, `@Projection`, or `@Reactor`; each `@OnEvent` handler defaults to its own subscription named `processor.function`. Handlers receive `StateEvent` (or `StateTypedEvent<S, E>`), and sagas return `CommandRequest`s that the runtime converts into deterministic commands:
 
 <!-- sample: examples/eshop/ordering/ordering-domain/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/OrderProcessSaga.kt#derive -->
 
@@ -207,30 +209,34 @@ fun onOrderSubmitted(
 ): CommandRequest<AwaitStockValidation> = AwaitStockValidation.toCommandRequest(event.ref.id)
 ```
 
-**The port loses the order between a saga's functions.** A 9.x service, 9.0 to 9.9, ran the functions of all its stateless sagas in one dispatcher, `<context>.StatelessSagaDispatcher` (its `AggregateDispatcher`, `AbstractAggregateEventDispatcher` and `StatelessSagaFunction`). It handled one aggregate's event streams one at a time, in order, handed each event to every function that took it before the next event, and sent the commands each function returned in that order. In V10 each handler is by default a subscription with its own checkpoint, and nothing orders two of them, for one aggregate either: after a backlog the command one handler derives from a later event may reach its target before the command another derives from an earlier event ([Order between handlers](../guide/sagas#order-between-handlers)). A one-to-one port keeps what a saga does only where its functions do not depend on each other. So before porting a saga, list its functions that read one aggregate and send to one target aggregate type, or to targets whose steps depend on each other, and derive each such group of steps in one handler.
+Key behavioral changes when porting processors:
 
-A saga that handled a 9.x `onError` gains an `@OnRejected` handler for a rejected derived command. One that did nothing about it, since 9.x logged a failed derived command and went on, is ported one of two ways, decided per command. An `@OnRejected` handler that accepts the rejection by returning `Unit` accepts every code, as 9.x went on after any failed derived command. That is 9.x's behaviour only for a saga whose functions do not depend on each other: the handler accepts too the rejection of a step that reached its target before the step it depends on (above), and the step is lost, logged at INFO. One that names the codes it expects, `rejected.accept(code, …)`, accepts those and parks the saga's aggregate at once on any other, so that a rejection nobody foresaw is seen ([Handle a rejection](../guide/sagas#handle-a-rejection)). Either way each accepted rejection is logged under `wow.saga.rejection`, where 9.x logged the failed derived command. Leaving the handler out is V10's default: the rejection parks the saga's source aggregate until it is resumed, whatever context the command went to ([Handle a rejection](../guide/sagas#handle-a-rejection)). A compensation is not compensated: a command that an `@OnRejected` or `@OnCommitted` handler derives and that is rejected in turn parks the aggregate too, and is handed to no handler, so a multi-step handover derives each step that needs a compensation from an `@OnEvent` handler. A request id the 9.x saga set on a derived command for deduplication is not the command's: a derived command's request id comes from the execution, its target and type, and the request's `requestId` only as a business key within that execution ([Build the commands](../guide/sagas#build-the-commands)). A saga that read the tags of 9.x's read-only state aggregate reads the access attributes of `event.state`, the state after the commit, not the snapshot's. A processor of another context's events reads that context's published stream, through its `*-api` jar ([Published Streams](../guide/published-streams)).
-
-A periodic job a 9.x service ran in Simba or `@Scheduled` is an `@OnSchedule` handler of a saga, on a cron rule, when it derives commands from what is due; a job that waits for each command's outcome before the next stays outside, sending through the `CommandClient` ([Scheduled Commands](../guide/scheduling)). A 9.x backfill that re-dispatched stored events to one handler is a handler of a new name with `@OnEvent(start = OnEvent.Start.BEGINNING)`, which reads the stream once from its start ([Rebuild and Replay](../operate/replay)).
+- **Cross-handler ordering is no longer implicit.** 9.x (9.0–9.9) ran all stateless saga functions in one dispatcher (`<context>.StatelessSagaDispatcher`) that processed one aggregate's events strictly in order across all functions. In V10, separate subscriptions have independent checkpoints with no ordering between them—even for the same aggregate ([Order between handlers](../guide/sagas#order-between-handlers)). Before porting a saga, group functions that read the same aggregate and send ordered steps to dependent targets into a single handler (or shared subscription).
+- **Handling rejected derived commands (`@OnRejected`).** Port 9.x `onError` logic to `@OnRejected`. For 9.x sagas that ignored failures (logging and continuing), choose per command:
+  - Omit `@OnRejected` *(V10 default)*: any rejection parks the saga's source aggregate until resolved, regardless of target context ([Handle a rejection](../guide/sagas#handle-a-rejection)).
+  - Declare `rejected.accept(code, …)` *(recommended when ignoring known codes)*: accepts expected codes (logged under `wow.saga.rejection`) and immediately parks on unexpected rejections.
+  - Return `Unit`: accepts every rejection code—safe only when saga handlers have no ordering dependencies, otherwise out-of-order steps can silently drop at `INFO`.
+  - Compensations are not compensated: a rejected command emitted by `@OnRejected` or `@OnCommitted` parks the aggregate directly, so multi-step handovers must derive compensable steps from `@OnEvent`.
+- **Derived request ids, access attributes, and peer streams.** A 9.x literal `requestId` on a derived command becomes only a business key within the execution's deterministic request id ([Build the commands](../guide/sagas#build-the-commands)). Sagas reading 9.x tags now read access attributes on `event.state`. Cross-context processors read the peer's published stream via its `*-api` jar ([Published Streams](../guide/published-streams)).
+- **Backfills and schedules.** 9.x `DomainEventCompensator` backfills become a newly named handler with `@OnEvent(start = OnEvent.Start.BEGINNING)` ([Rebuild and Replay](../operate/replay)). Periodic Simba or `@Scheduled` jobs that derive commands move to `@OnSchedule` ([Scheduled Commands](../guide/scheduling)).
 
 ### Scheduled jobs {#scheduled-jobs}
 
-Four differences come with every 9.x job ported to `@OnSchedule`, three of them silent:
+Porting a 9.x scheduled job to `@OnSchedule` introduces four differences—three of them silent:
 
-- **The time zone.** A 9.x scheduler read its cron in the server's zone. A V10 job reads it in UTC unless it names a zone, `@OnSchedule(timeZone = "Asia/Shanghai")` or `wow.schedules.<name>.time-zone`, and never in the server's. A daily job ported as it stood runs at the same hour in UTC, moved by the zone's offset, with no message.
-- **Every tenant.** A 9.x job that looped over the tenants has no one-line port. A `SYSTEM` job, the default, runs once, in the default tenant: `context.queries` read that tenant, `context.queries.trusted()` reads every tenant, and a command for another tenant names it with `targetTenant`. A `TENANT` job runs once per tenant, but only for a tenant that has enabled it, with `wow.schedule.EnableJob` in that tenant (`POST /<context>/schedule/<job>/wow.schedule.enable-job`): the host enables no tenant's instance, so each existing tenant is enabled when the job is ported, and each new one when it is created.
-- **On-demand runs.** A job aggregate itself takes enable, reschedule and disable; to run an `@OnSchedule` job immediately (for historical backfills, manual advancement, or API testing), use the operational route `POST /wow/ops/schedules/run-job` ([Run a job or timer on demand](../guide/scheduling#run-on-demand)), or keep an application endpoint that sends the commands directly.
-- **A rate from configuration.** A V10 job runs on a cron rule alone, with no fixed rate or delay. A 9.x rate held in a property becomes the job's cron under `wow.schedules.<name>.cron`, such as `0 */5 * * * *` for every five minutes.
+- **Time zone defaults to UTC.** 9.x evaluated cron in the server's time zone; V10 evaluates in UTC unless you specify `@OnSchedule(timeZone = "Asia/Shanghai")` or `wow.schedules.<name>.time-zone`. Porting a daily job without setting `timeZone` silently shifts its schedule by your zone offset.
+- **Multi-tenant execution.** `SYSTEM` jobs (default) run once in the default tenant (`context.queries` reads the default tenant; use `context.queries.trusted()` across tenants and `targetTenant` on derived commands). `TENANT` jobs run per enabled tenant via `wow.schedule.EnableJob` (`POST /<context>/schedule/<job>/wow.schedule.enable-job`): the host auto-enables none, so enable existing tenants at migration and new tenants at onboarding.
+- **On-demand runs.** Job aggregates accept enable, reschedule, and disable; trigger immediate runs for backfills or testing via `POST /wow/ops/schedules/run-job` ([Run a job or timer on demand](../guide/scheduling#run-on-demand)), or keep an application endpoint that sends the commands directly.
+- **Cron only (no fixed rate/delay).** Convert configured fixed rates into `wow.schedules.<name>.cron` (for example, `0 */5 * * * *` for every five minutes).
 
-A 9.x scheduler that sent a command and waited for its processing before the next has no form as a job. A job derives its commands and waits for none: a derived request that names a wait or a timeout fails the handler for good, and the job's instance parks. The supported shapes:
+A 9.x scheduler that sends a command and waits for processing before sending the next cannot be a plain `@OnSchedule` derivation (adding a wait or timeout to a derived request permanently fails and parks the job). Use one of two supported patterns:
 
-- **Commands to another context:** the job calls each in turn, `context.call(request)`, which returns once that context has committed it, declared in `@Sends(calls = [...])`. A call to the job's own context refuses the start.
-- **Commands to its own context, or a wait beyond the commit:** the scheduler stays outside the service, in one process that sends each command with a `CommandClient`'s `wait` and sends the next after its result. To wait beyond the commit it calls the service's public routes, in user mode: the internal port answers at the commit ([How far a wait goes](../guide/calling-services#how-far-a-wait-goes)). Run it in one place: Wow gives such a scheduler no lock, so one inside the service's nodes runs on every node.
-
+- **Commands to another context:** call each sequentially with `context.call(request)` (returns on peer commit, declared in `@Sends(calls = [...])`; calling the job's own context refuses startup).
+- **Commands to the same context, or waiting past commit:** keep the scheduler outside the service as a single process calling `CommandClient` with `wait` (target the public port in user mode to wait past commit: [How far a wait goes](../guide/calling-services#how-far-a-wait-goes)). Wow provides no external lock, so running it inside service nodes runs it on every node.
 
 ## Reserved keys
 
-A 9.x `PrepareKey` becomes a reservation taken in the decide function; the kernel confirms it once the events are appended. A 9.x key was global, a V10 key is unique per aggregate type and tenant unless reserved with `ReservationTenancy.SYSTEM`, so decide the tenancy of every key, and write the same namespace and tenancy into the map's `reservations`. A 9.x key that aggregates of several types shared becomes an aggregate of its own that holds the keys, a personal value hashed into its id ([Unique Keys](../guide/unique-keys#a-key-unique-across-aggregate-types)). A brand's name, unique within its tenant:
+A 9.x `PrepareKey` becomes a reservation acquired inside decide and confirmed atomically with the appended events. Because 9.x keys were global while V10 keys default to per-aggregate-type and per-tenant (unless `ReservationTenancy.SYSTEM`), decide the tenancy for each key and mirror its `namespace` and `tenancy` in `migration-map.json`'s `reservations`. Keys shared across multiple aggregate types become a dedicated aggregate whose id hashes any personal value ([Unique Keys](../guide/unique-keys#a-key-unique-across-aggregate-types)).
 
 <!-- sample: examples/eshop/catalog/catalog-domain/src/main/kotlin/me/ahoo/wow/example/eshop/catalog/domain/brand/Brand.kt#take -->
 
@@ -243,27 +249,30 @@ private suspend fun take(name: String, scope: DecideScope) {
 }
 ```
 
-A 9.x `reprepare` that renamed a key of one aggregate is one decision of that aggregate: reserve the new key and release the old one. One that moved a key from one aggregate to another has no single call in V10, since a reservation belongs to the aggregate that decides and commits with its events. It becomes one of two patterns ([Move a key to another aggregate](../guide/unique-keys#move-a-key-to-another-aggregate)): a [handover through a saga](../guide/unique-keys#handover-through-a-saga), eventually consistent, when the change may lose to a concurrent request; or the key held as [an aggregate of its own](../guide/unique-keys#key-held-as-an-aggregate), a slot whose one command changes the holder in one commit, as 9.x `reprepare` did, when the key must have a holder at every moment.
+Migrating 9.x `reprepare`:
 
-[Unique Keys](../guide/unique-keys) explains reservations.
+- **Renaming a key on the same aggregate:** reserve the new key and release the old one in a single decision.
+- **Moving a key between aggregates:** has no single-call equivalent ([Move a key to another aggregate](../guide/unique-keys#move-a-key-to-another-aggregate)). Choose either a [saga handover](../guide/unique-keys#handover-through-a-saga) (eventually consistent) or [modeling the key as its own aggregate](../guide/unique-keys#key-held-as-an-aggregate) when the key must hold an owner atomically at every moment.
+
+See [Unique Keys](../guide/unique-keys) for the full reservation model.
 
 ## Routes, tenancy and ownership
 
-Routes are derived from the Manifest: `POST /<context>/<aggregate>/<id>/<command>`, no tenant or owner prefixes, no custom actions or methods. A fixed tenant is host configuration, and a 9.x resource kept under one shared owner for a whole tenant is `Ownership.TENANT`, and one whose id is its owner's id (`OwnerPolicy.AGGREGATE_ID`, a user's cart) is `idSource = AggregateIdSource.OWNER`, served by no id as the caller's own, with no ownership check left in its command functions ([One aggregate per owner](../guide/ownership#one-aggregate-per-owner)). A command of the aggregate may produce its domain event and `OwnerTransferred` in one commit (the compiler refuses that only where the owner is fixed), keeping a 9.x move in one commit so the old owner cannot read the aggregate in between; `wow.lifecycle.TransferOwner` moves an owner on its own. A 9.x starter's own routes are rewritten by what they did, with transformers, snapshot queries and `Decision.NoOp` ([HTTP and TypeScript Clients](./http-and-clients) lists every route and header).
-
-An aggregate id is held to one rule ([Aggregate ids](../reference/http#aggregate-ids)), which 9.x did not have: V10 refuses an id holding `/`, `;` or `\`, or longer than 512 bytes in UTF-8, beside a control character, white space at either end, `.` and `..`. A 9.x service that builds an id with such a separator, a computed `"$warehouseId/$sku"` say, builds it with another (`-`) before the cut-over, and a creation's generator gives none of them. The instances already stored with such an id are the data's to decide: `migrate-data check` lists each, and the team corrects the id in the 9.x store or leaves the instance out of the import ([Migrate the Data](./data#_2-check-the-map)).
-
-A command with `@CommandRoute(enabled = false)` had no generated route in 9.x, for one of two reasons. Find out which before you port it. If only the service's own processes or other services sent it, mark it `@InternalCommand`. If a hand-written route of the 9.x service sent it on a user's request, it is a user's command, and it stays public: its generated route replaces the hand-written one. A `CommandTransformer` does what the hand-written route worked out, such as an id derived from the caller and the body, and the `Wow-Scope` header names another scope the caller may act in. The 9.x view store's `SetViewPreferences`, `SetDatasetWording`, `ClearDatasetWording` and `ClaimView` are of the second kind. Hand-written routes sent them, so they stay public in 10. The first three go on their generated routes, and transformers derive their ids; `ClaimView` goes with `Wow-Scope` naming the shared owner.
+- **Manifest-derived routes & ownership.** Routes follow `POST /<context>/<aggregate>/<id>/<command>` with no tenant/owner path prefixes. Fixed tenants move to host configuration; tenant-shared resources use `Ownership.TENANT`; owner-addressed aggregates (`OwnerPolicy.AGGREGATE_ID`, such as a user's cart) use `idSource = AggregateIdSource.OWNER` and drop manual ownership checks ([One aggregate per owner](../guide/ownership#one-aggregate-per-owner)). A domain command may emit both its domain event and `OwnerTransferred` in one atomic commit (unless ownership is fixed), while `wow.lifecycle.TransferOwner` handles standalone transfers. Rewrite custom 9.x starter routes using transformers, snapshot queries, and `Decision.NoOp` ([HTTP and TypeScript Clients](./http-and-clients)).
+- **Stricter aggregate id syntax.** V10 refuses ids containing `/`, `;`, `\`, control characters, leading/trailing whitespace, `.` / `..`, >256 characters, or >512 UTF-8 bytes ([Aggregate ids](../reference/http#aggregate-ids)). Change generators that build ids like `"$warehouseId/$sku"` to safe separators (`-`) before cut-over; `migrate-data check` flags existing invalid ids for cleanup or exclusion ([Migrate the Data](./data#_2-check-the-map)).
+- **Deciding `@CommandRoute(enabled = false)`.** Check who invoked it in 9.x before porting:
+  - *Internal-only* (sagas, timers, other services): mark `@InternalCommand`.
+  - *Called via a hand-written user controller:* keep it public on its generated route, moving custom id logic into a `CommandTransformer` and cross-scope logic into `Wow-Scope`. (For example, the 9.x view store's `SetViewPreferences`, `SetDatasetWording`, `ClearDatasetWording`, and `ClaimView` stay public in V10—the first three derive ids via transformers, and `ClaimView` uses `Wow-Scope`.)
 
 ## Tags and attribute-based access
 
-V10 has no tags. What an aggregate's tags said about who may read it becomes its **access attributes**, members of its state marked [`@Access`](../reference/annotations#access), and the service's **access policy** compares them with the caller's claims ([Ownership and Access](../guide/ownership#declare-access-attributes)).
+V10 replaces 9.x tags with typed **access attributes** (`@Access` members on state) evaluated by an **access policy** bean against caller claims ([Ownership and Access](../guide/ownership#declare-access-attributes)):
 
-- **Tags the state derived.** A 9.x `StateAggregateTagsExtractor` becomes one `@Access` member per key: a property, or a function of the state without parameters, of the key's type (a `String`, a number, a `Boolean` or an enum, or a `Set` of them for a key of several values). V10 derives each on every commit, as 9.x derived the tags.
-- **Tags a command applied.** What 9.x's `ApplyResourceTags` set is data: a field of the state marked `@Access`, which a domain command and event of the aggregate's own set (`TagOrder`, `OrderTagged`), so the domain checks who may change it and the log records it. The event's payload names each field as its attribute, and its sourcing function replaces all of them, an absent one with none, as 9.x replaced the whole map. The 9.x route `PUT …/{id}/tags` is that command's route now.
-- **A key both applied and derived** had in 9.x what the extractor returned after each commit, which had the last word: it is an `@Access` function, and the values the tags event set are left out.
-- **A key no policy reads** is left out, with the reason in the map: leaving it out changes who may read the data.
-- **ABAC rules.** 9.x's `abac.*` matching becomes the aggregate's access policy, a bean of its state's type. Each tag key a rule matched is a comparison of its attribute with the caller's claim of that name, and the keys are all of them (`allOf`):
+- **Derived tags (`StateAggregateTagsExtractor`):** become one `@Access` property or zero-arg state function per key (`String`, number, `Boolean`, enum, or `Set` of them), recomputed on every commit.
+- **Applied tags (`ApplyResourceTags`):** become `@Access` fields on state updated by the aggregate's own domain command and event (such as `TagOrder` / `OrderTagged`). The sourcing function replaces all applied fields (clearing absent ones, matching 9.x full-map replacement), and the command's route replaces `PUT …/{id}/tags`.
+- **Both applied and derived:** the extractor always won in 9.x, so make it an `@Access` function and omit the applied event values.
+- **Unused keys:** drop keys no policy reads and record why in `migration-map.json` (dropping a key can change read visibility).
+- **ABAC rules:** convert 9.x `abac.*` rules into an `AccessPolicy<State>` bean combining comparisons with `allOf`:
 
 <!-- sample: fragment -->
 
@@ -280,17 +289,17 @@ fun orderAccess(): AccessPolicy<OrderState> = accessPolicy {
 }
 ```
 
-A claim is the caller's principal attribute of the same name, prefix included: an attribute 9.x matched as `abac.region` is the claim `abac.region`, unless the identity provider names it `region`, as this sample assumes. A policy replaces the owner and space check for its aggregate, for reads and commands alike, so restate it where 9.x relied on it, with `ownerAndSpace(caller)` as `write` does here ([Write an access policy](../guide/ownership#write-an-access-policy)). Three things 9.x allowed by default are denied in V10:
+Claims match principal attribute names verbatim (including any `abac.` prefix unless your IdP strips it). Because a policy replaces default owner/space checks for both reads and writes, keep `ownerAndSpace(caller)` wherever 9.x relied on it ([Write an access policy](../guide/ownership#write-an-access-policy)). Watch three fail-closed defaults that differ from 9.x:
 
-- A caller without `abac.*` attributes read every aggregate. A comparison with a claim the caller does not hold denies: give such callers a rule of their own (`allowIf(caller.hasRole("auditor"))`).
-- An aggregate without a key was public to that key's rule. One without a value of the attribute matches no comparison: say in the policy what is public (`OrderStateAccess.REGION.isNull()` in an `anyOf`, or `allowAll()`).
-- A stream written before 9.x recorded tags was read by every caller. A stream not yet stamped with the access attributes, as every imported stream is until `snapshot`, or else the access walk, stamps it, shows to no caller under a policy ([Migrate the Data](./data#_7-the-access-attributes)).
+- **Callers without claims:** denied by default (9.x allowed them everywhere); add an explicit rule such as `allowIf(caller.hasRole("auditor"))`.
+- **Aggregates missing an attribute:** match no comparison (9.x treated them as public); declare public rows explicitly with `isNull()` inside `anyOf` or `allowAll()`.
+- **Unstamped imported streams:** hidden under access policies until `migrate-data snapshot` (or the access walk) stamps them ([Migrate the Data](./data#_7-the-access-attributes)).
 
-The migration map maps the 9.x tags event to the domain event with `"tags": true`, and each tag key to its attribute ([The map](../reference/migrate-data#tags)).
+Map the 9.x tags event in `migration-map.json` with `"tags": true` and map each tag key to its attribute ([The map](../reference/migrate-data#tags)).
 
 ## The migration map
 
-Every change of a command's or event's name, context, revision or shape is an entry of `migration-map.json`, format 1:
+Every rename, context move, revision change, retirement, and reservation is recorded in `migration-map.json` (format `1`):
 
 <!-- sample: fragment -->
 
@@ -313,11 +322,11 @@ Every change of a command's or event's name, context, revision or shape is an en
 }
 ```
 
-Map every event and command the 9.x code can produce, not only those its store holds today: 9.x keeps writing until the cut-over, and an event it first stores then stops the import. A renamed state property goes under the aggregate's `"state": {"fields": …}`, so the comparison reads it. The data tool checks the map against the 9.x store and the V10 Manifest before it writes anything ([Migrate the Data](./data)).
+Map every command and event 9.x code *can* emit—not just what exists in the store today—because anything 9.x writes before cut-over stops the import if unmapped. Record renamed state properties under `"state": {"fields": …}` so `compare` aligns them. `migrate-data check` validates the full map before writing anything ([Migrate the Data](./data)).
 
 ## Tests {#tests}
 
-`AggregateSpec<A, S>` becomes the functional `aggregateSpec` over the generated model: `given` events, `whenCommand`, then `expectEvents`, `expectRejected(code)` and `expectState`. Keep every 9.x scenario, and add one for each new rejection code, each upgrade function, and the scope guard where an ownership policy was removed ([Testing](../guide/testing)).
+`AggregateSpec<A, S>` becomes the functional `aggregateSpec` over the generated model (`given`, `whenCommand`, `expectEvents`, `expectRejected(code)`, `expectState`). Keep every 9.x scenario and add coverage for each new rejection code, `@Upgrade` function, and scope guard replacing a removed ownership policy ([Testing](../guide/testing)).
 
 ::: warning Consecutive `whenCommand` calls chain
 In 9.x, sibling `whenCommand` calls inside one `on { … }` or `givenEvent(…) { … }` block each started from that given: they were independent scenarios. In V10 a spec is one sequence, and each `whenCommand` runs on the aggregate the previous one left. A 9.x spec rewritten call for call compiles, then runs its later scenarios on the wrong state. Rewrite each group of siblings into `fork(…) { whenCommand(…) { … } }` branches after the given, one per sibling ([Fork scenarios](../guide/testing#fork-scenarios-that-share-a-beginning)).
@@ -327,84 +336,82 @@ In 9.x, sibling `whenCommand` calls inside one `on { … }` or `givenEvent(…) 
 
 | 9.x | V10 |
 | --- | --- |
-| `class XSpec : AggregateSpec<A, S>({ on { … } })`, a `@TestFactory` | `@Test fun x() = aggregateSpec(model) { … }`, one test; `@TestFactory fun x() = aggregateSpecTests(model) { … }`, a test per step and fork |
-| `aggregateVerifier<A, S>()`, its chained stages (from Kotlin or Java) | One `aggregateSpec`: `.whenCommand(c).expect…().verify()` is `whenCommand(c) { expect… }`; `.then()` and `.then(false)` are the next `whenCommand`, since a spec chains and a rejection changes nothing; `.fork { … }` is `fork(name) { … }` inside the checks. The test DSL is Kotlin only |
-| `inject { register(service) }` | The services the generated model factory takes (`orderModel(name, inventory)`, the context name first, with a default, so services passed alone go by the factory's parameter names: each is named after its service's type, `inventoryService` for an `InventoryService`, not after a 9.x registration's name or the command function's parameter, and two services of one type are told apart by `@DependencyName` ([Test Domain Code](../guide/testing#arrange-and-act))); `fork(name, model = …)` for a branch whose service answers otherwise |
-| `inject { register(clock) }`, a `Clock` the command function takes | `aggregateSpec(model, start = instant)`: `DecideScope.now` reads the spec's clock, which starts at `start`, and `advanceTime(duration)` moves it |
-| `name("…")` | The test's name: the `@Test` function's, and in `aggregateSpecTests` each step's and fork's |
-| `givenOwnerId(…)`, `givenSpaceId(…)` | `scope = Scope(owner, space)` on `given` or `givenState`; `target = TargetScope.of(scope = Scope(owner, space))` on `whenCommand` |
-| `givenEvent(event) { … }`, `givenEvent(arrayOf(…)) { … }` | `given(vararg events)`, a step of its own; `givenState(state, version)` stays, and `givenState(stateAggregate)` is `givenState(state, version, scope)` |
+| `class XSpec : AggregateSpec<A, S>({ on { … } })` (`@TestFactory`) | `@Test fun x() = aggregateSpec(model) { … }` (single test) or `@TestFactory fun x() = aggregateSpecTests(model) { … }` (one test per step and fork) |
+| `aggregateVerifier<A, S>()` chained stages (Kotlin or Java) | `aggregateSpec`: `.whenCommand(c).expect…().verify()` → `whenCommand(c) { expect… }`; `.then()` / `.then(false)` → next `whenCommand`; `.fork { … }` → `fork(name) { … }` inside checks. Kotlin only |
+| `inject { register(service) }` | Pass dependencies to the generated model factory (`orderModel(name, inventory)`); parameters are named after service types (`inventoryService` for `InventoryService`), disambiguated by `@DependencyName` ([Test Domain Code](../guide/testing#arrange-and-act)). Override per branch via `fork(name, model = …)` |
+| `inject { register(clock) }` | `aggregateSpec(model, start = instant)` with `advanceTime(duration)` driving `DecideScope.now` |
+| `name("…")` | `@Test` function name, or step/fork names in `aggregateSpecTests` |
+| `givenOwnerId(…)`, `givenSpaceId(…)` | `scope = Scope(owner, space)` on `given` / `givenState`; `target = TargetScope.of(scope = Scope(owner, space))` on `whenCommand` |
+| `givenEvent(event) { … }`, `givenEvent(arrayOf(…)) { … }` | Standalone `given(vararg events)`; `givenState(state, version)` stays; `givenState(stateAggregate)` → `givenState(state, version, scope)` |
 | `whenCommand(command, header, ownerId, spaceId)` | `whenCommand(command, target, requestId, expectedVersion, headers, operator, caller) { … }` |
-| Sibling `whenCommand` calls on one given | `fork(…)` branches (above) |
-| `ref("name")`, `fork("name") { … }` on a verified stage | `ref("name")` in the spec, `fork(name, from = "name") { … }`; or `fork { … }` inside the checks |
-| `.verify()`, `.verify(false)` | Nothing to call: the checks run as their block ends, and the first that fails ends it. 9.x's collected failures have no form; in `aggregateSpecTests` each step fails its own test while the others run |
-| A verified stage's `stateRoot`, `stateAggregate`, `verifiedResult` | `expectState { … }` for the state; `expectVersion`, `expectScope`, `expectDeleted` for the aggregate; `error` and `results` in the checks for the outcome |
-| Command validation through `TestValidator` | Removed: validation is the admission's `CommandValidator`, which the kernel and the spec do not pass through; test it at the HTTP layer, or validate the command in a domain test with a Bean Validation provider added to the tests and configured as 9.x's was ([Command constraints](../guide/testing#command-constraints)) |
-| `TestGlobalIdGeneratorFactory` | Nothing to set: `DecideScope.ids` gives sequential ids in a spec |
+| Sibling `whenCommand` calls on one given | `fork(…)` branches (see warning above) |
+| `ref("name")`, `fork("name") { … }` on verified stage | `ref("name")` and `fork(name, from = "name") { … }`, or `fork { … }` inside checks |
+| `.verify()`, `.verify(false)` | Automatic at block end (fails fast on first assertion); in `aggregateSpecTests`, each step fails independently |
+| Verified stage `stateRoot`, `stateAggregate`, `verifiedResult` | `expectState { … }`, `expectVersion`, `expectScope`, `expectDeleted`, plus `error` and `results` inside checks |
+| `TestValidator` | Removed: validation runs in admission's `CommandValidator`; test at HTTP layer or with a Bean Validation provider in domain tests ([Command constraints](../guide/testing#command-constraints)) |
+| `TestGlobalIdGeneratorFactory` | Not needed: `DecideScope.ids` emits deterministic sequential ids in specs |
 
 ### Aggregate expectations {#aggregate-expectations}
 
 | 9.x | V10 |
 | --- | --- |
 | `expectNoError()` | `expectNoError()` |
-| `expect { … }` over the 9.x `ExpectedResult` | The expectations of this table; `error` and `results` for what they do not cover |
-| `expectError()`, `expectError { … }`, `expectErrorType(X::class)` | `expectError<X> { … }`, for an exception the decide function throws; `expectRejected(code)` for a rejection it returns or throws (`reject`, or a domain-originated `require`) |
+| `expect { … }` over `ExpectedResult` | Expectations below, plus `error` and `results` |
+| `expectError()`, `expectError { … }`, `expectErrorType(X::class)` | `expectError<X> { … }` for thrown exceptions; `expectRejected(code)` for returned/thrown rejections |
 | `expectEventType(A::class, B::class)` | `expectEventTypes(A::class, B::class)` |
 | `expectEventCount(n)` | `expectEventCount(n)` |
-| `expectEvent<E> { … }`, `expectEventBody<E> { … }`: the first event of that type | `expectEvent<E> { … }`: exactly one event, an `E`; `expectEvents(…)` for several, by value |
-| `expectEventStream { … }`, `expectEventIterator { … }` | `expectEvents(…)` or `expectEventTypes(…)` for the whole stream; `expectEventEnvelope<E> { … }` for one event with its envelope |
-| An event's `aggregateId`, `version`, `commandId`, `requestId`, `header` | `expectEventEnvelope<E> { ref.id; version; commandId; requestId; headers }` |
-| An event's operator and create time | `expectEventEnvelope<E> { operator; commitTime }`, for a command that committed one event |
+| `expectEvent<E> { … }`, `expectEventBody<E> { … }` (first match) | `expectEvent<E> { … }` (requires **exact** single event of type `E`); `expectEvents(…)` for multiple |
+| `expectEventStream { … }`, `expectEventIterator { … }` | `expectEvents(…)` / `expectEventTypes(…)` for the stream; `expectEventEnvelope<E> { … }` for envelope metadata |
+| Event `aggregateId`, `version`, `commandId`, `requestId`, `header` | `expectEventEnvelope<E> { ref.id; version; commandId; requestId; headers }` |
+| Event operator and create time | `expectEventEnvelope<E> { operator; commitTime }` (for single-event commits) |
 | `expectState { … }`, `expectState(Consumer)` | `expectState { … }` or `expectState(expected)` |
-| Every `Consumer` and `Class` overload | Removed: the test DSL is Kotlin only. A `Consumer` overload beside each lambda would make Kotlin's calls ambiguous |
-| `expectStateAggregate { aggregateId }` | The spec's `id` |
-| `expectStateAggregate { version }` | `expectVersion(n)`: the committed version, or the version the aggregate stayed at when the command appended nothing |
+| `Consumer` and `Class` overloads | Removed (Kotlin-only DSL; avoids lambda overload ambiguity) |
+| `expectStateAggregate { aggregateId }` | Spec's `id` |
+| `expectStateAggregate { version }` | `expectVersion(n)` |
 | `expectStateAggregate { deleted }` | `expectDeleted()` |
-| `expectStateAggregate { ownerId; spaceId }`, the tags | `expectScope(scope)`, `expectAccess(attributes)`: the access attributes, by name |
+| `expectStateAggregate { ownerId; spaceId }`, tags | `expectScope(scope)`, `expectAccess(attributes)` |
 
-Smaller differences: `expectEvent` and the saga's `expectCommand` now require exactly one, where 9.x took the first match; a command that commits nothing is `expectUnchanged()`.
+Note: `expectEvent` and saga `expectCommand` now require **exactly one** match (9.x picked the first); commands committing no events use `expectUnchanged()`.
 
 ### Saga specs {#saga-specs}
 
 | 9.x | V10 |
 | --- | --- |
-| `class XSpec : SagaSpec<T>({ on { … } })`, `sagaVerifier<T>()` | `sagaSpec(<saga>Handlers(…)) { … }`, or `sagaSpecTests` for a tree |
-| `inject { … }` | The handlers' dependencies, given to the generated handlers factory; `givenQueries(queries)` for the reads |
-| The command gateway and message factory | Removed: `answerCalls { … }` answers the synchronous calls |
+| `class XSpec : SagaSpec<T>({ on { … } })`, `sagaVerifier<T>()` | `sagaSpec(<saga>Handlers(…)) { … }` or `sagaSpecTests` |
+| `inject { … }` | Constructor arguments to generated handlers factory; `givenQueries(queries)` for reads |
+| Command gateway and message factory | Removed: `answerCalls { … }` stubs synchronous calls |
 | `functionFilter { … }`, `functionName("onX")` | `whenEvent(event, handler = "onX")` |
-| `whenEvent(event)`, `whenEvent(event, state, ownerId, spaceId)` | `givenAggregate(model, id, history…)`, then `whenEvent(events, by = …)` for the saga's own context; `whenEvent(stateEvent(ref, state, events…, scope = …))` for a state no model of the module sources; a peer context's event: `publishedEvent(name, body)` |
+| `whenEvent(event)`, `whenEvent(event, state, ownerId, spaceId)` | Own context: `givenAggregate(model, id, history…)` then `whenEvent(events, by = …)`; external state: `whenEvent(stateEvent(ref, state, events…, scope = …))`; peer event: `publishedEvent(name, body)` |
 | `expectCommandType(X::class)` | `expectCommandTypes(X::class)` |
 | `expectCommandCount(n)` | `expectCommandCount(n)` |
-| `expectCommandBody<C> { … }`: the first command's body | `expectCommand<C> { … }` or `expectCommand(body, to = ref)`: exactly one command, and its body; `expectCommands(…)` for several |
-| `expectCommand<C> { … }`: the first command's message, its aggregate id and header | `expectCommandEnvelope<C> { … }`: exactly one command, with its `ref`, ids, scope, request facts and operator beside its `body` |
+| `expectCommandBody<C> { … }` (first match) | `expectCommand<C> { … }` or `expectCommand(body, to = ref)` (exact single match); `expectCommands(…)` for multiple |
+| `expectCommand<C> { … }` (message envelope) | `expectCommandEnvelope<C> { … }` (`ref`, ids, scope, request facts, operator, `body`) |
 | `expectCommandStream`, `expectCommandIterator` | `commands`, `expectCommands(…)`, `expectCommandTypes(…)` |
-| `expectNoCommand()`, `expectNoError()`, `expectError…` | The same names; `expectError<X>()` as on the aggregate |
-| `expect { … }`, `.verify()` | The expectations of this table; `commands`, `calls`, `handled` and `error` for the rest. A step's checks are optional |
+| `expectNoCommand()`, `expectNoError()`, `expectError…` | Same names; `expectError<X>()` as on aggregate specs |
+| `expect { … }`, `.verify()` | Expectations above plus `commands`, `calls`, `handled`, `error`; check blocks are optional |
 
-New in V10, with no 9.x counterpart:
+New in V10 (no 9.x counterpart):
 
-- `whenRejected` and `whenCommitted` for the receipts a saga handles, and `answerCalls` and `expectCalls` for its synchronous calls;
-- `whenRedelivered` and `whenDeliveredLate`, which hand a commit over again or late, as a subscription may;
-- `expectRetried` and `expectParked`, which say what the runtime does with a handling that failed;
-- `expectDeterministic`, a saga's only, and `expectHandledBy`;
-- forks and test trees for processors, which 9.x's `SagaSpec` had neither of;
-- `givenQueries` over snapshots in memory (`wow-test-query`'s `givenSnapshots`), the schedule expectations, and `projectionSpec`, `reactorSpec` and `scheduleSpec`, each with its `Tests` twin.
+- `whenRejected`, `whenCommitted`, `answerCalls`, and `expectCalls` for saga receipts and synchronous calls;
+- `whenRedelivered` and `whenDeliveredLate` to test redelivery and out-of-order resilience;
+- `expectRetried`, `expectParked`, `expectDeterministic` (sagas), and `expectHandledBy`;
+- Forks and test trees for processors;
+- In-memory snapshot queries (`givenQueries` / `wow-test-query`'s `givenSnapshots`), schedule assertions, plus `projectionSpec`, `reactorSpec`, and `scheduleSpec` (each with its `*Tests` twin).
 
-[Test Domain Code](../guide/testing) describes each.
+See [Test Domain Code](../guide/testing) for examples.
 
 ## What the Skill cannot do
 
-Some 9.x constructs have no V10 form. The Skill reports each one the service uses, with the decision taken; it never emulates one:
+The Skill reports every unsupported 9.x construct it encounters along with the decision taken—it never fakes or emulates removed behavior:
 
-- custom routes, methods and path or header variables: clients and gateway rules change;
-- `bindingErrors`, `@VoidCommand`, `@Order`, and swagger annotations, with one exception: the `title` and `description` of a `@Schema` are read as the summary and the description of the class or property it stands on ([Document its fields](../guide/aggregates#document-its-fields)), so those words need no rewriting; everything else of `@Schema`, and every other swagger annotation, has no V10 form;
-- a 9.x Redis event store: the data tool reads MongoDB only;
-- a domain written in Java, its tests on `AggregateVerifier` included: not supported, so it is rewritten in Kotlin;
-- Jackson modules found on the class path, and fields without public getters: `WowJson` applies neither;
-- the host's Jackson settings: Wow's JSON is its own mapper, so `spring.jackson.*`, a Jackson customizer bean and an `ObjectMapper` or `JsonMapper` bean reach none of what Wow reads and writes, a command's body included. A 9.x service that read enum values case-insensitively through its Spring configuration refuses `"paid"` for `PAID`; a property that should accept any case says so itself, `@field:JsonFormat(with = [JsonFormat.Feature.ACCEPT_CASE_INSENSITIVE_VALUES])` (on the enum class it has no effect);
-- a client that sent a value of another JSON kind than its property's, `"7"` for a number, `1` for a `String`, `1.5` for an integer: 9.x's JSON coerced it, Wow's refuses it as `wow.command.malformed`, naming the property ([JSON Values](../reference/json-values)). The client sends the form the Manifest's schema gives;
-- a client that sent a property the command does not have, a form object posted whole, say, or a misspelled optional property: 9.x's JSON ignored it, and a typo took the property's default; Wow refuses it as `wow.command.malformed`, violation `unknown-property` naming its path. Send the command's own members, which the Manifest's schema lists; a computed property Wow writes of a command is read as known. So the nodes of a service are upgraded before the clients that send a property they do not know. Events, snapshots and cluster messages keep ignoring one, so an older payload still reads, though not in a command's body, which is read the same from the command topic and between nodes;
-- state-event resend and per-version re-dispatch: none until 10.x; a parked entry is retried instead;
-- a `MessageFunction` registered at run time: rewrite it as an annotated processor.
+- **Custom routes, HTTP methods, and path/header variables:** clients and gateway rules must move to Manifest routes.
+- **Removed annotations and Swagger metadata:** `bindingErrors`, `@VoidCommand`, `@Order`, and Swagger annotations have no V10 form, except `@Schema`'s `title` and `description` which V10 reads as summary/description ([Document its fields](../guide/aggregates#document-its-fields)).
+- **9.x Redis event store:** `migrate-data` reads MongoDB only.
+- **Java domain models and `AggregateVerifier` tests:** unsupported—rewrite in Kotlin.
+- **Host Jackson customization & classpath modules:** `WowJson` uses its own mapper, ignoring `spring.jackson.*`, customizer/mapper beans, classpath Jackson modules, and fields without public getters. For case-insensitive enum parsing, annotate the specific property with `@field:JsonFormat(with = [JsonFormat.Feature.ACCEPT_CASE_INSENSITIVE_VALUES])` (putting it on the enum class has no effect).
+- **Strict JSON types on commands:** Coercions 9.x allowed (`"7"` for a number, `1` for `String`, `1.5` for integer) now fail with `wow.command.malformed` naming the property ([JSON Values](../reference/json-values)).
+- **Unknown properties on commands:** 9.x silently ignored extra or misspelled fields; V10 rejects them with `wow.command.malformed` (`unknown-property`). Send only Manifest-declared members (computed command properties are recognized). Upgrade service nodes before clients start sending newly added fields. (Events, snapshots, and cluster messages still ignore unknown properties for backward compatibility.)
+- **State-event resend / per-version re-dispatch:** not in 10.0 (planned for 10.x); retry parked entries instead.
+- **Runtime-registered `MessageFunction`:** rewrite as an annotated processor.
 
-Next: the [configuration](./configuration), the [HTTP and TypeScript clients](./http-and-clients), then the [data](./data) and the [cut-over](./cutover).
+Next: [Configuration Keys](./configuration), [HTTP and TypeScript Clients](./http-and-clients), then [Migrate the Data](./data) and [Cut Over](./cutover).

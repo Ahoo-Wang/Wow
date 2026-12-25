@@ -5,14 +5,15 @@ description: The reference of each Wow TypeScript package, with its status and e
 
 # TypeScript Reference
 
-One reference per package. Start with the [TypeScript guide](../../typescript/) for the task-oriented pages, and the [compatibility matrix](../../typescript/compatibility.md) for supported servers and runtimes.
+One reference per package. Start with the [TypeScript guide](../../typescript/) for task-oriented pages, and the [compatibility matrix](../../typescript/compatibility.md) for supported servers, API stability, and runtimes.
 
 | Package | Status | Entry points | Reference |
-|---|---|---|---|
-| `@ahoo-wang/wow-client` | On npm since Wow 9.2.0 | `@ahoo-wang/wow-client`, `/dsl` (the query DSL without HTTP), `/routes`, `/testing` | [wow-client](./wow-client/) |
+| --- | --- | --- | --- |
+| `@ahoo-wang/wow-client` | On npm since Wow 9.2.0 | `@ahoo-wang/wow-client`, `/dsl` (the query DSL without HTTP), `/errors`, `/routes`, `/testing` | [wow-client](./wow-client/) |
 | `@ahoo-wang/wow-generator` | On npm since Wow 9.2.0 | CLI `wow-generator`; `CodeGenerator` | [wow-generator](./wow-generator/) |
 | `@ahoo-wang/wow-react` | On npm since Wow 9.2.0 | `@ahoo-wang/wow-react` | [wow-react](./wow-react/) |
-| `@ahoo-wang/wow-view-engine` | On npm since Wow 9.2.0 | `@ahoo-wang/wow-view-engine`, `/react`, `/ui`, `/testing`, `/react-router`, the stylesheets; CLI `wow-view-engine theme-check` | [wow-view-engine](./wow-view-engine/) |
+| `@ahoo-wang/wow-view-engine` | On npm since Wow 9.2.0 | `@ahoo-wang/wow-view-engine`, `/react`, `/spi`, `/ui`, `/testing`, `/react-router`, stylesheets; CLI `wow-view-engine theme-check` | [wow-view-engine](./wow-view-engine/) |
 | `@ahoo-wang/wow-view-store` | On npm since Wow 9.2.0 | `@ahoo-wang/wow-view-store` | [wow-view-store](./wow-view-store/) |
+| `@ahoo-wang/wow-ai-tools` | New in Wow 10.0 (`@experimental`) | `@ahoo-wang/wow-ai-tools`, `/client`, `/registry`, `/view` | [Guide](../../typescript/ai-tools) · [Root](/reference/typescript/wow-ai-tools/symbols), [`/client`](/reference/typescript/wow-ai-tools/symbols-client), [`/registry`](/reference/typescript/wow-ai-tools/symbols-registry), [`/view`](/reference/typescript/wow-ai-tools/symbols-view) |
 
-All five are published on npm with provenance; Wow 9.2.0 (2026-10-03) is their first release there.
+All six packages are published on npm with provenance (the original five since Wow 9.2.0 on 2026-10-03, and `@ahoo-wang/wow-ai-tools` starting with Wow 10.0).

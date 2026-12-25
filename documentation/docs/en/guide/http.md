@@ -6,26 +6,29 @@ outline: deep
 
 # Serve and Call the HTTP API
 
-A service serves an HTTP API derived from its Manifest: a route per command, the state of every aggregate, the snapshot and event queries, the service's datasets, and the Manifest and its OpenAPI document. There is no controller to write. This page covers what a client does with it: authenticate, send a command, wait for the outcome, retry safely, and read errors. [HTTP API](../reference/http) lists every route, header and field.
+You write zero controllers, DTO mappers, or OpenAPI specs: Wow derives a complete HTTP API directly from your service's Manifest—command endpoints, state reads, snapshot and event queries, datasets, service routes, and an OpenAPI 3.1 document—complete with caller authentication, multi-hop causal waits, idempotent retries, SSE streaming, and RFC 9457 error responses. This page covers how clients call it; for every route, header, and wire field, see the [HTTP API Reference](../reference/http).
 
 ## The routes
 
 | Route | Serves |
 | --- | --- |
 | `POST /<context>/<aggregate>/{id}/<command>` | A command to an aggregate |
-| `POST /<context>/<aggregate>/<command>` | A creating command whose aggregate id the server gives; of an aggregate whose id is its owner's, any command to the caller's own |
-| `DELETE /<context>/<aggregate>/{id}`, `POST …/{id}/wow.lifecycle.<command>` | The lifecycle commands; of an aggregate whose id is its owner's, also `DELETE /<context>/<aggregate>` and `POST /<context>/<aggregate>/wow.lifecycle.<command>` |
-| `GET /<context>/<aggregate>/{id}/state`, `…/state/trace` | An aggregate's state and history ([Read State](./reading-state)); of an aggregate whose id is its owner's, also `GET /<context>/<aggregate>/state` |
-| `POST /<context>/<aggregate>/snapshot/query`, `…/events/query` | The query models ([Query Snapshots](./queries), [Query Event Streams](./event-queries)) |
-| `POST /wow/dataset/<context>/<dataset>/query` | A dataset of the service |
-| `<METHOD> /<context>/<path>` | A service route (`@ServiceRoute`, [Service Routes](./service-routes)): its function's answer as JSON; `204 No Content` for a function that returns `Unit`, and for one that returns a nullable value when it is `null`, which the Manifest marks `responseOptional` and the OpenAPI document lists beside `200` |
-| `GET /wow/manifest`, `GET /wow/openapi` | The Manifest (with `wow.http.manifest.enabled: true`, off by default) and the OpenAPI 3.1 document of these routes |
+| `POST /<context>/<aggregate>/<command>` | A creating command whose aggregate id the server assigns; for an owner-id aggregate, any command to the caller's own aggregate |
+| `DELETE /<context>/<aggregate>/{id}`, `POST …/{id}/wow.lifecycle.<command>` | Lifecycle commands; for an owner-id aggregate, also `DELETE /<context>/<aggregate>` and `POST /<context>/<aggregate>/wow.lifecycle.<command>` |
+| `GET /<context>/<aggregate>/{id}/state`, `…/state/trace` | An aggregate's state and commit history ([Read State](./reading-state)); for an owner-id aggregate, also `GET /<context>/<aggregate>/state` |
+| `POST /<context>/<aggregate>/snapshot/query`, `…/events/query` | Snapshot and event query models ([Query Snapshots](./queries), [Query Event Streams](./event-queries)) |
+| `POST /wow/dataset/<context>/<dataset>/query` | A dataset published by the service ([Publish Datasets](./datasets)) |
+| `<METHOD> /<context>/<path>` | A service route (`@ServiceRoute`, [Service Routes](./service-routes)): returns JSON (`200`), or `204 No Content` for `Unit` or a `null` nullable return (`responseOptional` in the Manifest and `204` beside `200` in OpenAPI) |
+| `GET /wow/manifest`, `GET /wow/openapi` | The Manifest (`wow.http.manifest.enabled: true`, off by default) and the OpenAPI 3.1 document |
 
-An aggregate whose id is its owner's, such as the eShop's basket, has one per owner: its routes without an id mean the caller's own aggregate, and no route generates its id ([One aggregate per owner](./ownership#one-aggregate-per-owner)). The routes are on the public port. The internal port serves the cluster and other services, never a client. An internal command (`@InternalCommand`, [Keep a command internal](./aggregates#keep-a-command-internal)) has its routes on the internal port alone: the public port answers them as unknown paths, and its OpenAPI document and generated clients leave the command out.
+- **Owner-id aggregates:** Aggregates whose id is their owner's (such as the eShop basket) have one instance per owner. Their id-less routes target the caller's own aggregate, and no route generates an id ([One aggregate per owner](./ownership#one-aggregate-per-owner)).
+- **Public vs. internal ports:** Client traffic hits the public port. The internal port serves cluster coordination and peer services only. An `@InternalCommand` ([Keep a command internal](./aggregates#keep-a-command-internal)) is mounted solely on the internal port—the public port returns `404`, and OpenAPI and generated clients omit it.
 
 ## Who the caller is
 
-Every route authenticates its request through the application's `CallerResolver` bean, which turns the request's credentials into a caller: its tenant, its owner and space, its subject and attributes. In a development profile (a profile of `wow.dev-profiles`), with CoSec off and no resolver of the application's, the host reads the caller from headers, standing in for an identity provider: `Wow-User` names the subject, `Wow-Owner` the owner of its scope, `Wow-Roles` its roles (comma-separated), `Wow-Tenant` its tenant (`wow.tenant.default` without it) and `Wow-App` the application it calls in (the request fact `app_id`). Any client sets them, so a node outside such a profile without a resolver refuses to start, whatever address it binds: a loopback `wow.internal.host` states no development:
+Every route authenticates incoming requests through the application's `CallerResolver` bean, turning credentials into a `Caller` (tenant, owner, space, subject, and attributes).
+
+- **Development headers (dev profiles only):** When a profile listed in `wow.dev-profiles` is active, CoSec is off, and no custom `CallerResolver` bean is declared, the host reads caller identity from headers: `Wow-User` (subject), `Wow-Owner` (scope owner), `Wow-Roles` (comma-separated roles), `Wow-Tenant` (tenant, defaulting to `wow.tenant.default`), and `Wow-App` (application fact `app_id`). Because any client can forge these headers, a node outside `wow.dev-profiles` without a resolver refuses to start—even on a loopback `wow.internal.host`:
 
 ```bash
 BUYER=(-H 'Wow-User: alice' -H 'Wow-Owner: alice')
@@ -33,13 +36,12 @@ EMPLOYEE=(-H 'Wow-User: erin' -H 'Wow-Roles: employee')
 curl localhost:8083/eshop-ordering/order/order-1/state "${BUYER[@]}"
 ```
 
-- A buyer is an **owner-level** caller: its scope has an owner, so it reaches only its own aggregates.
-- An employee is a **tenant-level** caller: no owner, so it reaches every aggregate of its tenant, and action-level authorization decides what it may do.
-- A request without `Wow-User` is the anonymous caller of the default tenant. A resolver that returns `null` answers `401 wow.auth.unauthenticated`. A service that is anonymous on purpose declares a resolver bean returning `CallerResolver.ANONYMOUS`.
-
-With `wow-cosec`, CoSec's resolver does this from the authenticated principal and its roles ([Secure a Deployment](../operate/security#authenticate-callers)). The eShop's services run that way behind the CoSec gateway: their `cosec` profile reads the identity the gateway forwards (`wow.cosec.mode: gateway`), the development headers above step aside, and an employee is a principal with the role `employee` (`wow.cosec.tenant-level.roles`). The tenant, owner and space come from the caller, never from the path or the body (on a CoSec host the space is the one CoSec accepted from `CoSec-Space-Id`), but for an aggregate whose id is its owner's, whose owner a caller with no owner names by the id in the path ([Who names the id](./ownership#who-names-the-id)); a caller allowed to act across scopes names another in `Wow-Scope`.
-
-Custom Spring WebFlux `@RestController` methods can declare a `Caller` parameter directly (`caller: Caller`, `caller: Caller?`, or `Optional<Caller>`): the host resolves it through the same `CallerResolver` bean and enforces the same public-port identity guardrails, answering `401 wow.auth.unauthenticated` when a required `Caller` is absent and passing `null` (or `Optional.empty()`) for optional parameters. The other checks of the public port do not reach a controller: its `POST` is taken without a JSON type, and the internal port's headers are not refused ([Cross-site requests](../operate/security#cross-site-requests)). Custom `WebFilter`s and WebFlux integrations can call `callerResolver.resolve(exchange)` directly without wrapping the `ServerWebExchange` into a `ServerRequest` by hand.
+- **Caller levels:**
+  - **Owner-level** (e.g., a buyer): carries an owner in its scope, so it reaches only its own aggregates.
+  - **Tenant-level** (e.g., an employee): has no owner, so it reaches all aggregates in its tenant subject to action-level authorization.
+  - **Anonymous:** a request without `Wow-User` maps to the anonymous caller of the default tenant. A resolver that returns `null` triggers `401 wow.auth.unauthenticated`; intentionally public services declare a resolver returning `CallerResolver.ANONYMOUS`.
+- **Production with CoSec:** With `wow-cosec`, CoSec's resolver maps the authenticated principal and roles ([Secure a Deployment](../operate/security#authenticate-callers)). In the eShop's `cosec` profile (`wow.cosec.mode: gateway`), services read the gateway-forwarded identity, dev headers are disabled, and principals holding `employee` (`wow.cosec.tenant-level.roles`) become tenant-level callers. Tenant, owner, and space always come from the caller (space from `CoSec-Space-Id` under CoSec)—never from the path or body—except for an owner-id aggregate where a tenant-level caller names the owner via the path id ([Who names the id](./ownership#who-names-the-id)), or a caller permitted to act across scopes via `Wow-Scope`.
+- **Custom WebFlux controllers & filters:** Custom `@RestController` methods can inject `caller: Caller`, `caller: Caller?`, or `Optional<Caller>` directly. The host resolves it via the same `CallerResolver` bean and enforces public-port identity guardrails (`401 wow.auth.unauthenticated` if a required `Caller` is absent; `null` / `Optional.empty()` if optional). Other public-port checks do not apply to custom controllers (`POST` without JSON is accepted, and internal-port headers are not rejected; see [Cross-site requests](../operate/security#cross-site-requests)). Custom `WebFilter`s can call `callerResolver.resolve(exchange)` directly without wrapping `ServerWebExchange` into a `ServerRequest`.
 
 ## Send a command
 
@@ -50,47 +52,58 @@ curl -X POST localhost:8083/eshop-ordering/order/order-1/cancel-order \
   -d '{"reason":"Ordered twice"}'
 ```
 
-The body is the command's JSON. A success answers `200` with the command's result: its `status` (`succeeded`), the aggregate's `ref` and `version` after the commit, and the `results` the decision added. `If-Match: "n"` sends the command only if the aggregate is at version `n`, else `412`.
+Send the command payload as JSON. A successful command returns `200` with its result: `status` (`succeeded`), the aggregate's `ref` and `version` after the commit, and any `results` added by the decision. Pass `If-Match: "n"` to enforce optimistic concurrency—if the aggregate is not at version `n`, the server returns `412`.
 
 ## Choose how long to wait
 
-By default a command answers once its snapshot holds the commit, so a read right after sees it. `Wow-Wait` asks for another point, as a chain of hops:
+By default, a command waits until its snapshot reflects the commit, giving you read-your-own-write consistency out of the box. Override the wait point with `Wow-Wait` as a chain of hops:
 
 | `Wow-Wait` | Answers when |
 | --- | --- |
 | `accepted` | The command passed admission (`202`) |
-| `committed` | Its events are appended |
-| `snapshot` | Its snapshot holds the commit (the default) |
-| `committed > handled(OrderProcessSaga.onOrderAwaitingValidation) > committed(eshop-inventory)` | The saga derived its commands and the inventory committed them |
+| `committed` | Its events are appended to the log |
+| `snapshot` | Its snapshot holds the commit (default) |
+| `committed > handled(OrderProcessSaga.onOrderAwaitingValidation) > committed(eshop-inventory)` | The saga derived its commands and the inventory service committed them |
 
-A wait follows sagas across services: after a saga's `handled` hop, the next hops apply to the commands it derived. `Wow-Wait-Timeout` bounds the wait (`10s` by default, at most `wow.wait.max-timeout`). [Waiting for Outcomes](../concepts/waits) explains the model.
+Waits follow sagas across services: after a saga's `handled` hop, subsequent hops track the commands it derived. `Wow-Wait-Timeout` bounds the total wait (`10s` by default, capped at `wow.wait.max-timeout`). See [Waiting for Outcomes](../concepts/waits) for the full wait model.
 
 ## Retry safely
 
-Give every command a `Wow-Request-Id`. A retry with the same id is answered as already done, with `duplicate: true` and the original version, and is never decided twice. So:
+Attach a unique `Wow-Request-Id` to every command. Retrying with the same id is idempotent—if the command already committed, the server returns the original outcome with `duplicate: true` and the original version, never deciding it twice.
 
-- `504 wow.wait.timeout`: the command **may have committed**. Retry with the same request id. Wow's Kotlin client leaves this retry to its caller, since only the caller knows whether to wait longer; it sends the 503s and the 429 below again by itself.
-- `504 wow.command.decide-timeout`: the command's decision did not finish in time, and the command **committed nothing**. Retry with the same request id; Wow's Kotlin client leaves it to its caller, as a decision that hangs would hang again.
-- `503 wow.command.unknown`, `wow.storage.unavailable`, `wow.node.closing`: retry with the same request id.
-- `429 wow.command.busy`: retry after `Retry-After`.
-- A gateway's own 5xx, a body that is no Wow problem (an ingress's, a load balancer's or a CDN's page), such as a 500, 502, 504 or 524, or JSON with a `code` of the gateway's own but neither the `retry` every Wow problem carries nor a `urn:wow:error:` type: the gateway does not say whether the node behind it took the command, so its outcome is unknown. Sending it again with the same `Wow-Request-Id` is safe, and answers a command that did commit as the duplicate it is. Wow's clients leave this retry to their caller, as for `wow.wait.timeout`; a 503 alone the Kotlin client sends again by itself. CoSec's own problems on a 5xx or a 429 carry no `retry` either, whether the gateway in front answers them or the service itself, as [`wow.cosec.problems: cosec`](../operate/security), the default, has it. Wow's clients read them the same way, a refusal before any route included: as one to send again with the same request id, though nothing was carried out.
-- An answer to a retry that was given at admission: a refusal, its `result` at the hop `accepted`, whatever its status; or one without a `result`, such as a 401, a body that does not parse, or a gateway's own 4xx. The same goes for one that asks for the same request id again: a `429 wow.command.busy` or a `503 wow.storage.unavailable` says that this attempt committed nothing, a `504 wow.wait.timeout` or a `503 wow.command.unknown` that this one is open too. None of them says anything of the attempt before, so a command whose outcome was unknown stays unknown. A `wow.command.invalid` at `accepted` does not either, though the service looks the request id up before it answers one (except for commands relayed to a peer context and sharded schedule jobs): a command that committed and that its validators refuse by now is answered as the duplicate it is, but the attempt before may still be running. Keep its request id until an answer comes from where the command is handled, with a `result` at `committed` that does not ask for the same request id again, a 403 too, or is `409 wow.command.request-voided`. Two such results say that the command was carried out or still will be, so never send it under a new id: `wow.subscription.parked`, and one whose `commandId` is not its `correlationId` ([what failed came after the command](./calling-services#when-what-failed-came-after-the-command)). Nor does a failure by a `wow.` code you do not know settle anything, or a result of a status, a stage or a format you do not know: a newer service's. One may hide a commit: under an access policy, `wow.aggregate.not-found` to a caller whose claims have changed since, who may no longer learn of it. Wow's Kotlin client then fails with the earlier attempt's problem; in TypeScript, [`mayHaveCommitted(error)`](../typescript/commands#when-a-command-fails) says when an outcome is unknown, and `settlesCommand(error)` when its id is done with.
-- A rejection (`4xx` with a domain code): do not retry; the same request is rejected again. When the wait went on past the commit, look at the `result` first: [what was refused may have come after the command](./calling-services#when-what-failed-came-after-the-command), which has then committed.
+| Response | Meaning & action |
+| --- | --- |
+| `504 wow.wait.timeout` | The command **may have committed**. Retry with the same `Wow-Request-Id`. (Wow's Kotlin client leaves this retry to the caller.) |
+| `504 wow.command.decide-timeout` | The decision timed out and **committed nothing**. Retry with the same `Wow-Request-Id` (left to the caller in Kotlin). |
+| `503 wow.command.unknown`, `wow.storage.unavailable`, `wow.node.closing` | Transient failure. Retry with the same `Wow-Request-Id` (retried automatically by the Kotlin client). |
+| `429 wow.command.busy` | Node backpressure. Retry after `Retry-After` with the same `Wow-Request-Id` (retried automatically by the Kotlin client). |
+| Gateway 5xx / CoSec 5xx or 429 (no `retry` / no `urn:wow:error:`) | Outcome unknown (including non-Wow 500/502/504/524 pages and CoSec responses under default [`wow.cosec.problems: cosec`](../operate/security)). Safe to retry with the same `Wow-Request-Id` (Kotlin client auto-retries 503 only). |
+| `4xx` with a domain code | Business rejection—do not retry as-is. If the wait extended past commit, inspect `result` first: [the refusal may have come from a downstream step](./calling-services#when-what-failed-came-after-the-command). |
 
-A request id identifies the request: send a changed command under a new id. The server recognises a reused request id by its command type alone and does not compare the command body, so a retry of the same command type under the same id is answered with the first outcome whatever its body; a different command type under the same id, or the same id on another aggregate of the type, is refused (`409 wow.command.request-id-reused`; on MongoDB, within a partition).
+Key idempotency rules to remember:
 
-A creating command sent without an id gets one; a retry with the same request id gets the same one.
+- **Keep the same `Wow-Request-Id` until the outcome settles:** Admission-stage refusals (`result` at `accepted`, or responses without a `result` like `401` or gateway `4xx`), retryable errors (`429`/`503`/`504`), and unknown `wow.` codes or newer response formats do not settle an earlier unknown attempt. Keep reusing the original `Wow-Request-Id` until an answer arrives from command handling (`result` at `committed` without asking for `same-request`, or `409 wow.command.request-voided`). Never resend under a new id for `wow.subscription.parked` or a downstream failure (`commandId != correlationId`). In TypeScript, use [`mayHaveCommitted(error)` and `settlesCommand(error)`](../typescript/commands#when-a-command-fails). For the complete retry-settlement and admission lookup matrix (including validator lookups and access-policy `wow.aggregate.not-found` edge cases), see [Retry and Idempotency](../reference/retry-and-idempotency).
+- **One request id per logical command:** Send a modified command under a new id. The server matches reused request ids by command type alone without comparing bodies—reusing an id for a different command type or another aggregate of the same type fails with `409 wow.command.request-id-reused` (scoped to a partition on MongoDB).
+- **Id-less creation retries:** A creating command sent without an aggregate id receives a server-assigned id; retrying with the same `Wow-Request-Id` returns that exact same aggregate id.
 
 ## Stream the outcome
 
-With `Accept: text/event-stream`, a command answers one server-sent event per hop it reaches, named after the hop's stage, its data the result at that hop, until the wait ends. A client shows progress without polling: accepted, committed, then each service the chain crosses, naming the hops it wants to see (`Wow-Wait: accepted > committed > …`). The stream answers `200` once the command is accepted, writes a `: keep-alive` comment every 15 seconds while the stream runs, and ends with an `end` event after the last result, which says the stream is whole. A stream that ends without `end` leaves the command's outcome unknown: retry it with the same request id. Wow's clients read the results until `end`, and fail such a stream as `wow.command.unknown`. The last result of a retry's stream is an answer to a retry too, judged by the rule above: rejected at `accepted`, or failed with a code to be sent again as the same request, it leaves an attempt before it unknown. Where the attempt before was the Kotlin client's own, sent before the stream began, its `stream` fails with the earlier attempt's problem in place of that result, unless the result leaves this attempt open too (`wow.wait.timeout`, `wow.command.unknown`), which it emits; of a request id your own code sent before, it cannot know. `Accept` is weighed by its quality values: the stream is answered when `text/event-stream` is named with a quality above zero and no lower than `application/json`'s, a wildcard alone answers JSON, `q=0` refuses a type, and an `Accept` that refuses every type the route answers in is answered 406.
+Send `Accept: text/event-stream` to receive Server-Sent Events (one event per hop stage, carrying the hop's result as JSON) and display real-time multi-service progress without polling (`Wow-Wait: accepted > committed > …`):
 
-A snapshot `list` streams its rows the same way, resumable with `Last-Event-ID` ([Query Snapshots](./queries#over-http)).
+- **Stream lifecycle:** The route responds `200` as soon as the command is accepted, emits `: keep-alive` comments every 15 seconds, and closes with an `end` event after the final result. A stream that drops without `end` leaves the outcome unknown—retry with the same `Wow-Request-Id` (Wow's clients surface this as `wow.command.unknown`).
+- **Retry semantics on streams:** The final result of a retried stream follows the same settlement rules as a non-streamed retry ([Retry and Idempotency](../reference/retry-and-idempotency)). If the Kotlin client itself sent the earlier unknown attempt before opening the stream, its `stream` fails with that earlier problem rather than emitting an admission-only refusal (while still emitting open outcomes like `wow.wait.timeout` or `wow.command.unknown`).
+- **Content negotiation:** `Accept` honors quality weights (`q`): SSE is returned only when `text/event-stream` is explicitly listed with `q > 0` and at least `application/json`'s quality. A bare `*/*` returns JSON, `q=0` rejects a media type, and rejecting every supported type returns `406`.
+
+Snapshot `list` queries stream rows in the same SSE format and support resumption via `Last-Event-ID` ([Query Snapshots](./queries#over-http)).
 
 ## Read an error
 
-Every error is an RFC 9457 problem, `application/problem+json`: its `type` is `urn:wow:error:<code>`, `code` and `status` repeat it, `violations` list what a request broke field by field, and a command's problem carries its whole result under `result`. A client branches on `code`. The status of a domain code is its `@ErrorCode(status)` ([Rejections and Error Codes](./rejections)); [Error Codes](../reference/error-codes) lists the framework's. On the application's own routes, a request that cannot be read is `wow.request.malformed`, its violation naming the parameter, the body's Jackson member path (e.g. `orderItems[0].deliveryTime.deliveryCycle.end`, with `{key}` for map entries), or `body` when no usable member path is available (such as broken JSON syntax), one that fails its `@Valid` or method constraints is `wow.request.invalid`, its violations in a command's shape, and a missing route or a method or media type not served is the problem of its status alone ([HTTP API](../reference/http#application-routes)). A failure of the application's own, such as a failed call to another system, is answered with the application's code when one of its problem mappers knows it ([HTTP API](../reference/http#mapped-failures)), else as a 500 that says nothing of its cause.
+Every error is returned as an RFC 9457 problem (`application/problem+json`):
+
+- **Standard fields:** `type` is `urn:wow:error:<code>`, repeated in `code` and `status`; `violations` lists field-level validation failures; command problems include the full command result under `result`. Always branch on `code`, never on human-readable messages.
+- **Status mapping:** Domain rejections use their `@ErrorCode(status)` ([Rejections and Error Codes](./rejections)); framework codes are listed in [Error Codes](../reference/error-codes).
+- **Custom application routes:** Unreadable requests return `wow.request.malformed` (with `violations` naming the parameter, the Jackson member path such as `orderItems[0].deliveryTime.deliveryCycle.end` using `{key}` for map entries, or `body` when syntax is broken); `@Valid` / method-constraint failures return `wow.request.invalid`; unknown routes, methods, or media types return a status-only problem ([HTTP API](../reference/http#application-routes)). Application exceptions return your custom code when matched by a problem mapper ([HTTP API](../reference/http#mapped-failures)), or an opaque `500` otherwise.
 
 ## Generated clients
 
-Clients rarely write these requests by hand: the TypeScript client is generated from the Manifest, and Kotlin services call each other through the typed command client ([Call Other Services](./calling-services)).
+In practice you rarely assemble these HTTP requests by hand: generate typed TypeScript clients directly from the Manifest with `wow-generator`, and call between Kotlin services using the typed `CommandClient` ([Call Other Services](./calling-services)).

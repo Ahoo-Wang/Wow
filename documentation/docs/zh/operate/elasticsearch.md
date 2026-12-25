@@ -5,7 +5,7 @@ description: 在 Elasticsearch 上保存服务的快照，作为供查询的副�
 
 # Elasticsearch
 
-Elasticsearch 从不保存 Wow 日志：每个聚合的日志都保存在 PostgreSQL 或 MongoDB 上，它们是事实的来源。Elasticsearch 得到快照，让快照查询在搜索引擎上运行：聚合自己的快照存储旁的一份副本，或者就是那个存储（[下文](#only-snapshot-store)）。它还得到通过 Sink 写入的事件流，让 `events` 模型可以跨聚合检索。两者随时都可以从日志重建。模块是 `wow-elasticsearch`。
+Elasticsearch 为聚合快照与事件流提供全文搜索（`@QueryText`）与高维聚合分析，**无需双写，也绝不危及事实来源**：事件日志始终保存在 PostgreSQL 或 MongoDB 中，内置的快照与事件 Sink 异步流式同步数据（GCP C3 实测在 **8,000/s** 下保持 **0 积压**），并完整继承访问策略与脱敏规则。索引随时可从日志在线重建。模块为 `wow-elasticsearch`。
 
 Wow 针对 Elasticsearch 9.5.6 测试。Elasticsearch Java 客户端的版本由 Spring Boot 管理（Spring Boot 4.2 下是 9.5），它只保证对同等或更高小版本的服务端（[客户端的兼容规则](https://github.com/elastic/elasticsearch-java#compatibility)），所以服务端请用 9.5 或之后的 9.x。
 

@@ -5,7 +5,22 @@ description: 怎样认证调用方、授权命令、只让系统自己的服务�
 
 # 保护部署
 
-Wow 服务有两扇门：公开端口，调用方在这里发送命令和查询；内部端口，系统自己的节点和服务在这里互相通信。本页说明怎样保护每一扇门、默认值是什么，以及日志对个人数据意味着什么。背后的模型见[身份、租户与访问](../concepts/identity)。
+Wow 服务有两扇门：公开端口，调用方在这里发送命令和查询；内部端口，系统自己的节点和服务在这里互相通信。**只需在领域模型中声明一次租户、所有者、访问策略与 `@Sensitive` 脱敏规则**，Wow 就会在命令写入、快照/事件查询、ClickHouse 数据集与控制台上一致执行，并配合网络策略守住双端口边界。背后的模型见[身份、租户与访问](../concepts/identity)。
+
+## 推荐的生产安全边界
+
+```mermaid
+flowchart LR
+    EXT["外部客户端 / 浏览器"] -->|"HTTPS + 令牌 / Cookie"| GW["CoSec 网关<br/>认证 · 路由授权 · 清除伪造请求头"]
+    GW -->|"NetworkPolicy: onlyGateway<br/>CoSec-Identity"| PUB["公开端口 (server.port)<br/>wow.cosec.mode: gateway"]
+    PEERS["集群对等服务 / 平台服务"] -->|"NetworkPolicy: wow.ahoo.me/platform<br/>Wow-Service + wow.callers"| INT["内部端口 (wow.internal.port)<br/>严禁对外暴露"]
+    PUB & INT --> KERNEL["内核与查询引擎<br/>作用域 · 访问策略 · 字段脱敏"]
+```
+
+**三步生产加固主路径（CoSec 网关模式）：**
+1. **前置 CoSec 网关：** 用 Kubernetes `NetworkPolicy` 限定只有网关能访问公开端口（`networkPolicy.public.onlyGateway: true`），服务开启 `wow.cosec.mode: gateway` 与 `server.request.header.forwarded.strategy: web-server`。
+2. **封闭内部端口、Kafka 与存储：** 通过 `NetworkPolicy` 或防火墙阻断集群外访问，并通过 `wow.callers` 显式列出各对等服务可调用的命令白名单。
+3. **补齐细粒度授权：** 对跨租户运维动作与需要按角色隔离的租户级读模型，注册 `CommandAuthorizer.operational` 与 `ReadAuthorizer` Bean。
 
 ## 检查清单 {#checklist}
 

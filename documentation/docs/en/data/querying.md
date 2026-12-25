@@ -5,7 +5,9 @@ description: Answer analysts' questions with the Wow query language, counting, g
 
 # Query for Analysis
 
-An analysis is a query of kind `aggregate`: it filters the records, groups them, and computes metrics per group. The same body works on every model, snapshots, event streams and datasets, posted to the model's query route. The examples on this page run against the eShop catalog's products in its tests, as written here. The [Query Language](../reference/query-language) is the full grammar; this page is the analyst's path through it.
+Instead of writing a bespoke REST endpoint or raw SQL report for every analytical question, Wow answers every breakdown, trend and funnel with one typed `aggregate` query—the same JSON body works across snapshots, event streams and ClickHouse datasets, validated against each model's live capability descriptor and scoped automatically to the caller.
+
+The examples on this page run verbatim against the eShop catalog's products in its test suite. See the [Query Language](../reference/query-language) for the complete grammar; this page walks through the analyst's common patterns.
 
 ## Count by a value
 

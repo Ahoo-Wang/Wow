@@ -5,7 +5,7 @@ title: Domain Model as a Service
 hero:
   name: "Wow"
   text: "Domain Model as a Service"
-  tagline: "Write only the domain model, and get a system you can run in production."
+  tagline: "Write your Kotlin domain model once. Get event-sourced APIs, read models, typed TypeScript clients, interactive data workbenches, and safe AI tools — with zero drift."
   image:
     src: /images/logo.svg
     alt: Wow
@@ -14,8 +14,8 @@ hero:
       text: Quick Start
       link: /start/quickstart
     - theme: alt
-      text: How Wow Works
-      link: /concepts/
+      text: Why Wow
+      link: /start/why-wow
     - theme: alt
       text: Performance
       link: /guide/performance
@@ -23,35 +23,35 @@ hero:
       text: GitHub
       link: https://github.com/Ahoo-Wang/Wow
 features:
-- title: Only the domain model
+- title: Write only the domain model
   icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>'
-  details: "Commands decide, events evolve the state, and the compiler binds both at build time: no reflection and no infrastructure code."
+  details: "Commands decide, events evolve state, and KSP binds both at build time: coroutines-first, zero controllers, and zero runtime reflection."
   link: /concepts/programming-model
 - title: The log is the bus
   icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>'
-  details: "One append is the only write. Everything else reads the log from its own checkpoint, so no committed fact is lost on the way."
+  details: "One atomic append to PostgreSQL or MongoDB is the only write. Snapshots, sagas, projections, Kafka streams, and ClickHouse follow checkpoints with zero outbox or dual-write loss."
   link: /concepts/event-log
-- title: One contract
+- title: One Manifest, zero drift
   icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>'
-  details: "The Manifest describes the service once. HTTP routes, OpenAPI, the TypeScript client and the views are derived from it."
+  details: "The compile-time Manifest drives HTTP routes, RFC 9457 rejections, OpenAPI 3.1, CI compatibility checks, Helm/Dockerfile scaffolding, and typed TypeScript clients."
   link: /concepts/contract
-- title: Read models replay
-  icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>'
-  details: "The latest state of every aggregate is queryable as it is, and every read model can be rebuilt from the start of the log."
-  link: /concepts/read-models
-- title: Failures are data
-  icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6l3 7-6 11-6-11 3-7Z"/><path d="M9 3 3 10h18L15 3"/></svg>'
-  details: "A handler that keeps failing parks the one aggregate it failed on. Nothing is skipped, and nothing else stops."
-  link: /concepts/subscriptions
-- title: PostgreSQL or MongoDB
-  icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>'
-  details: "Both are first-class log backends. Kafka carries what crosses contexts, and ClickHouse serves the datasets."
-  link: /concepts/event-log#backends
+- title: Multi-hop waits & View Engine
+  icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>'
+  details: "Follow cross-service sagas with causal WaitPlan SSE streams instead of polling, and ship configurable tables, charts, and dashboards over live queries."
+  link: /concepts/views-datasets-ai
+- title: Governed datasets & safe AI tools
+  icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>'
+  details: "Declare tenant, owner, access policies, and field masking once; enforce them uniformly across writes, queries, ClickHouse datasets, AI tools, and seven Agent Skills."
+  link: /typescript/ai-tools
+- title: Per-aggregate parking & verified speed
+  icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>'
+  details: "A poison-pill failure parks only the failing aggregate in a ledger managed by the Ops Console — while sustaining 50k+/s on one node and 225k/s at the single-PG WAL ceiling on GCP C3 VMs."
+  link: /guide/performance
 ---
 
-## What you write, and what you get
+## Write once, get the entire stack
 
-A command function of the quickstart's bank account decides a withdrawal against the current state:
+Write your domain decision in plain Kotlin — no controllers, repositories, or DTO mappers:
 
 <!-- sample: examples/quickstart/src/main/kotlin/me/ahoo/wow/example/quickstart/Account.kt#withdraw -->
 
@@ -64,7 +64,7 @@ fun onCommand(command: Withdraw): Withdrawn {
 }
 ```
 
-Its test says it in the same terms, given events, when a command, expect events and state, with no server:
+Verify it directly against the real kernel in milliseconds, with no server or database:
 
 <!-- sample: examples/quickstart/src/test/kotlin/me/ahoo/wow/example/quickstart/AccountSpec.kt#withdraw -->
 
@@ -80,17 +80,54 @@ fun `a withdrawal the balance does not cover is rejected`() = aggregateSpec(mode
 }
 ```
 
-From that model, without more code, the service gets an HTTP route for each command, a state read and snapshot queries, an OpenAPI document, a Manifest from which `wow-generator` generates a typed TypeScript client, and its rejections as `application/problem+json` with their error codes.
+Without writing another line of plumbing, you immediately get:
+
+1. **HTTP routes, RFC 9457 rejections & built-in snapshot queries:**
+
+```bash
+curl -X POST localhost:8080/bank/account/alice/withdraw \
+  -H 'Content-Type: application/json' -d '{"amount":150}'
+# → 409 Conflict (application/problem+json): "code":"bank.account.insufficient-balance"
+
+curl -X POST localhost:8080/bank/account/snapshot/query \
+  -H 'Content-Type: application/json' \
+  -d '{"kind":"list","filter":{"op":"gte","field":"state.balance","value":100}}'
+```
+
+2. **A strongly typed TypeScript client with multi-hop causal waits** (crossing sagas and bounded contexts):
+
+```ts
+import { WaitPlan } from '@ahoo-wang/wow-client';
+import { EshopBasketContract } from './generated/basket/index.js';
+import { EshopOrderingContract } from './generated/ordering/index.js';
+
+const placed = await baskets.checkoutBasketOwn(
+  {},
+  {
+    wait: WaitPlan.of(
+      EshopBasketContract.Wait.committed(),
+      EshopBasketContract.Wait.handled('BasketCheckoutSaga.onBasketCheckedOut'),
+      EshopOrderingContract.Wait.committed(),
+    ),
+    timeout: 10_000,
+  },
+);
+```
+
+- **Contract & delivery:** compile-time `manifest.json`, OpenAPI 3.1, CI compatibility checks (`checkWowManifest`), Helm values, Kustomize YAML, and multi-stage Dockerfiles.
+- **Views & AI:** interactive [View Engine workbenches](/storybook/) over snapshots and ClickHouse datasets, plus approval-gated [`@ahoo-wang/wow-ai-tools`](/typescript/ai-tools) for MCP servers and browser assistants.
 
 ## Start where your job is
 
 | You want to | Start with |
 | --- | --- |
-| Decide whether Wow fits your system | [How Wow works](/concepts/), then the [glossary](/reference/glossary) |
-| Write a service | [Quick start](/start/quickstart), then [deciding and evolving](/concepts/programming-model) |
-| Call a service from a TypeScript front end | [TypeScript client](/typescript/) |
-| Run services in production | [Identity, tenancy and access](/concepts/identity), then [subscriptions, failures and replay](/concepts/subscriptions) |
-| Analyze the data | [Read models](/concepts/read-models), then the [workbench](/data/workbench) |
+| Decide whether Wow fits your system | [Why Wow](/start/why-wow), then [Performance](/guide/performance) |
+| Build a service in Kotlin | [Quickstart](/start/quickstart), then [Developer Guide](/guide/) |
+| Call services & build UIs in TypeScript | [TypeScript Overview](/typescript/), then [View Engine](/typescript/view-engine/) |
+| Analyze data & publish governed datasets | [Data in a Wow System](/data/), [Wow Insights](/data/insights), and [The Workbench](/data/workbench) |
+| Connect AI assistants & coding agents | [AI Tools](/typescript/ai-tools), [Ask with an Agent](/data/agents), and [Agent Skills](/start/skills) |
+| Deploy & operate services in production | [Running Wow](/operate/), then [The Ops Service and Console](/operate/ops-console) |
+| Move a Wow 9.x application to V10 | [Migrating from 9.x](/migrate/) |
 
 ## Recognition
 

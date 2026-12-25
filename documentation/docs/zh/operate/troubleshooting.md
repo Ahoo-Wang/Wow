@@ -6,124 +6,149 @@ outline: deep
 
 # 故障排查
 
-每一节从你看到的现象出发，指出常见的原因，并说明该怎么做。节点给出的每个回答都带着一个错误码；全部错误码见[错误码](../reference/error-codes)。
+值班排查请先看下方速查矩阵，30 秒内锁定首查指标、接口与对应手册。Wow 节点返回的每个错误都携带标准错误码，完整列表见[错误码](../reference/error-codes)。
+
+## 值班故障速查矩阵 {#on-call-triage-matrix}
+
+| 现象 / 告警 | 首查指标或接口 | 立即动作与排查手册 |
+| --- | --- | --- |
+| 节点无法启动或反复重启 | 启动日志中的 `ERROR` 行 | 对照启动强校验报错（配置键、后端、格式、主题、Manifest）→ [节点无法启动](#a-node-will-not-start) |
+| 命令返回 `504` / `503`（`wait.timeout`、`decide-timeout`、`unknown`） | HTTP problem 的 `code` 与最后阶段；节点 `WARN` 日志 | `wait.timeout` / `unknown` 请用**同一请求 ID** 安全重试；核查订阅积压与停放 → [命令超时](#commands-time-out) |
+| 命令返回 `429` / `409` / `403` / `500` | HTTP problem 的 `code`；`wow.command.forward.failures` | 按错误码对照原因（限流、并发冲突、鉴权、事件不可读）→ [命令被拒绝](#commands-are-refused) |
+| `wow.subscription.parked.aggregates > 0` | ops 控制台队列或 `POST /wow/ops/parked/list` | 先修复处理函数或下游故障，再重试停放条目 → [订阅停放聚合](#a-subscription-parks-aggregates) |
+| `wow.subscription.paused.partitions > 0` | 订阅日志；`/actuator/health` 订阅详情 | 定位宕机的存储或下游服务，恢复后分区自动续跑 → [订阅对每个聚合都停下了](#a-subscription-stops-for-every-aggregate) |
+| `wow.subscription.stalled > 0` | `GET /wow/ops/subscriptions`（`stalled`）；节点 `WARN` 日志 | 按日志中的聚合 ID 追踪卡住的外部调用，检查超时与中断处理 → [订阅在某个分区停滞](#a-subscription-is-stalled-in-a-partition) |
+| `wow.subscription.backlog` 持续攀升 | `GET /wow/ops/subscriptions`（`failing`、`throttled`）；`wow.subscription.throttled.partitions` | 检查是否存在 `remedy` 人工项、慢下游或缺失索引，必要时扩容节点 → [订阅落后](#a-subscription-falls-behind) |
+| `ownership` 健康 `DOWN` 或分区无属主 | `/actuator/health`（`ownership.leaseStore`）；节点 `WARN` 日志 | 检查节点间内部端口连通性（`wow.node.address`）或租约存储健康 → [分区没有属主](#a-partition-has-no-owner) / [租约存储失败](#the-lease-store-fails) |
+| 跨上下文 Kafka 主题断档或解码失败 | `wow.subscription.offset.gaps`；`wow.subscription.undecodable.messages` | 调高保留期、同步对端 API 版本或用前缀隔离主题 → [另一个上下文的主题](#a-topic-of-another-context) |
+| 查询返回 `429` / `504` / `400` / `500` | HTTP problem 的 `code`；日志中 `NonContiguousHistoryException` | 检查查询隔板/索引/重放上限；遇日志缺口立即停节点并恢复备份 → [查询被拒绝或很慢](#queries-are-refused-or-slow) |
+| CoSec 网关偶发 `401 TOKEN_INVALID` | 网关日志与签发方/网关 NTP 时钟偏差 | 签发令牌时将 `iat` 提前 30 秒并校准时钟 → [CoSec 网关偶尔拒绝有效的令牌](#a-cosec-gateway-refuses-a-valid-token-now-and-then) |
 
 ## 节点无法启动 {#a-node-will-not-start}
 
-宿主宁可拒绝启动，也不带着一个会悄悄做错事的设置运行。日志会指出原因：
+宿主遵循“快速失败”原则，宁可拒绝启动也不带着隐患配置静默运行。请按启动日志定位原因：
 
-| 日志说 | 原因 | 处置 |
+| 启动日志提示 | 原因 | 处置方式 |
 | --- | --- | --- |
-| 没有持久后端 | 没有 `DataSource` 或 `MongoClient` Bean，又不在开发 profile 中 | 设置 `spring.datasource.url`（类路径上要有 HikariCP）或 `spring.mongodb.uri`，给应用提供它的存储 Bean，或者有意设置 `wow.backend: memory` |
-| 服务名不是节点能在内部端口上声明的名字 | `wow.service`（没有时为 `spring.application.name`）含有字母、数字、`.`、`_` 和 `-` 之外的字符，不以字母或数字开头，或者超过 253 个字符 | 重命名服务，每个节点以及对端的 `wow.callers` 里都一致 |
-| 未知的 Wow 配置键 | `wow` 之下拼错的键（无论根或变量怎样书写：`Wow.…`、`wow_…`）、更早版本的键，或不在类路径上的模块的键 | 修正这个键、按消息链接的迁移指南配置页改用现在的键，或加上那个模块（[配置服务](./configuration#keys-are-checked)） |
-| 无法读取的 Wow 配置值 | 键接受不了、配置键检查之前也没有任何绑定遇到的值，例如在该写映射或嵌套设置的位置写的单个值，或只有应用的转换器才读得懂的值 | 按说明、按 Spring Boot 的读法写成该键接受的值：应用的转换器到不了 Wow 的设置；说明里指出设置这个值的属性源（[配置服务](./configuration#keys-are-checked)） |
-| 被读错的 Wow 配置键 | 给映射添加了 Spring 视为同名的第二项的键或变量（与 `wow.stores.main-store` 并存的 `WOW_STORES_MAINSTORE_TYPE`），或 Kubernetes 为某个 Service 给出、被 Spring 读作键的变量 | 改写成说明里指出的变量或项；若是 Service 的变量，在 pod 上设置 `enableServiceLinks: false` 或给 Service 换个名字（[Kubernetes](./kubernetes#service-links)） |
-| 值为空的项之下的 Wow 配置键 | 某个来源把映射的一项写成空值（`basket: {}`，或冒号后什么也没写的 `basket:`），Spring 按默认设置绑定它，不再从任何来源读取它之下的键 | 按说明处理：键能写出这一项的名字时，删除空值；变量写不出这个名字时（`ordering-service`），保留这一项，改为在应用的文件里给它一个自己的键，变量再以旧形式覆盖它（[配置服务](./configuration#keys-are-checked)） |
-| `wow` 本身上没有任何东西读取的值 | 任何来源以键的形式给 `wow` 本身写的值（`wow: x`、`-Dwow=x`、`--wow=x`）；Wow 的设置是它之下的键，变量 `WOW` 从不被拒绝 | 删除 `wow` 上的值（[配置服务](./configuration#keys-are-checked)） |
-| 值为空的 Wow 配置分组 | 被写成空值的设置分组（冒号后什么也没写的 `wow.cluster:`），没有任何东西读取它，而它可能让所有来源中这个分组的键都不被读取 | 删除这个空值，设置这个分组的键（[配置服务](./configuration#keys-are-checked)） |
-| Failed to bind properties under 'wow.…' | 宿主的某个设置接受不了的值，Spring Boot 在绑定宿主的设置时、配置键检查之前就拒绝了它：`wow.peers.ordering.timeout: soon`，或名为 `wow-internal` 的 Service 给出的 `WOW_INTERNAL_PORT=tcp://…` | 写成该属性接受的值；来源是某个 Service 的变量时，在 pod 上设置 `enableServiceLinks: false` 或给 Service 换个名字 |
-| 节点不提供的订阅、聚合或上下文 | `wow.subscriptions`、`wow.aggregates` 或 `wow.contexts` 下有一个什么都不匹配的名字 | 修正名字，或删除这一项 |
-| 没有命令传输 | 某个 Saga 向另一个上下文发命令，而节点既没有 Kafka 也没有内存主题 | 设置 `wow.kafka.bootstrap-servers`，或在开发中运行，主题保存在它的 JVM 里（`wow.transport`） |
-| 缺少主题，或命令主题的分区数不对 | `wow.kafka.ddl: validate`，而运维人员没有按日志的需要创建主题 | 创建主题：命令主题的分区数恰好是 `wow.log.partitions`（[Kafka](./kafka#creating-topics)） |
-| 另一种格式的结构 | 一张以本版本 Wow 不读取的格式记录的表 | 用写下它的那个 Wow 版本打开它，或者从空的存储开始；绝不要编辑 `wow_format` |
-| 契约与其 api 模块的类型版本不一致 | 一个上下文的契约所列的类，类路径上只有一部分：一个版本的契约配上另一个版本的类型，Maven 构建分别解析两者时就可能这样 | 依赖 api 模块的同一个版本，它的 jar 与分类器 `contract` 一起（[构建因契约失败](#a-build-fails-over-contracts)） |
-| The Manifest fragments could not be read: fragment … refers to schemas it does not hold | 类路径上节点自己的某个片段指名了它自己的 `$defs` 没有的 schema，即使另一个片段持有它：最常见的是由较早版本的 Wow Gradle 插件补全的片段，它可能缺少订阅按类型接收的对端事件的 schema，或者它所定时的命令的 schema；其次是不由构建写出的片段，手写的，或者构建之后被改过的。构建同样会拒绝这样的片段。对端的契约不受此约束 | 用这个版本的 Wow Gradle 插件（`me.ahoo.wow`）重新构建该模块，它会写出片段所指名的每个 schema；或者给手写的片段补上它指名的 schema（[Manifest](../guide/manifest)） |
-| The Manifest fragments could not be read: fragment … is not a Manifest: … is not a schema reference | 节点自己的某个片段没有以 `#/$defs/<key>` 的形式指名状态、命令或事件的 schema（写成了裸名字、另一个文档的指针或者 URL），而构建从不这样写 | 用 Wow Gradle 插件生成这个片段，或者把每个这样的 schema 写成 `#/$defs/<key>`，`<key>` 是它的 schema 在片段 `$defs` 中的键 |
-| The Manifest and the aggregate models disagree: … | 节点由各模块片段合并出的 Manifest 对某个聚合的说法与其模块构建的模型不同：归属、id 来源、访问属性或退役的事件，或某个命令、事件的名称、旧名称、创建方式、挂载、内部标记（`@InternalCommand`）或 id 属性（`@AggregateId`），每一行指明聚合以及两边各自的说法。Wow Gradle 插件由同一模块的类生成的片段与这些类一致，所以这份片段不属于这些类：它是手写的、构建之后被改过的，或由这些类的另一次构建生成的，例如过期的输出，或针对它所指名的命令类所在模块的另一个版本构建的领域模块（内部标记取自节点加载的类） | 用模块的类重新生成片段（`generateWowManifestFragment`，对该模块做一次干净构建），或让手写的片段写出类所说的内容（[Manifest 与兼容](../guide/manifest#the-start-holds-the-manifest-to-the-models)） |
+| No durable backend（没有持久后端） | 非开发 profile 下未提供 `DataSource` 或 `MongoClient` Bean | 配置 `spring.datasource.url`（类路径含 HikariCP）或 `spring.mongodb.uri`，提供存储 Bean，或显式设置 `wow.backend: memory` |
+| The service's name is no name its nodes can state on the internal port | `wow.service`（或 `spring.application.name`）含非法字符（仅允许字母、数字、`.`、`_`、`-`）、非字母数字开头或超过 253 字符 | 重命名服务，确保所有节点及对端 `wow.callers` 一致 |
+| Unknown Wow configuration keys | `wow` 下存在拼错键（含任意大小写/环境变量形式 `Wow.…`、`wow_…`）、历史废弃键，或类路径缺少对应模块 | 修正键名、按日志链接迁移新键，或引入缺失模块（[配置服务](./configuration#keys-are-checked)） |
+| Wow configuration values that cannot be read | 配置值与目标键类型不匹配（如应在映射/嵌套块位置写了标量，或依赖不作用于 Wow 配置的应用自定义转换器） | 按标准 Spring Boot 格式修正日志所指属性源中的值（[配置服务](./configuration#keys-are-checked)） |
+| Wow configuration keys read wrongly | 宽松绑定产生冲突的重复映射项（如 `WOW_STORES_MAINSTORE_TYPE` 与 `wow.stores.main-store` 并存），或 Kubernetes Service 环境变量被误解析为 `wow.*` 键 | 按提示改写变量/配置项；若来自 K8s Service 环境变量，在 Pod 上设置 `enableServiceLinks: false` 或重命名 Service（[Kubernetes](./kubernetes#service-links)） |
+| Wow configuration keys under an entry given an empty value | 映射项被置为空值（`basket: {}` 或空 `basket:`），导致 Spring 按默认值绑定并忽略所有来源下的子键 | 删除空值；若环境变量无法表达连字符键名（`ordering-service`），改为在 YAML 中给该项保留一个子键再用环境变量覆盖（[配置服务](./configuration#keys-are-checked)） |
+| A value at wow itself, which nothing reads | 某属性源直接给根键 `wow` 赋了值（`wow: x`、`-Dwow=x`、`--wow=x`）；Wow 只读取 `wow.*` 子键（环境变量 `WOW` 不受拦截） | 移除直接赋给 `wow` 的值（[配置服务](./configuration#keys-are-checked)） |
+| Wow configuration groups given an empty value | 配置分组为空值（如 `wow.cluster:` 后无子项），可能屏蔽所有来源下该分组的配置 | 删除空分组并填写具体子键（[配置服务](./configuration#keys-are-checked)） |
+| Failed to bind properties under 'wow.…' | Spring Boot 在配置键检查前绑定宿主属性失败（如 `wow.peers.ordering.timeout: soon`，或名为 `wow-internal` 的 K8s Service 注入了 `WOW_INTERNAL_PORT=tcp://…`） | 填入合法类型值；若源自 K8s Service 变量，设置 `enableServiceLinks: false` 或重命名 Service |
+| A subscription, aggregate or context the node does not serve | `wow.subscriptions`、`wow.aggregates` 或 `wow.contexts` 中声明了本节点不存在的名称 | 修正名称或删除陈旧配置 |
+| No command transport | Saga 需要跨上下文发命令，但既未配置 Kafka 也未启用内存主题 | 配置 `wow.kafka.bootstrap-servers`，或在开发 profile 下使用进程内主题（`wow.transport`） |
+| A missing topic, or a command topic with the wrong number of partitions | 开启了 `wow.kafka.ddl: validate`，而运维未按日志要求预建主题 | 创建主题，且命令主题分区数必须严格等于 `wow.log.partitions`（[Kafka](./kafka#creating-topics)） |
+| A structure of another format | 表/集合的 `wow_format` 版本不被当前 Wow 版本识别 | 改用写入它的 Wow 版本打开，或从空存储启动；严禁手工修改 `wow_format` |
+| The contract and the types of its api module are of different versions | 类路径上只包含上下文契约所列类的部分版本（API jar 与 `contract` 分类器版本不一致，常见于 Maven） | 将 API jar 与其 `contract` 分类器对齐到同一版本（[构建因契约失败](#a-build-fails-over-contracts)） |
+| The Manifest fragments could not be read: fragment … refers to schemas it does not hold | 本节点自有的 Manifest 片段引用了其自身 `$defs` 中缺失的 schema（多见于旧版 Wow Gradle 插件遗漏对端事件或定时命令 schema，或手工编辑片段） | 用当前版 Wow Gradle 插件（`me.ahoo.wow`）重新构建，或为手写片段补全所引用的 schema（[Manifest](../guide/manifest)） |
+| The Manifest fragments could not be read: fragment … is not a Manifest: … is not a schema reference | 自有片段中的状态/命令/事件 schema 引用未使用 `#/$defs/<key>` 格式 | 使用 Wow Gradle 插件生成片段，或将引用改写为 `#/$defs/<key>` |
+| The Manifest and the aggregate models disagree: … | 合并后的 Manifest 与加载的模型不一致（归属、ID 来源、访问属性、退役事件、命令/事件名称、旧名、创建方式、挂载、`@InternalCommand` 或 `@AggregateId`），源于过期构建产物、手改片段或依赖错版 API | 对模块执行干净构建（`generateWowManifestFragment`），或使手写片段与编译类保持一致（[Manifest 与兼容](../guide/manifest#the-start-holds-the-manifest-to-the-models)） |
 
 ## 命令超时 {#commands-time-out}
 
-`wow.wait.timeout`（504）表示等待用完了时间，而不是命令失败：**命令可能已经提交**。problem 会指出到达的最后一个阶段。
-
-- **用同一个请求 ID** 再发一次：确实已经提交的命令会被当作重复请求回答，带着它原来的结果。
-- 等待较后的阶段（`HANDLED`、Saga 的那一跳、`SNAPSHOT`）也就是在等待订阅。链上有被停放或落后的订阅时，等待就会超时（[等待结果](../concepts/waits)）。
-
-`wow.command.decide-timeout`（504）是另一种应答：命令的决策运行超过了 `wow.executor.decide-timeout`（2 分钟），或存储停止了它的某条语句，或它发出的查询用完了时间，或它用 `withTimeout` 限定的调用没有按时应答。**什么都没有提交**；节点记一行 WARN，写明命令和原因。找出决策函数在等待的调用；决策本就需要运行更久的聚合类型调高自己的 `wow.aggregates.[<context>.<aggregate>].decide-timeout`（[聚合](../guide/aggregates)）。
-- `wow.command.unknown`（503）表示不知道命令是否已提交：转发给属主的命令没有及时得到回答、命令主题没有确认它、存储没有给出追加的结果，或者版本较新的节点或服务回答了本节点不认识的状态（这时 problem 的 `detail` 会说明，要做的是完成升级）；用同一个请求 ID 重试是安全的。在访问策略之下移交过聚合的命令，如果移交之前的状态重放不出来（超过 10,000 次提交，或其中有一次读不出来），它的重试每次都这样回答：命令确实已提交，但无法判定能不能告诉这个调用方。节点日志会写明原因。这样的命令从命令主题上再次读到时，会把它的聚合停放在 `wow.commands` 之下，重试该条目只会再次停放：先在事件日志中确认这个请求已提交，再跳过该条目，不会丢掉任何东西。
+- **`wow.wait.timeout`（504）：** 表示等待超时，**不代表命令失败——命令可能已经提交**。响应体中会标明已到达的最后阶段。
+  - **使用完全相同的请求 ID** 安全重试：若已提交，Wow 会按幂等重复请求直接返回原始结果。
+  - 等待后续阶段（`HANDLED`、Saga 跳转或 `SNAPSHOT`）依赖订阅执行，请排查链路中是否存在停放或积压的订阅（[等待结果](../concepts/waits)）。
+- **`wow.command.decide-timeout`（504）：** 决策函数运行超过 `wow.executor.decide-timeout`（默认 2 分钟）、存储中止了语句、查询超时或 `withTimeout` 块超时。**未提交任何事件。** 查看节点 `WARN` 日志定位阻塞调用；若某聚合决策确需更长耗时，单独调高 `wow.aggregates.[<context>.<aggregate>].decide-timeout`（[聚合](../guide/aggregates)）。
+- **`wow.command.unknown`（503）：** 提交结果不确定（转发给属主超时、命令主题未确认、存储未返回追加结果，或滚动升级期间新节点返回了旧节点不认识的状态——查看 problem `detail` 并完成滚动升级）。
+  - 使用**同一请求 ID** 重试始终安全。
+  - *访问策略下移交聚合的边界情况：* 若重试一条在访问策略下移交过聚合的命令时无法重放移交前状态（超过 10,000 次提交或存在不可读事件），节点每次都会返回 `wow.command.unknown`：命令已提交，但无法确认当前调用方是否有权得知结果（见节点日志）。若经命令主题重读，每次重试都会停放在 `wow.commands` 下——请在事件日志中确认该请求已提交，随后跳过该台账条目即可（不会丢数据）。
 
 ## 命令被拒绝 {#commands-are-refused}
 
-| 错误码 | 原因 | 处置 |
+| 错误码 | 原因 | 处置方式 |
 | --- | --- | --- |
-| `wow.command.busy`（429） | 节点或聚合的在途命令太多，或者分区的属主上来自本节点的在途转发太多（`wow.outcome=busy` 的 `wow.command.forward.failures`） | 在 `Retry-After` 之后重试；持续出现就增加节点（[伸缩与容量](./scaling#limits-a-node-enforces)） |
-| `wow.aggregate.version-mismatch`（409，带 `If-Match` 时为 412） | 聚合不处于客户端期望的版本 | 重新读取，再决定是否重试 |
-| `wow.command.contended`（409） | 并发的写者一再抢先拿到版本 | 用同一个请求 ID 重试 |
-| `wow.command.request-id-reused`（409） | 这个请求 ID 已被另一条命令使用：另一种命令类型，或同类型的另一个聚合（MongoDB 上限于同一分区：在另一个分区复用的请求 ID 识别不到，会提交） | 给每条命令自己的请求 ID |
-| `wow.command.request-voided`（409） | 请求的键预留在提交前过期，接手这个键的另一个聚合作废了这个请求：这个请求的任何尝试都不会再提交 | 用新的请求 ID 重新发送命令 |
-| `wow.aggregate.forbidden`（403） | 创建命令指明了属于与调用方不同的所有者或空间的聚合：已存在的聚合，或 ID 是另一个所有者的聚合。对这样的聚合的其他命令得到 `wow.aggregate.not-found`（404），如同它不存在。在访问策略下：调用方能读取这个聚合但不能修改它，或者命令会把聚合创建到、或把它的访问属性改到调用方够不着的地方 | 检查调用方的作用域与命令指明的 ID（[内核检查什么](../guide/ownership#what-the-kernel-checks)），或者策略的 `write` 与调用方的声明（[策略在哪里生效](../guide/ownership#where-a-policy-applies)） |
-| `wow.auth.forbidden`（403） | 授权器拒绝调用方执行这条命令 | 检查调用方的角色或策略 |
-| `wow.call.command-forbidden`（403） | 某个服务调用了它在 `wow.callers` 下的那一项没有列出的命令 | 在目标服务上为这个服务列出这条命令 |
-| `wow.storage.unavailable`（503） | 访问不到某个存储 | 检查数据库；用同一个请求 ID 重试 |
-| `wow.node.standby`（503） | 节点正为迁移切换处于待机 | 在切换时激活它（[部署模型](./topology#standby-for-a-migrations-cut-over)） |
-| `wow.node.starting`（503） | 节点正在启动：主机先打开它的内部端口，节点在准备好加入集群之前拒绝命令，即启动确定它是否待机、建好存储的模式并准备好主题之前 | 无需处理：调用方会再次发送，Wow 的客户端会发给另一个节点。如果一直如此，说明节点的启动卡住了：查看它的日志 |
-| `wow.command.failed`（500，"stored event '…' at revision … could not be read"） | 重建聚合状态时无法解码或升级历史事件（例如字段改名或收窄类型而未添加 `@Upgrade`，或事件类与已存储的历史不再兼容） | 为消息指明的事件修订版本补充 `@Upgrade`（或恢复与历史事件 schema 的兼容），部署后重试命令；该命令未提交任何内容（[事件演进](../guide/event-evolution)） |
+| `wow.command.busy`（429） | 节点或聚合在途命令过多，或发往分区属主的转发过载（`wow.command.forward.failures` 且 `wow.outcome=busy`） | 按 `Retry-After` 重试；若持续出现则扩容节点（[伸缩与容量](./scaling#limits-a-node-enforces)） |
+| `wow.aggregate.version-mismatch`（409；带 `If-Match` 为 412） | 聚合当前版本与客户端预期不符 | 重新读取最新状态后决定是否重试 |
+| `wow.command.contended`（409） | 并发写入反复抢先赢得乐观锁版本 | 用同一请求 ID 重试 |
+| `wow.command.request-id-reused`（409） | 请求 ID 已被其他命令类型或同类型另一聚合占用（MongoDB 上限于同一分区内） | 为每条命令生成唯一请求 ID |
+| `wow.command.request-voided`（409） | 唯一键预留在提交前过期，且另一聚合抢占了该键，导致本次请求永久作废 | 使用**新**请求 ID 重新发送命令 |
+| `wow.aggregate.forbidden`（403） | 创建命令指向了其他属主/空间的聚合（其他命令会返回 `404 wow.aggregate.not-found`），或在访问策略下调用方可读但无权修改/创建/变更其访问属性 | 核查调用方作用域与目标 ID（[内核检查什么](../guide/ownership#what-the-kernel-checks)），或核对策略 `write` 规则与声明（[策略在哪里生效](../guide/ownership#where-a-policy-applies)） |
+| `wow.auth.forbidden`（403） | 授权器拒绝调用方执行该命令 | 检查调用方角色或授权策略 |
+| `wow.call.command-forbidden`（403） | 对端服务调用了未在其 `wow.callers` 中放行的命令 | 在目标服务的 `wow.callers` 中添加该命令 |
+| `wow.storage.unavailable`（503） | 底层存储不可达 | 排查数据库状态；用同一请求 ID 重试 |
+| `wow.node.standby`（503） | 节点处于迁移切换待命状态 | 在切换窗口激活节点（[部署模型](./topology#standby-for-a-migrations-cut-over)） |
+| `wow.node.starting`（503） | 节点先打开内部端口，仍在完成启动初始化（待命判定、存储 schema、主题检查） | 无需干预，Wow 客户端会自动切往其他节点；若持续不恢复请查启动日志 |
+| `wow.command.failed`（500，`"stored event '…' at revision … could not be read"`） | 状态重放时无法解码或升级历史事件（如未加 `@Upgrade` 就改名或收窄了字段） | 为指定修订号补充 `@Upgrade`（或恢复 schema 兼容），发布后重试；本次命令未提交（[事件演进](../guide/event-evolution)） |
 
 ## 订阅停放聚合 {#a-subscription-parks-aggregates}
 
-`wow.subscription.parked.aggregates` 大于零，ops 控制台会列出这些聚合。每个条目都带着错误，以及订阅停下时的版本。
+当 `wow.subscription.parked.aggregates > 0` 时，ops 控制台会列出受影响的聚合、错误摘要及停放时的精确版本号：
 
-- 先修复原因：部署修正后的处理函数，或者让它调用的外部系统恢复。
-- 然后重试这些聚合：订阅从每个聚合停下的地方重新读取它的流（[ops 服务与控制台](./ops-console)）。
-- Saga 派生的命令被拒绝，只要 Saga 没有对应的 `@OnRejected` 处理函数，或者处理函数不接受这个错误码，无论命令属于哪个上下文，都会把 Saga 的源聚合停放在派生处理函数的订阅下，使重试能够重新派生这条命令。仍然停放在回执订阅 `wow.receipts.<context>` 下的拒绝（补偿命令的拒绝，或派生处理函数已移除、不再接收源聚合、所读来源不能按版本重读的拒绝）会标记为不可恢复，等待运维跳过或新版本处理。Saga 调用的命令被拒绝时，只要 Saga 没有对应的处理函数，无论命令属于哪个上下文，都会停放聚合（[失败与重试](../guide/failures)）。
-- 另一个上下文事件的类型化处理函数，会停放它读不了的修订号的记录；原因写明记录的修订号、契约的修订号，以及事件的类能读的最早修订号。更新的修订号，在消费者换上生产者的新契约并重试这个条目后读取。低于类能读范围的较早修订号，在消费者换上其事件类带着从那个修订号起的升级函数的契约并重试后读取；否则跳过这个条目，或者用接收整个事件流的处理函数读取这个事件（[发布与消费事件流](../guide/published-streams#events-the-subscriber-has-no-class-for)）。类上的升级函数抛出异常也会停放这条记录，原因写明类和修订号：在生产者的 api 中修好升级函数，换上它，然后重试。
-- 命令接收处 `wow.commands`（只接收台账操作的节点是 `wow.ledger.commands`）停放代理仍在应答、节点却写不了回执的命令。原因写明该回执主题，以及节点的管理端对它的说法：`receipts topic '…' is missing while the broker answers`，那就创建它；或 `does not take writes of this node while the broker answers`，那就授予节点的主体在其上的 `Write` 权限，或等它的分区重新接受写入（没有 leader 或同步副本太少的分区在节点看来是一样的）。然后重试这条命令，或交给它的自动重试。重试会重新处理这条命令。被拒绝的命令会重新决策：在它的后续命令被挡住时的状态上再次被拒绝，并发出回执；除非其间有提交经别的途径到达该聚合，那时它按所见的状态决策，可能提交，而只有记录要求了提交回执时才会发出回执。已提交的命令按重复请求应答，并发出回执。跳过它就丢掉了回执，发送方上下文的 Saga 永远得不到这条命令的消息（[Kafka](./kafka#topics)）。另一个服务转发来的调用方请求，如果本服务的授权器一直对它出错，也会在这里停放（`AuthorizerFailedException`，后面是它的原因）：修好授权器，或让它返回拒绝而不是抛出异常，然后重试这条命令，它会再次被询问（[安全](./security)）。
+1. **先修复根因：** 发布修复后的处理函数，或恢复故障下游系统。
+2. **再重试停放条目：** 订阅会从停放版本重新按序读取该聚合事件流（[ops 服务与控制台](./ops-console)）。
+
+**需要留意的特殊停放场景：**
+
+- **Saga 拒绝：** 派生命令被拒绝且无匹配的 `@OnRejected` 处理器（或未通过 `rejected.accept(...)` 接受该错误码）时，无论本上下文还是跨上下文，源聚合均停放在**派生处理函数的订阅**下，重试可重新派生命令。仍停放在 `wow.receipts.<context>` 下的拒绝（补偿命令拒绝，或派生处理器已移除/不再匹配/源无法按版本重读）会标为 `unrecoverable`，等待运维跳过或发版解决。同步调用的命令被拒绝且无处理器时同样停放聚合（[失败与重试](../guide/failures)）。
+- **跨上下文事件修订号：** 类型化处理器遇到无法读取的修订号会停放记录，原因中注明记录修订号、契约修订号与类可读最早修订号。若记录修订号**更新**，升级生产者契约后重试；若记录修订号**更旧**（低于类可读范围），换用事件类带对应 `@Upgrade` 的契约后重试，否则跳过或改用整流 `PublishedEvent` 处理器（[发布与消费事件流](../guide/published-streams#events-the-subscriber-has-no-class-for)）。若类上 `@Upgrade` 抛异常，在生产者 `api` 模块修复并更新依赖后重试。
+- **命令入口（`wow.commands` / `wow.ledger.commands`）：** Broker 可达但回执写入失败时停放命令（`receipts topic '…' is missing while the broker answers` → 创建回执主题；`does not take writes of this node while the broker answers` → 授予 `Write` 权限或恢复分区 Leader/ISR），随后重试或等待自动重试。重试会对被拒命令重新决策并补发回执（若期间有其他提交改了状态，按最新状态决策并可能提交），对已提交命令按重复请求补发回执；选择跳过会永久丢弃回执，导致发送方 Saga 永远收不到结果（[Kafka](./kafka#topics)）。若转发来的调用方请求因本服务授权器抛异常而失败（`AuthorizerFailedException`），同样会停放在此——请修复授权器使其返回拒绝而非抛异常后再重试（[安全](./security)）。
 
 ## 部署之后订阅重新开始了 {#a-subscription-starts-over-after-a-deploy}
 
-发布之后，Saga 或反应器跳过了事件，或者投影从头重建，而节点启动时记录了某个订阅组 `has checkpoints of subscriptions it no longer has`。某个处理器或处理函数改了名，或移到了另一个上下文：它的名字就是它的身份，所以它是一个新订阅，按新订阅的方式开始。用 `@Name` 钉住旧名字再部署一次；订阅就会从旧的检查点继续（[改名与回卷](./ops-console#rename-and-rewind)）。新名字在此期间处理过的内容仍算已处理。
+若发布后 Saga/Reactor 跳过事件或投影从头重建，且启动日志提示某订阅组 `has checkpoints of subscriptions it no longer has`，说明处理器或处理函数被重命名或移动了上下文。订阅名称即其身份标识，请在改名后的类或函数上用 `@Name` 钉住原名并重新部署，订阅即可从旧检查点继续（[改名与回卷](./ops-console#rename-and-rewind)）。期间新名称已处理的事件保持已处理状态。
 
 ## 订阅对每个聚合都停下了 {#a-subscription-stops-for-every-aggregate}
 
-`wow.subscription.paused.partitions` 大于零：订阅把一次失败判定为每个聚合都依赖的东西（某个存储或下游服务）发生了故障，于是暂停这个分区，直到它恢复。期间不会停放任何东西。从订阅的日志中找出是什么不可用；分区会自行恢复。探测失败而没有失败被分类为系统性的暂停（例如日志说明因 3 个聚合失败而暂停的），在 1 分钟内没有处理成功时结束（`wow.subscription.systemic.max-inferred-pause`）：失败的聚合随后被计入失败并停放，处理函数的缺陷因此会出现在失败台账中。
+当 `wow.subscription.paused.partitions > 0` 时，订阅判定发生了全局系统性故障（如存储或下游服务不可用），因此暂停整个分区且不逐个停放聚合。请从订阅日志定位故障依赖并恢复，分区会自动续跑。
+
+若暂停是系统基于连续多聚合失败推断触发（例如日志提示因 3 个聚合连续失败暂停，无明确系统性异常），且 1 分钟内探测始终无成功（`wow.subscription.systemic.max-inferred-pause`），Wow 会自动解除暂停并将失败聚合记入台账停放，避免处理函数自身 Bug 被掩盖。
 
 ## 订阅在某个分区停滞 {#a-subscription-is-stalled-in-a-partition}
 
-`wow.subscription.stalled` 大于 0，订阅的健康状态在 `stalled` 下列出该分区：它的某次尝试已运行 `wow.subscription.stalled-after`（1 分钟）及以上。节点记一条 WARN，写明订阅、分区与聚合，恢复时再记一条。分区的检查点在等这次尝试，排在它后面的条目达到 `wow.subscription.max-in-flight` 时分区不再取新条目。它的超时（默认 5 分钟）会结束它，重试用尽后停放它的聚合；每次尝试各自报告，所以两次尝试之间信号会清除。不会结束的尝试（吞掉中断、或没有超时的处理函数）一直停滞：按日志写明的聚合去找它等待的调用。确实需要运行更久的处理函数或任务同时调高它的 stalled-after 与超时（[失败与重试](../guide/failures)）。
+当 `wow.subscription.stalled > 0` 且健康详情在 `stalled` 中列出某分区时，说明一次处理尝试已耗时达到或超过 `wow.subscription.stalled-after`（默认 1 分钟）。节点会打印一条含订阅、分区与聚合的 `WARN` 日志，恢复时再记一条。
+
+- 分区检查点会等待该次尝试完成；一旦其后排队条目达到 `wow.subscription.max-in-flight`，分区将停止拉取新条目。
+- 尝试默认在 5 分钟后超时，重试耗尽后停放该聚合（每次尝试独立上报，间隔期告警自动清除）。
+- 若处理函数吞掉中断或缺少超时控制导致无限停滞，请按 `WARN` 日志中的聚合 ID 定位阻塞调用。确需长耗时执行的任务请同步调高 `stalled-after` 与超时时间（[失败与重试](../guide/failures)）。
 
 ## 订阅落后 {#a-subscription-falls-behind}
 
-`wow.subscription.backlog` 持续增长，subscriptions 健康组件处于降级。处理函数比日志增长得慢：缓慢的外部调用、写入一个需要索引的存储，或者下游在施加背压（`wow.subscription.throttled.partitions` 大于零）。先加快处理函数，再增加节点来分散它的分区（[伸缩与容量](./scaling#subscriptions)）。
+`wow.subscription.backlog` 持续上涨且 `subscriptions` 健康降级，说明消费速度跟不上日志写入速度（外部调用慢、目标存储缺少索引，或下游反压导致 `wow.subscription.throttled.partitions > 0`）。优先优化处理函数性能，再通过增加节点打散分区（[伸缩与容量](./scaling#subscriptions)）。
 
-健康项列在 `failing` 下的分区完全没有在读：原因见订阅的日志，某次读取成功后它自行继续。带 `remedy` 的分区在等你动手，例如比日志的恢复活得更久的状态视图缓存，它的键必须删除（[恢复之后](../guide/extensions/cocache#after-a-restore)）。
+健康详情列在 `failing` 下的分区完全未在消费：查看订阅日志，读取恢复后会自动续跑。若包含 `remedy` 字段，则需要人工介入（例如日志恢复后清理残留的 Redis 状态视图缓存键，见[恢复之后](../guide/extensions/cocache#after-a-restore)）。
 
 ## 分区没有属主 {#a-partition-has-no-owner}
 
-ownership 健康组件为 `DOWN`，或者在某个节点离开期间，某些聚合的命令变慢了。宕掉的节点的租约在 `wow.cluster.lease-ttl`（10 秒）后过期，然后分区会移动。如果没有移动：
+若 `ownership` 健康为 `DOWN` 或某节点下线后部分聚合命令变慢，请等待 `wow.cluster.lease-ttl`（默认 10 秒）让失联节点租约过期并自动重平衡。若仍未恢复：
 
-- 节点之间访问不到彼此的内部端口：检查网络策略和 `wow.node.address`，即每个节点公布的地址。开发 profile 中的节点绑定并公布 `127.0.0.1`，除非 `wow.internal.host` 指定了别的地址。
-- 租约存储不可用：ownership 健康组件的 `leaseStore` 详情会说明这一点，节点在它恢复应答之前暂缓获取（[租约存储失败](#the-lease-store-fails)）。
+- **节点间内部端口不通：** 检查网络策略与各节点公布的 `wow.node.address`（开发 profile 下未设 `wow.internal.host` 时默认绑定并公布 `127.0.0.1`）。
+- **租约存储故障：** 查看 `ownership` 健康详情中的 `leaseStore` 字段（[租约存储失败](#the-lease-store-fails)）。
 
 ## 租约存储失败 {#the-lease-store-fails}
 
-租约存储失败期间，节点暂缓它在这个存储上的租约获取（[租约存储失败时](./topology#while-the-lease-store-fails)），并以 `WARN` 记录一次：
+租约存储异常时，节点会暂缓发起新的租约获取（[租约存储失败时](./topology#while-the-lease-store-fails)），并打印一次 `WARN` 日志：
 
 ```text
 node-1 holds back its lease acquisitions in shop-service on its lease store: renewing 21 leases of shop-service/shop for 7s failed. It asks one again within 1s, then one at a time until the store answers.
 ```
 
-日志写明最先失败的是什么：一次获取、一次续约、一次心跳，或者超过余量仍未续上的租约（如上）。其间租约失效的每个分区都会记录为已停止（"has not renewed the lease of partition … it stops the partition"），节点继续一次请求一个获取。存储应答了这一次获取（探测）后，它以 `INFO` 记录：
+日志会点明首发故障类型（获取、续约、心跳或续约超时余量）。期间租约失效的分区会逐一记录停止（`"has not renewed the lease of partition … it stops the partition"`），同时节点以单次探测方式低频重试。存储恢复响应后，节点打印 `INFO` 日志：
 
 ```text
 node-1 acquires leases in shop-service again: its probe, an acquisition of partition 2 of shop-service/shop, was answered, 117.6s after its lease store first failed (8 failed calls).
 ```
 
-并在下一次调和中接手缺失的分区。节点没有缺失分区时单次失败的续约或心跳，以同一行结束，写明那次调用（"a heartbeat succeeded"）。这两行之间要查的是存储，而不是 Wow：在 MongoDB 上，带仲裁节点、又失去一个数据节点的副本集无法确认多数派写入（[生产环境中的 MongoDB](./mongodb#in-production)），节点在启动时已对此发出警告（"connects to a replica set with an arbiter"）；在 PostgreSQL 上，查主库或到主库的网络。
+并在下一次调和时重新接管缺失分区（若期间未丢失分区，恢复日志会写明成功的探测调用，如 `"a heartbeat succeeded"`）。这两条日志之间请直接排查**底层存储**而非 Wow：MongoDB 中含仲裁节点的副本集丢失一个数据节点后将无法确认多数派写入（[生产环境中的 MongoDB](./mongodb#in-production)，节点启动时已告警 `"connects to a replica set with an arbiter"`）；PostgreSQL 请检查主库及网络连通性。
 
 ## 另一个上下文的主题 {#a-topic-of-another-context}
 
-| 症状 | 原因 | 处置 |
+| 现象 | 原因 | 处置方式 |
 | --- | --- | --- |
-| 节点启动后一直未就绪 | 它读取的某个主题仍在加入它的租约组 | 等待；或者设置 `wow.health.topics.required: false` |
-| `wow.subscription.offset.gaps` 大于零 | 保留策略删除了某个订阅尚未读取的偏移量 | 提高主题的保留期；决定 `wow.kafka.offset-gap` 怎么设（[Kafka](./kafka#reading-other-contexts-streams)） |
-| `wow.subscription.undecodable.messages` 大于零 | 这个版本无法解码的消息 | 升级读取方服务的 api，或者是写入方发送了未知的格式 |
-| 某个主题的订阅停住，日志说有一条记录不是 Wow 信封 | 有别的生产者在写这个主题，例如共用 broker 的 9.x | 用 `wow.kafka.topics.prefix` 给服务各自的主题（[Kafka](./kafka#reading-other-contexts-streams)） |
+| 节点启动后持续未就绪 | 跨上下文主题订阅仍在加入租约组 | 等待加入完成，或设置 `wow.health.topics.required: false` |
+| `wow.subscription.offset.gaps > 0` | Broker 保留策略删除了尚未消费的偏移量 | 提高主题保留期，并确定 `wow.kafka.offset-gap` 策略（[Kafka](./kafka#reading-other-contexts-streams)） |
+| `wow.subscription.undecodable.messages > 0` | 遇到当前版本无法解码的消息 | 升级消费方对端 API，或排查写入方是否发送了未知格式 |
+| 订阅停止并报错记录非 Wow 信封 | 其他生产者（如共用 Broker 的 9.x 服务）写入了同一主题 | 通过 `wow.kafka.topics.prefix` 隔离不同服务的主题（[Kafka](./kafka#reading-other-contexts-streams)） |
 
 ## 构建因契约失败 {#a-build-fails-over-contracts}
 
-服务或领域模块的构建可能因 api 模块的契约而停下（[一份契约](../concepts/contract#contracts-between-services)）：
+领域模块与服务构建会在编译期校验跨服务契约完整性（[一份契约](../concepts/contract#contracts-between-services)）：
 
-- **经由两份契约的任务环。** 两个领域模块各自用到对方的生成代码（`<State>View`、`<Context>Contract`），于是各自需要对方的契约，而契约要先编译对方才得到。Gradle 在任何任务运行之前报告它：
+- **经由两份契约的任务环：** 两个领域模块互相依赖对方生成的视图或契约（`<State>View`、`<Context>Contract`），导致 Gradle 在执行前报循环依赖：
 
   ```text
   Circular dependency between the following tasks:
@@ -140,23 +165,20 @@ node-1 acquires leases in shop-service again: its probe, an acquisition of parti
        |    |    |    |         |         |    +--- :a-api:assembleWowContract (*)
   ```
 
-  要在代码里解决：让一方不通过对方的视图读取对方的状态，改用事件或查询。只用另一个上下文的类型（它的命令、事件和值）永远不会成环。
-- **"…which no peer contract on the class path lists as an event: it is in `<module>`, whose api module carries no contract listing it."** 这个事件的 api 模块发布时没有带契约：只含类型的发布（`-Pwow.contract.publish=false`，环的第一次发布），或者没有声明 `wowContract` 的 api 模块。改为依赖该模块的完整发布。
-- **"Unable to find a variant of '`<group>:<artifactId>:<version>`' with the requested capability: feature 'contract'"，并列出提供 `<group>:<项目名>-contract` 的变体。** 这个 api 模块由 10.0.0-beta.8 的插件以不同于项目名的 artifactId 发布，而那个插件只按项目名提供契约。用之后的插件重新发布这个模块。在此之前，请求它提供的名字：`capabilities { requireCapability("<group>:<项目名>-contract") }`；Maven 构建添加分类器 `contract`，不受此影响。
-- **"No Manifest fragment and no model provider: the module declares 0 @BoundedContext that KSP handed the processor…"** 一个含聚合或处理器的领域模块编译时，编译器找不到可用的限界上下文。要么模块确实没有：在模块里声明一个 `@BoundedContext`，或设置 KSP 选项 `wow.context`（`wow { context = "…" }`）。要么模块声明了一个，但 KSP 没有把它交给处理器，因为 KSP 的增量缓存描述的是别的源码，例如源码集的根移动之后（分阶段迁移切回 `src/` 时）：对该模块做一次干净构建，或重新运行它的 KSP 任务（`--rerun`）。若声明了两个或更多 `@BoundedContext`，消息会说明这一点，并要求用 `wow.context` 指定其中一个。
-- **"…in a build run with -Pwow.contract.publish=false…"** 这个属性只发布 api 模块的类型，而服务需要它们的契约。去掉这个属性构建服务。
-- **"…the contract and the types of its api module are of different versions."** 一个上下文的契约所列的类，类路径上只有一部分。消费方可以持有一个上下文的契约而没有它的任何类，通过 JSON 访问它；但不可以只持有其中一部分类。依赖该模块的同一个版本，它的 jar 与分类器 `contract` 一起。
+  在代码层打破循环：让其中一方改通过事件或查询读取对方数据，而不再依赖其生成的视图（仅依赖对方命令、事件与值类型永远不会成环）。
+- **`"…which no peer contract on the class path lists as an event: it is in <module>, whose api module carries no contract listing it."`** 该 API 模块发布时未附带契约（如 `-Pwow.contract.publish=false` 或未声明 `wowContract`）。改为依赖其完整发布版。
+- **`"Unable to find a variant of '<group>:<artifactId>:<version>' with the requested capability: feature 'contract'"`**（列出 `<group>:<项目名>-contract`）：该模块由 `10.0.0-beta.8` 插件发布且 `artifactId` 与项目名不同。用新版插件重新发布，或临时声明 `capabilities { requireCapability("<group>:<项目名>-contract") }`（Maven 的 `contract` 分类器不受影响）。
+- **`"No Manifest fragment and no model provider: the module declares 0 @BoundedContext that KSP handed the processor…"`** 在模块内声明一个 `@BoundedContext`（或配置 `wow { context = "…" }`）；若移动源码根目录后受 KSP 增量缓存残留影响，执行干净构建或为 KSP 任务加上 `--rerun`（声明多个 `@BoundedContext` 时请配置 `wow.context` 消除歧义）。
+- **`"…in a build run with -Pwow.contract.publish=false…"`** 该标志仅发布 API 类型，构建服务时请去掉它。
+- **`"…the contract and the types of its api module are of different versions."`** 消费方可以持有契约但不带任何类型（纯 JSON 访问），或持有完整匹配版本，但不能混用半套类型。请统一 API jar 与 `contract` 分类器的版本。
 
 ## 查询被拒绝或很慢 {#queries-are-refused-or-slow}
 
-查询模型在每个节点上只读取一次存储的索引和映射，即它的 schema 第一次编译时，并一直保留到节点重启。所以在部署之外对存储做的改变，例如手工添加或删除文本索引，或者就地修改 Elasticsearch 的映射或 `max_result_window`，要等节点重启后才生效。在那之前，存储已不再支持的搜索会在存储里失败，而这次改变新增的能力仍会被拒绝。
-
-`wow.query.busy`（429）表示达到了存储的查询上限；存储的追加处于压力之下时，这个上限会自适应地降低。`wow.query.timeout`（504）表示查询运行的时间超出了它的预算：收窄它，而不是再运行一次。给查询一个单独的连接池或只读副本（[PostgreSQL](./postgresql#size-the-pools)）。
-
-按版本或时刻读取状态、或读取轨迹时，返回 `wow.query.invalid`（400）且 violation 为 `replay-too-long`，表示要读的状态离得比 `wow.query.state.max-replay`（10,000）允许的提交数更远：较旧的状态要从第一个版本开始重放。改经事件查询读取聚合的事件，它没有这个上限；或者，如果部署需要读到那么早的状态，就调高上限（[读取状态](../guide/reading-state#replaying-is-bounded)）。
-
-状态读取或轨迹返回 `500`，而节点日志里有 `NonContiguousHistoryException`、`The history of … is not contiguous: expected version 2, got 3.`，说明事件日志丢了这个聚合的某个版本，或同一版本有两条。命令和需要该聚合状态的订阅，只要得重放缺失的版本，也同样失败，订阅会把该聚合停放。用不到缺失历史的照常，例如从缺口之后的快照读取或执行命令。事件只会追加，所以要查清是什么删除或还原了事件日志的行，停下所有节点，恢复一份完整的备份（[恢复数据库](./backup#restore-a-database)）；在此之前，不会越过缺口读取。
+- **部署外的存储改动需重启节点生效：** 每个节点仅在查询 schema 首次编译时读取一次存储索引与映射。手工增删文本索引或就地修改 Elasticsearch 映射 / `max_result_window` 后，需重启节点才会生效。
+- **限流与超时：** `wow.query.busy`（429）表示触及存储查询隔板上限（日志追加受压时上限会自动下调）。`wow.query.timeout`（504）表示查询超出时间预算——请收窄查询条件而非盲目重试，并为查询配置独立连接池或只读副本（[PostgreSQL](./postgresql#size-the-pools)）。
+- **历史重放上限：** 按版本/时刻读状态或查轨迹返回 `wow.query.invalid`（400，违规项 `replay-too-long`），说明从版本 1 重放所需提交数超过了 `wow.query.state.max-replay`（默认 `10,000`）。改用无此上限的事件查询，或在确有深历史读取需求时调高该阈值（[读取状态](../guide/reading-state#replaying-is-bounded)）。
+- **事件历史缺口或重复：** 状态读取或轨迹返回 `500` 且日志出现 `NonContiguousHistoryException`（`The history of … is not contiguous: expected version 2, got 3.`），说明事件日志缺失了某版本或存在重复版本。需要重放该缺口的命令与订阅会失败并停放（越过缺口的快照读/命令不受影响）。Wow 仅追加事件，请立即排查误删或错误恢复来源，停掉所有节点并恢复完整备份（[恢复数据库](./backup#restore-a-database)）。
 
 ## CoSec 网关偶尔拒绝有效的令牌 {#a-cosec-gateway-refuses-a-valid-token-now-and-then}
 
-时有时无的 `401`、代码为 `TOKEN_INVALID`，每一百次调用里最多几次，而令牌本身有效：这是令牌签发方的时钟比网关的快。每一次这样的拒绝都恰好落在某一秒结束之前。CoSec 网关拒绝 `iat`（签发时间）在它未来的令牌，没有任何容差，也没有可以设置容差的配置，所以几毫秒的偏差就够了。在一次演练中，签发方与网关的时钟相差约 3 毫秒，有 30 次调用这样被拒绝，每次都在 x.988 到 x.999 秒。在网关接受时钟偏差之前（Ahoo-Wang/CoSec#1666），签发令牌时把时间往前放一点，让 `iat` 比当前早 30 秒，并保持时钟同步。
+有效令牌偶发 `401 TOKEN_INVALID`（每百次调用约几次，且集中在整秒边界前如 `x.988–x.999 s`），原因是**令牌签发方时钟比 CoSec 网关略快**。CoSec 严格拒绝 `iat`（签发时间）位于网关未来的令牌且无容差配置，仅 3 毫秒时钟偏差就足以触发拒签。在网关支持时钟偏差容差之前（Ahoo-Wang/CoSec#1666），签发令牌时请将 `iat` 回调 30 秒，并保持各节点 NTP 时钟严格同步。

@@ -1,21 +1,31 @@
 ---
 title: 'Tutorial: Two Contexts End to End'
-description: Follow a basket checkout into an order across two bounded contexts of the eShop, through an aggregate, a cross-context saga, a projection, a query and the web UI's typed client.
+description: Follow a basket checkout into an order across two bounded contexts of the eShop — through an aggregate, a cross-context saga, a projection, a snapshot query, and a generated TypeScript client with multi-hop WaitPlan.
 ---
 
 # Tutorial: Two Contexts End to End
 
-The [Quickstart](./quickstart) builds one service. A system is several, each a bounded context that owns its aggregates, talking through commands and events. This tutorial follows one flow of the eShop in the Wow repository, a buyer checking out a basket that becomes an order, from the basket context into the ordering context, and back out to a read model and a web page. Every sample is the eShop's own code.
+The [Quickstart](./quickstart) builds one service. Real systems span multiple bounded contexts that own their own data and collaborate through commands and events. This tutorial walks through one vertical slice of the [eShop](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop) in the Wow repository: a buyer checks out a basket, a saga submits an order in the ordering context, a read model summarizes it, and the React web UI follows the entire cross-service chain without polling.
 
-## Run it
+```mermaid
+flowchart LR
+    UI[React Web UI<br/>Generated TS Client] -->|CheckoutBasket + WaitPlan| B[eshop-basket<br/>Basket Aggregate]
+    B -->|BasketCheckedOut| S[BasketCheckoutSaga]
+    S -->|SubmitOrder<br/>idempotent call| O[eshop-ordering<br/>Order Aggregate]
+    O -->|OrderSubmitted| P[OrderSummaryProjection]
+    O -->|OrderProcessSaga| I[eshop-inventory & eshop-payment]
+    P --> Q[Read Model & Snapshot Query]
+```
 
-From a clone of the Wow repository, with JDK 21, start the eShop's five services in one JVM on the memory backend, their topics kept in process:
+## Run all five services in one JVM
+
+From a clone of the Wow repository (JDK 21+), start the eShop's five services in memory with shared in-process topics:
 
 ```bash
 ./gradlew :eshop-e2e:eshopLocal
 ```
 
-Then take ten mugs into stock, which the order will reserve, add two to Alice's basket and check it out, waiting until the order the checkout submits is committed in the ordering context:
+Receive ten mugs into stock, add two to Alice's basket, and check out while waiting until the order is committed in `eshop-ordering`:
 
 ```bash
 BUYER=(-H 'Wow-User: alice' -H 'Wow-Owner: alice')
@@ -31,11 +41,15 @@ echo "$ORDER" # SO-261031-1
 curl -s "localhost:8083/eshop-ordering/order/$ORDER/state" "${BUYER[@]}"
 ```
 
-A buyer has one basket, whose id is the buyer's user id, so the basket's routes name no id: they mean the caller's own basket, `alice`. The ordering context numbers the order the checkout submits, `SO-261031-1`: the day it was issued, then a sequence. The checkout waits for the order's commit in the ordering context, so its answer is that commit's result, and the order's number is its aggregate id. In development the servers read the caller from the `Wow-User` and `Wow-Owner` headers to keep the example short; a real service authenticates it ([Secure a Deployment](../operate/security)). The [eShop README](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop) runs the services apart, on Kafka and PostgreSQL.
+Notice three things that worked with zero boilerplate:
+
+- **Owner-keyed routing:** A buyer owns exactly one basket whose aggregate ID is the buyer's user ID, so the basket routes omit `{id}` and automatically target `alice`.
+- **Cross-service causal wait:** `Wow-Wait` follows the commit from `eshop-basket` through `BasketCheckoutSaga` into `eshop-ordering` and returns the newly generated order ID (`SO-261031-1`).
+- **Automatic ownership propagation:** The order inherits `alice` as its owner from the checkout command. (In `dev` mode callers come from `Wow-User` / `Wow-Owner` headers; production services authenticate callers via CoSec or a custom `CallerResolver`, see [Secure a Deployment](../operate/security).)
 
 ## 1. The basket decides
 
-A command states the shape it must have with Jakarta constraints, checked when it is admitted, before any aggregate sees it; one that breaks them is refused with `wow.command.invalid`:
+Input constraints live on the command data class and are checked at admission before the aggregate ever loads; invalid input returns `400 wow.command.invalid`:
 
 <!-- sample: examples/eshop/basket/basket-api/src/main/kotlin/me/ahoo/wow/example/eshop/basket/api/basket/BasketCommands.kt#add-item -->
 
@@ -54,7 +68,7 @@ data class AddBasketItem(
 )
 ```
 
-The basket context's `Basket` aggregate then takes the command, looks at its state, and decides the events. A basket's id is its owner's (`@AggregateRoot(idSource = AggregateIdSource.OWNER)`), so the kernel already keeps each buyer to its own basket, and adding an item only guards the total quantity against overflow ([One aggregate per owner](../guide/ownership#one-aggregate-per-owner)):
+`Basket` is annotated with `@AggregateRoot(idSource = AggregateIdSource.OWNER)`, so the kernel already restricts every buyer to their own basket ([One aggregate per owner](../guide/ownership#one-aggregate-per-owner)). The aggregate focuses purely on domain invariants:
 
 <!-- sample: examples/eshop/basket/basket-domain/src/main/kotlin/me/ahoo/wow/example/eshop/basket/domain/basket/Basket.kt#add-item -->
 
@@ -70,7 +84,7 @@ fun onCommand(command: AddBasketItem): BasketItemAdded {
 }
 ```
 
-Checking out refuses an empty basket, and empties it into the event the saga below turns into an order:
+Checking out refuses an empty basket and records the items in `BasketCheckedOut`:
 
 <!-- sample: examples/eshop/basket/basket-domain/src/main/kotlin/me/ahoo/wow/example/eshop/basket/domain/basket/Basket.kt#checkout -->
 
@@ -84,11 +98,11 @@ fun onCommand(command: CheckoutBasket): BasketCheckedOut {
 }
 ```
 
-Neither function writes anything. The kernel appends the events in one commit, at the next version, or refuses the command with its rejection code ([Aggregates](../guide/aggregates)).
+Neither method touches a database. The kernel appends the returned event atomically at the next version or responds with the declared rejection code ([Aggregates](../guide/aggregates)).
 
 ## 2. A saga crosses into ordering
 
-The basket context does not create orders: the ordering context owns them. A saga in the basket context handles `BasketCheckedOut` and calls the ordering context's `SubmitOrder`, whose class it knows from the ordering context's `*-api` jar:
+The basket context never creates orders directly — `eshop-ordering` owns orders. `BasketCheckoutSaga` subscribes to `BasketCheckedOut` and derives `SubmitOrder` using `eshop-ordering-api`:
 
 <!-- sample: examples/eshop/basket/basket-domain/src/main/kotlin/me/ahoo/wow/example/eshop/basket/domain/basket/BasketCheckoutSaga.kt#call -->
 
@@ -101,9 +115,12 @@ suspend fun onBasketCheckedOut(event: StateTypedEvent<BasketState, BasketChecked
 }
 ```
 
-The call names no order: the ordering context numbers the order it creates from its order numbers' generator. `context.call` gives the command a request id derived from the commit, so a retry of the saga sends the same command, and the ordering context answers it as a duplicate, with the same order and number, instead of creating a second order. `calls = [SubmitOrder::class]` declares the call in the contract, and the service refuses to start when no peer decides it ([Sagas](../guide/sagas)).
+Why this is safe in production without hand-written outbox or deduplication tables:
 
-In the ordering context, `SubmitOrder`'s constraints were checked on admission, so the `Order` aggregate checks the combined quantity across lines and records the order:
+- **Deterministic idempotency:** `context.call` derives a deterministic request ID from the basket commit. If the saga retries after a crash, `eshop-ordering` recognizes the duplicate request ID and returns the exact same order instead of creating a second one.
+- **Startup contract verification:** `@Sends(calls = [SubmitOrder::class])` declares the cross-context dependency in the Manifest; the service refuses to start if no peer handles it ([Sagas](../guide/sagas)).
+
+In `eshop-ordering`, `Order` validates cross-line total quantity and emits `OrderSubmitted`:
 
 <!-- sample: examples/eshop/ordering/ordering-domain/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/Order.kt#submit -->
 
@@ -123,11 +140,11 @@ fun onCommand(command: SubmitOrder): OrderSubmitted {
 }
 ```
 
-From there the ordering context's own saga reserves the stock in the inventory context and asks the payment context for the payment, each step a command and the events it commits ([The order flow](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop#the-order-flow)).
+From there, `OrderProcessSaga` reserves stock in `eshop-inventory` and `OrderPaymentSaga` requests payment in `eshop-payment` ([Full order flow](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop#the-order-flow)).
 
-## 3. A read model follows
+## 3. A read model follows — and snapshots stay queryable
 
-Every order is queryable from its snapshot without a line of code, but a buyer's order list wants its own shape. A projection follows the ordering context's log and keeps a summary per order, guarded by the version so a replayed commit never moves it back:
+Every order is already queryable via its built-in snapshot route with zero projection code. When a screen needs a custom summary table, add a projection that follows the ordering log and guards writes with `version` so replays never move state backward:
 
 <!-- sample: examples/eshop/ordering/ordering-domain/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/OrderSummaryProjection.kt#project -->
 
@@ -151,9 +168,9 @@ fun onEvent(event: StateEvent<OrderState>) {
 }
 ```
 
-A projection that fails is retried, then parks its one order in the failure ledger; the others go on ([Projections](../guide/projections)). The summaries can be dropped and rebuilt from the log at any time.
+If a projection keeps failing on one order, Wow retries and then **parks only that single order** in the failure ledger — other orders keep flowing uninterrupted ([Projections](../guide/projections)). Because projections read from the log, you can drop and rebuild the summary table at any time.
 
-The orders themselves are queried through the snapshot query route, here Alice's paid orders:
+To query Alice's paid orders directly from snapshots:
 
 ```bash
 curl -s -X POST localhost:8083/eshop-ordering/order/snapshot/query "${BUYER[@]}" \
@@ -161,111 +178,33 @@ curl -s -X POST localhost:8083/eshop-ordering/order/snapshot/query "${BUYER[@]}"
   -d '{"kind":"list","filter":{"op":"eq","field":"state.status","value":"PAID"}}'
 ```
 
-Each caller sees only its own orders: the order took its owner from the command that created it ([Query Snapshots](../guide/queries)).
+The query never passes `buyerId`: Wow enforces Alice's owner scope automatically ([Query Snapshots](../guide/queries)).
 
-## 4. The web page waits
+## 4. The web page follows the chain in TypeScript
 
-The eShop's web UI calls the services through TypeScript clients generated from their Manifests ([Generate a Client](../typescript/generate)). Its checkout sends `CheckoutBasket` with a wait that follows the whole chain, every saga on the way and the commit it leads to, until the payment is recorded on the order, and shows each hop as it arrives:
-
-<!-- typecheck: skip — compiled with the rest of the eShop web UI -->
-
-<!-- sample: examples/eshop/web/src/shop/checkout.ts#checkout -->
+The eShop web UI uses TypeScript clients generated directly from each service's Manifest ([Generate a Client](../typescript/generate)). Instead of polling an order endpoint after checkout, the browser passes a typed `WaitPlan` to await the order commit — or streams every hop as server-sent events with `checkoutBasketOwnStream`:
 
 ```ts
-/**
- * Checks the buyer's own basket out, waiting for the whole chain as server-sent events:
- * `onProgress` gets each hop's result as it arrives. An admission refusal
- * (an empty basket, say) rejects with its problem (a `WowProblemError`); a hop that does
- * not succeed ends the progress with its result as the `failure`, and a chain
- * that ends before its plan does with its last result as `ended`. Neither
- * says what became of the order (a wait that timed out, a hop that failed,
- * leave it going on or where it was), so a stream over short of the paid
- * order is followed by a read of the order's state.
- *
- * A stream lost after its head rejects with `wow.command.unknown`: whether
- * the checkout committed is unknown, and checking out again with the request
- * id the rejection carries (`requestIdOf(error)`, passed as `requestId`) is
- * answered as the duplicate of a checkout that did commit.
- */
-export async function checkout(
-  clients: ShopClients,
-  onProgress: (progress: CheckoutProgress) => void,
-  signal?: AbortSignal,
-  requestId?: string,
-): Promise<CheckoutProgress> {
-  const stream = await clients.basket.basket.commands.checkoutBasketOwnStream(
-    {},
-    {
-      wait: WaitPlan.of(...CHECKOUT_TO_PAID.map((step) => step.hop)),
-      timeout: CHECKOUT_TIMEOUT,
-      signal,
-      ...(requestId === undefined ? {} : { requestId }),
-    },
-  );
-  const results: CommandResult[] = [];
-  let progress: CheckoutProgress = { results, done: false };
-  const reader = stream.getReader();
-  let finished = false;
-  const onAbort = () => {
-    void reader.cancel().catch(() => {});
-  };
-  signal?.addEventListener("abort", onAbort, { once: true });
-  try {
-    for (;;) {
-      if (signal?.aborted) break;
-      const { value, done } = await reader.read();
-      if (signal?.aborted) break;
-      if (done) {
-        finished = true;
-        break;
-      }
-      results.push(value);
-      progress = {
-        results: [...results],
-        orderId: progress.orderId ?? orderIdOf(value),
-        failure:
-          value.status === CommandResultStatus.SUCCEEDED ? undefined : value,
-        ended: value.chainEnded ? value : undefined,
-        done: false,
-      };
-      onProgress(progress);
-      if (progress.failure || progress.ended) break;
-    }
-  } finally {
-    signal?.removeEventListener("abort", onAbort);
-    if (!finished) {
-      await reader.cancel().catch(() => {});
-    }
-    reader.releaseLock();
-  }
-  if (signal?.aborted) {
-    throw signal.reason ?? new DOMException("Aborted", "AbortError");
-  }
-  const over = { ...progress, done: true };
-  if (progress.orderId !== undefined && !isPaid(over)) {
-    const order = await clients.ordering.order.state
-      .get(progress.orderId, { signal })
-      .catch(() => undefined);
-    if (signal?.aborted) {
-      throw signal.reason ?? new DOMException("Aborted", "AbortError");
-    }
-    if (order)
-      progress = {
-        ...progress,
-        order: {
-          status: order.state.status,
-          cancelReason: order.state.cancelReason,
-        },
-      };
-  }
-  progress = { ...progress, done: true };
-  onProgress(progress);
-  return progress;
-}
+import { WaitPlan } from '@ahoo-wang/wow-client';
+import { EshopBasketContract } from './generated/basket/index.js';
+import { EshopOrderingContract } from './generated/ordering/index.js';
+
+const placed = await baskets.checkoutBasketOwn(
+  {},
+  {
+    wait: WaitPlan.of(
+      EshopBasketContract.Wait.committed(),
+      EshopBasketContract.Wait.handled('BasketCheckoutSaga.onBasketCheckedOut'),
+      EshopOrderingContract.Wait.committed(),
+    ),
+    timeout: 10_000,
+  },
+);
+console.log(`Order ${placed.ref.id} committed at version ${placed.version}`);
 ```
 
-A refusal at admission, an empty basket say, rejects with its problem; a hop that does not succeed ends the progress with its result; and a chain a saga ends early, a declined payment, ends with the hops that will not come ([Send Commands](../typescript/commands)).
+If admission rejects the command (such as an empty basket), the call rejects with a typed `WowProblemError`. When using `checkoutBasketOwnStream` across a longer multi-service chain (the eShop UI tracks 15 hops all the way to `PAID`), each hop arrives in real time; if a downstream saga ends the workflow early (for example, a declined payment), the stream finishes cleanly with `chainEnded` and lists the remaining hops that will not run ([Send Commands](../typescript/commands)). See the full React checkout stream with abort and `wow.command.unknown` retry handling in [`examples/eshop/web/src/shop/checkout.ts`](https://github.com/Ahoo-Wang/Wow/blob/main/examples/eshop/web/src/shop/checkout.ts).
 
-## What you have seen
+## What you just saw
 
-Two contexts, each a service with its own log, wrote nothing outside their aggregates: the routes, the cross-context command, the duplicate check, the read model's retries, the query and the typed client came from the domain model. Next: [Guide](../guide/) for each of these in depth, or [Running Wow](../operate/) to deploy them.
+Across two independent services with separate event logs, neither team wrote a REST controller, an outbox table, an idempotency table, a manual owner filter, or a handwritten HTTP client. Next: explore the [Developer Guide](../guide/), try [TypeScript & View Engine](../typescript/), or prepare for production in [Running Wow](../operate/).

@@ -1,37 +1,48 @@
 ---
-title: Ask with an Agent
-description: Let an AI agent answer business questions from a running Wow service with the wow-data-query Skill, what it reads, what it never does, and what its answers come with.
+title: AI Agents & Assistants
+description: Two safe ways to pair AI with Wow data — the read-only wow-data-query Agent Skill for CLI/IDE agents, and @ahoo-wang/wow-ai-tools for in-app copilots and MCP servers.
 ---
 
-# Ask with an Agent
+# AI Agents & Assistants
 
-The `wow-data-query` Agent Skill answers a business question, "how many orders shipped late last week, by warehouse?", from a running Wow service. It reads the service's query models through their read-only routes and answers with the numbers, the query that produced them, and what could make them misleading. It never writes code and never writes data. [Agent Skills](../start/skills) says how to install it.
+Connecting AI to business data usually fails when a model writes raw SQL against undocumented tables or scrapes a virtual-scrolled UI. Wow gives AI authoritative, machine-readable contracts—**Manifests, query capability descriptors and View Engine runtimes**—so every query respects server-side tenancy, access policies and `@Sensitive` masking automatically.
 
-## What it reads
+Wow supports two complementary AI workflows depending on who is asking:
 
-The three query models of [Data in a Wow System](./): an aggregate's snapshots for what things are now, its event streams for what happened and when, and a dataset for questions across aggregates or services. Before any query it reads the model's capability descriptor, the `GET` on the same route, and keeps to what the descriptor admits: a field it does not list does not exist for the agent, and an operator or a grouping it does not grant is not tried. The same question can be fine on one backend and refused on another; the service's descriptor decides.
+| Workflow | Use when | Tooling | Can write? |
+| --- | --- | --- | --- |
+| **External CLI / IDE Agent** (this page) | An engineer, analyst or operator asks ad-hoc business questions from their terminal or IDE against a running service | `wow-data-query` Agent Skill ([Agent Skills](../start/skills)) | **Never** — strictly read-only queries with reproducible evidence |
+| **In-App Copilot & MCP Server** | End users explore workbenches, prefill forms or trigger allowlisted commands inside a Wow app or via MCP | `@ahoo-wang/wow-ai-tools` ([AI Tools](../typescript/ai-tools)) | **Opt-in (fail-closed)** — allowlists, two-phase approval & idempotent `outcome_unknown` recovery |
+
+The rest of this page covers the `wow-data-query` Agent Skill. To build an embedded assistant or MCP server, continue to [AI Tools](../typescript/ai-tools).
+
+## What `wow-data-query` reads {#what-it-reads}
+
+The `wow-data-query` Skill answers business questions—such as *"how many orders shipped late last week, by warehouse?"*—from a running Wow service across all three models of [Data in a Wow System](./): snapshots for current state, event streams for what happened and when, and datasets for cross-aggregate or cross-service analysis.
+
+Before running any query, it fetches the model's capability descriptor (`GET` on the same route) and stays strictly within what that descriptor admits: fields not listed do not exist for the agent, and unsupported operators or groupings are never attempted.
 
 ## What it never does
 
-- **Query production without your consent.** It works on a development or staging service by default. A production URL found in configuration, docs or history is not consent; you give it in the conversation.
-- **Handle your credentials.** It reads them from the environment, an exported token or a configured CLI, never asks for a password or a token in chat, and never prints one. It reads as the caller those credentials are, so only that caller's tenant, owner and space.
-- **Write.** Only the query routes and the state reads: never a command route, the snapshot rebuild, the operator routes or anything else that writes.
-- **Get round protection.** A masked field stays masked, a field that cannot be compared is not filtered or sorted, and no protected field is grouped. It never tries to recover a masked value through filters, ranges or search.
-- **Join by hand.** A question across aggregates is answered by a dataset that serves it, or not at all.
+- **Query production without your consent.** It targets a development or staging service by default. A production URL found in configuration, docs or history is not consent; you must confirm it explicitly in the conversation.
+- **Handle your credentials.** It reads credentials from the environment, an exported token or a configured CLI—never asks for a password or token in chat, and never prints one. Every query runs as that caller's tenant, owner and space.
+- **Write.** Only read-only query and state routes are used: never commands, snapshot rebuilds, operator routes or anything that mutates state.
+- **Work around protection.** Masked fields stay masked, non-comparable fields are never filtered or sorted, and protected fields are never grouped. It never probes masked values through range filters or search.
+- **Join aggregates by hand.** Cross-aggregate questions are answered through a published dataset that serves them, or not at all.
 
 ## What an answer comes with
 
-- The direct answer, with its units, the period it covers and the time zone of any grouping by date. Days are UTC unless the query names a zone, so the agent asks for or infers the business's zone and says which it used.
-- The caveats that change the meaning:
-  - a count or a total marked inexact is a lower bound;
+- **The direct answer**, with units, covered period and the time zone of any date grouping (days default to UTC unless named, so the agent clarifies or states the business time zone it used).
+- **The caveats that affect meaning**:
+  - a count or total marked inexact is a lower bound;
   - approximate metrics are estimates;
-  - a limit or a top N may have cut the rows;
-  - deleted aggregates are left out unless the query selects them;
-  - snapshots lag commits by moments, and a dataset lags its sources.
-- The evidence: the environment, the descriptor's version and the exact request it sent, so you can run it again.
+  - a `limit` or top-N may have truncated rows;
+  - deleted aggregates are excluded unless explicitly selected;
+  - snapshots lag commits by moments, and datasets lag their warehouse sources.
+- **Reproducible evidence**: the target environment, descriptor version and exact request body so you can run or audit the query yourself.
 
 ## When it is refused
 
-A refused query names its rule in each violation; the agent fixes the query within the descriptor and tries once more. 429 `wow.query.busy` waits for `Retry-After`; 409 `wow.query.dataset-unavailable` means the dataset is being revised; 504 `wow.query.timeout` means narrowing the query. A second refusal, a server error or a result that contradicts the data is a question for the service's developers, and the `wow-develop` Skill diagnoses it.
+A refused query names its rule in each violation; the agent adjusts the query within the descriptor and retries once. `429 wow.query.busy` waits for `Retry-After`; `409 wow.query.dataset-unavailable` indicates a dataset under revision; `504 wow.query.timeout` means narrowing the query. A second refusal, server error or contradictory result is handed off to the service's developers (diagnosed with the `wow-develop` Skill).
 
-Without a reachable service, the agent still gives the request bodies and the commands that would send them, and says that no number was read. For a view people open again and again rather than a one-off answer, define one for [The Workbench](./workbench).
+Without a reachable service, the agent still outputs the exact request bodies and commands while clearly stating that no live numbers were read. For views your team opens repeatedly, save one in [The Workbench](./workbench) or explore in [Wow Insights](./insights).

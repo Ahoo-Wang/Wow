@@ -5,21 +5,42 @@ description: What each store holds, MongoDB by default, PostgreSQL as an equal, 
 
 # Choose the Stores
 
-A service keeps its log, snapshots, timers, checkpoints, leases, failure ledger and reservations in its stores. One store of one type is enough, and most services need nothing more. This page says what each type is for, how to give an aggregate type a search index beside it, and why the log never moves.
+With Wow, **one primary database runs an entire service** — event log, snapshots, timers, checkpoints, leases, failure ledger, and unique-key reservations — with **zero dual-write outbox**. Most services start and scale to production on a single MongoDB or PostgreSQL deployment. When you need full-text search or cross-service analytics, Elasticsearch and ClickHouse attach cleanly as log-derived views that stay consistent without touching the command path.
+
+## Quick decision tree {#quick-decision-tree}
+
+```mermaid
+flowchart LR
+    Start["Start: Choose primary store"] --> Primary{"Team & scaling fit?"}
+    Primary -- "Default / flexible documents / native sharding" --> Mongo["MongoDB (all-in-one)"]
+    Primary -- "Standardized on SQL / PostgreSQL ops" --> PG["PostgreSQL (all-in-one)"]
+    Mongo --> AddOns{"Need specialized read engines?"}
+    PG --> AddOns
+    AddOns -- "No (CRUD, filters, state & event queries)" --> Done["Done: Single primary store"]
+    AddOns -- "Full-text search (@QueryText) or multi-dim aggregations" --> ES["+ Elasticsearch (derived snapshot copy or event sink)"]
+    AddOns -- "Cross-service BI & governed analytics datasets" --> CH["+ ClickHouse (published-stream warehouse sink)"]
+```
+
+| Need | Recommended setup | Why |
+| --- | --- | --- |
+| General service (default) | **MongoDB** alone | Stores the log, snapshots, operational metadata, and serves queries with native horizontal sharding when needed |
+| SQL-first organization | **PostgreSQL** alone | First-class parity with MongoDB: identical durability and guarantees, SQL-inspectable tables, single round-trip snapshot + log-tail loads |
+| Full-text search or heavy aggregations | Primary store + **Elasticsearch** copy | Keeps Elasticsearch off the command write path while serving `@QueryText` search and multi-dimensional aggregations |
+| Cross-service analytics & BI | Primary store + **ClickHouse** sink | Streams published events and current state into governed, tenant-isolated warehouse datasets |
 
 ## Roles {#roles}
 
 | Store | Holds | Use it for |
 | --- | --- | --- |
-| MongoDB | Everything: the log, snapshots, timers, checkpoints, leases, failure ledger and reservations; serves snapshot and `events` queries | The default. A replica set, sharded when one is not enough ([MongoDB](./mongodb#recommended-topology)) |
-| PostgreSQL | Everything, as MongoDB | An equal choice where PostgreSQL is what you run ([below](#when-postgresql)) |
-| Elasticsearch | An aggregate type's snapshots, a copy for its queries or its only snapshot store, and its events through a sink | Searching states and events: full text over the fields marked `@QueryText`, aggregations over many dimensions ([Elasticsearch](./elasticsearch#full-text-search)) |
-| ClickHouse | Not a store: a sink of the published streams, and the datasets' warehouse | Analytics across services ([ClickHouse](./clickhouse)) |
+| MongoDB | Everything: the log, snapshots, timers, checkpoints, leases, failure ledger, and reservations; serves snapshot and `events` queries | The default. Run a replica set, and shard when one replica set is no longer enough ([MongoDB](./mongodb#recommended-topology)) |
+| PostgreSQL | Everything MongoDB holds, with the same guarantees | An equal choice where your team already runs PostgreSQL ([When to pick PostgreSQL](#when-postgresql)) |
+| Elasticsearch | An aggregate type's snapshots (as a query copy or its only snapshot store) and its events through a sink | Searching states and events: full-text search over `@QueryText` fields and multi-dimensional aggregations ([Elasticsearch](./elasticsearch#full-text-search)) |
+| ClickHouse | Not an operational store: a sink of published streams and the warehouse backing analytics datasets | Cross-service analytics and BI ([ClickHouse](./clickhouse)) |
 
 ## Place an aggregate type's data {#per-aggregate-type}
 
-1. **By default, an aggregate type writes to MongoDB alone.** Its log and its snapshots are there, its commands and state reads read them, and its snapshot and `events` queries run there too.
-2. **A type whose states must be searched** keeps its snapshots on MongoDB and adds a copy on Elasticsearch, which its snapshot queries read:
+1. **Default: one primary store alone.** By default, an aggregate type writes exclusively to MongoDB (or PostgreSQL). Its log and snapshots live there, commands and strong state reads load from there, and both snapshot and `events` queries execute there.
+2. **State search: primary snapshots + Elasticsearch query copy.** An aggregate type whose states need full-text search keeps its primary snapshots in MongoDB (or PostgreSQL) and adds a derived copy in Elasticsearch for snapshot queries:
 
    <!-- sample: fragment -->
 
@@ -37,51 +58,60 @@ A service keeps its log, snapshots, timers, checkpoints, leases, failure ledger 
              store: search
    ```
 
-   Its snapshot queries, lists included, read Elasticsearch, which keeps a copy of its snapshots for them. Its commands load their state from MongoDB, and its state reads (`GET …/state`, `minVersion` among them) read MongoDB, so a strong read never waits for Elasticsearch. A page that submits a command and then reloads such a list waits `queryable` ([Elasticsearch](./elasticsearch#reading-your-own-write)).
+   Snapshot queries (including list views) read Elasticsearch, which maintains a derived copy of the snapshots. Commands and strong state reads (`GET …/state`, including `minVersion`) still read MongoDB, so strong reads never wait on Elasticsearch. A UI page that submits a command and immediately reloads a search-backed list waits for `queryable` ([Elasticsearch](./elasticsearch#reading-your-own-write)).
 
-3. **A type whose event history alone is searched** keeps its snapshots where they are, and names the Elasticsearch store for its `events` queries: `query.events.store: search`. The host starts the event search sink by itself, and no second snapshot store is needed.
+3. **Event-history search only.** An aggregate type that only needs search over its event history keeps its snapshots in the primary store and routes `events` queries to Elasticsearch with `query.events.store: search`. The host automatically starts the event search sink without adding a second snapshot store.
 
 ## Not a dual write {#not-a-dual-write}
 
-A copy on Elasticsearch is not written beside the aggregate's own snapshot store in the command's path. The command commits to the log, and each snapshot store is written from the log by a subscription of its own: `wow.snapshot` for the default snapshot store (`wow.snapshot.store`, else the log's store), `wow.snapshot:<store>` for each other, each with its own checkpoint. A snapshot store keeps the highest version it was given, so a store that receives a commit twice, or late, ends where the log says. Elasticsearch can lag the aggregate's own store; it never diverges from it for good, and it is rebuilt from the log whenever needed ([Rebuild and Replay](./replay)).
+An Elasticsearch copy is **never dual-written** in the command path beside the primary snapshot store.
+
+- Commands commit **only to the event log**.
+- Each snapshot store is updated asynchronously from the log by its own subscription — `wow.snapshot` for the default snapshot store (`wow.snapshot.store`, falling back to the log's store) and `wow.snapshot:<store>` for each additional store — each with its own checkpoint.
+- Every snapshot store retains the highest aggregate version it has received, so duplicate or out-of-order deliveries converge to the exact state in the log.
+- Elasticsearch may briefly lag the primary snapshot store, but it can never permanently diverge and can be rebuilt cleanly from the log at any time ([Rebuild and Replay](./replay)).
 
 ## Elasticsearch is never the log {#elasticsearch-is-never-the-log}
 
-- **Near real time.** A write becomes searchable after a refresh: by default within the index's refresh interval (`refresh: none`), or when its write returns with `refresh: wait-for`. A log's tails must see a commit at once. A read by id sees it when its write returns, a search only after a refresh.
-- **No transactions.** A document is replaced whole, guarded by optimistic concurrency; a log needs unique keys on a version and a request, which a search index does not keep.
-- **Mappings grow.** Every field of the states and the events is mapped, so the mapping grows with the model, and an index whose mapping must change is rebuilt rather than migrated.
+The host refuses Elasticsearch as a log store for three structural reasons:
 
-So the host refuses an Elasticsearch store as a log store. It may be an aggregate type's own snapshot store, which the commands and the state reads read by id ([Elasticsearch](./elasticsearch#only-snapshot-store)). The type's state is then stored once, beside a MongoDB log, and its default wait, its lists and its outage are Elasticsearch's. Keep a database's snapshot store with a copy when Elasticsearch should stay off the commands' path: its outage then only makes the search stale.
+- **Near real-time visibility.** Writes become searchable only after an index refresh (within the refresh interval under `refresh: none`, or on write return under `refresh: wait-for`). A log's tail reads must observe a commit immediately; get-by-id sees a document immediately, whereas search waits for refresh.
+- **No multi-key transactions.** Documents are replaced whole under optimistic concurrency; an event log requires unique constraints on both `(aggregate, version)` and request IDs, which a search index cannot enforce.
+- **Growing mappings.** Every state and event field adds to the index mapping, and mapping changes require rebuilding an index rather than migrating in place.
+
+Elasticsearch *can* serve as an aggregate type's **only** snapshot store beside a MongoDB or PostgreSQL log, where commands and state reads fetch snapshots by ID ([Elasticsearch](./elasticsearch#only-snapshot-store)). In that layout, state is stored once, and the type's default wait, list queries, and availability depend directly on Elasticsearch. Keep a database snapshot store plus an Elasticsearch copy whenever you want Elasticsearch outage or latency completely off the command path.
 
 ### The only store, or a copy {#only-store-or-copy}
 
-A type whose states are searched on Elasticsearch has two arrangements. They differ in what Elasticsearch's availability does to its commands:
+An aggregate type searched on Elasticsearch has two layout options, differing in how Elasticsearch availability affects commands:
 
-| | Elasticsearch as the type's only snapshot store | A database's snapshot store with a copy on Elasticsearch |
+| Aspect | Elasticsearch as the type's only snapshot store | Database snapshot store + copy on Elasticsearch |
 | --- | --- | --- |
-| The state is stored | Once, in the index | Twice: in the database and in the index |
-| Commands load from | Elasticsearch, by id, and the log's tail | The database |
-| The default wait (`snapshot`) ends | When the index holds the commit | When the database holds it |
-| A list read right after a command | Holds it with `refresh: wait-for`, which every command of the store's types then waits for; with `refresh: none` it may miss it | Holds it when the caller waits `queryable`, with `refresh: wait-for` on the copy; other callers keep the database's latency |
-| Elasticsearch down | On the commands' path: the node is not ready, a command reaching it commits but its default wait times out, and its state reads fail | Off the commands' path: search is stale until Elasticsearch is back, and commands, waits and state reads go on |
-| A state the index refuses | The aggregate is parked: no newer snapshot, and its waits fail | Missing from search only |
+| State storage | Stored once, in the index | Stored twice: in the database and in the index |
+| Command state loads | Elasticsearch (by ID) + log tail | The database |
+| Default wait (`snapshot`) completes | When the index holds the commit | When the database holds the commit |
+| Immediate list read after a command | Sees it with `refresh: wait-for` (every command on the store pays the refresh cost); may miss it with `refresh: none` | Sees it when the caller waits `queryable` with `refresh: wait-for` on the copy; other callers keep database latency |
+| Elasticsearch outage | **On the command path:** node becomes not ready, commands commit to the log but default waits time out, and state reads fail | **Off the command path:** search goes stale until recovery, while commands, default waits, and state reads continue normally |
+| State rejected by index | Aggregate is parked: no newer snapshot is written and waits fail | Missing from search results only |
 
-`refresh: wait-for` costs by its mechanism: each write to the index returns only after a refresh, so every wait that ends there ends up to a refresh interval later. The subscription that writes the index is capped at four writes in flight a refresh interval, each a batch.
+`refresh: wait-for` carries a built-in latency cost: each write returns only after a refresh, adding up to one refresh interval to waits that end there. The subscription writing the index is capped at four batched writes in flight per refresh interval.
 
 ## The costs {#costs}
 
-- **More writes.** Each snapshot store is written for every commit of its types: two stores, twice the snapshot writes.
-- **Versions apart.** A search may show a version older than the state read shows a moment later. Read the state when the answer must be current.
-- **Another cluster.** Elasticsearch is a second system to run, size, secure and monitor beside MongoDB.
+Adding a second store introduces real operational trade-offs:
 
-[Capacity Planning](./performance) gives each store's figures in the benchmarks, and [Performance](../guide/performance) how they were measured.
+- **More writes.** Each snapshot store writes on every commit for its aggregate types: two stores mean twice the snapshot write volume.
+- **Temporary version skew.** A search query may reflect an older version than a strong state read performed immediately afterward. Always use a state read when the answer must be current.
+- **Another cluster to operate.** Elasticsearch is a second distributed system to size, secure, monitor, and upgrade alongside your primary database.
+
+See [Capacity Planning](./performance) for benchmark numbers across stores, and [Performance](../guide/performance) for measurement methodology.
 
 ## When to pick PostgreSQL {#when-postgresql}
 
-PostgreSQL holds everything MongoDB holds, with the same guarantees, so the choice is about what you run:
+PostgreSQL stores everything MongoDB stores with identical guarantees, so the decision comes down to operational fit:
 
-- Your organisation runs PostgreSQL, its backups, its monitoring, its people.
-- You want the data in SQL: the tables are documented, one per aggregate type ([PostgreSQL](./postgresql#the-tables)).
-- A command whose state is not cached reads its snapshot and the log after it in one round trip when the snapshots are in the log's database; MongoDB reads them apart.
+- **Existing expertise.** Your organization already operates PostgreSQL backups, monitoring, alerting, and DBA workflows.
+- **SQL inspectability.** The schema is documented and predictable, with one table per aggregate type ([PostgreSQL](./postgresql#the-tables)).
+- **Single round-trip cache-miss loads.** When snapshots live in the log's database, an uncached command loads both its snapshot and the subsequent log tail in one round trip; MongoDB reads them separately.
 
-PostgreSQL keeps one aggregate type's log in one database, where a sharded MongoDB cluster spreads it over its shards ([Several databases](./postgresql#several-databases)). It searches no text: add an Elasticsearch copy for a type that needs it, as rule 2 above shows. Size its connections for every node ([Size the pools](./postgresql#size-the-pools)).
+Keep two PostgreSQL differences in mind: PostgreSQL holds one aggregate type's log in a single database rather than sharding it across shards like MongoDB ([Several databases](./postgresql#several-databases)), and it does not perform full-text search (add an Elasticsearch copy per rule 2 above when needed). Plan connection pools carefully across all service nodes ([Size the pools](./postgresql#size-the-pools)).

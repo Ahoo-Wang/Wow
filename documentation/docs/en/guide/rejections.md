@@ -6,37 +6,31 @@ outline: deep
 
 # Rejections and Error Codes
 
-A command the aggregate refuses is a business outcome, not an error of the program. The aggregate returns a rejection with a stable code, nothing is written unless the rejection carries events, and the caller is told why. This page declares the codes and shows what each kind of caller receives.
+Stop mixing expected business refusals with 500 server crashes. In Wow, an aggregate rejection is a first-class, typed domain outcome: declare `@ErrorCode` constants once, and Wow publishes them in the Manifest, returns structured RFC 9457 HTTP responses, generates compile-safe peer constants, routes `@OnRejected` receipts to sagas, and keeps rejections cleanly separated from retries and failure parking.
 
 ## Reject, or fail
 
-A decide function refuses a command in one of three ways, and each is answered the same: nothing is written (a rejection may carry events, [below](#reject-with-events)), a compensation registered with `onAppendFailure` runs, the caller gets the code with its message, and sending the command again with the same request id decides it again, so it is rejected again while the state is unchanged; a rejection that carries events is answered as recorded. A command another context sent on the command topic may also be read again by its intake after a crash. The aggregate's next command on the topic waits until the intake's checkpoint has passed the rejection, so no command of the topic commits in between and the command read again is decided on the state it was rejected on. A commit that reaches the aggregate another way is not held (a request at the port for a type not routed through the topic, a command a saga or a timer derives in process, a forward from another node): a command read again after one is decided on the state it finds, as one sent again is ([Durable command intake](../operate/kafka#durable-command-intake)). A rejection is never retried and never parks anything, whatever sent the command. The message is shown to the caller, so write it for them.
+A decide function refuses a command cleanly without writing anything (unless the rejection explicitly carries events, [below](#reject-with-events)). Any compensation registered via `onAppendFailure` runs, the caller receives the error code and message, and the rejection is never retried or parked regardless of how the command arrived. Re-sending a pure rejection with the same request id re-decides it (rejecting again while state is unchanged); a rejection carrying events answers with the recorded outcome. *(For commands arriving via a Kafka command topic, intake holds the aggregate's next topic command until its checkpoint passes the rejection so a crash replay sees the same state, though commits arriving via ports, in-process sagas/timers, or forwards are not held: [Durable command intake](../operate/kafka#durable-command-intake).)* Write rejection messages for humans—they are shown directly to callers.
 
 | The decide function | The caller gets |
 | --- | --- |
-| returns `Decision.reject(code, message)` | the code, with its status (422 by default) |
-| calls `reject(code, message)` (`me.ahoo.wow.api.decide`, or its scope's), or throws `RejectedException(Rejection.of(code, message))` | the same as returning it |
-| calls `require` / `requireNotNull`, or throws `IllegalArgumentException` directly, from the aggregate's own code | `wow.command.invalid` (400) |
-| calls `check`, `checkNotNull`, `error` (`IllegalStateException`), or throws anything else | the command **fails** with `wow.command.failed` (500): nothing is written, the cause is logged without relaying its message, and a retry fails alike |
+| Returns `Decision.reject(code, message)` | The declared code with its HTTP status (default `422`) |
+| Calls `reject(code, message)` (`me.ahoo.wow.api.decide` or scope) or throws `RejectedException(Rejection.of(code, message))` | Same as returning `Decision.reject` |
+| Calls `require` / `requireNotNull`, or throws exact `IllegalArgumentException` from domain code | `wow.command.invalid` (`400`) |
+| Calls `check`, `checkNotNull`, `error` (`IllegalStateException`), or throws anything else | Command **fails** with `wow.command.failed` (`500`): nothing written, cause logged without leaking its message, retries fail alike |
 
-Only an exact `IllegalArgumentException` raised from the application's domain code (the decide function's, after hook's, state's, or command's package and subpackages, their shared service or `.domain`/`.api` layer root, or the organization's shared value-object root) is a refusal. A subclass — such as `NumberFormatException` or a library's own exception class — is a failure, and so are `IllegalStateException` (`check`, `checkNotNull`, `error`) and a cancellation. A failure is a defect of the program or its services, never an answer to the caller's request. Wow's own checks of its API's use throw such a subclass, so a function that runs into one fails its command: a null among the events it returns, an empty `Decision.events()`, a rejection with a blank code or one of the framework's, or a schedule value Wow refuses (a blank key or command type, a cron without an expression or a time zone, a delay before the commit).
-
-Both the class and the throwing origin count: an `IllegalArgumentException` raised outside the domain's package roots — by the JDK (`URI.create`, `UUID.fromString`), the Kotlin standard library (`Duration.parse`), the framework, or a third-party library — fails the command with `wow.command.failed` (500), logs it, and never leaks the library's message to the caller, receipt, waiters, or parked reason. Likewise, `check`, `checkNotNull`, and `error` all compile to `IllegalStateException` and always fail the command, so an unreachable branch (`error("unreachable")`) or a broken internal invariant is never mistaken for a business refusal. When an aggregate's state refuses a command, reject explicitly with `Decision.reject` or `reject` and a declared `@ErrorCode`. Do not catch exceptions around `reject` or `require` with a `catch (e: Exception)`: that swallows the refusal, and the command goes on.
-
-A decide function that calls another system decides what that call's failure means for the command: catch the failure and reject with a code of the aggregate. The application's problem mappers ([HTTP API](../reference/http#mapped-failures)) never answer a command's failure: it is the command's result.
-
-Reject when the request cannot be granted in the aggregate's current state, or by its caller: a basket checked out empty, an unpaid order that is shipped, a short stock, a buyer who does not own the basket. Prefer a declared code (`Decision.reject` or `reject`) when a caller acts on the reason or when the aggregate's state refuses the command; `require` suits simple input guards whose message is enough.
-
-A rule about the command's own shape, such as a quantity that is not positive, a blank name or an order of no items, is no rejection: it is a Jakarta constraint on the command class, and the gateway refuses the command with `wow.command.invalid` (400) before the aggregate decides ([Write an Aggregate](./aggregates#check-its-shape)). The aggregate then declares codes only for what needs its state.
+- **Exact `IllegalArgumentException` from domain roots only:** Both the exception class and throwing origin matter. Only an exact `IllegalArgumentException` thrown from your application's domain code (the decide function, after hook, state, or command packages/subpackages, their shared service or `.domain`/`.api` layer root, or shared organization value-object root) becomes `wow.command.invalid` (`400`). Subclasses (`NumberFormatException`, library exceptions, Wow API misuse checks such as `null` events, empty `Decision.events()`, blank/`wow.` rejection codes, or invalid schedules), `IllegalStateException` (`check`/`checkNotNull`/`error`), cancellations, and `IllegalArgumentException` thrown outside domain roots (JDK `URI.create`/`UUID.fromString`, Kotlin `Duration.parse`, framework, or third-party libraries) always fail the command with `wow.command.failed` (`500`) without leaking internal messages.
+- **Never swallow rejections:** Avoid wrapping `reject` or `require` in a broad `catch (e: Exception)`—it suppresses the refusal. When calling another system from a decide function, explicitly catch expected external errors and reject with an aggregate code; application problem mappers ([HTTP API](../reference/http#mapped-failures)) never intercept command failures.
+- **Shape checks vs. state rejections:** Keep input-shape rules (positive quantities, non-blank strings, non-empty lists) as Jakarta Bean Validation constraints on the command class so admission rejects them before loading the aggregate ([Write an Aggregate](./aggregates#check-its-shape)). Reserve `@ErrorCode` rejections for rules requiring aggregate state or caller context (`require` suits simple message-only guards).
 
 | The rule needs | Where it goes | The caller gets |
 | --- | --- | --- |
-| The command alone | A Jakarta constraint on the command (`@field:Positive`, `@field:NotBlank`, `@field:NotEmpty`, `@field:Valid`) | `wow.command.invalid` (400) with its `violations` |
-| The aggregate's state or the caller | `Decision.reject` with an `@ErrorCode` | The code, with its status (422 by default) |
+| The command alone | Jakarta constraints on the command (`@field:Positive`, `@field:NotBlank`, `@field:NotEmpty`, `@field:Valid`) | `wow.command.invalid` (`400`) with field `violations` |
+| Aggregate state or caller | `Decision.reject` / `reject` with an `@ErrorCode` | The declared code with its status (default `422`) |
 
 ## Declare the codes
 
-A code is a `const val` of type `String` annotated `@ErrorCode`, in an `object` nested in the root class:
+Declare each error code as a `const val: String` annotated with `@ErrorCode` inside an `object` nested in the aggregate root:
 
 <!-- sample: examples/eshop/ordering/ordering-domain/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/Order.kt#rejections -->
 
@@ -57,14 +51,14 @@ object Rejections {
 }
 ```
 
-- **The name.** A code without a dot is a local name. The compiler and the kernel qualify it with the context and the aggregate, so callers, receipts, HTTP answers and the Manifest only ever see the full code: `eshop-ordering.order.wrong-status`. A code with a dot is full as written, for a code the context's aggregates share, such as `eshop-ordering.closed`.
-- **The status.** `status` is the HTTP status a rejection with the code is answered with, from 400 to 599; 422 by default. Use 409 when the request conflicts with the aggregate's state, 404 when it names something the aggregate does not hold, and 403 when the caller may not ask it.
-- **The description.** `description` says what the code means. The Manifest publishes it with the code.
-- **The rules.** The initializer is a string literal. A code is segments joined by dots, each a letter or a digit followed by letters, digits, `_` and `-` (`[A-Za-z0-9][A-Za-z0-9_-]*`), and a local name is one segment: `wrong-status`, `eshop-ordering.closed`, `shop.404`. The compiler refuses any other at the property, such as one that ends in a dot or has an empty segment, since the generated contracts name a constant after each segment. A code may not start with `wow.`, which belongs to the framework, and a module declares each code once. `Decision.reject` and `Rejection.of` refuse a `wow.` code too, and a command rejected with one anyway, through a model that builds its rejection by other means, fails with `wow.command.failed` (500): its message stays, and the code it chose is the `rejectedCode` extension.
+- **Local vs. full names:** A dot-free local name is automatically qualified as `<context>.<aggregate>.<code>` (e.g., `eshop-ordering.order.wrong-status`) across callers, receipts, HTTP responses, and the Manifest. A name containing a dot is used verbatim for context-wide codes shared across aggregates (e.g., `eshop-ordering.closed`).
+- **HTTP status:** `status` accepts `400`–`599` (default `422`). Use `409` for state conflicts, `404` when a referenced sub-entity is absent, and `403` for caller permission refusals.
+- **Description:** Published alongside the code in the Manifest.
+- **Naming constraints:** Must be a string literal of dot-separated segments matching `[A-Za-z0-9][A-Za-z0-9_-]*` (unique per module; never starting with `wow.`). Passing a `wow.` code to `Decision.reject` or `Rejection.of` is refused; bypassing them fails the command with `wow.command.failed` (`500`), preserving the message and recording the attempted code in the `rejectedCode` extension.
 
 ## Reject with a code
 
-A command function returns the rejection with the code's local name and a message for people:
+Return or throw a rejection with the code's local name and a clear human-readable message:
 
 <!-- sample: examples/eshop/inventory/inventory-domain/src/main/kotlin/me/ahoo/wow/example/eshop/inventory/domain/stock/Stock.kt#reserve -->
 
@@ -80,13 +74,13 @@ fun onCommand(command: ReserveStock, scope: DecideScope): StockReserved? = when 
 }
 ```
 
-The message may say anything that helps a person: amounts, ids, the state the aggregate is in. Callers decide on the code, never on the message. Put no sensitive value in it: a parked aggregate's reason quotes it as it is, and the ops routes, the console and the park webhook carry that reason ([What a parked aggregate records](./failures#what-a-parked-aggregate-records)).
+Include helpful context (amounts, ids, current state), but **never put sensitive values in rejection messages**: parked-aggregate reasons quote them verbatim across ops routes, the console, and park webhooks ([What a parked aggregate records](./failures#what-a-parked-aggregate-records)).
 
-`Decision.reject(code, message, extensions = …)` adds structured data a client reads instead of parsing the message: a map of names to JSON values, such as the ids of what blocks the command. The command's result carries them in its error, and an HTTP answer writes each one as a member of its problem.
+To pass machine-readable details without forcing clients to parse strings, supply `extensions`: `Decision.reject(code, message, extensions = …)`. Extensions travel in the command error and appear as top-level members of the HTTP RFC 9457 problem.
 
 ## Reject with events
 
-A rejection may record what the refusal changed: a failed attempt that counts towards a lockout, a bid below the reserve that is kept for the auction's history. Pass the events with the rejection, returned or thrown alike:
+When a refusal itself changes domain state—such as recording a failed unlock attempt toward a lockout or logging an under-reserve bid—attach events directly to the rejection:
 
 <!-- sample: fragment -->
 
@@ -100,16 +94,16 @@ fun onCommand(command: Unlock): Unlocked =
     }
 ```
 
-- **They are the aggregate's events.** The aggregate sources them with its sourcing functions, and they are committed with the rejection in one stream, at the next version, as any decision's events: projections, sagas and the state read them. An event the aggregate has no sourcing function for fails the command, and nothing is written. They are declared in the function's `@OnCommand(produces)`, as a decision's are; beside a return type that names its own events (`Unlocked`), `produces` lists the others, such as `AttemptFailed`. The Manifest then lists them among what the command can commit, and an event a rejection carries that the function does not declare fails the command (`wow.command.undeclared-event`), in a node and in a test alike. A log that already holds such an event replays as before: events are sourced, never decided again. A lifecycle event is never one of them: a rejection that carries `AggregateDeleted`, or any other, fails the command (`wow.command.undeclared-event`) and writes nothing, since only a decision of events changes the aggregate's lifecycle.
-- **The caller still gets the rejection**, with its code and status. The result's `version` is the one the events reached. A rejection without events writes nothing, and its `version` is the one the decision saw.
-- **What the refused decision set up is undone.** Its schedules are not committed, and its reservations are released, with the other compensations registered by `onAppendFailure`, as for a rejection without events.
-- **A retry is answered with the same rejection.** Sending the command again with the same request id answers the rejection the stream recorded, as a duplicate, at the same version.
-- **A wait ends at the rejection.** A caller that waits for a snapshot, a projection or a saga is answered once the rejection is committed, with the rejection at `committed` (an event stream's `committed` event), whichever reaches its wait first: the node that ran the command, or a subscription the wait names that handled the rejection's events, which answers the same rejection. Its saga's commands derived from those events still run; the wait does not follow them.
-- **A creation cannot carry events.** Its aggregate does not exist, so a creation rejected with events writes nothing and has no version; the node warns once per command type, and a test of it fails, naming the command. Reject a creation without events.
+- **First-class aggregate events:** Sourced and committed atomically with the rejection at the next aggregate version so state, projections, and sagas observe them. Declare them in `@OnCommand(produces = [...])` alongside any return-type events—undeclared events or lifecycle events (e.g., `AggregateDeleted`) fail the command with `wow.command.undeclared-event` without writing anything (missing sourcing functions fail the command as well). Historical logs already containing such events still replay cleanly.
+- **Caller response & version:** The caller still receives the rejection with its code and status, and `version` reflects the version reached by the rejection's events (a pure rejection reports the version seen by the decision).
+- **Side-effect rollback:** Schedules set during the refused decision are discarded, reservations are released, and `onAppendFailure` compensations run just as on a pure rejection.
+- **Idempotent retries:** Re-sending with the same request id returns the recorded rejection as a duplicate at the same version.
+- **Wait termination:** Waits end at `committed` with the rejection (either from the executing node or a waited subscription handling those events). Sagas triggered by the rejection's events still execute, but the caller's wait does not follow them.
+- **Not allowed on creations:** Creating commands have no existing aggregate, so events attached to a creation rejection are dropped (logged once per command type; tests fail naming the command). Always reject creations without events.
 
 ## Reject in a transformer
 
-A `CommandTransformer` refuses the command it takes the same way, before any aggregate decides: it calls `reject(code, message)`. A callback that names no payment, for one:
+A `CommandTransformer` can refuse incoming requests before any aggregate runs by calling `reject(code, message)`:
 
 <!-- sample: fragment -->
 
@@ -123,17 +117,13 @@ override suspend fun transform(input: CommandInput): CommandTarget {
 }
 ```
 
-- **The code is the aggregate's.** A local name is qualified with the aggregate the request was sent to, the one a mounted command is mounted under: `eshop-payment.payment.unknown-payment`. Declare it with `@ErrorCode` in that aggregate's root, as any of its codes, so the Manifest lists it with its status; a code its context does not list is answered 422.
-- **The caller gets the rejection.** Admission refuses the command with the code, its message and its extensions, as it answers a decide function's rejection, over HTTP with the code's status.
-- **Nothing is written.** No aggregate decided, so the events a rejection carries are dropped, warned about once per command type.
-
-Anything else a transformer throws fails the request: a 500 that says nothing of its cause, which the node logs.
+- **Code qualification:** Local names qualify against the target/mounted aggregate (e.g., `eshop-payment.payment.unknown-payment`). Declare them with `@ErrorCode` on that aggregate root so the Manifest carries their HTTP status (undeclared codes answer `422`).
+- **Response & side effects:** Admission returns the rejection (`code`, `message`, `extensions`, and HTTP status) just like a decide-function rejection. Because no aggregate executed, any events attached to the rejection are discarded with a one-time warning. Any other exception thrown by a transformer fails the request with an opaque `500`.
 
 ## What the caller receives
 
-**Over HTTP**, a rejection is answered with the code's status and an `application/problem+json` body whose `type` is `urn:wow:error:<code>` and whose `code` member is the full code. Its `version` member is the aggregate's version the rejection answered: the one its events reached, else the one the decision saw; a creation's rejection has none. [Wire Protocols](../reference/protocols) describes the whole shape.
-
-**In Kotlin**, the command client throws a `CommandRejectedException` whose `code` is the full code, `error` the whole error and `violations` the fields the command broke, for a rejection by the aggregate as for one at admission. It throws the same when a handler of the commit, or a command a saga derived from it, was refused; [the result tells them apart](./calling-services#when-what-failed-came-after-the-command), and the command itself has then committed:
+- **Over HTTP:** Returns the code's HTTP status and `application/problem+json` with `type: "urn:wow:error:<code>"`, `code` (full code), and `version` (the version reached by rejection events, or the decision version; omitted on creation rejections). See [Wire Protocols](../reference/protocols).
+- **In Kotlin (`CommandClient`):** Throws `CommandRejectedException` carrying full `code`, `error`, and field `violations` for both aggregate and admission refusals—and also when a downstream handler or saga-derived command was refused ([check the result to tell them apart](./calling-services#when-what-failed-came-after-the-command)):
 
 <!-- sample: examples/eshop/e2e/src/integrationTest/kotlin/me/ahoo/wow/example/eshop/e2e/EshopClientTest.kt#rejected -->
 
@@ -146,31 +136,32 @@ rejected.code.assert().isEqualTo("wow.command.invalid")
 rejected.violations.single().path.assert().isEqualTo("items")
 ```
 
-**A peer** compares the code with a constant instead of a string. The api module's generated contract holds every code of its context by its full name, `EshopOrderingContract.Order.Errors.WRONG_STATUS`, so a peer that depends on the ordering's api reads the same value the ordering rejects with.
-
-**A saga** that sent the command gets the rejection in its `@OnRejected` handler and decides how to compensate: [Write a Saga](./sagas#handle-a-rejection).
-
-**A test** expects it with `expectRejected(code)`, by the local or the full name, and checks a rejection's events and the state they left with the usual checks: [Test Domain Code](./testing#expect). `aggregateSpec` runs the kernel without admission, so a command's constraints are tested against the server: a request that breaks them answers 400 `wow.command.invalid` with the violation's path and constraint.
+- **Peers:** Compare against compile-safe constants in the upstream API's generated contract (`EshopOrderingContract.Order.Errors.WRONG_STATUS`) instead of raw strings.
+- **Sagas:** Handle rejections in `@OnRejected` to compensate cleanly ([Handle a rejection](./sagas#handle-a-rejection)).
+- **Tests:** Assert with `expectRejected(code)` (local or full name) and verify any rejection events/state via standard checks ([Test Domain Code](./testing#expect)). Note that `aggregateSpec` bypasses admission, so test Jakarta command constraints against the server (`400 wow.command.invalid`).
 
 ## Where a command's failure is recorded
 
-A rejection is an answer, never a failure: it is not retried or parked, whichever way the command came. A failure is recorded by what sent the command:
+Rejections are normal answers—never retried or parked. Technical failures are handled by the caller/trigger:
 
-| The command came from | A failure |
+| Command origin | When a technical failure occurs |
 | --- | --- |
-| A saga (a derived command) | parks the saga's subscription on its aggregate, until it is retried or skipped |
-| The Kafka command intake | parks the target aggregate under the intake, at the command's offset |
-| A timer | parks the aggregate under `wow.timers.sends`, after its own retries |
-| An HTTP request, or a synchronous call (`Wow-Call`) | goes back to the caller as the problem; metrics, logs and traces record it, the failure ledger does not |
+| Saga (derived command) | Parks the saga's subscription on its aggregate until retried or skipped |
+| Kafka command intake | Parks the target aggregate under the intake at the command's offset |
+| Timer | Parks the aggregate under `wow.timers.sends` after timer retries exhaust |
+| HTTP request or synchronous call (`Wow-Call`) | Returned to the caller as an RFC 9457 problem; recorded in metrics, logs, and traces (not the failure ledger) |
 
-Rejections are counted apart from failures, by `wow.command.rejections` with their code, and logged at INFO with the aggregate, the command type, the code and the request id: [Observability](../operate/observability).
+Rejections are tracked separately from failures via `wow.command.rejections` (by code) and logged at `INFO` with aggregate, command type, code, and request id ([Observability](../operate/observability)).
 
 ## Remote calls in a decide function
 
-A decide function runs again after a version conflict, and for a caller's retry of a command that did not commit, so a remote call in it either stands, the same call in every attempt, or is undone ([Undo an outside act](./aggregates#undo-an-outside-act)). A call that stands is idempotent: Wow's clients derive the request id of a command they send from the deciding command's aggregate type and tenant, its request id and the call's order, so a repeated call is the same request as long as the calls keep their order, even when admission gave a creation that names no aggregate another id for the retry, and a call decided again that asks something else (another target, command type or body) fails the command. The request id, not the command id, keys it: a caller's retry keeps the request id and arrives with a new command id. A call undone in `onAppendFailure` takes `scope.attemptKey()` as its `CommandRequest.requestId`, so that the next attempt, or the caller's retry after a rejection, is not answered with the call it undid; `CommandRequest.requestId` gives any call a key of its own. Commands sent concurrently from one decision take their indices in no stable order, so send them one after another, or pass `CommandRequest.requestId` when a resend must be deduplicated; a third-party call needs a key of its own, `attemptKey()` when it is undone in `onAppendFailure`. A decide function that returns a `Mono` or a `Flux` derives the same for a client it calls inside the `mono { … }` or `flux { … }` it returns or awaits, and a `@Blocking` one for a client it calls inside `runBlocking { … }` on its own thread; a call from a coroutine started on another scope, or from a dispatcher `runBlocking` switches to, derives nothing, so pass the id explicitly there. Bringing the remote facts in before the decision is usually better: enrich the command with a `CommandTransformer`, or let a saga call and send the result. A `CommandRejectedException` of a Wow client call is answered as a rejection of this command with the target's code when that is a domain code, `wow.command.invalid` or `wow.command.refused`; the target's other framework codes are answered `wow.command.failed` (500), with the target's code in the `rejectedCode` extension; the target failing, timing out or answering an unknown outcome is a failure, as are I/O errors, timeouts, and any `IllegalStateException` or `IllegalArgumentException` thrown by a third-party client.
+Because a decide function re-runs on version conflicts and on caller retries of uncommitted commands, every remote call inside it must either be **idempotent** or be **undone** in `onAppendFailure` ([Undo an outside act](./aggregates#undo-an-outside-act)). Prefer gathering external facts *before* deciding—via a `CommandTransformer` or a saga—whenever possible.
+
+- **Automatic deterministic request ids (Wow clients):** Wow clients automatically derive the outgoing command's `requestId` from the deciding command's aggregate type, tenant, `requestId` (not `commandId`, so caller retries reuse it), and call index. As long as calls execute in a stable order, retries deduplicate automatically—even if an id-less creation retry receives a different generated aggregate id—while changing target, command type, or body on replay fails the command. See [Retry and Idempotency](../reference/retry-and-idempotency) for the full derivation model.
+- **Explicit keys for undoable, concurrent, or third-party calls:** Calls undone in `onAppendFailure` should pass `scope.attemptKey()` as `CommandRequest.requestId` (or as a third-party idempotency key) so the next attempt is not answered with the undone call. Concurrent calls from one decision have unstable indices—send sequentially or pass explicit `CommandRequest.requestId`s.
+- **Reactive & `@Blocking` context propagation:** Request-id derivation propagates inside `mono { … }` / `flux { … }` returned or awaited by reactive decide functions, and inside `runBlocking { … }` on a `@Blocking` function's own thread. Coroutines launched on another scope or dispatcher derive nothing—pass an explicit `requestId` there.
+- **Error mapping:** A `CommandRejectedException` from a Wow client call propagates as a rejection of the deciding command when the target code is a domain code, `wow.command.invalid`, or `wow.command.refused`; other framework codes become `wow.command.failed` (`500`, carrying the target's code in `rejectedCode`). Target failures, timeouts, unknown outcomes, I/O errors, and third-party `IllegalStateException`/`IllegalArgumentException` all fail the deciding command.
 
 ## Codes the framework rejects with
 
-Some commands never reach the aggregate's function: the command is malformed, the caller may not send it, the aggregate does not exist, or the expected version does not match. Those are rejected with the framework's own codes, all of them under `wow.`. A command whose body breaks a Bean Validation constraint is rejected with `wow.command.invalid` (400), and the problem lists each violation with its property path, its constraint and its message; the host checks the constraints when the application has a Bean Validation provider on its class path.
-
-[Error Codes](../reference/error-codes) lists every framework code with its status.
+Admission rejects malformed, unauthorized, missing-aggregate, or version-mismatched commands before they reach your decide function using `wow.*` codes. Commands failing Jakarta Bean Validation constraints (when a provider is on the class path) return `wow.command.invalid` (`400`) with per-field `violations` (property path, constraint, and message). See [Error Codes](../reference/error-codes) for the complete list and HTTP statuses.

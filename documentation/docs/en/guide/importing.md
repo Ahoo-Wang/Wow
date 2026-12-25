@@ -6,7 +6,9 @@ outline: deep
 
 # Import from Another System
 
-An order placed three years ago in another shop system should be, once imported, an order placed three years ago: its `firstEventTime` is when it was placed, not when the import ran, and no domain field beside it gives a second answer. An import does that with an ordinary creation command, sent through the gateway like any other, that declares when the aggregate was created. This page writes one, with an order as the example.
+Importing legacy data normally forces an ugly trade-off: bypass domain rules with raw database inserts, or lose every historical creation timestamp to the moment the import script ran. Wow lets you bring external records in through ordinary creation commands—preserving each record's original `@OccurredAt` time in snapshots, queries, and datasets while still enforcing every constraint, unique key, and access rule, with deterministic request IDs making re-runs idempotent.
+
+An order placed three years ago in another shop system should remain an order placed three years ago once imported: its `firstEventTime` is when it was placed, not when the import ran, with no duplicate domain field beside it. This page builds such an import using an order as the example.
 
 A 9.x service is not imported this way: its event history is converted by `migrate-data` ([Migrating from 9.x](../migrate/)).
 
@@ -35,7 +37,11 @@ data class OrderImported(val importedAt: Long)
 | `importedAt` | When the order entered Wow: [Keep when it was imported](#keep-when-it-was-imported) |
 | An event of its own, `OrderImported` | A saga or a reactor that acts on a new order, by `OrderSubmitted` say, does not take an imported one for a new one: it sends no confirmation mail for an order of three years ago |
 
-The compiler checks the declaration: one `@OccurredAt` property per command, a `Long` or a `Long?` (not an `Instant`), public or internal, on a command that creates its aggregate. Generating the Manifest fails, naming the command, when neither the body a node writes nor Wow's JSON writes it, as Jackson decides it with the class loaded (a `@JsonIgnore` on any of its accessors, or its name in `@JsonIgnoreProperties`): a forward carries a stored or write-only time, and the command computes a computed one on each node. It fails too for a stored time only Wow's JSON writes, which the class does not read (`@JsonIgnoreProperties(allowGetters = true)`): the body a node writes leaves it out, so a command forwarded to its owner would record the owner's clock. The Manifest names it as the command's `occurredAtProperty`. Adding one to a command is additive; removing it, or moving it to another property, is breaking ([The Manifest and Compatibility](./manifest#the-compatibility-check)).
+The compiler and Manifest generator enforce the declaration at build time:
+
+- **Compiler check:** At most one `@OccurredAt` property per command, typed `Long` or `Long?` (not `Instant`), public or internal, and only on a creation command.
+- **Serialization check:** Manifest generation fails (naming the command) if neither the node's forwarded body nor Wow's JSON writes the property as Jackson sees it when loaded (`@JsonIgnore` on an accessor, or listed in `@JsonIgnoreProperties`)—a forwarded command carries a stored or write-only time, while a computed one is recalculated on each node. It also fails for a stored property that Wow's JSON writes but the class cannot deserialize (`@JsonIgnoreProperties(allowGetters = true)`), because the forwarded body would omit it and record the owner node's clock instead.
+- **Manifest compatibility:** The Manifest records it as `occurredAtProperty`. Adding `@OccurredAt` to a command is additive; removing it or moving it to another property is breaking ([The Manifest and Compatibility](./manifest#the-compatibility-check)).
 
 ## What the declared time changes
 
@@ -99,7 +105,7 @@ for (row in batch) {
 }
 ```
 
-- **The request id comes from the source's key.** A run that stopped halfway is run again from the start: a command whose request id already committed is answered as done, `duplicate: true`, and decided no second time. Its `importedAt` stays the first run's.
+- **The request id comes from the source's key.** A run that stops halfway can safely restart from the beginning: any command whose request id already committed returns `duplicate: true` without re-deciding, keeping the first run's `importedAt` ([Retry and Idempotency](../reference/retry-and-idempotency)).
 - **Nothing writes to a store.** Every import goes through the gateway and the kernel: its constraints, unique keys, access attributes, the stream's operator and the subscriptions all see it as they see any creation. A row written directly to the log or a snapshot store skips them all.
 - **The owner is the creating command's.** An aggregate that belongs to its owner takes the importer's scope unless the importer acts in the source owner's scope ([Act in another scope](./ownership#act-in-another-scope)).
 

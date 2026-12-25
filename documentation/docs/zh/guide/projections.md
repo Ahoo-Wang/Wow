@@ -1,20 +1,22 @@
 ---
 title: 投影与反应器
-description: 用投影从已提交的事件写出读模型，用反应器对它们采取行动，让两者都保持幂等，选择它们从哪里开始，并测试它们。
+description: 用投影将已提交事件物化为读模型，用反应器触发外部动作，并掌握幂等设计、起始位点与测试方法。
 outline: deep
 ---
 
 # 投影与反应器
 
-投影和反应器都跟随一个聚合已提交的事件，并且都不返回任何东西。**投影**写出一个读模型，例如页面读取的一张表。**反应器**对外部世界采取行动：发送通知，或调用另一个系统。发送命令的处理器则是 Saga：见[编写 Saga](./sagas)。本页为 eShop 的订单各写一个。它们怎样收到事件，见[订阅、失败与重放](../concepts/subscriptions)。
+编写读模型与外部通知往往意味着手写消息消费者、维护检查点表、搭建死信队列，还要提防单条“毒丸事件”卡死整个分区。Wow 将每个 `@Projection` 和 `@Reactor` 自动运行为持久、可重放的订阅，内置**单聚合停放隔离**、声明式重试预算，以及用于外部幂等的确定性调用键。
+
+投影与反应器都会订阅聚合的已提交事件且均无返回值：**投影（Projection）**负责更新读模型（例如供页面查询的宽表），**反应器（Reactor）**负责触发外部副作用（例如发送通知或调用第三方系统）。如果需要派发领域命令，则应使用 Saga（见[编写 Saga](./sagas)）。本页为 eShop 订单分别实现一个投影与一个反应器；事件的投递机制详见[订阅、失败与重放](../concepts/subscriptions)。
 
 ## 你需要投影吗？ {#do-you-need-a-projection}
 
-每个聚合已经保存了它状态的快照，而快照是可以查询的。当读模型需要与状态不同的形状（每个买家一行、跨聚合的汇总），或者另一个存储（检索索引、另一个系统读取的表）时，才写投影。
+每个聚合本身都会维护最新状态快照，且快照可直接查询。只有当读模型需要不同于聚合状态的结构（如按买家维度的列表、跨聚合汇总），或需要写入其他存储（如搜索引擎、供外部系统读取的数据库表）时，才需要编写投影。
 
 ## 编写投影 {#write-a-projection}
 
-投影是一个标注了 `@Projection` 的类。每个处理函数标注 `@OnEvent`，接收一个已提交的事件；它的依赖是构造函数的参数，从应用的 Bean 绑定：
+投影是标注 `@Projection` 的类，其中的每个处理函数标注 `@OnEvent` 以接收已提交事件；所需依赖通过构造函数参数声明，由宿主从应用 Bean 中自动注入：
 
 <!-- sample: examples/eshop/ordering/ordering-domain/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/OrderSummaryProjection.kt#project -->
 
@@ -38,16 +40,16 @@ fun onEvent(event: StateEvent<OrderState>) {
 }
 ```
 
-- `StateEvent<OrderState>` 对每个订单的每次提交调用一次处理函数，`state` 是提交之后订单的状态。改为接收 `StateTypedEvent<S, E>`，则只对 `E` 类型的事件调用，每个这样的事件调用一次。
-- 删除也是一次提交：除非收窄了 `lifecycle`，每个聚合都接受 `DeleteAggregate`，接收 `StateEvent<S>` 的处理函数会收到这次提交，其中 `state` 保持原样、`event.events` 包含 `AggregateDeleted`。不应显示已删除聚合的读模型在这里把行标记为已删除，而不是直接删除该行，以便版本守卫继续生效；遇到 `AggregateRestored` 时再去掉标记。
-- 接收 `StateEvent<S>` 的处理函数接收每一次提交，先解码、读取状态。写明事件的处理函数（`E`，需要状态时用 `StateTypedEvent<S, E>`）在提交不含该事件时被跳过，省去这些工作，它的位置照常前进。所以投影只读某个事件时，就写明这个事件；运维看到的是：它不接收的提交，没有 `handle <subscription>` span，也没有 `wow.subscription.lag` 样本。
-- `scope.ownerId` 是提交之后聚合的所有者，这里是买家；`commitTime` 是它提交的时间。
-- `@Blocking` 让处理函数在虚拟线程上运行，因为它要写入 Wow 之外的存储。处理函数也可以是 `suspend`，或者返回 Reactor 的 `Mono`。
-- 这个处理函数是一个独立的订阅，名为 `OrderSummaryProjection.onEvent`。
+- `StateEvent<OrderState>` 会在每个订单的每次提交时触发一次，`state` 为提交后的最新状态。如果只需监听特定事件类型，请改用 `StateTypedEvent<S, E>`，框架会针对每个 `E` 类型事件调用一次。
+- 删除同样是一次提交：除非收窄了 `lifecycle`，每个聚合都支持 `DeleteAggregate`，接收 `StateEvent<S>` 的处理函数会收到该提交（`state` 保持删除前的状态，`event.events` 包含 `AggregateDeleted`）。不希望展示已删除聚合的读模型应将该行标记为已删除，而不是直接物理删除，以确保版本守卫继续生效；收到 `AggregateRestored` 时再清除标记。
+- 接收 `StateEvent<S>` 的处理函数会对每次提交执行解码与状态读取；而明确指定事件类型的处理函数（`E` 或 `StateTypedEvent<S, E>`）在提交不包含目标事件时会直接跳过解码并推进位点。因此只关注特定事件时务必显式声明事件类型——运维侧也不会为无关提交产生多余的 `handle <subscription>` span 或 `wow.subscription.lag` 指标样本。
+- `scope.ownerId` 是提交后聚合的所有者（此处即买家）；`commitTime` 为事件提交时间。
+- `@Blocking` 会将处理函数调度到虚拟线程上运行，适合写入外部阻塞存储。处理函数也可以是 `suspend` 函数，或返回 Reactor `Mono`。
+- 每个处理函数都会注册为一个独立订阅，此处名为 `OrderSummaryProjection.onEvent`。
 
 ## 保持幂等 {#keep-it-idempotent}
 
-一次提交可能被处理不止一次：失败的尝试之后、重放时，或者节点之间交接租约时。所以投影的写入以它所写的版本为守卫，这样再次处理一次提交，或迟到地处理一次较旧的提交，都绝不会替换更新的行。订单汇总为每个订单保留最新的版本：
+在失败重试、历史重放或节点间租约交接时，同一次提交可能被重复投递。因此投影写入必须以聚合版本号作为守卫，确保重复处理或乱序到达的旧版本绝不会覆盖更新的数据。订单汇总示例为每个订单只保留最新版本：
 
 <!-- sample: examples/eshop/ordering/ordering-server/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/server/OrderingPorts.kt#save -->
 
@@ -59,11 +61,11 @@ override fun save(summary: OrderSummary, version: Int) {
 }
 ```
 
-在 SQL 中，同样的守卫是一条 upsert，它只更新版本低于这次提交的行。
+在 SQL 中，同样的守卫是一条仅在现有版本号低于当前提交版本时才更新的 upsert 语句。
 
 ## 编写反应器 {#write-a-reactor}
 
-反应器是一个标注了 `@Reactor` 的类。它的处理函数接收同样的事件，上下文为每次调用提供一个用于外部调用的幂等键：
+反应器是标注 `@Reactor` 的类。其处理函数接收相同的事件参数，同时 `SubscriptionContext` 会为每次调用提供稳定的幂等键：
 
 <!-- sample: examples/eshop/ordering/ordering-domain/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/ShipmentNotifier.kt#notifier -->
 
@@ -93,28 +95,36 @@ class ShipmentNotifier(private val notifications: BuyerNotifications) {
 }
 ```
 
-同一个处理函数每次处理同一次提交时，`context.invocationKey` 都相同：处理整条流的处理函数是 `executionId`（`context.subscription:ref@version`：先是订阅所在的上下文（不含点），再是订阅名，其中 ref 写作 `context.aggregate/tenant/id`），处理一种事件类型的处理函数是 `executionId:eventIndex`。订阅名中的 `%` 或 `:`，以及租户或 ID 中的 `%` 或 `/`，会被百分号转义（`%25`、`%3A`、`%2F`），所以任意两次执行都不会共用一个键；不含这些字符的名字保持原样。把它作为幂等键传给外部系统，这样被要求两次的通知只会发送一次。`@Retry` 给反应器它自己的重试预算：见[失败与重试](./failures)。
+同一处理函数每次处理同一次提交时，`context.invocationKey` 的值完全相同——将其作为幂等键传递给外部系统，即可保证重复投递只发送一次通知：
 
-## 从哪里开始 {#where-they-start}
+- **格式**：处理整条流时为 `executionId`（`context.subscription:ref@version`，其中订阅上下文不含点号，`ref` 格式为 `context.aggregate/tenant/id`）；处理单个事件类型时为 `executionId:eventIndex`。
+- **防冲突转义**：订阅名中的 `%`、`:`，以及租户或聚合 ID 中的 `%`、`/` 都会进行百分号转义（`%25`、`%3A`、`%2F`），确保不同执行绝不会产生相同键；不含这些字符的名称保持原样。
+- **重试预算**：`@Retry` 为反应器配置专属的重试退避、超时与不可恢复异常，详见[失败与重试](./failures)与[重试与幂等](../reference/retry-and-idempotency)。
 
-在某个分区还没有检查点的订阅，按它的种类开始：
+## 起始位点 {#where-they-start}
 
-| 种类 | 从哪里开始 | 这样 |
+当订阅在某个分区尚未建立检查点时，默认起始位点由订阅类型决定：
+
+| 类型 | 起始位点 | 用途 |
 | --- | --- | --- |
-| 投影 | 日志的开头 | 部署它就会用历史填满它的读模型 |
-| 投影，读取另一个上下文的事件流时 | 主题的开头 | 用之前发布的内容填满它的读模型 |
-| 反应器 | 日志的末尾 | 部署它不会就过去的事通知任何人 |
-| 反应器，读取另一个上下文的事件流时 | 它的服务加入这条流的地方：服务里还没有别的订阅读过它时从开头开始，否则从末尾开始（Manifest 中为 `JOIN`） | 之后才加入的服务仍能拿到之前发布的内容，后来新增的反应器不会再对历史采取行动 |
+| 投影 | 日志开头 | 部署后自动用历史事件回填读模型 |
+| 跨上下文投影 | 主题开头 | 从头消费已发布历史以构建完整读模型 |
+| 反应器 | 日志末尾 | 新部署时不对历史事件重复触发外部通知 |
+| 跨上下文反应器 | 服务加入该流的位点：本服务尚无其他订阅消费过该流时从开头开始，否则从末尾开始（Manifest 中标记为 `JOIN`） | 后来接入的服务仍能获取历史事件，而后续新增的反应器不会重复处理过往历史 |
 
-`@OnEvent(start = ...)` 可以覆盖它，宿主的 `wow.subscriptions.[<context>.<processor.function>].start` 也可以，取值为 `beginning`、`end` 或一个 ISO-8601 时刻。时刻让订阅从每个分区中按日志顺序第一个写入时间不早于它的条目开始，此后的每个条目都会处理，无论其写入时间：写入时间在日志中并不有序，而且导入提交的写入时间是导入写入它的时刻，而不是它声明的提交时间（[从其他系统导入](./importing#what-the-declared-time-changes)）。还没有写入时间不早于它的条目时，订阅从末尾开始。为了找到这个条目，订阅在分区上的首次启动会从开头读取该分区（不处理它之前的条目），所以日志很长时首次启动需要一些时间；节点在读取开始和结束时各记录一行日志。两种方式都只在订阅还没有检查点时生效；之后它就从检查点继续。
+可以通过 `@OnEvent(start = ...)` 或宿主配置 `wow.subscriptions.[<context>.<processor.function>].start` 覆盖默认行为，支持 `beginning`、`end` 或 ISO-8601 时间戳：
+
+- **时间戳起始语义**：订阅会从每个分区按日志顺序第一个写入时间不早于该时刻的条目开始消费，并处理其后的所有条目（不论后续条目的写入时间）——因为写入时间在日志中并非严格单调，且导入提交的写入时间是导入执行的时刻而非声明的业务时间（参见[从其他系统导入](./importing#what-the-declared-time-changes)）。若尚无符合条件的条目，则从末尾开始。
+- **首次启动扫描**：为定位该条目，订阅在分区首次启动时会从头扫描分区（不处理该时刻之前的条目），日志较长时会耗时片刻；节点会在扫描开始和结束时各记录一条日志。
+- **检查点优先**：起始位点配置仅在订阅尚无检查点时生效；一旦产生检查点，后续始终从检查点续跑。
 
 ## 重建读模型 {#rebuild-a-read-model}
 
-因为投影的位置就是它的检查点，它的读模型总能从日志重建。要改变读模型的形状，就用新的名字部署新的投影：它从开头开始、追平，追平后把读取切到它的存储上。然后删除旧的那个（如何在 Manifest 基线中记录这次删除，见[重建与重放](../operate/replay#a-read-model-a-new-subscription)）。可选的做法见[订阅、失败与重放](../concepts/subscriptions#replay-and-backfill)。
+由于投影的消费进度完全由检查点决定，读模型随时可以从事件日志重建。需要调整读模型结构时，只需以新名称部署新投影：它会自动从头回放追平，待追平后将读流量切换至新存储，再下线旧投影（如何在 Manifest 基线中记录订阅移除，参见[重建与重放](../operate/replay#a-read-model-a-new-subscription)）。更多回放与回填方案见[订阅、失败与重放](../concepts/subscriptions#replay-and-backfill)。
 
 ## 测试 {#test-them}
 
-`projectionSpec` 和 `reactorSpec` 把已提交的事件交给生成的处理函数，测试再检查假端口里有什么。把同一次提交交两次，就能说明投影是幂等的：
+`projectionSpec` 和 `reactorSpec` 会向生成的处理函数投递已提交事件，测试则断言模拟端口中的结果。重复投递同一提交，即可验证投影的幂等性：
 
 <!-- sample: examples/eshop/ordering/ordering-domain/src/test/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/OrderSummaryProjectionTest.kt#test -->
 
@@ -129,4 +139,4 @@ fun `the same commit handled again should save the same summary`() = projectionS
 }
 ```
 
-这些规格的说明见[测试领域代码](./testing#projections-and-reactors)。
+规格测试的完整用法见[测试领域代码](./testing#projections-and-reactors)。

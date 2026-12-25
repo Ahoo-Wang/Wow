@@ -6,7 +6,9 @@ outline: deep
 
 # Unique Keys Across Aggregates
 
-An aggregate decides alone, so it cannot see whether another aggregate already uses a value. When a value must be unique across aggregates, such as a user name, an email address or a brand's name, the decision reserves it. A reservation is held by one aggregate at a time, commits with the aggregate's events, and is given up if they are not written, or if the decision is a rejection, even one that commits events. This page keeps the eShop's brand names unique.
+Enforcing a unique email, username, or brand name across aggregates normally pulls you into distributed locks, extra lookup tables, or race-prone check-then-act queries. Wow gives you **tenant-scoped atomic key reservations** directly inside your decide function—committed alongside the aggregate's events, released automatically on rejection or failure, and stored only as SHA-256 digests so personal data never lands in an append-only log.
+
+Because an aggregate decides alone, it cannot see whether another aggregate already uses a value. Reserving the key bridges that gap: one aggregate holds it at a time, and any competing command is rejected cleanly. This page uses eShop's brand names as a working example.
 
 ## Reserve a key
 
@@ -34,11 +36,9 @@ private suspend fun take(name: String, scope: DecideScope) {
 2. When the decision's events are appended, the reservation is **confirmed**, unless the decision is a rejection.
 3. When they are surely not appended (the decision rejects, the version conflicts and the command is decided again, or deciding fails), this attempt **gives its reservation up**. A process that dies first leaves it to expire.
 
-An expired reservation does not free the key by itself. The attempt behind it may have committed and died before confirming, or its append may have been answered unknown. So another aggregate that asks for the key first looks that attempt's request up in the log. If it committed with the key, the key is confirmed for it and refused to the asker. Only an attempt that did not commit, or committed without the key because its decision [released it again](#release-a-key), lets the key go.
-
-An attempt can still be in flight when its reservation is taken over: alive past the reservation's 30-second time to live, its append stalled. So before the other aggregate takes the key, it voids the attempt's request in the log. The stalled append then meets the void and commits nothing, and its command is answered `wow.command.request-voided` (409). A retry under the same request id gets the same answer: send the command again under a new request id. A retry is never voided by its own earlier attempt, though: a creation retried after that attempt crashed may take the key over from it, since one request commits once whatever ids its attempts were given. A void is never removed, and no read or query of Wow sees it ([PostgreSQL](../operate/postgresql), [MongoDB](../operate/mongodb)).
-
-A key the aggregate already holds stays held whatever an attempt does, so deciding a command again never loses it. A decision that reserves a key the aggregate already holds, and does not release it after, confirms it again for its own commit, so that the release of an earlier rename, applied late, never frees it: that costs one write to the reservation store when the command commits, so a domain that reserves on every update pays it on every command. Reserve a key when the value changes.
+- **Expired reservations do not free the key blindly.** The attempt behind an expired reservation may have committed and crashed before confirming, or its append may have returned an unknown outcome. When another aggregate asks for the key, Wow checks that attempt's request in the log first: if it committed with the key, the key is confirmed for the original holder and refused to the caller. Only an attempt that never committed—or committed after [releasing the key again](#release-a-key)—lets the key go.
+- **Stalled in-flight attempts are safely voided.** If an earlier attempt outlives the 30-second reservation TTL with a stalled append, the newcomer voids that attempt's request in the log before taking the key. The stalled append then hits the void, commits nothing, and answers `wow.command.request-voided` (409). Retrying with the same request id returns the same answer—send a new request id instead (see [Retry and Idempotency](../reference/retry-and-idempotency)). A retry is never voided by its own earlier attempt, though: a retried creation after a crash can take the key over because one request commits at most once regardless of attempt ids. Voids are never deleted and remain invisible to Wow reads and queries ([PostgreSQL](../operate/postgresql), [MongoDB](../operate/mongodb)).
+- **Already-held keys stay held.** Re-deciding a command never drops a key the aggregate already owns. If a decision reserves a key the aggregate already holds without releasing it, Wow re-confirms it on commit so a late release from an earlier rename can never free it. That adds one reservation-store write per commit, so only call `reserve` when the value actually changes.
 
 ## Release a key
 

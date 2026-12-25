@@ -6,7 +6,7 @@ outline: deep
 
 # MongoDB
 
-On MongoDB, one database holds what a service stores: its log, its snapshots, its timers, and its checkpoints, leases, failure ledger and reservations. Every write goes through a majority, and so does every read of the log, so MongoDB must run as a replica set. This page connects a service and describes what it relies on.
+On MongoDB, **one database holds everything a service needs**—event log, snapshots, timers, checkpoints, leases, failure ledger, and reservations—with built-in majority durability (`w: majority`, `readConcern: majority`) and horizontal sharding when one replica set is no longer enough. Because subscriptions only read majority-committed entries, replica-set failovers never leak rolled-back events. This page covers connecting a service, replica-set and sharding topology, `mongo:8.0` allocator tuning (`GLIBC_TUNABLES=glibc.pthread.rseq=1`), and schema management.
 
 ## Connect a service
 

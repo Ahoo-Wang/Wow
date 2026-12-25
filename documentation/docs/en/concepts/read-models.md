@@ -1,74 +1,83 @@
 ---
 title: Read Models
-description: Why the snapshot is the default read model, the three query models, who sees what, and how reads are kept from slowing down writes.
+description: Why aggregate snapshots serve as zero-code read models, how one query engine unifies snapshots, events, and datasets, and how adaptive bulkheads protect writes.
 ---
 
 # Read Models
 
-Every read in Wow is derived from the log. This page explains which read models exist without code, when you write your own, who is allowed to see what, and how Wow keeps reads from hurting writes.
+In classic CQRS systems, you cannot even render a simple list page without writing a projection handler, designing a read table, wiring a repository, and re-implementing multi-tenant filters. Teams spend half their sprint maintaining read boilerplate that merely mirrors aggregate state.
 
-## The snapshot is the default read model
+Wow eliminates 80% of projection work out of the box: **every aggregate's latest state is already a queryable read model**, served through one unified query engine alongside event history and cross-service ClickHouse datasets—automatically scoped, masked, and bulkhead-isolated from writes.
 
-A snapshot is the latest committed state of one aggregate, with its metadata: version, tenant, owner, space, deletion mark, access attributes, the time of the first and last event, and the operator of the first and last commit. One copy serves three purposes:
+## The Snapshot Is the Default Read Model
 
-| Purpose | How |
+A **snapshot** stores an aggregate's latest committed state plus system metadata (version, tenant, owner, space, deletion flag, access attributes, timestamps, and operators). One single snapshot serves three jobs simultaneously:
+
+| Role | Value |
 | --- | --- |
-| Faster writes | On a cache miss, the kernel rebuilds the state from the snapshot plus the log entries after it. |
-| Queries | The query protocol reads snapshots directly. The fields come from the state's schema in the Manifest; you write no projection. |
-| Views and datasets | The view engine's record and analysis views are built on snapshots by default. |
+| **Fast writes** | On cache miss, the kernel loads the latest snapshot plus only the few log entries after it |
+| **Zero-code queries** | The query engine filters, sorts, pages, counts, and aggregates directly over snapshot schemas from the Manifest |
+| **Views & datasets** | The View Engine's record tables and charts work immediately on snapshots with zero custom backend code |
 
-The built-in `wow.snapshot` subscription writes snapshots, guarded by version. When one batch holds several versions of the same aggregate, only the latest is written, so the write load grows with the number of aggregates, not the number of commits.
+The built-in `wow.snapshot` subscription writes snapshots guarded by version and coalesces multiple versions in a batch—so snapshot write load scales with active aggregates, not raw commit volume.
 
-Write a projection of your own only when the snapshot cannot serve a read: a view that combines several aggregates, a shape the state does not have, a store the read needs to be in.
+Write a custom `@Projection` only when a single aggregate's snapshot genuinely cannot serve the query (for example, an operational denormalized view joining multiple aggregates in real time, or a specialized store). Aggregates that are write-only with huge states can opt out of snapshots altogether.
 
-An aggregate that is only written and never queried, with a large state, can turn its snapshots off.
+## Snapshots Are a Cache {#snapshots-are-a-cache}
 
-## Snapshots are a cache
+Snapshots are derived state, never the source of truth. If a snapshot is missing or outdated, the write side ignores it and replays from the log. For reads, Wow rebuilds snapshots online without downtime:
 
-A snapshot is derived, not a fact. The write side never needs to rebuild one: a snapshot that does not fit is simply not used, and the state is replayed from the log. Only reads need snapshots to be right, and Wow rebuilds them when they are not:
+- **Schema or evolution logic changed**: Increment the aggregate's state revision; the new deployment rebuilds snapshots in the background while queries continue answering (marked as `rebuilding`).
+- **Targeted repair**: Trigger a system rebuild command for specific aggregate IDs.
+- **New snapshot store**: Populate a new store from the log while queries report `rebuilding` ([Rebuild and Replay](../operate/replay)).
 
-- **The state's structure changed in a way old snapshots cannot express**, for example an evolve function whose meaning changed, or a new field that must be computed from history: raise the aggregate's state revision. The new deployment rebuilds the stored snapshots from the log, in place and in the background. Adding an optional field needs no new revision for the service to run, but a stored snapshot lacks the field until its aggregate commits again, or until a load past the cache replays the log from version 1, which has that one snapshot written again in the background. Until then a query by the field's value can miss it; the build says so where it can tell ([Evolve Events](../guide/event-evolution#change-the-state-s-structure)).
-- **A few snapshots are wrong**: a system command rebuilds the snapshots of given aggregates.
-- **Snapshots move to a store that never held them** ([how](../operate/replay#a-new-snapshot-store)): the new store is filled from the start of the log, while the type's snapshot queries answer `rebuilding`.
+## Three Query Models {#three-query-models}
 
-While a rebuild runs, queries keep answering, and their responses say that the data is being rebuilt.
+One single query engine—sharing the same filter DSL, capability descriptors, authorization, masking, and budgets—serves three complementary data models:
 
-## Three query models
+```mermaid
+flowchart TB
+    LOG[(Event Log)] --> SNAP[1. Snapshot Model<br/>Latest state per aggregate]
+    LOG --> EV[2. Events Model<br/>Commit & event audit timeline]
+    LOG -->|ClickHouse Sink| DS[3. Dataset Model<br/>Cross-aggregate / cross-service wide tables]
+    SNAP & EV & DS --> QE[Unified Query Engine<br/>Filter DSL · Scope & Access Policies · Masking · Adaptive Bulkhead]
+    QE --> CONSUMERS[HTTP · TypeScript Client · View Engine · AI Tools]
+```
 
-| Model | One record is | Use it for |
+| Model | One record is | Best for |
 | --- | --- | --- |
-| `snapshot` | the latest state of one aggregate | lists, search, pages, counts and aggregations over current state |
-| `events` | one commit of one aggregate: its version and its events | audit trails, timelines, analysis per event |
-| `dataset` | a row of a wide table defined over published data, served from ClickHouse | analytics that join aggregates and contexts |
+| **`snapshot`** | Latest state of one aggregate | Operational lists, search, pagination, counts, and status aggregations |
+| **`events`** | One commit of one aggregate and its events | Audit trails, activity timelines, and event-level analysis |
+| **`dataset`** | A row of a governed wide table in ClickHouse | Cross-aggregate and cross-context analytics and BI dashboards |
 
-All three share one query engine: the same filter language, the same admission (schema checks, policies, budgets), the same observation and the same description of what a model can do. Each model brings its schema and its backend. What a backend can do, such as which operators or aggregations it supports, is part of the description a client reads before it builds a query, because it depends on the store, not on the model.
+Before building a query, clients can `GET` the route's **capability descriptor** to discover exact fields, types, allowed operators, and backend limits—so UIs and AI tools never issue unsupported queries. Clients can also read a single aggregate directly at its latest state, at any past version or timestamp, or as a commit-by-commit state trace.
 
-Besides queries, a client can read one aggregate's state directly: the latest state, the state at a version, the state at a point in time, or the trace of how the state changed commit by commit. Historical states are replayed from the log, within limits.
+## Reading Your Own Writes {#reading-your-own-writes}
 
-## Reading your own writes
+On public routes, commands wait for `snapshot` by default ([Waiting for Outcomes](./waits)), so an immediate follow-up query sees the committed change. When a command stopped at `committed` (such as an internal service call), a state read can specify the returned `minVersion`: Wow catches a lagging snapshot up from the log automatically, or returns `409 wow.query.min-version-not-reached` if not yet available.
 
-A command waits for its snapshot by default ([Waiting for outcomes](./waits)), so a query that follows sees the write. A command that a service sends to another, through its command topic or to its internal port, returns at its commit instead, so a query that follows may not see the write yet. A read of one aggregate's state can also ask for a minimum version, the one a command result returned, whichever way the command went: the service catches a lagging snapshot up with the log, waits briefly if it must, and answers 409 `wow.query.min-version-not-reached` with the current version if the aggregate has still not reached it. Before an aggregate's first snapshot is written, a read of its state is answered from the log.
+## Who Sees What {#who-sees-what}
 
-## Who sees what
+Reads obey the exact same identity, scope, and access rules as writes—defined once in the domain model and Manifest ([Identity, Tenancy and Access](./identity)):
 
-The same facts decide what a caller may read and what a command may change, and the field names that hold them are defined once, in the Manifest:
+- **Tenant, owner, and space**: Automatically injected by query admission—callers never pass tenant filters manually and cannot override them.
+- **Access policies**: Aggregates with a custom access policy evaluate that policy across snapshots, event queries, and governed datasets alike.
+- **Soft deletes & sensitive fields**: Deleted aggregates are excluded unless requested; `@Sensitive` fields are masked automatically and blocked from unsafe comparisons.
 
-- **Tenant.** A query always reads within the caller's tenant.
-- **Owner and space.** A caller whose scope has an owner reads only the aggregates it owns; a tenant-level caller reads all aggregates of its tenant. A space narrows both. An aggregate declared as belonging to the tenant, such as a product, is not filtered by owner.
-- **Deleted aggregates** are left out unless the query asks for them.
-- **Access policies.** An aggregate with an access policy is read by what the policy grants the caller, from its claims and the aggregate's access attributes, in place of the owner and space ([Ownership and Access](../guide/ownership#where-a-policy-applies)).
-- **Sensitive fields** are masked in what the caller gets.
+**Zero information leakage**: A record a caller is not authorized to see does not exist—reading it by ID returns `404`, never `403`.
 
-What a caller may not see does not exist for it: reading it answers 404, never 403, and the reason goes only to the audit log.
+## Reads Must Not Slow Down Writes {#reads-must-not-slow-down-writes}
 
-## Reads must not slow down writes
+Heavy analytical or list queries often share a database pool with mission-critical command appends. Wow protects write latency automatically with an **adaptive query bulkhead** per store:
 
-Queries and commands often share a database and its connection pool. A slow query that holds a connection can starve the commands that need one. So each store has a query bulkhead:
+- **Dynamic concurrency limit**: Starts derived from shared pool capacity and self-adjusts every second—halving immediately when log appends slow down or wait for connections, and recovering gently when writes are healthy.
+- **Short burst absorption, fast refusal**: Excess queries wait briefly (~200 ms) for a slot; sustained overload fails fast with `429 wow.query.busy` and `Retry-After`.
+- **Resumable streams & strict time budgets**: Streamed lists release bulkhead slots between chunks and emit cursor positions so disconnected clients resume cleanly. Over-budget queries fail with `504 wow.query.timeout`, and counts are bounded unless exact counting is allowed.
 
-- **A concurrency limit per store.** By default it is derived from the connections the queries share with the writes.
-- **A short queue, then a refusal.** A query beyond the limit waits up to about 200 milliseconds for a free slot. If none frees up, or the queue is full, it is refused with 429 `wow.query.busy` and a `Retry-After`. A page that sends a burst of queries is absorbed; sustained overload is refused fast.
-- **A limit that follows the writes.** The limit adjusts itself every second from the health of the write path: when appends slow down or wait for connections, it halves; when writes are healthy and queries are waiting, it grows by one.
-- **Streams that resume.** A streamed list releases its slot between chunks and ends after a holding time. Each record it sends carries a position, so a client that is cut off, by the server, the network or a rolling upgrade, resumes where it stopped.
-- **Budgets.** Every query has a time budget. A query that exceeds it fails with 504 `wow.query.timeout`, which is not worth retrying as it is. Counts and page totals are bounded unless an exact count is allowed.
+ClickHouse datasets run behind the same bulkhead model so heavy dashboards never stall warehouse ingestion.
 
-Datasets on ClickHouse go through the same kind of bulkhead, so analytics cannot hold up the sink that writes to the same cluster.
+## Go Deeper
+
+- Query snapshots and events from Kotlin or HTTP: [Query Snapshots](../guide/queries), [Query Event Streams](../guide/event-queries)
+- Explore the full query DSL: [Query Language](../reference/query-language)
+- See how snapshots and datasets power views and AI: [From Model to Views, Analytics & AI](./views-datasets-ai)

@@ -5,6 +5,12 @@ description: What a Wow system is made of at run time — services, nodes, their
 
 # Deployment Model
 
+::: tip Why Wow's cluster model is simple to run
+- **No ZooKeeper, no coordinator cluster, no Kafka consumer groups:** nodes of a service discover each other and split log partitions through lightweight leases in their own PostgreSQL or MongoDB store (~1.3 store ops/s per node).
+- **Plain round-robin load balancing works:** any node accepts any command and forwards it over the internal channel to the partition's owner—no sticky sessions or consistent-hashing gateway required.
+- **Clean two-port boundary:** public HTTP API traffic stays on `server.port`; cluster forwarding, wait signals, and cross-service calls stay on the private `wow.internal.port`.
+:::
+
 This page describes what you run when you run Wow: the services and their nodes, how nodes find each other and share work, which infrastructure each service needs, and the assumptions the design makes about the network. Read it before you plan a deployment.
 
 ## Services and nodes
@@ -39,36 +45,6 @@ The nodes of a service share the work through **partitions**. Each context's log
 A node keeps one membership record per service, listing the contexts and topics it takes part in, and reads the service's members once for all of them; only the leases are per context. The store work of this coordination therefore grows with the number of nodes and, for the leases, with the contexts each runs: with the defaults, about 1.3 operations a second per node plus 1.3 per context a node runs (15 contexts on 10 nodes: about 210 a second), whatever the command traffic.
 
 The owner of a partition executes the commands for its aggregates and runs every subscription over it. A command that arrives at another node is forwarded to the owner. When no owner can be reached, for example while a partition changes hands, the receiving node runs the command itself, and the aggregate's version keeps the result correct. [Writing: admission to append](../concepts/write-path#routing) explains the rules.
-
-### A node stuck in its reconcile
-
-A node reconciles its partitions every second: it hands off those that are no longer its share and takes those that are. When one reconcile finishes no step, no partition taken or handed off, for `wow.cluster.reconcile-timeout` (1 minute), the node is stuck, usually on a subscription that does not stop or a partition that does not start. It then **fences** the context's partitions:
-
-- It leaves the members, so the other nodes take its share.
-- Its partitions stop taking commands at once. A command it is still given is forwarded to the partition's next owner.
-- Each partition's commands already running finish, or `wow.cluster.drain-timeout` (10 seconds) passes; only then does the node stop renewing that partition's lease. It sends no release: the lease expires within `wow.cluster.lease-ttl` (10 seconds), and another node takes the partition on its next reconcile. With the defaults the partitions are another node's about 21 seconds after the fence, and at no moment do two nodes both hold one.
-- It stops the partitions' timers.
-
-The fenced node still reads its command topics, and forwards the commands it reads. Its subscriptions keep running over the partitions it gave up, since stopping them is usually what it is stuck on. Their effects, a projection's write or a notification, can therefore repeat beside the new owner's until the reconcile moves again or the liveness check restarts the node (`wow.health.liveness.stall-timeout`, 3 minutes). That is the same exposure as a lease lost while a reconcile is busy. Once the reconcile moves again, the node is a member again, stops the partitions it gave up and takes its share back.
-
-A fence is logged at `WARN`, with the context and how long no step finished, and counted by `wow.cluster.fence.notices` (`wow.kind=fenced`), as is its recovery (`recovered`), so an operator sees it before the liveness check does. A reconcile that is long but keeps finishing steps, one taking many partitions from a slow store say, is not stuck. `wow.cluster.reconcile-timeout` must be longer than `wow.cluster.lease-ttl` and `wow.cluster.drain-timeout`, or the node does not start.
-
-A node is watched from its first reconcile on, while it starts. A start whose first reconcile finishes no step is fenced the same way, so the other nodes take the share it claimed. The start itself waits: the call it is stuck on cannot be cancelled. Readiness stays `DOWN`, as for any node that is not running, and its `ownership` details mark the group `fenced`. Once the reconcile has finished no step for `wow.health.liveness.stall-timeout` (3 minutes), the node's liveness is `DOWN` too, with `stalled: reconcile` and the group, so the orchestrator restarts it. A store call that fails is not a hang: the start fails with the store's error.
-
-### While the lease store fails {#while-the-lease-store-fails}
-
-A lease store that cannot answer, a MongoDB replica set without a majority or a PostgreSQL primary that does not reply, makes every lease write wait until it times out. The renewals of a node's leases stop succeeding, and a lease left unrenewed for `wow.cluster.lease-ttl` less `wow.cluster.renew-interval` (7 seconds) stops its partition before it may expire elsewhere. Asking for every one of those partitions again on each reconcile would keep that many writes waiting on the store, for every context and node, and keep a degraded store at its limits. So once the store fails, the node **holds back its acquisitions** on that store:
-
-- The first sign opens the hold: an acquisition, a renewal or a heartbeat that failed, or leases left unrenewed past that margin. Every context and topic of the node on the same store shares it: the first failure any of them meets holds all of them.
-- While held, the node asks no acquisition for a window that starts at `wow.cluster.reconcile-interval` and doubles with each failure up to `wow.cluster.lease-ttl`, drawn at random below that bound so the nodes do not ask in step. Then it asks one at a time.
-- The answer to that one acquisition, the probe, ends the hold, whether it got the lease or another node holds it, and the next reconcile takes every missing partition. A heartbeat or a renewal the store answers meanwhile ends only the current window, so the probe goes at the next reconcile: a store slow enough to time out acquisitions while it still answers heartbeats is asked one acquisition at a time, never every missing partition after each heartbeat.
-- A single renewal or heartbeat that failed while the node missed no partition is ended by the next call the store answers, since no probe would come.
-
-Each lease call also takes at most the TTL it is given: an acquisition or a renewal the lease's (`wow.cluster.lease-ttl`, 10 seconds), a heartbeat the member's (`wow.cluster.member-ttl`), and none longer than the store's own timeout (`wow.mongo.operation-timeout`, `wow.postgres.operation-timeout`). A lease's expiry is computed when its call starts, so one that came back later would be expired already; and on PostgreSQL, whose lease store runs its calls one at a time, a renewal never waits behind an acquisition held longer than that. A call given up on the node's side is not undone on the store, which may still apply its write: a lease may then show in the store (`wow_lease`) that no node believes it holds. Nothing needs to be done about it: no node renews it, so it expires on its own within the TTL, and the next reconcile acquires it.
-
-A node that crashes leaves its member record (`wow_lease_member`) behind, and a node restarted writes a new one, its id changing with each start. A heartbeat deletes the records of its own membership of the service (the service's, or a narrower one such as a state revision's) expired for more than ten member TTLs (100 seconds at the default `wow.cluster.member-ttl`), at most once per member TTL, after it wrote the node's own record; a delete that fails or does not answer within a quarter of the TTL is given up, and the heartbeat goes on. Reads pass over an expired record either way, so a record waiting to be deleted changes nothing.
-
-Renewals and heartbeats are never held: one call per round each, they keep what the node still holds and tell it when the store answers. A node that takes over a dead node's partitions is never held either: its acquisitions find the leases still held until they expire, and the store answers them. Once a store recovers, the partitions come back within about one window and one reconcile: up to `wow.cluster.lease-ttl` more than without the hold. The node logs the hold once when it starts and once when it ends ([Troubleshooting](./troubleshooting#the-lease-store-fails)).
 
 ## Two ports
 
@@ -231,3 +207,35 @@ curl -X POST "http://<node>:9090/wow/node/activate" \
 The node joins its lease groups and starts its subscriptions, its parked-entry retries, its jobs and its snapshot maintenance. It admits commands from when it starts to join, as a node that starts does: a command of a partition it does not own yet goes where any node's goes, so its own handlers are not refused as their partitions start. It answers its standby status, `standby: false`, `activatedAt`, `activatedBy` and `reason`, and logs the same at `WARN`.
 
 `GET /wow/node/standby`, with the same header, answers that status at any time. Activating a node that is not on standby changes nothing and answers when it was activated. Both routes are taken only from the node's own service: without the header they answer 401, from another service 403. Activate every node of the service: one left on standby keeps refusing commands and takes no partition.
+
+## Resilience internals
+
+### A node stuck in its reconcile {#a-node-stuck-in-its-reconcile}
+
+A node reconciles its partitions every second: it hands off those that are no longer its share and takes those that are. When one reconcile finishes no step, no partition taken or handed off, for `wow.cluster.reconcile-timeout` (1 minute), the node is stuck, usually on a subscription that does not stop or a partition that does not start. It then **fences** the context's partitions:
+
+- It leaves the members, so the other nodes take its share.
+- Its partitions stop taking commands at once. A command it is still given is forwarded to the partition's next owner.
+- Each partition's commands already running finish, or `wow.cluster.drain-timeout` (10 seconds) passes; only then does the node stop renewing that partition's lease. It sends no release: the lease expires within `wow.cluster.lease-ttl` (10 seconds), and another node takes the partition on its next reconcile. With the defaults the partitions are another node's about 21 seconds after the fence, and at no moment do two nodes both hold one.
+- It stops the partitions' timers.
+
+The fenced node still reads its command topics, and forwards the commands it reads. Its subscriptions keep running over the partitions it gave up, since stopping them is usually what it is stuck on. Their effects, a projection's write or a notification, can therefore repeat beside the new owner's until the reconcile moves again or the liveness check restarts the node (`wow.health.liveness.stall-timeout`, 3 minutes). That is the same exposure as a lease lost while a reconcile is busy. Once the reconcile moves again, the node is a member again, stops the partitions it gave up and takes its share back.
+
+A fence is logged at `WARN`, with the context and how long no step finished, and counted by `wow.cluster.fence.notices` (`wow.kind=fenced`), as is its recovery (`recovered`), so an operator sees it before the liveness check does. A reconcile that is long but keeps finishing steps, one taking many partitions from a slow store say, is not stuck. `wow.cluster.reconcile-timeout` must be longer than `wow.cluster.lease-ttl` and `wow.cluster.drain-timeout`, or the node does not start.
+
+A node is watched from its first reconcile on, while it starts. A start whose first reconcile finishes no step is fenced the same way, so the other nodes take the share it claimed. The start itself waits: the call it is stuck on cannot be cancelled. Readiness stays `DOWN`, as for any node that is not running, and its `ownership` details mark the group `fenced`. Once the reconcile has finished no step for `wow.health.liveness.stall-timeout` (3 minutes), the node's liveness is `DOWN` too, with `stalled: reconcile` and the group, so the orchestrator restarts it. A store call that fails is not a hang: the start fails with the store's error.
+
+### While the lease store fails {#while-the-lease-store-fails}
+
+A lease store that cannot answer, a MongoDB replica set without a majority or a PostgreSQL primary that does not reply, makes every lease write wait until it times out. The renewals of a node's leases stop succeeding, and a lease left unrenewed for `wow.cluster.lease-ttl` less `wow.cluster.renew-interval` (7 seconds) stops its partition before it may expire elsewhere. Asking for every one of those partitions again on each reconcile would keep that many writes waiting on the store, for every context and node, and keep a degraded store at its limits. So once the store fails, the node **holds back its acquisitions** on that store:
+
+- The first sign opens the hold: an acquisition, a renewal or a heartbeat that failed, or leases left unrenewed past that margin. Every context and topic of the node on the same store shares it: the first failure any of them meets holds all of them.
+- While held, the node asks no acquisition for a window that starts at `wow.cluster.reconcile-interval` and doubles with each failure up to `wow.cluster.lease-ttl`, drawn at random below that bound so the nodes do not ask in step. Then it asks one at a time.
+- The answer to that one acquisition, the probe, ends the hold, whether it got the lease or another node holds it, and the next reconcile takes every missing partition. A heartbeat or a renewal the store answers meanwhile ends only the current window, so the probe goes at the next reconcile: a store slow enough to time out acquisitions while it still answers heartbeats is asked one acquisition at a time, never every missing partition after each heartbeat.
+- A single renewal or heartbeat that failed while the node missed no partition is ended by the next call the store answers, since no probe would come.
+
+Each lease call also takes at most the TTL it is given: an acquisition or a renewal the lease's (`wow.cluster.lease-ttl`, 10 seconds), a heartbeat the member's (`wow.cluster.member-ttl`), and none longer than the store's own timeout (`wow.mongo.operation-timeout`, `wow.postgres.operation-timeout`). A lease's expiry is computed when its call starts, so one that came back later would be expired already; and on PostgreSQL, whose lease store runs its calls one at a time, a renewal never waits behind an acquisition held longer than that. A call given up on the node's side is not undone on the store, which may still apply its write: a lease may then show in the store (`wow_lease`) that no node believes it holds. Nothing needs to be done about it: no node renews it, so it expires on its own within the TTL, and the next reconcile acquires it.
+
+A node that crashes leaves its member record (`wow_lease_member`) behind, and a node restarted writes a new one, its id changing with each start. A heartbeat deletes the records of its own membership of the service (the service's, or a narrower one such as a state revision's) expired for more than ten member TTLs (100 seconds at the default `wow.cluster.member-ttl`), at most once per member TTL, after it wrote the node's own record; a delete that fails or does not answer within a quarter of the TTL is given up, and the heartbeat goes on. Reads pass over an expired record either way, so a record waiting to be deleted changes nothing.
+
+Renewals and heartbeats are never held: one call per round each, they keep what the node still holds and tell it when the store answers. A node that takes over a dead node's partitions is never held either: its acquisitions find the leases still held until they expire, and the store answers them. Once a store recovers, the partitions come back within about one window and one reconcile: up to `wow.cluster.lease-ttl` more than without the hold. The node logs the hold once when it starts and once when it ends ([Troubleshooting](./troubleshooting#the-lease-store-fails)).

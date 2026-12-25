@@ -13,7 +13,7 @@
 
 import {DefaultTheme} from "vitepress/types/default-theme";
 
-// The view engine's guides: one group of its own, beside the TypeScript client and the packages' reference.
+// Guides first (Client, View Engine, AI Tools), followed by collapsed package references.
 const viewEngineGuides: DefaultTheme.SidebarItem = {
     base: '/typescript/view-engine/',
     text: 'View Engine',
@@ -26,6 +26,14 @@ const viewEngineGuides: DefaultTheme.SidebarItem = {
         {text: 'Theming', link: 'theming'},
         {text: 'Accessibility', link: 'accessibility'},
         {text: 'Content Security Policy', link: 'csp'},
+    ],
+}
+
+const aiToolsGuides: DefaultTheme.SidebarItem = {
+    base: '/typescript/',
+    text: 'AI Tools',
+    items: [
+        {text: 'AI Tools (wow-ai-tools)', link: 'ai-tools'},
     ],
 }
 
@@ -69,13 +77,10 @@ const viewEngineReference: DefaultTheme.SidebarItem[] = [
     },
 ]
 
-const viewEngine: DefaultTheme.SidebarItem[] = [viewEngineGuides, ...viewEngineReference]
-
-// One sidebar for the TypeScript client area: its guides and the reference of each package.
 const typescriptEn: DefaultTheme.SidebarItem[] = [
     {
         base: '/typescript/',
-        text: 'TypeScript',
+        text: 'TypeScript Client',
         items: [
             {text: 'Overview', link: 'index.html'},
             {text: 'Generate a Client', link: 'generate'},
@@ -88,6 +93,8 @@ const typescriptEn: DefaultTheme.SidebarItem[] = [
             {text: 'Troubleshooting', link: 'troubleshooting'},
         ],
     },
+    viewEngineGuides,
+    aiToolsGuides,
     {
         base: '/reference/typescript/wow-client/',
         text: 'wow-client',
@@ -134,7 +141,7 @@ const typescriptEn: DefaultTheme.SidebarItem[] = [
             {text: 'Symbol Index', link: 'symbols'},
         ],
     },
-    ...viewEngine,
+    ...viewEngineReference,
 ]
 
 export const sidebarEn: DefaultTheme.Sidebar = {
@@ -142,43 +149,63 @@ export const sidebarEn: DefaultTheme.Sidebar = {
     '/reference/typescript/': typescriptEn,
     '/data/': [
         {
-            text: 'Data',
+            text: 'Data & AI',
             base: '/data/',
             items: [
                 {text: 'Data in a Wow System', link: 'index.html'},
                 {text: 'Query for Analysis', link: 'querying'},
                 {text: 'Datasets and the Analytics Catalog', link: 'datasets'},
-                {text: 'Ask with an Agent', link: 'agents'},
+                {text: 'Wow Insights & Federated BFF', link: 'insights'},
                 {text: 'The Workbench', link: 'workbench'},
+                {text: 'Ask with an Agent', link: 'agents'},
+                {text: 'AI Tools (wow-ai-tools)', base: '/typescript/', link: 'ai-tools'},
             ],
         },
     ],
     '/operate/': [
         {
             base: '/operate/',
-            text: 'Operate',
+            text: 'Deploy & Configure',
             items: [
                 {text: 'Running Wow', link: 'index.html'},
                 {text: 'Deployment Model', link: 'topology'},
                 {text: 'Configure a Service', link: 'configuration'},
+                {text: 'Kubernetes', link: 'kubernetes'},
+                {text: 'Spring Cloud Discovery', link: 'spring-cloud'},
+            ],
+        },
+        {
+            base: '/operate/',
+            text: 'Storage & Sinks',
+            items: [
                 {text: 'Choose the Stores', link: 'choosing-storage'},
                 {text: 'PostgreSQL', link: 'postgresql'},
                 {text: 'MongoDB', link: 'mongodb'},
                 {text: 'Kafka', link: 'kafka'},
                 {text: 'ClickHouse', link: 'clickhouse'},
-                {text: 'Kubernetes', link: 'kubernetes'},
-                {text: 'Spring Cloud Discovery', link: 'spring-cloud'},
+                {text: 'Elasticsearch', link: 'elasticsearch'},
+            ],
+        },
+        {
+            base: '/operate/',
+            text: 'Security & Consoles',
+            items: [
+                {text: 'Secure a Deployment', link: 'security'},
+                {text: 'The Ops Service and Console', link: 'ops-console'},
+                {text: 'The Analytics Catalog Console', link: 'analytics-catalog-console'},
+            ],
+        },
+        {
+            base: '/operate/',
+            text: 'Day-2 Reliability',
+            items: [
                 {text: 'Health, Metrics and Tracing', link: 'observability'},
                 {text: 'Scaling and Capacity', link: 'scaling'},
                 {text: 'Capacity Planning', link: 'performance'},
-                {text: 'Elasticsearch', link: 'elasticsearch'},
                 {text: 'Backup and Recovery', link: 'backup'},
                 {text: 'Rebuild and Replay', link: 'replay'},
                 {text: 'Upgrade a Deployment', link: 'upgrades'},
                 {text: 'Troubleshooting', link: 'troubleshooting'},
-                {text: 'Secure a Deployment', link: 'security'},
-                {text: 'The Ops Service and Console', link: 'ops-console'},
-                {text: 'The Analytics Catalog Console', link: 'analytics-catalog-console'},
             ],
         },
     ],
@@ -307,6 +334,7 @@ export const sidebarEn: DefaultTheme.Sidebar = {
                 {text: 'Subscriptions, Failures and Replay', link: 'subscriptions'},
                 {text: 'Read Models', link: 'read-models'},
                 {text: 'One Contract: the Manifest', link: 'contract'},
+                {text: 'From Model to Views, Analytics & AI', link: 'views-datasets-ai'},
                 {text: 'Identity, Tenancy and Access', link: 'identity'},
                 {text: 'Between Contexts', link: 'cross-context'},
             ],
@@ -315,22 +343,46 @@ export const sidebarEn: DefaultTheme.Sidebar = {
     '/reference/': [
         {
             base: '/reference/',
-            text: 'Reference',
+            text: 'Protocols & Core Specs',
             items: [
                 {text: 'Glossary', link: 'glossary'},
                 {text: 'HTTP API', link: 'http'},
                 {text: 'Query Language', link: 'query-language'},
-                {text: 'Metrics, Spans and Health', link: 'observability'},
                 {text: 'Wire Protocols', link: 'protocols'},
-                {text: 'migrate-data CLI', link: 'migrate-data'},
+                {text: 'JSON Values', link: 'json-values'},
+                {text: 'Metrics, Spans and Health', link: 'observability'},
+            ],
+        },
+        {
+            base: '/reference/',
+            text: 'Contract & Compiler Rules',
+            items: [
+                {text: 'Schema and Serialization', link: 'schema-and-serialization'},
+                {text: 'Compatibility Rules', link: 'compatibility-rules'},
+                {text: 'Masking and Visibility', link: 'masking-and-visibility'},
+                {text: 'Retry and Idempotency', link: 'retry-and-idempotency'},
+                {text: 'Test DSL Reference', link: 'test-dsl'},
+            ],
+        },
+        {
+            base: '/reference/',
+            text: 'Generated References',
+            items: [
                 {text: 'Configuration Keys', link: 'configuration'},
                 {text: 'Module Configuration Keys', link: 'module-configuration'},
                 {text: 'Error Codes', link: 'error-codes'},
                 {text: 'Annotations', link: 'annotations'},
                 {text: 'Manifest Format', link: 'manifest'},
-                {text: 'JSON Values', link: 'json-values'},
                 {text: 'Modules and Artifacts', link: 'modules'},
                 {text: 'API Levels', link: 'api-levels'},
+            ],
+        },
+        {
+            base: '/reference/',
+            text: 'CLIs & TypeScript',
+            items: [
+                {text: 'migrate-data CLI', link: 'migrate-data'},
+                {text: 'TypeScript Packages', link: 'typescript/'},
             ],
         },
     ],

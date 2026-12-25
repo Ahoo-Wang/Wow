@@ -1,99 +1,92 @@
 ---
 title: Identity, Tenancy and Access
-description: How an aggregate is addressed, who it belongs to, who the caller is, how access is decided, and where the trust boundary of a deployment lies.
+description: How Wow unifies multi-tenant identity, ownership, attribute-based access policies, and cluster trust boundaries across commands, queries, datasets, and AI tools.
 ---
 
 # Identity, Tenancy and Access
 
-Every command and every read answers the same questions: which aggregate, in which tenant, belonging to whom, asked by whom, and is that allowed? Wow answers each question once, in one place, so the answers cannot disagree. This page explains where each answer comes from.
+In most microservice stacks, security is re-implemented in five places—controllers check JWT claims, JPA repositories filter by `tenant_id`, GraphQL resolvers check ownership, BI dashboards bypass application permissions altogether, and AI agents need bespoke wrappers. One missed filter causes a cross-tenant data breach.
 
-## An aggregate is addressed by one value
+Wow answers every security question **once, in one place**. Tenant, owner, space, and custom access policies are defined on the domain model, compiled into the Manifest, and enforced identically across commands, snapshots, event queries, ClickHouse datasets, views, and AI tools.
 
-An aggregate's identity is one value, its **reference**: context, aggregate type, tenant and id, written `context.aggregate/tenant/id`. The reference is decided once, at admission, and nothing changes it afterwards.
+## An Aggregate Is Addressed by One Value {#an-aggregate-is-addressed-by-one-value}
 
-- The **tenant is part of the identity.** Two tenants can use the same id without affecting each other: the reference differs, so does the partition it hashes to, and every unique key, versions, request ids and reserved keys, includes the tenant.
-- The **id** comes from the route or the message, or is generated at admission for a new aggregate.
-- **The command body holds no identity.** It carries business data only. A command function that needs its aggregate's reference reads it from the admitted command.
+Every aggregate is uniquely identified by a single immutable **reference**, decided once at admission:
 
-## Who an aggregate belongs to
+```text
+context.aggregate / tenant / id
+   └─ e.g.  eshop.order / acme / ord-42
+```
 
-An aggregate always belongs to a tenant. It may also belong to an **owner** and a **space**; together they are its **scope**.
+- **Tenant is baked into identity**: Two tenants using the exact same aggregate ID (`ord-42`) have different references, hash to different log partitions, and never collide on version constraints, request IDs, or reserved unique keys.
+- **Command bodies never carry identity**: Payloads hold pure business data; routes, headers, and the authenticated principal supply identity.
 
-- A new aggregate takes its scope from the command that created it.
-- Afterwards, only the lifecycle commands that transfer the owner or the space change it.
-- Every commit records the scope the aggregate has after it, and the snapshot carries it. A projection, an access policy or the snapshot subscription can read it without replaying history.
-- The owner and the space are the two **access attributes** every aggregate has. A state may declare more, such as a department or the users a document is shared with ([Declare access attributes](../guide/ownership#declare-access-attributes)).
+## Who an Aggregate Belongs To {#who-an-aggregate-belongs-to}
 
-An aggregate type declares its **ownership**:
+Every aggregate belongs to a **tenant**, and optionally an **owner** and a **space** (together, its **scope**). A newly created aggregate inherits the creator's scope; afterwards only lifecycle commands (`transfer owner` / `transfer space`) can change it. Every log entry and snapshot stores the current scope so projections, queries, and access policies evaluate it without replaying history.
 
-| Ownership | Belongs to | Use it for |
+| Ownership | Belongs to | Typical use |
 | --- | --- | --- |
-| Owner (default) | its tenant, and the owner and space of the command that created it | data that belongs to a person or an account: an order, a cart, a saved view |
-| Tenant | its tenant, and a space if it has one | data every caller of the tenant reads: a product, a price list |
+| **Owner (default)** | Tenant + creator's owner and space | Personal or account-owned records: orders, carts, saved views |
+| **Tenant** | Tenant + optional space | Shared tenant catalog records: products, price lists |
 
-An owner's aggregate may also take its owner's id as its own, one per owner, such as a basket: its routes without an id mean the caller's own, and its owner never changes ([One aggregate per owner](../guide/ownership#one-aggregate-per-owner)).
+Owner-owned aggregates can also adopt the owner's ID as their own (one aggregate per owner, such as a shopping cart), giving users clean ID-less routes for their own record.
 
-## Who the caller is
+## Who the Caller Is {#who-the-caller-is}
 
-For each request, the host's caller resolver turns the authenticated principal into a **caller**:
+The host's caller resolver (such as CoSec) translates the authenticated principal into a **caller**:
 
-- its **tenant**; a principal without one is in the default tenant;
-- its **scope**: the owner and space it acts in;
-- its **subject**, the principal's id; none for an anonymous caller;
-- whether it may act in **another tenant or scope**, which it then names in the `Wow-Scope` header;
-- further **attributes**, its claims, such as its roles or its departments, which access policies read;
-- whether it is a **service** of the system rather than a user.
+- **Tenant** (default tenant if none), **subject** (principal ID), and **scope** (owner and space).
+- **Cross-scope capability**: whether the caller may act in another tenant or scope via the `Wow-Scope` header.
+- **Attributes (claims)**: roles, departments, or groups evaluated by custom access policies.
+- **Service flag**: distinguishes internal services from human users.
 
-The caller travels with the command to the node that decides it, through the cluster channel and the command topics, and is never recorded. What a commit keeps of it is the **operator**: the subject, the operator's own tenant, and whether it acted in another tenant or scope. Roles, attributes and personal information never enter the log.
+Callers come in two levels: **owner-level** callers (whose scope includes an owner) read and modify only their own `OWNER` aggregates; **tenant-level** callers (such as support staff, with no owner in scope) act across their tenant. Both are narrowed by space if present.
 
-Callers come in two levels. An **owner-level** caller, whose scope has an owner, reads and writes only its own aggregates. A **tenant-level** caller, whose scope has no owner, reads and writes every aggregate of its tenant, for example a member of staff who ships orders. A space the caller acts in narrows both. An aggregate that belongs to its tenant has no owner to compare, so callers of both levels read it ([Who reads it](../guide/ownership#who-reads-it)). Which actions each may perform is decided by authorization, below.
+Only minimal audit identity—the **operator** (subject, operator's own tenant, and whether they acted cross-scope)—is persisted in the log. Roles, claims, and personal profile data never enter the event log.
 
-## Identity comes from the principal
+## Identity Comes From the Principal
 
-Tenant, owner and space come from the authenticated caller, never from the path or the body of a request. The one exception is an aggregate whose id is its owner's: a caller with no owner, a member of staff say, names the aggregate by the id in the path, and that id is the owner ([Who names the id](../guide/ownership#who-names-the-id)). A route does not change with the tenant, and a client cannot claim another tenant by writing it into a URL. The only way to act elsewhere is to be a caller that is allowed to, and to say so in `Wow-Scope`. The caller stays itself there: a command it sends, on a command route or from a service route's handler, records it as the operator in its own tenant, acting elsewhere.
+Tenant, owner, and space come strictly from the authenticated principal—never from URL paths or JSON bodies (except tenant-level staff addressing a one-per-owner aggregate by path ID). Routes never vary by tenant, so a client cannot spoof another tenant in a URL.
 
-Commands that a saga sends, compensations and scheduled commands are not sent by a person. They **inherit** the scope and the operator of the root command, so an aggregate a saga creates belongs to whoever sent the first command, and the log says in whose name it was done. The `causation` of each commit says what triggered it. Admission checked the root command's authority; the kernel does not check an inherited scope against an aggregate that already exists.
+Background commands derived by **sagas**, **compensations**, and **scheduled jobs** automatically inherit the root command's scope and operator—so downstream aggregates belong to the original user and every audit trail records who initiated the chain.
 
-## Request facts
+## Request Facts {#request-facts}
 
-Admission copies a few facts about the request into the command, and the commit records them:
+Admission attaches authenticated request metadata to each command and records it on commit: the authenticated calling application (`app_id`, never spoofable by a raw header), plus client remote address and user agent on the public port. Sagas inherit portable facts like `app_id`, but not the original HTTP client IP or user agent.
 
-- the **application** the request came from, `app_id`: the caller's application, recorded only when the caller resolver authenticated it, for example the app of the scope CoSec decided the request in. Admission takes it from the caller for every command it admits, alike through a route, the service's in-process `CommandClient` (`commandClient.of(caller)`) or a command it sends to another context, and the test DSL records it the same way. A header named `app_id` never stands in for it, whoever sets it;
-- on the public port, the client's **remote address** and **user agent**;
-- any further headers the host lists.
+## Access {#access}
 
-Commands a saga sends inherit only the facts that are meant to travel, such as the application; the remote address and user agent of the first request do not.
+Commands, queries, datasets, and AI tools share one layered defense-in-depth model:
 
-## Access
+```mermaid
+flowchart LR
+    REQ[External Request] --> PUB[Public Port<br/>Gateway / CoSec Auth]
+    PUB --> ADMIT[Admission<br/>Route & Action Auth · Caller Scope]
+    ADMIT --> KERNEL[Write Kernel<br/>Scope / Access Policy Check]
+    ADMIT --> QUERY[Query Engine<br/>Auto Scope Filter · Policy · Masking]
+    QUERY --> SNAP[Snapshots & Events]
+    QUERY --> DS[Governed Datasets<br/>Access Lineage]
+    QUERY --> AI[View Engine & AI Tools<br/>Withheld Fields · 404 on Deny]
+```
 
-Access is decided at admission, by policies that commands and queries share:
+1. **Route & action authorization** (for example, CoSec on public routes): decides whether the caller must sign in and whether they may invoke a given route or command.
+2. **Read authorization**: optional service-level check deciding whether a caller's role may query a model at all.
+3. **Default scope rule**: the kernel blocks commands outside the caller's tenant/owner/space, and query admission injects those filters automatically into every query.
+4. **Custom access policies**: aggregates declaring `@Access` attributes (such as department or shared-user lists) must define an explicit access policy—nothing is granted by omission, and missing policies fail startup.
+5. **Sensitive masking & 404 stealth**: `@Sensitive` fields are masked automatically, and any unauthorized record returns `404` (never `403`) so callers cannot probe whether an ID exists.
 
-- **Route-level authorization**, such as CoSec in front of the public routes, decides whether the caller may call a route at all. Whether a caller must be signed in is decided here and by the caller resolver, which may refuse an unauthenticated request (CoSec answers 401): the scope rules below take whatever caller they are handed, an anonymous one included.
-- **Action-level authorization** decides whether the caller may perform this command on this aggregate. With CoSec, it can authorize every command as its caller.
-- **Read authorization** decides whether the caller may read a model at all, by who it is, such as a role: a read authorizer of the service's own ([Authorize reads](../operate/security#authorize-reads)).
-- **Scope, the default rule.** The kernel refuses a command on an aggregate outside the caller's scope, and query admission adds the caller's tenant and space to every query, and its owner on an aggregate of `Ownership.OWNER` ([Read models](./read-models#who-sees-what)). An aggregate that belongs to its tenant is read by every caller of its tenant and space.
-- **Access policies.** An aggregate with an access policy of the service's own is read and changed by what the policy grants, from the caller's claims and the aggregate's access attributes, in place of the scope. Nothing is granted by omission: a state that declares access attributes needs a policy, or the service does not start ([Ownership and Access](../guide/ownership#write-an-access-policy)).
+## The Internal Port {#the-internal-port}
 
-The kernel checks the scope, or the access policy, on the aggregate it holds; everything else is decided at admission, before a command reaches it.
+Every node separates external traffic from cluster traffic using two ports:
 
-## The internal port
+- **Public port**: serves the HTTP API behind your gateway/CoSec authentication layer.
+- **Internal port**: serves intra-service command forwarding, cross-service wait signals, synchronous calls (`Wow-Call`), and service-to-service reads.
 
-Each node listens on two ports. The **public port** serves the HTTP API. The **internal port** serves:
+Because wait signals complete caller waits and internal calls carry inherited scopes, **the internal port must never be exposed outside the cluster**. Network policy restricting access exclusively to platform pods is its trust boundary. Every internal request declares its origin in `Wow-Service` (a configuration guard, not a cryptographic token). Operators can restrict which commands or `DISPLAY`-level sensitive fields another service may access via configuration; `CONFIDENTIAL` values always stay masked.
 
-- the cluster channel between the nodes of one service, which forwards commands;
-- the signals that complete waits, which may come from any service of the system;
-- synchronous calls from other services, marked by the `Wow-Call` header;
-- reads from other services: the same query and state routes as the public port, for a service that reads this one as itself.
+## Go Deeper
 
-A signal completes a wait and hands its result to the caller, so whoever can send signals can fake the result of any command. The internal port is therefore never exposed outside the platform, and no public gateway forwards to it. The inside of the platform is trusted: the internal port takes no token, and a network policy that lets only the platform's own pods reach it is its boundary. Every request to it names the service it comes from in the `Wow-Service` header, the caller's `wow.service`. The header is a statement, not a credential: it catches a misconfiguration, such as a call the service is not listed for, or a forward that reached another service's node.
-
-| Request | Accepted from |
-| --- | --- |
-| A forwarded command | a node of the same service |
-| A wait signal | any service that names itself |
-| A synchronous call or a read | any service that names itself, as that service's identity (subject `service:<name>`) |
-| A read that asks for `DISPLAY` values raw (`Wow-Reveal: display`) | any service that names itself, for a read whose root is the calling service's own, unless the owner turns `wow.query.sensitivity.display-shared` off |
-
-Wow does not authenticate the service a request names. A workload that can reach a service's internal port can declare any service name and, with `Wow-Reveal`, read that service's `@Sensitive(DISPLAY)` values raw; `CONFIDENTIAL` values stay masked. Restricting who reaches the internal port is the operator's control ([`DISPLAY` values on the internal port](../operate/security#display-values-on-the-internal-port)).
-
-A synchronous call may invoke every domain command unless `wow.callers.<service>.commands` names domain commands for the calling service, and then only those. Lifecycle and system commands, such as delete or rebuild a snapshot, must be listed for the calling service explicitly, which narrows no domain command. A call carries the scope, operator and request facts of the root command it acts for, and the target takes that claim only on its internal port, from a service that names itself. A service-mode client's request carries its caller instead, with its reach and the target it names apart: the target decides it as that caller's request, as at its public port: where it may land, the aggregate's owner and space, its access policy and the command authorizer, and the public port's refusals of an operational command no authorizer decides, an internal command and a request id in the framework's namespace. Only a saga's call and a call the service makes as itself are derived commands.
+- Write ownership rules, `@Access` attributes, and custom policies: [Ownership and Access](../guide/ownership)
+- Harden public/internal ports, CoSec, and Kafka ACLs: [Secure a Deployment](../operate/security)
+- See how access policies and masking flow into analytics & AI: [From Model to Views, Analytics & AI](./views-datasets-ai)

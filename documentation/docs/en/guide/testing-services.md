@@ -6,7 +6,7 @@ outline: deep
 
 # Test a Service
 
-Domain tests check the decisions and the processors ([Test Domain Code](./testing)). A service test checks the rest: that the host builds the service from its modules and its configuration, that its routes answer, that its sagas and schedules run, and that it works on the stores it will use in production. This page tests the eShop's ordering service at three levels.
+Unit tests prove your domain logic ([Test Domain Code](./testing)), but production incidents hide in wiring, HTTP serialization, cross-service contracts, and real database queries. `wow-test-spring-boot` boots your entire service on random loopback ports with typed clients, contract-backed peer fakes, and Testcontainers support—so you verify routes, sagas, timers, real stores, and Manifest compatibility before shipping. This page tests the eShop's ordering service at three levels.
 
 | Level | Runs | Proves |
 | --- | --- | --- |
@@ -76,7 +76,13 @@ fun `an order not paid within its grace period should cancel itself`() {
 
 ## Send and read as a caller
 
-The server's typed clients send the commands of the service's api module and read its states, as a caller, with no path and no JSON in the test: `commands(caller)` is a `CommandClient` and `queries(caller)` the caller's `Queries`, both on the server's public port. `serviceCommands(serviceName, caller)` and `serviceQueries(serviceName, caller)` call the internal port as another service, under what `wow.callers.<service>` permits. They are `wow-client`'s, the client a service calls its peers with, in user mode. The caller goes as the development identity headers (`Wow-User`, `Wow-Owner`, `Wow-Roles`, `Wow-Tenant`, `Wow-App`: `UserCredential.DEVELOPMENT`), which the host reads in a development profile when the application has no `CallerResolver` and CoSec is off ([Who the caller is](./http#who-the-caller-is)), so the test starts the server in one, `dev`. The quickstart's bank service, tested so:
+The server's typed clients send commands from your api module and read states as a caller without hand-writing URL paths or JSON payloads:
+
+- **Public port:** `commands(caller)` returns a `CommandClient` and `queries(caller)` returns `Queries`, both backed by `wow-client` in user mode.
+- **Internal port:** `serviceCommands(serviceName, caller)` and `serviceQueries(serviceName, caller)` call the internal port as another service, subject to `wow.callers.<service>`.
+- **Development identity headers:** The caller travels via `Wow-User`, `Wow-Owner`, `Wow-Roles`, `Wow-Tenant`, and `Wow-App` (`UserCredential.DEVELOPMENT`), which the host accepts in a development profile (such as `dev`) when no `CallerResolver` or CoSec is active ([Who the caller is](./http#who-the-caller-is)).
+
+The quickstart's bank service, tested this way:
 
 <!-- sample: test/test-spring-boot/src/test/kotlin/me/ahoo/wow/test/server/TypedClientsTest.kt#typed-clients -->
 

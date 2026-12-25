@@ -1,93 +1,101 @@
 ---
 title: HTTP and TypeScript Clients
-description: What changes for the callers of a 9.x service, routes, headers, errors and the TypeScript packages, and how a front end moves to V10 with its service.
+description: Every breaking change across HTTP routes, headers, RFC 9457 error bodies, and TypeScript packages—plus the exact steps to migrate front ends alongside their services.
 ---
 
 # HTTP and TypeScript Clients
 
-V10 changes the routes, the headers, the errors and the client packages, and keeps no compatibility layer: every caller of a service moves with it. The order is fixed. The service's source migration produces its V10 Manifest first; the TypeScript clients are generated again from that Manifest; then the application is fixed by what the type check reports. The `wow-migrate` Skill does this part too, from its reference `http-and-clients.md`.
+V10 replaces 9.x's routes, headers, error bodies, and client packages with a single Manifest-driven HTTP contract and zero runtime compatibility shim—so every caller moves with its service in the same cut-over window. Follow a fixed order: stabilize the service's V10 Manifest first, regenerate the TypeScript clients from that Manifest, then fix every compiler and behavioral change below. The `wow-migrate` Skill automates this workflow from its `http-and-clients.md` reference.
 
 ## Routes
 
 | 9.x | V10 |
 | --- | --- |
-| `POST /<context>/[tenant/{tenantId}/][owner/{ownerId}/]<aggregate>/{id}/<action>`, with `PUT`, `PATCH` and custom actions | `POST /<context>/<aggregate>/{id}/<command>`, the command in kebab case; a creating command also without `{id}`, and every command of an aggregate whose id is its owner's (9.x `OwnerPolicy.AGGREGATE_ID`), as the caller's own; a command whose body names its aggregate (`@AggregateId`) only without `{id}`. The tenant and owner come from the caller, never the path |
+| `POST /<context>/[tenant/{tenantId}/][owner/{ownerId}/]<aggregate>/{id}/<action>` (plus `PUT`, `PATCH`, and custom actions) | `POST /<context>/<aggregate>/{id}/<command>` (kebab-case). Creation commands and owner-addressed aggregates (9.x `OwnerPolicy.AGGREGATE_ID`) also accept routes without `{id}`; commands whose body names the aggregate (`@AggregateId`) exist **only** without `{id}`. Tenant and owner come exclusively from the caller. |
 | `DELETE …/{id}`, `PUT …/{id}/recover` | `DELETE /<context>/<aggregate>/{id}`, `POST …/{id}/wow.lifecycle.restore-aggregate` |
-| `PUT …/{id}/tags` | The route of the aggregate's own command that sets its access attributes ([Tags and attribute-based access](./source#tags-and-attribute-based-access)) |
-| `…/snapshot/{single,list,paged,cursor,count,aggregation}`, their `/state` forms, `…/event/…` | `POST /<context>/<aggregate>/snapshot/query` and `…/events/query`, the operation in the body's `kind` |
-| `GET …/snapshot/schema` | `GET` on the same query route: the capability descriptor, with its `ETag` |
-| `GET …/{id}/state/{version}`, `…/state/tracing` | `GET /<context>/<aggregate>/{id}/state` with `?version=`, `?at=` or `?minVersion=`, and `…/state/trace` |
+| `PUT …/{id}/tags` | The route of the aggregate's own domain command that sets its `@Access` attributes ([Tags and attribute-based access](./source#tags-and-attribute-based-access)) |
+| `…/snapshot/{single,list,paged,cursor,count,aggregation}`, `/state` variants, `…/event/…` | `POST /<context>/<aggregate>/snapshot/query` and `…/events/query`, with the query operation in the body's `kind` |
+| `GET …/snapshot/schema` | `GET` on the same query route: returns the capability descriptor with `ETag` |
+| `GET …/{id}/state/{version}`, `…/state/tracing` | `GET /<context>/<aggregate>/{id}/state` with `?version=`, `?at=`, or `?minVersion=`, and `…/state/trace` |
 | `PUT …/{id}/snapshot` (regenerate) | `POST /<context>/<aggregate>/wow.snapshot.rebuild-snapshot` with `{"ids": [...]}` |
-| State-event resend, per-version re-dispatch | None until 10.x; a failed version is a parked entry, retried under `/wow/ops/parked` |
-| `/wow/command/send`, `/wow/command/wait` | The per-command routes |
+| State-event resend, per-version re-dispatch | Not in 10.0 (planned for 10.x); retry failed versions as parked entries under `/wow/ops/parked` |
+| `/wow/command/send`, `/wow/command/wait` | Per-command routes |
 | `/dataset/…` | `GET /wow/dataset`, `POST /wow/dataset/<context>/<dataset>/query` |
 
-Read the 9.x paths from the service's generated 9.x OpenAPI, not from its annotations. Every gateway rule, CoSec policy and API document that names a 9.x path changes with it. [HTTP API](../reference/http) lists the V10 routes.
+Audit existing 9.x paths from your service's generated 9.x OpenAPI rather than reading annotations alone. Update every API gateway route, CoSec policy, and external API doc that references a 9.x path. See [HTTP API](../reference/http) for the complete V10 route reference.
 
 ## Headers
 
 | 9.x | V10 |
 | --- | --- |
-| `Command-Wait-Stage`, `-Context`, `-Processor`, `-Function`, `Command-Wait-Tail-*` | `Wow-Wait`: a plan of hops, `accepted`, `committed`, `snapshot`, `handled([context/]Processor.function)`, joined with `>`; `snapshot` by default |
-| `Command-Wait-Timeout` | `Wow-Wait-Timeout`: `500ms`, `10s` or ISO-8601 |
+| `Command-Wait-Stage`, `-Context`, `-Processor`, `-Function`, `Command-Wait-Tail-*` | `Wow-Wait`: hop plan of `accepted`, `committed`, `snapshot`, `handled([context/]Processor.function)` joined with `>` (`snapshot` by default) |
+| `Command-Wait-Timeout` | `Wow-Wait-Timeout`: `500ms`, `10s`, or ISO-8601 duration |
 | `Command-Request-Id` | `Wow-Request-Id` |
-| `Command-Aggregate-Version` | `If-Match: "<version>"`; reads answer `ETag` |
-| `Command-Tenant-Id`, `Command-Owner-Id`, `Command-Aggregate-Id` | The caller and the route; a caller allowed to act elsewhere sends `Wow-Scope`; `Wow-Space` picks one of the caller's spaces, `CoSec-Space-Id` on a CoSec host (which lists `CoSec-Space-Id` in OpenAPI and refuses `Wow-Space`) |
-| `Command-Local-First`, `Command-Type`, `Command-Header-*` | Gone; the headers a service keeps as request facts are listed in `wow.http.request-facts` |
-| `CoSec-Request-Id`, `CoSec-Space-Id` read as aliases | Read only on a CoSec host: `CoSec-Request-Id` is the request id of a command without `Wow-Request-Id`, and `CoSec-Space-Id` is the host's space header in place of `Wow-Space` (listed in OpenAPI; `Wow-Space` is answered 400 there). Without CoSec, `Wow-Request-Id` and `Wow-Space` |
+| `Command-Aggregate-Version` | `If-Match: "<version>"`; reads return `ETag` |
+| `Command-Tenant-Id`, `Command-Owner-Id`, `Command-Aggregate-Id` | Resolved from caller and route; callers permitted to act across scopes send `Wow-Scope`. Space selection uses `Wow-Space` (or `CoSec-Space-Id` on a CoSec host, which lists `CoSec-Space-Id` in OpenAPI and refuses `Wow-Space`) |
+| `Command-Local-First`, `Command-Type`, `Command-Header-*` | Removed; headers retained as request facts are allow-listed in `wow.http.request-facts` |
+| `CoSec-Request-Id`, `CoSec-Space-Id` read as aliases | Active only on a CoSec host: `CoSec-Request-Id` acts as fallback when `Wow-Request-Id` is absent, and `CoSec-Space-Id` replaces `Wow-Space` (`Wow-Space` returns 400 on CoSec hosts). Without CoSec, use `Wow-Request-Id` and `Wow-Space` |
 
-9.x wait stages map by meaning: `SENT` is `accepted`, `PROCESSED` is `committed`, `SNAPSHOT` is `snapshot`, and `PROJECTED`, `EVENT_HANDLED` and `SAGA_HANDLED` are a `handled` hop that names the subscription.
+Wait-stage mapping by meaning: `SENT` → `accepted`, `PROCESSED` → `committed`, `SNAPSHOT` → `snapshot`, and `PROJECTED` / `EVENT_HANDLED` / `SAGA_HANDLED` → a `handled(...)` hop naming the target subscription.
 
 ## Errors
 
-A 9.x error body, `errorCode`, `errorMsg` and `bindingErrors`, is an RFC 9457 problem in V10, `application/problem+json`: `type` `urn:wow:error:<code>`, `title`, `status`, `detail`, `code`, `violations`, and the command's whole `result` once it reached its aggregate. Every code changed: the framework's are `wow.*` (`wow.aggregate.not-found`, `wow.aggregate.version-mismatch`, `wow.command.busy`), and a domain rejection is `<context>.<aggregate>.<code>`, 422 unless the service declares another status. Search the application for every 9.x code it matches, and map each ([Error Codes](../reference/error-codes)). A message a 9.x `@OnError` handler wrote over a framework error is gone too: a creation of an aggregate that already exists, which such a handler often renamed, is `wow.aggregate.exists` (409), answered before the aggregate decides.
+V10 replaces 9.x's `ErrorInfo` (`errorCode`, `errorMsg`, `bindingErrors`) with RFC 9457 problem responses (`application/problem+json`):
+
+- **Payload shape:** `type` (`urn:wow:error:<code>`), `title`, `status`, `detail`, `code`, `violations`, plus the full command `result` once the command reached its aggregate.
+- **Renamed codes:** Framework errors use `wow.*` (`wow.aggregate.not-found`, `wow.aggregate.version-mismatch`, `wow.command.busy`). Domain rejections use `<context>.<aggregate>.<code>` and return HTTP 422 unless the service declares another status.
+- **Duplicate creation:** Custom messages rewritten by a 9.x `@OnError` handler over framework errors are gone; creating an aggregate that already exists answers `wow.aggregate.exists` (409) before decide runs.
+
+Search every client codebase for hardcoded 9.x error codes and map each using [Error Codes](../reference/error-codes).
 
 ## TypeScript packages
 
 | 9.x | V10 |
 | --- | --- |
-| `@ahoo-wang/fetcher-wow`, or a 9.x `@ahoo-wang/wow-client` | `@ahoo-wang/wow-client` of the V10 version, with the peers `@ahoo-wang/fetcher` and `@ahoo-wang/fetcher-eventstream` |
-| `@ahoo-wang/fetcher-generator`, or a 9.x `wow-generator` reading `/v3/api-docs` | `@ahoo-wang/wow-generator` of the V10 version, reading the service's Manifest: `GET /wow/manifest` or its committed `manifest/baseline.json`. The OpenAPI-to-Wow path, the `fetcher-generator` command and `fetcher-generator.config.json` are gone |
-| `@ahoo-wang/fetcher-react`'s Wow hooks, or a 9.x `wow-react` | `@ahoo-wang/wow-react` of the V10 version |
-| `@ahoo-wang/fetcher-viewer` (frozen at 5.x), and `fetcher-react`'s data monitor it used | `@ahoo-wang/wow-view-engine`, rebuilt with a definition and a host |
-| The 9.x view store's routes | `@ahoo-wang/wow-view-store`'s `WowViewStore` on the V10 view store service |
+| `@ahoo-wang/fetcher-wow`, or 9.x `@ahoo-wang/wow-client` | V10 `@ahoo-wang/wow-client`, with peer dependencies `@ahoo-wang/fetcher` and `@ahoo-wang/fetcher-eventstream` |
+| `@ahoo-wang/fetcher-generator`, or 9.x `wow-generator` reading `/v3/api-docs` | V10 `@ahoo-wang/wow-generator`, reading `GET /wow/manifest` or a committed `manifest/baseline.json`. OpenAPI-to-Wow generation, the `fetcher-generator` CLI, and `fetcher-generator.config.json` are removed |
+| `@ahoo-wang/fetcher-react` Wow hooks, or 9.x `wow-react` | V10 `@ahoo-wang/wow-react` |
+| `@ahoo-wang/fetcher-viewer` (frozen at 5.x) and `fetcher-react` data monitor | `@ahoo-wang/wow-view-engine`, rebuilt around a declarative view definition and host |
+| 9.x view store routes | `@ahoo-wang/wow-view-store`'s `WowViewStore` against the V10 view store service |
 
-Keep every Wow package on one V10 minor ([Compatibility and Versions](../typescript/compatibility)). The fetcher repository's agent Skills for these packages, `fetcher-wow-cqrs` and `fetcher-openapi-generator`, became Wow's `wow-client` Skill. The `@ahoo-wang/fetcher` core packages stay in their own repository and are peers of every Wow package; no fetcher package depends on a Wow one.
+Keep all `@ahoo-wang/wow-*` packages aligned on the same V10 minor ([Compatibility and Versions](../typescript/compatibility)). The former fetcher Skills (`fetcher-wow-cqrs`, `fetcher-openapi-generator`) are consolidated into Wow's `wow-client` Skill. Core `@ahoo-wang/fetcher` packages remain in their own repository as peer dependencies and never depend on Wow packages.
 
 ## Client code
 
 | 9.x | V10 |
 | --- | --- |
-| `CommandClient.send(…)` with `commandHeaders` and `waitStrategy({ stage: CommandStage.SNAPSHOT })` | The generated `<Aggregate>CommandClient.<command>(id, body, { wait: WaitPlan.SNAPSHOT })`, or `<command>(body, { id, wait })` for a creation command |
-| `sendAndWaitStream` | The generated `…Stream` method |
-| `QueryClientFactory`, `<aggregate>QueryClientFactory` | The generated `<Aggregate>SnapshotQueryClient`, `<Aggregate>EventQueryClient` and `<Aggregate>StateClient` |
-| `pagedState`, `listState`, `singleState` | `paged`, `list`, `single`, answering whole records: read `record.state`, or project with a literal `include` |
-| `getStateById(id)` | `<Aggregate>StateClient.get(id)`, with `minVersion` after a command |
-| `EventStreamQueryClient`, records of `body[]` with `bodyType` | `EventQueryClient`: commits with `events[]` of `{ name, revision, body }`, `name` being `<context>.<aggregate>.<Event>` |
-| `@ahoo-wang/wow-client/legacy` (`Condition`) | Gone: `filter.*` from `@ahoo-wang/wow-client/dsl` |
-| `urlParams.path.{ tenantId, ownerId }`, `contextAlias` | Nothing, the caller decides them; `basePath` for a gateway prefix |
-| `toWowError`, `ErrorCodes`, `errorCode`, `bindingErrors` | `error instanceof WowProblemError`: `code`, `status`, `violations`, `retry`; `FrameworkErrorCodes` and the generated `<Context>Contract.<Aggregate>.Errors` |
-| A failed command resolving with its error code | Every command that did not succeed rejects: a rejected one with a `CommandRejectedError` (its `code`, `error`, `violations` and `result`), anything else with a `WowProblemError` |
+| `CommandClient.send(…)` with `commandHeaders` and `waitStrategy({ stage: CommandStage.SNAPSHOT })` | Generated `<Aggregate>CommandClient.<command>(id, body, { wait: WaitPlan.SNAPSHOT })`, or `<command>(body, { id, wait })` for creation commands |
+| `sendAndWaitStream` | Generated `…Stream` methods |
+| `QueryClientFactory`, `<aggregate>QueryClientFactory` | Generated `<Aggregate>SnapshotQueryClient`, `<Aggregate>EventQueryClient`, and `<Aggregate>StateClient` |
+| `pagedState`, `listState`, `singleState` | `paged`, `list`, `single` returning full records: read `record.state`, or project with a literal `include` |
+| `getStateById(id)` | `<Aggregate>StateClient.get(id)` (pass `minVersion` for read-your-writes after a command) |
+| `EventStreamQueryClient` (`body[]` with `bodyType`) | `EventQueryClient`: commits with `events[]` of `{ name, revision, body }`, where `name` is `<context>.<aggregate>.<Event>` |
+| `@ahoo-wang/wow-client/legacy` (`Condition`) | Removed: use `filter.*` from `@ahoo-wang/wow-client/dsl` |
+| `urlParams.path.{ tenantId, ownerId }`, `contextAlias` | Removed (identity comes from the caller); use `basePath` for gateway prefixes |
+| `toWowError`, `ErrorCodes`, `errorCode`, `bindingErrors` | `error instanceof WowProblemError` (`code`, `status`, `violations`, `retry`); `FrameworkErrorCodes` and generated `<Context>Contract.<Aggregate>.Errors` |
+| Failed command resolving with an error code | Every non-succeeding command rejects: aggregate rejections throw `CommandRejectedError` (`code`, `error`, `violations`, `result`); all other failures throw `WowProblemError` |
 
-[TypeScript](../typescript/) describes the V10 clients.
+See [TypeScript](../typescript/) for full client documentation.
 
 ## What changes without a type error
 
-- **Error codes** are strings the compiler cannot check: grep for each 9.x code.
-- **Exact numbers.** A `Long`, `UInt`, `BigInteger`, `ULong`, `BigDecimal` or `Number` field is a `string` in V10's types, read exactly. Code that did arithmetic on a `number` now concatenates strings unless it is fixed.
-- **Time zones.** A relative-time filter names its zone `timeZone`, where 9.x wrote `zoneId`, which is now refused as an unknown property. Without one it reads its days in UTC, where 9.x used the server's zone: pass `timeZone` where a local day was meant.
-- **Commands whose body names their aggregate.** Such a command has no route with `{id}`: a client that sent it to one gets 404, so send it to the route without `{id}`, the id in its body.
-- **Event names.** 9.x `bodyType` class names become `name` values; saved filters and screens keyed on them change.
-- **Another caller's aggregate.** A command on an aggregate of another owner or space than the caller's is answered `404 wow.aggregate.not-found`, as a read of it is and as a missing aggregate is, so the status no longer tells "not yours" from "not there". Only a creating command that names one is `403 wow.aggregate.forbidden` ([What the kernel checks](../guide/ownership#what-the-kernel-checks)). A client that showed a "not yours" message on 403 shows its "not found" one instead.
-- **Snapshot fields.** 9.x `eventId` and `snapshotTime` are gone; `firstEventTime`, `lastEventTime`, `operator` and `firstOperator` remain, and `tags` became `access`, the aggregate's access attributes.
+Audit these seven behavioral shifts manually—TypeScript compilation will not catch them:
+
+- **Error codes.** String comparisons against 9.x codes still compile; grep every hardcoded code across UI and gateway logic.
+- **Exact numbers as strings.** `Long`, `UInt`, `BigInteger`, `ULong`, `BigDecimal`, and `Number` fields serialize as `string` in V10 to preserve precision. Arithmetic like `a + b` will silently concatenate strings unless converted explicitly.
+- **Relative-time zones.** Relative-time filters rename `zoneId` to `timeZone` (`zoneId` is rejected as an unknown property). When omitted, day boundaries evaluate in UTC rather than the server's local zone—pass `timeZone` explicitly whenever local dates are intended.
+- **Commands whose body names the aggregate.** These commands have no `/{id}/` route; any manual `fetch` sending to a path with `{id}` now receives 404.
+- **Event names.** 9.x `bodyType` class names become `<context>.<aggregate>.<Event>` `name` values—update saved filters and event-timeline screens keyed on them.
+- **Another caller's aggregate.** Acting on another owner's or space's aggregate now returns `404 wow.aggregate.not-found` (matching reads and missing aggregates) rather than leaking existence via 403. Only a creation command targeting another caller's aggregate returns `403 wow.aggregate.forbidden` ([What the kernel checks](../guide/ownership#what-the-kernel-checks)).
+- **Snapshot metadata fields.** 9.x `eventId` and `snapshotTime` are removed; `firstEventTime`, `lastEventTime`, `operator`, and `firstOperator` remain, and `tags` becomes `access` (access attributes).
 
 ## Steps
 
-1. Start once the contracts of the services the application calls are stable: it is developed against them, and released in the estate's window, after the services are verified and before the traffic opens ([Front ends](./cutover#front-ends)).
-2. The service's V10 Manifest exists and passes its compatibility baseline.
-3. Replace the packages, generate the clients from the Manifest into the same directory, commit `.wow-generator.json`, and delete the 9.x generator configuration and scripts ([Generate a Client](../typescript/generate)).
-4. Run `tsc` and fix each error by the tables above, never with a cast or `any`; then the linter and the application's tests.
-5. Search for what the type check cannot see: 9.x error codes, `bodyType`, 9.x paths in fetches, gateway rules and CoSec policies, relative times without a zone or with 9.x's `zoneId`, arithmetic on exact numbers.
-6. Run the application against the V10 service, in development or staging: a command with its wait, a state read, a query, and a refusal shown to the user.
+1. **Wait for stable service contracts.** Develop front-end changes against the V10 Manifests and release them inside the estate cut-over window, after services pass verification and before traffic opens ([Front ends](./cutover#front-ends)).
+2. **Verify the V10 Manifest** exists and passes its compatibility baseline check.
+3. **Swap packages and regenerate clients** into the same output directory, commit `.wow-generator.json`, and remove 9.x generator configs and scripts ([Generate a Client](../typescript/generate)).
+4. **Fix every `tsc` error** using the tables above without casts or `any`, then run lint and application tests.
+5. **Audit silent changes:** grep for 9.x error codes, `bodyType`, raw 9.x paths in `fetch` calls, gateway rules, CoSec policies, `zoneId` / missing `timeZone`, and arithmetic on exact-number strings.
+6. **Smoke-test against the V10 service** in dev or staging: send a command with wait, read state, run a query, and verify user-facing rejection rendering.
 
-Kotlin callers of a 9.x service's routes, `wow-apiclient` and `CommandGateway`, move to the `CommandClient` and `QueryApi` clients ([Calling Other Services](../guide/calling-services)). A caller written in Java is rewritten in Kotlin over them.
+**JVM callers:** Kotlin callers using `wow-apiclient` or `CommandGateway` move to V10's `CommandClient` and `QueryApi` ([Calling Other Services](../guide/calling-services)). Java callers should be rewritten in Kotlin on top of those clients.

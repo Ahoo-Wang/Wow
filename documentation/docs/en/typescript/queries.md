@@ -5,7 +5,7 @@ description: Read an aggregate's state through a generated client, after a comma
 
 # Read and Query
 
-A generated client reads an aggregate in two ways: its state client reads one aggregate by id, and its query clients run queries over all of its snapshots or its event streams. The query DSL, `@ahoo-wang/wow-client/dsl`, builds the queries, typed with the fields the aggregate's state has. This page uses the eShop's generated ordering clients ([Generate a Client](./generate)).
+Skip hand-building search endpoints and untyped filter objects: every generated aggregate client provides typed state reads (with read-your-own-write `minVersion`), typed snapshot and event-stream queries with compile-time projection narrowing, server-clock relative dates, resumable SSE streaming, and exact 64-bit/decimal precision via `@ahoo-wang/wow-client/dsl`. This page uses the eShop's generated ordering clients ([Generate a Client](./generate)).
 
 <!-- typecheck-generated: examples/eshop/web/src/generated -->
 
@@ -196,11 +196,22 @@ const rows = await sales.list({ filter: filter.matchAll(), limit: 100 });
 console.log(rows.list.length, rows.limited);
 ```
 
-`list()` answers `{ datasets, missing? }`. A [dataset BFF](../reference/configuration#wow-bff-datasets) merges the listings of several services, and `missing` names those that gave it none: their datasets may exist, so say what is missing rather than show the list as whole. Such a listing has no version for `listTagged`. Query an entry of a BFF by `fromEntry(entry)` or `open(entry)`, on the path it lists.
+`list()` answers `{ datasets, missing? }`. A [dataset BFF](../data/insights#federated-dataset-bff) merges the listings of several services, and `missing` names those that gave it none: their datasets may exist, so show what is missing rather than presenting the list as whole. Such a listing has no version for `listTagged`. Query an entry of a BFF by `fromEntry(entry)` or `open(entry)`, on the path it lists.
 
-A dataset's rows have no Manifest types, so its client reads them as the dataset's descriptor declares them. A value of an integer field that a double holds exactly (`Number.isSafeInteger`, up to ±(2^53 − 1)) is the `number` it always was. One past that is read as its digits, a `string`, so an id past 2^53 is never another number: `'9007199254740993'`, not `9007199254740992`. One column may hold both, `42` and `'9007199254740993'`: read such a field as `number | string`, or with `BigInt(value)` when you need every value exact. A digit string you read goes back in a filter as the number it spells, and the view engine shows, sums and exports it as the number it is. A value of a decimal field, which a ClickHouse `Decimal`, `Float32` and `Float64` all are in the descriptor, is the `number` it always was where a double holds it: every float, which ClickHouse writes as its shortest text, and a decimal of up to 15 significant digits. One a double does not hold is read as its exact text in plain digits with its scale, such as `'1234567890123456.7890'`, and goes back in a filter as the number it spells. `1.50` is held, so it reads `1.5`. A chart draws such a value at the double nearest to it, while a table and its export show its digits. A client's `readsNumberExactly(path)` says whether it reads a field so; the view engine asks it, and keeps a value typed or pressed into a condition on such a field as its digits, while one a double holds stays a `number`. A field whose declared types hold both a number and a string is the one exception: it is read as `JSON.parse` reads it, so its values past 2^53 are rounded, since a digit string read from it could be either. The client reads the descriptor (`GET` on the same path) before its first query, and again whenever you call `describe`. A query whose descriptor cannot be read fails with that answer instead of reading rounded numbers. Where the descriptor route is not served (a 404 or 405 that names no error code, as from a gateway that passes on only the query), integers past 2^53 and decimals past a double are read as on earlier versions; pass on and permit the `GET` of the same path to read them exactly. Any other refusal of that `GET` fails the query. To choose the marks yourself, pass them as the third argument ([Exact numbers](./generate#exact-numbers)): `{}` reads every number as `JSON.parse` does, `{ quantity: true }` reads every `quantity` as text.
+Because datasets are registered at run time and have no Manifest types, `DatasetClient` reads the dataset's live capability descriptor (`GET` on the same path) before its first query to preserve wide integers and high-precision decimals:
 
-Any read takes `wideNumbersAsText`, for a reader that has no types of the answer, such as an assistant's tool: every number in it that a `number` does not hold is then its digits, whether a type or a descriptor names it or not. What is sent does not change.
+- **Integers:** Values within `Number.isSafeInteger` (±(2^53 − 1)) stay `number`; wider values arrive as exact digit `string`s (e.g. `'9007199254740993'`). Type such columns as `number | string` or convert with `BigInt(value)`. Passing a digit string back in a filter serializes it as a JSON number.
+- **Decimals:** Values a double represents cleanly stay `number`; wider decimals arrive as exact plain-digit strings preserving scale (e.g. `'1234567890123456.7890'`), and serialize back as numbers in filters. View Engine tables and CSV exports preserve the exact digits.
+- **Custom marks & fallback:** Pass explicit `TextNumbers` as the third argument to `datasets.dataset(context, name, marks)` (`{}` disables exact reading; `{ quantity: true }` always reads `quantity` as text). Check `readsNumberExactly(path)` to inspect a field's mode.
+
+<details>
+<summary>Descriptor fallback, mixed string/number columns & <code>wideNumbersAsText</code></summary>
+
+A field whose declared types hold both a number and a string is read as `JSON.parse` reads it (values past 2^53 are rounded because a digit string could be either). The client reads the descriptor (`GET` on the same path) before its first query and again whenever you call `describe()`. A query whose descriptor cannot be read fails with that answer instead of silently returning rounded numbers; only when the descriptor route is completely unserved (a 404 or 405 with no error code, such as a gateway forwarding only `POST`) does it fall back to plain JSON parsing—permit `GET` on the dataset path to guarantee exact numbers.
+
+Any read also accepts `wideNumbersAsText` (used by `@ahoo-wang/wow-ai-tools` and untyped readers): every number in the response outside JS `number` precision is returned as its exact digits regardless of schema or descriptor.
+
+</details>
 
 ## When a query fails
 

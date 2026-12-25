@@ -5,7 +5,7 @@ description: What Wow uses Kafka for, the topics each context owns, how to creat
 
 # Kafka
 
-Kafka carries what crosses a service's boundary: the commands other contexts send a context, the receipts that come back, and the streams it publishes for whoever reads them. Inside a service, the log is the bus and Kafka is not involved. This page explains which topics a service uses, how to create them, and how to configure the transport.
+Kafka carries only what crosses service boundaries: commands sent between contexts, receipts coming back, and published streams for downstream consumers. **Inside a service, the event log is the bus—Kafka is never on your write path, and Wow uses no Kafka consumer groups** (partition ownership and offsets stay in the service's own leases and checkpoints, so there are no consumer-group rebalance storms or separate offset resets). This page explains when Kafka is needed, topic layout, durability rules, durable command intake, and cross-context stream consumption.
 
 ## When a service needs Kafka
 

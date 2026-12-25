@@ -5,7 +5,7 @@ title: 领域模型即服务
 hero:
   name: "Wow"
   text: "领域模型即服务"
-  tagline: "只写领域模型，就得到一个能上线的系统。"
+  tagline: "用 Kotlin 写一次领域模型，自动获得事件溯源 API、读模型、强类型 TypeScript 客户端、可配置数据工作台与安全 AI 工具——全栈零漂移。"
   image:
     src: /images/logo.svg
     alt: Wow
@@ -14,10 +14,10 @@ hero:
       text: 快速开始
       link: /zh/start/quickstart
     - theme: alt
-      text: Wow 怎样工作
-      link: /zh/concepts/
+      text: 为什么选择 Wow
+      link: /zh/start/why-wow
     - theme: alt
-      text: 性能
+      text: 性能评测
       link: /zh/guide/performance
     - theme: alt
       text: GitHub
@@ -25,33 +25,33 @@ hero:
 features:
 - title: 只写领域模型
   icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>'
-  details: "命令做出决定，事件演化状态，编译器在构建期把两者绑定好：没有反射，也没有基础设施代码。"
+  details: "命令做出决定，事件演化状态，KSP 在编译期完成绑定：协程优先、零控制器样板、零运行时反射。"
   link: /zh/concepts/programming-model
-- title: 日志就是总线
+- title: 日志即总线
   icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>'
-  details: "一次追加是唯一的写。其他一切都从自己的检查点读日志，已提交的事实在途中不会丢失。"
+  details: "向 PostgreSQL 或 MongoDB 追加日志是唯一的写入。快照、Saga、投影、Kafka 事件流与 ClickHouse 均按检查点跟随，告别事务外箱与双写丢失。"
   link: /zh/concepts/event-log
-- title: 一份契约
+- title: 一份 Manifest，全栈零漂移
   icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>'
-  details: "Manifest 把服务描述一次。HTTP 路由、OpenAPI、TypeScript 客户端和视图都从它推出。"
+  details: "编译期产出的 Manifest 统一驱动 HTTP 路由、RFC 9457 错误响应、OpenAPI 3.1、CI 兼容性门禁、Helm / Dockerfile 产物与强类型 TypeScript 客户端。"
   link: /zh/concepts/contract
-- title: 读模型可重放
-  icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>'
-  details: "每个聚合的最新状态都能直接查询，每个读模型都能从日志开头重建。"
-  link: /zh/concepts/read-models
-- title: 失败是数据
-  icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6l3 7-6 11-6-11 3-7Z"/><path d="M9 3 3 10h18L15 3"/></svg>'
-  details: "一再失败的处理函数，只停放它失败的那一个聚合。不跳过任何东西，别的也不会停。"
-  link: /zh/concepts/subscriptions
-- title: PostgreSQL 或 MongoDB
-  icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>'
-  details: "两者都是一等的日志后端。Kafka 承载跨上下文的东西，ClickHouse 提供数据集。"
-  link: /zh/concepts/event-log#backends
+- title: 多跳因果等待与视图引擎
+  icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>'
+  details: "用 WaitPlan SSE 流式跟踪跨服务 Saga 进度，告别轮询；直接基于实时查询提供可配置表格、分析图表与仪表盘。"
+  link: /zh/concepts/views-datasets-ai
+- title: 受治理数据集与安全 AI 工具
+  icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>'
+  details: "租户、归属、访问策略与字段脱敏声明一次，贯穿写入、查询、ClickHouse 数据集、AI 工具与七个 Agent Skills 一致执行。"
+  link: /zh/typescript/ai-tools
+- title: 单聚合异常停放与实测性能
+  icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>'
+  details: "毒丸故障仅隔离挂起出错的那一个聚合，由 Ops 控制台统一处置；GCP C3 实测单节点持续 50k+/s，八节点触达单 PG 225k/s 上限。"
+  link: /zh/guide/performance
 ---
 
-## 你写什么，得到什么
+## 写一次业务模型，获得完整全栈能力 {#write-once-get-the-entire-stack}
 
-快速开始里银行账户的一个命令函数，基于当前状态对一次取款做出决定：
+只需用纯 Kotlin 编写领域决策——无需控制器、仓储层或 DTO 映射代码：
 
 <!-- sample: examples/quickstart/src/main/kotlin/me/ahoo/wow/example/quickstart/Account.kt#withdraw -->
 
@@ -64,7 +64,7 @@ fun onCommand(command: Withdraw): Withdrawn {
 }
 ```
 
-它的测试用同样的语言来写：给定事件，执行一条命令，期望得到事件和状态，不需要启动服务：
+无需启动服务器或数据库，直接在真实内核上毫秒级验证业务规则：
 
 <!-- sample: examples/quickstart/src/test/kotlin/me/ahoo/wow/example/quickstart/AccountSpec.kt#withdraw -->
 
@@ -80,18 +80,55 @@ fun `a withdrawal the balance does not cover is rejected`() = aggregateSpec(mode
 }
 ```
 
-不用再写代码，服务就能从这个模型得到：每条命令一个 HTTP 路由、状态读取和快照查询、一份 OpenAPI 文档、一份 Manifest（`wow-generator` 由它生成类型化的 TypeScript 客户端），以及以 `application/problem+json` 返回、带错误码的拒绝。
+无需再写一行基础设施胶水代码，你立即获得：
 
-## 从你的工作开始
+1. **HTTP 路由、RFC 9457 业务拒绝响应与内置快照查询：**
 
-| 你想 | 从这里开始 |
+```bash
+curl -X POST localhost:8080/bank/account/alice/withdraw \
+  -H 'Content-Type: application/json' -d '{"amount":150}'
+# → 409 Conflict (application/problem+json): "code":"bank.account.insufficient-balance"
+
+curl -X POST localhost:8080/bank/account/snapshot/query \
+  -H 'Content-Type: application/json' \
+  -d '{"kind":"list","filter":{"op":"gte","field":"state.balance","value":100}}'
+```
+
+2. **强类型 TypeScript 客户端与跨服务多跳因果等待（`WaitPlan`）：**
+
+```ts
+import { WaitPlan } from '@ahoo-wang/wow-client';
+import { EshopBasketContract } from './generated/basket/index.js';
+import { EshopOrderingContract } from './generated/ordering/index.js';
+
+const placed = await baskets.checkoutBasketOwn(
+  {},
+  {
+    wait: WaitPlan.of(
+      EshopBasketContract.Wait.committed(),
+      EshopBasketContract.Wait.handled('BasketCheckoutSaga.onBasketCheckedOut'),
+      EshopOrderingContract.Wait.committed(),
+    ),
+    timeout: 10_000,
+  },
+);
+```
+
+- **契约与交付：** 编译期 `manifest.json`、OpenAPI 3.1、CI 兼容性基线门禁（`checkWowManifest`）、Helm values、Kustomize YAML 与多阶段 Dockerfile。
+- **视图与 AI：** 直接驱动在线 [View Engine 数据工作台](/storybook/)（支持快照与 ClickHouse 数据集），并配套带审批机制的 [`@ahoo-wang/wow-ai-tools`](/zh/typescript/ai-tools) 适配 MCP Server 与前端智能助手。
+
+## 按角色快速进入 {#start-where-your-job-is}
+
+| 你想做什么 | 从这里开始 |
 | --- | --- |
-| 判断 Wow 是否适合你的系统 | [Wow 怎样工作](/zh/concepts/)，然后是[术语表](/zh/reference/glossary) |
-| 编写一个服务 | [快速开始](/zh/start/quickstart)，然后是[决定与演化](/zh/concepts/programming-model) |
-| 从 TypeScript 前端调用服务 | [TypeScript 客户端](/zh/typescript/) |
-| 在生产环境运行服务 | [身份、租户与访问](/zh/concepts/identity)，然后是[订阅、失败与重放](/zh/concepts/subscriptions) |
-| 分析数据 | [读模型](/zh/concepts/read-models)，然后是[工作台](/zh/data/workbench) |
+| 评估 Wow 是否适合你的系统 | [为什么选择 Wow](/zh/start/why-wow)，再看[性能评测](/zh/guide/performance) |
+| 用 Kotlin 构建业务服务 | [快速开始](/zh/start/quickstart)，再读[开发指南](/zh/guide/) |
+| 在 TypeScript 前端调用服务与搭建界面 | [TypeScript 概览](/zh/typescript/)，再看[视图引擎](/zh/typescript/view-engine/) |
+| 查询业务数据与发布受治理数据集 | [Wow 系统中的数据](/zh/data/)、[Wow Insights](/zh/data/insights) 与[数据工作台](/zh/data/workbench) |
+| 接入 AI 助手与编程 Agent | [AI 工具](/zh/typescript/ai-tools)、[用 Agent 查数据](/zh/data/agents) 与 [Agent Skills](/zh/start/skills) |
+| 在生产环境部署与运维服务 | [运行 Wow](/zh/operate/)，再看[ops 服务与控制台](/zh/operate/ops-console) |
+| 从 Wow 9.x 升级到 V10 | [从 9.x 迁移](/zh/migrate/) |
 
-## 荣誉
+## 荣誉 {#recognition}
 
 Wow 荣获 [KaiCode’26 Excellent Award](https://www.kaicode.org/2026.html)。官方结果页重点提及了项目的模块化 DDD/CQRS 设计、规范且由多位评审者参与的代码审查、基于 Testcontainers 的集成测试、强制执行的测试覆盖率阈值、Detekt 静态分析、双语文档，以及长期的 Maven Central 语义化版本发布记录。

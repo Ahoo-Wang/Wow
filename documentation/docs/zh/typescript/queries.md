@@ -5,7 +5,7 @@ description: 通过生成的客户端读取聚合的状态（在命令之后或�
 
 # 读取与查询
 
-生成的客户端以两种方式读取聚合：它的状态客户端按 ID 读取一个聚合，它的查询客户端对它所有的快照或事件流运行查询。查询 DSL `@ahoo-wang/wow-client/dsl` 构建查询，并以聚合状态的字段提供类型。本页使用 eShop 生成的 ordering 客户端（[生成客户端](./generate)）。
+无需手写查询接口或无类型的过滤对象：每个生成的聚合客户端都自带强类型状态读取（支持 `minVersion` 写后即查）、带编译期投影收窄的快照与事件流查询、服务端时钟相对时间、可断点续传的 SSE 流式列表，以及经 `@ahoo-wang/wow-client/dsl` 提供的 64 位整数与高精度小数精确读写。本页基于 eShop 生成的 ordering 客户端（[生成客户端](./generate)）。
 
 <!-- typecheck-generated: examples/eshop/web/src/generated -->
 
@@ -196,11 +196,22 @@ const rows = await sales.list({ filter: filter.matchAll(), limit: 100 });
 console.log(rows.list.length, rows.limited);
 ```
 
-`list()` 答出 `{ datasets, missing? }`。[数据集 BFF](../reference/configuration#wow-bff-datasets) 把几个服务的清单并成一份，`missing` 点名没有给出清单的服务：它们的数据集可能存在，所以要说出少了谁的，不要把这份清单当作完整的。这样的清单没有供 `listTagged` 用的版本。BFF 列出的条目用 `fromEntry(entry)` 或 `open(entry)` 查询，走它列出的路径。
+`list()` 返回 `{ datasets, missing? }`。[联邦数据集 BFF](../data/insights#federated-dataset-bff) 将多个服务的目录合并为一份，`missing` 列出未能应答的服务，以便界面提示目录不完整而非误以为数据集不存在。此类目录不含可用于 `listTagged` 的版本。查询 BFF 返回的条目时，请调用 `fromEntry(entry)` 或 `open(entry)` 沿其返回的路径请求。
 
-数据集的行没有 Manifest 类型，所以它的客户端按数据集的描述符所声明的来读。整数字段中双精度数能精确表示的值（`Number.isSafeInteger`，绝对值不超过 2^53 − 1）仍是原来的 `number`；超出的值读成它的数字文本（`string`），于是超过 2^53 的标识不会变成另一个数：是 `'9007199254740993'`，不是 `9007199254740992`。同一列可以同时有两种，`42` 与 `'9007199254740993'`：把这样的字段按 `number | string` 读，需要每个值都精确时用 `BigInt(value)`。读到的数字文本放回过滤条件时按它所写的数字发送，视图引擎也把它当作它所表示的数来显示、汇总和导出。小数字段（描述符里 ClickHouse 的 `Decimal`、`Float32`、`Float64` 都是小数）的值在 double 装得下时仍是原来的 `number`：每个浮点数（ClickHouse 写它的最短文本）和不超过 15 位有效数字的小数都是；double 装不下的读成它的精确文本，用普通数字写、保留标度，例如 `'1234567890123456.7890'`，放回过滤条件时按它所写的数字发送。`1.50` 装得下，所以读作 `1.5`。图表按最接近它的 double 来画，表格与导出照原文显示。客户端的 `readsNumberExactly(path)` 说它是否这样读某个字段；视图引擎据此让这种字段上键入或点选的条件值保留全部数字，double 装得下的仍是 `number`。唯一的例外是声明类型同时包含数字和字符串的字段：它按 `JSON.parse` 的方式读取，所以其中超过 2^53 的值会被舍入，因为从它读到的数字文本可能是二者之一。客户端在第一次查询前读一次描述符（同一路径上的 `GET`），之后每次调用 `describe` 时再读。读不到描述符的查询以该应答失败，而不是读出被舍入的数。描述符路由没有被提供时（不带任何错误码的 404 或 405，例如网关只转发查询本身），超过 2^53 的整数和 double 装不下的小数按早先版本的方式读取；转发并允许同一路径上的 `GET` 即可精确读取。对该 `GET` 的其他拒绝会使查询失败。要自己指定标记，把它们作为第三个参数传入（[精确数字](./generate#exact-numbers)）：`{}` 像 `JSON.parse` 一样读每个数，`{ quantity: true }` 把每个 `quantity` 都读成文本。
+数据集在运行时注册、不在 Manifest 中，因此 `DatasetClient` 会在首次查询前读取同一路径的实时能力描述符（`GET`），自动保护大整数与高精度小数：
 
-任何一次读取都可以带 `wideNumbersAsText`，给不知道答复类型的读者用，例如助手的工具：答复里凡是 `number` 装不下的数，不论类型或描述符有没有提到，都读成它的数字文本。发出去的内容不变。
+- **整数：** `Number.isSafeInteger` 范围内（±(2^53 − 1)）保持为 `number`；超出部分读成精确数字字符串（如 `'9007199254740993'`）。这类列可按 `number | string` 读取，或用 `BigInt(value)` 处理；把数字字符串放回过滤条件时会自动按 JSON 数字发送。
+- **小数：** 双精度能准确表示的保持 `number`；超精度小数读成保留标度的普通数字字符串（如 `'1234567890123456.7890'`），放回过滤条件时同样按数字发送，视图引擎的表格与 CSV 导出会完整保留每一位。
+- **自定义标记：** 可向 `datasets.dataset(context, name, marks)` 传入第三个参数覆盖默认策略（`{}` 按 `JSON.parse` 解析，`{ quantity: true }` 始终将 `quantity` 读为文本），或调用 `readsNumberExactly(path)` 检查字段读取模式。
+
+<details>
+<summary>描述符降级规则、数字/字符串联合列与 <code>wideNumbersAsText</code></summary>
+
+若字段声明的类型同时包含数字和字符串，客户端按普通 `JSON.parse` 读取（超过 2^53 的整数会被舍入，因为数字字符串无法区分两种类型）。客户端在首次查询前及每次调用 `describe()` 时读取同一路径的 `GET` 描述符；读取失败时直接报错而非静默返回舍入数字，仅当描述符路由完全未暴露（不带错误码的 404/405，例如网关只转发了 `POST`）时退回普通解析——放行同一路径的 `GET` 即可启用精确读取。
+
+任何读取操作还支持传入 `wideNumbersAsText`（供 `@ahoo-wang/wow-ai-tools` 等无类型调用方使用）：无论 Schema 或描述符是否声明，响应中所有超出 JS `number` 精度的数值都会原样返回为精确数字文本。
+
+</details>
 
 ## 查询失败时 {#when-a-query-fails}
 

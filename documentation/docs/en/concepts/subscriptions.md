@@ -1,113 +1,95 @@
 ---
 title: Subscriptions, Failures and Replay
-description: How projections, sagas, reactors, snapshots and sinks read the log, what happens when a handler fails, and how a read model is rebuilt.
+description: How shared log tailing, per-aggregate parking, and checkpoint-driven replay eliminate poison-pill outages and painful database migrations.
 ---
 
 # Subscriptions, Failures and Replay
 
-Everything that reacts to a commit is a subscription: the snapshots, your projections, sagas and reactors, and the sinks that publish to Kafka or write to ClickHouse. A subscription reads the log from a checkpoint it keeps itself. This page explains how subscriptions run, why a failure parks one aggregate and stops nothing else, and how a read model is rebuilt.
+In traditional message-broker architectures, a single corrupt message ("poison pill") forces an ugly choice: either halt the entire partition and block thousands of healthy customers, or dump the message to a dead-letter queue and silently lose ordering for that entity forever. Worse, adding a new read view or fixing a projection bug requires custom backfill scripts.
 
-## One handler, one subscription
+Wow's subscription runtime eliminates both failure modes. Every downstream reaction—snapshots, projections, sagas, reactors, and external sinks—reads the event log through one uniform mechanism built around **shared tailing**, **per-aggregate parking**, and **checkpoint replay**.
 
-A subscription is a name, a filter and, by default, **one** handler function. A processor class with three handlers becomes three subscriptions, named `Processor.function`, each with its own checkpoint. Only the handlers of a saga can be told to [share one ordered subscription](../guide/sagas#share-one-ordered-subscription), and with it one checkpoint. With its context, the name is the subscription's identity, `<context>.<processor.function>`: its checkpoint, its parked entries and its settings (`wow.subscriptions.[<context>.<processor.function>].*`) are kept under it, so renaming a processor or a handler makes a new subscription ([below](#renaming-and-rewinding)).
+## One Handler, One Subscription
 
-The reason is replay. If one checkpoint covered several functions and one of them failed, replaying would run the others again, and their effects would happen twice. One checkpoint per function means a replay repeats only the function that needs it. Because subscriptions share their reads of the log (below), an extra subscription costs almost nothing.
+By default, every `@Projection`, `@Reactor`, or `@Saga` handler method becomes its own subscription (`<context>.<Processor.function>`) with its own checkpoint. *(Saga handlers that must stay strictly ordered relative to each other can explicitly opt into a [shared ordered subscription](../guide/sagas#share-one-ordered-subscription).)*
 
-What follows from it: the handlers of one processor that share no subscription are independent consumers, and nothing orders two of them, for one aggregate either. The order below, one aggregate's entries in version order, holds within one subscription. After a backlog (a restart, a deployment, a handler that is slow, retries or has parked the aggregate) two handlers catch up each at its own pace, so when two handlers of a saga send commands to one target, the command derived from a later event may arrive before the one derived from an earlier event. Steps that depend on each other are derived by one handler, or by handlers that share a subscription ([Order between handlers](../guide/sagas#order-between-handlers)).
+Isolating checkpoints per handler means fixing or replaying one projection never re-runs unrelated handlers or triggers duplicate side effects—and because subscriptions share one log reader per partition, extra subscriptions add virtually zero database load.
 
-Subscriptions come only from the processors the compiler builds: `@Projection`, `@Reactor` and `@Saga` classes. There is no subscription to declare at run time.
+Each handler receives a **state event**: the committed events together with the aggregate's state right after that commit, so handlers rarely need extra database lookups.
 
-A handler sees each commit as a **state event**: the event stream of the commit and the state of the aggregate after it. A handler can take the whole stream, or one event type, in which case it is called once for each event of that type in the stream and is not called for streams that have none.
-
-## How subscriptions read the log
+## How Subscriptions Read the Log {#how-subscriptions-read-the-log}
 
 ```mermaid
 flowchart LR
-    LOG[(Partition p)] --> TAIL[One tail per partition<br/>on the partition's owner]
+    LOG[(Log Partition p)] --> TAIL[Single Shared Tail<br/>on Partition Owner]
     TAIL --> S1[wow.snapshot]
     TAIL --> S2[OrderProjection.onEvent]
     TAIL --> S3[PaymentSaga.onOrderPlaced]
-    S1 & S2 & S3 --> CP[(Checkpoints<br/>per subscription and partition)]
+    S1 & S2 & S3 --> CP[(Checkpoints<br/>per Subscription & Partition)]
 ```
 
-- **Leases.** The node that owns a partition runs every subscription over it. The same leases decide who executes commands, so the state a subscription needs is usually already in that node's memory.
-- **Shared tailing.** The owner opens one reader per partition and hands each entry to all the subscriptions of the service. A subscription that is behind first catches up by reading a range of positions, then joins the shared reader. The read load on storage does not depend on how many subscriptions there are.
-- **State with every event.** The state a handler gets is the view the kernel serialized when the version committed. When there is no such view, after a hand-over or during a replay, the runtime rebuilds it from the snapshot and the log. So a service that subscribes to a context's log must include that context's domain model. The handler gets a copy: changing it affects nobody.
-- **Parallel across aggregates.** Within a partition, one aggregate's entries are handled in version order, and different aggregates are handled in parallel. The checkpoint is the lowest position up to which every entry is done, kept per partition, so its size does not grow with the number of aggregates. The entries in flight per partition are bounded; a crash replays them, and those finished since the checkpoint was last saved (`wow.subscription.checkpoint-interval`, 1 second by default).
+- **Co-located with writes**: The node leasing a partition runs both its commands and its subscriptions, so the state view a handler needs is already in memory.
+- **Constant read load**: The owner opens **one shared tail reader per partition** and fans entries out in memory to every up-to-date subscription. Adding ten new projections does not multiply storage reads.
+- **Parallel across aggregates, ordered within one**: Within a subscription, one aggregate's events always arrive in strict version order while different aggregates run in parallel.
+- **Compact checkpoints**: Checkpoints track the lowest completed position per `(subscription, partition)`—constant size regardless of aggregate count.
 
-The only ordering guarantee is per aggregate, within one subscription. A projection that combines several aggregates must tolerate entries of different aggregates arriving in any order, for example by keeping the version of each aggregate it has applied.
+## At Least Once, and Idempotent {#at-least-once-and-idempotent}
 
-## At least once, and idempotent
+Subscriptions guarantee **at-least-once** delivery. During partition hand-overs or crashes, an entry may be delivered twice. Instead of fragile distributed locks, Wow makes redelivery safe by design:
 
-A subscription delivers each entry at least once. During a hand-over, the old and the new owner of a partition may briefly handle the same entries. Wow does not fence them off; it makes repeating safe instead:
+- **Deterministic execution & invocation keys**: Every handler call receives a deterministic execution ID (`context`, subscription, aggregate, version) and `invocationKey` (adding event index for single-event handlers) to pass straight to external idempotency APIs.
+- **Deterministic saga commands**: Every command a saga derives carries a deterministic `Request-Id` computed from its execution ID, target, and command type—so re-running a saga never double-commits downstream commands.
+- **Version-guarded projections**: Projections check the applied aggregate version before updating read tables.
 
-- Each handler call has a deterministic **execution id**: the subscription (its context and name, since a name is unique within its context alone), aggregate and version. An external call takes the context's `invocationKey` as its idempotency key: the execution id, and the event's index for a handler of each event. Its text escapes the separators a name holds (a `/` in a tenant or an id, a `:` in a subscription's name, and `%`), so two executions never share a key.
-- A command a saga sends has a request id derived from that execution id, its target and its command type, so sending it twice commits it once, whatever order the saga derives its commands in.
-- A projection writes guarded by the version it has applied.
-- A checkpoint only moves forward, and recording a failure is idempotent.
+## Failures Park One Aggregate {#failures-park-one-aggregate}
 
-A repeated entry wastes some work. It does not change the outcome.
+When a handler throws an exception, Wow **never skips the event** and **never stalls unrelated aggregates**:
 
-## Failures park one aggregate
+```mermaid
+flowchart TD
+    FAIL[Handler Fails] --> CLASS{Failure Class}
+    CLASS -->|Systemic Outage<br/>DB down / multi-aggregate| PAUSE[Pause Partition & Retry<br/>Preserve Retry Budgets]
+    CLASS -->|Backpressure<br/>429 Busy / Timeout| SLOW[Exponential Backoff + Jitter<br/>Slow Down Partition]
+    CLASS -->|Business Rejection<br/>in Saga| REJ[Route to @OnRejected<br/>Park Only if Unhandled]
+    CLASS -->|Unrecoverable| PARK[Park ONLY This Aggregate<br/>in Failure Ledger]
+    CLASS -->|Recoverable| RETRY[Retry Within Budget<br/>Default 5 Attempts]
+    RETRY -->|Exhausted| PARK
+    PARK --> OTHER[Other Aggregates Keep Flowing]
+    PARK --> AUTO[Auto-Retry with Backoff →<br/>Ops Console Retry or Skip]
+```
 
-When a handler fails, Wow does not skip the entry and does not stop the subscription. It parks the one aggregate the handler failed on.
+1. **Retry within budget**: Recoverable errors retry with backoff (5 attempts by default). Unrecoverable errors park immediately.
+2. **Park only the failed aggregate**: When retries are exhausted, Wow records `(subscription, aggregate, failed version, reason)` in the service's local **failure ledger**—next to the checkpoint—and lets the partition move on for every other aggregate.
+3. **Zero data copying**: Later events for the parked aggregate stay safely in the log; the ledger stores only one row per parked aggregate.
+4. **Recover cleanly**: Parked aggregates retry automatically on an exponential schedule, and operators can inspect, retry (replaying cleanly from the failed version), or skip them centrally from the [Ops Console](../operate/ops-console).
 
-1. The handler's call is retried within its retry budget: five attempts, with backoff, unless the handler or the configuration says otherwise.
-2. When the budget is spent, the subscription parks the aggregate: it records in the failure ledger the subscription, the aggregate, the version it stopped at and the reason. Other aggregates go on. The checkpoint moves past this aggregate's later entries without copying them anywhere.
-3. A parked aggregate is retried automatically, with backoff that doubles each time, starting at minutes. When these retries are exhausted, it waits for an operator.
-4. An operator retries or skips it. A retry reads the aggregate's stream from the log, starting at the version it stopped at, so the ledger holds one record per parked aggregate, however much was written meanwhile.
+Systemic outages (such as a downed downstream database) pause the partition without burning individual aggregates' retry budgets. Backpressure slows the partition smoothly. Business rejections from saga commands are handled as normal business outcomes via `@OnRejected`, not retried as crashes.
 
-The failure ledger lives in the storage of the service that failed, because parking must be as reliable as the checkpoint it sits beside. The ops service collects the ledgers of all services into one place and is where operators act on them.
+## Replay and Backfill {#replay-and-backfill}
 
-Not every failure is the aggregate's fault, so failures fall into three classes:
+Because the event log is permanent and checkpoints are isolated, **every read model can be rebuilt without writing migration scripts**:
 
-| Class | Example | What happens |
-| --- | --- | --- |
-| Unrecoverable | the handler declares the exception as unrecoverable | The aggregate is parked at once, without retrying. |
-| Recoverable | most exceptions | Retried within the budget, then the aggregate is parked. |
-| Systemic | the store is unavailable; a connection is refused; several different aggregates fail in a short time, other than by their handler's timeout | The whole partition pauses and keeps retrying. No aggregate uses up its budget or is parked for an outage that is not its own. |
+- **Zero-downtime side-by-side rebuild**: Deploy an updated projection under a new subscription name, let it replay from the beginning until caught up, switch reads to it, and delete the old one.
+- **Smart default start positions**:
+  - **Projections** start at the **beginning** so new read models automatically backfill full history.
+  - **Sagas & reactors on their own context's log** start at the **end** so going live never triggers side effects for past history.
+  - **Sagas & reactors on another context's published stream** use **`JOIN`** semantics—starting at the beginning when the service joins that stream for the first time, and at the end for handlers added later.
+- **Explicit naming prevents accidental resets**: A checkpoint only moves forward. Renaming a handler creates a new subscription (pin old names with `@Name` if you refactor code); to intentionally rewind, deploy under a new name with the desired start position—or bump `sink.generation` to rebuild ClickHouse/Elasticsearch sinks from scratch. Nodes log startup warnings for any orphaned checkpoints.
 
-**Backpressure is not an outage.** A command a saga sends that is refused as busy, a wait that times out, a query refused by a bulkhead: these mean the system is loaded, not broken. The subscription retries that entry with exponential backoff and jitter and slows down the partition, so the system settles under load. If the retries run out, the aggregate is parked as usual; the partition is not paused.
+*(For exact start-position overrides, MongoDB block-sequence edge cases, and Kafka partition-expansion rules, see [Projections and Reactors](../guide/projections) and [Rebuild and Replay](../operate/replay).)*
 
-**A rejection is not a failure.** When a command a saga sent is rejected, that is a business outcome. It is not retried and does not park anything. Each derived command is settled on its own, so a rejection stops none of the others. The saga handles it if it declares a handler for rejections; only a saga that declares none parks the aggregate.
+## Sinks {#sinks}
 
-## Replay and backfill
+Built-in **sinks** are standard subscriptions that replicate committed facts outside the service using the exact same checkpoints, idempotency, and parking guarantees:
 
-Because each subscription has a checkpoint, every read model can be rebuilt:
-
-- **Start a new subscription**: a handler under a new name has no checkpoint, so it starts from its start position, the beginning of the log for a projection, and builds its read model again.
-- **Rebuild the snapshots**: raising an aggregate's state revision, or a rebuild request, rewrites its snapshots from the log.
-- **Rebuild side by side**: deploy the new version of a projection under a new subscription name, let it read from the start until it has caught up, switch the reads to it, and remove the old one. A changed read model needs no migration script.
-
-A new subscription starts where its kind needs it to:
-
-- **A projection** starts at the beginning, of its own log or of another context's stream, so it fills in the history.
-- **A saga or a reactor of its own context's log** starts at the end, so going live does not send commands or effects for the past.
-- **A saga's or a reactor's handler of another context's stream** starts where its service joins the stream: at the beginning when no other subscription of the service has read that stream yet, so a service that joins later still gets what was published before; at the end when one has, so a handler added to a service that already reads the stream does not act on its history again. The Manifest writes this start as `JOIN`.
-
-A handler can declare where it starts (`@OnEvent(start = ...)`, `BEGINNING` or `END`), and `wow.subscriptions.[<context>.<processor.function>].start` overrides that, with `beginning`, `end` or an instant. Either way it applies only to a subscription that has no checkpoint yet in a partition: one that has goes on from it. The end never lies past an entry that can still commit. On MongoDB, nodes take their sequences in blocks, so while an append is in flight in a block (another node's, or one node's group commit across several aggregate types), an entry with a lower sequence than the newest can still commit. The end is then just before that lower sequence, and the subscription also handles the entries committed above it before it started.
-
-A start is about the history that existed when the subscription first read a stream, so it applies to the partitions that existed then. A partition added to a topic later holds only what was written while the subscription existed: every subscription reads it from its beginning, whatever its start. The node that sees the topic's new partitions (within `wow.kafka.topics.partition-refresh-interval`) saves the first checkpoints of all subscriptions there, all or none, before it hands its partitions over and joins again over all of them. When no node recorded the growth first—because every node was down, stopped before that save succeeded, or a newly started node joined the larger topic before any running node refreshed—the added partitions start as each start says: an `END` subscription at their end, a `JOIN` one at their beginning, since no other subscription has read them. Start the nodes before the publisher writes to the new partitions, or accept that start there.
-
-Whether another subscription has read a stream is judged partition by partition. The first checkpoints of a service's subscriptions in a partition are saved all or none, so a failed save and a restart never turn a `JOIN` subscription into a late joiner (an `END` subscription asks for a fresh end after a restart; a sink that prepares its tables or indices first saves its first checkpoint only once preparation succeeds, so a restart before then asks for a fresh end too). A handler that a rolling deployment adds while the service is still starting on a stream therefore starts at the end of the partitions already begun, and at the beginning of the others: wait until every partition has begun, or declare its `start`. A standalone MongoDB, accepted in development only, has no transactions: there such a save can stop half-way, and after a restart the `JOIN` subscriptions it left out start at the end of that partition.
-
-## Renaming and rewinding
-
-- **A renamed handler is a new subscription.** It has no checkpoint, so it starts by the rule above: a saga or a reactor at the end, so it reads nothing it missed while it was renamed, a projection at the beginning. The old name's checkpoint and parked entries stay, and nothing reads them again.
-- **To keep the position, keep the name**: pin the renamed processor or handler to its old name with `@Name`. There is no alias.
-- **Each node warns at its first start** of the checkpoints it finds under names it has no subscription of, naming them with their positions and parked entries, so a rename that was not meant to restart a subscription is caught before it matters.
-- **A new name is the only rewind.** A checkpoint only moves forward. To read a stream again from an earlier point, deploy the handler under a new name with the start you want; a saga or a reactor then sends its commands and effects again for what it reads ([The Ops Service and Console](../operate/ops-console#rename-and-rewind)). The built-in sinks take their new name from a setting: raising a ClickHouse or an Elasticsearch store's `sink.generation` starts the sink again from the beginning of the log under `<processor>@<n>` ([Rebuild the warehouse](../operate/clickhouse#rebuild-the-warehouse)).
-
-Snapshots are rebuilt the same way, from the log. [Read models](./read-models#snapshots-are-a-cache) explains when.
-
-## Sinks
-
-A sink is a subscription that copies commits out of the service:
-
-| Sink | What it writes |
+| Sink | What it feeds |
 | --- | --- |
-| Kafka | The published stream of each aggregate, for other contexts and external systems. Events are upgraded to their current revision first. |
-| ClickHouse | The warehouse: every commit of every aggregate, from which the current state and one row per event are derived. Datasets are built on it. |
-| Elasticsearch | Copies of snapshots and event streams, for full-text search. |
+| **Kafka** | Published state-event streams for other bounded contexts and external consumers (events upgraded to current revision before publishing) |
+| **ClickHouse** | The analytics warehouse (`_state` and per-event tables) powering cross-service datasets |
+| **Elasticsearch** | Full-text search copies of snapshots and event streams |
 
-Sinks follow the same rules as every subscription: checkpoints, at least once with idempotent writes, parking. Sinks that prepare destination tables or indices (ClickHouse, Elasticsearch) save no checkpoint above 0 until preparation succeeds, and refuse to recreate a destination removed under an advanced checkpoint (`SinkDestinationRemovedException`, pausing the partition while queries answer `409` `wow.query.dataset-unavailable` until `sink.generation` is raised).
+## Go Deeper
+
+- Configure retries, custom classifiers, and parking: [Failures and Retries](../guide/failures)
+- Operate parked aggregates centrally: [The Ops Service and Console](../operate/ops-console)
+- Run rebuilds and replays in production: [Rebuild and Replay](../operate/replay)

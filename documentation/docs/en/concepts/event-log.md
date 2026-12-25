@@ -1,75 +1,93 @@
 ---
 title: The Log Is the Bus
-description: Why each bounded context keeps one partitioned event log, what a position in it means, and why Wow has no event bus.
+description: Why Wow eliminates dual-write bugs and transactional outboxes by making one partitioned event log the single source of truth for every service.
 ---
 
 # The Log Is the Bus
 
-Every fact a Wow service knows is an entry in its event log. Snapshots, projections, published streams and the warehouse are all read from it. This page explains what the log is, how it is ordered, and why there is nothing else to write to.
+In traditional event-driven microservices, committing state to a database and publishing an event to a message broker are **two separate writes**. Crash between them and your database says one thing while every downstream service misses the event forever. Teams then bolt on transactional outbox tables, CDC connectors, and reconciliation jobs—adding latency, extra tables, and operational failure modes just to patch a split architecture.
 
-## Why one write
+Wow eliminates the gap at the root: **there is only one write**. Committing a command is a single atomic append to the event log. Snapshots, projections, sagas, published Kafka streams, Elasticsearch indexes, and ClickHouse datasets all read directly from that log using their own checkpoints.
 
-A system that appends an event and then publishes it to a bus writes twice. If it crashes between the two writes, the event is committed but never published, and every observer misses it for good. Outboxes and retries narrow that gap; they do not close it.
+```mermaid
+flowchart LR
+    subgraph Traditional[Traditional Dual-Write / Outbox]
+        direction TB
+        TCMD[Command] --> TDB[(DB Write)]
+        TCMD -. crash gap .-> TBUS[Message Bus]
+        TDB --> TOUT[Outbox Table] --> TRELAY[Relay / CDC] --> TBUS
+    end
+    subgraph Wow[Wow: One Atomic Write]
+        direction TB
+        WCMD[Command] --> WLOG[(Event Log<br/>Single Atomic Append)]
+        WLOG --> WSUB[Shared Log Tail<br/>Checkpoints per Subscription]
+        WSUB --> WOUT[Snapshots · Projections · Sagas · Sinks]
+    end
+```
 
-Wow closes it by having one write. Committing a command is one atomic append to the log. Everything that reacts to the change reads the log, from a checkpoint it keeps itself. If an observer crashes, it reads on from its checkpoint when it restarts. Nothing is lost between a commit and its observers, because there is nothing between them.
+## One Log per Bounded Context {#one-log-per-bounded-context}
 
-## One log per bounded context
+Each bounded context owns its own private event log. Other contexts never read or write it directly—they consume its published streams or send it commands ([Between Contexts](./cross-context)).
 
-Each bounded context has its own log, private to the services of that context. Other contexts see what it publishes, never the log itself ([Between contexts](./cross-context)).
+Each log entry is one **event stream**: all events produced by a single command, sealed with complete audit metadata:
 
-An entry of the log is one event stream: the events one command produced, with the facts around them.
-
-| Part | What it holds |
+| Field Group | What it records |
 | --- | --- |
-| Identity | the aggregate, as context, aggregate type, tenant and id; the version this commit produced |
-| Events | each event's name, revision and body, in order |
-| Request | the command id, the request id and the command type that produced the events |
-| Who | the operator the commit is recorded under, the owner and space of the aggregate after the commit, and the request facts admission allowed through |
-| Causation | the root command of the chain and the direct cause, for commands a saga sent |
-| Keys | the [reserved keys](../guide/unique-keys) the decision took and those it gave up; no query shows them |
-| Time | the commit time |
+| **Identity** | Aggregate reference (`context.aggregate/tenant/id`) and the resulting version |
+| **Events** | Ordered list of each event's logical name, revision, and payload |
+| **Request** | Command ID, idempotency request ID, and command type |
+| **Who** | Operator identity, aggregate owner and space after the commit, and authenticated request facts |
+| **Causation** | Root command ID and direct cause (for saga-derived commands) |
+| **Keys & Time** | [Reserved unique keys](../guide/unique-keys) taken or released (never exposed to queries) and commit timestamp |
 
-Beside the facts, an entry can carry transport data: what an open wait needs to be completed, and trace context. Transport data only helps delivery, and nothing correct depends on it: domain code and queries never see it, and migration and replay drop it.
+An entry may also carry ephemeral **transport metadata** (active wait context and trace context) to speed up notifications. Correctness never depends on it: domain code and queries never see it, and replay or migration drops it safely.
 
-## Versions
+## Versions and Idempotency
 
-Every aggregate has a version. Its first commit is version 1, and each commit adds exactly one. Two unique keys guard the log:
+Every aggregate starts at version `1`, incrementing by `1` on every commit. Two database unique constraints—not fragile in-memory locks—guarantee write correctness:
 
-- **(aggregate, version)**: two writers that decided on the same version cannot both commit. The second gets a conflict and decides again on the fresh state.
-- **(tenant, request id)**: the same request cannot commit twice. A retry with the same request id gets the first commit's result.
+- **`(aggregate, version)`**: Prevents split-brain and lost updates. If two writers race on the same version, only one commits; the loser receives a conflict, reloads the latest state, and decides again.
+- **`(tenant, request_id)`**: Guarantees at-most-once execution. Any retry with the same request ID returns the original commit result instead of creating duplicate effects.
 
-These two keys, not a single writer, are what make writing correct. See [Writing: admission to append](./write-path).
+## Partitions {#partitions}
 
-## Partitions
+A context's log is divided into a fixed number of partitions (64 by default; must be a power of two dividing 4,096 and stays fixed for the life of the log). An aggregate's identity—including its tenant—is hashed deterministically to a slot and mapped to a partition, producing the exact same partition on every JVM and version.
 
-A log is split into a fixed number of partitions, 64 by default. An aggregate always lands in the same partition: the aggregate's identity, tenant included, is hashed to one of 4,096 slots, and the slot to a partition. Because the hash is part of the storage format, it is the same on every JVM and every version.
+Partitions serve two roles:
 
-The number of partitions must be a power of two that divides 4,096, and it cannot change once the log is created. It is the throughput knob: commits within one partition are numbered one after another, so one partition commits about as fast as one storage round trip allows, and partitions commit in parallel.
+1. **Horizontal throughput**: Commits within a single partition are ordered sequentially, while different partitions commit fully in parallel.
+2. **Ownership unit**: Service nodes acquire leases over partitions in storage. A partition's owner handles commands for its aggregates and runs subscriptions over that partition.
 
-Partitions are also the unit of ownership. Each node of a service owns a share of them through leases kept in storage. The owner of a partition executes the commands for its aggregates and runs the subscriptions over it.
+## Positions {#positions}
 
-## Positions
+Inside each partition, entries carry a strictly increasing **position** (sequence number). Wow enforces one critical invariant:
 
-Within a partition, each entry has a position: a sequence number, increasing along the partition. **A reader of the log reads positions in order and never steps over one that may still commit.**
+> **A log reader reads positions in order and never skips past a position that might still commit.**
 
-That rule is what makes reading safe. A commit time or an auto-increment id read as it comes does not satisfy it: a transaction that took its id first can commit last, and a reader paging by id would skip it for good. The log's reader waits at such a position until the entry lands there, or the position is known to stay empty. So a reader that reads a partition from a position, and reads on from the last position it saw, misses nothing and sees the same sequence every time. Positions may skip numbers: only their order counts.
+Naive polling by timestamp or auto-increment ID violates this rule: an older transaction can commit after a newer one, causing readers to skip it permanently. Wow's log reader waits at any uncommitted gap until the entry lands or is proven empty—guaranteeing every reader sees the exact same complete sequence with zero missed commits.
 
-The only ordering guarantee is per aggregate: one aggregate's events arrive in version order. Entries of different aggregates, even in one partition, even when one caused the other, have no order a reader may rely on.
+Ordering is guaranteed **per aggregate** (in version order). Entries from different aggregates—even in the same partition—have no cross-aggregate ordering guarantee.
 
-## Backends
+## Backends {#backends}
 
-The log contract has no optional parts: a backend implements all of it, or it is not a log backend. A test kit holds every backend to the same contract.
+Every log backend implements the exact same contract, verified by the shared Store TCK:
 
-| Backend | Use |
-| --- | --- |
-| PostgreSQL | The first choice. One statement checks the version, numbers the entry and inserts it; a conflict rolls it all back and leaves no gap. |
-| MongoDB | A first-class backend. An append is one insert at a position the node took from a block it reserved; a position it took and did not write is marked empty, so positions have gaps. It needs a replica set. |
-| Memory | Tests and examples. |
+| Backend | Role | How atomic append works |
+| --- | --- | --- |
+| **PostgreSQL** | Primary choice | Single statement verifies version, assigns position, and inserts; conflicts roll back cleanly with zero position gaps |
+| **MongoDB** | First-class backend | Single insert using node-reserved sequence blocks (unwritten slots marked empty; requires a replica set) |
+| **Memory** | Tests & local demos | In-process log implementing full contract semantics |
 
-Each aggregate type has its own log table or collection, so access rights, change data capture and rebuilds work per aggregate. Partitions, positions and leases are per context and, where its logs lie in several stores (`wow.stores`), per store. Different aggregates of one context can keep their logs in different stores.
+Each aggregate type stores its log in its own table or collection, making access control, change tracking, and targeted rebuilds clean per aggregate. Different aggregates in one context can even target separate stores via `wow.stores`.
 
-## Formats
+## Formats {#formats}
 
-The log is kept forever, so its format is a contract. The format version is recorded per table, and every wire structure carries its own. Adding an optional field with a default is not a format change: old readers ignore it and new readers fill in the default. Within a major version, a new field is first read by one minor version and only written by the next, so two adjacent minor versions can run side by side during a rolling upgrade. A change old readers cannot handle waits for the next major version and its migration tool.
+Because facts live forever, Wow treats log storage and wire formats as strict long-term contracts. Format versions are recorded per table. Adding optional fields with defaults is non-breaking; within a major version, new fields follow expand-and-contract (read in minor `N`, written in minor `N+1`) so adjacent minor versions run side-by-side during rolling upgrades. Breaking storage changes happen only across major versions via the dedicated migration tool.
 
-Your own events change in a different way, through their names, revisions and upgrade functions. [Deciding and evolving](./programming-model#events-change-over-time) explains it.
+Domain event changes follow your own model lifecycle—stable names, revisions, and upcasters ([Events change over time](./programming-model#events-change-over-time)).
+
+## Go Deeper
+
+- See how commands reach the log: [Writing: Admission to Append](./write-path)
+- Choose between PostgreSQL and MongoDB: [Choose the Stores](../operate/choosing-storage)
+- Inspect exact wire and table schemas: [Wire Protocols](../reference/protocols)

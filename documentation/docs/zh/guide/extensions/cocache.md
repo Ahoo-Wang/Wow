@@ -1,17 +1,17 @@
 ---
 title: 经 CoCache 共享状态
-description: 从共享的 CoCache 缓存读取其他上下文的聚合，按生成的视图读取，由拥有它的上下文维护，无需任何声明。
+description: 通过共享双层 CoCache 缓存按生成视图读取其他上下文的聚合状态，由所属服务按版本自动维护，无需手写缓存失效逻辑。
 outline: deep
 ---
 
 # 经 CoCache 共享状态
 
-Saga、名称解析或内部计算常常要按 ID 多次读取另一个上下文的聚合。`wow-cocache` 把这些状态放在共享的 [CoCache](https://cocache.ahoo.me/) 缓存里：L1 是 Redis，每个服务各有本地 L2。
+Saga、名称解析或内部计算经常需要按 ID 高频读取其他上下文的聚合状态；直接反复调用内部 HTTP 会给对端施压，而自己搭缓存又不得不手写脆弱的失效主题与同步逻辑。`wow-cocache` 通过共享双层 [CoCache](https://cocache.ahoo.me/) 缓存（Redis L1 + 各服务本地 L2）彻底省去手写缓存失效的负担：
 
-- **拥有**聚合的上下文在自己的提交之后，按版本顺序把每个状态写进缓存。
-- 每个**读方**注入所生成视图的 `StateViewCache<V>` 直接读取。不用声明缓存，不用编写订阅，读方也不各存一份。
+- **拥有**聚合的上下文在每次事件提交后，按版本顺序自动将状态写入缓存。
+- 每个**读方**只需直接注入对应生成视图的 `StateViewCache<V>` 即可读取——无需声明缓存、无需手写订阅，也无需在每个读方各自维护副本。
 
-连不上共享 Redis 的服务，用[类型化的对端读取](../reading-state) `queries.snapshots<V>()` 读同样的视图：缓存只是这次读取的加速。属主写入其状态时，答案的滞后就是提交投递的滞后，与投影一样；属主不写入时，最多滞后十秒。滞后更久的两种情况见[寿命与本地副本](#lifetimes-and-local-copies)。
+如果某个服务无法访问共享 Redis，可直接使用[类型化的对端读取](../reading-state) `queries.snapshots<V>()` 获取同一视图——缓存本质上是该读取的加速层。当所属服务开启发布时，读取延迟仅取决于事件投递延迟（与投影一致）；未开启发布时，回源缓存的延迟最多为 10 秒。延迟更长的两种边界场景见[生命周期与本地副本](#lifetimes-and-local-copies)。
 
 ## 添加模块
 
@@ -35,11 +35,11 @@ dependencies {
 }
 ```
 
-`wow-cocache-api` 只有 `StateKey` 与 `StateViewCache`，领域模块用它们时既不会引入 CoCache，也不会引入 Redis。应用运行 CoCache 时，即 CoCache 的 starter 有后端时（`cocache.backend: redis`，配合 Spring 的 `spring.data.redis.*`；单个 JVM 用 `memory`），`wow-cocache` 自动启用。它运行在 CoCache 8 上（`cocache-core`；挂起视图就在核心模块中，没有 `cocache-coroutines`）。CoCache 的 starter 和 `cocache-redis` 要声明为 8.2.0 或更高：在 Spring Boot 4.2 上，8.1.0 及更早版本的 Redis 后端会拒绝发往 Redis Cluster 每个主节点的第一条命令。
+`wow-cocache-api` 仅包含 `StateKey` 与 `StateViewCache`，因此领域模块引入它时既不会传递 CoCache，也不会引入 Redis。当应用启用了 CoCache 后端（`cocache.backend: redis` 配合 `spring.data.redis.*`，单 JVM 下可用 `memory`）时，`wow-cocache` 会自动开启。该模块基于 CoCache 8（`cocache-core` 已内置挂起视图，无需 `cocache-coroutines`）。请将 CoCache starter 与 `cocache-redis` 声明为 8.2.0 及以上版本：在 Spring Boot 4.2 上，8.1.0 及更早版本的 Redis 后端会拒绝发往 Redis Cluster 各主节点的第一条命令。
 
 ## 读取状态
 
-读方注入属主 api 模块生成的视图 `<State>View` 的缓存，按聚合的租户与 ID 读取：
+读方注入所属服务 API 模块生成的 `<State>View` 对应的 `StateViewCache`，按租户与聚合 ID 读取：
 
 <!-- sample: fragment -->
 
@@ -57,9 +57,9 @@ class PaymentGatewaySaga(
 }
 ```
 
-缓存中没有、而属主此刻读不到（连不上、本节点没有到它的路由、超时），或缓存后端故障时，读取抛出 `StateViewUnavailableException`，并写出这些键。其他情况都不是它：读取代码中的缺陷，或属主的状态解码不成读方的视图，都原样抛出。缓存中的状态解码不成读方的视图时，改为向属主读取，缓存保留属主写入的状态及其版本。
+当缓存未命中且所属服务当前不可读（网络不可达、本节点无路由或超时），或缓存后端发生故障时，读取会抛出 `StateViewUnavailableException` 并标出对应的键。其他错误不会被包装成该异常：读方代码缺陷，或所属服务返回的状态无法解码为读方视图，都会原样抛出。若缓存中已有的条目无法解码为读方视图，则会回源向所属服务读取，缓存本身保留所属服务写入的版本与数据。
 
-是否在它上面回退由读方决定。为读方自己用途的读取（名称、描述）可以回退；决策所依据的读取不可以：它应当失败，处理函数会像任何失败一样重试，然后挂起。eShop 的支付读取它要扣款的订单，用来说明这笔扣款的内容，这是它自己的用途，所以支付从不为此等待订单服务。它只捕获不可用这一种情况（缓存在每次不可用期间只记录一次），并按订单 ID 扣款：
+是否对此异常降级由读方按业务决定：仅用于展示名称或描述的辅助读取可以降级；而影响核心决策的读取不应降级，应让异常触发订阅重试并在耗尽后停放。eShop 的支付服务读取订单只是为了填写扣款描述，因此支付流程绝不因订单服务暂时不可用而阻塞——它精确捕获 `StateViewUnavailableException`（缓存在每次故障期间仅记录一次日志），并回退为仅凭订单 ID 扣款：
 
 <!-- sample: examples/eshop/payment/payment-domain/src/main/kotlin/me/ahoo/wow/example/eshop/payment/domain/payment/PaymentGatewaySaga.kt#read-order -->
 
@@ -78,10 +78,14 @@ private suspend fun orderOf(tenantId: String, orderId: String): OrderStateView? 
 }
 ```
 
-- `get(key)` 与 `get(tenantId, id)` 返回视图；聚合不存在或已删除时返回 `null`。
-- `getAll(keys)` 返回存在的聚合的视图：读一次缓存，未命中的按租户各向属主查询一次，ID 放在一个 `IN` 里。
+- `get(key)` 与 `get(tenantId, id)` 返回视图；若聚合不存在或已删除，则返回 `null`。
+- `getAll(keys)` 批量返回已存在聚合的视图：仅执行一次缓存批量读取，未命中的键按租户合并为单次 `IN` 查询向所属服务回源。
 
-缓存的一切都由视图推导：名字是 `wow.<context>.<aggregate>`，即视图的 `@StateView` 指明的聚合；键是聚合的租户与 ID，即 `<tenantId>/<id>`，两者中的 `%` 与 `/` 按聚合 ref 的方式转义为 `%25` 与 `%2F`，所以租户 `a/b` 的 ID `c` 与租户 `a` 的 ID `b/c` 是两个键；值是视图的 JSON。属主与每个读方推导出的完全相同，所以不需要任何配置让两侧对上。需要配置的是把两份日志隔开：一个键前缀只给一份日志用。属主的两个部署各有自己的日志而共用一个 Redis 时，例如每个地域一个，或开发者自己的数据库，要各配一个 `cocache.key-prefix`，属主与它的读方相同；共用一个前缀时，两边都会因对方的提交而拒绝启动（[见下文](#after-a-restore)）。类路径上的契约 jar 列出的每个视图（`META-INF/wow/state-views.txt`，在契约旁，由生成视图的插件写入）都有一个 `StateViewCache<V>` bean；Spring 之外用 `StateViewCaches.of<V>()` 得到同一个缓存，由 CoCache 的 `CoCacheFactory` 创建：
+缓存的所有元信息都由视图自动推导，所属服务与所有读方无需任何对齐配置即可无缝协作：
+
+- **缓存名、键与值**：缓存名取自视图 `@StateView` 声明的 `wow.<context>.<aggregate>`；键为 `<tenantId>/<id>`，其中 `%` 和 `/` 与聚合 ref 保持一致地转义为 `%25` 和 `%2F`（确保租户 `a/b` + ID `c` 与租户 `a` + ID `b/c` 绝不冲突）；值为视图 JSON。
+- **共用 Redis 时隔离多份日志**：一个键前缀只对应一份事件日志。如果所属服务的两个独立部署共用同一 Redis（例如多地域部署，或开发者各自连本地库），必须为每套环境及其读方配置相同的专属 `cocache.key-prefix`；否则双方会因检测到对方的提交记录而拒绝启动（[见下文](#after-a-restore)）。
+- **Spring 与非 Spring 环境**：类路径契约 JAR 中列出的每个视图（位于契约旁的 `META-INF/wow/state-views.txt`，由视图生成插件自动产出）都会自动注册为 `StateViewCache<V>` Bean。在 Spring 之外，可通过 CoCache 的 `CoCacheFactory` 调用 `StateViewCaches.of<V>()` 获取同一缓存：
 
 <!-- sample: fragment -->
 
@@ -90,13 +94,13 @@ val caches = StateViewCaches(CoCacheFactory(runtime)) { queryApi }
 val orders: StateViewCache<OrderStateView> = caches.of()
 ```
 
-Spring 应用中，这些缓存由 CoCache starter 的 `CoCacheFactory` bean 创建，因此 CoCache 的配置作用于它们；像上面这样只基于运行时的工厂不应用任何配置。
+在 Spring 应用中，这些缓存由 CoCache starter 的 `CoCacheFactory` Bean 创建，因此会自动应用 CoCache 的全局与单缓存配置；像上面这样直接基于 `runtime` 创建的工厂则不应用外部配置。
 
-缓存中没有的视图经节点的类型化查询向属主读取：节点自己承载该聚合时在进程内读取，否则以本服务身份经 HTTP 读取属主的内部端口（[调用其他服务](../calling-services)）。从未创建过的聚合会作为不存在缓存（CoCache 的负缓存），时间不长于这样读到的状态。
+缓存未命中时，视图通过节点的类型化查询向所属服务回源：若当前节点承载该聚合则走进程内读取，否则以本服务身份通过 HTTP 访问所属服务的内部端口（[调用其他服务](../calling-services)）。从未创建过的聚合会记入 CoCache 的负缓存（absent cache），有效期不超过同类回源条目的上限。
 
-## 写入状态：属主
+## 写入状态：所属服务
 
-属主服务列出要共享状态的聚合类型：
+所属服务在配置中声明需要共享的聚合类型：
 
 ```yaml
 wow:
@@ -105,25 +109,25 @@ wow:
       - eshop-ordering.order
 ```
 
-每个列出的类型由一个独立的 sink 订阅 `wow.cocache-sink.<aggregate>` 写入，它订阅属主的状态流，与任何订阅一样记录检查点、重试和挂起（[处理失败](../failures)）：
+每个列出的聚合类型都会由专属 Sink 订阅 `wow.cocache-sink.<aggregate>` 监听其状态流并写入缓存，与其他订阅一样支持检查点、重试与停放（[处理失败](../failures)）：
 
-- 每次提交把提交后的状态按提交的版本写入，并且只覆盖更旧的版本。条目存活期间，重复投递、重放，或新属主旁的旧属主，都不会让它倒退。属主写入的条目活满 `wow.cocache.ttl`；读方回源写入的内容与驱逐留下的版本最多存活十秒（[更旧的状态被写回](#lifetimes-and-local-copies)）。
-- 删除聚合的提交写入该版本的墓碑：读起来是不存在，任何更旧的状态都撤销不了它。
-- 读方回源读取缺失的状态时持有该键在 CoCache 中的 lease，属主的写入会接管它：读到旧状态的回源永远写不回去。
-- 写入的状态与读取属主时返回的一致：每个 [`@Sensitive`](../queries#describe-what-types-cannot) 值，不论 `DISPLAY` 还是 `CONFIDENTIAL`，都替换为它的掩码，应用自定义的掩码策略同样生效；状态的 schema 没有描述的内容（封闭对象没有声明的属性，以及 JSON 种类不是 schema 所允许的值）被略去（[脱敏止步之处](../queries#where-masking-stops)）。所以在掩码相同时，属主写入的条目就是读方回源加载的条目，Redis 与本地副本里都没有原始的手机号或密钥。条目保持它写入时的掩码，直到聚合的下一次提交再次写入它，或它的寿命结束：在一个脱敏更多的版本发布之后，回源加载的是属主按现在的掩码脱敏的状态，而之前写入的条目答出的仍是先前的掩码留下的内容。
-- 脱敏后视图读不出、而存储的状态能读进视图的状态，持有被掩码略去、而视图又必需的值：Wow 的 JSON 写法与 schema 的描述不符。Sink 把掩码略去的内容放回去（被遮盖的值仍是掩码）来分辨：只有放回后能读进视图，原因才是被略去的值。读取属主时同样会略去它，所以 Sink 驱逐这个键，既不缓存存储的值，也不停放：这个键的每次读取都从属主加载，并像那次读取一样失败，绝不会以此前缓存的状态应答，在读方回源内容能存活的十秒内由驱逐的版本把它挡在外面，之后由紧随其后重新投递、再次驱逐的那次提交挡住；这个类型的其他状态照常写入。一行 WARN 日志写明视图，只写一次；掩码自己的 WARN 日志写明路径。视图读不出的其他状态像以往一样让写入失败，持有视图读不出的掩码值的状态也在其中。
+- 每次提交按聚合版本号将最新状态写入缓存，且仅覆盖更旧的版本。条目存活期间，重复投递、历史重放或滚动升级期间旧节点的延迟写入都不会使缓存回退。所属服务写入的条目有效期遵循 `wow.cocache.ttl`；读方回源填充的内容以及驱逐留下的版本屏障最多存活 10 秒（参见[旧状态被写回](#lifetimes-and-local-copies)）。
+- 删除聚合的提交会写入对应版本的墓碑（tombstone）：读取时返回 `null`，且任何更旧版本的状态都无法将其覆盖。
+- 读方回源加载缺失状态时会持有该键在 CoCache 中的租约（lease），而所属服务的写入会直接接管该租约，确保读到旧状态的回源绝不会反向覆盖新版本。
+- 写入缓存的状态与直接读取所属服务完全一致：所有 [`@Sensitive`](../queries#describe-what-types-cannot) 字段（无论 `DISPLAY` 还是 `CONFIDENTIAL`）都会经应用自定义的脱敏策略替换为掩码，状态 Schema 未声明的内容（封闭对象中的未知属性、或与 Schema 不符的 JSON 类型值）也会被剔除（[脱敏与可见性](../../reference/masking-and-visibility)、[脱敏止步之处](../queries#where-masking-stops)）。因此，所属服务写入的条目与读方回源加载的条目遵循相同的脱敏口径，Redis 和各节点本地副本中都不会残留原始手机号或密钥。条目在下次提交覆盖或过期前保留写入时的掩码；若新版本收紧了脱敏规则，回源会加载新掩码，而旧条目在失效前仍返回先前脱敏的结果。
+- 如果存储中的状态能读入视图，但脱敏裁剪后却无法解码为视图，说明被裁剪掉的字段恰好是视图必需的（即实际 JSON 与 Schema 描述不一致）。Sink 会通过放回被裁剪内容（同时保持敏感值脱敏）来识别这一原因：一旦确认是裁剪导致，且直接读取所属服务也会同样剔除该字段，Sink 会改为驱逐该键而不缓存原始值也不停放——后续读取会直接回源所属服务并复现该错误，绝不会返回过期缓存（驱逐版本在 10 秒内挡住旧值，之后紧随重投的该次提交会再次驱逐），同时不影响同类型其他聚合的正常写入。系统会为该视图记录一次 WARN 日志，脱敏侧的 WARN 日志也会指出具体路径。其他导致视图解码失败的情况（包括脱敏后的掩码值无法被视图反序列化）仍按常规失败处理。
 
-没人读的状态不付写入成本：未列出的聚合类型不写入。列出的类型必须属于本服务，且其 api 契约中有视图；否则服务不会启动，错误会指出 `wow.cocache.publish`。sink 按节点的状态掩码（`StateMasks`）遮盖状态，Wow 的 Spring Boot 宿主随查询端声明它；列出了类型却没有它的节点不会启动，与类型的 schema 无关，错误会指出 `wow.cocache.publish`。
+无人读取的状态不产生写入开销：未列在 `publish` 中的聚合类型不会被写入。列出的聚合类型必须归属当前服务且其 API 契约中存在对应视图，否则服务拒绝启动并在报错中指出 `wow.cocache.publish`。Sink 依赖节点的状态脱敏组件（`StateMasks`，由 Spring Boot 宿主随查询端注册）；若列出了发布类型却缺少该组件，无论 Schema 如何节点都会拒绝启动并指出 `wow.cocache.publish`。
 
-## 寿命与本地副本 {#lifetimes-and-local-copies}
+## 生命周期与本地副本 {#lifetimes-and-local-copies}
 
-- **状态在 Redis 中的寿命**：属主的 `wow.cocache.ttl`，作用于它写入的状态与墓碑。未设置时为一小时。CoCache 自己的缓存 `ttl` 不作用于它们。
-- **读方回源的寿命**：读方回源写入的状态，以及已删除或从未创建的聚合，最多存活十秒，它的每个本地副本随它一起到期。读方无从知道属主是否写入这个类型：属主不写入时，没有提交会替换回源写入的内容，答案最多滞后多久就由这个上限决定。CoCache 对该缓存的 `ttl`、`absent-ttl` 与 `tombstone-ttl` 可以把它缩短；设得更长时被截到十秒，服务启动时用一行 WARN 说明。因此属主写入的条目到期之后，仍在使用的聚合每十秒让属主多读一次，直到它的下一次提交。已发布的类型也会这样：读方赶在属主的 Sink 之前回源写入了某个版本，Sink 对同一版本的写入就会被拒绝，这个条目于是在十秒后结束，不论 `wow.cocache.ttl` 设为多少。
-- **更旧的状态被写回**：读方回源写入的内容或驱逐留下的版本到期之后，缓存里不再有东西写明更新的版本。这时正在追赶积压或重放的 Sink，或旧属主迟到的写入，会写入它处理到的那次提交之后的状态，读方就退回到那个状态。Sink 写入该聚合下一次更新的提交时结束，所以落后的 Sink 追平之前一直如此；最迟到这个条目的 `wow.cocache.ttl` 为止。
-- **失效消息丢失**：每次写入都会通知各个本地副本失效。节点与 Redis 断开而错过通知的副本，会继续答出先前的状态，直到它的 `local-max-age` 结束，默认五分钟。
-- **从 `wow.cocache.publish` 中去掉的类型**：属主此前写入的内容会活满属主给的寿命，其间没有任何东西替换它。嫌太久时[清空该类型](#after-a-restore)。
-- **本地副本**由各读方自己配置：`cocache.caches.[wow.<context>.<aggregate>].*`（`local-maximum-size`、`local-max-age`），详见 CoCache 的文档。CoCache 的 `cocache.defaults.cache.*` 只填补缓存自身配置与 Wow 的声明都没有设置的字段，`cocache.overrides.cache.*` 只能收紧。每个时长都要带单位（`30m`、`10s`）。
-- **默认不提前刷新**：这些缓存声明了 `refresh-window: off`。属主在每次提交后写入每个版本，提前刷新只会再读一次属主，在读方就是一次 HTTP 调用；CoCache 全局的 `cocache.defaults.cache.refresh-window` 不作用于这些缓存。`cocache.caches.[wow.<context>.<aggregate>].refresh-window` 为单个缓存开启提前刷新，它会在副本到期之前向属主读取；十秒或更长的窗口等于关闭，因为回源写入的内容活不到那么久。
+- **Redis 中的条目有效期**：所属服务写入的状态与墓碑受 `wow.cocache.ttl` 控制（默认 1 小时），不受 CoCache 自身缓存 `ttl` 影响。
+- **读方回源的有效期**：读方回源加载的状态（包括已删除或从未创建的聚合）最多存活 10 秒，其本地副本同步到期。由于读方无法判断所属服务是否发布了该类型，这一上限决定了未发布类型的最大读取滞后。可通过 CoCache 对该缓存的 `ttl`、`absent-ttl` 和 `tombstone-ttl` 进一步缩短；若配置超过 10 秒会被截断为 10 秒并在启动时记录一行 WARN。因此，所属服务写入的条目过期后，活跃聚合在下一次提交前每 10 秒会回源一次。对于已发布类型，如果读方抢在所属服务 Sink 之前回源加载了某个版本，Sink 对同一版本的写入会被跳过，该条目同样在 10 秒后到期（不受 `wow.cocache.ttl` 影响）。
+- **旧状态被写回**：当读方回源条目或驱逐版本屏障过期后，缓存不再记录最新版本号。此时若正在追赶积压或重放的 Sink（或旧节点的延迟写入）写入了较早提交的状态，读方会短暂回退到该旧状态，直到 Sink 追平并写入更新的提交，或最迟等到该条目的 `wow.cocache.ttl` 过期。
+- **失效广播丢失**：每次写入都会向各节点的本地 L2 广播失效通知。若某节点因与 Redis 断连而错过了广播，其本地副本会继续返回旧状态，直到 `local-max-age` 到期（默认 5 分钟）。
+- **从 `wow.cocache.publish` 移除的类型**：此前已写入的条目会保留至原 TTL 结束，期间不再更新。若不愿等待过期，请[清空该类型缓存](#after-a-restore)。
+- **本地副本配置**：由各读方按需调整 `cocache.caches.[wow.<context>.<aggregate>].*`（如 `local-maximum-size`、`local-max-age`），详见 CoCache 文档。`cocache.defaults.cache.*` 仅填补未显式设置的项，`cocache.overrides.cache.*` 只能收紧而不能放宽。所有时长均需携带单位（如 `30m`、`10s`）。
+- **默认关闭提前刷新**：这些缓存默认声明 `refresh-window: off`。由于所属服务会在每次提交后主动写入最新版本，提前刷新只会徒增跨服务 HTTP 回源；全局的 `cocache.defaults.cache.refresh-window` 不会影响它们。若确需为单个缓存开启提前刷新，可配置 `cocache.caches.[wow.<context>.<aggregate>].refresh-window`；窗口设为 10 秒及以上等同于关闭，因为回源条目本身不会存活那么久。
 
 ```yaml
 cocache:
@@ -136,52 +140,52 @@ cocache:
 
 ## 从缓存中删除状态 {#drop-a-state-from-the-cache}
 
-要让缓存在到期之前放弃某个状态，在任一运行该缓存的服务的节点上调用 CoCache 的 actuator 端点，键是缓存存储时的聚合租户与 ID（其中的 `%` 与 `/` 转义为 `%25` 与 `%2F`，这个 `%` 在 URL 里还要再编码一次）。只有 `management.endpoints.web.exposure.include` 列出 `cocache` 时端点才会暴露；只开放给运维。
+如需在到期前主动清除某个聚合状态，可在任意运行该缓存的服务节点上调用 CoCache 的 Actuator 端点。路径中的键采用缓存存储时的租户与聚合 ID 格式（先将 `%`、`/` 转义为 `%25`、`%2F`，在 URL 中再对 `%` 编码）。该端点仅在 `management.endpoints.web.exposure.include` 包含 `cocache` 时暴露，请仅限运维内部访问。
 
 ```bash
 curl -X DELETE "http://<node>/actuator/cocache/wow.eshop-ordering.order/<tenantId>/<id>"
 ```
 
-- **默认是 CoCache 的 `evict`，保留版本。** 所有副本都被删除，下一次读取向属主加载状态，并且在十秒之内，比被删除的版本更旧的状态不会写回。之后由那次读取加载的状态挡住更旧的状态，它存活多久就挡多久，也就是再十秒，除非属主其间又有提交。
-- **`?purge=true` 连版本一起删除**，之后任何版本都能再次写入，包括更旧的版本。它需要 `management.endpoint.cocache.allow-purge: true`，只用于必须彻底清除的内容，例如属主不再写入的键。优先使用 `evict`。
+- **默认执行 CoCache 的 `evict`（保留版本号）。** 所有副本都会被清除，下次读取将向所属服务回源；同时在 10 秒内拒绝写回比被驱逐版本更旧的状态。随后回源加载的新状态在其存活的 10 秒内继续拦截旧版本，直至所属服务产生新提交。
+- **`?purge=true` 连同版本号一并删除**，允许任意版本（含更旧版本）重新写入。该参数要求开启 `management.endpoint.cocache.allow-purge: true`，仅适用于需要彻底清理的场景（如所属服务不再发布的键）。日常操作应优先使用 `evict`。
 
-无论哪种，属主下一次提交该聚合时都会再次写入状态。状态视图是派生数据：缓存从属主重建，删除它不会丢失任何东西。
+无论采用哪种方式，所属服务的下一次提交都会重新写入最新状态。状态视图属于派生数据，可随时从所属服务重建，删除缓存不会造成数据丢失。
 
 ### 恢复之后 {#after-a-restore}
 
-把属主服务的数据库恢复到更早的时间点（[恢复数据库](../../operate/backup#restore-a-database)）会让日志回退，而 Redis 以及读方的本地 L2 副本里仍可能保留着已丢失历史写入的条目。由于 `StateViewWriter`（`putIfNewer` / `invalidateIfNewer`）和 `StateViewLoader` 都只在更旧的聚合版本之上写入状态和删除墓碑：
+当所属服务的数据库按时间点回滚恢复（[恢复数据库](../../operate/backup#restore-a-database)）时，事件日志会退回到更早时刻，而 Redis 与读方的本地 L2 副本中可能仍残留着已回滚历史写入的条目。由于 `StateViewWriter`（`putIfNewer` / `invalidateIfNewer`）和 `StateViewLoader` 都只在更旧的版本之上写入状态与墓碑：
 
-- 已丢失历史写入的条目会领先于恢复后的日志：恢复后的日志上达到或低于该缓存版本的新提交会被忽略，不会覆盖它，读方因此会继续读到已丢失的状态，直到条目到期（`wow.cocache.ttl`）或被删除。
-- 已丢失历史中的删除提交会留下更高版本的墓碑，使恢复后的日志中仍然存活的聚合被读作不存在（`null`），直到墓碑到期或被删除。
-- 普通的 `evict`（`DELETE /actuator/cocache/<cache>/<key>`）会在 Redis 中把已丢失的版本再保留十秒，其间拒绝恢复后的日志上达到或低于它的提交；恢复后清理条目时，连同版本一并删除可以立即生效。
+- 已回滚历史写入的条目版本号高于恢复后的日志：恢复后产生的版本号小于或等于缓存版本的新提交会被直接忽略，导致读方持续读到已丢失的“未来状态”，直到条目到期（`wow.cocache.ttl`）或被清除。
+- 已回滚历史中的删除提交会留下更高版本的墓碑，使恢复后依然存活的聚合被误读为不存在（`null`），直到墓碑过期或被清除。
+- 普通 `evict`（`DELETE /actuator/cocache/<cache>/<key>`）会在 Redis 中将已丢失版本号继续保留 10 秒，期间仍会挡住恢复日志中的新提交；恢复后清理缓存时应连同版本一起彻底清除。
 
-**服务遇到这样的缓存会拒绝启动。** 已发布类型的缓存在状态之外，还为日志的每个分区保存一个很小的条目 `commit:<partition>`，写明最后写到那里的是哪一次提交。属主先写它，再写它所代表的状态；它从不退回到更早的提交，也不会过期。节点在启动之前到自己的日志里查找这些提交。日志里没有其中某一次时，节点记录一条 `ERROR` 日志，写明订阅 `wow.cocache-sink.<aggregate>`、分区、那次提交以及要删除的键，然后停止。它分辨不出恢复过的日志与另一份日志：清空过的日志、重启之后的内存日志，以及同一键前缀下的第二个部署，都同样被拒绝。前两种清空即可；第三种需要自己的前缀。下列情况它说得少一些，或者什么也不说：
+**服务检测到此类残留缓存时会拒绝启动。** 对于已发布的聚合类型，缓存除状态本身外，还为每个日志分区维护一条极小的标记 `commit:<partition>`，记录写入该分区的最后一次提交。所属服务总是先写标记再写状态，且该标记只进不退、永不过期。节点启动前会到自身日志中核查这些提交记录：若日志中找不到对应提交，节点会打印 `ERROR` 日志（明确列出订阅 `wow.cocache-sink.<aggregate>`、分区号、提交标识与待删键名）并中止启动。该机制无法区分数据库回滚后的日志与其他新日志——被清空的日志、重启后的内存日志，以及共用同一键前缀的另一套部署都会触发相同的启动拒绝。前两种场景清空缓存即可；第三种场景应配置独立的键前缀。以下边界情况需要注意：
 
-- **某个分区没有这个条目**，意思是无从知道，而不是一切正常：那里从未写入过，或者只由不写这个条目的版本写入过，例如升级过程中属主的节点还没有全部升级时；也可能是 Redis 在内存吃紧时先于状态淘汰了这个条目。某个类型一个条目都没有时，一行 `INFO` 日志会说明。
-- **启动时读不到某个分区的条目**不会让节点停下，节点用 `WARN` 写明是哪个分区；除非另一个分区的条目已经显示历史丢失。节点按 `wow.subscription.read-retry` 的退避继续询问，得到答案之前，这个订阅不取这个分区的任何条目，`subscriptions` 健康项把它列在 `failing` 下。答案是历史已丢失时，只有这个分区停在那里，`remedy` 写明要清空什么，清空之前读方读到的仍是已丢失的状态；键删除之后它自行继续。
-- **读方回源写入的内容**不在检查之列；它最多存活十秒。
-- **节点运行期间丢失的提交**，例如[异步故障切换](../../operate/postgresql#failover)丢失的，不会被查出：每个分区节点只检查一次。请在新的提交替换掉已丢失提交的条目之前，像恢复之后那样停止节点并清空缓存。
-- **MongoDB 的日志恢复到分区交接的那一刻**时，可能保有分区的最后一次提交而缺少更早的一次，因为当时有两个节点同时写这个分区。条目写明的是最后一次，所以丢失的那次提交的状态不会被发现，直到它过期。
+- **分区缺少该标记**仅表示“无从判断”，不代表必然正常：可能是该分区从未写入过，或此前运行的是尚未写入标记的旧版本（例如滚动升级期间），也可能是 Redis 在内存紧张时先于状态淘汰了标记。如果整个类型没有任何标记，启动时会输出一条 `INFO` 日志提示。
+- **启动时暂时读不到某分区的标记**不会阻止节点启动（会输出 `WARN` 标出分区），除非其他分区已明确检测到历史丢失。节点会按 `wow.subscription.read-retry` 的退避策略持续重试检查，在确认前暂停消费该分区，并在 `subscriptions` 健康检查的 `failing` 列表中展示。一旦确认为历史丢失，该分区会停留在失败状态并在 `remedy` 中给出清理指引（清理前读方仍可能读到残留状态），待相关键删除后自动恢复。
+- **读方回源填充的内容**不在检查范围内，但它们最多存活 10 秒。
+- **节点运行期间丢失的提交**（例如[异步故障切换](../../operate/postgresql#failover)导致的数据回退）不会被自动发现，因为每个分区仅在启动时检查一次。请在新提交覆盖掉丢失提交的标记之前，按恢复流程停止节点并清空缓存。
+- **MongoDB 日志恢复到分区交接瞬间**时，因交接期曾有两个节点并发写入，日志可能保留了分区的最后一次提交却缺失了更早的一次。由于标记只记录最后一次提交，该丢失提交对应的缓存状态会一直保留至 TTL 过期。
 
-作为恢复流程的一部分，清空受影响的缓存：
+请将清理受影响缓存纳入数据库恢复的标准流程：
 
-- **只涉及少量已知聚合**：通过 CoCache 的 actuator 端点加 `?purge=true` 逐键清除（`DELETE /actuator/cocache/wow.<context>.<aggregate>/<tenantId>/<id>?purge=true`，需要开启 `management.endpoint.cocache.allow-purge: true`），它会从 Redis 同时删除条目及其版本，并向所有节点的本地 L2 广播失效。服务仍会拒绝启动，因为写明已丢失提交的条目还在：它分辨不出删除了哪些聚合。请清空整个类型。
-- **全库按时间点恢复**：CoCache 的 actuator 端点只支持按单个键删除 Redis 中的条目（`DELETE /actuator/cocache/<cache>` 仅清空被调用节点自身的本地 L2，不会改动 Redis）。对已恢复服务在 `wow.cocache.publish` 中列出的每个聚合类型（以及读方经 `StateViewCache` 缓存的该服务的其他聚合类型）：
-  1. 在启动已恢复服务的节点**之前**，在 Redis 中删除该缓存对应前缀 `<keyPrefix>wow.<context>.<aggregate>:*` 下的键（按 CoCache 默认前缀即 `cocache:wow.<context>.<aggregate>:*`，若配置了 `cocache.key-prefix` 或单缓存 `key-prefix` 则用对应前缀）。在服务停止期间删除这些键会同时清除缓存视图、墓碑及其版本，避免服务的 Sink 因陈旧的版本屏障丢弃新提交，也避免节点自身的本地 L2 加载陈旧条目。
-  2. 清空所有读取该缓存的节点上的本地 L2 副本（直接删除 Redis 键不会广播失效）：重启每个正在运行的读方节点，或在其上调用 `DELETE /actuator/cocache/wow.<context>.<aggregate>`。如果删除 Redis 键时已有节点（包括已恢复服务自身的节点）正在运行，同样需要重启它或在其上调用 `DELETE /actuator/cocache/wow.<context>.<aggregate>` 以清空本地 L2。
+- **仅涉及少量已知聚合**：通过 CoCache 的 Actuator 端点加 `?purge=true` 逐键清除（`DELETE /actuator/cocache/wow.<context>.<aggregate>/<tenantId>/<id>?purge=true`，需开启 `management.endpoint.cocache.allow-purge: true`），同时删除 Redis 中的条目和版本并广播失效至各节点本地 L2。注意此时服务仍会拒绝启动，因为记录已丢失提交的分区标记仍在（框架无法判断你是否已清理全部受影响聚合），需要清空整个类型。
+- **全库按时间点恢复**：CoCache 的 Actuator 端点仅支持单键删除 Redis 条目（`DELETE /actuator/cocache/<cache>` 只清本节点本地 L2，不操作 Redis）。请针对已恢复服务在 `wow.cocache.publish` 中声明的每个聚合类型（以及读方通过 `StateViewCache` 缓存的其他聚合类型）执行以下两步：
+  1. 在启动已恢复服务的节点**之前**，直接在 Redis 中删除前缀 `<keyPrefix>wow.<context>.<aggregate>:*` 下的所有键（默认前缀为 `cocache:wow.<context>.<aggregate>:*`，若配置了 `cocache.key-prefix` 或单缓存 `key-prefix` 则替换为对应前缀）。停机期间清理可同时移除视图、墓碑、版本屏障与分区标记，避免 Sink 因旧版本屏障丢弃新提交或节点 L2 加载脏数据。
+  2. 清理所有读方节点的本地 L2 副本（直接删 Redis 键不会触发失效广播）：重启正在运行的读方节点，或在其上调用 `DELETE /actuator/cocache/wow.<context>.<aggregate>`。若删除 Redis 键时已有其他节点（含已恢复服务自身节点）正在运行，同样需要重启或调用该端点清空其本地 L2。
 
-清空之后，缓存未命中会向属主加载恢复后的状态，属主的 Sink（`wow.cocache-sink.<aggregate>`）也会照常写入新的提交。
+清理完成后，缓存未命中会自动向所属服务回源加载恢复后的状态，所属服务的 Sink（`wow.cocache-sink.<aggregate>`）也会照常同步新提交。
 
 ## 受信读取
 
-缓存里是本服务身份可见的完整视图，涵盖所有租户与所有者，其 `@Sensitive` 字段与每次读取一样已被遮盖。它只供受信代码读取：Saga、消息里的名称、内部计算。不得原样返回给终端用户：用户应读取属主的路由，那里会应用用户的范围。
+缓存中保存的是以服务身份可见的完整视图，覆盖所有租户与所有者，其中 `@Sensitive` 字段已按标准规则脱敏。它仅面向受信的内部代码（如 Saga、消息拼接、内部计算），**严禁原样返回给终端用户**——终端用户必须访问所属服务的公开路由，由路由强制执行用户级访问范围。
 
-需要原始敏感值的处理器不能从缓存获取它，缓存里只有掩码。
+需要获取原始敏感值的处理器不能从缓存读取，缓存中只存放脱敏后的值。
 
-缓存不是做决策的地方。命令只根据本聚合的状态决策；需要与另一个聚合保持一致的检查属于那个聚合，由它拒绝无法接受的命令（[拒绝](../rejections)）。
+缓存也不应用于做出强一致业务决策。命令只应基于当前聚合自身状态进行决策；需要与另一聚合保持强一致的约束应交由目标聚合自己校验，并在不满足条件时拒绝命令（[拒绝](../rejections)）。
 
 ## 代价
 
-- 属主与读方共用一个 Redis。缓存的名字、键和值（视图的 JSON）是服务之间的契约。视图的兼容性就是契约的兼容性：属主新增字段不会破坏任何读方，其余由兼容性闸门检查（[Manifest 与兼容性](../manifest)）。
-- 每个共享的状态，属主每次提交多两次 Redis 写入，其中一次是写明这次提交的小条目。CoCache 把两次写入都通知读取这个缓存的每个节点。分区中更晚的提交已先写明时，较早的条目被拒绝，这会计入 `cocache.versioned.stale`，但并没有出错。
-- 缓存由 CoCache 自己的指标与健康检查报告（[可观测性](../../operate/observability)）。
+- 所属服务与所有读方共享同一套 Redis。缓存名、键格式与视图 JSON 共同构成服务间契约，视图兼容性即契约兼容性：所属服务新增字段不会破坏读方，其余变更由兼容性闸门把关（[Manifest 与兼容性](../manifest)）。
+- 对每个共享聚合，所属服务每次提交会产生两次 Redis 写入（含一次记录提交位置的轻量分区标记），CoCache 会将写入广播给所有读方节点。当分区内更晚的提交抢先写入标记时，较早条目的写入会被拒绝并计入 `cocache.versioned.stale` 指标，属于正常现象而非故障。
+- 缓存的监控指标与健康状态由 CoCache 自身暴露（[可观测性](../../operate/observability)）。

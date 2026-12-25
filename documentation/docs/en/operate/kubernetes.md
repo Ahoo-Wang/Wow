@@ -6,6 +6,13 @@ outline: deep
 
 # Kubernetes
 
+::: tip 4-step Golden Path on Kubernetes (no Operator, no ZooKeeper, no consumer groups)
+1. **Generate contract-derived values & Dockerfile:** `./gradlew :<server>:generateWowHelmValues :<server>:generateWowDockerfile` — emits service name, peer contracts, ports, and a non-root JDK 25 Dockerfile directly from your Manifest.
+2. **Add your environment `values.yaml`:** image, replicas, store Secret (`envFrom`), Kafka bootstrap servers, and `networkPolicy.public` gateway selector.
+3. **Install or upgrade with the official OCI chart:** `helm upgrade --install <release> oci://ghcr.io/ahoo-wang/wow-service --version <wow-version> -f build/wow/helm/values.yaml -f deploy/<service>/values.yaml --wait` (or render a plain Kustomize base via `generateWowKubernetes`).
+4. **Built-in production guardrails included out of the box:** auto-derived `terminationGracePeriodSeconds` (170 s default), non-root `readOnlyRootFilesystem`, strict `NetworkPolicy` isolation (plus CoSec `onlyGateway` validation), `PodDisruptionBudget`, Actuator probes, and optional HPA/KEDA/ServiceMonitor.
+:::
+
 A Wow service runs on Kubernetes as a Deployment: its pods are the service's nodes, they find each other through the service's database, and other services reach them through a headless Service. Nothing else is needed: no operator, no ZooKeeper, no Kafka consumer group. Wow's Helm chart, `wow-service`, renders those objects for one service, and is released with Wow at Wow's version. A platform installs it once per service. This page installs the eShop's ordering service with it; [Deployment Model](./topology) explains the ideas behind it.
 
 ## Install a service
