@@ -15,8 +15,13 @@ package me.ahoo.wow.runtime.timer
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.ScheduleJobs
+import me.ahoo.wow.kernel.schedule.ScheduleJobModel
+import me.ahoo.wow.kernel.schedule.UnknownScheduleJobException
+import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.spi.RepeatedWarnings
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
@@ -34,6 +39,22 @@ internal class UnknownJobTickException(
     val decidedHere: Boolean,
     message: String,
 ) : IllegalStateException(message)
+
+/**
+ * The unknown-job failure [command] met when this settlement says the node that decided a job tick does not declare
+ * the job (FAILED with [FrameworkCodes.SCHEDULE_JOB_INVALID], #10420). Never matches REJECTED or UNKNOWN.
+ */
+internal fun Settlement.unknownJobOf(command: Command<*>): UnknownJobTickException? =
+    committed.error
+        ?.takeIf {
+            committed.status == CommandResult.Status.FAILED &&
+                it.code == FrameworkCodes.SCHEDULE_JOB_INVALID
+        }
+        ?.let { error ->
+            val local = cause as? UnknownScheduleJobException
+            val job = local?.job ?: ScheduleJobModel.jobOf(command.ref.id)
+            UnknownJobTickException(command.ref, job, decidedHere = local != null, message = error.message)
+        }
 
 /**
  * Retries ticks whose job this node does not declare ([UnknownJobTickException], #10420): keeps the slot PENDING after
@@ -65,9 +86,10 @@ internal class UnknownJobTicks(private val runner: TimerRunner) {
         val backoff = runner.options.retry.backoff(tries)
         warnings.due(unknown.job)?.let { held ->
             val since = if (held > 0) " ($held more retried so since the last line)" else ""
+            val where = if (unknown.decidedHere) "on this node" else "on the node that decided its tick"
             logger.warn {
-                "Job ${runner.context}.${unknown.job} is not declared on this node; keeping its tick timer pending " +
-                    "and retrying in $backoff$since."
+                "Job ${runner.context}.${unknown.job} is not declared $where; keeping its tick timer pending and " +
+                    "retrying in $backoff$since."
             }
         }
         val next = claimed.copyWith(

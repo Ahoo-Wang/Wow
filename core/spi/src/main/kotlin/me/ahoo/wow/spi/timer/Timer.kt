@@ -50,8 +50,9 @@ import me.ahoo.wow.spi.log.Partitioner
  *   target never decides it before then; it moves only with the slot.
  * - [expireFrom] is the due time from which `wow.timers.expires-after` judges the current slot late when it differs
  *   from [dueAt], null otherwise: set when a node cannot read the timer's rule and retries or parks the slot before
- *   sending it, so a reading owner or an operator's retry still expires an overdue slot instead of losing its age to
- *   the retry's [dueAt] (#8201), while a send-failure retry leaves it null and judges expiry from [dueAt].
+ *   sending it (#8201), or when a tick of an undeclared non-sharded job is retried without parking (#10420), so a
+ *   reading owner or an operator's retry still expires an overdue slot instead of losing its age to the retry's
+ *   [dueAt], while an ordinary send-failure retry leaves it null and judges expiry from [dueAt].
  * - [partition] is the partition of the [owner] among its context's log partitions: the owner of that
  *   partition writes the timer from the owner's events and fires it, and a sharded store shards the timers by it, so
  *   the due read and every read or write by owner reach one shard. The command reaches a [target] owned elsewhere

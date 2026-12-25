@@ -540,8 +540,8 @@ class ScheduleJobsNodeTest {
         first.start()
         first.send(ref, EnableJob(EVERY_SECOND_TENANT.name)).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         eventually { ticks.any { it.tenantId == "acme" && it.job == EVERY_SECOND_TENANT.name } }
-        val beforeRollback = ticks.last().slot
         first.stop()
+        val beforeRollback = ticks.last().slot
 
         // Roll back to a node without the job and let several retry rounds pass (well past maxAttempts = 2).
         val rolledBack = node("rolled-back", backends, emptyList(), timers = fastTimers).also { it.start() }
@@ -554,7 +554,7 @@ class ScheduleJobsNodeTest {
         health.readiness().status.assert().isEqualTo(HealthStatus.UP)
         health.liveness().status.assert().isEqualTo(HealthStatus.UP)
         delay(500.milliseconds)
-        rolledBack.tickTimer(ref)?.status.assert().isEqualTo(TimerStatus.PENDING)
+        eventually { rolledBack.tickTimer(ref)?.status == TimerStatus.PENDING }
         stores.log.read(ref).toList().flatMap { it.events }.map { it.name }.assert()
             .doesNotContain(ScheduleJobs.JOB_DISABLED)
         stores.ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), ref).assert().isNull()

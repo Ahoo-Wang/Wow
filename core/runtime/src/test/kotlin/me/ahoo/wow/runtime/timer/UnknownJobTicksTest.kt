@@ -16,17 +16,26 @@ package me.ahoo.wow.runtime.timer
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.FunctionInfo
+import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.api.schedule.ScheduleContext
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.api.schedule.TickJob
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryTimerStore
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
+import me.ahoo.wow.kernel.schedule.UnknownScheduleJobException
 import me.ahoo.wow.runtime.node.TriggerStatus
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerOutcomes
@@ -156,10 +165,9 @@ class UnknownJobTicksTest {
         // Job returns at t=9s: coalesces to slot 9 with 8 slots skipped, and clears health.
         mode.set("ok")
         clock.advance(1.seconds)
-        eventually { sent.size == 1 }
+        eventually { sent.size == 1 && runner.unknownJobNames().isEmpty() }
         sent.single().slot.assert().isEqualTo(9L)
         sent.single().skipped.assert().isEqualTo(8L)
-        runner.unknownJobNames().assert().isEmpty()
     }
 
     @Test
@@ -261,8 +269,10 @@ class UnknownJobTicksTest {
         store.put(tickTimer(raced, ScheduleRule.Cron("* * * * * *"), due = clock.millis() + 1_000L))
         loseRacedSettle.set(true)
         clock.advance(1.seconds)
-        eventually { store.find(raced, ScheduleJobs.TICK_KEY)?.status == TimerStatus.CANCELLED }
-        runner.unknownJobNames().assert().doesNotContain("raced")
+        eventually {
+            store.find(raced, ScheduleJobs.TICK_KEY)?.status == TimerStatus.CANCELLED &&
+                "raced" !in runner.unknownJobNames()
+        }
 
         // Partition hand-off drops all unknown-job entries of that partition.
         val handoff = ScheduleJobModel.refOf(SHOP, "handoff", "acme")
@@ -291,6 +301,47 @@ class UnknownJobTicksTest {
             ledger.parked(runner.parkedSubscription, ref).assert().isNull()
             runner.unknownJobNames().assert().isEmpty()
         }
+
+    @Test
+    fun `unknownJobOf distinguishes local vs forwarded failures and ignores rejected, unknown, and other error codes`() {
+        val ref = ScheduleJobModel.refOf(SHOP, "report", "acme")
+        val command = Command("c-1", "r-1", ref, TickJob())
+        val fn = FunctionInfo(FunctionKind.COMMAND, SHOP, ScheduleJobs.AGGREGATE, "TickJob")
+        fun settlement(status: CommandResult.Status, code: String, cause: Throwable? = null): Settlement = Settlement(
+            committed = CommandResult(
+                commandId = command.id,
+                requestId = command.requestId,
+                correlationId = command.id,
+                ref = ref,
+                hop = Hop.committed(SHOP),
+                function = fn,
+                status = status,
+                error = ErrorInfo(code, "No job report in $SHOP."),
+                signalTime = 1L,
+            ),
+            cause = cause,
+        )
+
+        val localCause = UnknownScheduleJobException(ref, "report")
+        val local = settlement(CommandResult.Status.FAILED, FrameworkCodes.SCHEDULE_JOB_INVALID, localCause)
+            .unknownJobOf(command)
+        local.assert().isNotNull()
+        local!!.decidedHere.assert().isTrue()
+        local.job.assert().isEqualTo("report")
+
+        val forwarded = settlement(CommandResult.Status.FAILED, FrameworkCodes.SCHEDULE_JOB_INVALID)
+            .unknownJobOf(command)
+        forwarded.assert().isNotNull()
+        forwarded!!.decidedHere.assert().isFalse()
+        forwarded.job.assert().isEqualTo("report")
+
+        settlement(CommandResult.Status.REJECTED, FrameworkCodes.SCHEDULE_JOB_INVALID).unknownJobOf(command)
+            .assert().isNull()
+        settlement(CommandResult.Status.UNKNOWN, FrameworkCodes.SCHEDULE_JOB_INVALID).unknownJobOf(command)
+            .assert().isNull()
+        settlement(CommandResult.Status.FAILED, FrameworkCodes.COMMAND_FAILED).unknownJobOf(command)
+            .assert().isNull()
+    }
 
     private fun at(iso: String): Long = Instant.parse(iso).toEpochMilli()
 }

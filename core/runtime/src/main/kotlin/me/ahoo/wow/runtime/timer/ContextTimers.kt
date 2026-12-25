@@ -35,7 +35,6 @@ import me.ahoo.wow.runtime.node.TriggeredCommand
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.busyOf
-import me.ahoo.wow.runtime.wait.unknownJobOf
 import me.ahoo.wow.spi.json.BodyAggregateIds
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.observation.Observer
@@ -257,18 +256,7 @@ internal class ContextTimerFirer(
         settlement: Settlement,
     ): TimerFireResult? {
         val retryable = settlement.busyOf(command) ?: settlement.unknownJobOf(command) ?: return null
-        val code = if (retryable is UnknownJobTickException) {
-            FrameworkCodes.SCHEDULE_JOB_INVALID
-        } else {
-            FrameworkCodes.COMMAND_FAILED
-        }
-        return failedResult(
-            command,
-            timer,
-            settlement,
-            settlement.committed.error ?: ErrorInfo(code, retryable.message ?: "Busy"),
-            retryable,
-        )
+        return failedResult(command, timer, settlement, checkNotNull(settlement.committed.error), retryable)
     }
 
     private fun failedResult(

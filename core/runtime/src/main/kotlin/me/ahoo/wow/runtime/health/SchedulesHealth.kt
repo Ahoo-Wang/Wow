@@ -23,9 +23,7 @@ import me.ahoo.wow.runtime.node.ServiceNode
 internal object SchedulesHealth {
     fun of(node: ServiceNode): ComponentHealth {
         val unknown = node.contexts.values
-            .flatMap { context ->
-                (context.logGroups.mapNotNull { it.timers?.runner } + listOfNotNull(context.timers?.runner)).distinct()
-            }
+            .flatMap { context -> context.logGroups.mapNotNull { it.timers?.runner } }
             .flatMapTo(sortedSetOf()) { runner ->
                 runner.unknownJobNames().map { job -> "${runner.context}.$job" }
             }
