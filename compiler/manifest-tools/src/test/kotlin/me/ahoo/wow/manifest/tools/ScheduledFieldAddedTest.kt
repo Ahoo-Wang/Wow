@@ -58,6 +58,8 @@ class ScheduledFieldAddedTest {
 
     data class PlainAfter(val id: String, val note: String? = null)
 
+    data class DefaultedAfter(val id: String, val priority: Int = 0)
+
     data class ComputedAfter(val id: String) {
         @Suppress("unused")
         val label: String get() = id
@@ -366,9 +368,38 @@ class ScheduledFieldAddedTest {
             ManifestTools.checkCompatibility(breakingBaseline, breakingCurrent, checkReport, owner)
         }.message.assert().contains("command removed", "Warnings:\n  - $expected")
 
+        // A breaking scheduled field already listed under breaking is not duplicated under Warnings:.
+        val breakingFieldCurrent = File(directory, "build/breaking-field-manifest.json")
+        ManifestJson.write(built(DefaultedAfter::class.java), breakingFieldCurrent)
+        val breakingFieldMessage = assertThrows<IllegalStateException> {
+            ManifestTools.checkCompatibility(baseline, breakingFieldCurrent, checkReport, owner)
+        }.message!!
+        breakingFieldMessage.assert().contains(TIMERS_LEAVE_OUT).doesNotContain("Warnings:")
+
         ManifestTools.recordBaseline(current, baseline, false, recordReport, owner, warn = { warnings += it })
         warnings.assert().containsExactly(expected)
         recordReport.readText().assert().contains("ADDITIVE $expected")
         ManifestTools.checkCompatibility(baseline, current, checkReport, owner).assert().isZero()
+    }
+
+    @Test
+    fun `renaming a scheduled command with an alias while adding a field still warns via current schedules`() {
+        val renamedAfter = built(PlainAfter::class.java).copyWith(
+            contexts = built(PlainAfter::class.java).contexts.map { ctx ->
+                ctx.copyWith(
+                    aggregates = ctx.aggregates.map { agg ->
+                        agg.copyWith(
+                            commands = agg.commands.map {
+                                it.copyWith(name = "PutItem", aliases = listOf("AddItem"))
+                            },
+                            schedules = listOf("shop.cart.PutItem"),
+                        )
+                    },
+                )
+            },
+        )
+        val renamed = ManifestCompatibility.compare(built(PlainBefore::class.java), renamedAfter)
+        renamed.changes.filter { TIMERS_LEAVE_OUT in it.description }.map { it.path }.assert()
+            .containsExactly("$CART.commands[PutItem].schema.note")
     }
 }

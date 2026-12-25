@@ -247,7 +247,7 @@ internal class Changes(
     val schemas: SchemaCompatibility,
     val commands: ReferencedCommands,
     val scheduled: ScheduledCommands,
-    val scheduledNow: ScheduledCommands = scheduled,
+    val scheduledNow: ScheduledCommands,
     val eventTombstones: Map<String, EventTombstone> = emptyMap(),
     val storedCommands: Map<String, StoredCommand> = emptyMap(),
     /** The earliest revisions typed consumers read of the events, as the gate reads them; null judges none (#7644). */

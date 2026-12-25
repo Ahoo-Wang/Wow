@@ -455,8 +455,8 @@ class ManifestCompatibilityFunctionalTest {
         }
         val notice = "contexts[shop].aggregates[order].commands[CancelOrder].schema.note: optional field added; " +
             "until every node runs this release, an earlier one that sets or fires a timer of this command drops the " +
-            "value (or rejects it across contexts) instead of applying it: finish the rollout before anything " +
-            "schedules it with the new value"
+            "value (or rejects it when a timer fires into another context) instead of applying it: finish the rollout " +
+            "before anything schedules it with the new value"
         revised("val reason: String, val note: String? = null", "")
         runner("check").buildAndFail().output.assert().contains("Warnings:\n  - $notice")
         File(projectDir, "build/wow/manifest-compatibility.txt").readText().assert().contains("ADDITIVE $notice")

@@ -31,8 +31,8 @@ import me.ahoo.wow.spi.SystemCommandGroups
  */
 internal const val TIMERS_LEAVE_OUT =
     "until every node runs this release, an earlier one that sets or fires a timer of this command drops the value " +
-        "(or rejects it across contexts) instead of applying it: finish the rollout before anything schedules it with " +
-        "the new value"
+        "(or rejects it when a timer fires into another context) instead of applying it: finish the rollout before " +
+        "anything schedules it with the new value"
 
 /**
  * The commands [manifest] may have persisted in pending timers: every command referenced by any aggregate's

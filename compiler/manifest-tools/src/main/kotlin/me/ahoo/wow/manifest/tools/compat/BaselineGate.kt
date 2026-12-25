@@ -69,7 +69,7 @@ internal object BaselineGate {
             result.render() + lineOf(recorded.line, version, allowed) + driftText(differences, text, baseline.name, update),
         )
         val within = result.breaking.takeUnless { allowed }.orEmpty()
-        // The unreadable changes last, so that what the update records them with is the failure's last word.
+        // Blocking failures first (unreadable after breaking), followed by any non-blocking warnings.
         check(result.unreadable.isEmpty() && within.isEmpty()) {
             within.takeIf { it.isNotEmpty() }?.let {
                 breaks("The Manifest of $owner has", it, recorded.line, version) +
@@ -77,8 +77,8 @@ internal object BaselineGate {
                     "an event's name, add a new event beside the old one); a break needs the service's next major " +
                     "version, then run $update.\n"
             }.orEmpty() +
-                warnedText(result.changes, shown = within + result.unreadable) +
-                unreadableText("The Manifest of $owner has", result.unreadable, update)
+                unreadableText("The Manifest of $owner has", result.unreadable, update) +
+                warnedText(result.changes, shown = within + result.unreadable)
         }
         if (differences != null) {
             error(

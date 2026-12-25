@@ -149,7 +149,9 @@ internal class SchemaCompatibility(
      * [commandBody], it is a command's body, which a node of the release before reads during a rollout. With
      * [rewriteRevision], it is the state of stored snapshots that stay as they are, and that is the state revision that
      * would have them written again: a property added whose value they then lack says so ([snapshotsStay]). With
-     * [event], it is an event's, whose records are stored at the revision both sides have, or a command's that timers hold.
+     * [event], it is an event's, whose records are stored at the revision both sides have, or a command's that timers
+     * hold. With [scheduled], the command body is scheduled by the current Manifest, so each newly added non-computed
+     * field carries [TIMERS_LEAVE_OUT] (#10339).
      */
     fun compare(
         path: String,
