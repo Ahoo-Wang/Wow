@@ -20,6 +20,7 @@ import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.policy.GovernedAccessPolicy
 import me.ahoo.wow.spi.json.WowJson
@@ -302,10 +303,10 @@ internal class SchemaMarks(private val defs: Map<String, Any?>, private val cont
     internal companion object {
         const val REF = "\$ref"
         const val KEY = "{key}"
-        const val SENSITIVE = "x-wow-sensitive"
-        const val MASK = "x-wow-mask"
+        const val SENSITIVE = SchemaDialect.SENSITIVE
+        const val MASK = SchemaDialect.MASK
         const val WRITE_ONLY = "writeOnly"
-        const val REFERENCE = "x-wow-reference"
+        const val REFERENCE = SchemaDialect.REFERENCE
         val COMPOSITIONS = listOf("allOf", "anyOf", "oneOf")
 
         /** Keywords that constrain an `additionalProperties` value schema rather than leaving it open (`{}`). */

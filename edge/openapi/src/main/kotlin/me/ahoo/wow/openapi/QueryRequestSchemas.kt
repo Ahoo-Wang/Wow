@@ -14,7 +14,14 @@
 package me.ahoo.wow.openapi
 
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.ComparisonOperator
+import me.ahoo.wow.api.query.DeletionState
+import me.ahoo.wow.api.query.FilterOperator
+import me.ahoo.wow.api.query.SearchMode
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.query.StringComparison
+import me.ahoo.wow.api.query.TotalMode
+import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.openapi.Json.array
 import me.ahoo.wow.openapi.Json.closedObject
 import me.ahoo.wow.openapi.Json.constString
@@ -41,8 +48,8 @@ internal object QueryRequestSchemas {
     const val SORT: String = "wow.Sort"
     const val PAGINATION: String = "wow.Pagination"
 
-    internal val COMPARISON_OPERATORS = listOf("eq", "ne", "gt", "gte", "lt", "lte")
-    internal val SORT_DIRECTIONS = listOf("asc", "desc")
+    internal val COMPARISON_OPERATORS = WireNames.namesOf<ComparisonOperator>()
+    internal val SORT_DIRECTIONS = WireNames.namesOf<Sort.Direction>()
     internal val POSITIVE_INT: Map<String, Any?> get() = obj("type" to "integer", "minimum" to 1)
     internal val NULLABLE_POSITIVE_INT: Map<String, Any?>
         get() = obj("type" to listOf("integer", "null"), "minimum" to 1)
@@ -113,7 +120,7 @@ internal object QueryRequestSchemas {
             "projection" to schemaRef(PROJECTION),
             "sort" to sortArray(),
             "pagination" to schemaRef(PAGINATION),
-            "total" to enumString(listOf("exact", "bounded", "none")),
+            "total" to enumString(WireNames.namesOf<TotalMode>()),
         ),
         listOf("kind"),
         "A `paged` query: one numbered page and how its total is counted (`bounded` by default).",
@@ -214,13 +221,19 @@ internal object QueryRequestSchemas {
     )
 
     private fun matchFilter(): Map<String, Any?> = closedObject(
-        linkedMapOf("op" to enumString(listOf("match-all", "match-none"))),
+        linkedMapOf("op" to ops(FilterOperator.MATCH_ALL, FilterOperator.MATCH_NONE)),
         listOf("op"),
     )
 
     private fun metadataValueFilter(): Map<String, Any?> = closedObject(
         linkedMapOf(
-            "op" to enumString(listOf("id", "aggregate-id", "tenant-id", "owner-id", "space-id")),
+            "op" to ops(
+                FilterOperator.ID,
+                FilterOperator.AGGREGATE_ID,
+                FilterOperator.TENANT_ID,
+                FilterOperator.OWNER_ID,
+                FilterOperator.SPACE_ID,
+            ),
             "value" to STRING,
         ),
         listOf("op", "value"),
@@ -228,7 +241,7 @@ internal object QueryRequestSchemas {
 
     private fun metadataValuesFilter(): Map<String, Any?> = closedObject(
         linkedMapOf(
-            "op" to enumString(listOf("ids", "aggregate-ids")),
+            "op" to ops(FilterOperator.IDS, FilterOperator.AGGREGATE_IDS),
             "values" to array(STRING) + obj("minItems" to 1),
         ),
         listOf("op", "values"),
@@ -236,20 +249,20 @@ internal object QueryRequestSchemas {
 
     private fun logicalFilter(): Map<String, Any?> = closedObject(
         linkedMapOf(
-            "op" to enumString(listOf("and", "or", "nor")),
+            "op" to ops(FilterOperator.AND, FilterOperator.OR, FilterOperator.NOR),
             "operands" to array(schemaRef(FILTER_EXPRESSION)) + obj("minItems" to 1),
         ),
         listOf("op", "operands"),
     )
 
     private fun equalityFilter(): Map<String, Any?> = closedObject(
-        linkedMapOf("op" to enumString(listOf("eq", "ne")), "field" to STRING, "value" to SCALAR),
+        linkedMapOf("op" to ops(FilterOperator.EQ, FilterOperator.NE), "field" to STRING, "value" to SCALAR),
         listOf("op", "field", "value"),
     )
 
     private fun comparisonFilter(): Map<String, Any?> = closedObject(
         linkedMapOf(
-            "op" to enumString(listOf("gt", "gte", "lt", "lte")),
+            "op" to ops(FilterOperator.GT, FilterOperator.GTE, FilterOperator.LT, FilterOperator.LTE),
             "field" to STRING,
             "value" to NON_NULL_SCALAR,
         ),
@@ -258,17 +271,17 @@ internal object QueryRequestSchemas {
 
     private fun stringFilter(): Map<String, Any?> = closedObject(
         linkedMapOf(
-            "op" to enumString(listOf("contains", "starts-with", "ends-with")),
+            "op" to ops(FilterOperator.CONTAINS, FilterOperator.STARTS_WITH, FilterOperator.ENDS_WITH),
             "field" to STRING,
             "value" to STRING,
-            "stringComparison" to enumString(listOf("case-sensitive", "case-insensitive")),
+            "stringComparison" to enumString(WireNames.namesOf<StringComparison>()),
         ),
         listOf("op", "field", "value"),
     )
 
     private fun collectionFilter(): Map<String, Any?> = closedObject(
         linkedMapOf(
-            "op" to enumString(listOf("in", "not-in", "contains-all")),
+            "op" to ops(FilterOperator.IN, FilterOperator.NOT_IN, FilterOperator.CONTAINS_ALL),
             "field" to STRING,
             "values" to array(NON_NULL_SCALAR) + obj("minItems" to 1),
         ),
@@ -277,7 +290,7 @@ internal object QueryRequestSchemas {
 
     private fun betweenFilter(): Map<String, Any?> = closedObject(
         linkedMapOf(
-            "op" to constString("between"),
+            "op" to constString(WireNames.of(FilterOperator.BETWEEN)),
             "field" to STRING,
             "lowerBound" to NON_NULL_SCALAR,
             "upperBound" to NON_NULL_SCALAR,
@@ -287,16 +300,14 @@ internal object QueryRequestSchemas {
 
     private fun presenceFilter(): Map<String, Any?> = closedObject(
         linkedMapOf(
-            "op" to enumString(
-                listOf(
-                    "is-empty",
-                    "is-empty-string",
-                    "is-not-empty-string",
-                    "is-null",
-                    "is-not-null",
-                    "exists",
-                    "not-exists",
-                ),
+            "op" to ops(
+                FilterOperator.IS_EMPTY,
+                FilterOperator.IS_EMPTY_STRING,
+                FilterOperator.IS_NOT_EMPTY_STRING,
+                FilterOperator.IS_NULL,
+                FilterOperator.IS_NOT_NULL,
+                FilterOperator.EXISTS,
+                FilterOperator.NOT_EXISTS,
             ),
             "field" to STRING,
         ),
@@ -304,13 +315,16 @@ internal object QueryRequestSchemas {
     )
 
     private fun deletionFilter(): Map<String, Any?> = closedObject(
-        linkedMapOf("op" to constString("deletion"), "state" to enumString(listOf("active", "deleted", "all"))),
+        linkedMapOf(
+            "op" to constString(WireNames.of(FilterOperator.DELETION)),
+            "state" to enumString(WireNames.namesOf<DeletionState>()),
+        ),
         listOf("op", "state"),
     )
 
     private fun elementMatchFilter(): Map<String, Any?> = closedObject(
         linkedMapOf(
-            "op" to constString("element-match"),
+            "op" to constString(WireNames.of(FilterOperator.ELEMENT_MATCH)),
             "field" to STRING,
             "predicate" to schemaRef(FILTER_EXPRESSION),
         ),
@@ -319,31 +333,29 @@ internal object QueryRequestSchemas {
 
     private fun searchFilter(): Map<String, Any?> = closedObject(
         linkedMapOf(
-            "op" to constString("search"),
+            "op" to constString(WireNames.of(FilterOperator.SEARCH)),
             "query" to STRING,
             "fields" to array(STRING),
-            "mode" to enumString(listOf("terms", "phrase")),
+            "mode" to enumString(WireNames.namesOf<SearchMode>()),
         ),
         listOf("op", "query"),
     )
 
     private fun calendarFilter(): Map<String, Any?> = closedObject(
         linkedMapOf(
-            "op" to enumString(
-                listOf(
-                    "today",
-                    "yesterday",
-                    "tomorrow",
-                    "this-week",
-                    "next-week",
-                    "last-week",
-                    "this-month",
-                    "next-month",
-                    "last-month",
-                    "this-year",
-                    "next-year",
-                    "last-year",
-                ),
+            "op" to ops(
+                FilterOperator.TODAY,
+                FilterOperator.YESTERDAY,
+                FilterOperator.TOMORROW,
+                FilterOperator.THIS_WEEK,
+                FilterOperator.NEXT_WEEK,
+                FilterOperator.LAST_WEEK,
+                FilterOperator.THIS_MONTH,
+                FilterOperator.NEXT_MONTH,
+                FilterOperator.LAST_MONTH,
+                FilterOperator.THIS_YEAR,
+                FilterOperator.NEXT_YEAR,
+                FilterOperator.LAST_YEAR,
             ),
             "field" to STRING,
             "timeZone" to NULLABLE_STRING,
@@ -353,7 +365,7 @@ internal object QueryRequestSchemas {
 
     private fun beforeTodayFilter(): Map<String, Any?> = closedObject(
         linkedMapOf(
-            "op" to constString("before-today"),
+            "op" to constString(WireNames.of(FilterOperator.BEFORE_TODAY)),
             "field" to STRING,
             "time" to STRING,
             "timeZone" to NULLABLE_STRING,
@@ -363,7 +375,7 @@ internal object QueryRequestSchemas {
 
     private fun daysFilter(): Map<String, Any?> = closedObject(
         linkedMapOf(
-            "op" to enumString(listOf("recent-days", "earlier-days")),
+            "op" to ops(FilterOperator.RECENT_DAYS, FilterOperator.EARLIER_DAYS),
             "field" to STRING,
             "days" to POSITIVE_INT,
             "timeZone" to NULLABLE_STRING,
@@ -373,7 +385,7 @@ internal object QueryRequestSchemas {
 
     private fun nowFilter(): Map<String, Any?> = closedObject(
         linkedMapOf(
-            "op" to enumString(listOf("before-now", "after-now")),
+            "op" to ops(FilterOperator.BEFORE_NOW, FilterOperator.AFTER_NOW),
             "field" to STRING,
             "offset" to STRING,
             "timeZone" to NULLABLE_STRING,
@@ -383,11 +395,13 @@ internal object QueryRequestSchemas {
 
     private fun expressionFilter(): Map<String, Any?> = closedObject(
         linkedMapOf(
-            "op" to constString("expression"),
+            "op" to constString(WireNames.of(FilterOperator.EXPRESSION)),
             "expression" to schemaRef(AggregationSchemas.AGGREGATION_EXPRESSION),
             "comparison" to enumString(COMPARISON_OPERATORS),
             "value" to NUMBER,
         ),
         listOf("op", "expression", "comparison", "value"),
     )
+
+    private fun ops(vararg operators: FilterOperator): Map<String, Any?> = enumString(operators.map(WireNames::of))
 }

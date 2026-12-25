@@ -230,7 +230,7 @@ fun statePropertiesOf(
     classLoader: ClassLoader = defaultClassLoader(),
 ): Set<String> = statePropertiesOf(model.type, classLoader)
 
-private const val INDEX_KEYWORD = "x-wow-index"
+private const val INDEX_KEYWORD = ManifestKeywords.INDEX
 
 private fun defaultClassLoader(): ClassLoader =
     Thread.currentThread().contextClassLoader ?: DeclaredQueryIndex::class.java.classLoader

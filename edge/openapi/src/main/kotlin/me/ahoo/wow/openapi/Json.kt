@@ -26,6 +26,18 @@ internal object Json {
      */
     const val EXPERIMENTAL: String = "x-wow-experimental"
 
+    /** The OpenAPI operation extension describing a command's wire metadata (`x-wow-command`). */
+    const val COMMAND: String = "x-wow-command"
+
+    /** The OpenAPI response extension listing Wow error codes answered with a status (`x-wow-error-codes`). */
+    const val ERROR_CODES: String = "x-wow-error-codes"
+
+    /** The OpenAPI content extension describing a server-sent event stream (`x-wow-events`). */
+    const val EVENTS: String = "x-wow-events"
+
+    /** The OpenAPI operation extension describing a service route's metadata (`x-wow-route`). */
+    const val ROUTE: String = "x-wow-route"
+
     /** [schema] marked [EXPERIMENTAL]. */
     fun experimental(schema: Map<String, Any?>): Map<String, Any?> = schema + (EXPERIMENTAL to true)
     private const val COMPONENTS = "#/components/"

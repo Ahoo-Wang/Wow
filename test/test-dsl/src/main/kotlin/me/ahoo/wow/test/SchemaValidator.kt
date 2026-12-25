@@ -470,8 +470,8 @@ internal class SchemaValidator(private val defs: Map<String, JsonNode>) {
         const val ANY_OF = "anyOf"
         const val ONE_OF = "oneOf"
         const val WRITE_ONLY = "writeOnly"
-        const val WOW_CLASS = "x-wow-class"
-        const val SENSITIVE = "x-wow-sensitive"
+        const val WOW_CLASS = ManifestKeywords.CLASS
+        const val SENSITIVE = ManifestKeywords.SENSITIVE
 
         val ALTERNATIVE_KEYWORDS = listOf(ANY_OF, ONE_OF)
         val NON_FINITE_NUMBERS = setOf("NaN", "Infinity", "-Infinity")

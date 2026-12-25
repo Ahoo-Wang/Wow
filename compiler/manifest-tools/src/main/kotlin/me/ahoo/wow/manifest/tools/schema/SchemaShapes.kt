@@ -102,7 +102,7 @@ internal object SchemaShapes {
     val ANNOTATIONS = SchemaDialect.keywords(Role.ANNOTATION).toSet()
 
     /** The prefix of Wow's own keywords (`x-wow-alias`, `x-wow-sensitive`, …). */
-    private const val WOW_KEYWORD_PREFIX = "x-wow-"
+    private const val WOW_KEYWORD_PREFIX = SchemaDialect.WOW_PREFIX
 
     /** Whether [keyword] says what a value is and holds no rule of which values are: an annotation or Wow's own. */
     fun annotates(keyword: String): Boolean = keyword in ANNOTATIONS || keyword.startsWith(WOW_KEYWORD_PREFIX)

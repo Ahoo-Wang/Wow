@@ -22,22 +22,19 @@ import com.github.victools.jsonschema.generator.SchemaKeyword
 import com.github.victools.jsonschema.generator.SchemaVersion
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
-import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.ManifestTree
 import me.ahoo.wow.manifest.RouteManifest
+import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.StateManifest
-import me.ahoo.wow.manifest.tools.schema.JsonReading
-import me.ahoo.wow.manifest.tools.schema.QueryKeywords
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes
 import me.ahoo.wow.manifest.tools.schema.UnwrappedMembers
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
-import java.lang.reflect.Modifier
 import java.nio.file.Path
 
 data class ShapedHome(val street: String, val zip: String)
@@ -159,17 +156,20 @@ class WriterShapesTest {
             val holds = SchemaKeyword.TagContent.entries.filter(keyword::supportsContentType)
             holds.takeIf { it.isNotEmpty() }?.let { keyword.forVersion(SchemaVersion.DRAFT_2020_12) to it.map { it.name } }
         }
-        val wow = (
-            listOf(CLASS_KEYWORD, JsonReading.GIVEN_UP, JsonReading.ALIAS, JsonReading.READER) + QueryKeywords::class.java.declaredFields
-                .filter { Modifier.isStatic(it.modifiers) && it.type == String::class.java && it.name.endsWith("_KEYWORD") }
-                .map { it.get(null) as String }
-            ).map { it to listOf(SchemaKeyword.TagContent.NON_SCHEMA.name) }
+        val wow = SchemaDialect.WOW_KEYWORDS.map { it to listOf(SchemaKeyword.TagContent.NON_SCHEMA.name) }
         // JSON Schema's own, which the library has no word for: what a map's key is ([MapKeys]).
         val keys = SchemaShapes.PROPERTY_NAMES to listOf(SchemaKeyword.TagContent.SCHEMA.name)
         val keywords = (library + wow + keys).groupBy({ it.first }, { it.second }).mapValues { (_, holds) ->
             holds.flatten().distinct().sorted()
         }.toSortedMap()
-        keywords.keys.assert().contains("prefixItems", "allOf", "\$ref", "x-wow-class", "x-wow-sensitive")
+        keywords.keys.assert().contains(
+            "prefixItems",
+            "allOf",
+            "\$ref",
+            SchemaDialect.CLASS,
+            SchemaDialect.SENSITIVE,
+            SchemaDialect.ENUM_DESCRIPTIONS,
+        )
         assertSnapshot(ManifestJson.pretty(keywords) + "\n", "keywords.json")
     }
 }

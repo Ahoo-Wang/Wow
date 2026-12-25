@@ -11,6 +11,10 @@
  * limitations under the License.
  */
 
+import {
+  copyExactNumberSources,
+  exactNumberSource,
+} from '../naming/numberSources';
 import { compareNames } from '../naming/order';
 import {
   isObject,
@@ -66,10 +70,14 @@ export function mergeEqualTypes(
       .map(key => [keyOf(key), descriptionOf(defs[key])]),
   );
   /** `schema` described as the definitions it is one with are. */
-  const described = (key: string, schema: JsonSchema): JsonSchema =>
-    descriptions.has(key) && descriptionOf(schema) === undefined
-      ? { ...schema, [DESCRIPTION]: descriptions.get(key) }
-      : schema;
+  const described = (key: string, schema: JsonSchema): JsonSchema => {
+    if (!descriptions.has(key) || descriptionOf(schema) !== undefined) {
+      return schema;
+    }
+    const copy = { ...schema, [DESCRIPTION]: descriptions.get(key) };
+    copyExactNumberSources(schema, copy);
+    return copy;
+  };
   const refOf = (ref: string): string => renamedRef(ref, keyOf);
   /** The inline schema `member` of a route, renamed; nothing when it has none. */
   const inline = (member: 'request' | 'response', schema: unknown) =>
@@ -165,10 +173,22 @@ function descriptionOf(schema: JsonSchema): unknown {
 
 /** The text of `schema` without its own description, and without the classes it and what it holds are written from. */
 function withoutOwnWords(schema: unknown): string {
+  const copy = { ...(schema as JsonSchema), [DESCRIPTION]: undefined };
+  if (isObject(schema)) copyExactNumberSources(schema, copy);
   return JSON.stringify(
-    { ...(schema as JsonSchema), [DESCRIPTION]: undefined },
-    (keyword, value: unknown) =>
-      CLASS_KEYWORDS.has(keyword) ? undefined : value,
+    copy,
+    function (this: unknown, keyword: string, value: unknown) {
+      if (CLASS_KEYWORDS.has(keyword)) return undefined;
+      if (
+        typeof value === 'number' &&
+        typeof this === 'object' &&
+        this !== null
+      ) {
+        const source = exactNumberSource(this, keyword);
+        if (source !== undefined) return { $exactNumber: source };
+      }
+      return value;
+    },
   );
 }
 
@@ -184,7 +204,7 @@ function renamedRef(ref: string, keyOf: (key: string) => string): string {
 function renamed(node: unknown, keyOf: (key: string) => string): unknown {
   if (Array.isArray(node)) return node.map(item => renamed(item, keyOf));
   if (!isObject(node)) return node;
-  return Object.fromEntries(
+  const result = Object.fromEntries(
     Object.entries(node).map(([keyword, value]) => {
       if (keyword === '$ref' && typeof value === 'string') {
         return [keyword, renamedRef(value, keyOf)];
@@ -204,4 +224,6 @@ function renamed(node: unknown, keyOf: (key: string) => string): unknown {
       return [keyword, renamed(value, keyOf)];
     }),
   );
+  copyExactNumberSources(node, result);
+  return result;
 }

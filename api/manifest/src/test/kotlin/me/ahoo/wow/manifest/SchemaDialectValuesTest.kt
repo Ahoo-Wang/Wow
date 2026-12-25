@@ -196,5 +196,22 @@ class SchemaDialectValuesTest {
         warnings.assert().hasSize(3)
         SchemaDialect.problems(manifest).assert().hasSize(3)
         SchemaDialect.keywords(SchemaDialect.Role.DOCUMENT).assert().contains("\$schema", "\$id", "\$defs")
+        SchemaDialect.WOW_KEYWORDS.assert().containsExactlyInAnyOrder(
+            SchemaDialect.CLASS,
+            SchemaDialect.GIVEN_UP,
+            SchemaDialect.JSON_ALIAS,
+            SchemaDialect.JSON_READER,
+            SchemaDialect.SENSITIVE,
+            SchemaDialect.MASK,
+            SchemaDialect.TEMPORAL,
+            SchemaDialect.DECIMAL,
+            SchemaDialect.MONEY,
+            SchemaDialect.DURATION,
+            SchemaDialect.REFERENCE,
+            SchemaDialect.ALIAS,
+            SchemaDialect.TEXT,
+            SchemaDialect.INDEX,
+            SchemaDialect.ENUM_DESCRIPTIONS,
+        )
     }
 }

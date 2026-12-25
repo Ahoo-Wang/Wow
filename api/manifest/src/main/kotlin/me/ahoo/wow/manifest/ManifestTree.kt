@@ -347,7 +347,7 @@ object ManifestTree {
         val ref = state["schema"] as? String ?: return null
         val key = if (Manifest.isSchemaRef(ref)) Manifest.schemaKey(ref) else return ref
         val schema = defs[key] as? Map<*, *>
-        return (schema?.get("x-wow-class") as? String) ?: key
+        return (schema?.get(SchemaDialect.CLASS) as? String) ?: key
     }
 
     /** The service route of [node], or null, told, when a parameter's location is unknown to this reader. */

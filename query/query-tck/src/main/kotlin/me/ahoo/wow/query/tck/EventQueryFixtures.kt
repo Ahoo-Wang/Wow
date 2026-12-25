@@ -35,6 +35,7 @@ import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackend
@@ -158,8 +159,8 @@ abstract class EventQueryFixtures internal constructor() {
                 "properties" to mapOf(
                     "customerId" to mapOf(
                         "type" to "string",
-                        "x-wow-sensitive" to mapOf("level" to "display"),
-                        "x-wow-mask" to mapOf("keepPrefix" to 1),
+                        SchemaDialect.SENSITIVE to mapOf("level" to "display"),
+                        SchemaDialect.MASK to mapOf("keepPrefix" to 1),
                     ),
                     "amount" to INT,
                 ),

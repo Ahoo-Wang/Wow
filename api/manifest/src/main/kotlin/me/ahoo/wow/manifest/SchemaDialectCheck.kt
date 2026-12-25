@@ -49,7 +49,7 @@ import me.ahoo.wow.manifest.SchemaDialectValues.Value
  */
 internal object SchemaDialectCheck {
     internal const val DOC_REF = "see https://wow.ahoo.me/reference/schema-and-serialization#declaring-schemaoverrides"
-    private const val WOW_PREFIX = "x-wow-"
+    private const val WOW_PREFIX = SchemaDialect.WOW_PREFIX
     private val REF_PATTERN = Regex("^#/\\\$defs/")
     private val TIME_UNITS = listOf(
         "nanoseconds",
@@ -104,18 +104,18 @@ internal object SchemaDialectCheck {
         "multipleOf" to Keyword(Role.CONSTRAINT, PositiveNumber),
         "format" to Keyword(Role.FORMAT, AnyString),
         "uniqueItems" to Keyword(Role.UNIQUE, AnyBoolean),
-        CLASS_KEYWORD to Keyword(Role.WOW_CLASS, NonEmptyString),
-        "x-wow-given-up" to Keyword(Role.WOW_CLASS, StringArray(minItems = 1, unique = true)),
-        "x-wow-json-alias" to Keyword(
+        SchemaDialect.CLASS to Keyword(Role.WOW_CLASS, NonEmptyString),
+        SchemaDialect.GIVEN_UP to Keyword(Role.WOW_CLASS, StringArray(minItems = 1, unique = true)),
+        SchemaDialect.JSON_ALIAS to Keyword(
             Role.WOW_CLASS,
             MapOfValues(StringArray(minItems = 1, unique = true), minProperties = 1),
         ),
-        "x-wow-json-reader" to Keyword(Role.WOW_CLASS, StringEnum(JSON_READERS)),
-        "x-wow-sensitive" to Keyword(
+        SchemaDialect.JSON_READER to Keyword(Role.WOW_CLASS, StringEnum(JSON_READERS)),
+        SchemaDialect.SENSITIVE to Keyword(
             Role.WOW_VALUE,
             ClosedObject(mapOf("level" to StringEnum(SENSITIVE_LEVELS)), required = listOf("level")),
         ),
-        "x-wow-mask" to Keyword(
+        SchemaDialect.MASK to Keyword(
             Role.WOW_VALUE,
             OneOfObjects(
                 listOf(
@@ -129,7 +129,7 @@ internal object SchemaDialectCheck {
                 shapesDescription = "{keepPrefix, keepSuffix}, {redact: true}, or {strategy}",
             ),
         ),
-        "x-wow-temporal" to Keyword(
+        SchemaDialect.TEMPORAL to Keyword(
             Role.WOW_VALUE,
             OneOfObjects(
                 listOf(
@@ -139,22 +139,22 @@ internal object SchemaDialectCheck {
                 shapesDescription = "{unit} or {pattern}",
             ),
         ),
-        "x-wow-decimal" to Keyword(
+        SchemaDialect.DECIMAL to Keyword(
             Role.WOW_VALUE,
             ClosedObject(mapOf("scale" to AnyInteger), required = listOf("scale")),
         ),
-        "x-wow-money" to Keyword(
+        SchemaDialect.MONEY to Keyword(
             Role.WOW_VALUE,
             ClosedObject(
                 mapOf("currency" to AnyString, "currencyField" to AnyString, "scale" to AnyInteger),
                 oneOfRequired = listOf("currency", "currencyField"),
             ),
         ),
-        "x-wow-duration" to Keyword(
+        SchemaDialect.DURATION to Keyword(
             Role.WOW_VALUE,
             ClosedObject(mapOf("unit" to StringEnum(TIME_UNITS)), required = listOf("unit")),
         ),
-        "x-wow-reference" to Keyword(
+        SchemaDialect.REFERENCE to Keyword(
             Role.WOW_VALUE,
             ClosedObject(
                 mapOf(
@@ -165,9 +165,9 @@ internal object SchemaDialectCheck {
                 required = listOf("aggregate"),
             ),
         ),
-        "x-wow-alias" to Keyword(Role.WOW_QUERY, StringArray(minItems = 1, nonEmptyItems = true)),
-        "x-wow-text" to Keyword(Role.WOW_QUERY, EmptyObject),
-        "x-wow-index" to Keyword(
+        SchemaDialect.ALIAS to Keyword(Role.WOW_QUERY, StringArray(minItems = 1, nonEmptyItems = true)),
+        SchemaDialect.TEXT to Keyword(Role.WOW_QUERY, EmptyObject),
+        SchemaDialect.INDEX to Keyword(
             Role.WOW_QUERY,
             ArrayOf(
                 ClosedObject(

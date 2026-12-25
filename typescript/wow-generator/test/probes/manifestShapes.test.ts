@@ -180,7 +180,7 @@ describe('the generated clients and contract', () => {
 });
 
 describe('the state paths', () => {
-  it('are those of the Kotlin contract: a name a query path takes, a constant once', async () => {
+  it('are those of the Kotlin contract: a name a query path takes, and clashing constants fail generation', async () => {
     const { read } = await generateCompiling(
       manifest(
         { state: { schema: schema('a.Paths') } },
@@ -189,7 +189,6 @@ describe('the state paths', () => {
             type: 'object',
             properties: {
               'first-name': { type: 'string' },
-              first_name: { type: 'string' },
               'a.b': { type: 'string' },
               '1st': { type: 'string' },
               nested: {
@@ -226,10 +225,29 @@ describe('the state paths', () => {
         'state.nested.deep.deeper.deepest.leaf',
       ]),
     );
-    // `first_name` is `STATE__FIRST_NAME` too: the first keeps it.
-    expect(paths).not.toContain('state.first_name');
     expect(paths).not.toContain('state.a.b');
     expect(paths).not.toContain('state.1st');
+
+    // `first-name` and `first_name` both map to `STATE__FIRST_NAME`: refused, matching Kotlin's StateFields.of.
+    const clashing = await generateCold(
+      manifest(
+        { state: { schema: schema('a.ClashingPaths') } },
+        {
+          'a.ClashingPaths': {
+            type: 'object',
+            properties: {
+              'first-name': { type: 'string' },
+              first_name: { type: 'string' },
+            },
+          },
+        },
+      ),
+      directories,
+    );
+    expect(clashing.exitCode).not.toBe(0);
+    expect(clashing.errors.join('\n')).toMatch(
+      /state\.first-name.*state\.first_name.*STATE__FIRST_NAME/,
+    );
   });
 });
 

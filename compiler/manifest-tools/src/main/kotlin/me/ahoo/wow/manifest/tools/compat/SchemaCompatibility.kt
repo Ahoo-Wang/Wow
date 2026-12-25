@@ -275,23 +275,36 @@ internal class SchemaCompatibility(
             if (old === FALSE || new === FALSE) {
                 compareFalse(path, old, new)
             } else {
-                compareTypes(path, old, new)
-                compareParsed(path, old, new)
-                compareNumbers(path, old, new)
-                compareEnums(path, old, new)
-                compareProperties(path, old, new, queryPath)
-                comparePrefixItems(path, old, new)
-                if (ITEMS in old || ITEMS in new) compare("$path[]", old[ITEMS] ?: true, new[ITEMS] ?: true, null)
-                additionalPairOf(old, new, baselineDefs, currentDefs, baselineSource, currentSource, path)
-                    ?.let { (o, n) -> compare("$path{}", o, n, null) }
-                compareKeys(path, old, new)
-                compareUniqueItems(path, old, new)
-                ALTERNATIVES.forEach { compareAlternatives(path, old, new, it) }
-                compareMembers(path, old, new, queryPath)
-                compareKeywords(path, old, new)
+                compareResolved(path, old, new, queryPath)
             }
             event = around
             if (pair != null) comparing.remove(pair)
+        }
+
+        private fun compareResolved(
+            path: String,
+            old: Map<String, Any?>,
+            new: Map<String, Any?>,
+            queryPath: String?,
+        ) {
+            val legacyType = legacyScalarEnumType(path, old, new)
+            val effectiveOld = if (legacyType != null) old + (TYPE to legacyType) else old
+            compareTypes(path, effectiveOld, new)
+            compareParsed(path, effectiveOld, new)
+            if (legacyType == null) compareNumbers(path, effectiveOld, new)
+            compareEnums(path, effectiveOld, new)
+            compareProperties(path, effectiveOld, new, queryPath)
+            comparePrefixItems(path, effectiveOld, new)
+            if (ITEMS in effectiveOld || ITEMS in new) {
+                compare("$path[]", effectiveOld[ITEMS] ?: true, new[ITEMS] ?: true, null)
+            }
+            additionalPairOf(effectiveOld, new, baselineDefs, currentDefs, baselineSource, currentSource, path)
+                ?.let { (o, n) -> compare("$path{}", o, n, null) }
+            compareKeys(path, effectiveOld, new)
+            compareUniqueItems(path, effectiveOld, new)
+            ALTERNATIVES.forEach { compareAlternatives(path, effectiveOld, new, it) }
+            compareMembers(path, effectiveOld, new, queryPath)
+            compareKeywords(path, effectiveOld, new)
         }
 
         private fun compareFalse(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
@@ -332,8 +345,12 @@ internal class SchemaCompatibility(
                 oldValues == null -> narrowed(path, "values restricted to the enum $newValues")
                 newValues == null -> widened(path, "enum lifted")
                 else -> {
-                    (oldValues - newValues.toSet()).forEach { narrowed(path, "enum value $it removed") }
-                    (newValues - oldValues.toSet()).forEach { widened(path, "enum value $it added") }
+                    val newKeys = newValues.mapTo(HashSet(), ::enumValueKey)
+                    val oldKeys = oldValues.mapTo(HashSet(), ::enumValueKey)
+                    oldValues.filter { enumValueKey(it) !in newKeys }
+                        .forEach { narrowed(path, "enum value $it removed") }
+                    newValues.filter { enumValueKey(it) !in oldKeys }
+                        .forEach { widened(path, "enum value $it added") }
                 }
             }
         }

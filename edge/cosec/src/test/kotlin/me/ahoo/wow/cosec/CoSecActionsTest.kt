@@ -153,34 +153,18 @@ class CoSecActionsTest {
     }
 
     @Test
-    fun `command and job routes whose id variable is not spelled id map to the aggregate resource by that variable`() {
-        val renamed = Manifest(
+    fun `command and job routes by {id} and unaddressed map to the aggregate and job resources`() {
+        val withUnaddressedJob = Manifest(
             service = manifest.service,
             contexts = manifest.contexts.map { context ->
                 context.copyWith(
-                    aggregates = context.aggregates.map { aggregate ->
-                        aggregate.copyWith(
-                            commands = aggregate.commands.map { command ->
-                                if (command.name != "OpenCart") {
-                                    command
-                                } else {
-                                    command.copyWith(
-                                        routes = listOf(
-                                            RouteManifest(CommandRoutes.POST, "/shop/cart/{cartId}/open-cart"),
-                                            RouteManifest(CommandRoutes.POST, "/shop/cart/open-cart"),
-                                        ),
-                                    )
-                                }
-                            },
-                        )
-                    },
                     commands = context.commands.map { command ->
                         if (command.name != "wow.schedule.EnableJob") {
                             command
                         } else {
                             command.copyWith(
                                 routes = listOf(
-                                    RouteManifest(CommandRoutes.POST, "/shop/schedule/{jobId}/wow.schedule.enable-job"),
+                                    RouteManifest(CommandRoutes.POST, "/shop/schedule/{id}/wow.schedule.enable-job"),
                                     RouteManifest(CommandRoutes.POST, "/shop/schedule/wow.schedule.enable-job"),
                                 ),
                             )
@@ -190,7 +174,7 @@ class CoSecActionsTest {
             },
         )
         val mapped = RouteMap.of(
-            CoSecActions.routes(renamed).routes.map { RouteMap.Located(it, "cosec-routes.json") },
+            CoSecActions.routes(withUnaddressedJob).routes.map { RouteMap.Located(it, "cosec-routes.json") },
         )
         fun decided(path: String): String {
             val resolved = mapped.resolve("POST", path) as RouteResolution.Mapped

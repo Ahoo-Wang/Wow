@@ -319,11 +319,30 @@ object ManifestMerger {
                     "reserves"
             }
         }
+        val variables = commandRouteVariableConflicts(commands)
         val shared = (commandRoutes + queryRoutes + serviceRoutes).groupBy { (route) -> matched(route) }
             .filterValues { it.size > 1 }
             .map { (_, declared) -> shared(declared) }
-        return names + reserved + reservedServiceRoutes(contexts) + shared
+        return names + variables + reserved + reservedServiceRoutes(contexts) + shared
     }
+
+    /**
+     * Command routes whose path variables are anything other than none or `{id}` alone: the compiler always writes
+     * `{id}` ([CommandRoutes.ID]), so any other variable or pattern segment is refused here at merge and startup.
+     */
+    private fun commandRouteVariableConflicts(commands: List<Triple<CommandManifest, String, String>>): List<String> =
+        commands.flatMap { (command, owner, source) ->
+            command.routes.mapNotNull { route ->
+                val patterns = route.path.split('/').filter(RouteTemplate::isPatternSegment)
+                if (patterns.isEmpty() || patterns == listOf(CommandRoutes.ID)) {
+                    null
+                } else {
+                    "route ${route.method} ${route.path} of $owner.${command.name} ($source) uses path variable " +
+                        "${patterns.joinToString(", ")}: a command route takes no path variable or " +
+                        "${CommandRoutes.ID} alone"
+                }
+            }
+        }
 
     /**
      * System-namespace conflicts for every command's name and aliases (#7912): a domain command never takes a system
@@ -403,15 +422,12 @@ object ManifestMerger {
     private fun routesById(contexts: List<Pair<String, ContextManifest>>): List<LongRoute> =
         contexts.flatMap { (source, context) ->
             val jobs = context.commands.flatMap { command ->
-                command.routes.mapNotNull { route ->
-                    CommandRoutes.idVariable(route.path)?.let { variable ->
-                        LongRoute(
-                            route,
-                            "${context.name}.${command.name} ($source)",
-                            listOf("context" to context.name),
-                            variable,
-                        )
-                    }
+                command.routes.filter { CommandRoutes.hasId(it.path) }.map { route ->
+                    LongRoute(
+                        route,
+                        "${context.name}.${command.name} ($source)",
+                        listOf("context" to context.name),
+                    )
                 }
             }
             jobs + context.aggregates.flatMap { aggregate ->
@@ -420,12 +436,10 @@ object ManifestMerger {
                 val trace = RouteManifest("GET", CommandRoutes.tracePath(context.name, aggregate.name))
                 aggregate.commands.flatMap { command ->
                     val named = if (command.system) names else names + ("command" to command.name)
-                    command.routes.mapNotNull { route ->
-                        CommandRoutes.idVariable(route.path)?.let { variable ->
-                            LongRoute(route, "$owner.${command.name} ($source)", named, variable)
-                        }
+                    command.routes.filter { CommandRoutes.hasId(it.path) }.map { route ->
+                        LongRoute(route, "$owner.${command.name} ($source)", named)
                     }
-                } + LongRoute(trace, "the state read of $owner ($source)", names, "id")
+                } + LongRoute(trace, "the state read of $owner ($source)", names)
             }
         }
 
@@ -435,7 +449,7 @@ object ManifestMerger {
      * takes ([AggregateIdLimits.MAX_PATH_LENGTH]). Each names the longest of its names, the one to shorten.
      */
     private fun routeLengthConflicts(byId: List<LongRoute>): List<String> = byId.mapNotNull { long ->
-        val rest = AggregateIdLimits.encodedLength(long.route.path.replace("{${long.variable}}", ""))
+        val rest = AggregateIdLimits.encodedLength(long.route.path.replace(CommandRoutes.ID, ""))
         if (rest <= AggregateIdLimits.MAX_ROUTE_REST) return@mapNotNull null
         val (kind, name) = long.names.maxBy { (_, name) -> AggregateIdLimits.encodedLength(name) }
         "route ${long.route.method} ${long.route.path} of ${long.owner} takes $rest characters percent-encoded " +
@@ -450,8 +464,7 @@ object ManifestMerger {
      * route spells none of them.
      */
     private fun segmentLengthConflicts(byId: List<LongRoute>): List<String> = byId.flatMap { long ->
-        val placeholder = "{${long.variable}}"
-        long.route.path.split('/').filter { it != placeholder && it.length > AggregateIdLimits.MAX_LENGTH }
+        long.route.path.split('/').filter { it != CommandRoutes.ID && it.length > AggregateIdLimits.MAX_LENGTH }
             .map { segment ->
                 val (kind, name) = long.names.firstOrNull { (_, name) ->
                     segment == name || segment == CommandRoutes.segment(name)
@@ -467,7 +480,6 @@ object ManifestMerger {
         val route: RouteManifest,
         val owner: String,
         val names: List<Pair<String, String>>,
-        val variable: String,
     )
 
     /** The conflict of routes [declared] by their owners that match the same requests. */

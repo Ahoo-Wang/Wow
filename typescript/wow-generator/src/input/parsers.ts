@@ -14,6 +14,7 @@
 import type { OpenAPI } from '@ahoo-wang/fetcher-openapi';
 import { parse } from 'yaml';
 import { errorMessage, GeneratorError } from '../api/errors';
+import { recordExactNumberSource } from '../naming/numberSources';
 import type { LoadResourceOptions } from './resources';
 import { loadResource, redactLocation } from './resources';
 
@@ -107,6 +108,28 @@ export function validateOpenAPIDocument(
   return { ...candidate, paths: candidate.paths ?? {} } as OpenAPI;
 }
 
+function parseJsonWithNumberSources(text: string): unknown {
+  return JSON.parse(
+    text,
+    function (
+      this: unknown,
+      key: string,
+      value: unknown,
+      context?: { source?: string },
+    ) {
+      if (
+        typeof value === 'number' &&
+        typeof context?.source === 'string' &&
+        typeof this === 'object' &&
+        this !== null
+      ) {
+        recordExactNumberSource(this, key, context.source);
+      }
+      return value;
+    },
+  );
+}
+
 /**
  * Parses already-loaded document content in whichever format it is written.
  *
@@ -124,7 +147,7 @@ export function parseContent<T>(content: string): T {
   // exhaustive - a `default` here would be a branch no input can reach.
   switch (inferFileFormat(text)) {
     case FileFormat.JSON:
-      return JSON.parse(text);
+      return parseJsonWithNumberSources(text) as T;
     case FileFormat.YAML:
       return parse(text);
   }

@@ -477,7 +477,7 @@ private fun unknownTarget(context: String, request: ServerRequest, byId: Boolean
     context,
     request.pathVariable(AGGREGATE),
     request.pathVariable(COMMAND),
-    idVariable = CommandHandler.ID.takeIf { byId },
+    byId = byId,
     routed = false,
 )
 
@@ -495,8 +495,7 @@ private fun WowRouterDsl.commandRoutes(
 ) {
     aggregate.commands.filterNot { publicPort && it.internal }.forEach { command ->
         command.routes.forEach { route ->
-            val idVariable = CommandRoutes.idVariable(route.path)
-            val target = CommandTarget.forManifest(context, aggregate.name, command, idVariable)
+            val target = CommandTarget.forManifest(context, aggregate.name, command, CommandRoutes.hasId(route.path))
             route(route, target, handler, problems, parameters)
         }
     }
@@ -515,7 +514,7 @@ private fun WowRouterDsl.contextRoutes(
 ) {
     context.commands.forEach { command ->
         command.routes.forEach { route ->
-            val target = CommandTarget.system(context.name, null, command.name, CommandRoutes.idVariable(route.path))
+            val target = CommandTarget.system(context.name, null, command.name, CommandRoutes.hasId(route.path))
             route(route, target, handler, problems, parameters)
         }
     }

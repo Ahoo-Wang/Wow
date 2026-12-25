@@ -16,6 +16,7 @@ package me.ahoo.wow.query.schema
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.spi.json.query.EventStreamFields
 import me.ahoo.wow.spi.json.query.SnapshotFields
 
@@ -37,16 +38,16 @@ import me.ahoo.wow.spi.json.query.SnapshotFields
  * | `x-wow-index` (state root) | informational: the storage's index DDL reads it, the query schema does not |
  */
 internal object ManifestQueryKeywords {
-    const val SENSITIVE: String = "x-wow-sensitive"
-    const val MASK: String = "x-wow-mask"
-    const val ALIAS: String = "x-wow-alias"
-    const val TEMPORAL: String = "x-wow-temporal"
-    const val DECIMAL: String = "x-wow-decimal"
-    const val MONEY: String = "x-wow-money"
-    const val DURATION: String = "x-wow-duration"
-    const val REFERENCE: String = "x-wow-reference"
-    const val TEXT: String = "x-wow-text"
-    const val INDEX: String = "x-wow-index"
+    const val SENSITIVE: String = SchemaDialect.SENSITIVE
+    const val MASK: String = SchemaDialect.MASK
+    const val ALIAS: String = SchemaDialect.ALIAS
+    const val TEMPORAL: String = SchemaDialect.TEMPORAL
+    const val DECIMAL: String = SchemaDialect.DECIMAL
+    const val MONEY: String = SchemaDialect.MONEY
+    const val DURATION: String = SchemaDialect.DURATION
+    const val REFERENCE: String = SchemaDialect.REFERENCE
+    const val TEXT: String = SchemaDialect.TEXT
+    const val INDEX: String = SchemaDialect.INDEX
 }
 
 /**

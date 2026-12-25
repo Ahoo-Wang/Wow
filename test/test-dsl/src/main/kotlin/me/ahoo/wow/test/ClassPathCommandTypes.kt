@@ -143,7 +143,7 @@ internal class ClassPathCommandTypes(
         const val CONTRACT: String = "META-INF/wow/contract.json"
 
         private const val DEFS_PREFIX = "#/\$defs/"
-        private const val CLASS_KEYWORD = "x-wow-class"
+        private const val CLASS_KEYWORD = ManifestKeywords.CLASS
 
         private val mapper = JsonMapper.builder().build()
 

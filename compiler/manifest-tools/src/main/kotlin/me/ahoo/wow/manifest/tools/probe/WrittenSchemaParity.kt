@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools.probe
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.github.victools.jsonschema.generator.FieldScope
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.spi.json.StateJson
 import java.util.IdentityHashMap
 import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
@@ -40,7 +41,7 @@ internal object WrittenSchemaParity {
     private const val REF = "\$ref"
     private const val PROPERTIES = "properties"
     private const val ADDITIONAL_PROPERTIES = "additionalProperties"
-    private const val SENSITIVE = "x-wow-sensitive"
+    private const val SENSITIVE = SchemaDialect.SENSITIVE
     private const val WRITE_ONLY = "writeOnly"
 
     private val UNWALKED = WrittenShapes.UNWALKED_PACKAGES

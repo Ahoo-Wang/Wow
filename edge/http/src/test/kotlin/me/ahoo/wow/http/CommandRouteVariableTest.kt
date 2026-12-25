@@ -14,51 +14,25 @@
 package me.ahoo.wow.http
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.manifest.CommandRoutes
+import me.ahoo.wow.manifest.ManifestConflictException
+import me.ahoo.wow.manifest.ManifestFragment
+import me.ahoo.wow.manifest.ManifestMerger
 import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.SystemCommands
 import me.ahoo.wow.manifest.copyWith
 import org.junit.jupiter.api.Test
 
 /**
- * Verifies #7931: a command route by id whose path variable is not spelled `{id}` (e.g. `{cartId}`) still reads the
- * aggregate id from that variable instead of dropping it and treating the route as unaddressed.
+ * Verifies that command routes address an aggregate via `{id}` alone, while unaddressed routes generate a server-chosen
+ * id and non-`{id}` command route variables are refused during Manifest merge.
  */
 class CommandRouteVariableTest {
     @Test
-    fun `a creation command route whose id variable is not named id acts on the aggregate the path names`() {
-        val manifest = cartManifest().let { manifest ->
-            manifest.copyWith(
-                contexts = manifest.contexts.map { context ->
-                    context.copyWith(
-                        aggregates = context.aggregates.map { aggregate ->
-                            aggregate.copyWith(
-                                commands = aggregate.commands.map { command ->
-                                    when (command.name) {
-                                        "OpenCart" -> command.copyWith(
-                                            routes = listOf(
-                                                RouteManifest(CommandRoutes.POST, "/shop/cart/{cartId}/open-cart"),
-                                                RouteManifest(CommandRoutes.POST, "/shop/cart/open-cart"),
-                                            ),
-                                        )
-
-                                        SystemCommands.DELETE_AGGREGATE -> command.copyWith(
-                                            routes = listOf(
-                                                RouteManifest(CommandRoutes.DELETE, "/shop/cart/{cartId}"),
-                                            ),
-                                        )
-
-                                        else -> command
-                                    }
-                                },
-                            )
-                        },
-                    )
-                },
-            )
-        }
-        val node = HttpNode(manifest = manifest)
-        // Addressed by {cartId}: acts on c-1.
+    fun `command routes address the aggregate by {id} while non-{id} command route variables are refused at merge`() {
+        val node = HttpNode(manifest = cartManifest())
+        // Addressed by {id}: acts on c-1.
         node.post("/shop/cart/c-1/open-cart").status.assert().isEqualTo(200)
         node.get("/shop/cart/c-1/state").status.assert().isEqualTo(200)
 
@@ -68,10 +42,34 @@ class CommandRouteVariableTest {
         val generatedId = generated.body!!["ref"]["id"].asString()
         generatedId.assert().isNotBlank().isNotEqualTo("c-1")
 
-        // Lifecycle DELETE addressed by {cartId}: deletes c-1.
+        // Lifecycle DELETE addressed by {id}: deletes c-1.
         val deleted = node.client.delete().uri("/shop/cart/c-1").header("X-User", "alice").answer()
         deleted.status.assert().isEqualTo(200)
         deleted.body!!["ref"]["id"].asString().assert().isEqualTo("c-1")
         node.post("/shop/cart/c-1/add-item", """{"sku":"apple"}""").status.assert().isEqualTo(410)
+
+        // Non-{id} variable on a command route is refused when merging the Manifest.
+        val renamed = cartManifest().copyWith(
+            contexts = cartManifest().contexts.map { context ->
+                context.copyWith(
+                    aggregates = context.aggregates.map { aggregate ->
+                        aggregate.copyWith(
+                            commands = aggregate.commands.map { command ->
+                                if (command.name == SystemCommands.DELETE_AGGREGATE) {
+                                    command.copyWith(
+                                        routes = listOf(RouteManifest(CommandRoutes.DELETE, "/shop/cart/{cartId}")),
+                                    )
+                                } else {
+                                    command
+                                }
+                            },
+                        )
+                    },
+                )
+            },
+        )
+        assertThrownBy<ManifestConflictException> {
+            ManifestMerger.merge(listOf(ManifestFragment("cart.json", renamed)))
+        }.message().contains("/shop/cart/{cartId}", "{id}")
     }
 }

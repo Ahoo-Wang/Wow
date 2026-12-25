@@ -23,7 +23,7 @@ suspend fun listing(call: RouteCall, id: String): ProductListing? {
 }
 ```
 
-- **方法与路径：** `method` 支持 `GET`、`POST`、`PUT`、`PATCH`、`DELETE`。`path` 位于上下文之下且不以斜杠开头（小写短横线单词与 `{变量}`），最终挂载为 `<METHOD> /<context>/<path>`（此处为 `GET /eshop-catalog/listings/{id}`）。
+- **方法与路径：** `method` 支持 `GET`、`POST`、`PUT`、`PATCH`、`DELETE`。`path` 位于上下文之下且不以斜杠开头（小写短横线单词与 `{变量}`），最终挂载为 `<METHOD> /<context>/<path>`（此处为 `GET /eshop-catalog/listings/{id}`）。与只允许不带变量或仅带 `{id}` 的聚合及定时作业命令路由不同，服务路由可自由声明绑定到函数参数的 `{变量}`。
 - **名称与错误码：** `name`（lowerCamelCase，留空取函数名）是路由在 Manifest、兼容性检查与生成客户端方法中的唯一标识；`errors` 列出路由可能抛出的拒绝错误码（[见下文](#refusals-and-error-codes)）。
 - **所在模块与编译期校验：** 将路由放在领域模块中，由 KSP 生成 Manifest schema 与绑定代码。编译器会拒绝非 `suspend` 函数、未绑定的路径变量或参数、多个请求体、重复查询参数名（可通过 `@RouteQuery(name)` 区分；查询参数允许与路径变量同名）以及不支持的载荷类型。旧编译器或手写片段中重复的 `(name, in)` 参数会在合并 Manifest、节点启动与 `wow-generator` 阶段被拒绝。
 - **保留路径段与匹配优先级：** 服务路由与聚合命令、查询及定时作业共享 `/<context>/…` 路径空间。首段不能与本上下文的聚合名冲突，存在定时作业时也不能为 `schedule`；在包含聚合或定时作业的上下文中，首段必须为字面量（不含 `{`、`*`、`?`），避免 `DELETE /<context>/{kind}/{id}` 误删聚合（应改为 `by-kind/{kind}/{id}`）。任何路径段均不可为 `query`、`state` 或以 `wow.` 开头，违规会在 `mergeWowManifest` 与启动时被拒绝。仅路径变量名不同的同方法模板（如 `lookup/{id}` 与 `lookup/{key}`）会在合并时冲突失败；字面量与变量重叠的路由（如 `lookup/latest` 与 `lookup/{id}`）允许合并，边缘层按路径段从左到右优先匹配更具体的字面量（与路由名无关，因此 `/<context>/items/top/latest` 命中 `items/top/{id}` 而非 `items/{category}/latest`）。

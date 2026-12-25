@@ -57,7 +57,7 @@ internal class ServiceRouteOperations(
                 ?.let { obj("required" to true, "content" to json(it)) },
             "responses" to answer +
                 errors.ofRoute(context.name, route.name, route.errors, route.request != null, typed = post),
-            "x-wow-route" to obj("name" to route.name, "errors" to route.errors.ifEmpty { null }),
+            Json.ROUTE to obj("name" to route.name, "errors" to route.errors.ifEmpty { null }),
         )
     }
 }
