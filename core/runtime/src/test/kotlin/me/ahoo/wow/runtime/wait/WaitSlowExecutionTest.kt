@@ -23,11 +23,15 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.subscription.eventually
 import org.junit.jupiter.api.Test
@@ -239,4 +243,46 @@ class WaitSlowExecutionTest : WaitCoordinatorFixtures() {
             .exceptionOrNull()!!.message.assert().isEqualTo("The owner is gone.")
         registry.size.assert().isEqualTo(0)
     }
+
+    @Test
+    fun `a rejection settling after its waiter had gone logs only the error code, never the message`(): Unit =
+        runBlocking {
+            data class RejectSlowly(val marker: String)
+
+            started()
+            val plans = listOf(
+                WaitPlan.COMMITTED.within(100.milliseconds),
+                WaitPlan.of(Hop.committed("shop"), Hop.handled("wow.snapshot", "shop")).within(100.milliseconds),
+            )
+            for ((index, plan) in plans.withIndex()) {
+                val marker = "secret-late-rejection-marker-$index"
+                val gate = CompletableDeferred<Unit>()
+                val entered = CompletableDeferred<Unit>()
+                val rejecting = aggregate<Order>("shop", "order") {
+                    initial { Order(it.id) }
+                    decideSuspending<RejectSlowly>(Creation.ALLOWED) { _, body ->
+                        entered.complete(Unit)
+                        gate.await()
+                        Decision.reject("shop.order.denied", body.marker)
+                    }
+                }
+                val id = "o-late-reject-$index"
+                val command = Command("c-$id", "r-$id", rejecting.type.ref("t", id), RejectSlowly(marker), wait = plan)
+                LoggedEvents.of(WaitCoordinator::class.java.name).use { logged ->
+                    val answer = background.async { coordinator.execute(rejecting, command) }
+                    withTimeout(5.seconds) { entered.await() }
+                    val timedOut = withTimeout(5.seconds) { answer.await() }
+                    timedOut.error!!.code.assert().isEqualTo(ResultCodes.WAIT_TIMEOUT)
+                    gate.complete(Unit)
+                    withTimeout(5.seconds) { coordinator.join() }
+                    eventually {
+                        logged.messages.any {
+                            "Command ${command.id} on ${command.ref} settled REJECTED after its waiter had gone: " +
+                                "shop.order.denied" == it
+                        }
+                    }
+                    logged.messages.joinToString("\n").assert().doesNotContain(marker)
+                }
+            }
+        }
 }

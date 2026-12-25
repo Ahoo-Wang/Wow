@@ -197,7 +197,7 @@ internal class InheritedWaits(
             val committed = settlement.committed
             logger.info {
                 "Call ${command.id} on ${command.ref} settled ${committed.status} after its caller had gone: " +
-                    (committed.error?.toString() ?: "version ${committed.version}")
+                    (committed.error?.code ?: "version ${committed.version}")
             }
         }
         return settlement

@@ -52,7 +52,7 @@ object BroadCatchRules {
     private val FATAL_RECORD = Regex("""\bNodeFatals\.(?:recordIfFatal|record|ended)\s*\(""")
     private val THROW_SIGNAL = Regex("""\bthrow\b""")
     private val REACTIVE_SIGNAL = Regex("""\bthrow\b|\b(?:Mono|Flux)\.error\b""")
-    private val EARLY_EXIT = Regex("""\b(?:return|break|continue)\b(?!@)""")
+    private val EARLY_EXIT = Regex("""\b(?:break|continue)\b|\breturn\b(?!@)""")
     private val CONTROL_HEADER = Regex("""\b(?:if|while|for)\s*\(""")
     private val TRAILING_ELSE = Regex("""\belse$""")
     private val ON_ERROR_RESUME = Regex("""\bonErrorResume\b""")

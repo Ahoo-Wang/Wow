@@ -21,10 +21,10 @@ import java.io.File
  * so it can never silently regress back up). Use `failure.redacted()` (`me.ahoo.wow.spi.redacted`) or log only class,
  * code, and identity instead of passing raw throwables to loggers.
  *
- * This structural rule guards raw `Throwable` logger arguments; string interpolation of rejection/refusal messages
- * (such as `"${error.message}"`) is guarded by the marker-redaction unit tests (`RejectionLogTest`,
- * `TimerAdmissionTest`, `CommandIntakeRefusalsTest`, `ThrownRejectionsTest`, `ExtensionFailuresTest`,
- * `IntakeFailuresTest`, and `AcceptedCommandsTest`).
+ * This structural rule counts raw `Throwable` logger arguments and does not detect string interpolation (such as
+ * `"${error.message}"`). The marker-redaction unit tests (`RejectionLogTest`, `TimerAdmissionTest`,
+ * `CommandIntakeRefusalsTest`, `ThrownRejectionsTest`, `ExtensionFailuresTest`, `IntakeFailuresTest`,
+ * `AcceptedCommandsTest`, `WaitSlowExecutionTest`, and `InheritedWaitsTest`) guard the log lines they exercise.
  */
 object RawThrowableLogRules {
     val PROJECTS: List<WowProject> = ArchitectureRules.MODULES + ArchitectureRules.PLATFORM_SERVERS
