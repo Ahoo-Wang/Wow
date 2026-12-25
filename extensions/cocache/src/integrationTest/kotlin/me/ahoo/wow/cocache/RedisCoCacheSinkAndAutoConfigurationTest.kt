@@ -66,7 +66,10 @@ import java.net.URI
 import java.net.URL
 import java.net.URLConnection
 import java.net.URLStreamHandler
+import java.time.Clock
 import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.Collections
 import java.util.Enumeration
 import java.util.UUID
@@ -96,19 +99,22 @@ class RedisCoCacheSinkAndAutoConfigurationTest {
 
     private fun keyOf(): StateKey = StateKey("t1", UUID.randomUUID().toString())
 
+    private val epochClock: Clock = Clock.fixed(Instant.EPOCH, ZoneOffset.UTC)
+
     private fun recordOf(
         key: StateKey,
         version: Int,
         state: String?,
         deleted: Boolean = false,
         fingerprint: String = "fp-1",
+        commitTime: Long = version.toLong(),
     ): StateEventRecord = StateEventRecord.of(
         ref = order.ref(key.tenantId, key.id),
         version = version,
         commandId = "c-$version",
         requestId = "r-$version",
         commandType = "shop.order.Update",
-        commitTime = version.toLong(),
+        commitTime = commitTime,
         events = listOf(StateEventPayload.of("Updated", 1, WowJson.mapper.readTree("{}"))),
         state = state?.let { PublishedState.of(version, fingerprint, WowJson.mapper.readTree(it)) },
         deleted = deleted,
@@ -149,6 +155,7 @@ class RedisCoCacheSinkAndAutoConfigurationTest {
                         RedisSinkOrderView::class.java,
                         writer,
                         mask = null,
+                        clock = epochClock,
                         schemaFingerprint = "fp-1",
                     )
 
@@ -218,6 +225,29 @@ class RedisCoCacheSinkAndAutoConfigurationTest {
                     val batch = readerCaches.of<RedisSinkOrderView>().getAll(listOf(k2, k3))
                     batch[k2].assert().isEqualTo(RedisSinkOrderView("lamp", "***"))
                     batch[k3].assert().isEqualTo(RedisSinkOrderView("desk"))
+
+                    // Late commit (>= 5s old) evicts rather than writing an older state back onto Redis (#10621).
+                    val k4 = keyOf()
+                    coEvery { snapshots.state(k4.id) } returns Snapshot.of(
+                        order.ref(k4.tenantId, k4.id),
+                        9,
+                        Scope.NONE,
+                        emptyMap(),
+                        false,
+                        null,
+                        0,
+                        0,
+                        WowJson.mapper.readTree("""{"item":"newest-v9"}""") as ObjectNode,
+                    )
+                    val lateSink = StateViewSink(
+                        RedisSinkOrderView::class.java,
+                        writer,
+                        mask = null,
+                        clock = Clock.fixed(Instant.ofEpochMilli(10_000), ZoneOffset.UTC),
+                        schemaFingerprint = "fp-1",
+                    )
+                    lateSink.write(listOf(recordOf(k4, 4, """{"item":"stale-v4"}""", commitTime = 0)))
+                    readerCaches.of<RedisSinkOrderView>().get(k4).assert().isEqualTo(RedisSinkOrderView("newest-v9"))
                 }
             }
         }
@@ -301,6 +331,7 @@ class RedisCoCacheSinkAndAutoConfigurationTest {
                             RedisSinkOrderView::class.java,
                             caches.writerOf(RedisSinkOrderView::class.java, Duration.ofMinutes(5)),
                             mask = masks.stateMaskOf(order, revealsDisplay = false),
+                            clock = epochClock,
                             schemaFingerprint = "fp-1",
                         )
                         runBlocking {

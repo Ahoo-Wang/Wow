@@ -872,7 +872,7 @@ Service mode, the default, calls the peer's internal port naming this service (`
 
 | 9.x `wow-cocache` | V10 |
 |---|---|
-| `SetStateCacheRefresher` / `EvictStateCacheRefresher` registered on an aggregate's state events, in the reader | The owner lists the aggregate: `wow.cocache.publish: [<context>.<aggregate>]`; its sink subscription writes each commit's state at its version, only over an older one. Delete the refreshers |
+| `SetStateCacheRefresher` / `EvictStateCacheRefresher` registered on an aggregate's state events, in the reader | The owner lists the aggregate: `wow.cocache.publish: [<context>.<aggregate>]`; its sink subscription writes each fresh commit's state at its version, only over an older one (and evicts late commits five seconds old or more). Delete the refreshers |
 | An evicted key on a deleted aggregate (`evict`) | A tombstone at the deletion's version, which no older state undoes |
 | `StateToCacheDataConverter` (state → cached data) | The generated `<State>View` of the owner's api is the cached value; there is no converter. A reader that needs fewer fields reads them off the view |
 | `QueryApiCacheSource`, `QueryGatewayCacheSource`, `StateCacheSource` (load on a miss) | Nothing to write: a miss reads the owner through the node's typed queries (`snapshots<V>()`), in process or over HTTP as this service, a batch as one `IN` query per tenant |

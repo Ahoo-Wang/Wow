@@ -86,7 +86,12 @@ class StateViewUndescribedTest {
     )
 
     private fun <V : Any> sinkOf(view: Class<V>, manifest: Manifest, caches: StateViewCaches) =
-        StateViewSink(view, caches.writerOf(view), PayloadMasks(manifest).stateMaskOf(wallet, revealsDisplay = false))
+        StateViewSink(
+            view,
+            caches.writerOf(view),
+            PayloadMasks(manifest).stateMaskOf(wallet, revealsDisplay = false),
+            EPOCH_CLOCK,
+        )
 
     @Test
     fun `a value class over a class and a value of another kind are cached as a read answers them`() = runBlocking<Unit> {

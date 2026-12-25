@@ -81,7 +81,7 @@ class StateViewWriteOnlyReadTest {
     /** The owner's sink of [view] on the commit [committed] of [type]'s aggregate [id]. */
     private suspend fun <V : Any> commit(view: Class<V>, type: AggregateType, id: String, committed: String) {
         val writes = StateViewCaches(CoCacheFactory(owner)) { error("the owner loads nothing") }
-        StateViewSink(view, writes.writerOf(view), masks.stateMaskOf(type, revealsDisplay = false))
+        StateViewSink(view, writes.writerOf(view), masks.stateMaskOf(type, revealsDisplay = false), EPOCH_CLOCK)
             .write(listOf(recordOf(type.ref("t", id), 1, committed)))
     }
 
@@ -129,6 +129,7 @@ class StateViewWriteOnlyReadTest {
                     VaultRequiringWriteOnlyView::class.java,
                     caches.writerOf(VaultRequiringWriteOnlyView::class.java),
                     masks.stateMaskOf(vault, revealsDisplay = false),
+                    EPOCH_CLOCK,
                 )
                 sink.write(listOf(recordOf(vault.ref("t", "v-1"), 1, """{"id":"v-1","secret":"s3cr3t"}""")))
                 sink.write(listOf(recordOf(vault.ref("t", "v-2"), 1, """{"id":"v-2","secret":"other"}""")))

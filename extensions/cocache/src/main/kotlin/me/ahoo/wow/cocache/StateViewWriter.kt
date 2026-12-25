@@ -22,10 +22,12 @@ import java.time.Duration
 /**
  * Writes the states of one aggregate type into its cache at their versions, the owner's writes after each commit:
  * CoCache writes each only over an older version ([SuspendingVersionedCache.putIfNewer]), atomically, so a commit delivered
- * again, a replay, or an old owner beside the new one does not take an entry back while it lives: one written here for
- * [ttl], a reader's fill or what an eviction leaves for [StateViewCaches.FILL_TTL] at most. A deleted aggregate is a tombstone
- * at its version ([SuspendingVersionedCache.invalidateIfNewer]), which reads as absent and which no older state undoes. A
- * reader's fill in flight holds the key's lease, which the write takes over: the fill is refused.
+ * again or an old owner beside the new one does not take an entry back while it lives: one written here for [ttl], a
+ * reader's fill or what an eviction leaves for [StateViewCaches.FILL_TTL] at most. Commits that reach [StateViewSink]
+ * at or past [StateViewSink.LATE] evict the key rather than writing an older state over an expired fill (#10621). A deleted
+ * aggregate is a tombstone at its version ([SuspendingVersionedCache.invalidateIfNewer]), which reads as absent and
+ * which no older state undoes. A reader's fill in flight holds the key's lease, which the write takes over: the fill
+ * is refused.
  *
  * Each write lives for [ttl], the tombstone too: the cache's own lifetime is that of a reader's fill
  * ([StateViewCaches.FILL_TTL]).

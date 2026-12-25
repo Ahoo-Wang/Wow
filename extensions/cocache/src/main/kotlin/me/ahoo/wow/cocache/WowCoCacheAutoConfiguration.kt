@@ -40,6 +40,7 @@ import org.springframework.core.env.PropertySource
 import org.springframework.core.env.SystemEnvironmentPropertySource
 import org.springframework.core.type.AnnotatedTypeMetadata
 import org.springframework.format.datetime.standard.DurationFormatterUtils
+import java.time.Clock
 import java.time.Duration
 
 /**
@@ -91,6 +92,7 @@ class WowCoCacheAutoConfiguration {
         manifest: Manifest,
         environment: Environment,
         beanFactory: ConfigurableListableBeanFactory,
+        clock: ObjectProvider<Clock>,
     ): PublishedSinks {
         val publish = publishOf(environment)
         return sinksOf(
@@ -100,6 +102,7 @@ class WowCoCacheAutoConfiguration {
             ContractViews.onClassPath(classLoaderOf(beanFactory)),
             caches,
             masksOf(publish, beanFactory.getBeanProvider(StateMasks::class.java).ifAvailable),
+            clock.ifUnique ?: Clock.systemUTC(),
         )
     }
 
@@ -261,8 +264,9 @@ class WowCoCacheAutoConfiguration {
             views: Map<AggregateType, Class<*>>,
             caches: StateViewCaches,
             masks: StateMasks,
+            clock: Clock,
         ): PublishedSinks {
-            val sinks = sinksByTypeOf(publish, ttl, manifest, views, caches, masks)
+            val sinks = sinksByTypeOf(publish, ttl, manifest, views, caches, masks, clock)
             val streams = sinks.keys.groupBy { it.context }.mapValues { (context, ofContext) ->
                 ofContext.map { PublishedManifest(it.name, PublishedManifest.defaultTopic(context, it.name), true) }
             }
@@ -279,6 +283,7 @@ class WowCoCacheAutoConfiguration {
             views: Map<AggregateType, Class<*>>,
             caches: StateViewCaches,
             masks: StateMasks,
+            clock: Clock,
         ): Map<AggregateType, Sink> {
             val own: Map<AggregateType, String?> = manifest.contexts.flatMap { context ->
                 context.aggregates.map { AggregateType(context.name, it.name) to it.state.fingerprint }
@@ -303,7 +308,7 @@ class WowCoCacheAutoConfiguration {
                 type
             }
             return types.associateWith {
-                sinkOf(it, views.getValue(it), ttl, caches, masks, own[it])
+                sinkOf(it, views.getValue(it), ttl, caches, masks, clock, own[it])
             }
         }
 
@@ -349,11 +354,13 @@ class WowCoCacheAutoConfiguration {
             ttl: Duration,
             caches: StateViewCaches,
             masks: StateMasks,
+            clock: Clock,
             schemaFingerprint: String? = null,
         ): Sink = StateViewSink(
             viewType,
             caches.writerOf(viewType, ttl),
             masks.stateMaskOf(type, revealsDisplay = false),
+            clock,
             schemaFingerprint,
         )
 

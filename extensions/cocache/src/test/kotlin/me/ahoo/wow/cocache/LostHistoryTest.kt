@@ -106,6 +106,7 @@ class LostHistoryTest {
             mapOf(ORDER to OrderView::class.java),
             caches,
             NO_MASKS,
+            EPOCH_CLOCK,
         ).factory,
     ).also { nodes += it }
 
@@ -152,7 +153,7 @@ class LostHistoryTest {
         log.commit(ids[0], 2, "second")
         log.commit(ids[1], 2, last)
         val caches = cachesOn(shared)
-        val sink = StateViewSink(OrderView::class.java, caches.writerOf(OrderView::class.java), null)
+        val sink = StateViewSink(OrderView::class.java, caches.writerOf(OrderView::class.java), null, EPOCH_CLOCK)
         val node = node(backends, caches)
         node.start()
         eventually { (0 until PARTITIONS).map { sink.markIn(it)?.version } == listOf(2, 2) }

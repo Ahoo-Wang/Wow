@@ -43,8 +43,7 @@ internal data class MarkKey(val partition: Int) {
  *
  * - **It never goes back**: CoCache writes a mark only over one of an earlier sequence, atomically.
  * - **It has no end**, though a Redis short of memory may evict it before a state it stands for. One that lived as long
- *   as the states would end before a state a replay writes of an earlier commit, whose own mark is refused as the older
- *   one.
+ *   as the states would expire before its state, since the mark is written first.
  * - **It lies under the type's key prefix**, in the cache of the states itself, so clearing the type clears it too.
  */
 internal class StateViewMarks(
