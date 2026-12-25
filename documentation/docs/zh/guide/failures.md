@@ -113,7 +113,7 @@ wow:
 | `initial-backoff` | 首次长周期重试前的等待时间（之后逐次翻倍） | `3 min` |
 | `claim-ttl` | 单次停放重试的租约持有时长 | `2 min` |
 
-运维人员可在 [Ops 服务与控制台](../operate/ops-console)统一查看所有服务的停放条目（并可配置 Webhook 告警）。同一控制台也展示仅由人工处置的系统停放项：停放定时器（`wow.timers.sends`）、访问遍历跳过项（`wow.access.walk`）与快照重写失败项（`wow.snapshot.rewrite`）。
+运维人员可在 [Ops 服务与控制台](../operate/ops-console)统一查看所有服务的停放条目（并可配置 Webhook 告警）。同一控制台也展示仅由人工处置的系统停放项：停放定时器（`wow.timers.sends`）、访问遍历跳过项（`wow.access.walk`）、快照重写失败项（`wow.snapshot.rewrite`），以及无 Kafka 命令主题、仅等待 `accepted` 在节点有界重试后仍失败的命令（`wow.commands.accepted`，`skipOnly`，不保存命令体也不阻塞后续命令或订阅；失败台账存储不可达期间在有界内存内缓存并将 `executor` 健康标为 `DEGRADED`，直到写入完成，一旦溢出则保持 `DEGRADED` 直到重启）。
 
 修复根因后触发**重试**时，Wow 会以有界内存分页（日志 512 条/页、状态主题 512 版本重排窗口）从停滞版本按序重放，且不消耗自动重试次数；选择**跳过**则在订阅确认后丢弃被滞留的事件并继续消费后续事件。
 

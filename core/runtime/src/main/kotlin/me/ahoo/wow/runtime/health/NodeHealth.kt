@@ -79,7 +79,8 @@ import kotlin.time.Duration.Companion.seconds
  *   waits idle behind a log head in ([SubscriptionsHealth]). Never `DOWN`: a subscription that falls behind does not
  *   stop the node from serving.
  * - `executor`: the commands in flight against `wow.executor.max-in-flight`, and per context the
- *   executor's commands and the appends queued; `DEGRADED` at [HealthOptions.executorSaturation].
+ *   executor's commands, appends queued, and detached `accepted` counts (`retrying`, `waitingForLedger`, `overflow`);
+ *   `DEGRADED` at [HealthOptions.executorSaturation] or whenever `waitingForLedger > 0` or `overflow > 0`.
  * - `liveness`: see [liveness].
  *
  * **Readiness** ([readiness], whether the node can serve traffic): `node`, `stores`, `ownership` and `topics`; `DOWN`
@@ -483,16 +484,24 @@ class NodeHealth(
     private fun executor(): ComponentHealth {
         val limit = node.inFlight
         val saturated = limit.inFlight >= limit.max * options.executorSaturation
+        val acceptedStats = node.contexts.mapValues { (_, context) -> context.accepted.stats() }
+        val acceptedDegraded = acceptedStats.values.any { it.waitingForLedger > 0 || it.overflow > 0L }
         return ComponentHealth(
             EXECUTOR,
-            if (saturated) HealthStatus.DEGRADED else HealthStatus.UP,
+            if (saturated || acceptedDegraded) HealthStatus.DEGRADED else HealthStatus.UP,
             linkedMapOf(
                 "commandsInFlight" to limit.inFlight,
                 "maxInFlight" to limit.max,
-                "contexts" to node.contexts.mapValues { (_, context) ->
-                    mapOf(
+                "contexts" to node.contexts.mapValues { (name, context) ->
+                    val accepted = acceptedStats.getValue(name)
+                    linkedMapOf(
                         "commandsInFlight" to context.executor.commandsInFlight,
                         "appendsQueued" to context.log.queued,
+                        "accepted" to linkedMapOf(
+                            "retrying" to accepted.retrying,
+                            "waitingForLedger" to accepted.waitingForLedger,
+                            "overflow" to accepted.overflow,
+                        ),
                     )
                 },
             ),

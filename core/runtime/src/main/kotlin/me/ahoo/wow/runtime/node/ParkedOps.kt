@@ -24,6 +24,7 @@ import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.timer.TimerRunner
+import me.ahoo.wow.runtime.wait.AcceptedCommands
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
@@ -401,6 +402,39 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
                 )
             }
 
+            /**
+             * Detached commands answered at `accepted` that still failed and were parked as `skipOnly` in [group]'s
+             * ledger ([AcceptedCommands]). No worker retries them: `retry` leaves them parked without queuing a
+             * request, and `skip` resolves them on any node; the owner of the aggregate's partition publishes them.
+             */
+            fun of(group: LogGroupNode, accepted: AcceptedCommands): Scope {
+                val ids = setOf(accepted.subscription)
+                val runtime = group.subscriptions
+                val runner = object : Runner {
+                    override suspend fun runs(subscription: String, ref: AggregateRef): Boolean =
+                        Partitioner.partitionOf(ref, group.log.partitions) in runtime.partitions
+
+                    override suspend fun acts(subscription: String, ref: AggregateRef): Boolean = true
+
+                    override suspend fun retry(
+                        subscription: String,
+                        ref: AggregateRef,
+                        failedAt: Long?,
+                    ): RetryOutcome = RetryOutcome.PARKED
+
+                    override suspend fun skip(subscription: String, ref: AggregateRef, failedAt: Long): Boolean =
+                        accepted.skip(ref, failedAt)
+                }
+                return Scope(
+                    runtime.group,
+                    { ids },
+                    runtime.ledger,
+                    ParkedRetryOptions(spec = ParkedRetrySpec(maxRetries = 0)),
+                    { runner },
+                    { _, type -> type in group.types },
+                )
+            }
+
             private fun runnerOf(runtime: SubscriptionRuntime): Runner = object : Runner {
                 override suspend fun runs(subscription: String, ref: AggregateRef): Boolean =
                     runtime.runsPartitionOf(subscription, ref)
@@ -526,8 +560,9 @@ data class ParkedView(val entry: ParkedAggregate, val spec: ParkedRetrySpec, val
         EXHAUSTED,
 
         /**
-         * Not retried automatically: an operator marked it so, or its source no longer holds what it is parked from,
-         * so it can only be skipped.
+         * Not retried automatically: an operator marked it so, or it is `skipOnly` (its source no longer holds what it
+         * is parked from, or it records failed detached `accepted` commands under `wow.commands.accepted`), so it can
+         * only be skipped.
          */
         UNRECOVERABLE,
     }

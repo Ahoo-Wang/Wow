@@ -22,7 +22,7 @@ flowchart LR
 
 | Stage | What has happened | When to use it |
 | --- | --- | --- |
-| `accepted` | Passed admission (durable only when routed via Kafka command topic) | High-throughput fire-and-forget intake |
+| `accepted` | Passed admission (durable only when routed via Kafka command topic; without one, a running node retries non-unrecoverable failures within a bound and parks unrecovered ones as `skipOnly` under `wow.commands.accepted`, while a node that stops beforehand still loses it) | High-throughput fire-and-forget intake |
 | `committed` | Events appended to the log (or settled via rejection, no-change, or duplicate) | Service-to-service calls or write-heavy APIs |
 | `snapshot` | Built-in `wow.snapshot` subscription wrote the commit *(default on public routes)* | Forms, UI saves, and tests that immediately read back state |
 | `queryable` | The store serving snapshot queries (such as an Elasticsearch copy) holds the commit | Lists backed by a secondary search/query store |

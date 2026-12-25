@@ -131,6 +131,8 @@ class WaitCoordinator(
     private val observer: Observer = Observer.NONE,
     /** Ends the waits at their deadlines: the runtime's deadline threads, unless a test holds them. */
     private val deadlines: WaitDeadlines = WaitDeadlines.SHARDED,
+    /** Retries and parks detached commands answered at `accepted` without a command topic (#10414). */
+    internal val accepted: AcceptedCommands = AcceptedCommands("wow", { null }, clock = clock),
 ) {
     /** Where the commands of [stream] execute, apart from their waits. */
     private val executions = CoroutineScope(SupervisorJob() + executionContext)
@@ -159,7 +161,13 @@ class WaitCoordinator(
         executions,
         origin,
         ::executeHere,
+        accepted,
     )
+
+    /** Wakes sleeping detached retries and ledger waits during node shutdown. */
+    internal fun stopDetached() {
+        accepted.stop()
+    }
 
     /**
      * The commands executing, or sent to a command topic, in this coordinator's scope, their waits ended or not; of the
@@ -437,9 +445,11 @@ class WaitCoordinator(
 
     /**
      * Accepts [command], whose wait plan has only an ACCEPTED hop ([isAcceptedOnly], a chain that is always valid),
-     * and returns its result at ACCEPTED at once. The command is routed and executed in [scope], apart
-     * from the caller, with no wait context, so nothing is signalled about it; its outcome is only logged. Not durable:
-     * a node that stops before running it loses it.
+     * and returns its result at ACCEPTED at once. The command is routed and executed in [scope], apart from the caller,
+     * with no wait context, so nothing is signalled about it; on a running node, transient failures are retried with
+     * the same request id within [AcceptedCommands]' bounds and unrecovered ones are parked as `skipOnly` under
+     * `wow.commands.accepted` (rejections are only debug-logged). Not durable: a node that stops before running or
+     * parking it loses it.
      *
      * A command of a type [topicRouter] routes is durable instead: it is answered at ACCEPTED
      * once the broker acknowledged it on its context's command topic, and FAILED at ACCEPTED when the broker did not

@@ -58,6 +58,7 @@ import me.ahoo.wow.runtime.timer.TimerFireResult
 import me.ahoo.wow.runtime.timer.TimerFirer
 import me.ahoo.wow.runtime.timer.TimerRunner
 import me.ahoo.wow.runtime.timer.TimersSubscription
+import me.ahoo.wow.runtime.wait.AcceptedCommands
 import me.ahoo.wow.runtime.wait.ReceiptHops
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.spi.access.AccessStamps
@@ -191,9 +192,10 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         val firing = LateFirer()
         val group = LeaseGroup.of(service, context)
         val progress = progressOf(group, groups)
-        val skips = skipsOf(context, parts)
-        val maintenance = maintenanceOf(snaps, group, backends, progress, skips(REWRITE))
-        val stamping = stampingOf(context, models, kernel, parts, progress, backends, maintenance, skips(WALK))
+        val ledgers = parts.flatMap { p -> p.types.map { it to SkipLedger(p.ledger, p.log.partitions) } }.toMap()
+        val maintenance = maintenanceOf(snaps, group, backends, progress, skipsOf(context, REWRITE, ledgers))
+        val walk = skipsOf(context, WALK, ledgers)
+        val stamping = stampingOf(context, models, kernel, parts, progress, backends, maintenance, walk)
         val builtIns = snapshots.map { it.subscription } + stamping.subscription +
             listOfNotNull(maintenance?.rebuildSubscription, keys?.subscription)
         val logGroups = groups.mapIndexed { index, part ->
@@ -201,7 +203,6 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         }
         val intake = intakeOf(context, group, backends)
         val partitionJobs = jobsOf(context, models, backends.log.partitions, jobs)
-        val ownership = ownershipOf(group, backends, logGroups, intake, states, partitionJobs)
         return Parts(
             context,
             models,
@@ -213,7 +214,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             maintenance,
             keys,
             logGroups.first().subscriptions,
-            ownership,
+            ownershipOf(group, backends, logGroups, intake, states, partitionJobs),
             backends,
             codec,
             views,
@@ -224,8 +225,12 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             names,
             stamping.walking,
             partitionJobs,
+            AcceptedCommands(context, ledgers::get, classification, clock),
         )
     }
+
+    private fun skipsOf(context: String, work: Work, ledgers: Map<AggregateType, SkipLedger>): MaintenanceSkips =
+        MaintenanceSkips(context, work, ledgers::get, classification, observer, clock)
 
     /** The bringing-in-line of [context]'s [jobs] as the node acquires their partitions; none without such a job. */
     private fun jobsOf(context: String, models: List<AggregateModel<*>>, partitions: Int, jobs: List<ScheduleJob>?) =
@@ -255,16 +260,6 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         skips: MaintenanceSkips,
     ): SnapshotMaintenance? =
         snaps.maintenance(group, node, backends.leases, progress, options.snapshots, { address }, skips)
-
-    /**
-     * Where [context]'s access walks and snapshot rewrites park the aggregates they cannot read, by their work: the
-     * ledger of each type's log group among [parts].
-     */
-    private fun skipsOf(context: String, parts: List<GroupParts>): (Work) -> MaintenanceSkips {
-        val ledgers = parts.flatMap { part -> part.types.map { it to SkipLedger(part.ledger, part.log.partitions) } }
-            .toMap()
-        return { work -> MaintenanceSkips(context, work, ledgers::get, classification, observer, clock) }
-    }
 
     /**
      * The built-in subscription `wow.access` of [context] and the context's access walks, in [progress]'s lease group:
@@ -508,6 +503,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         val commandTypes: CommandTypes,
         val accessWalking: AccessWalking?,
         val jobs: PartitionJobs?,
+        val accepted: AcceptedCommands,
     ) {
         fun complete(router: CommandRouter): ContextNode {
             val runtimes = logGroups.drop(1).flatMap { group -> group.types.map { it to group.subscriptions } }.toMap()
@@ -527,6 +523,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
                 observer = observer,
                 clock = clock,
                 deadlines = wiring.deadlines,
+                accepted = accepted,
             )
             val endpoint = ForwardEndpoint(coordinator, models, listOf(ownership), clock, observer = observer)
             return ContextNode(
@@ -561,7 +558,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
                 accessWalking,
                 admission.tenants,
                 admission.authorizer ?: CommandAuthorizer.ALLOW_ALL,
-                admission.platformRoles, admission.policies, options.logReadTimeout,
+                admission.platformRoles, admission.policies, options.logReadTimeout, accepted,
             ).also {
                 firing.firer = ContextTimerFirer(models, coordinator, it.admission, sender, observer)
                 jobs?.forward = { model, command -> coordinator.forward(model, command, null) }

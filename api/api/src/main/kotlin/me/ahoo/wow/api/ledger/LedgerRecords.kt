@@ -32,9 +32,10 @@ import me.ahoo.wow.api.annotation.Poko
  * [subscription] of [service] parks [aggregate], as its ledger holds it now (`FailureLedger`'s entry with the retry
  * spec it is retried by); the entry's command topic is [context]'s, the context of the subscription.
  *
- * - [fromVersion] and [fromPosition]: where the aggregate is parked; [skipOnly] when the source no longer holds what it
- *   is parked from, so it is never retried, only skipped; [reason] and [failedAt] (epoch milliseconds): why and when it
- *   last failed, which also tells one parking of the aggregate from the next.
+ * - [fromVersion] and [fromPosition]: where the aggregate is parked; [skipOnly] when the entry is never retried, only
+ *   skipped (either its source no longer holds what it is parked from, or it records failed detached `accepted`
+ *   commands under `wow.commands.accepted`); [reason] and [failedAt] (epoch milliseconds): why and when it last failed,
+ *   which also tells one parking of the aggregate from the next.
  * - [retries] made so far, the last started at [lastRetryAt]; [retrySpec], the spec it is retried by; [nextRetryAt]
  *   the next automatic retry, null when there is none.
  * - [recoverable]: `unknown`, `recoverable` or `unrecoverable`, what an operator marked it; [request]: `retry` or

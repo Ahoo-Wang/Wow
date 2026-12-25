@@ -31,7 +31,11 @@ import java.time.Duration as JavaDuration
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
 enum class Stage {
-    /** The command passed admission. Durable only when it was routed through Kafka. */
+    /**
+     * The command passed admission. Durable only when routed through a Kafka command topic; without one, a running
+     * node retries failures within its bound and parks unrecovered ones as `skipOnly` under `wow.commands.accepted`,
+     * while a node that stops beforehand loses the command.
+     */
     ACCEPTED,
 
     /** The command's events are appended to the log (or the command was settled without appending). */

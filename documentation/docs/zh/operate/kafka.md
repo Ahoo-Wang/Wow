@@ -111,7 +111,7 @@ kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-ordering.o
 
 ## 持久的命令摄入 {#durable-command-intake}
 
-默认情况下，命令经集群通道路由到它的聚合的属主，`accepted` 只表示它通过了准入：执行它之前停止的节点会丢掉它。对于一旦被接收就不能丢的命令，例如异步摄入或吸收负载高峰，用 `wow.aggregates.[<context>.<aggregate>].routing: topic` 让它们的聚合类型经 Kafka 路由：
+默认情况下，命令经集群通道路由到它的聚合的属主，`accepted` 只表示它通过了准入：运行中的节点会在界限内用同一个请求 ID 重试已回答 `accepted` 但失败的命令（退避期间不占用 lane，因此同一聚合的后续命令可能越过它执行），并把仍未恢复的以 `skipOnly` 停放在 `wow.commands.accepted` 下，而在这之前停止的节点仍会丢掉它。对于一旦被接收就不能丢的命令，例如异步摄入或吸收负载高峰，用 `wow.aggregates.[<context>.<aggregate>].routing: topic` 让它们的聚合类型经 Kafka 路由：
 
 - 准入这种命令的节点把它写进上下文的命令主题，并等待 broker 确认。只等待 `accepted` 的请求在 broker 确认后以 202 返回；从此这条命令就是持久的。
 - 聚合所在分区的属主从主题读取并执行它，所以一个聚合的命令保持顺序。更长的等待，例如 `snapshot`，照常继续。

@@ -474,6 +474,7 @@ class CommandGateway @InternalWowApi constructor(
     @InternalWowApi
     suspend fun close(timeout: Duration) {
         gate.closed = true
+        coordinators.values.forEach { it.stopDetached() }
         val ended = withTimeoutOrNull(timeout) {
             // A request counted before it read `closed` launches its detached command, if any, before it is uncounted.
             admissions.awaitZero()
