@@ -101,6 +101,12 @@ class QueryBodiesTest {
         // Past every store's digits, it still reads: admission refuses it by its field (`storage-unsupported`).
         operand("1e200000").assert().isEqualTo(BigDecimal("1E+200000"))
         operand("1e2147483647").assert().isEqualTo(BigDecimal("1E+2147483647"))
+        // Exponent past Int.MAX_VALUE must be refused as INVALID_JSON (400), never leak NumberFormatException (#11117).
+        listOf("1e2147483648", "-1e2147483648", "1e-2147483648").forEach { overflow ->
+            val body = """{"kind":"list","filter":{"op":"eq","field":"state.amount","value":$overflow}}"""
+            assertRefused(body, QueryErrorCodes.INVALID_JSON)
+            refused(body).message.assert().contains("line 1")
+        }
     }
 
     /**

@@ -108,6 +108,13 @@ class CommandBodiesTest {
                 .map { bodies.decode(it, SetPrice::class.java) }
         }
         read("1e3").forEach { (it as Decoded).value.assert().isEqualTo(SetPrice(BigDecimal("1000"))) }
+        // Exponents exceeding Int.MAX_VALUE must fail as Undecodable (400), never leak NumberFormatException (#11117).
+        listOf("1e2147483648", "-1e2147483648", "1e-2147483648").forEach { overflow ->
+            bodies.decode(CommandBody.Bytes("""{"price":$overflow}""".toByteArray()), SetPrice::class.java)
+                .assert().isInstanceOf(Undecodable::class.java)
+            bodies.decode(CommandBody.Bytes("""{"pin":$overflow}""".toByteArray()), ChangePin::class.java)
+                .assert().isInstanceOf(Undecodable::class.java)
+        }
         read("1e999").forEach { (it as Decoded).value.assert().isEqualTo(SetPrice(BigDecimal.TEN.pow(999))) }
         // As its 1,001 digits are refused: no value to name, and never written out.
         for (huge in listOf("1e1000", "1e10000", "1e2147483647")) {

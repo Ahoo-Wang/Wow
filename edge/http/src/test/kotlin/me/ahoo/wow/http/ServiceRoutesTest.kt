@@ -567,7 +567,14 @@ class ServiceRoutesTest {
     fun `a decimal's exponent in a route body should count as the digits it stands for`() {
         node.post("/$CONTEXT/offers", """{"price":1e3,"anything":1e999}""").status.assert().isEqualTo(204)
         offers.single().assert().isEqualTo(Offer(BigDecimal("1000"), BigInteger.TEN.pow(999)))
-        for (offer in listOf(""""price":1e1000""", """"price":1,"anything":[1e1000]""", """"price":1e2147483647""")) {
+        val refusedOffers = listOf(
+            """"price":1e1000""",
+            """"price":1,"anything":[1e1000]""",
+            """"price":1e2147483647""",
+            """"price":1e2147483648""",
+            """"price":1,"anything":[1e2147483648]""",
+        )
+        for (offer in refusedOffers) {
             val body = "{$offer}"
             val refused = node.post("/$CONTEXT/offers", body)
             refused.status.assert().describedAs(body).isEqualTo(400)

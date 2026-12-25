@@ -203,6 +203,10 @@ class OperatorRequestsTest {
                 // Null too: it can be a misspelt member meant to say something.
                 send(row, ""","$name":null""").assertUnknownMember(name)
             }
+            // Exponent overflowing Int must be refused as 400 malformed JSON, never leak NumberFormatException (#11117).
+            val overflow = send(rows.first { it.path == LIST }, ""","extra":1e2147483648""")
+            overflow.status.assert().isEqualTo(400)
+            overflow.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
         }
     }
 
