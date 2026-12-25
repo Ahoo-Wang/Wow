@@ -30,6 +30,12 @@ object ParkedRejections {
     const val STALE = "ops.parked.stale"
 
     @ErrorCode(
+        description = "The entry can only be skipped: what was parked cannot be handled again.",
+        status = 409,
+    )
+    const val SKIP_ONLY = "ops.parked.skip-only"
+
+    @ErrorCode(
         description = "The record's service, subscription and aggregate do not name the entry it is recorded under.",
         status = 409,
     )

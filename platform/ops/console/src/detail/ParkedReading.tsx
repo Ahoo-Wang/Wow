@@ -19,7 +19,6 @@ import { useI18n } from "@/i18n.tsx";
 import { PARKED_WORDS } from "@/views/parked.ts";
 import {
   entryOf,
-  failureOf,
   formatDuration,
   formatTime,
   optionWord,
@@ -109,36 +108,36 @@ function CopyButton({ entry, value }: { entry: RecordKey; value: string }) {
 }
 
 /**
- * Why the entry is parked, the 9.x dashboard's error view: the failure's
- * type and its message, as the owning service recorded them. The service
- * records the exception's class and message (`<class>: <message>`), not
- * its stack trace, so there is none to show.
+ * Why the entry is parked, the 9.x dashboard's error view: the error type
+ * (`state.errorType`) and the whole reason, as the owning service recorded it.
+ * The service records no stack trace, so there is none to show.
  */
 function Failure({
   entry,
+  type,
   reason,
 }: {
   entry: RecordKey;
+  type: string | undefined;
   reason: string | undefined;
 }) {
   const { locale, t } = useI18n();
-  if (!reason)
+  if (!type && !reason)
     return <p className="text-sm text-muted-foreground">{t("none")}</p>;
-  const { type, message } = failureOf(reason);
   return (
     <div className="flex flex-col gap-2" data-testid="parked-failure">
       <div className="flex items-center gap-2">
         <span className="text-xs text-muted-foreground">
           {PARKED_WORDS[locale].errorType}
         </span>
-        <code className="min-w-0 flex-1 truncate font-mono text-sm font-semibold">
-          {type}
+        <code className="min-w-0 flex-1 break-words font-mono text-sm font-semibold">
+          {type || t("none")}
         </code>
-        <CopyButton entry={entry} value={reason} />
+        {reason ? <CopyButton entry={entry} value={reason} /> : null}
       </div>
-      {message ? (
+      {reason && reason !== type ? (
         <pre className="max-h-64 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">
-          {message}
+          {reason}
         </pre>
       ) : null}
     </div>
@@ -200,7 +199,7 @@ export function ParkedReading({
         ) : null}
       </div>
       <Section title={t("cause")}>
-        <Failure entry={row.key} reason={entry.reason} />
+        <Failure entry={row.key} type={entry.errorType} reason={entry.reason} />
       </Section>
       <Section title={t("owner")}>
         <Facts

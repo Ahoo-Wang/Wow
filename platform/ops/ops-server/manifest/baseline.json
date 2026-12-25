@@ -310,6 +310,10 @@
       "status" : 409,
       "description" : "The entry is resolved: nothing is parked to act on."
     }, {
+      "code" : "ops.parked.skip-only",
+      "status" : 409,
+      "description" : "The entry can only be skipped: what was parked cannot be handled again."
+    }, {
       "code" : "ops.parked.stale",
       "status" : 409,
       "description" : "The action names a parking the entry no longer records: it was parked again since; read it again."

@@ -41,7 +41,6 @@
     "platform/ops/console/src/topology/TopologyL1Canvas.tsx": 715,
     "platform/ops/console/src/topology/TopologyL2Canvas.tsx": 1147,
     "platform/ops/console/src/topology/topologyGraph.ts": 1396,
-    "platform/ops/console/src/views/parked.ts": 694,
     "query/query/src/main/kotlin/me/ahoo/wow/query/mask/DeclaredOnly.kt": 702,
     "query/query/src/main/kotlin/me/ahoo/wow/query/resolve/QueryResolver.kt": 718,
     "query/query/src/main/kotlin/me/ahoo/wow/query/schema/ManifestSchemaReader.kt": 662,

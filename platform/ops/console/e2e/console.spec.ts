@@ -187,6 +187,22 @@ test("an entry's detail reads its cause, attempts, retry spec and owning aggrega
   await expect(detail).toContainText("Initial backoff1 min");
   await expect(detail).toContainText("Claim TTL2 min");
   await expect(page).toHaveURL(/id=/);
+
+  // A skip-only entry turns off Retry and shows state.errorType with the whole reason (#10658).
+  await page.getByRole("button", { name: "Close" }).click();
+  await expect(
+    row(page, unrecoverable).getByRole("button", { name: "Retry" }),
+  ).toBeDisabled();
+  await row(page, unrecoverable)
+    .getByText(unrecoverable.aggregateId, { exact: true })
+    .click();
+  await expect(
+    page.getByRole("dialog").getByRole("button", { name: "Retry" }),
+  ).toBeDisabled();
+  await expect(failure).toContainText("skip-only");
+  await expect(failure).toContainText(
+    "Partition 0 of payments no longer retains offset 7; it starts at 9.",
+  );
 });
 
 test("an operator retries an entry, it goes back to the owning service, and the resolution shows up on its own", async ({

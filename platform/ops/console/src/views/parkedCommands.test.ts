@@ -600,6 +600,7 @@ describe("a refusal of what the form sent", () => {
     for (const code of [
       "ops.parked.invalid",
       "ops.parked.resolved",
+      "ops.parked.skip-only",
       "ops.parked.stale",
       "wow.auth.forbidden",
       "wow.request.malformed",

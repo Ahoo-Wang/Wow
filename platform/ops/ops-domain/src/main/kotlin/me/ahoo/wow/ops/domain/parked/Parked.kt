@@ -52,7 +52,8 @@ import java.time.Instant
  * - **Actions**: [Retry], [Skip], [MarkRecoverable] and [ApplyRetrySpec] record the operator's request
  *   ([RetryRequested], ...), which [ParkedOperationSaga] sends to the owning service; what came of it arrives as the
  *   service's next record, or, when the service refuses the request, as the saga's [RecordActionRefused]
- *   ([ActionRefused]). A resolved entry takes no action: there is nothing parked to act on.
+ *   ([ActionRefused]). A resolved entry takes no action: there is nothing parked to act on. An entry that can only be
+ *   skipped (`state.skipOnly`) takes no [Retry] ([ParkedRejections.SKIP_ONLY]).
  *
  * An entry is a resource of its tenant ([Ownership.TENANT]), the platform's, `(platform)`, where every service's ledger
  * publishes it whatever the tenant of the aggregate that parked (#7510): the ledger records it without an owner,
@@ -136,6 +137,12 @@ class Parked(private val state: ParkedState) {
     fun onCommand(command: Retry): RetryRequested {
         rejectResolved()
         rejectStale(command.failedAt)
+        if (state.skipOnly) {
+            reject(
+                ParkedRejections.SKIP_ONLY,
+                "${state.subscription} cannot retry ${state.aggregate.id}, only skip it: the entry's reason says why.",
+            )
+        }
         return RetryRequested(command.reason, state.failedAt)
     }
 

@@ -67,6 +67,9 @@ describe("the parked entries' definition", () => {
       (descriptor.fields as { path: string }[]).map((field) => field.path),
     );
     for (const path of paths) expect(described, path).toContain(path);
+    expect(
+      parked.fieldGroups?.find((group) => group.id === "status")?.fields,
+    ).toContain("state.skipOnly");
   });
 
   it("says every word in both languages", () => {
