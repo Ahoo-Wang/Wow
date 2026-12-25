@@ -19,6 +19,7 @@ import {
   responseToWowProblemError,
   toWowProblemError,
 } from './problem.js';
+import { checkRequestId } from './requestId.js';
 import { WowRequestError } from './requestError.js';
 import { sanitizeCause } from './sanitizeError.js';
 
@@ -502,9 +503,10 @@ const FIELD_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
  * character other than a tab, or a code point above U+00FF. `fetch` throws on these before the request
  * leaves, which a sender would otherwise take for a transport failure after
  * sending, an outcome unknown and worth retrying, when every retry fails
- * alike. Scope ids outside ASCII are sent spelt (`formatScope`); a space,
- * a request id or a caller's header is sent as given, so it must be a value
- * a header can hold.
+ * alike. Scope ids outside ASCII are sent spelt (`formatScope`); request ids
+ * are checked more strictly before manifest lookup (`checkRequestId`, #11154);
+ * a space or a caller's header is sent as given, so it must be a value a
+ * header can hold.
  */
 function checkHeaderValues(headers: Readonly<Record<string, string>>): void {
   for (const [name, value] of Object.entries(headers)) {
@@ -810,6 +812,7 @@ export async function withRequestId<T>(
   sending: () => Promise<T>,
 ): Promise<T> {
   try {
+    checkRequestId(requestId);
     return await sending();
   } catch (error) {
     rememberRequestId(error, requestId);
